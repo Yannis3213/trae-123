@@ -9,15 +9,17 @@ from app.schemas.exception_reason import ExceptionReasonResponse
 
 
 class InspectionBase(BaseModel):
-    plan_no: str = Field(..., max_length=50)
-    barn_no: str = Field(..., max_length=50)
-    title: str = Field(..., max_length=200)
-    description: Optional[str] = None
+    inspection_no: str = Field(..., max_length=50)
+    barn_no: str = Field(..., max_length=20)
+    inspector_id: int
+    inspector_name: str = Field(..., max_length=50)
+    inspection_date: date
     due_date: date
-    vet_supervisor_id: Optional[int] = None
-    vet_supervisor_name: Optional[str] = Field(None, max_length=100)
-    farm_manager_id: Optional[int] = None
-    farm_manager_name: Optional[str] = Field(None, max_length=100)
+    content: Optional[str] = None
+    feed_check: Optional[str] = Field(None, max_length=200)
+    water_check: Optional[str] = Field(None, max_length=200)
+    health_check: Optional[str] = Field(None, max_length=200)
+    environment_check: Optional[str] = Field(None, max_length=200)
 
 
 class InspectionCreate(InspectionBase):
@@ -25,16 +27,19 @@ class InspectionCreate(InspectionBase):
 
 
 class InspectionUpdate(BaseModel):
-    barn_no: Optional[str] = Field(None, max_length=50)
-    title: Optional[str] = Field(None, max_length=200)
-    description: Optional[str] = None
+    barn_no: Optional[str] = Field(None, max_length=20)
+    inspection_date: Optional[date] = None
     due_date: Optional[date] = None
-    vet_supervisor_id: Optional[int] = None
-    vet_supervisor_name: Optional[str] = Field(None, max_length=100)
-    farm_manager_id: Optional[int] = None
-    farm_manager_name: Optional[str] = Field(None, max_length=100)
-    abnormal_reason: Optional[str] = None
-    abnormal_detail: Optional[str] = None
+    content: Optional[str] = None
+    feed_check: Optional[str] = Field(None, max_length=200)
+    water_check: Optional[str] = Field(None, max_length=200)
+    health_check: Optional[str] = Field(None, max_length=200)
+    environment_check: Optional[str] = Field(None, max_length=200)
+    version: int
+
+
+class SubmitRequest(BaseModel):
+    version: int
 
 
 class VerifyRequest(BaseModel):
@@ -54,6 +59,7 @@ class ReviewRequest(BaseModel):
 class ReturnRequest(BaseModel):
     remark: str
     abnormal_reason: Optional[str] = None
+    version: int
 
 
 class BatchVerifyRequest(BaseModel):
@@ -75,6 +81,7 @@ class BatchRequest(BaseModel):
 
 class BatchResultItem(BaseModel):
     id: int
+    inspection_no: Optional[str] = None
     success: bool
     message: Optional[str] = None
     error: Optional[str] = None
@@ -90,16 +97,15 @@ class InspectionListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    plan_no: str
+    inspection_no: str
     barn_no: str
-    title: str
+    inspector_id: int
+    inspector_name: str
+    inspection_date: date
     status: str
     result: Optional[str]
     version: int
     due_date: date
-    actual_date: Optional[date]
-    feeder_id: int
-    feeder_name: str
     vet_supervisor_id: Optional[int]
     vet_supervisor_name: Optional[str]
     farm_manager_id: Optional[int]
@@ -109,8 +115,8 @@ class InspectionListItem(BaseModel):
     current_handler_role: Optional[str]
     warning_status: str
     remaining_days: int
-    inspector_name: Optional[str]
     attachments_count: int
+    abnormal_reason: Optional[str]
     created_at: datetime
     updated_at: datetime
     submitted_at: Optional[datetime]
@@ -120,17 +126,20 @@ class InspectionDetailResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    plan_no: str
+    inspection_no: str
     barn_no: str
-    title: str
-    description: Optional[str]
+    inspector_id: int
+    inspector_name: str
+    inspection_date: date
+    content: Optional[str]
+    feed_check: Optional[str]
+    water_check: Optional[str]
+    health_check: Optional[str]
+    environment_check: Optional[str]
     status: str
     result: Optional[str]
     version: int
     due_date: date
-    actual_date: Optional[date]
-    feeder_id: int
-    feeder_name: str
     vet_supervisor_id: Optional[int]
     vet_supervisor_name: Optional[str]
     farm_manager_id: Optional[int]

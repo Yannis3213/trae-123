@@ -10,9 +10,9 @@ import type {
   FilterParams,
   PageResult,
   BatchResult,
-  WarningStatus,
+  InspectionResult,
 } from '../types/inspection';
-import { EXCEPTION_TYPE_LABELS } from '../types/inspection';
+import { RESULT_LABELS } from '../types/inspection';
 import '../components/inspection-list';
 import '../components/batch-result-modal';
 import '../components/status-badge';
@@ -31,6 +31,12 @@ export class ReviewPage extends LitElement {
   private reviewOpinion = '';
 
   @state()
+  private reviewResult: InspectionResult = 'normal';
+
+  @state()
+  private showResultModal = false;
+
+  @state()
   private batchResult: BatchResult | null = null;
 
   @state()
@@ -40,13 +46,28 @@ export class ReviewPage extends LitElement {
   private showOverdueConfirm = false;
 
   @state()
+  private overdueRemark = '';
+
+  @state()
+  private showSingleReviewModal = false;
+
+  @state()
+  private currentReviewItem: Inspection | null = null;
+
+  @state()
+  private singleReviewOpinion = '';
+
+  @state()
+  private singleReviewResult: InspectionResult = 'normal';
+
+  @state()
   private listData: PageResult<Inspection> | null = null;
 
   @state()
   private loading = false;
 
   private loadTask = new Task(this, {
-    task: async ([filters, page, pageSize, refreshCounter]: [
+    task: async ([filters, page, pageSize, _refreshCounter]: [
       FilterParams,
       number,
       number,
@@ -56,7 +77,7 @@ export class ReviewPage extends LitElement {
       try {
         const data = await inspectionApi.getInspections({
           ...filters,
-          status: ['待复核', '已归档'],
+          status: ['待复核', '已归档', '已退回'],
           page,
           pageSize,
         });
@@ -84,7 +105,7 @@ export class ReviewPage extends LitElement {
   @state()
   private currentPageSize = 10;
 
-  static override styles = css`
+  static styles = css`
     .page-container {
       padding: 24px;
       min-height: 100vh;
@@ -160,9 +181,29 @@ export class ReviewPage extends LitElement {
     .btn-warning:hover {
       background: #ebb563;
     }
+    .btn-success {
+      background: #67c23a;
+      color: #fff;
+    }
+    .btn-success:hover {
+      background: #85ce61;
+    }
+    .btn-default {
+      background: #fff;
+      border: 1px solid #dcdfe6;
+      color: #606266;
+    }
+    .btn-default:hover {
+      border-color: #409eff;
+      color: #409eff;
+    }
     .btn:disabled {
       opacity: 0.6;
       cursor: not-allowed;
+    }
+    .btn-small {
+      padding: 4px 12px;
+      font-size: 12px;
     }
     .modal-overlay {
       position: fixed;
@@ -179,9 +220,10 @@ export class ReviewPage extends LitElement {
     .modal-content {
       background: #fff;
       border-radius: 8px;
-      width: 500px;
+      width: 560px;
       display: flex;
       flex-direction: column;
+      max-height: 90vh;
     }
     .modal-header {
       padding: 16px 24px;
@@ -208,6 +250,8 @@ export class ReviewPage extends LitElement {
     }
     .modal-body {
       padding: 24px;
+      overflow-y: auto;
+      flex: 1;
     }
     .form-item {
       display: flex;
@@ -215,22 +259,30 @@ export class ReviewPage extends LitElement {
       gap: 8px;
       margin-bottom: 16px;
     }
+    .form-item:last-child {
+      margin-bottom: 0;
+    }
     .form-label {
       font-size: 14px;
       color: #606266;
     }
+    .form-label .required {
+      color: #f56c6c;
+      margin-right: 4px;
+    }
     .result-options {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 12px;
     }
     .result-option {
-      padding: 12px;
+      padding: 12px 8px;
       border: 2px solid #dcdfe6;
       border-radius: 6px;
       cursor: pointer;
       text-align: center;
       transition: all 0.3s;
+      font-size: 13px;
     }
     .result-option:hover {
       border-color: #409eff;
@@ -239,6 +291,7 @@ export class ReviewPage extends LitElement {
       border-color: #409eff;
       background: #ecf5ff;
       color: #409eff;
+      font-weight: 500;
     }
     .result-option.normal.selected {
       border-color: #67c23a;
@@ -260,7 +313,8 @@ export class ReviewPage extends LitElement {
       background: #fef0f0;
       color: #f56c6c;
     }
-    .form-textarea {
+    .form-textarea,
+    .form-input {
       padding: 8px 12px;
       border: 1px solid #dcdfe6;
       border-radius: 4px;
@@ -270,7 +324,8 @@ export class ReviewPage extends LitElement {
       resize: vertical;
       min-height: 100px;
     }
-    .form-textarea:focus {
+    .form-textarea:focus,
+    .form-input:focus {
       border-color: #409eff;
     }
     .modal-footer {
@@ -279,15 +334,6 @@ export class ReviewPage extends LitElement {
       display: flex;
       justify-content: flex-end;
       gap: 12px;
-    }
-    .btn-default {
-      background: #fff;
-      border: 1px solid #dcdfe6;
-      color: #606266;
-    }
-    .btn-default:hover {
-      border-color: #409eff;
-      color: #409eff;
     }
     .batch-actions {
       display: flex;
@@ -317,12 +363,44 @@ export class ReviewPage extends LitElement {
     .confirm-text strong {
       color: #f56c6c;
     }
+    .remaining-days {
+      font-weight: 500;
+    }
+    .remaining-days.warning {
+      color: #e6a23c;
+    }
+    .remaining-days.danger {
+      color: #f56c6c;
+    }
+    .action-btns {
+      display: flex;
+      gap: 8px;
+    }
+    .item-info {
+      padding: 12px;
+      background: #f5f7fa;
+      border-radius: 6px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      color: #606266;
+    }
+    .item-info strong {
+      color: #303133;
+    }
   `;
 
-  override render() {
+  render() {
     const columns = [
       { key: 'inspectionNo', label: '巡检单号', width: '140px' },
-      { key: 'barnNo', label: '猪舍号', width: '100px' },
+      { key: 'barnNo', label: '畜舍编号', width: '100px' },
+      { key: 'inspectorName', label: '巡检人', width: '100px' },
+      {
+        key: 'inspectionDate',
+        label: '巡检日期',
+        width: '120px',
+        render: (item: Inspection) =>
+          dayjs(item.inspectionDate).format('YYYY-MM-DD'),
+      },
       { key: 'status', label: '状态', width: '100px' },
       {
         key: 'warningStatus',
@@ -333,13 +411,28 @@ export class ReviewPage extends LitElement {
           <warning-badge type="${item.warningStatus}"></warning-badge>
         `,
       },
-      { key: 'currentHandlerName', label: '责任人', width: '100px' },
+      { key: 'currentHandlerName', label: '当前处理人', width: '100px' },
       {
-        key: 'dueDate',
-        label: '到期日期',
+        key: 'remainingDays',
+        label: '剩余天数',
+        width: '100px',
+        render: (item: Inspection) => {
+          const days = item.remainingDays;
+          let className = '';
+          if (days <= 0) className = 'danger';
+          else if (days <= 3) className = 'warning';
+          return html`
+            <span class="remaining-days ${className}">
+              ${days > 0 ? `${days}天` : '已逾期'}
+            </span>
+          `;
+        },
+      },
+      {
+        key: 'actions',
+        label: '操作',
         width: '120px',
-        render: (item: Inspection) =>
-          dayjs(item.dueDate).format('YYYY-MM-DD'),
+        render: (item: Inspection) => this.renderActions(item),
       },
     ];
 
@@ -374,7 +467,7 @@ export class ReviewPage extends LitElement {
           pending: () => html`
             <inspection-list
               .columns="${columns}"
-              .statusOptions="${['待复核', '已归档']}"
+              .statusOptions="${['待复核', '已归档', '已退回']}"
               .showWarningFilter="${true}"
               .showBatchSelect="${true}"
               .loading="${true}"
@@ -403,7 +496,7 @@ export class ReviewPage extends LitElement {
           complete: () => html`
             <inspection-list
               .columns="${columns}"
-              .statusOptions="${['待复核', '已归档']}"
+              .statusOptions="${['待复核', '已归档', '已退回']}"
               .showWarningFilter="${true}"
               .showBatchSelect="${true}"
               .data="${this.listData}"
@@ -437,8 +530,9 @@ export class ReviewPage extends LitElement {
           `,
         })}
 
-        ${this.showReviewModal ? this.renderReviewModal() : ''}
+        ${this.showReviewModal ? this.renderBatchReviewModal() : ''}
         ${this.showOverdueConfirm ? this.renderOverdueConfirm() : ''}
+        ${this.showSingleReviewModal ? this.renderSingleReviewModal() : ''}
 
         <batch-result-modal
           .visible="${this.showResultModal}"
@@ -450,7 +544,26 @@ export class ReviewPage extends LitElement {
     `;
   }
 
-  private renderReviewModal() {
+  private renderActions(item: Inspection) {
+    const canReview = item.status === '待复核';
+
+    return html`
+      <div class="action-btns">
+        ${canReview
+          ? html`
+              <button
+                class="btn btn-success btn-small"
+                @click="${() => this.openSingleReviewModal(item)}"
+              >
+                复核
+              </button>
+            `
+          : ''}
+      </div>
+    `;
+  }
+
+  private renderBatchReviewModal() {
     return html`
       <div class="modal-overlay" @click="${this.closeReviewModal}">
         <div class="modal-content" @click="${(e: Event) => e.stopPropagation()}">
@@ -463,6 +576,25 @@ export class ReviewPage extends LitElement {
           <div class="modal-body">
             <div style="margin-bottom: 16px; color: #606266; font-size: 14px;">
               已选择 <strong>${this.selectedIds.length}</strong> 项进行复核
+            </div>
+            <div class="form-item">
+              <label class="form-label">
+                <span class="required">*</span>处理结果
+              </label>
+              <div class="result-options">
+                ${(['normal', 'lack_feed', 'overdue', 'returned'] as InspectionResult[]).map(
+                  (result) => html`
+                    <div
+                      class="result-option ${result} ${this.reviewResult === result ? 'selected' : ''}"
+                      @click="${() => {
+                        this.reviewResult = result;
+                      }}"
+                    >
+                      ${RESULT_LABELS[result]}
+                    </div>
+                  `
+                )}
+              </div>
             </div>
             <div class="form-item">
               <label class="form-label">复核意见</label>
@@ -481,10 +613,75 @@ export class ReviewPage extends LitElement {
             <button class="btn btn-default" @click="${this.closeReviewModal}">
               取消
             </button>
-            <button
-              class="btn btn-primary"
-              @click="${this.handleBatchReview}"
-            >
+            <button class="btn btn-primary" @click="${this.handleBatchReview}">
+              确认提交
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderSingleReviewModal() {
+    if (!this.currentReviewItem) return '';
+    const item = this.currentReviewItem;
+
+    return html`
+      <div class="modal-overlay" @click="${this.closeSingleReviewModal}">
+        <div class="modal-content" @click="${(e: Event) => e.stopPropagation()}">
+          <div class="modal-header">
+            <h3 class="modal-title">复核巡检单</h3>
+            <button class="close-btn" @click="${this.closeSingleReviewModal}">
+              ×
+            </button>
+          </div>
+          <div class="modal-body">
+            <div class="item-info">
+              <div><strong>巡检单号：</strong>${item.inspectionNo}</div>
+              <div><strong>畜舍编号：</strong>${item.barnNo}</div>
+              <div><strong>巡检人：</strong>${item.inspectorName}</div>
+              <div><strong>当前状态：</strong>${item.status}</div>
+              ${item.result
+                ? html`<div><strong>核验结果：</strong>${RESULT_LABELS[item.result]}</div>`
+                : ''}
+            </div>
+            <div class="form-item">
+              <label class="form-label">
+                <span class="required">*</span>处理结果
+              </label>
+              <div class="result-options">
+                ${(['normal', 'lack_feed', 'overdue', 'returned'] as InspectionResult[]).map(
+                  (result) => html`
+                    <div
+                      class="result-option ${result} ${this.singleReviewResult === result ? 'selected' : ''}"
+                      @click="${() => {
+                        this.singleReviewResult = result;
+                      }}"
+                    >
+                      ${RESULT_LABELS[result]}
+                    </div>
+                  `
+                )}
+              </div>
+            </div>
+            <div class="form-item">
+              <label class="form-label">复核意见</label>
+              <textarea
+                class="form-textarea"
+                placeholder="请输入复核意见"
+                .value="${this.singleReviewOpinion}"
+                @input="${(e: Event) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  this.singleReviewOpinion = target.value;
+                }}"
+              ></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-default" @click="${this.closeSingleReviewModal}">
+              取消
+            </button>
+            <button class="btn btn-primary" @click="${this.handleSingleReview}">
               确认提交
             </button>
           </div>
@@ -512,6 +709,18 @@ export class ReviewPage extends LitElement {
               <p style="color: #909399; font-size: 13px; margin-top: 12px;">
                 此操作将模拟逾期处理流程，系统会逐条返回拦截结果。
               </p>
+            </div>
+            <div class="form-item" style="margin-top: 16px;">
+              <label class="form-label">备注说明</label>
+              <textarea
+                class="form-textarea"
+                placeholder="请输入备注说明（可选）"
+                .value="${this.overdueRemark}"
+                @input="${(e: Event) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  this.overdueRemark = target.value;
+                }}"
+              ></textarea>
             </div>
           </div>
           <div class="modal-footer">
@@ -550,6 +759,7 @@ export class ReviewPage extends LitElement {
       return;
     }
     this.reviewOpinion = '';
+    this.reviewResult = 'normal';
     this.showReviewModal = true;
   }
 
@@ -557,11 +767,24 @@ export class ReviewPage extends LitElement {
     this.showReviewModal = false;
   }
 
+  private openSingleReviewModal(item: Inspection) {
+    this.currentReviewItem = item;
+    this.singleReviewOpinion = '';
+    this.singleReviewResult = 'normal';
+    this.showSingleReviewModal = true;
+  }
+
+  private closeSingleReviewModal() {
+    this.showSingleReviewModal = false;
+    this.currentReviewItem = null;
+  }
+
   private openOverdueConfirm() {
     if (this.selectedIds.length === 0) {
       alert('请先选择要推进的巡检单');
       return;
     }
+    this.overdueRemark = '';
     this.showOverdueConfirm = true;
   }
 
@@ -572,8 +795,8 @@ export class ReviewPage extends LitElement {
   private async handleBatchReview() {
     try {
       const result = await inspectionApi.batchReview({
-        ids: this.selectedIds.map(id => Number(id)),
-        result: '通过',
+        ids: this.selectedIds.map((id) => Number(id)),
+        result: this.reviewResult,
         remark: this.reviewOpinion,
       });
       this.batchResult = result;
@@ -582,14 +805,33 @@ export class ReviewPage extends LitElement {
       this.store.refreshData();
     } catch (error) {
       console.error('批量复核失败:', error);
-      alert('批量复核失败');
+      alert('批量复核失败：' + (error as Error).message);
+    }
+  }
+
+  private async handleSingleReview() {
+    if (!this.currentReviewItem) return;
+
+    try {
+      await inspectionApi.reviewInspection(this.currentReviewItem.id, {
+        result: this.singleReviewResult,
+        remark: this.singleReviewOpinion,
+        version: this.currentReviewItem.version,
+      });
+      this.closeSingleReviewModal();
+      this.store.refreshData();
+      alert('复核成功');
+    } catch (error) {
+      console.error('复核失败:', error);
+      alert('复核失败：' + (error as Error).message);
     }
   }
 
   private async handleBatchPushOverdue() {
     try {
       const result = await inspectionApi.batchPushOverdue({
-        ids: this.selectedIds.map(id => Number(id)),
+        ids: this.selectedIds.map((id) => Number(id)),
+        remark: this.overdueRemark || undefined,
       });
       this.batchResult = result;
       this.showResultModal = true;
@@ -597,7 +839,7 @@ export class ReviewPage extends LitElement {
       this.store.refreshData();
     } catch (error) {
       console.error('批量逾期推进失败:', error);
-      alert('批量逾期推进失败');
+      alert('批量逾期推进失败：' + (error as Error).message);
     }
   }
 
@@ -605,7 +847,7 @@ export class ReviewPage extends LitElement {
     this.showResultModal = false;
     this.batchResult = null;
     this.selectedIds = [];
-    const listEl = this.shadowRoot?.querySelector('inspection-list');
+    const listEl = (this as any).shadowRoot?.querySelector('inspection-list');
     if (listEl) {
       (listEl as unknown as { clearSelectedIds: () => void }).clearSelectedIds();
     }
@@ -616,12 +858,12 @@ export class ReviewPage extends LitElement {
       return { normal: 0, warning: 0, danger: 0, total: 0 };
     }
     const list = this.listData.list.filter(
-      (item) => item.status === '待复核'
+      (item: Inspection) => item.status === '待复核'
     );
     return {
-      normal: list.filter((item) => item.warningStatus === '正常').length,
-      warning: list.filter((item) => item.warningStatus === '临期').length,
-      danger: list.filter((item) => item.warningStatus === '逾期').length,
+      normal: list.filter((item: Inspection) => item.warningStatus === '正常').length,
+      warning: list.filter((item: Inspection) => item.warningStatus === '临期').length,
+      danger: list.filter((item: Inspection) => item.warningStatus === '逾期').length,
       total: list.length,
     };
   }

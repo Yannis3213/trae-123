@@ -10,18 +10,15 @@ from app.models import User
 from app.schemas import (
     InspectionCreate,
     InspectionUpdate,
-    InspectionListItem,
-    InspectionDetailResponse,
+    SubmitRequest,
     VerifyRequest,
     ReviewRequest,
     ReturnRequest,
     BatchVerifyRequest,
     BatchReviewRequest,
     BatchRequest,
-    AttachmentResponse,
-    ProcessingRecordResponse,
-    AuditNoteResponse,
-    ExceptionReasonResponse,
+    InspectionListItem,
+    InspectionDetailResponse,
 )
 from app.services.inspection_service import InspectionService
 
@@ -29,13 +26,11 @@ from app.services.inspection_service import InspectionService
 def _enrich_list_item(service: InspectionService, item):
     warning_status = service.calculate_warning_status(item.due_date, item.status)
     remaining_days = service.calculate_remaining_days(item.due_date, item.status)
-    inspector_name = service.get_inspector_name(item)
     attachments_count = service.get_attachments_count(item)
 
     item_dict = {c.name: getattr(item, c.name) for c in item.__table__.columns}
     item_dict["warning_status"] = warning_status
     item_dict["remaining_days"] = remaining_days
-    item_dict["inspector_name"] = inspector_name
     item_dict["attachments_count"] = attachments_count
     return item_dict
 
@@ -47,6 +42,13 @@ def _enrich_detail(service: InspectionService, item, user: User):
     item_dict = {c.name: getattr(item, c.name) for c in item.__table__.columns}
     item_dict["warning_status"] = warning_status
     item_dict["remaining_days"] = remaining_days
+
+    from app.schemas import (
+        AttachmentResponse,
+        ProcessingRecordResponse,
+        AuditNoteResponse,
+        ExceptionReasonResponse,
+    )
 
     item_dict["attachments"] = [
         AttachmentResponse.model_validate(a).model_dump() for a in item.attachments
@@ -63,7 +65,6 @@ def _enrich_detail(service: InspectionService, item, user: User):
 
     item_dict["audit_notes"] = [
         AuditNoteResponse.model_validate(n).model_dump() for n in item.audit_notes
-        if n.note_type != "internal" or user.role in ["兽医主管", "场长"]
     ]
 
     item_dict["exception_reasons"] = [
@@ -87,310 +88,278 @@ async def list_inspections(
     current_user: User = Dependency(get_current_user),
 ) -> Response:
     service = InspectionService(db)
-    user_id = current_user.id if role and role == current_user.role else None
 
     items, total = await service.list_inspections(
         status=status,
         role=role,
-        user_id=user_id,
         start_date=start_date,
         end_date=end_date,
         barn_no=barn_no,
         warning_status=warning_status,
         page=page,
         page_size=page_size,
+        current_user=current_user,
     )
 
-    enriched_items = []
-    for item in items:
-        item_dict = _enrich_list_item(service, item)
-        enriched_items.append(InspectionListItem(**item_dict).model_dump())
+    enriched_items = [_enrich_list_item(service, item) for item in items]
+    validated_items = [InspectionListItem(**item) for item in enriched_items]
 
-    return paginated(data=enriched_items, total=total, page=page, page_size=page_size)
+    return paginated(
+        data=[item.model_dump() for item in validated_items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
-@get("/{inspection_id:int}", description="巡检单详情查询，包含所有关联数据")
+@get("/{inspection_id:int}", description="获取巡检单详情，包含附件、处理记录、审计备注、异常原因")
 async def get_inspection_detail(
     inspection_id: int,
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
     service = InspectionService(db)
-    inspection = await service.get_by_id(inspection_id)
+    inspection = await service.get_inspection_by_id(inspection_id)
 
     if not inspection:
-        return error(code=404, message=f"巡检单 {inspection_id} 不存在")
+        return error(code=404, message="巡检单不存在")
 
-    inspection_dict = _enrich_detail(service, inspection, current_user)
-    data = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=data)
+    if current_user.role == InspectionService.ROLE_FEEDER:
+        if inspection.inspector_id != current_user.id:
+            return error(code=403, message="越权访问：无权查看此单据")
+
+    enriched = _enrich_detail(service, inspection, current_user)
+    detail = InspectionDetailResponse(**enriched)
+
+    return success(data=detail.model_dump(), message="获取详情成功")
 
 
-@post("/", description="创建巡检单（饲养员）")
+@post("/", description="创建巡检单草稿（饲养员）")
 async def create_inspection(
-    data: InspectionCreate,
+    data: InspectionCreate = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
-    if current_user.role != "饲养员":
-        return error(code=400, message="仅饲养员可创建巡检单")
-
     service = InspectionService(db)
-    inspection = await service.create(
-        data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
 
-    inspection_dict = _enrich_detail(service, inspection, current_user)
-    result = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=result, message="创建成功")
+    try:
+        inspection = await service.create_inspection(data, current_user)
+        await db.commit()
+        await db.refresh(inspection)
+
+        enriched = _enrich_detail(service, inspection, current_user)
+        detail = InspectionDetailResponse(**enriched)
+
+        return success(data=detail.model_dump(), message="创建成功")
+    except ValueError as e:
+        return error(code=400, message=str(e))
 
 
 @put("/{inspection_id:int}", description="更新巡检单草稿")
 async def update_inspection(
     inspection_id: int,
-    data: InspectionUpdate,
+    data: InspectionUpdate = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
     service = InspectionService(db)
-    inspection = await service.get_by_id(inspection_id)
+    inspection = await service.get_inspection_by_id(inspection_id)
 
     if not inspection:
-        return error(code=404, message=f"巡检单 {inspection_id} 不存在")
+        return error(code=404, message="巡检单不存在")
 
-    updated, err = await service.update_draft(
-        inspection,
-        data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
-    if err:
-        return error(code=400, message=err)
+    try:
+        updated = await service.update_inspection(inspection, data, current_user)
+        await db.commit()
+        await db.refresh(updated)
 
-    inspection_dict = _enrich_detail(service, updated, current_user)
-    result = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=result, message="更新成功")
+        enriched = _enrich_detail(service, updated, current_user)
+        detail = InspectionDetailResponse(**enriched)
+
+        return success(data=detail.model_dump(), message="更新成功")
+    except ValueError as e:
+        return error(code=400, message=str(e))
 
 
 @post("/{inspection_id:int}/submit", description="提交巡检单（草稿→待核验）")
 async def submit_inspection(
     inspection_id: int,
+    data: SubmitRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
     service = InspectionService(db)
-    inspection = await service.get_by_id(inspection_id)
+    inspection = await service.get_inspection_by_id(inspection_id)
 
     if not inspection:
-        return error(code=404, message=f"巡检单 {inspection_id} 不存在")
+        return error(code=404, message="巡检单不存在")
 
-    updated, err = await service.submit(
-        inspection,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
-    if err:
-        return error(code=400, message=err)
+    vet = await service.get_user_by_role(InspectionService.ROLE_VET_SUPERVISOR)
+    if not vet:
+        return error(code=500, message="系统错误：未配置兽医主管账号")
 
-    inspection_dict = _enrich_detail(service, updated, current_user)
-    result = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=result, message="提交成功")
+    farm_manager = await service.get_user_by_role(InspectionService.ROLE_FARM_MANAGER)
+    if not farm_manager:
+        return error(code=500, message="系统错误：未配置场长账号")
+
+    try:
+        updated = await service.submit_inspection(inspection, data, current_user, vet, farm_manager)
+        await db.commit()
+        await db.refresh(updated)
+
+        enriched = _enrich_detail(service, updated, current_user)
+        detail = InspectionDetailResponse(**enriched)
+
+        return success(data=detail.model_dump(), message="提交成功，等待兽医主管核验")
+    except ValueError as e:
+        return error(code=400, message=str(e))
 
 
-@post("/{inspection_id:int}/verify", description="兽医主管核验（待核验→核验中→待复核）")
+@post("/{inspection_id:int}/verify", description="兽医主管核验（待核验/核验中→待复核）")
 async def verify_inspection(
     inspection_id: int,
-    data: VerifyRequest,
+    data: VerifyRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
     service = InspectionService(db)
-    inspection = await service.get_by_id(inspection_id)
 
+    if current_user.role != InspectionService.ROLE_VET_SUPERVISOR:
+        return error(code=403, message="越权操作：仅兽医主管可执行核验")
+
+    inspection = await service.get_inspection_by_id(inspection_id)
     if not inspection:
-        return error(code=404, message=f"巡检单 {inspection_id} 不存在")
+        return error(code=404, message="巡检单不存在")
 
-    updated, err = await service.verify(
-        inspection,
-        data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
-    if err:
-        return error(code=400, message=err)
+    try:
+        updated = await service.verify_inspection(inspection, data, current_user)
+        await db.commit()
+        await db.refresh(updated)
 
-    inspection_dict = _enrich_detail(service, updated, current_user)
-    result = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=result, message="核验成功")
+        enriched = _enrich_detail(service, updated, current_user)
+        detail = InspectionDetailResponse(**enriched)
+
+        return success(data=detail.model_dump(), message="核验完成")
+    except ValueError as e:
+        return error(code=400, message=str(e))
 
 
 @post("/{inspection_id:int}/review", description="场长复核（待复核→已归档/已退回）")
 async def review_inspection(
     inspection_id: int,
-    data: ReviewRequest,
+    data: ReviewRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
     service = InspectionService(db)
-    inspection = await service.get_by_id(inspection_id)
 
+    if current_user.role != InspectionService.ROLE_FARM_MANAGER:
+        return error(code=403, message="越权操作：仅场长可执行复核")
+
+    inspection = await service.get_inspection_by_id(inspection_id)
     if not inspection:
-        return error(code=404, message=f"巡检单 {inspection_id} 不存在")
+        return error(code=404, message="巡检单不存在")
 
-    updated, err = await service.review(
-        inspection,
-        data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
-    if err:
-        return error(code=400, message=err)
+    try:
+        updated = await service.review_inspection(inspection, data, current_user)
+        await db.commit()
+        await db.refresh(updated)
 
-    inspection_dict = _enrich_detail(service, updated, current_user)
-    result = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=result, message="复核成功")
+        enriched = _enrich_detail(service, updated, current_user)
+        detail = InspectionDetailResponse(**enriched)
+
+        result_msg = "复核通过，已归档" if data.result != "returned" else "已退回补正"
+        return success(data=detail.model_dump(), message=result_msg)
+    except ValueError as e:
+        return error(code=400, message=str(e))
 
 
-@post("/{inspection_id:int}/return", description="退回补正（任何状态→草稿）")
+@post("/{inspection_id:int}/return", description="退回补正")
 async def return_inspection(
     inspection_id: int,
-    data: ReturnRequest,
+    data: ReturnRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
-    if current_user.role not in ["兽医主管", "场长"]:
-        return error(code=400, message="仅兽医主管和场长可执行退回操作")
-
     service = InspectionService(db)
-    inspection = await service.get_by_id(inspection_id)
 
+    if current_user.role not in [InspectionService.ROLE_VET_SUPERVISOR, InspectionService.ROLE_FARM_MANAGER]:
+        return error(code=403, message="越权操作：仅兽医主管或场长可执行退回")
+
+    inspection = await service.get_inspection_by_id(inspection_id)
     if not inspection:
-        return error(code=404, message=f"巡检单 {inspection_id} 不存在")
+        return error(code=404, message="巡检单不存在")
 
-    updated, err = await service.return_inspection(
-        inspection,
-        data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
-    if err:
-        return error(code=400, message=err)
+    try:
+        updated = await service.return_inspection(inspection, data, current_user)
+        await db.commit()
+        await db.refresh(updated)
 
-    inspection_dict = _enrich_detail(service, updated, current_user)
-    result = InspectionDetailResponse(**inspection_dict).model_dump()
-    return success(data=result, message="退回成功")
+        enriched = _enrich_detail(service, updated, current_user)
+        detail = InspectionDetailResponse(**enriched)
+
+        return success(data=detail.model_dump(), message="已退回补正")
+    except ValueError as e:
+        return error(code=400, message=str(e))
 
 
-@post("/batch/verify", description="批量核验，逐条返回成功/失败原因")
+@post("/batch/verify", description="批量核验（兽医主管）")
 async def batch_verify(
-    data: BatchVerifyRequest,
+    data: BatchVerifyRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
-    if current_user.role != "兽医主管":
-        return error(code=400, message="仅兽医主管可执行批量核验")
-
-    if not data.ids:
-        return error(code=400, message="请选择要核验的巡检单")
-
     service = InspectionService(db)
-    verify_data = VerifyRequest(
-        result=data.result,
-        remark=data.remark,
-        version=2,
-    )
-    results = await service.batch_verify(
-        data.ids,
-        verify_data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
 
-    results_dicts = [r.model_dump() for r in results]
-    success_count = sum(1 for r in results if r.success)
-    failed_count = len(results) - success_count
+    if current_user.role != InspectionService.ROLE_VET_SUPERVISOR:
+        return error(code=403, message="越权操作：仅兽医主管可执行批量核验")
 
+    result = await service.batch_verify(data.ids, data.result, data.remark, current_user)
     return batch_response(
-        results=results_dicts,
-        success_count=success_count,
-        failed_count=failed_count,
+        results=result["results"],
+        success_count=result["success_count"],
+        failed_count=result["failed_count"],
+        message="批量核验完成",
     )
 
 
-@post("/batch/review", description="批量复核，逐条返回成功/失败原因")
+@post("/batch/review", description="批量复核（场长）")
 async def batch_review(
-    data: BatchReviewRequest,
+    data: BatchReviewRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
-    if current_user.role != "场长":
-        return error(code=400, message="仅场长可执行批量复核")
-
-    if not data.ids:
-        return error(code=400, message="请选择要复核的巡检单")
-
     service = InspectionService(db)
-    review_data = ReviewRequest(
-        result=data.result,
-        remark=data.remark,
-        version=3,
-    )
-    results = await service.batch_review(
-        data.ids,
-        review_data,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
 
-    results_dicts = [r.model_dump() for r in results]
-    success_count = sum(1 for r in results if r.success)
-    failed_count = len(results) - success_count
+    if current_user.role != InspectionService.ROLE_FARM_MANAGER:
+        return error(code=403, message="越权操作：仅场长可执行批量复核")
 
+    result = await service.batch_review(data.ids, data.result, data.remark, current_user)
     return batch_response(
-        results=results_dicts,
-        success_count=success_count,
-        failed_count=failed_count,
+        results=result["results"],
+        success_count=result["success_count"],
+        failed_count=result["failed_count"],
+        message="批量复核完成",
     )
 
 
-@post("/batch/push-overdue", description="逾期批量推进，逐条返回拦截结果")
+@post("/batch/push-overdue", description="逾期批量推进")
 async def batch_push_overdue(
-    data: BatchRequest,
+    data: BatchRequest = Body(),
     db: AsyncSession = Dependency(get_db_session),
     current_user: User = Dependency(get_current_user),
 ) -> Response:
-    if current_user.role not in ["兽医主管", "场长"]:
-        return error(code=400, message="仅兽医主管和场长可执行逾期推进")
-
-    if not data.ids:
-        return error(code=400, message="请选择要推进的巡检单")
-
     service = InspectionService(db)
-    results = await service.batch_push_overdue(
-        data.ids,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
-        user_role=current_user.role,
-    )
 
-    results_dicts = [r.model_dump() for r in results]
-    success_count = sum(1 for r in results if r.success)
-    failed_count = len(results) - success_count
+    if current_user.role not in [InspectionService.ROLE_VET_SUPERVISOR, InspectionService.ROLE_FARM_MANAGER]:
+        return error(code=403, message="越权操作：仅兽医主管或场长可执行批量逾期推进")
 
+    result = await service.batch_push_overdue(data.ids, data.remark, current_user)
     return batch_response(
-        results=results_dicts,
-        success_count=success_count,
-        failed_count=failed_count,
+        results=result["results"],
+        success_count=result["success_count"],
+        failed_count=result["failed_count"],
+        message="批量逾期推进完成",
     )
 
 
@@ -409,4 +378,5 @@ inspections_router = Router(
         batch_review,
         batch_push_overdue,
     ],
+    tags=["养殖巡检单"],
 )

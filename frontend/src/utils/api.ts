@@ -1,5 +1,4 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
-import type { ApiResponse, User } from '../types';
 import type {
   Inspection,
   FilterParams,
@@ -7,17 +6,60 @@ import type {
   CreateInspectionForm,
   UpdateInspectionForm,
   BatchResult,
-  Attachment,
-  ProcessingRecord,
   LoginParams,
   UserInfo,
+  InspectionResult,
 } from '../types/inspection';
 
 const TOKEN_KEY = 'auth_token';
 const USER_KEY = 'current_user';
 
+function toSnakeCase(str: string): string {
+  return str.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+function toSnakeCaseObject(obj: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const key in obj) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      const value = obj[key];
+      const snakeKey = toSnakeCase(key);
+      if (Array.isArray(value)) {
+        result[snakeKey] = value;
+      } else if (typeof value === 'object' && value !== null) {
+        result[snakeKey] = toSnakeCaseObject(value as Record<string, unknown>);
+      } else {
+        result[snakeKey] = value;
+      }
+    }
+  }
+  return result;
+}
+
+function toCamelCase(str: string): string {
+  return str.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+
+function toCamelCaseObject(obj: unknown): unknown {
+  if (Array.isArray(obj)) {
+    return obj.map((item) => toCamelCaseObject(item));
+  }
+  if (typeof obj === 'object' && obj !== null) {
+    const result: Record<string, unknown> = {};
+    for (const key in obj as Record<string, unknown>) {
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        const value = (obj as Record<string, unknown>)[key];
+        const camelKey = toCamelCase(key);
+        result[camelKey] = toCamelCaseObject(value);
+      }
+    }
+    return result;
+  }
+  return obj;
+}
+
 const api: AxiosInstance = axios.create({
-  baseURL: 'http://localhost:8003/api',
+  baseURL: '/api',
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json',
@@ -36,6 +78,12 @@ api.interceptors.request.use(
     return Promise.reject(error);
   }
 );
+
+interface ApiResponse<T = unknown> {
+  code: number;
+  message: string;
+  data: T;
+}
 
 api.interceptors.response.use(
   (response: AxiosResponse<ApiResponse>) => {
@@ -72,24 +120,81 @@ api.interceptors.response.use(
 );
 
 export const request = <T = unknown>(config: AxiosRequestConfig): Promise<T> => {
-  return api.request<unknown, AxiosResponse<ApiResponse<T>>>(config).then((res) => res.data.data);
+  return api.request<unknown, AxiosResponse<ApiResponse<T>>>(config).then((res) => {
+    const data = res.data.data;
+    return toCamelCaseObject(data) as T;
+  });
 };
 
 export const get = <T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> => {
-  return request<T>({ ...config, method: 'GET', url });
+  let finalConfig = config;
+  if (config?.params) {
+    finalConfig = {
+      ...config,
+      params: toSnakeCaseObject(config.params as Record<string, unknown>),
+    };
+  }
+  return request<T>({ ...finalConfig, method: 'GET', url });
 };
 
 export const post = <T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
-  return request<T>({ ...config, method: 'POST', url, data });
+  let finalData = data;
+  if (data && typeof data === 'object') {
+    finalData = toSnakeCaseObject(data as Record<string, unknown>);
+  }
+  return request<T>({ ...config, method: 'POST', url, data: finalData });
 };
 
 export const put = <T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
-  return request<T>({ ...config, method: 'PUT', url, data });
+  let finalData = data;
+  if (data && typeof data === 'object') {
+    finalData = toSnakeCaseObject(data as Record<string, unknown>);
+  }
+  return request<T>({ ...config, method: 'PUT', url, data: finalData });
 };
 
 export const del = <T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> => {
   return request<T>({ ...config, method: 'DELETE', url });
 };
+
+interface BackendPageResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+function transformPageResult<T>(backend: BackendPageResult<T>): PageResult<T> {
+  return {
+    list: backend.items,
+    total: backend.total,
+    page: backend.page,
+    pageSize: backend.pageSize,
+    totalPages: backend.totalPages,
+  };
+}
+
+interface BackendBatchResult {
+  results: Array<{
+    id: number;
+    inspectionNo: string;
+    success: boolean;
+    message?: string;
+    error?: string;
+  }>;
+  successCount: number;
+  failedCount: number;
+}
+
+function transformBatchResult(backend: BackendBatchResult): BatchResult {
+  return {
+    results: backend.results,
+    successCount: backend.successCount,
+    failedCount: backend.failedCount,
+    total: backend.successCount + backend.failedCount,
+  };
+}
 
 export const authApi = {
   login(params: LoginParams): Promise<UserInfo> {
@@ -103,7 +208,7 @@ export const authApi = {
 
 export const inspectionApi = {
   getInspections(params?: FilterParams): Promise<PageResult<Inspection>> {
-    return get<PageResult<Inspection>>('/inspections', { params });
+    return get<BackendPageResult<Inspection>>('/inspections', { params }).then(transformPageResult);
   },
 
   getInspectionDetail(id: string | number): Promise<Inspection> {
@@ -124,55 +229,35 @@ export const inspectionApi = {
 
   verifyInspection(
     id: string | number,
-    data: { result: string; remark?: string; version: number }
+    data: { result: InspectionResult; remark?: string; abnormalReason?: string; abnormalDetail?: string; version: number }
   ): Promise<Inspection> {
     return post<Inspection>(`/inspections/${id}/verify`, data);
   },
 
   reviewInspection(
     id: string | number,
-    data: { result: string; remark?: string; version: number }
+    data: { result: InspectionResult; remark?: string; version: number }
   ): Promise<Inspection> {
     return post<Inspection>(`/inspections/${id}/review`, data);
   },
 
   returnInspection(
     id: string | number,
-    data: { remark: string; version: number }
+    data: { remark: string; abnormalReason?: string; version: number }
   ): Promise<Inspection> {
     return post<Inspection>(`/inspections/${id}/return`, data);
   },
 
-  batchVerify(data: { ids: number[]; result: string; remark?: string }): Promise<BatchResult> {
-    return post<BatchResult>('/inspections/batch/verify', data);
+  batchVerify(data: { ids: number[]; result: InspectionResult; remark?: string }): Promise<BatchResult> {
+    return post<BackendBatchResult>('/inspections/batch/verify', data).then(transformBatchResult);
   },
 
-  batchReview(data: { ids: number[]; result: string; remark?: string }): Promise<BatchResult> {
-    return post<BatchResult>('/inspections/batch/review', data);
+  batchReview(data: { ids: number[]; result: InspectionResult; remark?: string }): Promise<BatchResult> {
+    return post<BackendBatchResult>('/inspections/batch/review', data).then(transformBatchResult);
   },
 
   batchPushOverdue(data: { ids: number[]; remark?: string }): Promise<BatchResult> {
-    return post<BatchResult>('/inspections/batch/push-overdue', data);
-  },
-};
-
-export const attachmentApi = {
-  uploadAttachment(data: FormData): Promise<Attachment> {
-    return post<Attachment>('/attachments', data, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-  },
-
-  getAttachments(inspectionId: string | number): Promise<Attachment[]> {
-    return get<Attachment[]>(`/attachments/inspection/${inspectionId}`);
-  },
-};
-
-export const recordApi = {
-  getProcessingRecords(inspectionId: string | number): Promise<ProcessingRecord[]> {
-    return get<ProcessingRecord[]>(`/records/inspection/${inspectionId}`);
+    return post<BackendBatchResult>('/inspections/batch/push-overdue', data).then(transformBatchResult);
   },
 };
 

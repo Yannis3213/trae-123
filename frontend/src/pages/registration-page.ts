@@ -10,9 +10,9 @@ import type {
   FilterParams,
   PageResult,
   CreateInspectionForm,
+  UpdateInspectionForm,
 } from '../types/inspection';
 import '../components/inspection-list';
-import '../components/evidence-upload';
 import '../components/status-badge';
 import '../components/warning-badge';
 
@@ -26,24 +26,22 @@ export class RegistrationPage extends LitElement {
   private showForm = false;
 
   @state()
-  private editingId: string | null = null;
+  private editingId: number | null = null;
+
+  @state()
+  private editingVersion = 1;
 
   @state()
   private formData: Partial<CreateInspectionForm> = {
     inspectionNo: '',
     barnNo: '',
-    inspectorName: '',
     inspectionDate: dayjs().format('YYYY-MM-DD'),
     dueDate: dayjs().add(7, 'day').format('YYYY-MM-DD'),
-    pigCount: 0,
-    feedConsumption: 0,
-    waterConsumption: 0,
-    temperature: 0,
-    humidity: 0,
+    content: '',
+    feedCheck: '',
+    waterCheck: '',
     healthCheck: '',
-    abnormalSituation: '',
-    remarks: '',
-    evidenceUrls: [],
+    environmentCheck: '',
   };
 
   @state()
@@ -53,7 +51,7 @@ export class RegistrationPage extends LitElement {
   private loading = false;
 
   private loadTask = new Task(this, {
-    task: async ([filters, page, pageSize, refreshCounter]: [
+    task: async ([filters, page, pageSize, _refreshCounter]: [
       FilterParams,
       number,
       number,
@@ -91,7 +89,7 @@ export class RegistrationPage extends LitElement {
   @state()
   private currentPageSize = 10;
 
-  static override styles = css`
+  static styles = css`
     .page-container {
       padding: 24px;
       min-height: 100vh;
@@ -143,6 +141,14 @@ export class RegistrationPage extends LitElement {
     .btn:disabled {
       opacity: 0.6;
       cursor: not-allowed;
+    }
+    .btn-small {
+      padding: 4px 12px;
+      font-size: 12px;
+    }
+    .action-btns {
+      display: flex;
+      gap: 8px;
     }
     .form-overlay {
       position: fixed;
@@ -238,49 +244,59 @@ export class RegistrationPage extends LitElement {
       justify-content: flex-end;
       gap: 12px;
     }
-    .warning-icon {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      margin-right: 4px;
+    .remaining-days {
+      font-weight: 500;
     }
-    .warning-icon.danger {
-      background: #f56c6c;
+    .remaining-days.warning {
+      color: #e6a23c;
     }
-    .warning-icon.warning {
-      background: #e6a23c;
+    .remaining-days.danger {
+      color: #f56c6c;
     }
   `;
 
-  override render() {
+  render() {
     const columns = [
       { key: 'inspectionNo', label: '巡检单号', width: '140px' },
-      { key: 'barnNo', label: '猪舍号', width: '100px' },
-      { key: 'status', label: '状态', width: '100px' },
+      { key: 'barnNo', label: '畜舍编号', width: '100px' },
+      { key: 'inspectorName', label: '巡检人', width: '100px' },
       {
-        key: 'warningStatus',
-        label: '预警',
-        width: '80px',
+        key: 'inspectionDate',
+        label: '巡检日期',
+        width: '120px',
+        render: (item: Inspection) =>
+          dayjs(item.inspectionDate).format('YYYY-MM-DD'),
+      },
+      { key: 'status', label: '状态', width: '100px' },
+      { key: 'warningStatus', label: '预警', width: '80px' },
+      {
+        key: 'remainingDays',
+        label: '剩余天数',
+        width: '100px',
         render: (item: Inspection) => {
-          if (item.warningStatus === '正常') return html`<span>-</span>`;
-          return html`<span class="warning-icon ${item.warningStatus === '逾期' ? 'danger' : 'warning'}"></span>
-            <warning-badge type="${item.warningStatus}"></warning-badge>`;
+          const days = item.remainingDays;
+          let className = '';
+          if (days <= 0) className = 'danger';
+          else if (days <= 3) className = 'warning';
+          return html`
+            <span class="remaining-days ${className}">
+              ${days > 0 ? `${days}天` : '已逾期'}
+            </span>
+          `;
         },
       },
       {
-        key: 'createdAt',
-        label: '创建日期',
-        width: '120px',
-        render: (item: Inspection) =>
-          dayjs(item.createdAt).format('YYYY-MM-DD'),
-      },
-      {
         key: 'dueDate',
-        label: '到期日期',
+        label: '截止日期',
         width: '120px',
         render: (item: Inspection) =>
           dayjs(item.dueDate).format('YYYY-MM-DD'),
+      },
+      {
+        key: 'actions',
+        label: '操作',
+        width: '220px',
+        render: (item: Inspection) => this.renderActions(item),
       },
     ];
 
@@ -325,6 +341,42 @@ export class RegistrationPage extends LitElement {
     `;
   }
 
+  private renderActions(item: Inspection) {
+    const canEdit = item.status === '草稿' || item.status === '已退回';
+    const canSubmit = item.status === '草稿' || item.status === '已退回';
+
+    return html`
+      <div class="action-btns">
+        <button
+          class="btn btn-default btn-small"
+          @click="${() => this.handleViewDetailById(item.id)}"
+        >
+          详情
+        </button>
+        ${canEdit
+          ? html`
+              <button
+                class="btn btn-primary btn-small"
+                @click="${() => this.openEditForm(item)}"
+              >
+                编辑
+              </button>
+            `
+          : ''}
+        ${canSubmit
+          ? html`
+              <button
+                class="btn btn-success btn-small"
+                @click="${() => this.handleSubmit(item)}"
+              >
+                提交
+              </button>
+            `
+          : ''}
+      </div>
+    `;
+  }
+
   private renderForm() {
     return html`
       <div class="form-overlay" @click="${this.handleOverlayClick}">
@@ -357,36 +409,18 @@ export class RegistrationPage extends LitElement {
               </div>
               <div class="form-item">
                 <label class="form-label">
-                  <span class="required">*</span>猪舍编号
+                  <span class="required">*</span>畜舍编号
                 </label>
                 <input
                   type="text"
                   class="form-input"
-                  placeholder="请输入猪舍编号"
+                  placeholder="请输入畜舍编号"
                   .value="${this.formData.barnNo || ''}"
                   @input="${(e: Event) => {
                     const target = e.target as HTMLInputElement;
                     this.formData = {
                       ...this.formData,
                       barnNo: target.value,
-                    };
-                  }}"
-                />
-              </div>
-              <div class="form-item">
-                <label class="form-label">
-                  <span class="required">*</span>巡检人
-                </label>
-                <input
-                  type="text"
-                  class="form-input"
-                  placeholder="请输入巡检人"
-                  .value="${this.formData.inspectorName || ''}"
-                  @input="${(e: Event) => {
-                    const target = e.target as HTMLInputElement;
-                    this.formData = {
-                      ...this.formData,
-                      inspectorName: target.value,
                     };
                   }}"
                 />
@@ -410,7 +444,7 @@ export class RegistrationPage extends LitElement {
               </div>
               <div class="form-item">
                 <label class="form-label">
-                  <span class="required">*</span>到期日期
+                  <span class="required">*</span>截止日期
                 </label>
                 <input
                   type="date"
@@ -425,92 +459,56 @@ export class RegistrationPage extends LitElement {
                   }}"
                 />
               </div>
-              <div class="form-item">
-                <label class="form-label">生猪数量</label>
-                <input
-                  type="number"
-                  class="form-input"
-                  placeholder="请输入生猪数量"
-                  .value="${this.formData.pigCount || 0}"
+              <div class="form-item full-width">
+                <label class="form-label">巡检内容</label>
+                <textarea
+                  class="form-textarea"
+                  placeholder="请输入巡检内容"
+                  .value="${this.formData.content || ''}"
                   @input="${(e: Event) => {
-                    const target = e.target as HTMLInputElement;
+                    const target = e.target as HTMLTextAreaElement;
                     this.formData = {
                       ...this.formData,
-                      pigCount: Number(target.value),
+                      content: target.value,
                     };
                   }}"
-                />
+                ></textarea>
               </div>
-              <div class="form-item">
-                <label class="form-label">饲料消耗量(kg)</label>
-                <input
-                  type="number"
-                  class="form-input"
-                  placeholder="请输入饲料消耗量"
-                  .value="${this.formData.feedConsumption || 0}"
+              <div class="form-item full-width">
+                <label class="form-label">饲料检查</label>
+                <textarea
+                  class="form-textarea"
+                  placeholder="请输入饲料检查情况"
+                  .value="${this.formData.feedCheck || ''}"
                   @input="${(e: Event) => {
-                    const target = e.target as HTMLInputElement;
+                    const target = e.target as HTMLTextAreaElement;
                     this.formData = {
                       ...this.formData,
-                      feedConsumption: Number(target.value),
+                      feedCheck: target.value,
                     };
                   }}"
-                />
+                ></textarea>
               </div>
-              <div class="form-item">
-                <label class="form-label">饮水量(L)</label>
-                <input
-                  type="number"
-                  class="form-input"
-                  placeholder="请输入饮水量"
-                  .value="${this.formData.waterConsumption || 0}"
+              <div class="form-item full-width">
+                <label class="form-label">饮水检查</label>
+                <textarea
+                  class="form-textarea"
+                  placeholder="请输入饮水检查情况"
+                  .value="${this.formData.waterCheck || ''}"
                   @input="${(e: Event) => {
-                    const target = e.target as HTMLInputElement;
+                    const target = e.target as HTMLTextAreaElement;
                     this.formData = {
                       ...this.formData,
-                      waterConsumption: Number(target.value),
+                      waterCheck: target.value,
                     };
                   }}"
-                />
-              </div>
-              <div class="form-item">
-                <label class="form-label">温度(°C)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  class="form-input"
-                  placeholder="请输入温度"
-                  .value="${this.formData.temperature || 0}"
-                  @input="${(e: Event) => {
-                    const target = e.target as HTMLInputElement;
-                    this.formData = {
-                      ...this.formData,
-                      temperature: Number(target.value),
-                    };
-                  }}"
-                />
-              </div>
-              <div class="form-item">
-                <label class="form-label">湿度(%)</label>
-                <input
-                  type="number"
-                  class="form-input"
-                  placeholder="请输入湿度"
-                  .value="${this.formData.humidity || 0}"
-                  @input="${(e: Event) => {
-                    const target = e.target as HTMLInputElement;
-                    this.formData = {
-                      ...this.formData,
-                      humidity: Number(target.value),
-                    };
-                  }}"
-                />
+                ></textarea>
               </div>
               <div class="form-item full-width">
                 <label class="form-label">健康检查</label>
                 <textarea
                   class="form-textarea"
-                  placeholder="请描述健康检查情况"
+                  placeholder="请输入健康检查情况"
                   .value="${this.formData.healthCheck || ''}"
                   @input="${(e: Event) => {
                     const target = e.target as HTMLTextAreaElement;
@@ -522,46 +520,19 @@ export class RegistrationPage extends LitElement {
                 ></textarea>
               </div>
               <div class="form-item full-width">
-                <label class="form-label">异常情况</label>
+                <label class="form-label">环境检查</label>
                 <textarea
                   class="form-textarea"
-                  placeholder="请描述异常情况"
-                  .value="${this.formData.abnormalSituation || ''}"
+                  placeholder="请输入环境检查情况"
+                  .value="${this.formData.environmentCheck || ''}"
                   @input="${(e: Event) => {
                     const target = e.target as HTMLTextAreaElement;
                     this.formData = {
                       ...this.formData,
-                      abnormalSituation: target.value,
+                      environmentCheck: target.value,
                     };
                   }}"
                 ></textarea>
-              </div>
-              <div class="form-item full-width">
-                <label class="form-label">备注</label>
-                <textarea
-                  class="form-textarea"
-                  placeholder="请输入备注"
-                  .value="${this.formData.remarks || ''}"
-                  @input="${(e: Event) => {
-                    const target = e.target as HTMLTextAreaElement;
-                    this.formData = {
-                      ...this.formData,
-                      remarks: target.value,
-                    };
-                  }}"
-                ></textarea>
-              </div>
-              <div class="form-item full-width">
-                <label class="form-label">证据上传</label>
-                <evidence-upload
-                  .value="${this.formData.evidenceUrls || []}"
-                  @change="${(e: CustomEvent) => {
-                    this.formData = {
-                      ...this.formData,
-                      evidenceUrls: e.detail.value,
-                    };
-                  }}"
-                ></evidence-upload>
               </div>
             </div>
           </div>
@@ -598,23 +569,40 @@ export class RegistrationPage extends LitElement {
     this.store.navigate(`#/detail/${id}`);
   }
 
+  private handleViewDetailById(id: number) {
+    this.store.navigate(`#/detail/${id}`);
+  }
+
   private openForm() {
     this.editingId = null;
+    this.editingVersion = 1;
     this.formData = {
       inspectionNo: `XJ${dayjs().format('YYYYMMDDHHmmss')}`,
       barnNo: '',
-      inspectorName: this.store.getState().user?.name || '',
       inspectionDate: dayjs().format('YYYY-MM-DD'),
       dueDate: dayjs().add(7, 'day').format('YYYY-MM-DD'),
-      pigCount: 0,
-      feedConsumption: 0,
-      waterConsumption: 0,
-      temperature: 0,
-      humidity: 0,
+      content: '',
+      feedCheck: '',
+      waterCheck: '',
       healthCheck: '',
-      abnormalSituation: '',
-      remarks: '',
-      evidenceUrls: [],
+      environmentCheck: '',
+    };
+    this.showForm = true;
+  }
+
+  private openEditForm(item: Inspection) {
+    this.editingId = item.id;
+    this.editingVersion = item.version;
+    this.formData = {
+      inspectionNo: item.inspectionNo,
+      barnNo: item.barnNo,
+      inspectionDate: item.inspectionDate,
+      dueDate: item.dueDate,
+      content: item.content,
+      feedCheck: item.feedCheck,
+      waterCheck: item.waterCheck,
+      healthCheck: item.healthCheck,
+      environmentCheck: item.environmentCheck,
     };
     this.showForm = true;
   }
@@ -622,6 +610,7 @@ export class RegistrationPage extends LitElement {
   private closeForm() {
     this.showForm = false;
     this.editingId = null;
+    this.editingVersion = 1;
   }
 
   private handleOverlayClick() {
@@ -632,7 +621,6 @@ export class RegistrationPage extends LitElement {
     return !!(
       this.formData.inspectionNo &&
       this.formData.barnNo &&
-      this.formData.inspectorName &&
       this.formData.inspectionDate &&
       this.formData.dueDate
     );
@@ -642,15 +630,20 @@ export class RegistrationPage extends LitElement {
     try {
       const data = this.formData as CreateInspectionForm;
       if (this.editingId) {
-        await inspectionApi.updateInspection(this.editingId, { ...data, version: 1 });
+        const updateData: UpdateInspectionForm = {
+          ...data,
+          version: this.editingVersion,
+        };
+        await inspectionApi.updateInspection(this.editingId, updateData);
       } else {
         await inspectionApi.createInspection(data);
       }
       this.closeForm();
       this.store.refreshData();
+      alert('保存成功');
     } catch (error) {
       console.error('保存草稿失败:', error);
-      alert('保存草稿失败');
+      alert('保存失败：' + (error as Error).message);
     }
   }
 
@@ -663,21 +656,44 @@ export class RegistrationPage extends LitElement {
     try {
       const data = this.formData as CreateInspectionForm;
       let id: number;
-      let version = 1;
+      let version = this.editingVersion;
+
       if (this.editingId) {
-        await inspectionApi.updateInspection(this.editingId, { ...data, version });
-        id = Number(this.editingId);
+        const updateData: UpdateInspectionForm = {
+          ...data,
+          version: this.editingVersion,
+        };
+        const updated = await inspectionApi.updateInspection(this.editingId, updateData);
+        id = updated.id;
+        version = updated.version;
       } else {
         const result = await inspectionApi.createInspection(data);
         id = result.id;
         version = result.version;
       }
+
       await inspectionApi.submitInspection(id, version);
       this.closeForm();
       this.store.refreshData();
+      alert('提交成功');
     } catch (error) {
       console.error('提交核验失败:', error);
-      alert('提交核验失败');
+      alert('提交失败：' + (error as Error).message);
+    }
+  }
+
+  private async handleSubmit(item: Inspection) {
+    if (!confirm(`确定提交巡检单 "${item.inspectionNo}" 进入核验流程？`)) {
+      return;
+    }
+
+    try {
+      await inspectionApi.submitInspection(item.id, item.version);
+      this.store.refreshData();
+      alert('提交成功');
+    } catch (error) {
+      console.error('提交失败:', error);
+      alert('提交失败：' + (error as Error).message);
     }
   }
 }

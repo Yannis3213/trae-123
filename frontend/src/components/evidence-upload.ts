@@ -1,6 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { api } from '../utils/api';
+import api from '../utils/api';
 
 @customElement('evidence-upload')
 export class EvidenceUpload extends LitElement {
@@ -10,7 +10,7 @@ export class EvidenceUpload extends LitElement {
   @state()
   private uploading = false;
 
-  static override styles = css`
+  static styles = css`
     .upload-container {
       display: flex;
       flex-direction: column;
@@ -85,7 +85,7 @@ export class EvidenceUpload extends LitElement {
     }
   `;
 
-  override render() {
+  render() {
     return html`
       <div class="upload-container">
         <div
@@ -108,7 +108,7 @@ export class EvidenceUpload extends LitElement {
           ? html`
               <div class="file-list">
                 ${this.value.map(
-                  (url, index) => html`
+                  (url: string, index: number) => html`
                     <div class="file-item">
                       <img src="${url}" alt="证据图片" />
                       <button
@@ -129,7 +129,7 @@ export class EvidenceUpload extends LitElement {
 
   private handleClick() {
     if (this.uploading) return;
-    this.shadowRoot?.getElementById('file-input')?.click();
+    (this as any).shadowRoot?.getElementById('file-input')?.click();
   }
 
   private async handleFileChange(e: Event) {
@@ -146,12 +146,12 @@ export class EvidenceUpload extends LitElement {
         newUrls.push(result.url);
       }
       this.value = newUrls;
-      this.dispatchEvent(
+      (this as any).dispatchEvent(
         new CustomEvent('change', { detail: { value: newUrls } })
       );
     } catch (error) {
       console.error('上传失败:', error);
-      this.dispatchEvent(
+      (this as any).dispatchEvent(
         new CustomEvent('error', { detail: { error } })
       );
     } finally {
@@ -165,7 +165,7 @@ export class EvidenceUpload extends LitElement {
     const newValue = [...this.value];
     newValue.splice(index, 1);
     this.value = newValue;
-    this.dispatchEvent(
+    (this as any).dispatchEvent(
       new CustomEvent('change', { detail: { value: newValue } })
     );
   }

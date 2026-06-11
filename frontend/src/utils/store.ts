@@ -9,8 +9,6 @@ export interface AppState {
   refreshCounter: number;
 }
 
-export const appContext = createContext<AppState>('app-state');
-
 export const initialState: AppState = {
   user: null,
   token: localStorage.getItem('token'),

@@ -24,6 +24,7 @@
     "useDefineForClassFields": false,
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "moduleDetection": "auto",
     "noEmit": true,
     "baseUrl": ".",
     "paths": {

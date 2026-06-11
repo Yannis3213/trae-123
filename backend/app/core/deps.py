@@ -48,7 +48,6 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
 
 async def get_current_user(
     connection: ASGIConnection,
-    db_session: AsyncSession
 ) -> User:
     authorization = connection.headers.get("Authorization")
     if not authorization:
@@ -69,12 +68,12 @@ async def get_current_user(
     except JWTError:
         raise NotAuthorizedException("认证令牌已过期或无效")
 
-    result = await db_session.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise NotAuthorizedException("用户不存在")
-
-    return user
+    async with async_session_factory() as db_session:
+        result = await db_session.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        if user is None:
+            raise NotAuthorizedException("用户不存在")
+        return user
 
 
 class RoleChecker:

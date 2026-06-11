@@ -10,8 +10,9 @@ import type {
   FilterParams,
   PageResult,
   BatchResult,
-  WarningStatus,
+  InspectionResult,
 } from '../types/inspection';
+import { RESULT_LABELS } from '../types/inspection';
 import '../components/inspection-list';
 import '../components/batch-result-modal';
 import '../components/status-badge';
@@ -27,10 +28,31 @@ export class VerificationPage extends LitElement {
   private selectedIds: string[] = [];
 
   @state()
-  private showOpinionModal = false;
+  private showVerifyModal = false;
 
   @state()
-  private verificationOpinion = '';
+  private verifyOpinion = '';
+
+  @state()
+  private verifyResult: InspectionResult = 'normal';
+
+  @state()
+  private showSingleVerifyModal = false;
+
+  @state()
+  private currentVerifyItem: Inspection | null = null;
+
+  @state()
+  private singleVerifyOpinion = '';
+
+  @state()
+  private singleVerifyResult: InspectionResult = 'normal';
+
+  @state()
+  private singleAbnormalReason = '';
+
+  @state()
+  private singleAbnormalDetail = '';
 
   @state()
   private showResultModal = false;
@@ -45,7 +67,7 @@ export class VerificationPage extends LitElement {
   private loading = false;
 
   private loadTask = new Task(this, {
-    task: async ([filters, page, pageSize, refreshCounter]: [
+    task: async ([filters, page, pageSize, _refreshCounter]: [
       FilterParams,
       number,
       number,
@@ -83,7 +105,7 @@ export class VerificationPage extends LitElement {
   @state()
   private currentPageSize = 10;
 
-  static override styles = css`
+  static styles = css`
     .page-container {
       padding: 24px;
       min-height: 100vh;
@@ -156,6 +178,26 @@ export class VerificationPage extends LitElement {
       opacity: 0.6;
       cursor: not-allowed;
     }
+    .btn-success {
+      background: #67c23a;
+      color: #fff;
+    }
+    .btn-success:hover {
+      background: #85ce61;
+    }
+    .btn-default {
+      background: #fff;
+      border: 1px solid #dcdfe6;
+      color: #606266;
+    }
+    .btn-default:hover {
+      border-color: #409eff;
+      color: #409eff;
+    }
+    .btn-small {
+      padding: 4px 12px;
+      font-size: 12px;
+    }
     .remaining-days {
       font-weight: 500;
     }
@@ -180,9 +222,10 @@ export class VerificationPage extends LitElement {
     .modal-content {
       background: #fff;
       border-radius: 8px;
-      width: 500px;
+      width: 560px;
       display: flex;
       flex-direction: column;
+      max-height: 90vh;
     }
     .modal-header {
       padding: 16px 24px;
@@ -209,17 +252,71 @@ export class VerificationPage extends LitElement {
     }
     .modal-body {
       padding: 24px;
+      overflow-y: auto;
+      flex: 1;
     }
     .form-item {
       display: flex;
       flex-direction: column;
       gap: 8px;
+      margin-bottom: 16px;
+    }
+    .form-item:last-child {
+      margin-bottom: 0;
     }
     .form-label {
       font-size: 14px;
       color: #606266;
     }
-    .form-textarea {
+    .form-label .required {
+      color: #f56c6c;
+      margin-right: 4px;
+    }
+    .result-options {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .result-option {
+      padding: 12px 8px;
+      border: 2px solid #dcdfe6;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.3s;
+      font-size: 13px;
+    }
+    .result-option:hover {
+      border-color: #409eff;
+    }
+    .result-option.selected {
+      border-color: #409eff;
+      background: #ecf5ff;
+      color: #409eff;
+      font-weight: 500;
+    }
+    .result-option.normal.selected {
+      border-color: #67c23a;
+      background: #f0f9eb;
+      color: #67c23a;
+    }
+    .result-option.lack_feed.selected {
+      border-color: #e6a23c;
+      background: #fdf6ec;
+      color: #e6a23c;
+    }
+    .result-option.overdue.selected {
+      border-color: #f56c6c;
+      background: #fef0f0;
+      color: #f56c6c;
+    }
+    .result-option.returned.selected {
+      border-color: #f56c6c;
+      background: #fef0f0;
+      color: #f56c6c;
+    }
+    .form-textarea,
+    .form-input {
       padding: 8px 12px;
       border: 1px solid #dcdfe6;
       border-radius: 4px;
@@ -227,9 +324,10 @@ export class VerificationPage extends LitElement {
       outline: none;
       font-family: inherit;
       resize: vertical;
-      min-height: 100px;
+      min-height: 80px;
     }
-    .form-textarea:focus {
+    .form-textarea:focus,
+    .form-input:focus {
       border-color: #409eff;
     }
     .modal-footer {
@@ -238,15 +336,6 @@ export class VerificationPage extends LitElement {
       display: flex;
       justify-content: flex-end;
       gap: 12px;
-    }
-    .btn-default {
-      background: #fff;
-      border: 1px solid #dcdfe6;
-      color: #606266;
-    }
-    .btn-default:hover {
-      border-color: #409eff;
-      color: #409eff;
     }
     .batch-actions {
       display: flex;
@@ -268,12 +357,35 @@ export class VerificationPage extends LitElement {
     .queue-indicator.danger {
       background: #f56c6c;
     }
+    .action-btns {
+      display: flex;
+      gap: 8px;
+    }
+    .item-info {
+      padding: 12px;
+      background: #f5f7fa;
+      border-radius: 6px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      color: #606266;
+    }
+    .item-info strong {
+      color: #303133;
+    }
   `;
 
-  override render() {
+  render() {
     const columns = [
       { key: 'inspectionNo', label: '巡检单号', width: '140px' },
-      { key: 'barnNo', label: '猪舍号', width: '100px' },
+      { key: 'barnNo', label: '畜舍编号', width: '100px' },
+      { key: 'inspectorName', label: '巡检人', width: '100px' },
+      {
+        key: 'inspectionDate',
+        label: '巡检日期',
+        width: '120px',
+        render: (item: Inspection) =>
+          dayjs(item.inspectionDate).format('YYYY-MM-DD'),
+      },
       { key: 'status', label: '状态', width: '100px' },
       {
         key: 'warningStatus',
@@ -284,14 +396,7 @@ export class VerificationPage extends LitElement {
           <warning-badge type="${item.warningStatus}"></warning-badge>
         `,
       },
-      { key: 'currentHandlerName', label: '责任人', width: '100px' },
-      {
-        key: 'dueDate',
-        label: '到期日期',
-        width: '120px',
-        render: (item: Inspection) =>
-          dayjs(item.dueDate).format('YYYY-MM-DD'),
-      },
+      { key: 'currentHandlerName', label: '当前处理人', width: '100px' },
       {
         key: 'remainingDays',
         label: '剩余天数',
@@ -307,6 +412,12 @@ export class VerificationPage extends LitElement {
             </span>
           `;
         },
+      },
+      {
+        key: 'actions',
+        label: '操作',
+        width: '120px',
+        render: (item: Inspection) => this.renderActions(item),
       },
     ];
 
@@ -332,7 +443,7 @@ export class VerificationPage extends LitElement {
             <span class="stat-value danger">${statistics.danger}</span>
           </div>
           <div class="stat-item">
-            <span class="stat-label">待核验总数</span>
+            <span class="stat-label">待处理总数</span>
             <span class="stat-value">${statistics.total}</span>
           </div>
         </div>
@@ -352,7 +463,7 @@ export class VerificationPage extends LitElement {
               <div slot="batch-actions" class="batch-actions">
                 <button
                   class="btn btn-primary"
-                  @click="${this.openOpinionModal}"
+                  @click="${this.openVerifyModal}"
                   .disabled="${this.selectedIds.length === 0}"
                 >
                   批量核验
@@ -375,7 +486,7 @@ export class VerificationPage extends LitElement {
               <div slot="batch-actions" class="batch-actions">
                 <button
                   class="btn btn-primary"
-                  @click="${this.openOpinionModal}"
+                  @click="${this.openVerifyModal}"
                   .disabled="${this.selectedIds.length === 0}"
                 >
                   批量核验 (${this.selectedIds.length})
@@ -390,7 +501,8 @@ export class VerificationPage extends LitElement {
           `,
         })}
 
-        ${this.showOpinionModal ? this.renderOpinionModal() : ''}
+        ${this.showVerifyModal ? this.renderBatchVerifyModal() : ''}
+        ${this.showSingleVerifyModal ? this.renderSingleVerifyModal() : ''}
 
         <batch-result-modal
           .visible="${this.showResultModal}"
@@ -402,13 +514,32 @@ export class VerificationPage extends LitElement {
     `;
   }
 
-  private renderOpinionModal() {
+  private renderActions(item: Inspection) {
+    const canVerify = item.status === '待核验' || item.status === '核验中';
+
     return html`
-      <div class="modal-overlay" @click="${this.closeOpinionModal}">
+      <div class="action-btns">
+        ${canVerify
+          ? html`
+              <button
+                class="btn btn-success btn-small"
+                @click="${() => this.openSingleVerifyModal(item)}"
+              >
+                核验
+              </button>
+            `
+          : ''}
+      </div>
+    `;
+  }
+
+  private renderBatchVerifyModal() {
+    return html`
+      <div class="modal-overlay" @click="${this.closeVerifyModal}">
         <div class="modal-content" @click="${(e: Event) => e.stopPropagation()}">
           <div class="modal-header">
             <h3 class="modal-title">批量核验</h3>
-            <button class="close-btn" @click="${this.closeOpinionModal}">
+            <button class="close-btn" @click="${this.closeVerifyModal}">
               ×
             </button>
           </div>
@@ -417,23 +548,137 @@ export class VerificationPage extends LitElement {
               已选择 <strong>${this.selectedIds.length}</strong> 项进行核验
             </div>
             <div class="form-item">
+              <label class="form-label">
+                <span class="required">*</span>处理结果
+              </label>
+              <div class="result-options">
+                ${(['normal', 'lack_feed', 'overdue', 'returned'] as InspectionResult[]).map(
+                  (result) => html`
+                    <div
+                      class="result-option ${result} ${this.verifyResult === result ? 'selected' : ''}"
+                      @click="${() => {
+                        this.verifyResult = result;
+                      }}"
+                    >
+                      ${RESULT_LABELS[result]}
+                    </div>
+                  `
+                )}
+              </div>
+            </div>
+            <div class="form-item">
               <label class="form-label">核验意见</label>
               <textarea
                 class="form-textarea"
                 placeholder="请输入核验意见"
-                .value="${this.verificationOpinion}"
+                .value="${this.verifyOpinion}"
                 @input="${(e: Event) => {
                   const target = e.target as HTMLTextAreaElement;
-                  this.verificationOpinion = target.value;
+                  this.verifyOpinion = target.value;
                 }}"
               ></textarea>
             </div>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-default" @click="${this.closeOpinionModal}">
+            <button class="btn btn-default" @click="${this.closeVerifyModal}">
               取消
             </button>
             <button class="btn btn-primary" @click="${this.handleBatchVerify}">
+              确认提交
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderSingleVerifyModal() {
+    if (!this.currentVerifyItem) return '';
+    const item = this.currentVerifyItem;
+
+    return html`
+      <div class="modal-overlay" @click="${this.closeSingleVerifyModal}">
+        <div class="modal-content" @click="${(e: Event) => e.stopPropagation()}">
+          <div class="modal-header">
+            <h3 class="modal-title">核验巡检单</h3>
+            <button class="close-btn" @click="${this.closeSingleVerifyModal}">
+              ×
+            </button>
+          </div>
+          <div class="modal-body">
+            <div class="item-info">
+              <div><strong>巡检单号：</strong>${item.inspectionNo}</div>
+              <div><strong>畜舍编号：</strong>${item.barnNo}</div>
+              <div><strong>巡检人：</strong>${item.inspectorName}</div>
+              <div><strong>当前状态：</strong>${item.status}</div>
+            </div>
+            <div class="form-item">
+              <label class="form-label">
+                <span class="required">*</span>处理结果
+              </label>
+              <div class="result-options">
+                ${(['normal', 'lack_feed', 'overdue', 'returned'] as InspectionResult[]).map(
+                  (result) => html`
+                    <div
+                      class="result-option ${result} ${this.singleVerifyResult === result ? 'selected' : ''}"
+                      @click="${() => {
+                        this.singleVerifyResult = result;
+                      }}"
+                    >
+                      ${RESULT_LABELS[result]}
+                    </div>
+                  `
+                )}
+              </div>
+            </div>
+            ${this.singleVerifyResult !== 'normal'
+              ? html`
+                  <div class="form-item">
+                    <label class="form-label">异常原因</label>
+                    <input
+                      type="text"
+                      class="form-input"
+                      placeholder="请输入异常原因"
+                      .value="${this.singleAbnormalReason}"
+                      style="min-height: auto; height: 36px; resize: none;"
+                      @input="${(e: Event) => {
+                        const target = e.target as HTMLInputElement;
+                        this.singleAbnormalReason = target.value;
+                      }}"
+                    />
+                  </div>
+                  <div class="form-item">
+                    <label class="form-label">异常详情</label>
+                    <textarea
+                      class="form-textarea"
+                      placeholder="请输入异常详情说明"
+                      .value="${this.singleAbnormalDetail}"
+                      @input="${(e: Event) => {
+                        const target = e.target as HTMLTextAreaElement;
+                        this.singleAbnormalDetail = target.value;
+                      }}"
+                    ></textarea>
+                  </div>
+                `
+              : ''}
+            <div class="form-item">
+              <label class="form-label">核验意见</label>
+              <textarea
+                class="form-textarea"
+                placeholder="请输入核验意见"
+                .value="${this.singleVerifyOpinion}"
+                @input="${(e: Event) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  this.singleVerifyOpinion = target.value;
+                }}"
+              ></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-default" @click="${this.closeSingleVerifyModal}">
+              取消
+            </button>
+            <button class="btn btn-primary" @click="${this.handleSingleVerify}">
               确认提交
             </button>
           </div>
@@ -459,33 +704,68 @@ export class VerificationPage extends LitElement {
     this.store.navigate(`#/detail/${id}`);
   }
 
-  private openOpinionModal() {
+  private openVerifyModal() {
     if (this.selectedIds.length === 0) {
       alert('请先选择要核验的巡检单');
       return;
     }
-    this.verificationOpinion = '';
-    this.showOpinionModal = true;
+    this.verifyOpinion = '';
+    this.verifyResult = 'normal';
+    this.showVerifyModal = true;
   }
 
-  private closeOpinionModal() {
-    this.showOpinionModal = false;
+  private closeVerifyModal() {
+    this.showVerifyModal = false;
+  }
+
+  private openSingleVerifyModal(item: Inspection) {
+    this.currentVerifyItem = item;
+    this.singleVerifyOpinion = '';
+    this.singleVerifyResult = 'normal';
+    this.singleAbnormalReason = '';
+    this.singleAbnormalDetail = '';
+    this.showSingleVerifyModal = true;
+  }
+
+  private closeSingleVerifyModal() {
+    this.showSingleVerifyModal = false;
+    this.currentVerifyItem = null;
   }
 
   private async handleBatchVerify() {
     try {
       const result = await inspectionApi.batchVerify({
-        ids: this.selectedIds.map(id => Number(id)),
-        result: '通过',
-        remark: this.verificationOpinion,
+        ids: this.selectedIds.map((id) => Number(id)),
+        result: this.verifyResult,
+        remark: this.verifyOpinion,
       });
       this.batchResult = result;
       this.showResultModal = true;
-      this.closeOpinionModal();
+      this.closeVerifyModal();
       this.store.refreshData();
     } catch (error) {
       console.error('批量核验失败:', error);
-      alert('批量核验失败');
+      alert('批量核验失败：' + (error as Error).message);
+    }
+  }
+
+  private async handleSingleVerify() {
+    if (!this.currentVerifyItem) return;
+
+    try {
+      await inspectionApi.verifyInspection(this.currentVerifyItem.id, {
+        result: this.singleVerifyResult,
+        remark: this.singleVerifyOpinion,
+        abnormalReason: this.singleAbnormalReason || undefined,
+        abnormalDetail: this.singleAbnormalDetail || undefined,
+        version: this.currentVerifyItem.version,
+      });
+      this.closeSingleVerifyModal();
+      this.store.refreshData();
+      alert('核验成功');
+    } catch (error) {
+      console.error('核验失败:', error);
+      alert('核验失败：' + (error as Error).message);
     }
   }
 
@@ -493,7 +773,7 @@ export class VerificationPage extends LitElement {
     this.showResultModal = false;
     this.batchResult = null;
     this.selectedIds = [];
-    const listEl = this.shadowRoot?.querySelector('inspection-list');
+    const listEl = (this as any).shadowRoot?.querySelector('inspection-list');
     if (listEl) {
       (listEl as unknown as { clearSelectedIds: () => void }).clearSelectedIds();
     }
@@ -505,9 +785,9 @@ export class VerificationPage extends LitElement {
     }
     const list = this.listData.list;
     return {
-      normal: list.filter((item) => item.warningStatus === '正常').length,
-      warning: list.filter((item) => item.warningStatus === '临期').length,
-      danger: list.filter((item) => item.warningStatus === '逾期').length,
+      normal: list.filter((item: Inspection) => item.warningStatus === '正常').length,
+      warning: list.filter((item: Inspection) => item.warningStatus === '临期').length,
+      danger: list.filter((item: Inspection) => item.warningStatus === '逾期').length,
       total: list.length,
     };
   }

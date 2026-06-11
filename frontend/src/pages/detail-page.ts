@@ -12,12 +12,14 @@ import type {
   ExceptionReason,
   AuditNote,
   UserRole,
+  InspectionResult,
 } from '../types/inspection';
 import {
   STATUS_LABELS,
   WARNING_LABELS,
   EXCEPTION_TYPE_LABELS,
   ROLE_LABELS,
+  RESULT_LABELS,
 } from '../types/inspection';
 import '../components/status-badge';
 import '../components/warning-badge';
@@ -44,10 +46,16 @@ export class DetailPage extends LitElement {
   private actionRemark = '';
 
   @state()
-  private actionResult = '通过';
+  private actionResult: InspectionResult = 'normal';
+
+  @state()
+  private actionAbnormalReason = '';
+
+  @state()
+  private actionAbnormalDetail = '';
 
   private loadTask = new Task(this, {
-    task: async ([id, refreshCounter]: [string, number]) => {
+    task: async ([id, _refreshCounter]: [string, number]) => {
       if (!id) return null;
       const data = await inspectionApi.getInspectionDetail(id);
       this.detail = data;
@@ -56,7 +64,7 @@ export class DetailPage extends LitElement {
     args: () => [this.id, this.store?.getState().refreshCounter ?? 0] as const,
   });
 
-  static override styles = css`
+  static styles = css`
     .page-container {
       padding: 24px;
       min-height: 100vh;
@@ -146,6 +154,7 @@ export class DetailPage extends LitElement {
     .info-tags {
       display: flex;
       gap: 8px;
+      align-items: center;
     }
     .section {
       margin-bottom: 24px;
@@ -186,6 +195,14 @@ export class DetailPage extends LitElement {
     .info-value.empty {
       color: #c0c4cc;
     }
+    .info-value.result-normal {
+      color: #67c23a;
+      font-weight: 500;
+    }
+    .info-value.result-abnormal {
+      color: #f56c6c;
+      font-weight: 500;
+    }
     .evidence-group {
       margin-bottom: 20px;
     }
@@ -222,6 +239,14 @@ export class DetailPage extends LitElement {
     .evidence-item .file-icon {
       font-size: 32px;
       color: #909399;
+    }
+    .evidence-empty {
+      padding: 20px;
+      text-align: center;
+      color: #c0c4cc;
+      font-size: 13px;
+      background: #fafafa;
+      border-radius: 4px;
     }
     .timeline {
       position: relative;
@@ -268,6 +293,7 @@ export class DetailPage extends LitElement {
       align-items: center;
       gap: 8px;
       margin-bottom: 4px;
+      flex-wrap: wrap;
     }
     .timeline-action {
       font-size: 14px;
@@ -311,6 +337,8 @@ export class DetailPage extends LitElement {
       justify-content: space-between;
       align-items: center;
       margin-bottom: 8px;
+      flex-wrap: wrap;
+      gap: 8px;
     }
     .exception-type {
       display: inline-block;
@@ -349,17 +377,28 @@ export class DetailPage extends LitElement {
       justify-content: space-between;
       align-items: center;
       margin-bottom: 8px;
+      flex-wrap: wrap;
+      gap: 8px;
     }
-    .audit-auditor {
+    .audit-operator {
       font-size: 14px;
       font-weight: 500;
       color: #303133;
+    }
+    .audit-note-type {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      background: #ecf5ff;
+      color: #409eff;
+      margin-right: 8px;
     }
     .audit-time {
       font-size: 12px;
       color: #909399;
     }
-    .audit-note {
+    .audit-content {
       font-size: 14px;
       color: #606266;
       line-height: 1.6;
@@ -411,9 +450,10 @@ export class DetailPage extends LitElement {
     .modal-content {
       background: #fff;
       border-radius: 8px;
-      width: 500px;
+      width: 560px;
       display: flex;
       flex-direction: column;
+      max-height: 90vh;
     }
     .modal-header {
       padding: 16px 24px;
@@ -440,6 +480,8 @@ export class DetailPage extends LitElement {
     }
     .modal-body {
       padding: 24px;
+      overflow-y: auto;
+      flex: 1;
     }
     .form-item {
       display: flex;
@@ -454,8 +496,56 @@ export class DetailPage extends LitElement {
       font-size: 14px;
       color: #606266;
     }
+    .form-label .required {
+      color: #f56c6c;
+      margin-right: 4px;
+    }
+    .result-options {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .result-option {
+      padding: 12px 8px;
+      border: 2px solid #dcdfe6;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.3s;
+      font-size: 13px;
+    }
+    .result-option:hover {
+      border-color: #409eff;
+    }
+    .result-option.selected {
+      border-color: #409eff;
+      background: #ecf5ff;
+      color: #409eff;
+      font-weight: 500;
+    }
+    .result-option.normal.selected {
+      border-color: #67c23a;
+      background: #f0f9eb;
+      color: #67c23a;
+    }
+    .result-option.lack_feed.selected {
+      border-color: #e6a23c;
+      background: #fdf6ec;
+      color: #e6a23c;
+    }
+    .result-option.overdue.selected {
+      border-color: #f56c6c;
+      background: #fef0f0;
+      color: #f56c6c;
+    }
+    .result-option.returned.selected {
+      border-color: #f56c6c;
+      background: #fef0f0;
+      color: #f56c6c;
+    }
     .form-select,
-    .form-textarea {
+    .form-textarea,
+    .form-input {
       padding: 8px 12px;
       border: 1px solid #dcdfe6;
       border-radius: 4px;
@@ -464,12 +554,17 @@ export class DetailPage extends LitElement {
       font-family: inherit;
     }
     .form-select:focus,
-    .form-textarea:focus {
+    .form-textarea:focus,
+    .form-input:focus {
       border-color: #409eff;
     }
     .form-textarea {
       resize: vertical;
       min-height: 100px;
+    }
+    .form-input {
+      min-height: auto;
+      height: 36px;
     }
     .modal-footer {
       padding: 16px 24px;
@@ -485,10 +580,20 @@ export class DetailPage extends LitElement {
       font-size: 12px;
       background: #909399;
       color: #fff;
+      margin-left: 8px;
+    }
+    .attachments-count-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 12px;
+      background: #ecf5ff;
+      color: #409eff;
+      margin-left: 8px;
     }
   `;
 
-  override render() {
+  render() {
     return html`
       <div class="page-container">
         <div class="page-header">
@@ -539,13 +644,22 @@ export class DetailPage extends LitElement {
         <div class="info-header">
           <div class="info-title">
             ${item.inspectionNo}
-            <span class="version-badge" style="margin-left: 8px;">
-              v${item.version}
-            </span>
+            <span class="version-badge">v${item.version}</span>
+            ${item.attachmentsCount > 0
+              ? html`<span class="attachments-count-badge">附件 ${item.attachmentsCount}</span>`
+              : ''}
           </div>
           <div class="info-tags">
             <status-badge status="${item.status}"></status-badge>
             <warning-badge type="${item.warningStatus}"></warning-badge>
+            ${item.result
+              ? html`<span
+                  class="info-value ${item.result === 'normal' ? 'result-normal' : 'result-abnormal'}"
+                  style="font-size: 13px;"
+                >
+                  结果：${RESULT_LABELS[item.result]}
+                </span>`
+              : ''}
           </div>
         </div>
 
@@ -557,7 +671,7 @@ export class DetailPage extends LitElement {
               <span class="info-value">${item.inspectionNo}</span>
             </div>
             <div class="info-item">
-              <span class="info-label">猪舍编号</span>
+              <span class="info-label">畜舍编号</span>
               <span class="info-value">${item.barnNo}</span>
             </div>
             <div class="info-item">
@@ -585,9 +699,22 @@ export class DetailPage extends LitElement {
               <span class="info-value">${item.inspectorName}</span>
             </div>
             <div class="info-item">
+              <span class="info-label">兽医主管</span>
+              <span class="info-value ${!item.vetSupervisorName ? 'empty' : ''}">
+                ${item.vetSupervisorName || '-'}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">场长</span>
+              <span class="info-value ${!item.farmManagerName ? 'empty' : ''}">
+                ${item.farmManagerName || '-'}
+              </span>
+            </div>
+            <div class="info-item">
               <span class="info-label">当前处理人</span>
-              <span class="info-value">
+              <span class="info-value ${!item.currentHandlerName ? 'empty' : ''}">
                 ${item.currentHandlerName || '-'}
+                ${item.currentHandlerRole ? `(${item.currentHandlerRole})` : ''}
               </span>
             </div>
             <div class="info-item">
@@ -597,7 +724,7 @@ export class DetailPage extends LitElement {
               </span>
             </div>
             <div class="info-item">
-              <span class="info-label">到期日期</span>
+              <span class="info-label">截止日期</span>
               <span class="info-value">
                 ${dayjs(item.dueDate).format('YYYY-MM-DD')}
               </span>
@@ -614,6 +741,40 @@ export class DetailPage extends LitElement {
                 ${dayjs(item.updatedAt).format('YYYY-MM-DD HH:mm:ss')}
               </span>
             </div>
+            <div class="info-item">
+              <span class="info-label">提交时间</span>
+              <span class="info-value ${!item.submittedAt ? 'empty' : ''}">
+                ${item.submittedAt ? dayjs(item.submittedAt).format('YYYY-MM-DD HH:mm:ss') : '-'}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">核验时间</span>
+              <span class="info-value ${!item.verifiedAt ? 'empty' : ''}">
+                ${item.verifiedAt ? dayjs(item.verifiedAt).format('YYYY-MM-DD HH:mm:ss') : '-'}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">复核时间</span>
+              <span class="info-value ${!item.reviewedAt ? 'empty' : ''}">
+                ${item.reviewedAt ? dayjs(item.reviewedAt).format('YYYY-MM-DD HH:mm:ss') : '-'}
+              </span>
+            </div>
+            ${item.abnormalReason
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">异常原因</span>
+                    <span class="info-value">${item.abnormalReason}</span>
+                  </div>
+                `
+              : ''}
+            ${item.abnormalDetail
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">异常详情</span>
+                    <span class="info-value">${item.abnormalDetail}</span>
+                  </div>
+                `
+              : ''}
           </div>
         </div>
       </div>
@@ -621,9 +782,9 @@ export class DetailPage extends LitElement {
   }
 
   private renderInspectionContent(item: Inspection) {
-    const hasContent = item.content || item.feedCheck || item.waterCheck || 
-                       item.healthCheck || item.environmentCheck;
-    
+    const hasContent =
+      item.content || item.feedCheck || item.waterCheck || item.healthCheck || item.environmentCheck;
+
     if (!hasContent) return '';
 
     return html`
@@ -631,36 +792,46 @@ export class DetailPage extends LitElement {
         <div class="section">
           <div class="section-title">巡检内容</div>
           <div class="info-grid">
-            ${item.content ? html`
-              <div class="info-item full-width">
-                <span class="info-label">巡检内容</span>
-                <span class="info-value">${item.content}</span>
-              </div>
-            ` : ''}
-            ${item.feedCheck ? html`
-              <div class="info-item full-width">
-                <span class="info-label">饲料检查</span>
-                <span class="info-value">${item.feedCheck}</span>
-              </div>
-            ` : ''}
-            ${item.waterCheck ? html`
-              <div class="info-item full-width">
-                <span class="info-label">饮水检查</span>
-                <span class="info-value">${item.waterCheck}</span>
-              </div>
-            ` : ''}
-            ${item.healthCheck ? html`
-              <div class="info-item full-width">
-                <span class="info-label">健康检查</span>
-                <span class="info-value">${item.healthCheck}</span>
-              </div>
-            ` : ''}
-            ${item.environmentCheck ? html`
-              <div class="info-item full-width">
-                <span class="info-label">环境检查</span>
-                <span class="info-value">${item.environmentCheck}</span>
-              </div>
-            ` : ''}
+            ${item.content
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">巡检内容</span>
+                    <span class="info-value">${item.content}</span>
+                  </div>
+                `
+              : ''}
+            ${item.feedCheck
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">饲料检查</span>
+                    <span class="info-value">${item.feedCheck}</span>
+                  </div>
+                `
+              : ''}
+            ${item.waterCheck
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">饮水检查</span>
+                    <span class="info-value">${item.waterCheck}</span>
+                  </div>
+                `
+              : ''}
+            ${item.healthCheck
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">健康检查</span>
+                    <span class="info-value">${item.healthCheck}</span>
+                  </div>
+                `
+              : ''}
+            ${item.environmentCheck
+              ? html`
+                  <div class="info-item full-width">
+                    <span class="info-label">环境检查</span>
+                    <span class="info-value">${item.environmentCheck}</span>
+                  </div>
+                `
+              : ''}
           </div>
         </div>
       </div>
@@ -668,42 +839,47 @@ export class DetailPage extends LitElement {
   }
 
   private renderAttachments(attachments: Attachment[]) {
-    if (!attachments || attachments.length === 0) return '';
-
     const grouped: Record<string, Attachment[]> = {
       '登记证据': [],
       '核验证据': [],
       '复核证据': [],
     };
 
-    attachments.forEach(att => {
-      const type = att.evidenceType || '登记证据';
-      if (!grouped[type]) grouped[type] = [];
-      grouped[type].push(att);
-    });
+    if (attachments && attachments.length > 0) {
+      attachments.forEach((att) => {
+        const type = att.evidenceType || '登记证据';
+        if (!grouped[type]) grouped[type] = [];
+        grouped[type].push(att);
+      });
+    }
+
+    const hasAny = Object.values(grouped).some((arr) => arr.length > 0);
 
     return html`
       <div class="detail-card">
         <div class="section">
           <div class="section-title">证据附件</div>
-          ${Object.entries(grouped).map(([type, items]) => {
-            if (items.length === 0) return '';
-            return html`
-              <div class="evidence-group">
-                <div class="evidence-group-title">${type} (${items.length})</div>
-                <div class="evidence-list">
-                  ${items.map(att => html`
-                    <div class="evidence-item" title="${att.filename}">
-                      ${att.fileType?.startsWith('image/')
-                        ? html`<img src="${att.filePath}" alt="${att.filename}" />`
-                        : html`<span class="file-icon">📄</span>`
-                      }
+          ${hasAny
+            ? Object.entries(grouped).map(([type, items]) => {
+                if (items.length === 0) return '';
+                return html`
+                  <div class="evidence-group">
+                    <div class="evidence-group-title">${type} (${items.length})</div>
+                    <div class="evidence-list">
+                      ${items.map(
+                        (att) => html`
+                          <div class="evidence-item" title="${att.fileName}">
+                            ${att.fileType?.startsWith('image/')
+                              ? html`<img src="${att.filePath}" alt="${att.fileName}" />`
+                              : html`<span class="file-icon">📄</span>`}
+                          </div>
+                        `
+                      )}
                     </div>
-                  `)}
-                </div>
-              </div>
-            `;
-          })}
+                  </div>
+                `;
+              })
+            : html`<div class="evidence-empty">暂无附件</div>`}
         </div>
       </div>
     `;
@@ -721,8 +897,8 @@ export class DetailPage extends LitElement {
       `;
     }
 
-    const sortedRecords = [...records].sort((a, b) => 
-      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    const sortedRecords = [...records].sort(
+      (a, b) => new Date(b.processedAt).getTime() - new Date(a.processedAt).getTime()
     );
 
     return html`
@@ -739,20 +915,23 @@ export class DetailPage extends LitElement {
                   <div class="timeline-header">
                     <span class="timeline-action">${record.action}</span>
                     <span class="timeline-meta">
-                      ${record.operatorName} (${record.operatorRole}) · v${record.version}
+                      ${ROLE_LABELS[record.handlerRole as UserRole] || record.handlerRole}
+                      · v${record.version}
                     </span>
                   </div>
                   <div class="timeline-meta">
-                    ${dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                    ${dayjs(record.processedAt).format('YYYY-MM-DD HH:mm:ss')}
                   </div>
-                  ${record.fromStatus && record.toStatus ? html`
-                    <div class="timeline-status">
-                      状态变化：${record.fromStatus} → ${record.toStatus}
-                    </div>
-                  ` : ''}
-                  ${record.remark ? html`
-                    <div class="timeline-remark">${record.remark}</div>
-                  ` : ''}
+                  ${record.fromStatus && record.toStatus
+                    ? html`
+                        <div class="timeline-status">
+                          状态变化：${record.fromStatus} → ${record.toStatus}
+                        </div>
+                      `
+                    : ''}
+                  ${record.remark
+                    ? html`<div class="timeline-remark">${record.remark}</div>`
+                    : ''}
                 </div>
               `;
             })}
@@ -765,7 +944,7 @@ export class DetailPage extends LitElement {
   private getTimelineDotClass(action: string): string {
     if (action.includes('退回') || action.includes('拒绝')) return 'danger';
     if (action.includes('核验') || action.includes('提交')) return 'warning';
-    if (action.includes('通过') || action.includes('归档')) return 'success';
+    if (action.includes('通过') || action.includes('归档') || action.includes('复核')) return 'success';
     return '';
   }
 
@@ -786,22 +965,26 @@ export class DetailPage extends LitElement {
         <div class="section">
           <div class="section-title">异常原因</div>
           <div class="exception-list">
-            ${exceptions.map(exp => html`
-              <div class="exception-item ${exp.resolved ? 'resolved' : ''}">
-                <div class="exception-header">
-                  <span class="exception-type ${exp.resolved ? 'resolved' : ''}">
-                    ${EXCEPTION_TYPE_LABELS[exp.exceptionType] || exp.exceptionType}
-                  </span>
-                  <span class="exception-meta">
-                    上报人：${exp.reporterName} · ${dayjs(exp.createdAt).format('YYYY-MM-DD HH:mm')}
-                    ${exp.resolved && exp.resolvedAt
-                      ? ` · 已解决 ${dayjs(exp.resolvedAt).format('YYYY-MM-DD HH:mm')}`
-                      : exp.resolved ? ' · 已解决' : ''}
-                  </span>
+            ${exceptions.map(
+              (exp) => html`
+                <div class="exception-item ${exp.resolved ? 'resolved' : ''}">
+                  <div class="exception-header">
+                    <span class="exception-type ${exp.resolved ? 'resolved' : ''}">
+                      ${EXCEPTION_TYPE_LABELS[exp.exceptionType] || exp.exceptionType}
+                      ${exp.resolved ? '·已解决' : ''}
+                    </span>
+                    <span class="exception-meta">
+                      上报人ID：${exp.reportedBy} · ${dayjs(exp.createdAt).format('YYYY-MM-DD HH:mm')}
+                      ${exp.resolved && exp.resolvedAt
+                        ? ` · 解决时间 ${dayjs(exp.resolvedAt).format('YYYY-MM-DD HH:mm')}`
+                        : ''}
+                      ${exp.resolverId ? ` · 解决人ID：${exp.resolverId}` : ''}
+                    </span>
+                  </div>
+                  <div class="exception-desc">${exp.description}</div>
                 </div>
-                <div class="exception-desc">${exp.description}</div>
-              </div>
-            `)}
+              `
+            )}
           </div>
         </div>
       </div>
@@ -825,17 +1008,24 @@ export class DetailPage extends LitElement {
         <div class="section">
           <div class="section-title">审计备注</div>
           <div class="audit-list">
-            ${notes.map(note => html`
-              <div class="audit-item">
-                <div class="audit-header">
-                  <span class="audit-auditor">${note.auditorName}</span>
-                  <span class="audit-time">
-                    ${dayjs(note.createdAt).format('YYYY-MM-DD HH:mm:ss')}
-                  </span>
+            ${notes.map(
+              (note) => html`
+                <div class="audit-item">
+                  <div class="audit-header">
+                    <div>
+                      ${note.noteType
+                        ? html`<span class="audit-note-type">${note.noteType}</span>`
+                        : ''}
+                      <span class="audit-operator">操作人ID：${note.operatorId}</span>
+                    </div>
+                    <span class="audit-time">
+                      ${dayjs(note.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                    </span>
+                  </div>
+                  <div class="audit-content">${note.content}</div>
                 </div>
-                <div class="audit-note">${note.note}</div>
-              </div>
-            `)}
+              `
+            )}
           </div>
         </div>
       </div>
@@ -850,31 +1040,42 @@ export class DetailPage extends LitElement {
 
     return html`
       <div class="action-bar">
-        ${actions.includes('submit') ? html`
-          <button class="btn btn-primary" @click="${() => this.openActionModal('submit')}">
-            提交核验
-          </button>
-        ` : ''}
-        ${actions.includes('verify') ? html`
-          <button class="btn btn-success" @click="${() => this.openActionModal('verify')}">
-            核验通过
-          </button>
-        ` : ''}
-        ${actions.includes('review') ? html`
-          <button class="btn btn-success" @click="${() => this.openActionModal('review')}">
-            复核归档
-          </button>
-        ` : ''}
-        ${actions.includes('return') ? html`
-          <button class="btn btn-danger" @click="${() => this.openActionModal('return')}">
-            退回补正
-          </button>
-        ` : ''}
+        ${actions.includes('submit')
+          ? html`
+              <button class="btn btn-primary" @click="${() => this.openActionModal('submit')}">
+                提交核验
+              </button>
+            `
+          : ''}
+        ${actions.includes('verify')
+          ? html`
+              <button class="btn btn-success" @click="${() => this.openActionModal('verify')}">
+                核验
+              </button>
+            `
+          : ''}
+        ${actions.includes('review')
+          ? html`
+              <button class="btn btn-success" @click="${() => this.openActionModal('review')}">
+                复核归档
+              </button>
+            `
+          : ''}
+        ${actions.includes('return')
+          ? html`
+              <button class="btn btn-danger" @click="${() => this.openActionModal('return')}">
+                退回补正
+              </button>
+            `
+          : ''}
       </div>
     `;
   }
 
-  private getAvailableActions(status: string, userRole?: UserRole): Array<'submit' | 'verify' | 'review' | 'return'> {
+  private getAvailableActions(
+    status: string,
+    userRole?: UserRole
+  ): Array<'submit' | 'verify' | 'review' | 'return'> {
     const actions: Array<'submit' | 'verify' | 'review' | 'return'> = [];
 
     if (!userRole) return actions;
@@ -883,20 +1084,16 @@ export class DetailPage extends LitElement {
       actions.push('submit');
     }
 
-    if (status === '待核验' && userRole === '兽医主管') {
-      actions.push('verify', 'return');
+    if (status === '已退回' && userRole === '饲养员') {
+      actions.push('submit');
     }
 
-    if (status === '核验中' && userRole === '兽医主管') {
+    if ((status === '待核验' || status === '核验中') && userRole === '兽医主管') {
       actions.push('verify', 'return');
     }
 
     if (status === '待复核' && userRole === '场长') {
       actions.push('review', 'return');
-    }
-
-    if (status === '已退回' && userRole === '饲养员') {
-      actions.push('submit');
     }
 
     return actions;
@@ -905,10 +1102,14 @@ export class DetailPage extends LitElement {
   private renderActionModal() {
     const titles: Record<string, string> = {
       submit: '提交核验',
-      verify: '核验通过',
+      verify: '核验',
       review: '复核归档',
       return: '退回补正',
     };
+
+    const showResultSelect = this.actionType === 'verify' || this.actionType === 'review';
+    const showAbnormalFields =
+      showResultSelect && this.actionResult !== 'normal' && this.actionType === 'verify';
 
     return html`
       <div class="modal-overlay" @click="${this.closeActionModal}">
@@ -918,25 +1119,65 @@ export class DetailPage extends LitElement {
             <button class="close-btn" @click="${this.closeActionModal}">×</button>
           </div>
           <div class="modal-body">
-            ${(this.actionType === 'verify' || this.actionType === 'review') ? html`
-              <div class="form-item">
-                <label class="form-label">处理结果</label>
-                <select 
-                  class="form-select"
-                  .value="${this.actionResult}"
-                  @change="${(e: Event) => {
-                    const target = e.target as HTMLSelectElement;
-                    this.actionResult = target.value;
-                  }}"
-                >
-                  <option value="通过">通过</option>
-                  <option value="缺料">缺料</option>
-                  <option value="逾期">逾期</option>
-                </select>
-              </div>
-            ` : ''}
+            ${showResultSelect
+              ? html`
+                  <div class="form-item">
+                    <label class="form-label">
+                      <span class="required">*</span>处理结果
+                    </label>
+                    <div class="result-options">
+                      ${(['normal', 'lack_feed', 'overdue', 'returned'] as InspectionResult[]).map(
+                        (result) => html`
+                          <div
+                            class="result-option ${result} ${this.actionResult === result
+                              ? 'selected'
+                              : ''}"
+                            @click="${() => {
+                              this.actionResult = result;
+                            }}"
+                          >
+                            ${RESULT_LABELS[result]}
+                          </div>
+                        `
+                      )}
+                    </div>
+                  </div>
+                `
+              : ''}
+            ${showAbnormalFields
+              ? html`
+                  <div class="form-item">
+                    <label class="form-label">异常原因</label>
+                    <input
+                      type="text"
+                      class="form-input"
+                      placeholder="请输入异常原因"
+                      .value="${this.actionAbnormalReason}"
+                      @input="${(e: Event) => {
+                        const target = e.target as HTMLInputElement;
+                        this.actionAbnormalReason = target.value;
+                      }}"
+                    />
+                  </div>
+                  <div class="form-item">
+                    <label class="form-label">异常详情</label>
+                    <textarea
+                      class="form-textarea"
+                      placeholder="请输入异常详情说明"
+                      .value="${this.actionAbnormalDetail}"
+                      @input="${(e: Event) => {
+                        const target = e.target as HTMLTextAreaElement;
+                        this.actionAbnormalDetail = target.value;
+                      }}"
+                    ></textarea>
+                  </div>
+                `
+              : ''}
             <div class="form-item">
-              <label class="form-label">${this.actionType === 'return' ? '退回原因' : '备注'}</label>
+              <label class="form-label ${this.actionType === 'return' ? 'required' : ''}">
+                ${this.actionType === 'return' ? '<span class="required">*</span>' : ''}
+                ${this.actionType === 'return' ? '退回原因' : '备注'}
+              </label>
               <textarea
                 class="form-textarea"
                 placeholder="请输入${this.actionType === 'return' ? '退回原因' : '备注'}"
@@ -952,7 +1193,7 @@ export class DetailPage extends LitElement {
             <button class="btn btn-default" @click="${this.closeActionModal}">
               取消
             </button>
-            <button 
+            <button
               class="btn ${this.actionType === 'return' ? 'btn-danger' : 'btn-primary'}"
               @click="${this.executeAction}"
               .disabled="${this.actionType === 'return' && !this.actionRemark}"
@@ -968,7 +1209,9 @@ export class DetailPage extends LitElement {
   private openActionModal(type: 'submit' | 'verify' | 'review' | 'return') {
     this.actionType = type;
     this.actionRemark = '';
-    this.actionResult = '通过';
+    this.actionResult = 'normal';
+    this.actionAbnormalReason = '';
+    this.actionAbnormalDetail = '';
     this.showActionModal = true;
   }
 
@@ -976,6 +1219,8 @@ export class DetailPage extends LitElement {
     this.showActionModal = false;
     this.actionType = null;
     this.actionRemark = '';
+    this.actionAbnormalReason = '';
+    this.actionAbnormalDetail = '';
   }
 
   private async executeAction() {
@@ -993,6 +1238,8 @@ export class DetailPage extends LitElement {
           await inspectionApi.verifyInspection(id, {
             result: this.actionResult,
             remark: this.actionRemark,
+            abnormalReason: this.actionAbnormalReason || undefined,
+            abnormalDetail: this.actionAbnormalDetail || undefined,
             version,
           });
           break;
@@ -1006,6 +1253,7 @@ export class DetailPage extends LitElement {
         case 'return':
           await inspectionApi.returnInspection(id, {
             remark: this.actionRemark,
+            abnormalReason: this.actionAbnormalReason || undefined,
             version,
           });
           break;
