@@ -2,7 +2,7 @@ import { LitElement, html, css } from 'lit';
 import { customElement, property, state, consume } from 'lit/decorators.js';
 import { Task } from '@lit/task';
 import dayjs from 'dayjs';
-import { inspectionApi } from '../utils/api';
+import { inspectionApi, attachmentApi } from '../utils/api';
 import { storeContext } from '../utils/store';
 import type { Store } from '../utils/store';
 import type {
@@ -23,6 +23,7 @@ import {
 } from '../types/inspection';
 import '../components/status-badge';
 import '../components/warning-badge';
+import '../components/evidence-upload';
 
 @customElement('detail-page')
 export class DetailPage extends LitElement {
@@ -222,23 +223,66 @@ export class DetailPage extends LitElement {
     }
     .evidence-item {
       width: 120px;
-      height: 120px;
       border-radius: 6px;
       overflow: hidden;
       border: 1px solid #dcdfe6;
       background: #f5f7fa;
       display: flex;
+      flex-direction: column;
+    }
+    .evidence-item-thumb {
+      width: 120px;
+      height: 120px;
+      display: flex;
       align-items: center;
       justify-content: center;
+      position: relative;
     }
-    .evidence-item img {
+    .evidence-item-thumb img {
       width: 100%;
       height: 100%;
       object-fit: cover;
     }
-    .evidence-item .file-icon {
+    .evidence-item-thumb .file-icon {
       font-size: 32px;
       color: #909399;
+    }
+    .evidence-item-name {
+      padding: 4px 6px;
+      font-size: 12px;
+      color: #606266;
+      background: #fff;
+      border-top: 1px solid #ebeef5;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: center;
+    }
+    .evidence-delete-btn {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: rgba(245, 108, 108, 0.9);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      line-height: 1;
+      z-index: 2;
+    }
+    .evidence-delete-btn:hover {
+      background: rgba(245, 108, 108, 1);
+    }
+    .upload-section {
+      margin-top: 20px;
+      padding-top: 20px;
+      border-top: 1px dashed #ebeef5;
     }
     .evidence-empty {
       padding: 20px;
@@ -630,7 +674,7 @@ export class DetailPage extends LitElement {
     return html`
       ${this.renderBasicInfo(item)}
       ${this.renderInspectionContent(item)}
-      ${this.renderAttachments(item.attachments)}
+      ${this.renderAttachments(item)}
       ${this.renderProcessingRecords(item.processingRecords)}
       ${this.renderExceptionReasons(item.exceptionReasons)}
       ${this.renderAuditNotes(item.auditNotes)}
@@ -838,14 +882,26 @@ export class DetailPage extends LitElement {
     `;
   }
 
-  private renderAttachments(attachments: Attachment[]) {
+  private async handleDeleteAttachment(attId: number) {
+    if (!confirm('确定要删除该附件吗？')) return;
+    try {
+      await attachmentApi.deleteAttachment(attId);
+      this.store.refreshData();
+    } catch (error) {
+      console.error('删除附件失败:', error);
+      alert('删除失败：' + (error as Error).message);
+    }
+  }
+
+  private renderAttachments(item: Inspection) {
+    const attachments = item.attachments || [];
     const grouped: Record<string, Attachment[]> = {
       '登记证据': [],
       '核验证据': [],
       '复核证据': [],
     };
 
-    if (attachments && attachments.length > 0) {
+    if (attachments.length > 0) {
       attachments.forEach((att) => {
         const type = att.evidenceType || '登记证据';
         if (!grouped[type]) grouped[type] = [];
@@ -854,6 +910,34 @@ export class DetailPage extends LitElement {
     }
 
     const hasAny = Object.values(grouped).some((arr) => arr.length > 0);
+
+    const userRole = this.store.getState().user?.role as UserRole;
+    const status = item.status;
+
+    type UploadConfig = {
+      evidenceType: '登记证据' | '核验证据' | '复核证据';
+      hint: string;
+    };
+    let uploadConfig: UploadConfig | null = null;
+
+    if (status !== '已归档') {
+      if ((status === '草稿' || status === '已退回') && userRole === '饲养员') {
+        uploadConfig = {
+          evidenceType: '登记证据',
+          hint: '📝 登记证据（提交前必须上传）',
+        };
+      } else if ((status === '待核验' || status === '核验中') && userRole === '兽医主管') {
+        uploadConfig = {
+          evidenceType: '核验证据',
+          hint: '🔍 核验证据（核验前必须上传）',
+        };
+      } else if (status === '待复核' && userRole === '场长') {
+        uploadConfig = {
+          evidenceType: '复核证据',
+          hint: '📋 复核证据（复核前必须上传）',
+        };
+      }
+    }
 
     return html`
       <div class="detail-card">
@@ -869,9 +953,19 @@ export class DetailPage extends LitElement {
                       ${items.map(
                         (att) => html`
                           <div class="evidence-item" title="${att.fileName}">
-                            ${att.fileType?.startsWith('image/')
-                              ? html`<img src="${att.filePath}" alt="${att.fileName}" />`
-                              : html`<span class="file-icon">📄</span>`}
+                            <div class="evidence-item-thumb">
+                              <button
+                                class="evidence-delete-btn"
+                                title="删除附件"
+                                @click="${() => this.handleDeleteAttachment(att.id)}"
+                              >
+                                ×
+                              </button>
+                              ${att.fileType?.startsWith('image/')
+                                ? html`<img src="${att.filePath}" alt="${att.fileName}" />`
+                                : html`<span class="file-icon">📄</span>`}
+                            </div>
+                            <div class="evidence-item-name">${att.fileName}</div>
                           </div>
                         `
                       )}
@@ -880,6 +974,30 @@ export class DetailPage extends LitElement {
                 `;
               })
             : html`<div class="evidence-empty">暂无附件</div>`}
+
+          ${uploadConfig
+            ? html`
+                <div class="upload-section">
+                  <div style="margin-bottom:8px;color:#909399;font-size:13px;">
+                    ${uploadConfig.hint}
+                  </div>
+                  <evidence-upload
+                    .inspectionId="${item.id}"
+                    .evidenceType="${uploadConfig.evidenceType}"
+                    .value="${grouped[uploadConfig.evidenceType].map((a) => a.filePath)}"
+                    .attachments="${grouped[uploadConfig.evidenceType].map((a) => ({
+                      id: a.id,
+                      filePath: a.filePath,
+                      fileName: a.fileName,
+                      fileType: a.fileType,
+                    }))}"
+                    @change="${async () => {
+                      this.store.refreshData();
+                    }}"
+                  ></evidence-upload>
+                </div>
+              `
+            : ''}
         </div>
       </div>
     `;

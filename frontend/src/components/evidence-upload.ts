@@ -7,6 +7,9 @@ export class EvidenceUpload extends LitElement {
   @property({ type: Array })
   value: string[] = [];
 
+  @property({ type: Array })
+  attachments: Array<{ id: number; filePath: string; fileName: string; fileType: string }> = [];
+
   @property({ type: Number })
   inspectionId: number | null = null;
 
@@ -115,11 +118,12 @@ export class EvidenceUpload extends LitElement {
               <div class="file-list">
                 ${this.value.map(
                   (url: string, index: number) => html`
-                    <div class="file-item">
-                      <img src="${url}" alt="证据图片" />
+                    <div class="file-item" title="${this.attachments[index]?.fileName || '证据图片'}">
+                      <img src="${url}" alt="${this.attachments[index]?.fileName || '证据图片'}" />
                       <button
                         class="remove-btn"
                         @click="${(e: Event) => this.removeFile(e, index)}"
+                        title="删除此附件"
                       >
                         ×
                       </button>
@@ -150,15 +154,23 @@ export class EvidenceUpload extends LitElement {
 
     this.uploading = true;
     const newUrls: string[] = [...this.value];
+    const newAttachments = [...this.attachments];
 
     try {
       for (let i = 0; i < files.length; i++) {
-        const result = await attachmentApi.uploadEvidence(this.inspectionId, files[i], this.evidenceType as any);
+        const result = await attachmentApi.uploadEvidence(this.inspectionId!, files[i], this.evidenceType as any);
         newUrls.push(result.filePath || '');
+        newAttachments.push({
+          id: result.id,
+          filePath: result.filePath || '',
+          fileName: result.fileName || files[i].name,
+          fileType: result.fileType || files[i].type,
+        });
       }
       this.value = newUrls;
+      this.attachments = newAttachments;
       (this as any).dispatchEvent(
-        new CustomEvent('change', { detail: { value: newUrls } })
+        new CustomEvent('change', { detail: { value: newUrls, attachments: newAttachments } })
       );
     } catch (error) {
       console.error('上传失败:', error);
@@ -171,11 +183,33 @@ export class EvidenceUpload extends LitElement {
     }
   }
 
-  private removeFile(e: Event, index: number) {
+  private async removeFile(e: Event, index: number) {
     e.stopPropagation();
+
+    const attachment = this.attachments[index];
+    if (attachment && attachment.id) {
+      const confirmMsg = `确认删除附件「${attachment.fileName}」？此操作不可恢复。`;
+      if (!confirm(confirmMsg)) return;
+
+      try {
+        this.uploading = true;
+        await attachmentApi.deleteAttachment(attachment.id);
+      } catch (error) {
+        console.error('删除附件失败:', error);
+        this.uploading = false;
+        return;
+      }
+    }
+
     const newValue = [...this.value];
     newValue.splice(index, 1);
     this.value = newValue;
+
+    const newAttachments = [...this.attachments];
+    newAttachments.splice(index, 1);
+    this.attachments = newAttachments;
+
+    this.uploading = false;
     (this as any).dispatchEvent(
       new CustomEvent('change', { detail: { value: newValue } })
     );

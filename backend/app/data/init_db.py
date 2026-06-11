@@ -644,40 +644,56 @@ async def create_demo_audit_notes(session, inspections, siyangyuan, shouyizhugua
         )
         insp = result.scalar_one()
 
-        if insp.inspection_no == "XJ202606002":
+        if insp.version >= 2 and insp.submitted_at:
             notes.append(AuditNote(
                 inspection_id=insp.id,
-                note_type="异常备注",
-                content="饲料供应商配送延迟，预计明天到货，已协调紧急调运",
+                note_type="提交登记",
+                content=f"饲养员 {siyangyuan.real_name} 提交巡检单，分配兽医主管 {shouyizhuguan.real_name}、场长 {changzhang.real_name}",
+                operator_id=siyangyuan.id,
+                created_at=insp.submitted_at,
+            ))
+
+        if insp.version >= 3 and insp.status in ["核验中"]:
+            notes.append(AuditNote(
+                inspection_id=insp.id,
+                note_type="核验意见",
+                content=f"兽医主管 {shouyizhuguan.real_name} 开始核验，需进一步采样检测，备注：核验中",
                 operator_id=shouyizhuguan.id,
                 created_at=insp.updated_at,
             ))
 
-        if insp.inspection_no == "XJ202606005":
+        if insp.version >= 3 and insp.status in ["待复核", "已归档", "已退回"] and insp.verified_at:
+            result_label = "正常"
+            if insp.result == "lack_feed":
+                result_label = "缺料"
+            elif insp.result == "overdue":
+                result_label = "逾期"
+            elif insp.result == "returned":
+                result_label = "退回"
             notes.append(AuditNote(
                 inspection_id=insp.id,
-                note_type="内部备注",
-                content="重点关注，缺料+逾期双重异常，已通知采购部门紧急处理",
-                operator_id=changzhang.id,
-                created_at=insp.updated_at,
+                note_type="核验意见",
+                content=f"兽医主管 {shouyizhuguan.real_name} 核验完成，处理结果：{result_label}，备注：核验通过提交复核",
+                operator_id=shouyizhuguan.id,
+                created_at=insp.verified_at,
             ))
 
-        if insp.inspection_no == "XJ202606008":
+        if insp.status == "已归档" and insp.reviewed_at:
             notes.append(AuditNote(
                 inspection_id=insp.id,
-                note_type="退回原因",
-                content="1. 饲料检查缺少品牌和质量检测记录\n2. 饮水检查缺少水质检测报告\n3. 健康检查缺少具体体温数据\n4. 环境检查缺少消毒记录",
-                operator_id=changzhang.id,
-                created_at=insp.updated_at,
-            ))
-
-        if insp.inspection_no == "XJ202606004":
-            notes.append(AuditNote(
-                inspection_id=insp.id,
-                note_type="归档备注",
-                content="所有检查项目齐全，证据完整，符合归档要求",
+                note_type="复核意见",
+                content=f"场长 {changzhang.real_name} 复核通过归档，处理结果：正常，备注：所有检查项目齐全，证据完整，符合归档要求",
                 operator_id=changzhang.id,
                 created_at=insp.reviewed_at,
+            ))
+
+        if insp.status == "已退回":
+            notes.append(AuditNote(
+                inspection_id=insp.id,
+                note_type="退回意见",
+                content=f"场长 {changzhang.real_name} 执行退回补正，异常原因：退回补正，备注：检查记录不完整，需补充完整后重新提交",
+                operator_id=changzhang.id,
+                created_at=insp.updated_at,
             ))
 
     for note in notes:

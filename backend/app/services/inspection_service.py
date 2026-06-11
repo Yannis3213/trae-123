@@ -85,7 +85,7 @@ class InspectionService:
                 )
             )
         )
-        return result.scalar_one_or_none() is not None
+        return result.scalars().first() is not None
 
     @classmethod
     def calculate_timeout_responsible(cls, inspection: Inspection) -> Optional[Dict[str, Any]]:
@@ -166,10 +166,10 @@ class InspectionService:
             return True, None
 
         if inspection.current_handler_id is None:
-            return False, "当前处理人为空，请先分配处理人"
+            return False, "越权操作：当前处理人为空，请先分配处理人"
 
         if inspection.current_handler_id != user.id:
-            return False, f"越权操作：非当前处理人（当前处理人：{inspection.current_handler_name}）"
+            return False, f"越权操作：您不是当前单据的处理人，当前处理人：{inspection.current_handler_name}"
 
         return True, None
 
@@ -483,7 +483,7 @@ class InspectionService:
             raise ValueError(err)
 
         if inspection.status not in [self.STATUS_PENDING_VERIFY, self.STATUS_VERIFYING]:
-            raise ValueError(f"状态冲突：当前状态「{inspection.status}」不支持核验操作")
+            raise ValueError(f"状态冲突：当前状态「{inspection.status}」不支持核验操作，仅支持：待核验/核验中")
 
         ok, err = self.validate_state_transition(inspection.status, self.STATUS_PENDING_REVIEW, user.role)
         if not ok:
@@ -556,7 +556,7 @@ class InspectionService:
             raise ValueError(err)
 
         if inspection.status != self.STATUS_PENDING_REVIEW:
-            raise ValueError(f"状态冲突：当前状态「{inspection.status}」不支持复核操作")
+            raise ValueError(f"状态冲突：当前状态「{inspection.status}」不支持复核操作，仅支持：待复核")
 
         if data.result == self.RESULT_RETURNED:
             target_status = self.STATUS_RETURNED
@@ -647,7 +647,7 @@ class InspectionService:
             raise ValueError(err)
 
         if inspection.status in [self.STATUS_ARCHIVED, self.STATUS_DRAFT]:
-            raise ValueError(f"状态冲突：当前状态「{inspection.status}」不支持退回操作")
+            raise ValueError(f"状态冲突：当前状态「{inspection.status}」不支持退回操作，仅支持：待核验/核验中/待复核/已退回")
 
         from_status = inspection.status
         inspection.status = self.STATUS_RETURNED
@@ -722,7 +722,7 @@ class InspectionService:
                         id=insp_id,
                         inspection_no=inspection.inspection_no,
                         success=False,
-                        error=f"状态冲突：当前状态「{inspection.status}」不支持核验",
+                        error=f"状态冲突：当前状态「{inspection.status}」不支持核验操作，仅支持：待核验/核验中",
                     ))
                     failed_count += 1
                     continue
@@ -818,7 +818,7 @@ class InspectionService:
                         id=insp_id,
                         inspection_no=inspection.inspection_no,
                         success=False,
-                        error=f"状态冲突：当前状态「{inspection.status}」不支持复核",
+                        error=f"状态冲突：当前状态「{inspection.status}」不支持复核操作，仅支持：待复核",
                     ))
                     failed_count += 1
                     continue
@@ -892,7 +892,7 @@ class InspectionService:
                         id=insp_id,
                         inspection_no=inspection.inspection_no,
                         success=False,
-                        error=f"拦截：非逾期状态（当前预警：{warning}）",
+                        error=f"状态冲突：当前预警「{warning}」不支持批量推进，仅支持：逾期",
                     ))
                     failed_count += 1
                     continue
@@ -903,7 +903,7 @@ class InspectionService:
                         id=insp_id,
                         inspection_no=inspection.inspection_no,
                         success=False,
-                        error="拦截：无法确定超时责任人",
+                        error="越权操作：无法确定超时责任人，无法批量推进",
                     ))
                     failed_count += 1
                     continue
@@ -913,7 +913,7 @@ class InspectionService:
                         id=insp_id,
                         inspection_no=inspection.inspection_no,
                         success=False,
-                        error=f"拦截：非超时责任人（责任角色：{timeout_info['role']}）",
+                        error=f"越权操作：您不是超时责任人，责任角色：{timeout_info['role']}",
                     ))
                     failed_count += 1
                     continue
