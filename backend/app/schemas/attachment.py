@@ -8,6 +8,8 @@ class AttachmentBase(BaseModel):
     file_name: str = Field(..., max_length=255)
     file_path: str = Field(..., max_length=500)
     file_type: Optional[str] = Field(None, max_length=50)
+    file_size: Optional[int] = None
+    content_type: Optional[str] = Field(None, max_length=100)
     uploader_id: int
     evidence_type: str = Field(..., max_length=20, description="登记证据/核验证据/复核证据")
 

@@ -237,6 +237,23 @@ class InspectionService:
         self.db.add(reason)
         return reason
 
+    async def _create_audit_note(
+        self,
+        inspection: Inspection,
+        note_type: str,
+        content: str,
+        operator: User,
+    ) -> AuditNote:
+        note = AuditNote(
+            inspection_id=inspection.id,
+            note_type=note_type,
+            content=content,
+            operator_id=operator.id,
+            created_at=datetime.utcnow(),
+        )
+        self.db.add(note)
+        return note
+
     async def list_inspections(
         self,
         status: Optional[str] = None,
@@ -302,6 +319,33 @@ class InspectionService:
 
         result = await self.db.execute(query)
         return result.scalar_one_or_none()
+
+    async def get_by_id(self, inspection_id: int) -> Optional[Inspection]:
+        return await self.get_inspection_by_id(inspection_id)
+
+    async def add_attachment(
+        self,
+        inspection_id: int,
+        file_name: str,
+        file_path: str,
+        file_size: int,
+        content_type: str,
+        uploader_id: int,
+        evidence_type: str,
+    ) -> Attachment:
+        attachment = Attachment(
+            inspection_id=inspection_id,
+            file_name=file_name,
+            file_path=file_path,
+            file_size=file_size,
+            content_type=content_type,
+            uploader_id=uploader_id,
+            evidence_type=evidence_type,
+            uploaded_at=datetime.utcnow(),
+        )
+        self.db.add(attachment)
+        await self.db.flush()
+        return attachment
 
     async def create_inspection(self, data: InspectionCreate, creator: User) -> Inspection:
         inspection = Inspection(
@@ -420,6 +464,13 @@ class InspectionService:
             remark="提交巡检单，等待兽医主管核验",
         )
 
+        await self._create_audit_note(
+            inspection=inspection,
+            note_type="提交登记",
+            content=f"饲养员 {user.real_name} 提交巡检单，分配兽医主管 {vet.real_name}、场长 {farm_manager.real_name}",
+            operator=user,
+        )
+
         return inspection
 
     async def verify_inspection(self, inspection: Inspection, data: VerifyRequest, user: User) -> Inspection:
@@ -479,6 +530,19 @@ class InspectionService:
             )
         elif data.result == self.RESULT_RETURNED:
             pass
+
+        result_labels = {
+            self.RESULT_NORMAL: "正常",
+            self.RESULT_LACK_FEED: "缺料",
+            self.RESULT_OVERDUE: "逾期",
+            self.RESULT_RETURNED: "退回",
+        }
+        await self._create_audit_note(
+            inspection=inspection,
+            note_type="核验意见",
+            content=f"兽医主管 {user.real_name} 核验完成，处理结果：{result_labels.get(data.result, data.result)}，备注：{data.remark or '无'}",
+            operator=user,
+        )
 
         return inspection
 
@@ -557,6 +621,20 @@ class InspectionService:
                 reporter=user,
             )
 
+        result_labels = {
+            self.RESULT_NORMAL: "正常",
+            self.RESULT_LACK_FEED: "缺料",
+            self.RESULT_OVERDUE: "逾期",
+            self.RESULT_RETURNED: "退回补正",
+        }
+        action_label = "复核通过归档" if target_status == self.STATUS_ARCHIVED else "退回补正"
+        await self._create_audit_note(
+            inspection=inspection,
+            note_type="复核意见",
+            content=f"场长 {user.real_name} {action_label}，处理结果：{result_labels.get(data.result, data.result)}，备注：{data.remark or '无'}",
+            operator=user,
+        )
+
         return inspection
 
     async def return_inspection(self, inspection: Inspection, data: ReturnRequest, user: User) -> Inspection:
@@ -593,6 +671,13 @@ class InspectionService:
             exception_type=self.EXCEPTION_RETURN_CORRECT,
             description=data.remark or "退回补正",
             reporter=user,
+        )
+
+        await self._create_audit_note(
+            inspection=inspection,
+            note_type="退回意见",
+            content=f"{user.role} {user.real_name} 执行退回补正，异常原因：{data.abnormal_reason or '未填写'}，备注：{data.remark or '无'}",
+            operator=user,
         )
 
         return inspection

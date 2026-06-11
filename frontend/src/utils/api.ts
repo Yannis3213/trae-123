@@ -8,10 +8,13 @@ import type {
   BatchResult,
   LoginParams,
   UserInfo,
+  LoginResponse,
   InspectionResult,
+  Attachment,
+  EvidenceType,
 } from '../types/inspection';
 
-const TOKEN_KEY = 'auth_token';
+const TOKEN_KEY = 'token';
 const USER_KEY = 'current_user';
 
 function toSnakeCase(str: string): string {
@@ -197,8 +200,8 @@ function transformBatchResult(backend: BackendBatchResult): BatchResult {
 }
 
 export const authApi = {
-  login(params: LoginParams): Promise<UserInfo> {
-    return post<UserInfo>('/auth/login', params);
+  login(params: LoginParams): Promise<LoginResponse> {
+    return post<LoginResponse>('/auth/login', params);
   },
 
   getCurrentUser(): Promise<UserInfo> {
@@ -258,6 +261,33 @@ export const inspectionApi = {
 
   batchPushOverdue(data: { ids: number[]; remark?: string }): Promise<BatchResult> {
     return post<BackendBatchResult>('/inspections/batch/push-overdue', data).then(transformBatchResult);
+  },
+};
+
+export const attachmentApi = {
+  uploadEvidence(
+    inspectionId: number,
+    file: File,
+    evidenceType: EvidenceType = '登记证据'
+  ): Promise<Attachment> {
+    const formData = new FormData();
+    formData.append('data', file);
+    const snakeEvidenceType = toSnakeCase(evidenceType);
+    return api
+      .post<unknown, AxiosResponse<ApiResponse<Attachment>>>(
+        `/attachments?inspection_id=${inspectionId}&evidence_type=${snakeEvidenceType}`,
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      )
+      .then((res) => toCamelCaseObject(res.data.data) as Attachment);
+  },
+
+  getAttachments(inspectionId: number): Promise<Attachment[]> {
+    return get<Attachment[]>(`/attachments/inspection/${inspectionId}`);
+  },
+
+  deleteAttachment(attachmentId: number): Promise<void> {
+    return del<void>(`/attachments/${attachmentId}`);
   },
 };
 

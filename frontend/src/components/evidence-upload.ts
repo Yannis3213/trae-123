@@ -1,11 +1,17 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import api from '../utils/api';
+import { attachmentApi } from '../utils/api';
 
 @customElement('evidence-upload')
 export class EvidenceUpload extends LitElement {
   @property({ type: Array })
   value: string[] = [];
+
+  @property({ type: Number })
+  inspectionId: number | null = null;
+
+  @property({ type: String })
+  evidenceType: string = '登记证据';
 
   @state()
   private uploading = false;
@@ -137,13 +143,18 @@ export class EvidenceUpload extends LitElement {
     const files = input.files;
     if (!files || files.length === 0) return;
 
+    if (!this.inspectionId) {
+      console.error('缺少 inspectionId');
+      return;
+    }
+
     this.uploading = true;
     const newUrls: string[] = [...this.value];
 
     try {
       for (let i = 0; i < files.length; i++) {
-        const result = await api.uploadEvidence(files[i]);
-        newUrls.push(result.url);
+        const result = await attachmentApi.uploadEvidence(this.inspectionId, files[i], this.evidenceType as any);
+        newUrls.push(result.filePath || '');
       }
       this.value = newUrls;
       (this as any).dispatchEvent(

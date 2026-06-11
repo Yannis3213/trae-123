@@ -11,8 +11,6 @@ from app.schemas.exception_reason import ExceptionReasonResponse
 class InspectionBase(BaseModel):
     inspection_no: str = Field(..., max_length=50)
     barn_no: str = Field(..., max_length=20)
-    inspector_id: int
-    inspector_name: str = Field(..., max_length=50)
     inspection_date: date
     due_date: date
     content: Optional[str] = None

@@ -53,8 +53,7 @@ async def upload_attachment(
         file_path=file_path,
         file_size=len(content),
         content_type=data.content_type,
-        user_id=current_user.id,
-        user_name=current_user.real_name,
+        uploader_id=current_user.id,
         evidence_type=evidence_type,
     )
 

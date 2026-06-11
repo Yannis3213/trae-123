@@ -184,7 +184,7 @@ export class AppRoot extends LitElement {
           <div class="header">
             <div class="header-title">${this.getPageTitle()}</div>
             <div class="user-info">
-              <span class="user-name">${state.user?.name}</span>
+              <span class="user-name">${state.user?.realName}</span>
               <span class="user-role">
                 ${this.roleLabels[state.user?.role || '']}
               </span>

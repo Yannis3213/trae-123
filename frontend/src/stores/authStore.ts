@@ -1,8 +1,8 @@
 import { authApi } from '../utils/api';
-import type { User, UserRole, LoginRequest, LoginResponse } from '../types';
-import type { LoginParams, UserInfo } from '../types/inspection';
+import type { User, UserRole, LoginRequest } from '../types';
+import type { LoginParams, UserInfo, LoginResponse as InspectionLoginResponse } from '../types/inspection';
 
-const TOKEN_KEY = 'auth_token';
+const TOKEN_KEY = 'token';
 const USER_KEY = 'current_user';
 
 interface AuthState {
@@ -38,8 +38,8 @@ class AuthStore {
     };
   }
 
-  private saveToStorage(user: User): void {
-    localStorage.setItem(TOKEN_KEY, user.token);
+  private saveToStorage(user: User, token: string): void {
+    localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
   }
 
@@ -74,24 +74,24 @@ class AuthStore {
   }
 
   async login(username: string, password: string): Promise<UserInfo> {
-    const user = await authApi.login({
+    const result = await authApi.login({
       username,
       password,
     } as LoginParams);
     const mappedUser: User = {
-      id: Number(user.id),
-      username: user.username,
-      role: user.role,
-      realName: user.name,
-      token: user.token,
+      id: Number(result.user.id),
+      username: result.user.username,
+      role: result.user.role,
+      realName: result.user.realName,
+      token: result.accessToken,
     };
     this.state = {
       user: mappedUser,
       isAuthenticated: true,
     };
-    this.saveToStorage(mappedUser);
+    this.saveToStorage(mappedUser, result.accessToken);
     this.notify();
-    return user;
+    return result.user;
   }
 
   logout(): void {

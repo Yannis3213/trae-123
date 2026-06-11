@@ -23,7 +23,7 @@ export class LoginPage extends LitElement {
   @state()
   private error = '';
 
-  static override styles = css`
+  static styles = css`
     .login-container {
       min-height: 100vh;
       display: flex;
@@ -121,7 +121,7 @@ export class LoginPage extends LitElement {
     }
   `;
 
-  override render() {
+  render() {
     return html`
       <div class="login-container">
         <div class="login-card">
@@ -178,9 +178,9 @@ export class LoginPage extends LitElement {
 
           <div class="demo-tips">
             <strong>测试账号：</strong><br />
-            饲养员：饲养员 / 123456<br />
-            兽医主管：兽医主管 / 123456<br />
-            场长：场长 / 123456
+            饲养员：siyangyuan / 123456<br />
+            兽医主管：shouyizhuguan / 123456<br />
+            场长：changzhang / 123456
           </div>
         </div>
       </div>
@@ -197,13 +197,13 @@ export class LoginPage extends LitElement {
     this.error = '';
 
     try {
-      const user = await authApi.login({
+      const result = await authApi.login({
         username: this.username,
         password: this.password,
       });
-      this.store.login(user.token, user);
+      this.store.login(result.accessToken, result.user);
 
-      const role = user.role as UserRole;
+      const role = result.user.role as UserRole;
       if (role === '饲养员') {
         this.store.navigate('#/registration');
       } else if (role === '兽医主管') {

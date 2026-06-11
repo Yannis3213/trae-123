@@ -151,9 +151,13 @@ export interface LoginParams {
 export interface UserInfo {
   id: number;
   username: string;
-  name: string;
+  realName: string;
   role: UserRole;
-  token: string;
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  user: UserInfo;
 }
 
 export const STATUS_LABELS: Record<InspectionStatus, string> = {

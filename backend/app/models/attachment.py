@@ -13,6 +13,8 @@ class Attachment(Base):
     file_name = Column(String(255), nullable=False)
     file_path = Column(String(500), nullable=False)
     file_type = Column(String(50), nullable=True)
+    file_size = Column(Integer, nullable=True)
+    content_type = Column(String(100), nullable=True)
     uploader_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     evidence_type = Column(String(20), nullable=False, comment="登记证据/核验证据/复核证据")
     uploaded_at = Column(DateTime, default=datetime.utcnow, nullable=False)
