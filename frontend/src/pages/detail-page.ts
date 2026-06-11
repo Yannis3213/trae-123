@@ -1,0 +1,1026 @@
+import { LitElement, html, css } from 'lit';
+import { customElement, property, state, consume } from 'lit/decorators.js';
+import { Task } from '@lit/task';
+import dayjs from 'dayjs';
+import { inspectionApi } from '../utils/api';
+import { storeContext } from '../utils/store';
+import type { Store } from '../utils/store';
+import type {
+  Inspection,
+  Attachment,
+  ProcessingRecord,
+  ExceptionReason,
+  AuditNote,
+  UserRole,
+} from '../types/inspection';
+import {
+  STATUS_LABELS,
+  WARNING_LABELS,
+  EXCEPTION_TYPE_LABELS,
+  ROLE_LABELS,
+} from '../types/inspection';
+import '../components/status-badge';
+import '../components/warning-badge';
+
+@customElement('detail-page')
+export class DetailPage extends LitElement {
+  @consume({ context: storeContext, subscribe: true })
+  @property({ attribute: false })
+  store!: Store;
+
+  @property({ type: String })
+  id = '';
+
+  @state()
+  private detail: Inspection | null = null;
+
+  @state()
+  private showActionModal = false;
+
+  @state()
+  private actionType: 'submit' | 'verify' | 'review' | 'return' | null = null;
+
+  @state()
+  private actionRemark = '';
+
+  @state()
+  private actionResult = '通过';
+
+  private loadTask = new Task(this, {
+    task: async ([id, refreshCounter]: [string, number]) => {
+      if (!id) return null;
+      const data = await inspectionApi.getInspectionDetail(id);
+      this.detail = data;
+      return data;
+    },
+    args: () => [this.id, this.store?.getState().refreshCounter ?? 0] as const,
+  });
+
+  static override styles = css`
+    .page-container {
+      padding: 24px;
+      min-height: 100vh;
+      background: #f0f2f5;
+    }
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+    .page-title {
+      font-size: 20px;
+      font-weight: 600;
+      color: #303133;
+      margin: 0;
+    }
+    .btn {
+      padding: 8px 16px;
+      border-radius: 4px;
+      border: none;
+      cursor: pointer;
+      font-size: 14px;
+      transition: all 0.3s;
+    }
+    .btn-default {
+      background: #fff;
+      border: 1px solid #dcdfe6;
+      color: #606266;
+    }
+    .btn-default:hover {
+      border-color: #409eff;
+      color: #409eff;
+    }
+    .btn-primary {
+      background: #409eff;
+      color: #fff;
+    }
+    .btn-primary:hover {
+      background: #66b1ff;
+    }
+    .btn-success {
+      background: #67c23a;
+      color: #fff;
+    }
+    .btn-success:hover {
+      background: #85ce61;
+    }
+    .btn-warning {
+      background: #e6a23c;
+      color: #fff;
+    }
+    .btn-warning:hover {
+      background: #ebb563;
+    }
+    .btn-danger {
+      background: #f56c6c;
+      color: #fff;
+    }
+    .btn-danger:hover {
+      background: #f78989;
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .detail-card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 24px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+      margin-bottom: 24px;
+    }
+    .info-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #ebeef5;
+      margin-bottom: 24px;
+    }
+    .info-title {
+      font-size: 18px;
+      font-weight: 600;
+      color: #303133;
+    }
+    .info-tags {
+      display: flex;
+      gap: 8px;
+    }
+    .section {
+      margin-bottom: 24px;
+    }
+    .section:last-child {
+      margin-bottom: 0;
+    }
+    .section-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #303133;
+      margin-bottom: 16px;
+      padding-left: 12px;
+      border-left: 4px solid #409eff;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .info-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .info-item.full-width {
+      grid-column: 1 / -1;
+    }
+    .info-label {
+      font-size: 13px;
+      color: #909399;
+    }
+    .info-value {
+      font-size: 14px;
+      color: #303133;
+      line-height: 1.6;
+    }
+    .info-value.empty {
+      color: #c0c4cc;
+    }
+    .evidence-group {
+      margin-bottom: 20px;
+    }
+    .evidence-group:last-child {
+      margin-bottom: 0;
+    }
+    .evidence-group-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: #606266;
+      margin-bottom: 12px;
+    }
+    .evidence-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .evidence-item {
+      width: 120px;
+      height: 120px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid #dcdfe6;
+      background: #f5f7fa;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .evidence-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .evidence-item .file-icon {
+      font-size: 32px;
+      color: #909399;
+    }
+    .timeline {
+      position: relative;
+      padding-left: 24px;
+    }
+    .timeline::before {
+      content: '';
+      position: absolute;
+      left: 6px;
+      top: 8px;
+      bottom: 8px;
+      width: 2px;
+      background: #ebeef5;
+    }
+    .timeline-item {
+      position: relative;
+      padding-bottom: 20px;
+    }
+    .timeline-item:last-child {
+      padding-bottom: 0;
+    }
+    .timeline-dot {
+      position: absolute;
+      left: -24px;
+      top: 4px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #409eff;
+      border: 3px solid #fff;
+      box-shadow: 0 0 0 2px #ebeef5;
+    }
+    .timeline-dot.success {
+      background: #67c23a;
+    }
+    .timeline-dot.warning {
+      background: #e6a23c;
+    }
+    .timeline-dot.danger {
+      background: #f56c6c;
+    }
+    .timeline-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .timeline-action {
+      font-size: 14px;
+      font-weight: 500;
+      color: #303133;
+    }
+    .timeline-meta {
+      font-size: 12px;
+      color: #909399;
+    }
+    .timeline-status {
+      font-size: 12px;
+      color: #606266;
+      margin-bottom: 4px;
+    }
+    .timeline-remark {
+      font-size: 13px;
+      color: #606266;
+      line-height: 1.6;
+      background: #f5f7fa;
+      padding: 8px 12px;
+      border-radius: 4px;
+    }
+    .exception-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .exception-item {
+      padding: 16px;
+      border: 1px solid #ebeef5;
+      border-radius: 6px;
+      background: #fafafa;
+    }
+    .exception-item.resolved {
+      border-color: #67c23a;
+      background: #f0f9eb;
+    }
+    .exception-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .exception-type {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      background: #f56c6c;
+      color: #fff;
+    }
+    .exception-type.resolved {
+      background: #67c23a;
+    }
+    .exception-meta {
+      font-size: 12px;
+      color: #909399;
+    }
+    .exception-desc {
+      font-size: 14px;
+      color: #303133;
+      line-height: 1.6;
+    }
+    .audit-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .audit-item {
+      padding: 16px;
+      border: 1px solid #ebeef5;
+      border-radius: 6px;
+      background: #fafafa;
+    }
+    .audit-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .audit-auditor {
+      font-size: 14px;
+      font-weight: 500;
+      color: #303133;
+    }
+    .audit-time {
+      font-size: 12px;
+      color: #909399;
+    }
+    .audit-note {
+      font-size: 14px;
+      color: #606266;
+      line-height: 1.6;
+    }
+    .action-bar {
+      display: flex;
+      gap: 12px;
+      justify-content: flex-end;
+      padding: 16px 24px;
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    }
+    .loading {
+      padding: 60px 0;
+      text-align: center;
+      color: #909399;
+    }
+    .spinner {
+      display: inline-block;
+      width: 32px;
+      height: 32px;
+      border: 3px solid #ebeef5;
+      border-top-color: #409eff;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .empty-state {
+      padding: 40px;
+      text-align: center;
+      color: #909399;
+      font-size: 14px;
+    }
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .modal-content {
+      background: #fff;
+      border-radius: 8px;
+      width: 500px;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      padding: 16px 24px;
+      border-bottom: 1px solid #ebeef5;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #303133;
+      margin: 0;
+    }
+    .close-btn {
+      background: none;
+      border: none;
+      font-size: 20px;
+      cursor: pointer;
+      color: #909399;
+    }
+    .close-btn:hover {
+      color: #409eff;
+    }
+    .modal-body {
+      padding: 24px;
+    }
+    .form-item {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .form-item:last-child {
+      margin-bottom: 0;
+    }
+    .form-label {
+      font-size: 14px;
+      color: #606266;
+    }
+    .form-select,
+    .form-textarea {
+      padding: 8px 12px;
+      border: 1px solid #dcdfe6;
+      border-radius: 4px;
+      font-size: 14px;
+      outline: none;
+      font-family: inherit;
+    }
+    .form-select:focus,
+    .form-textarea:focus {
+      border-color: #409eff;
+    }
+    .form-textarea {
+      resize: vertical;
+      min-height: 100px;
+    }
+    .modal-footer {
+      padding: 16px 24px;
+      border-top: 1px solid #ebeef5;
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
+    }
+    .version-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      background: #909399;
+      color: #fff;
+    }
+  `;
+
+  override render() {
+    return html`
+      <div class="page-container">
+        <div class="page-header">
+          <h1 class="page-title">巡检单详情</h1>
+          <button class="btn btn-default" @click="${this.goBack}">
+            ← 返回列表
+          </button>
+        </div>
+
+        ${this.loadTask.render({
+          pending: () => html`
+            <div class="loading">
+              <div class="spinner"></div>
+              <div style="margin-top: 12px;">加载中...</div>
+            </div>
+          `,
+          complete: () => (this.detail ? this.renderDetail() : ''),
+          error: (err: unknown) => html`
+            <div style="padding: 40px; text-align: center; color: #f56c6c;">
+              加载失败：${(err as Error).message}
+            </div>
+          `,
+        })}
+
+        ${this.showActionModal ? this.renderActionModal() : ''}
+      </div>
+    `;
+  }
+
+  private renderDetail() {
+    if (!this.detail) return '';
+    const item = this.detail;
+
+    return html`
+      ${this.renderBasicInfo(item)}
+      ${this.renderInspectionContent(item)}
+      ${this.renderAttachments(item.attachments)}
+      ${this.renderProcessingRecords(item.processingRecords)}
+      ${this.renderExceptionReasons(item.exceptionReasons)}
+      ${this.renderAuditNotes(item.auditNotes)}
+      ${this.renderActionBar(item)}
+    `;
+  }
+
+  private renderBasicInfo(item: Inspection) {
+    return html`
+      <div class="detail-card">
+        <div class="info-header">
+          <div class="info-title">
+            ${item.inspectionNo}
+            <span class="version-badge" style="margin-left: 8px;">
+              v${item.version}
+            </span>
+          </div>
+          <div class="info-tags">
+            <status-badge status="${item.status}"></status-badge>
+            <warning-badge type="${item.warningStatus}"></warning-badge>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">基本信息</div>
+          <div class="info-grid">
+            <div class="info-item">
+              <span class="info-label">巡检单号</span>
+              <span class="info-value">${item.inspectionNo}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">猪舍编号</span>
+              <span class="info-value">${item.barnNo}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">状态</span>
+              <span class="info-value">${STATUS_LABELS[item.status]}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">预警状态</span>
+              <span class="info-value">${WARNING_LABELS[item.warningStatus]}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">版本号</span>
+              <span class="info-value">${item.version}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">剩余天数</span>
+              <span class="info-value">
+                ${item.remainingDays > 0
+                  ? `${item.remainingDays}天`
+                  : '已逾期'}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">巡检人</span>
+              <span class="info-value">${item.inspectorName}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">当前处理人</span>
+              <span class="info-value">
+                ${item.currentHandlerName || '-'}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">巡检日期</span>
+              <span class="info-value">
+                ${dayjs(item.inspectionDate).format('YYYY-MM-DD')}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">到期日期</span>
+              <span class="info-value">
+                ${dayjs(item.dueDate).format('YYYY-MM-DD')}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">创建时间</span>
+              <span class="info-value">
+                ${dayjs(item.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+              </span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">更新时间</span>
+              <span class="info-value">
+                ${dayjs(item.updatedAt).format('YYYY-MM-DD HH:mm:ss')}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderInspectionContent(item: Inspection) {
+    const hasContent = item.content || item.feedCheck || item.waterCheck || 
+                       item.healthCheck || item.environmentCheck;
+    
+    if (!hasContent) return '';
+
+    return html`
+      <div class="detail-card">
+        <div class="section">
+          <div class="section-title">巡检内容</div>
+          <div class="info-grid">
+            ${item.content ? html`
+              <div class="info-item full-width">
+                <span class="info-label">巡检内容</span>
+                <span class="info-value">${item.content}</span>
+              </div>
+            ` : ''}
+            ${item.feedCheck ? html`
+              <div class="info-item full-width">
+                <span class="info-label">饲料检查</span>
+                <span class="info-value">${item.feedCheck}</span>
+              </div>
+            ` : ''}
+            ${item.waterCheck ? html`
+              <div class="info-item full-width">
+                <span class="info-label">饮水检查</span>
+                <span class="info-value">${item.waterCheck}</span>
+              </div>
+            ` : ''}
+            ${item.healthCheck ? html`
+              <div class="info-item full-width">
+                <span class="info-label">健康检查</span>
+                <span class="info-value">${item.healthCheck}</span>
+              </div>
+            ` : ''}
+            ${item.environmentCheck ? html`
+              <div class="info-item full-width">
+                <span class="info-label">环境检查</span>
+                <span class="info-value">${item.environmentCheck}</span>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderAttachments(attachments: Attachment[]) {
+    if (!attachments || attachments.length === 0) return '';
+
+    const grouped: Record<string, Attachment[]> = {
+      '登记证据': [],
+      '核验证据': [],
+      '复核证据': [],
+    };
+
+    attachments.forEach(att => {
+      const type = att.evidenceType || '登记证据';
+      if (!grouped[type]) grouped[type] = [];
+      grouped[type].push(att);
+    });
+
+    return html`
+      <div class="detail-card">
+        <div class="section">
+          <div class="section-title">证据附件</div>
+          ${Object.entries(grouped).map(([type, items]) => {
+            if (items.length === 0) return '';
+            return html`
+              <div class="evidence-group">
+                <div class="evidence-group-title">${type} (${items.length})</div>
+                <div class="evidence-list">
+                  ${items.map(att => html`
+                    <div class="evidence-item" title="${att.filename}">
+                      ${att.fileType?.startsWith('image/')
+                        ? html`<img src="${att.filePath}" alt="${att.filename}" />`
+                        : html`<span class="file-icon">📄</span>`
+                      }
+                    </div>
+                  `)}
+                </div>
+              </div>
+            `;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  private renderProcessingRecords(records: ProcessingRecord[]) {
+    if (!records || records.length === 0) {
+      return html`
+        <div class="detail-card">
+          <div class="section">
+            <div class="section-title">处理记录</div>
+            <div class="empty-state">暂无处理记录</div>
+          </div>
+        </div>
+      `;
+    }
+
+    const sortedRecords = [...records].sort((a, b) => 
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+    return html`
+      <div class="detail-card">
+        <div class="section">
+          <div class="section-title">处理记录</div>
+          <div class="timeline">
+            ${sortedRecords.map((record, index) => {
+              const isLast = index === sortedRecords.length - 1;
+              const dotClass = this.getTimelineDotClass(record.action);
+              return html`
+                <div class="timeline-item" style="${isLast ? 'padding-bottom: 0;' : ''}">
+                  <div class="timeline-dot ${dotClass}"></div>
+                  <div class="timeline-header">
+                    <span class="timeline-action">${record.action}</span>
+                    <span class="timeline-meta">
+                      ${record.operatorName} (${record.operatorRole}) · v${record.version}
+                    </span>
+                  </div>
+                  <div class="timeline-meta">
+                    ${dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                  </div>
+                  ${record.fromStatus && record.toStatus ? html`
+                    <div class="timeline-status">
+                      状态变化：${record.fromStatus} → ${record.toStatus}
+                    </div>
+                  ` : ''}
+                  ${record.remark ? html`
+                    <div class="timeline-remark">${record.remark}</div>
+                  ` : ''}
+                </div>
+              `;
+            })}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private getTimelineDotClass(action: string): string {
+    if (action.includes('退回') || action.includes('拒绝')) return 'danger';
+    if (action.includes('核验') || action.includes('提交')) return 'warning';
+    if (action.includes('通过') || action.includes('归档')) return 'success';
+    return '';
+  }
+
+  private renderExceptionReasons(exceptions: ExceptionReason[]) {
+    if (!exceptions || exceptions.length === 0) {
+      return html`
+        <div class="detail-card">
+          <div class="section">
+            <div class="section-title">异常原因</div>
+            <div class="empty-state">暂无异常原因</div>
+          </div>
+        </div>
+      `;
+    }
+
+    return html`
+      <div class="detail-card">
+        <div class="section">
+          <div class="section-title">异常原因</div>
+          <div class="exception-list">
+            ${exceptions.map(exp => html`
+              <div class="exception-item ${exp.resolved ? 'resolved' : ''}">
+                <div class="exception-header">
+                  <span class="exception-type ${exp.resolved ? 'resolved' : ''}">
+                    ${EXCEPTION_TYPE_LABELS[exp.exceptionType] || exp.exceptionType}
+                  </span>
+                  <span class="exception-meta">
+                    上报人：${exp.reporterName} · ${dayjs(exp.createdAt).format('YYYY-MM-DD HH:mm')}
+                    ${exp.resolved && exp.resolvedAt
+                      ? ` · 已解决 ${dayjs(exp.resolvedAt).format('YYYY-MM-DD HH:mm')}`
+                      : exp.resolved ? ' · 已解决' : ''}
+                  </span>
+                </div>
+                <div class="exception-desc">${exp.description}</div>
+              </div>
+            `)}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderAuditNotes(notes: AuditNote[]) {
+    if (!notes || notes.length === 0) {
+      return html`
+        <div class="detail-card">
+          <div class="section">
+            <div class="section-title">审计备注</div>
+            <div class="empty-state">暂无审计备注</div>
+          </div>
+        </div>
+      `;
+    }
+
+    return html`
+      <div class="detail-card">
+        <div class="section">
+          <div class="section-title">审计备注</div>
+          <div class="audit-list">
+            ${notes.map(note => html`
+              <div class="audit-item">
+                <div class="audit-header">
+                  <span class="audit-auditor">${note.auditorName}</span>
+                  <span class="audit-time">
+                    ${dayjs(note.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                  </span>
+                </div>
+                <div class="audit-note">${note.note}</div>
+              </div>
+            `)}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderActionBar(item: Inspection) {
+    const userRole = this.store.getState().user?.role as UserRole;
+    const actions = this.getAvailableActions(item.status, userRole);
+
+    if (actions.length === 0) return '';
+
+    return html`
+      <div class="action-bar">
+        ${actions.includes('submit') ? html`
+          <button class="btn btn-primary" @click="${() => this.openActionModal('submit')}">
+            提交核验
+          </button>
+        ` : ''}
+        ${actions.includes('verify') ? html`
+          <button class="btn btn-success" @click="${() => this.openActionModal('verify')}">
+            核验通过
+          </button>
+        ` : ''}
+        ${actions.includes('review') ? html`
+          <button class="btn btn-success" @click="${() => this.openActionModal('review')}">
+            复核归档
+          </button>
+        ` : ''}
+        ${actions.includes('return') ? html`
+          <button class="btn btn-danger" @click="${() => this.openActionModal('return')}">
+            退回补正
+          </button>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  private getAvailableActions(status: string, userRole?: UserRole): Array<'submit' | 'verify' | 'review' | 'return'> {
+    const actions: Array<'submit' | 'verify' | 'review' | 'return'> = [];
+
+    if (!userRole) return actions;
+
+    if (status === '草稿' && userRole === '饲养员') {
+      actions.push('submit');
+    }
+
+    if (status === '待核验' && userRole === '兽医主管') {
+      actions.push('verify', 'return');
+    }
+
+    if (status === '核验中' && userRole === '兽医主管') {
+      actions.push('verify', 'return');
+    }
+
+    if (status === '待复核' && userRole === '场长') {
+      actions.push('review', 'return');
+    }
+
+    if (status === '已退回' && userRole === '饲养员') {
+      actions.push('submit');
+    }
+
+    return actions;
+  }
+
+  private renderActionModal() {
+    const titles: Record<string, string> = {
+      submit: '提交核验',
+      verify: '核验通过',
+      review: '复核归档',
+      return: '退回补正',
+    };
+
+    return html`
+      <div class="modal-overlay" @click="${this.closeActionModal}">
+        <div class="modal-content" @click="${(e: Event) => e.stopPropagation()}">
+          <div class="modal-header">
+            <h3 class="modal-title">${titles[this.actionType || '']}</h3>
+            <button class="close-btn" @click="${this.closeActionModal}">×</button>
+          </div>
+          <div class="modal-body">
+            ${(this.actionType === 'verify' || this.actionType === 'review') ? html`
+              <div class="form-item">
+                <label class="form-label">处理结果</label>
+                <select 
+                  class="form-select"
+                  .value="${this.actionResult}"
+                  @change="${(e: Event) => {
+                    const target = e.target as HTMLSelectElement;
+                    this.actionResult = target.value;
+                  }}"
+                >
+                  <option value="通过">通过</option>
+                  <option value="缺料">缺料</option>
+                  <option value="逾期">逾期</option>
+                </select>
+              </div>
+            ` : ''}
+            <div class="form-item">
+              <label class="form-label">${this.actionType === 'return' ? '退回原因' : '备注'}</label>
+              <textarea
+                class="form-textarea"
+                placeholder="请输入${this.actionType === 'return' ? '退回原因' : '备注'}"
+                .value="${this.actionRemark}"
+                @input="${(e: Event) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  this.actionRemark = target.value;
+                }}"
+              ></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-default" @click="${this.closeActionModal}">
+              取消
+            </button>
+            <button 
+              class="btn ${this.actionType === 'return' ? 'btn-danger' : 'btn-primary'}"
+              @click="${this.executeAction}"
+              .disabled="${this.actionType === 'return' && !this.actionRemark}"
+            >
+              确认提交
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private openActionModal(type: 'submit' | 'verify' | 'review' | 'return') {
+    this.actionType = type;
+    this.actionRemark = '';
+    this.actionResult = '通过';
+    this.showActionModal = true;
+  }
+
+  private closeActionModal() {
+    this.showActionModal = false;
+    this.actionType = null;
+    this.actionRemark = '';
+  }
+
+  private async executeAction() {
+    if (!this.detail || !this.actionType) return;
+
+    try {
+      const id = this.detail.id;
+      const version = this.detail.version;
+
+      switch (this.actionType) {
+        case 'submit':
+          await inspectionApi.submitInspection(id, version);
+          break;
+        case 'verify':
+          await inspectionApi.verifyInspection(id, {
+            result: this.actionResult,
+            remark: this.actionRemark,
+            version,
+          });
+          break;
+        case 'review':
+          await inspectionApi.reviewInspection(id, {
+            result: this.actionResult,
+            remark: this.actionRemark,
+            version,
+          });
+          break;
+        case 'return':
+          await inspectionApi.returnInspection(id, {
+            remark: this.actionRemark,
+            version,
+          });
+          break;
+      }
+
+      this.closeActionModal();
+      this.store.refreshData();
+      alert('操作成功');
+    } catch (error) {
+      console.error('操作失败:', error);
+      alert('操作失败：' + (error as Error).message);
+    }
+  }
+
+  private goBack() {
+    window.history.back();
+  }
+}
