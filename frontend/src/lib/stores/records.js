@@ -174,7 +174,18 @@ function createRecordsStore() {
           ...state,
           list: state.list.map(r => {
             const result = results.find(res => res.id === r.id && res.success);
-            return result ? { ...r, status: result.new_status || r.status } : r;
+            if (result) {
+              return {
+                ...r,
+                status: result.status || r.status,
+                version: result.version || r.version,
+                next_handler_role: result.next_handler_role !== undefined ? result.next_handler_role : r.next_handler_role,
+                current_handler: result.current_handler !== undefined ? result.current_handler : r.current_handler,
+                anomaly_reason: result.anomaly_reason !== undefined ? result.anomaly_reason : r.anomaly_reason,
+                anomaly_handler_role: result.anomaly_handler_role !== undefined ? result.anomaly_handler_role : r.anomaly_handler_role
+              };
+            }
+            return r;
           }),
           loading: false
         }));

@@ -1,8 +1,8 @@
 <script>
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount } from 'svelte';
   import { records } from '../stores/records';
   import { auth } from '../stores/auth';
-  import { RECORD_STATUS, STATUS_LABELS, ROLE_LABELS } from '../utils/role';
+  import { RECORD_STATUS, STATUS_LABELS, ROLE_LABELS, ROLES, canPerformActionOnRecord, isMyTask } from '../utils/role';
   import { formatDate, getDueStatus, DUE_STATUS_LABELS } from '../utils/date';
   import ProcessForm from './ProcessForm.svelte';
   import AuditTrail from './AuditTrail.svelte';
@@ -35,46 +35,14 @@
     return labels[action] || action;
   };
 
-  const getNextExpectedRole = () => {
-    if (!detail) return null;
-    const status = detail.status;
-    if (status === RECORD_STATUS.DRAFT) return 'optometrist';
-    if (status === RECORD_STATUS.PENDING_REVIEW) {
-      const history = detail.processingHistory || [];
-      const lastProcessing = history.length > 0 ? history[history.length - 1] : null;
-      if (lastProcessing && lastProcessing.operator_role === 'ophthalmologist' && lastProcessing.to_status === 'pending_review') {
-        return 'operation_supervisor';
-      }
-      return 'ophthalmologist';
-    }
-    return null;
-  };
-
-  const canPerformAction = (action) => {
-    if (!detail || !$auth.user) return false;
-    const userRole = $auth.user.role;
-    const status = detail.status;
-    const expectedRole = getNextExpectedRole();
-
-    if (action === 'submit') {
-      return status === RECORD_STATUS.DRAFT && userRole === 'optometrist';
-    }
-    if (action === 'verify' || action === 'reject') {
-      return status === RECORD_STATUS.PENDING_REVIEW && userRole === expectedRole && expectedRole === 'ophthalmologist';
-    }
-    if (action === 'archive' || action === 'return') {
-      return status === RECORD_STATUS.PENDING_REVIEW && userRole === expectedRole && expectedRole === 'operation_supervisor';
-    }
-    return false;
-  };
-
   const getAvailableActions = () => {
+    if (!detail || !$auth.user) return [];
     const actions = [];
-    if (canPerformAction('submit')) actions.push('submit');
-    if (canPerformAction('verify')) actions.push('verify');
-    if (canPerformAction('reject')) actions.push('reject');
-    if (canPerformAction('archive')) actions.push('archive');
-    if (canPerformAction('return')) actions.push('return');
+    if (canPerformActionOnRecord(detail, 'submit', $auth.user.role)) actions.push('submit');
+    if (canPerformActionOnRecord(detail, 'verify', $auth.user.role)) actions.push('verify');
+    if (canPerformActionOnRecord(detail, 'reject', $auth.user.role)) actions.push('reject');
+    if (canPerformActionOnRecord(detail, 'archive', $auth.user.role)) actions.push('archive');
+    if (canPerformActionOnRecord(detail, 'return', $auth.user.role)) actions.push('return');
     return actions;
   };
 
@@ -125,7 +93,9 @@
           {detail.record_no} - {detail.patient_name}
         </h2>
         <div class="record-meta">
-          <span class="status-badge" class:status-draft={detail.status === 'draft'} class:status-pending={detail.status === 'pending_review'} class:status-archived={detail.status === 'archived'}>{STATUS_LABELS[detail.status]}</span>
+          <span class="status-badge" class:status-draft={detail.status === 'draft'} class:status-pending={detail.status === 'pending_review'} class:status-archived={detail.status === 'archived'}>
+            {STATUS_LABELS[detail.status]}
+          </span>
           {#if detail.is_overdue}
             <span class="status-badge overdue">已逾期</span>
           {/if}
@@ -136,10 +106,15 @@
       </div>
       <div class="header-right">
         <span class="version-tag">版本 v{detail.version}</span>
-        {#if getNextExpectedRole()}
-          <span class="expected-role">
-            下一步: {ROLE_LABELS[getNextExpectedRole()]}处理
+        {#if detail.next_handler_role}
+          <span class="expected-role" class:role-me={isMyTask(detail, $auth.user?.role)}>
+            下一步: {ROLE_LABELS[detail.next_handler_role]}处理
+            {#if isMyTask(detail, $auth.user?.role)}
+              <span class="mini-tag">我的</span>
+            {/if}
           </span>
+        {:else if detail.status === RECORD_STATUS.ARCHIVED}
+          <span class="expected-role archived">流程已完成</span>
         {/if}
       </div>
     </div>
@@ -279,6 +254,9 @@
                       <span>{record.operator_name}</span>
                       <span>({ROLE_LABELS[record.operator_role]})</span>
                       <span>· {formatDate(record.created_at)}</span>
+                      {#if record.version}
+                        <span>· v{record.version}</span>
+                      {/if}
                     </div>
                     {#if record.remark}
                       <div class="timeline-remark">备注: {record.remark}</div>
@@ -406,9 +384,28 @@
   }
 
   .expected-role {
-    color: #2563eb;
     font-size: 13px;
     font-weight: 500;
+    color: #2563eb;
+  }
+
+  .expected-role.role-me {
+    color: #1d4ed8;
+    font-weight: 600;
+  }
+
+  .expected-role.archived {
+    color: #059669;
+  }
+
+  .mini-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    border-radius: 4px;
+    font-size: 11px;
   }
 
   .message-success {
@@ -675,6 +672,7 @@
     color: #6b7280;
     display: flex;
     gap: 4px;
+    flex-wrap: wrap;
   }
 
   .timeline-remark {

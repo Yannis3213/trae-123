@@ -4,6 +4,35 @@ const config = require('../config/config');
 
 const router = express.Router();
 
+function computeNextHandlerRole(record) {
+  if (record.status === 'archived') return null;
+  if (record.status === 'draft') return 'optometrist';
+  if (record.status === 'pending_review') {
+    const lastProcessing = db.prepare(`
+      SELECT operator_role, to_status 
+      FROM processing_records 
+      WHERE record_id = ? 
+      ORDER BY id DESC LIMIT 1
+    `).get(record.id);
+    
+    if (record.anomaly_handler_role) {
+      return record.anomaly_handler_role;
+    }
+    
+    if (lastProcessing && lastProcessing.operator_role === 'ophthalmologist' && lastProcessing.to_status === 'pending_review') {
+      return 'operation_supervisor';
+    }
+    return 'ophthalmologist';
+  }
+  return null;
+}
+
+function enrichRecord(record) {
+  if (!record) return record;
+  record.next_handler_role = computeNextHandlerRole(record);
+  return record;
+}
+
 router.get('/queue', (req, res) => {
   const { role } = req.user;
   const now = new Date();
@@ -78,7 +107,7 @@ router.get('/queue', (req, res) => {
   `;
   
   const allParams = [warningDate.toISOString().replace('T', ' ').substring(0, 19), ...params];
-  const records = db.prepare(sql).all(...allParams);
+  const records = db.prepare(sql).all(...allParams).map(enrichRecord);
   
   const normal = records.filter(r => r.urgency_level === 'normal');
   const warning = records.filter(r => r.urgency_level === 'warning');

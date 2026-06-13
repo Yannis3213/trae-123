@@ -548,7 +548,7 @@ router.post('/batch', (req, res) => {
         id, action, remark, anomaly_reason, evidenceIds, version, req.user
       );
 
-      results.push({
+      const resultItem = {
         id,
         success: result.success,
         message: result.message,
@@ -557,7 +557,18 @@ router.post('/batch', (req, res) => {
         currentStatus: result.currentStatus,
         needStatus: result.needStatus,
         missingEvidence: result.missingEvidence
-      });
+      };
+
+      if (result.success && result.data) {
+        resultItem.status = result.data.status;
+        resultItem.version = result.data.version;
+        resultItem.next_handler_role = result.data.next_handler_role;
+        resultItem.current_handler = result.data.current_handler;
+        resultItem.anomaly_reason = result.data.anomaly_reason;
+        resultItem.anomaly_handler_role = result.data.anomaly_handler_role;
+      }
+
+      results.push(resultItem);
     } catch (error) {
       results.push({ 
         id: actionItem.id, 

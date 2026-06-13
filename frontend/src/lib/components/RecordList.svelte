@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { records } from '../stores/records';
   import { auth } from '../stores/auth';
-  import { RECORD_STATUS, STATUS_LABELS, ROLE_LABELS } from '../utils/role';
+  import { RECORD_STATUS, STATUS_LABELS, ROLE_LABELS, ROLES, getNextExpectedRole, canPerformActionOnRecord, isMyTask } from '../utils/role';
   import { formatDate, getDueStatus } from '../utils/date';
   import ProcessForm from './ProcessForm.svelte';
 
@@ -33,52 +33,15 @@
     return labels[action] || action;
   };
 
-  const getNextExpectedRole = (record) => {
-    if (!record) return null;
-    const status = record.status;
-    if (status === RECORD_STATUS.DRAFT) return 'optometrist';
-    if (status === RECORD_STATUS.PENDING_REVIEW) {
-      const history = record.processingHistory || [];
-      const lastProcessing = history.length > 0 ? history[history.length - 1] : null;
-      if (lastProcessing && lastProcessing.operator_role === 'ophthalmologist' && lastProcessing.to_status === 'pending_review') {
-        return 'operation_supervisor';
-      }
-      return 'ophthalmologist';
-    }
-    return null;
-  };
-
-  const canPerformAction = (record, action) => {
-    if (!record || !$auth.user) return false;
-    const userRole = $auth.user.role;
-    const status = record.status;
-    const expectedRole = getNextExpectedRole(record);
-
-    if (action === 'submit') {
-      return status === RECORD_STATUS.DRAFT && userRole === 'optometrist';
-    }
-    if (action === 'verify' || action === 'reject') {
-      return status === RECORD_STATUS.PENDING_REVIEW && userRole === expectedRole && expectedRole === 'ophthalmologist';
-    }
-    if (action === 'archive' || action === 'return') {
-      return status === RECORD_STATUS.PENDING_REVIEW && userRole === expectedRole && expectedRole === 'operation_supervisor';
-    }
-    return false;
-  };
-
   const getAvailableActions = (record) => {
+    if (!record || !$auth.user) return [];
     const actions = [];
-    if (canPerformAction(record, 'submit')) actions.push('submit');
-    if (canPerformAction(record, 'verify')) actions.push('verify');
-    if (canPerformAction(record, 'reject')) actions.push('reject');
-    if (canPerformAction(record, 'archive')) actions.push('archive');
-    if (canPerformAction(record, 'return')) actions.push('return');
+    if (canPerformActionOnRecord(record, 'submit', $auth.user.role)) actions.push('submit');
+    if (canPerformActionOnRecord(record, 'verify', $auth.user.role)) actions.push('verify');
+    if (canPerformActionOnRecord(record, 'reject', $auth.user.role)) actions.push('reject');
+    if (canPerformActionOnRecord(record, 'archive', $auth.user.role)) actions.push('archive');
+    if (canPerformActionOnRecord(record, 'return', $auth.user.role)) actions.push('return');
     return actions;
-  };
-
-  const isMyTask = (record) => {
-    const expectedRole = getNextExpectedRole(record);
-    return expectedRole === $auth.user?.role;
   };
 
   const handleAction = (record, action) => {
@@ -135,10 +98,6 @@
     goto('/records/batch');
   };
 
-  const filteredList = () => {
-    return $records.list || [];
-  };
-
   onMount(() => {
     loadRecords();
   });
@@ -153,12 +112,12 @@
       {/if}
     </div>
     <div class="header-right">
-      {#if $auth.user?.role === 'operation_supervisor' || $auth.user?.role === 'ophthalmologist'}
+      {#if $auth.user?.role === ROLES.DOCTOR || $auth.user?.role === ROLES.OPERATIONS}
         <button class="btn btn-outline" on:click={goToBatch}>
           批量处理
         </button>
       {/if}
-      {#if $auth.user?.role === 'optometrist'}
+      {#if $auth.user?.role === ROLES.OPTICIAN}
         <button class="btn btn-primary" on:click={() => goto('/records/new')}>
           新建记录
         </button>
@@ -201,7 +160,7 @@
         <p>{$records.error}</p>
         <button class="btn btn-primary" on:click={loadRecords}>重新加载</button>
       </div>
-    {:else if filteredList().length === 0}
+    {:else if ($records.list || []).length === 0}
       <div class="empty-state">暂无数据</div>
     {:else}
       <table class="record-table">
@@ -216,22 +175,22 @@
             <th on:click={() => handleSort('deadline')} class="sortable">
               截止日期 {sortBy === 'deadline' ? (sortOrder === 'desc' ? '↓' : '↑') : ''}
             </th>
-            <th>当前处理人</th>
+            <th>下一步处理</th>
             <th>预警</th>
             <th class="actions-col">操作</th>
           </tr>
         </thead>
         <tbody>
-          {#each filteredList() as record (record.id)}
+          {#each $records.list as record (record.id)}
             <tr 
-              class="{isMyTask(record) ? 'my-task' : ''} {record.is_overdue ? 'overdue-row' : ''}"
+              class="{isMyTask(record, $auth.user?.role) ? 'my-task' : ''} {record.is_overdue ? 'overdue-row' : ''}"
               on:dblclick={() => goToDetail(record.id)}
             >
               <td class="record-no">{record.record_no}</td>
               <td class="patient-name">{record.patient_name}</td>
               <td>{record.examination_type}</td>
               <td>
-                <span class="status-badge {record.status}">
+                <span class="status-badge" class:status-draft={record.status === 'draft'} class:status-pending={record.status === 'pending_review'} class:status-archived={record.status === 'archived'}>
                   {STATUS_LABELS[record.status]}
                 </span>
                 {#if record.anomaly_reason}
@@ -244,9 +203,15 @@
                 </span>
               </td>
               <td>
-                {record.handler_name || '-'}
-                {#if isMyTask(record)}
-                  <span class="my-task-tag">我的</span>
+                {#if record.next_handler_role}
+                  <span class="{record.next_handler_role === $auth.user?.role ? 'handler-role-me' : ''}">
+                    {ROLE_LABELS[record.next_handler_role] || '-'}
+                    {#if record.next_handler_role === $auth.user?.role}
+                      <span class="my-task-tag-inline">我的</span>
+                    {/if}
+                  </span>
+                {:else}
+                  <span class="handler-archived">已归档</span>
                 {/if}
               </td>
               <td>
@@ -264,29 +229,27 @@
                     详情
                   </button>
                   
-                  {#if getAvailableActions(record).length > 0}
-                    {#each getAvailableActions(record) as action}
-                      {#if action === 'submit'}
-                        <button class="btn-link action-primary" on:click={() => handleAction(record, action)}>
-                          提交
-                        </button>
-                      {:else if action === 'verify'}
-                        <button class="btn-link action-success" on:click={() => handleAction(record, action)}>
-                          核验
-                        </button>
-                      {:else if action === 'archive'}
-                        <button class="btn-link action-secondary" on:click={() => handleAction(record, action)}>
-                          归档
-                        </button>
-                      {:else if action === 'reject' || action === 'return'}
-                        <button class="btn-link action-danger" on:click={() => handleAction(record, action)}>
-                          {action === 'reject' ? '退回' : '补正'}
-                        </button>
-                      {/if}
-                    {/each}
-                  {/if}
+                  {#each getAvailableActions(record) as action}
+                    {#if action === 'submit'}
+                      <button class="btn-link action-primary" on:click={() => handleAction(record, action)}>
+                        提交
+                      </button>
+                    {:else if action === 'verify'}
+                      <button class="btn-link action-success" on:click={() => handleAction(record, action)}>
+                        核验
+                      </button>
+                    {:else if action === 'archive'}
+                      <button class="btn-link action-secondary" on:click={() => handleAction(record, action)}>
+                        归档
+                      </button>
+                    {:else if action === 'reject' || action === 'return'}
+                      <button class="btn-link action-danger" on:click={() => handleAction(record, action)}>
+                        {action === 'reject' ? '退回' : '补正'}
+                      </button>
+                    {/if}
+                  {/each}
 
-                  {#if record.status === RECORD_STATUS.DRAFT && $auth.user?.role === 'optometrist'}
+                  {#if record.status === RECORD_STATUS.DRAFT && $auth.user?.role === ROLES.OPTICIAN}
                     <button class="btn-link" on:click={() => goToEdit(record.id)}>
                       编辑
                     </button>
@@ -504,17 +467,17 @@
     font-weight: 500;
   }
 
-  .status-badge.draft {
+  .status-badge.status-draft {
     background: #fef3c7;
     color: #92400e;
   }
 
-  .status-badge.pending_review {
+  .status-badge.status-pending {
     background: #dbeafe;
     color: #1e40af;
   }
 
-  .status-badge.archived {
+  .status-badge.status-archived {
     background: #d1fae5;
     color: #065f46;
   }
@@ -541,7 +504,12 @@
     color: #dc2626;
   }
 
-  .my-task-tag {
+  .handler-role-me {
+    color: #1d4ed8;
+    font-weight: 500;
+  }
+
+  .my-task-tag-inline {
     display: inline-block;
     margin-left: 4px;
     padding: 1px 6px;
@@ -549,6 +517,11 @@
     color: #1d4ed8;
     border-radius: 4px;
     font-size: 11px;
+  }
+
+  .handler-archived {
+    color: #9ca3af;
+    font-size: 13px;
   }
 
   .warning-tag {
