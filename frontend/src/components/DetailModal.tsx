@@ -22,8 +22,14 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
   const [newAtts, setNewAtts] = useState<any[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const r = detail.record;
-  const ev: EvidenceSummary = detail.evidence_summary || detail.evidence;
+  const ev: EvidenceSummary | null = detail.evidence_summary || detail.evidence || null;
   const perm = detail.permission || { can_view: true, can_act: false, denied_reason: null, allowed_actions: [] };
+  const can_view = !!perm.can_view;
+
+  const atts: any[] = detail.attachments ?? [];
+  const procs: any[] = detail.process_records ?? [];
+  const notes: any[] = detail.audit_notes ?? [];
+  const excs: any[] = detail.exceptions ?? [];
 
   const actionConfigs: Record<string, { label: string; color: string; need_comment?: boolean }> = {
     SUBMIT: { label: '提交审核', color: '#2563eb' },
@@ -35,13 +41,14 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
     ARCHIVE: { label: '归档', color: '#059669' },
   };
 
-  const allowed_actions = perm.allowed_actions || [];
+  const allowed_actions = can_view ? (perm.allowed_actions || []) : [];
   const available = allowed_actions.map((k: string) => ({
     k,
     ...actionConfigs[k],
   })).filter(Boolean);
 
   const addAtt = () => {
+    if (!can_view) return;
     setNewAtts([...newAtts, { category: 'APPOINTMENT', file_name: '', file_url: `/uploads/${r.id}/att-${Date.now()}` }]);
   };
   const remAtt = (i: number) => {
@@ -52,7 +59,7 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
   };
 
   const run = async () => {
-    if (!action) return;
+    if (!action || !can_view) return;
     const cfg = actionConfigs[action] || {};
     if (cfg.need_comment && !comment.trim()) {
       alert('退回操作必须填写补正原因');
@@ -65,7 +72,8 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
   };
 
   const evRow = (key: 'appointment' | 'course' | 'prescription' | 'followup_effect', cat: string, label: string) => {
-    const item = ev?.[key];
+    if (!ev) return null;
+    const item = ev[key];
     if (!item) return null;
     return (
       <EvidenceRow
@@ -102,16 +110,16 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
               <span style={{ padding: '3px 10px', borderRadius: 4, fontSize: 12, color: '#fff', background: statusColor(r.status) }}>
                 {STATUS_MAP[r.status] || r.status}
               </span>
-              <span style={{
+              {can_view && <span style={{
                 padding: '3px 8px', borderRadius: 4, fontSize: 11,
                 background: '#eef2ff', color: '#4f46e5', fontWeight: 600,
-              }}>版本 v{r.version}</span>
+              }}>版本 v{r.version}</span>}
             </div>
             <div style={{ fontSize: 13, color: '#6b7280', marginTop: 6 }}>
               {r.id} · <b style={{ color: '#111827' }}>{r.patient_name}</b>
               {r.patient_id_card ? ` · ${r.patient_id_card}` : ''}
-              {r.contact_phone ? ` · ${r.contact_phone}` : ''}
-              {r.clinic_area ? ` · 📍 ${r.clinic_area}` : ''}
+              {can_view && r.contact_phone ? ` · ${r.contact_phone}` : ''}
+              {can_view && r.clinic_area ? ` · 📍 ${r.clinic_area}` : ''}
             </div>
           </div>
           <button onClick={onClose} style={{
@@ -119,6 +127,29 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
             color: '#94a3b8', padding: '4px 8px',
           }}>✕</button>
         </div>
+
+        {!can_view && (
+          <div style={{
+            padding: 36, display: 'flex', flexDirection: 'column', alignItems: 'center',
+            justifyContent: 'center', gap: 16, flex: 1,
+          }}>
+            <div style={{ fontSize: 56 }}>🚫</div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: '#991b1b' }}>无权查看该复诊记录详情</div>
+            <div style={{
+              padding: 14, borderRadius: 8, background: '#fef2f2',
+              border: '1px solid #fca5a5', color: '#991b1b',
+              fontSize: 13, fontWeight: 500, maxWidth: 500, textAlign: 'center',
+            }}>
+              {perm.denied_reason || '当前角色无权限查看该记录'}
+            </div>
+            <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center' }}>
+              当前角色：<b>{ROLE_MAP[curRole] || curRole}</b>，处理人：<b>{curUser?.name || '-'}</b>
+              <br />如需查看该记录详情，请联系对应处理人或上级管理员。
+            </div>
+          </div>
+        )}
+
+        {can_view && (
         <div style={{
           flex: 1, overflowY: 'auto', padding: 20,
           display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16,
@@ -149,9 +180,9 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
             <div style={panelStyle}>
               <div style={secTitle}>🔄 处理流程 · 处理顺序（step_order）</div>
               <div style={{ padding: '8px 24px 20px' }}>
-                {detail.process_records.length === 0 && <div style={{ color: '#cbd5e1' }}>暂无流程记录</div>}
-                {detail.process_records.map((p: any, idx: number) => (
-                  <TimelineItem key={p.id} p={p} last={idx === detail.process_records.length - 1} />
+                {procs.length === 0 && <div style={{ color: '#cbd5e1' }}>暂无流程记录</div>}
+                {procs.map((p: any, idx: number) => (
+                  <TimelineItem key={p.id} p={p} last={idx === procs.length - 1} />
                 ))}
               </div>
             </div>
@@ -159,10 +190,10 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
             <div style={panelStyle}>
               <div style={secTitle}>📝 补正动作 · 异常原因（审计备注 · 异常日志）</div>
               <div style={{ padding: '0 20px 20px' }}>
-                {detail.audit_notes.length === 0 && detail.exceptions.length === 0 && (
+                {notes.length === 0 && excs.length === 0 && (
                   <div style={{ color: '#94a3b8', padding: 16, textAlign: 'center' }}>无补正或异常记录</div>
                 )}
-                {detail.audit_notes.map((n: any) => (
+                {notes.map((n: any) => (
                   <div key={n.id} style={{
                     padding: 12, borderLeft: '3px solid #f59e0b',
                     margin: '10px 0', background: '#fffbeb', borderRadius: 6, fontSize: 13,
@@ -174,7 +205,7 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
                     <div style={{ color: '#78350f', marginTop: 4 }}>{n.content}</div>
                   </div>
                 ))}
-                {detail.exceptions.map((e: any) => (
+                {excs.map((e: any) => (
                   <div key={e.id} style={{
                     padding: 12, borderLeft: '3px solid #dc2626',
                     margin: '10px 0', background: '#fef2f2', borderRadius: 6, fontSize: 12,
@@ -202,8 +233,8 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
                 padding: '0 20px 20px', display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10,
               }}>
-                {detail.attachments.length === 0 && <div style={{ color: '#cbd5e1', gridColumn: '1 / -1' }}>暂无附件</div>}
-                {detail.attachments.map((a: any) => (
+                {atts.length === 0 && <div style={{ color: '#cbd5e1', gridColumn: '1 / -1' }}>暂无附件</div>}
+                {atts.map((a: any) => (
                   <div key={a.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10,
                     padding: 10, borderRadius: 6, border: '1px solid #e5e7eb', background: '#fafafa',
@@ -240,15 +271,6 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 0 }}>
-            {perm && !perm.can_view && perm.denied_reason && (
-              <div style={{
-                padding: 14, borderRadius: 8, background: '#fef2f2',
-                border: '1px solid #fca5a5', color: '#991b1b',
-                fontSize: 13, fontWeight: 500,
-              }}>
-                🚫 <b>无权查看：</b>{perm.denied_reason}
-              </div>
-            )}
             <div style={panelStyle}>
               <div style={secTitle}>🔍 证据摘要（接口校验项）</div>
               <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -388,6 +410,7 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

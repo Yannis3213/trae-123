@@ -242,6 +242,41 @@ async fn get_record_detail(
         }
     }
 
+    let permission = PermissionResult {
+        can_view: view_check.allowed,
+        can_act: !allowed_actions.is_empty(),
+        denied_reason: if view_check.allowed { None } else { Some(view_check.message.clone()) },
+        allowed_actions,
+    };
+
+    if !view_check.allowed {
+        let log_role = urole.clone().unwrap_or_default();
+        let _ = sqlx::query(
+            "INSERT INTO exception_logs (id, record_id, error_code, error_message, operator_id, operator_role, attempted_action, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(Uuid::new_v4().to_string()).bind(&id).bind("PERMISSION_DENIED")
+        .bind(&format!("无权查看详情：{}", view_check.message))
+        .bind(&user_id).bind(&log_role).bind("VIEW_DETAIL")
+        .bind(Local::now().to_rfc3339())
+        .execute(pool).await;
+
+        let mut sanitized = rec.clone();
+        sanitized.patient_id_card = sanitize_id_card(&sanitized.patient_id_card);
+        sanitized.contact_phone = sanitize_phone(&sanitized.contact_phone);
+        sanitized.initial_diagnosis = "***".into();
+        sanitized.follow_up_plan = "***".into();
+
+        return HttpResponse::Ok().json(ApiResp::ok(RecordDetail {
+            record: sanitized,
+            attachments: None,
+            process_records: None,
+            audit_notes: None,
+            exceptions: None,
+            evidence_summary: None,
+            permission,
+        }));
+    }
+
     let atts: Vec<Attachment> = sqlx::query_as::<_, Attachment>(
         "SELECT * FROM attachments WHERE record_id = ? ORDER BY uploaded_at"
     ).bind(&id).fetch_all(pool).await.unwrap_or_default();
@@ -258,22 +293,27 @@ async fn get_record_detail(
         "SELECT * FROM exception_logs WHERE record_id = ? ORDER BY created_at DESC"
     ).bind(&id).fetch_all(pool).await.unwrap_or_default();
 
-    let permission = PermissionResult {
-        can_view: view_check.allowed,
-        can_act: !allowed_actions.is_empty(),
-        denied_reason: if view_check.allowed { None } else { Some(view_check.message) },
-        allowed_actions,
-    };
-
     HttpResponse::Ok().json(ApiResp::ok(RecordDetail {
-        evidence_summary: compute_evidence(&atts, &rec.next_follow_up_date),
+        evidence_summary: Some(compute_evidence(&atts, &rec.next_follow_up_date)),
         record: rec,
-        attachments: atts,
-        process_records: procs,
-        audit_notes: notes,
-        exceptions: excs,
+        attachments: Some(atts),
+        process_records: Some(procs),
+        audit_notes: Some(notes),
+        exceptions: Some(excs),
         permission,
     }))
+}
+
+fn sanitize_id_card(s: &Option<String>) -> Option<String> {
+    let s = s.as_ref()?;
+    if s.len() <= 6 { return Some("***".into()); }
+    Some(format!("{}****{}", &s[..3], &s[s.len()-3..]))
+}
+
+fn sanitize_phone(s: &Option<String>) -> Option<String> {
+    let s = s.as_ref()?;
+    if s.len() <= 6 { return Some("***".into()); }
+    Some(format!("{}****{}", &s[..3], &s[s.len()-2..]))
 }
 
 async fn do_action(

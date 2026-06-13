@@ -169,11 +169,11 @@ export interface ExceptionLog {
 
 export interface RecordDetail {
   record: FollowUpRecord;
-  attachments: Attachment[];
-  process_records: ProcessRecord[];
-  audit_notes: AuditNote[];
-  exceptions: ExceptionLog[];
-  evidence_summary: EvidenceSummary;
+  attachments?: Attachment[] | null;
+  process_records?: ProcessRecord[] | null;
+  audit_notes?: AuditNote[] | null;
+  exceptions?: ExceptionLog[] | null;
+  evidence_summary?: EvidenceSummary | null;
   permission: PermissionResult;
 }
 

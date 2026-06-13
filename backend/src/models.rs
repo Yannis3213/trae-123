@@ -145,11 +145,11 @@ pub fn all_roles() -> Vec<RoleInfo> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordDetail {
     pub record: FollowUpRecord,
-    pub attachments: Vec<Attachment>,
-    pub process_records: Vec<ProcessRecord>,
-    pub audit_notes: Vec<AuditNote>,
-    pub exceptions: Vec<ExceptionLog>,
-    pub evidence_summary: EvidenceSummary,
+    pub attachments: Option<Vec<Attachment>>,
+    pub process_records: Option<Vec<ProcessRecord>>,
+    pub audit_notes: Option<Vec<AuditNote>>,
+    pub exceptions: Option<Vec<ExceptionLog>>,
+    pub evidence_summary: Option<EvidenceSummary>,
     pub permission: PermissionResult,
 }
 

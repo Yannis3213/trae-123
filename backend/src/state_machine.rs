@@ -34,10 +34,14 @@ pub async fn transition(
 
         let rec = match rec {
             Some(r) => r,
-            None => return Ok(TransitionResult { success: false, error: Some("记录不存在".into()), new_status: None, new_version: None, process_id: None }),
+            None => {
+                tx.commit().await?;
+                return Ok(TransitionResult { success: false, error: Some("记录不存在".into()), new_status: None, new_version: None, process_id: None });
+            }
         };
 
         if rec.version != expected_version {
+            tx.commit().await?;
             return Ok(TransitionResult {
                 success: false,
                 error: Some(format!("版本冲突：当前版本v{}，你提交的是v{}，请刷新后重试", rec.version, expected_version)),
@@ -47,13 +51,17 @@ pub async fn transition(
 
         let urole = match user_role(operator_id) {
             Some(r) => r,
-            None => return Ok(TransitionResult { success: false, error: Some("无效操作员".into()), new_status: None, new_version: None, process_id: None }),
+            None => {
+                tx.commit().await?;
+                return Ok(TransitionResult { success: false, error: Some("无效操作员".into()), new_status: None, new_version: None, process_id: None });
+            }
         };
 
         let perm = can_act_on(action, &urole, &rec.status, rec.current_responsible_role.as_deref(), rec.current_handler.as_deref(), operator_id);
         if !perm.allowed {
             log_exception(&mut tx, record_id, if action.contains("OVERDUE") { "PERM_OVERDUE_PUSH" } else { "PERMISSION_DENIED" },
                 &perm.message, operator_id, &urole, action, batch_id).await?;
+            tx.commit().await?;
             return Ok(TransitionResult { success: false, error: Some(perm.message), new_status: None, new_version: None, process_id: None });
         }
 
@@ -76,11 +84,11 @@ pub async fn transition(
             });
         }
 
-        let evidence = compute_evidence(&all_attachments, &rec.next_follow_up_date);
         let ev_chk = validate_evidence_for_action(&all_attachments, action, &rec.next_follow_up_date);
         if !ev_chk.ok {
             let msg = format!("证据校验失败：{}", ev_chk.details.join("；"));
             log_exception(&mut tx, record_id, "EVIDENCE_CHECK_FAILED", &msg, operator_id, &urole, action, batch_id).await?;
+            tx.commit().await?;
             return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
         }
 
@@ -103,21 +111,27 @@ pub async fn transition(
                         } else if rec.current_responsible_role.as_deref() == Some(ROLE_REVIEWER) {
                             let msg = "跨角色拦截：该记录处于待复核，需由复核负责人（院区主任）推进".to_string();
                             log_exception(&mut tx, record_id, "CROSS_ROLE_BLOCK", &msg, operator_id, &urole, action, batch_id).await?;
+                            tx.commit().await?;
                             return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
                         } else {
                             let msg = "该逾期记录当前无负责角色，无法推进".to_string();
                             log_exception(&mut tx, record_id, "NO_RESPONSIBLE", &msg, operator_id, &urole, action, batch_id).await?;
+                            tx.commit().await?;
                             return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
                         }
                     }
                     _ => {
                         let msg = format!("状态冲突：只有已逾期记录可批量推进，当前为{}", status_name(&rec.status));
                         log_exception(&mut tx, record_id, "STATUS_CONFLICT", &msg, operator_id, &urole, action, batch_id).await?;
+                        tx.commit().await?;
                         return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
                     }
                 }
             }
-            _ => return Ok(TransitionResult { success: false, error: Some("未知动作".into()), new_status: None, new_version: None, process_id: None }),
+            _ => {
+                tx.commit().await?;
+                return Ok(TransitionResult { success: false, error: Some("未知动作".into()), new_status: None, new_version: None, process_id: None });
+            }
         };
 
         let new_version = rec.version + 1;
