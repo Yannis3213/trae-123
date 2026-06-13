@@ -28,6 +28,8 @@ def seed_data(db: Session):
          "department": "教务处", "phone": "13800000005", "password": "jw123456"},
         {"username": "xw01", "full_name": "赵校长", "role": RoleEnum.SCHOOL_LEADER,
          "department": "校务委员会", "phone": "13800000004", "password": "xw123456"},
+        {"username": "xw02", "full_name": "钱副校长", "role": RoleEnum.SCHOOL_LEADER,
+         "department": "校务委员会", "phone": "13800000006", "password": "xw123456"},
     ]
     users = {}
     for item in users_seed:
@@ -75,6 +77,7 @@ def seed_data(db: Session):
     jw01 = users["jw01"]
     jw02 = users["jw02"]
     xw01 = users["xw01"]
+    xw02 = users["xw02"]
 
     now = datetime.datetime.now()
 
@@ -240,6 +243,47 @@ def seed_data(db: Session):
             "handler": jw01,
             "status": OrderStatus.IN_USE,
             "evidence": [],
+            "rectification": "",
+            "return_opinion": "",
+            "warning": WarningLevel.OVERDUE,
+        },
+        {
+            "no": make_order_no(),
+            "title": "24数控班数控车床基础实训（刘教务负责）",
+            "borrower_class": "24数控技术2班",
+            "borrower_name": "朱实训",
+            "phone": "13900000019",
+            "eq_name": "数控车床",
+            "eq_model": "CK6140",
+            "qty": 2,
+            "start": now + datetime.timedelta(days=3),
+            "end": now + datetime.timedelta(days=4),
+            "purpose": "数控车床操作入门实训，车削外圆、端面练习",
+            "creator": zs02,
+            "handler": jw02,
+            "status": OrderStatus.PENDING_ACCEPT,
+            "evidence": ["https://demo.edu/evidence/lathe-plan.pdf"],
+            "rectification": "",
+            "return_opinion": "",
+            "warning": WarningLevel.NORMAL,
+        },
+        {
+            "no": make_order_no(),
+            "title": "23电气班智能电网实训验收（钱副校长负责）",
+            "borrower_class": "23电气工程1班",
+            "borrower_name": "郝电力",
+            "phone": "13900000020",
+            "eq_name": "PLC实训台",
+            "eq_model": "S7-1200",
+            "qty": 6,
+            "start": now - datetime.timedelta(days=6),
+            "end": now - datetime.timedelta(days=2),
+            "purpose": "智能电网综合实训项目验收",
+            "creator": zs02,
+            "handler": xw02,
+            "status": OrderStatus.PENDING_ACCEPTANCE,
+            "evidence": ["https://demo.edu/evidence/smart-grid-report.pdf",
+                         "https://demo.edu/evidence/smart-grid-photo.jpg"],
             "rectification": "",
             "return_opinion": "",
             "warning": WarningLevel.OVERDUE,
@@ -444,6 +488,24 @@ def seed_data(db: Session):
           "current_handler_name": jw01.full_name,
           "operator_role": "教务主管",
           "same_role_different_handler": True}),
+        # 同角色非当前处理人（教务）：jw01 尝试处理 jw02 负责的 #9 待接单
+        (created_orders[8], jw01, "PERMISSION_DENIED",
+         f"越权操作：当前单据的处理人为 刘教务(ID:{jw02.id})，您不是当前处理人，无权办理此步",
+         {"reason": "NOT_CURRENT_HANDLER",
+          "current_handler_id": created_orders[8].current_handler_id,
+          "current_handler_name": jw02.full_name,
+          "operator_role": "教务主管",
+          "same_role_different_handler": True,
+          "visible_but_not_handlable": True}),
+        # 同角色非当前处理人（校务）：xw01 尝试处理 xw02 负责的 #10 待验收单
+        (created_orders[9], xw01, "PERMISSION_DENIED",
+         f"越权操作：当前单据的处理人为 钱副校长(ID:{xw02.id})，您不是当前处理人，无权办理此步",
+         {"reason": "NOT_CURRENT_HANDLER",
+          "current_handler_id": created_orders[9].current_handler_id,
+          "current_handler_name": xw02.full_name,
+          "operator_role": "校务负责人",
+          "same_role_different_handler": True,
+          "visible_but_not_handlable": True}),
     ]
     base_t = datetime.datetime.now()
     for i, (o, usr, code, msg, extra) in enumerate(interception_orders):

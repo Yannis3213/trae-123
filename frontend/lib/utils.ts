@@ -83,10 +83,24 @@ export const DEMO_ACCOUNTS: {
     tip: '接单、确认取用、归还登记、批量处理',
   },
   {
+    username: 'jw02',
+    password: 'jw123456',
+    full_name: '刘教务',
+    role: '教务主管',
+    tip: '同角色第二位，验证非当前处理人拦截',
+  },
+  {
     username: 'xw01',
     password: 'xw123456',
     full_name: '赵校长',
     role: '校务负责人',
     tip: '验收通过/退回、审计、查看预警队列',
+  },
+  {
+    username: 'xw02',
+    password: 'xw123456',
+    full_name: '钱副校长',
+    role: '校务负责人',
+    tip: '同角色第二位，验证非当前处理人拦截',
   },
 ];

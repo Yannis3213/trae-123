@@ -78,12 +78,12 @@ async def list_orders(
     status: Optional[str] = Parameter(default=None),
     keyword: Optional[str] = Parameter(default=None),
     warning: Optional[str] = Parameter(default=None),
-    scope: str = Parameter(default="all"),
+    view_scope: str = Parameter(default="all", query="scope"),
     page: int = Parameter(default=1),
     page_size: int = Parameter(default=50),
 ) -> dict:
     user = auth_from_request(request)
-    q = build_order_query(db, user, status, keyword, warning, scope)
+    q = build_order_query(db, user, status, keyword, warning, view_scope)
     total = q.count()
     items = q.offset((page - 1) * page_size).limit(page_size).all()
     refresh_warning_levels(db)

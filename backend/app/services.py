@@ -59,35 +59,49 @@ def build_order_query(db: Session, current_user: AuthUser,
     q = db.query(EquipmentBorrowOrder)
     role = current_user.role
 
+    # ========== scope 严格按权责过滤 ==========
+    # my = "我相关的"（我发起的 或 我是当前处理人的）
+    # todo = "我可办理的"（我是当前处理人 且 状态是对应待办状态）
     if scope == "my":
         if role == RoleEnum.RECRUITER:
             q = q.filter(EquipmentBorrowOrder.created_by_id == current_user.id)
         elif role == RoleEnum.ACADEMIC_DIRECTOR:
             q = q.filter(or_(
+                EquipmentBorrowOrder.created_by_id == current_user.id,
                 EquipmentBorrowOrder.current_handler_id == current_user.id,
-                EquipmentBorrowOrder.status.in_([OrderStatus.PENDING_ACCEPT, OrderStatus.ACCEPTED, OrderStatus.IN_USE]),
             ))
         elif role == RoleEnum.SCHOOL_LEADER:
             q = q.filter(or_(
+                EquipmentBorrowOrder.created_by_id == current_user.id,
                 EquipmentBorrowOrder.current_handler_id == current_user.id,
-                EquipmentBorrowOrder.status.in_([OrderStatus.PENDING_ACCEPTANCE]),
             ))
     elif scope == "todo":
+        # 严格：必须当前处理人是自己，且状态是对应待办状态
         if role == RoleEnum.RECRUITER:
             q = q.filter(and_(
                 EquipmentBorrowOrder.created_by_id == current_user.id,
-                EquipmentBorrowOrder.status == OrderStatus.RETURNED,
+                EquipmentBorrowOrder.current_handler_id == current_user.id,
+                EquipmentBorrowOrder.status.in_([
+                    OrderStatus.RETURNED,           # 退回补正等待重提
+                    OrderStatus.DRAFT,              # 草稿可提交
+                    OrderStatus.PENDING_ACCEPT,     # 极端情况下招生也可以看
+                ]),
             ))
         elif role == RoleEnum.ACADEMIC_DIRECTOR:
-            q = q.filter(or_(
-                EquipmentBorrowOrder.status == OrderStatus.PENDING_ACCEPT,
-                and_(EquipmentBorrowOrder.status == OrderStatus.ACCEPTED,
-                     EquipmentBorrowOrder.current_handler_id == current_user.id),
-                and_(EquipmentBorrowOrder.status == OrderStatus.IN_USE,
-                     EquipmentBorrowOrder.current_handler_id == current_user.id),
+            q = q.filter(and_(
+                EquipmentBorrowOrder.current_handler_id == current_user.id,
+                EquipmentBorrowOrder.status.in_([
+                    OrderStatus.PENDING_ACCEPT,     # 待接单
+                    OrderStatus.ACCEPTED,           # 已接单（可安排使用）
+                    OrderStatus.IN_USE,             # 使用中（可归还）
+                    OrderStatus.RETURNED,           # 教务也可能收到退回的二次处理
+                ]),
             ))
         elif role == RoleEnum.SCHOOL_LEADER:
-            q = q.filter(EquipmentBorrowOrder.status == OrderStatus.PENDING_ACCEPTANCE)
+            q = q.filter(and_(
+                EquipmentBorrowOrder.current_handler_id == current_user.id,
+                EquipmentBorrowOrder.status == OrderStatus.PENDING_ACCEPTANCE,  # 待验收
+            ))
 
     if status:
         try:
@@ -515,12 +529,19 @@ def get_warning_queue(db: Session, user: AuthUser, level: Optional[str] = None) 
     q = db.query(EquipmentBorrowOrder).filter(EquipmentBorrowOrder.status.in_(active_statuses))
 
     role = user.role
+    # 严格按权责过滤：我是创建人 或 我是当前处理人
     if role == RoleEnum.RECRUITER:
         q = q.filter(EquipmentBorrowOrder.created_by_id == user.id)
     elif role == RoleEnum.ACADEMIC_DIRECTOR:
-        pass
+        q = q.filter(or_(
+            EquipmentBorrowOrder.current_handler_id == user.id,
+            EquipmentBorrowOrder.created_by_id == user.id,
+        ))
     elif role == RoleEnum.SCHOOL_LEADER:
-        q = q.filter(EquipmentBorrowOrder.status == OrderStatus.PENDING_ACCEPTANCE)
+        q = q.filter(or_(
+            EquipmentBorrowOrder.current_handler_id == user.id,
+            EquipmentBorrowOrder.created_by_id == user.id,
+        ))
 
     if level:
         try:
@@ -588,8 +609,19 @@ def push_overdue(db: Session, user: AuthUser, order_ids: List[int]) -> List[Batc
 def get_stats(db: Session, user: AuthUser) -> DashboardStats:
     q = db.query(EquipmentBorrowOrder)
     role = user.role
+    # 严格按权责：只统计我相关的单据（我发起 或 我是当前处理人）
     if role == RoleEnum.RECRUITER:
         q = q.filter(EquipmentBorrowOrder.created_by_id == user.id)
+    elif role == RoleEnum.ACADEMIC_DIRECTOR:
+        q = q.filter(or_(
+            EquipmentBorrowOrder.current_handler_id == user.id,
+            EquipmentBorrowOrder.created_by_id == user.id,
+        ))
+    elif role == RoleEnum.SCHOOL_LEADER:
+        q = q.filter(or_(
+            EquipmentBorrowOrder.current_handler_id == user.id,
+            EquipmentBorrowOrder.created_by_id == user.id,
+        ))
 
     total = q.count()
     pending = q.filter(EquipmentBorrowOrder.status == OrderStatus.PENDING_ACCEPT).count()

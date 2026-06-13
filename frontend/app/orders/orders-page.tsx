@@ -90,6 +90,27 @@ export default function OrdersPage() {
     loadAll();
   }, [scope, status, warning, dataVersion]);
 
+  useEffect(() => {
+    setSelected(new Set());
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    setSelected((prev) => {
+      const next = new Set<number>();
+      prev.forEach((id) => {
+        const o = orders.find((x) => x.id === id);
+        if (!o) return;
+        if (user.role === '教务主管' || user.role === '校务负责人') {
+          if (o.current_handler?.id === user.id) next.add(id);
+        } else if (user.role === '招生顾问') {
+          if (o.created_by?.id === user.id) next.add(id);
+        }
+      });
+      return next;
+    });
+  }, [orders, user]);
+
   const versionMap = useMemo(() => {
     const m: Record<number, number> = {};
     orders.forEach((o) => {
@@ -189,6 +210,9 @@ export default function OrdersPage() {
       return o.created_by?.id === user.id;
     }
     return false;
+  };
+  const isTodo = (o: OrderListItem) => {
+    return canHandle(o) && (selectedActionMap[o.status]?.length || 0) > 0;
   };
 
   return (
@@ -405,12 +429,14 @@ export default function OrdersPage() {
                 </tr>
               )}
               {orders.map((o) => (
-                <tr key={o.id}>
+                <tr key={o.id} className={isTodo(o) ? 'bg-emerald-50/50' : ''}>
                   <td>
                     <input
                       type="checkbox"
                       checked={selected.has(o.id)}
-                      onChange={() => toggleSelect(o.id)}
+                      disabled={!canHandle(o)}
+                      onChange={() => canHandle(o) && toggleSelect(o.id)}
+                      className={canHandle(o) ? '' : 'opacity-40 cursor-not-allowed'}
                     />
                   </td>
                   <td>
@@ -421,8 +447,16 @@ export default function OrdersPage() {
                       <div className="text-xs font-mono text-gray-400">{o.order_no}</div>
                       <div className="text-sm line-clamp-2 mt-0.5">{o.title}</div>
                     </Link>
-                    <div className="mt-1 flex items-center gap-1 text-[11px] text-gray-400">
-                      v{o.version} · 更新 {formatDateTime(o.updated_at)}
+                    <div className="mt-1 flex items-center gap-1 flex-wrap">
+                      {isTodo(o) && (
+                        <span className="badge badge-emerald !text-[10px] !py-0 !px-1.5">待我办理</span>
+                      )}
+                      {!canHandle(o) && scope === 'all' && (
+                        <span className="badge badge-gray !text-[10px] !py-0 !px-1.5">可见·非我处理</span>
+                      )}
+                      <span className="text-[11px] text-gray-400">
+                        v{o.version} · 更新 {formatDateTime(o.updated_at)}
+                      </span>
                     </div>
                   </td>
                   <td>
