@@ -6,6 +6,7 @@ import HeaderLayout from '@/components/HeaderLayout';
 import { useAuth } from '@/lib/auth';
 import { getDeviationOrders, getStatistics, getUsers } from '@/lib/api';
 import { AssignModal } from '@/components/AssignModal';
+import CreateOrderModal from '@/components/CreateOrderModal';
 
 export default function DeviationOrdersPage() {
   const { user } = useAuth();
@@ -24,6 +25,7 @@ export default function DeviationOrdersPage() {
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [currentOrder, setCurrentOrder] = useState<any>(null);
   const [traders, setTraders] = useState<any[]>([]);
+  const [showCreateModal, setShowCreateModal] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -150,7 +152,14 @@ export default function DeviationOrdersPage() {
         </div>
 
         <div className="card">
-          <div className="card-title">偏差处理单列表</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div className="card-title" style={{ marginBottom: 0 }}>偏差处理单列表</div>
+            {user.role === '客户经理' && (
+              <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
+                + 新建偏差处理单
+              </button>
+            )}
+          </div>
 
           <div className="filter-bar">
             <div className="filter-item">
@@ -341,6 +350,17 @@ export default function DeviationOrdersPage() {
           traders={traders}
           onClose={() => setShowAssignModal(false)}
           onSuccess={handleAssignSuccess}
+        />
+      )}
+
+      {showCreateModal && (
+        <CreateOrderModal
+          onClose={() => setShowCreateModal(false)}
+          onSuccess={() => {
+            setShowCreateModal(false);
+            loadData();
+            loadStats();
+          }}
         />
       )}
     </HeaderLayout>

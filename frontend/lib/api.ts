@@ -130,3 +130,10 @@ export async function getAuditNotes(id: number) {
 export async function getExceptionReasons() {
   return apiRequest<any[]>('/exception-reasons/');
 }
+
+export async function createDeviationOrder(data: any) {
+  return apiRequest<any>('/deviation-orders/', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}

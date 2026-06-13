@@ -103,6 +103,47 @@ def create_deviation_order(db: Session, order_data: DeviationOrderCreate, creato
     if not check_role_permission(creator.role, "create"):
         raise PermissionError("当前角色无创建权限")
 
+    if order_data.import_batch_no:
+        duplicate = db.query(DeviationOrder).filter(
+            DeviationOrder.import_batch_no == order_data.import_batch_no,
+            DeviationOrder.electricity_account == order_data.electricity_account
+        ).first()
+        if duplicate:
+            add_audit_note(
+                db, duplicate.id, "重复回填",
+                f"批次[{order_data.import_batch_no}]户号[{order_data.electricity_account}]重复提交，被拦截",
+                creator.username, creator.role
+            )
+            db.commit()
+            raise ValueError(f"批次[{order_data.import_batch_no}]该用电户号已存在，不允许重复回填")
+
+    if order_data.ledger_ref:
+        conflict = db.query(DeviationOrder).filter(
+            DeviationOrder.ledger_ref == order_data.ledger_ref
+        ).first()
+        if conflict:
+            if conflict.difference_detail != order_data.difference_detail:
+                add_audit_note(
+                    db, conflict.id, "线上线下冲突",
+                    f"台账[{order_data.ledger_ref}]线上数据与离线台账不一致，被拦截",
+                    creator.username, creator.role
+                )
+                db.commit()
+                raise ValueError(f"台账[{order_data.ledger_ref}]存在线上线下数据冲突，请核对后再提交")
+
+    if order_data.import_batch_no and order_data.import_source == "覆盖请求":
+        existing = db.query(DeviationOrder).filter(
+            DeviationOrder.import_batch_no == order_data.import_batch_no
+        ).first()
+        if existing:
+            add_audit_note(
+                db, existing.id, "覆盖请求",
+                f"批次[{order_data.import_batch_no}]存在有效单据，覆盖请求被拦截",
+                creator.username, creator.role
+            )
+            db.commit()
+            raise ValueError(f"批次[{order_data.import_batch_no}]已存在有效单据，不允许直接覆盖，请先处理原单据")
+
     order_no = generate_order_no()
     order = DeviationOrder(
         **order_data.model_dump(),
@@ -119,6 +160,13 @@ def create_deviation_order(db: Session, order_data: DeviationOrderCreate, creato
         creator.username, creator.role, "创建偏差处理单",
         None, 1
     )
+
+    if order_data.import_batch_no:
+        add_audit_note(
+            db, order.id, "创建溯源",
+            f"来源: {order_data.import_source or '批量导入'}, 批次: {order_data.import_batch_no}, 台账: {order_data.ledger_ref or '-'}, 差异: {order_data.difference_detail or '-'}",
+            creator.username, creator.role
+        )
 
     db.commit()
     db.refresh(order)
@@ -239,7 +287,7 @@ def process_order(db: Session, order_id: int, process_data: ProcessSchema, curre
                 db.commit()
                 raise ValueError("材料不完整，无法提交，请先上传偏差预警材料")
 
-            if process_data.review_deadline and process_data.review_deadline < datetime.now():
+            if order.review_deadline and order.review_deadline < datetime.now():
                 add_audit_note(
                     db, order.id, "时限异常", "用电复盘已超期",
                     current_user.username, current_user.role

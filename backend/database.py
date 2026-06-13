@@ -275,7 +275,7 @@ def init_db():
                 },
             ]
 
-            for order_data in demo_orders:
+            for idx, order_data in enumerate(demo_orders):
                 order = DeviationOrder(**order_data)
                 db.add(order)
                 db.flush()
@@ -292,6 +292,46 @@ def init_db():
                     version_after=1,
                 )
                 db.add(record)
+
+                if order_data["status"] != "待分派":
+                    dispatch_record = ProcessingRecord(
+                        deviation_order_id=order.id,
+                        action="分派",
+                        from_status="待分派",
+                        to_status=order_data["status"] if order_data["status"] == "已转办" else "已转办",
+                        operator=order_data["created_by"],
+                        operator_role=order_data["created_by_role"],
+                        remark="初始化时自动分派",
+                        version_before=1,
+                        version_after=2,
+                    )
+                    db.add(dispatch_record)
+                    order.version = 2
+
+                if order_data["status"] == "已回访":
+                    review_record = ProcessingRecord(
+                        deviation_order_id=order.id,
+                        action="用电复盘处理",
+                        from_status="已转办",
+                        to_status="已回访",
+                        operator=order_data["current_handler"],
+                        operator_role=order_data["current_handler_role"],
+                        remark="初始化时自动处理",
+                        version_before=2,
+                        version_after=3,
+                    )
+                    db.add(review_record)
+                    order.version = 3
+
+                if order_data.get("exception_reason"):
+                    audit_note = AuditNote(
+                        deviation_order_id=order.id,
+                        note_type=order_data.get("exception_type", "异常"),
+                        content=order_data["exception_reason"],
+                        operator="system",
+                        operator_role="系统",
+                    )
+                    db.add(audit_note)
 
         db.commit()
     except Exception as e:
