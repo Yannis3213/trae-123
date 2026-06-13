@@ -1,0 +1,555 @@
+<template>
+  <div class="process-records-page">
+    <div class="page-header">
+      <div>
+        <div class="page-title">处理记录</div>
+        <div class="page-subtitle">完整审计日志，追溯每一条申请的处理流程</div>
+      </div>
+      <div class="header-actions">
+        <el-radio-group v-model="viewMode" size="default">
+          <el-radio-button label="list">
+            <el-icon><List /></el-icon> 列表模式
+          </el-radio-button>
+          <el-radio-button label="timeline">
+            <el-icon><Clock /></el-icon> 时间轴
+          </el-radio-button>
+        </el-radio-group>
+        <el-button :icon="Download" plain @click="handleExport">导出</el-button>
+      </div>
+    </div>
+
+    <div class="filter-card card-shadow mb-16">
+      <el-form :inline="true" :model="filters" class="filter-form">
+        <el-form-item label="操作类型">
+          <el-select v-model="filters.actionType" placeholder="全部" clearable style="width: 150px">
+            <el-option label="创建申请" value="create" />
+            <el-option label="修改状态" value="status" />
+            <el-option label="核验" value="verify" />
+            <el-option label="归档" value="archive" />
+            <el-option label="驳回" value="reject" />
+            <el-option label="上传凭证" value="upload" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="操作人">
+          <el-select v-model="filters.operator" placeholder="全部" clearable style="width: 140px">
+            <el-option label="张老师" value="张老师" />
+            <el-option label="李老师" value="李老师" />
+            <el-option label="王老师" value="王老师" />
+            <el-option label="刘老师" value="刘老师" />
+            <el-option label="王校长" value="王校长" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="时间范围">
+          <el-date-picker
+            v-model="filters.dateRange"
+            type="daterange"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
+            style="width: 280px"
+          />
+        </el-form-item>
+        <el-form-item label="关键词">
+          <el-input
+            v-model="filters.keyword"
+            placeholder="搜索申请编号/学生"
+            clearable
+            style="width: 200px"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" @click="handleSearch">搜索</el-button>
+          <el-button @click="handleReset">重置</el-button>
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <div v-if="viewMode === 'list'" class="table-card card-shadow">
+      <el-table
+        v-loading="loading"
+        :data="filteredRecords"
+        style="width: 100%"
+        :header-cell-style="{ background: '#fafafa' }"
+        stripe
+      >
+        <el-table-column label="序号" type="index" width="70" align="center" />
+        <el-table-column label="时间" width="180" prop="time" sortable />
+        <el-table-column label="申请编号" width="140">
+          <template #default="{ row }">
+            <el-link type="primary" :underline="false" @click="goToDetail(row)">
+              {{ row.applicationId }}
+            </el-link>
+          </template>
+        </el-table-column>
+        <el-table-column label="学生" width="120" prop="studentName" />
+        <el-table-column label="操作类型" width="120">
+          <template #default="{ row }">
+            <el-tag :type="getActionTagType(row.actionType)" effect="light" round size="small">
+              {{ getActionLabel(row.actionType) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作说明">
+          <template #default="{ row }">
+            <div class="action-content">
+              <span>{{ row.content }}</span>
+              <el-tag v-if="row.statusBefore !== row.statusAfter" size="small" effect="plain">
+                {{ getStatusLabel(row.statusBefore) }}
+                <el-icon><ArrowRight /></el-icon>
+                {{ getStatusLabel(row.statusAfter) }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作人" width="110">
+          <template #default="{ row }">
+            <div class="operator-cell">
+              <el-avatar :size="24" :style="{ background: getAvatarColor(row.operator) }">
+                {{ row.operator.charAt(0) }}
+              </el-avatar>
+              <span>{{ row.operator }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="IP地址" width="130" prop="ip" />
+        <el-table-column label="操作" width="100" fixed="right">
+          <template #default="{ row }">
+            <el-button type="primary" link size="small" @click="showDetail(row)">
+              详情
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pagination-wrap">
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.pageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="totalCount"
+          layout="total, sizes, prev, pager, next, jumper"
+          background
+        />
+      </div>
+    </div>
+
+    <div v-else class="timeline-card card-shadow">
+      <el-timeline class="audit-timeline">
+        <el-timeline-item
+          v-for="(record, idx) in filteredRecords"
+          :key="idx"
+          :timestamp="record.time"
+          placement="top"
+          :type="getTimelineType(record.actionType)"
+          :icon="getTimelineIcon(record.actionType)"
+          size="large"
+        >
+          <el-card shadow="hover" class="timeline-card-item" @click="goToDetail(record)">
+            <div class="timeline-header">
+              <el-tag
+                :type="getActionTagType(record.actionType)"
+                effect="dark"
+                round
+                size="small"
+              >
+                {{ getActionLabel(record.actionType) }}
+              </el-tag>
+              <span class="timeline-app-id">{{ record.applicationId }}</span>
+              <span class="timeline-student">{{ record.studentName }}</span>
+            </div>
+            <div class="timeline-body">
+              <p>{{ record.content }}</p>
+              <div v-if="record.remark" class="timeline-remark">
+                <b>备注：</b>{{ record.remark }}
+              </div>
+            </div>
+            <div class="timeline-footer">
+              <div class="footer-left">
+                <el-avatar :size="22" :style="{ background: getAvatarColor(record.operator) }">
+                  {{ record.operator.charAt(0) }}
+                </el-avatar>
+                <span>{{ record.operator }}</span>
+                <span class="dot-divider">·</span>
+                <span>IP: {{ record.ip }}</span>
+              </div>
+              <el-link type="primary" :underline="false" @click.stop="showDetail(record)">
+                查看详情 <el-icon><ArrowRight /></el-icon>
+              </el-link>
+            </div>
+          </el-card>
+        </el-timeline-item>
+      </el-timeline>
+
+      <div class="pagination-wrap">
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.pageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="totalCount"
+          layout="total, sizes, prev, pager, next, jumper"
+          background
+        />
+      </div>
+    </div>
+
+    <el-dialog v-model="detailVisible" title="操作详情" width="600px" destroy-on-close>
+      <el-descriptions :column="2" border v-if="currentRecord">
+        <el-descriptions-item label="操作时间">{{ currentRecord.time }}</el-descriptions-item>
+        <el-descriptions-item label="操作类型">
+          {{ getActionLabel(currentRecord.actionType) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="申请编号" :span="2">
+          <el-link type="primary" @click="goToDetail(currentRecord)">
+            {{ currentRecord.applicationId }}
+          </el-link>
+        </el-descriptions-item>
+        <el-descriptions-item label="学生姓名">{{ currentRecord.studentName }}</el-descriptions-item>
+        <el-descriptions-item label="操作人">{{ currentRecord.operator }}</el-descriptions-item>
+        <el-descriptions-item label="IP地址">{{ currentRecord.ip }}</el-descriptions-item>
+        <el-descriptions-item label="浏览器">{{ currentRecord.browser || 'Chrome 120' }}</el-descriptions-item>
+        <el-descriptions-item label="操作内容" :span="2">
+          {{ currentRecord.content }}
+        </el-descriptions-item>
+        <el-descriptions-item
+          v-if="currentRecord.statusBefore !== currentRecord.statusAfter"
+          label="状态变更"
+          :span="2"
+        >
+          <el-tag size="small">{{ getStatusLabel(currentRecord.statusBefore) }}</el-tag>
+          <el-icon style="margin: 0 8px;"><ArrowRight /></el-icon>
+          <el-tag type="success" size="small">{{ getStatusLabel(currentRecord.statusAfter) }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="currentRecord.remark" label="备注" :span="2">
+          <div style="background: #f5f7fa; padding: 10px; border-radius: 4px;">
+            {{ currentRecord.remark }}
+          </div>
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import {
+  List,
+  Clock,
+  Download,
+  ArrowRight,
+  Edit,
+  CircleCheck,
+  Collection,
+  CircleClose,
+  Upload,
+  RefreshRight
+} from '@element-plus/icons-vue'
+import { STATUS_LABELS } from '@/stores/application'
+
+const router = useRouter()
+
+const viewMode = ref('list')
+const loading = ref(false)
+const detailVisible = ref(false)
+const currentRecord = ref(null)
+const pagination = reactive({ page: 1, pageSize: 20 })
+
+const filters = reactive({
+  actionType: '',
+  operator: '',
+  dateRange: [],
+  keyword: ''
+})
+
+const mockRecords = [
+  {
+    id: 1, time: '2024-06-14 10:32:15', applicationId: 'MA20240004', studentName: '陈思雨',
+    actionType: 'create', content: '创建补课申请：退课核销剩余课时',
+    statusBefore: null, statusAfter: 'pending',
+    operator: '张老师', ip: '192.168.1.101', browser: 'Chrome 120',
+    remark: ''
+  },
+  {
+    id: 2, time: '2024-06-13 15:48:22', applicationId: 'MA20240003', studentName: '赵强',
+    actionType: 'verify', content: '班主任核验通过：请假事实确认',
+    statusBefore: 'processing', statusAfter: 'verified',
+    operator: '刘老师', ip: '192.168.1.105', browser: 'Safari 17',
+    remark: '核实家长请假信息属实，补课安排合理'
+  },
+  {
+    id: 3, time: '2024-06-13 14:20:18', applicationId: 'MA20240002', studentName: '王小花',
+    actionType: 'upload', content: '上传凭证：转校证明.pdf',
+    statusBefore: 'pending', statusAfter: 'pending',
+    operator: '李老师', ip: '192.168.1.103', browser: 'Edge 120',
+    remark: ''
+  },
+  {
+    id: 4, time: '2024-06-12 16:55:40', applicationId: 'MA20240003', studentName: '赵强',
+    actionType: 'status', content: '状态修改：提交处理',
+    statusBefore: 'draft', statusAfter: 'pending',
+    operator: '王老师', ip: '192.168.1.104', browser: 'Chrome 119',
+    remark: ''
+  },
+  {
+    id: 5, time: '2024-06-12 10:15:33', applicationId: 'MA20240001', studentName: '李明',
+    actionType: 'archive', content: '复核完成，正式归档',
+    statusBefore: 'verified', statusAfter: 'archived',
+    operator: '王校长', ip: '192.168.1.1', browser: 'Chrome 120',
+    remark: '流程规范，资料齐全，同意归档'
+  },
+  {
+    id: 6, time: '2024-06-11 09:30:12', applicationId: 'MA20240001', studentName: '李明',
+    actionType: 'verify', content: '家长确认签字完成',
+    statusBefore: 'processing', statusAfter: 'verified',
+    operator: '刘老师', ip: '192.168.1.105', browser: 'Safari 17',
+    remark: ''
+  },
+  {
+    id: 7, time: '2024-06-10 14:22:08', applicationId: 'MA20240002', studentName: '王小花',
+    actionType: 'status', content: '进入处理流程',
+    statusBefore: 'pending', statusAfter: 'processing',
+    operator: '李老师', ip: '192.168.1.103', browser: 'Edge 120',
+    remark: ''
+  },
+  {
+    id: 8, time: '2024-06-10 09:30:00', applicationId: 'MA20240001', studentName: '李明',
+    actionType: 'create', content: '创建申请：生病请假需补课',
+    statusBefore: null, statusAfter: 'draft',
+    operator: '张老师', ip: '192.168.1.101', browser: 'Chrome 120',
+    remark: ''
+  }
+]
+
+const allRecords = ref([...mockRecords])
+
+const filteredRecords = computed(() => {
+  let list = [...allRecords.value]
+
+  if (filters.actionType) {
+    list = list.filter(r => r.actionType === filters.actionType)
+  }
+  if (filters.operator) {
+    list = list.filter(r => r.operator === filters.operator)
+  }
+  if (filters.keyword) {
+    const kw = filters.keyword.toLowerCase()
+    list = list.filter(r =>
+      r.applicationId.toLowerCase().includes(kw) ||
+      r.studentName.toLowerCase().includes(kw)
+    )
+  }
+
+  return list
+})
+
+const totalCount = computed(() => filteredRecords.value.length)
+
+const avatarColors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#8e44ad']
+
+const getAvatarColor = (name) => {
+  let hash = 0
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
+  return avatarColors[Math.abs(hash) % avatarColors.length]
+}
+
+const getActionLabel = (type) => {
+  const map = {
+    create: '创建申请', status: '修改状态', verify: '核验',
+    archive: '归档', reject: '驳回', upload: '上传凭证'
+  }
+  return map[type] || type
+}
+
+const getActionTagType = (type) => {
+  const map = {
+    create: 'primary', status: 'warning', verify: 'success',
+    archive: 'success', reject: 'danger', upload: 'info'
+  }
+  return map[type] || 'info'
+}
+
+const getTimelineType = (type) => {
+  const map = {
+    create: 'primary', status: 'warning', verify: 'success',
+    archive: 'success', reject: 'danger', upload: 'info'
+  }
+  return map[type] || 'info'
+}
+
+const getTimelineIcon = (type) => {
+  const map = {
+    create: Edit, status: RefreshRight, verify: CircleCheck,
+    archive: Collection, reject: CircleClose, upload: Upload
+  }
+  return map[type] || Edit
+}
+
+const getStatusLabel = (status) => STATUS_LABELS[status] || '-'
+
+const handleSearch = () => {
+  ElMessage.success('搜索完成')
+}
+
+const handleReset = () => {
+  filters.actionType = ''
+  filters.operator = ''
+  filters.dateRange = []
+  filters.keyword = ''
+}
+
+const handleExport = () => {
+  ElMessage.success('正在导出处理记录...')
+}
+
+const goToDetail = (row) => {
+  router.push(`/applications/${row.applicationId}`)
+}
+
+const showDetail = (row) => {
+  currentRecord.value = row
+  detailVisible.value = true
+}
+</script>
+
+<style scoped lang="scss">
+.process-records-page {
+  .header-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .filter-card {
+    background: #fff;
+    border-radius: 8px;
+    padding: 16px 20px;
+
+    .filter-form {
+      margin: 0;
+      :deep(.el-form-item) {
+        margin-bottom: 0;
+        margin-right: 16px;
+      }
+    }
+  }
+
+  .table-card {
+    background: #fff;
+    border-radius: 8px;
+    padding: 16px;
+
+    .action-content {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .operator-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pagination-wrap {
+      display: flex;
+      justify-content: flex-end;
+      padding-top: 20px;
+    }
+  }
+
+  .timeline-card {
+    background: #fff;
+    border-radius: 8px;
+    padding: 30px 40px;
+
+    .audit-timeline {
+      :deep(.el-timeline-item__tail) {
+        border-left: 2px dashed #e4e7ed;
+      }
+
+      :deep(.el-timeline-item__wrapper) {
+        padding-left: 20px;
+      }
+
+      .timeline-card-item {
+        cursor: pointer;
+        border: 1px solid #ebeef5;
+        transition: all 0.3s;
+
+        &:hover {
+          border-color: #409eff;
+          box-shadow: 0 4px 12px rgba(64, 158, 255, 0.1);
+        }
+
+        :deep(.el-card__body) {
+          padding: 16px 20px;
+        }
+
+        .timeline-header {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          margin-bottom: 12px;
+
+          .timeline-app-id {
+            font-family: 'SF Mono', Consolas, monospace;
+            color: #409eff;
+            font-weight: 500;
+          }
+
+          .timeline-student {
+            color: #606266;
+            font-size: 13px;
+            margin-left: auto;
+          }
+        }
+
+        .timeline-body {
+          color: #606266;
+          line-height: 1.6;
+          margin-bottom: 12px;
+
+          .timeline-remark {
+            margin-top: 10px;
+            padding: 10px 14px;
+            background: #fff7e6;
+            border-left: 3px solid #e6a23c;
+            border-radius: 4px;
+            color: #8b5a00;
+            font-size: 13px;
+          }
+        }
+
+        .timeline-footer {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          padding-top: 12px;
+          border-top: 1px dashed #ebeef5;
+          font-size: 13px;
+          color: #909399;
+
+          .footer-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+
+            .dot-divider {
+              margin: 0 2px;
+              color: #dcdfe6;
+            }
+          }
+        }
+      }
+    }
+
+    .pagination-wrap {
+      display: flex;
+      justify-content: flex-end;
+      padding-top: 20px;
+    }
+  }
+}
+</style>
