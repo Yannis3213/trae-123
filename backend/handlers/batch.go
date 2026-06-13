@@ -13,10 +13,14 @@ import (
 )
 
 type batchResult struct {
-	OrderID uint   `json:"orderID"`
-	OrderNo string `json:"orderNo"`
-	Success bool   `json:"success"`
-	Reason  string `json:"reason"`
+	OrderID        uint   `json:"orderID"`
+	OrderNo        string `json:"orderNo"`
+	Success        bool   `json:"success"`
+	Reason         string `json:"reason"`
+	PreviousStatus string `json:"previousStatus,omitempty"`
+	CurrentStatus  string `json:"currentStatus,omitempty"`
+	EvidenceURL    string `json:"evidenceURL,omitempty"`
+	ActionName     string `json:"actionName,omitempty"`
 }
 
 type auditTrailItem struct {
@@ -94,30 +98,34 @@ func BatchProcess(c *gin.Context) {
 
 		var order models.TraceabilityOrder
 		if err := db.First(&order, oid).Error; err != nil {
-			result.Reason = "订单不存在"
+			result.Reason = "订单不存在或已被删除"
 			results = append(results, result)
 			continue
 		}
 		result.OrderNo = order.OrderNo
+		result.PreviousStatus = order.Status
 
 		if idx < len(req.Versions) && req.Versions[idx] != 0 && req.Versions[idx] != order.Version {
-			result.Reason = "单据已被他人修改，请刷新后重试"
+			result.Reason = "版本冲突：单据已被他人修改，请刷新后重试"
+			result.CurrentStatus = order.Status
+			results = append(results, result)
+			continue
+		}
+
+		if role == models.RoleRegistrant && int(order.RegistrantID) != userID {
+			result.Reason = "越权：无权操作他人的追溯单"
+			result.CurrentStatus = order.Status
 			results = append(results, result)
 			continue
 		}
 
 		if req.Action == "audit_pass" || req.Action == "audit_return" || req.Action == "review_pass" || req.Action == "review_return" {
 			if order.CurrentHandlerID != 0 && int(order.CurrentHandlerID) != userID {
-				result.Reason = "当前处理人不是您"
+				result.Reason = "越权：当前处理人不是您，无法办理"
+				result.CurrentStatus = order.Status
 				results = append(results, result)
 				continue
 			}
-		}
-
-		if role == models.RoleRegistrant && int(order.RegistrantID) != userID {
-			result.Reason = "无权操作该订单"
-			results = append(results, result)
-			continue
 		}
 
 		canOperate := false
@@ -142,13 +150,33 @@ func BatchProcess(c *gin.Context) {
 			}
 		}
 		if !canOperate {
-			result.Reason = "当前状态不允许执行该操作"
+			result.Reason = "状态冲突：当前状态【" + order.Status + "】不允许执行该操作"
+			result.CurrentStatus = order.Status
 			results = append(results, result)
 			continue
 		}
 
 		if req.Action == "submit" && order.EvidenceURL == "" && req.EvidenceURL == "" {
 			result.Reason = "缺少登记证据材料"
+			result.CurrentStatus = order.Status
+			results = append(results, result)
+			continue
+		}
+		if req.Action == "audit_pass" && req.EvidenceURL == "" && order.EvidenceURL == "" {
+			result.Reason = "缺少核验证据材料"
+			result.CurrentStatus = order.Status
+			results = append(results, result)
+			continue
+		}
+		if req.Action == "review_pass" && req.EvidenceURL == "" && order.EvidenceURL == "" {
+			result.Reason = "缺少复核证据材料"
+			result.CurrentStatus = order.Status
+			results = append(results, result)
+			continue
+		}
+		if (req.Action == "audit_return" || req.Action == "review_return") && req.ReturnReason == "" {
+			result.Reason = "退回原因不能为空"
+			result.CurrentStatus = order.Status
 			results = append(results, result)
 			continue
 		}
@@ -370,6 +398,10 @@ func BatchProcess(c *gin.Context) {
 
 		tx.Commit()
 		result.Success = true
+		result.Reason = "操作成功"
+		result.CurrentStatus = targetStatus
+		result.EvidenceURL = evidence
+		result.ActionName = actionName
 		results = append(results, result)
 	}
 

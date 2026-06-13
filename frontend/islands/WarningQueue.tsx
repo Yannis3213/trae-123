@@ -1,8 +1,8 @@
 import { useState, useEffect } from "preact/hooks";
 import { currentUser } from "../lib/store.ts";
 import { getWarningQueue, batchProcess } from "../lib/api.ts";
-import type { WarningQueueResponse, WarningItem } from "../lib/types.ts";
-import { ROLE_REVIEWER } from "../lib/types.ts";
+import type { WarningQueueResponse, WarningItem, BatchResultItem } from "../lib/types.ts";
+import { ROLE_REVIEWER, STATUS_COLORS, STATUS_BG_COLORS } from "../lib/types.ts";
 
 interface CardProps {
   item: WarningItem;
@@ -194,14 +194,22 @@ function WarningColumn({
 export default function WarningQueue() {
   const [data, setData] = useState<WarningQueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchResult, setBatchResult] = useState<BatchResultItem[] | null>(null);
   const [selectedOverdue, setSelectedOverdue] = useState<number[]>([]);
   const user = currentUser.value;
 
   useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
+      setError(null);
       try {
         const resp = await getWarningQueue();
         setData(resp.data);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "加载失败";
+        setError(msg);
       } finally {
         setLoading(false);
       }
@@ -233,11 +241,17 @@ export default function WarningQueue() {
 
   const handleBatchPush = async () => {
     if (selectedOverdue.length === 0) return;
+    setBatchError(null);
+    setBatchResult(null);
     try {
+      const selectedItems = overdue.filter((w) => selectedOverdue.includes(w.order.id));
+      const versions = selectedItems.map((w) => w.order.version);
       const resp = await batchProcess({
         OrderIDs: selectedOverdue,
+        Versions: versions,
         Action: "push_overdue",
       });
+      setBatchResult(resp.data || []);
       if (typeof localStorage !== "undefined") {
         localStorage.setItem("lastBatchResult", JSON.stringify({
           timestamp: new Date().toISOString(),
@@ -245,9 +259,16 @@ export default function WarningQueue() {
           results: resp.data,
         }));
       }
-      window.location.href = "/batch/result";
+      const fetchData = async () => {
+        try {
+          const r = await getWarningQueue();
+          setData(r.data);
+        } catch (_e) {}
+      };
+      fetchData();
     } catch (e) {
-      console.error(e);
+      const msg = e instanceof Error ? e.message : "批量推进失败";
+      setBatchError(msg);
     }
   };
 
@@ -306,6 +327,88 @@ export default function WarningQueue() {
           </div>
         )}
       </div>
+
+      {error && (
+        <div style={{ marginBottom: "16px", padding: "12px 16px", backgroundColor: "#fef2f2", borderRadius: "8px", border: "1px solid #fecaca", color: "#dc2626", fontSize: "13px" }}>
+          加载失败：{error}
+        </div>
+      )}
+
+      {batchError && (
+        <div style={{ marginBottom: "16px", padding: "12px 16px", backgroundColor: "#fef2f2", borderRadius: "8px", border: "1px solid #fecaca", color: "#dc2626", fontSize: "13px" }}>
+          批量推进失败：{batchError}
+        </div>
+      )}
+
+      {batchResult && (
+        <div
+          style={{
+            marginBottom: "20px",
+            padding: "16px",
+            backgroundColor: "#ffffff",
+            borderRadius: "12px",
+            border: "1px solid #e5e7eb",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+            <div style={{ fontSize: "14px", fontWeight: 600, color: "#1f2937" }}>
+              批量推进结果
+            </div>
+            <div style={{ fontSize: "13px", color: "#6b7280" }}>
+              成功 <span style={{ color: "#16a34a", fontWeight: 600 }}>{batchResult.filter((r) => r.success).length}</span>
+              {" / "}
+              失败 <span style={{ color: "#dc2626", fontWeight: 600 }}>{batchResult.filter((r) => !r.success).length}</span>
+              {" / "}
+              共 {batchResult.length}
+            </div>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {batchResult.map((item) => (
+              <div
+                key={item.orderID}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "6px",
+                  backgroundColor: item.success ? "#f0fdf4" : "#fef2f2",
+                  border: `1px solid ${item.success ? "#bbf7d0" : "#fecaca"}`,
+                  fontSize: "13px",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span style={{ color: item.success ? "#16a34a" : "#dc2626", fontWeight: 600 }}>
+                      {item.success ? "✓" : "✗"}
+                    </span>
+                    <span style={{ fontFamily: "monospace", fontWeight: 500 }}>{item.orderNo}</span>
+                    {item.previousStatus && item.currentStatus && (
+                      <span style={{ color: "#6b7280", fontSize: "12px" }}>
+                        {item.previousStatus} → {item.currentStatus}
+                      </span>
+                    )}
+                  </div>
+                  <span style={{ color: item.success ? "#16a34a" : "#dc2626" }}>
+                    {item.reason}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          {batchResult.some((r) => !r.success) && (
+            <div style={{ marginTop: "12px", textAlign: "right" }}>
+              <a
+                href="/batch/result"
+                style={{
+                  fontSize: "13px",
+                  color: "#1e40af",
+                  textDecoration: "none",
+                }}
+              >
+                查看完整结果 →
+              </a>
+            </div>
+          )}
+        </div>
+      )}
 
       {isReviewer && overdue.length > 0 && (
         <div style={{ marginBottom: "16px", padding: "12px 16px", backgroundColor: "#fef2f2", borderRadius: "8px", border: "1px solid #fecaca" }}>

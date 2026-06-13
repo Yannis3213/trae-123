@@ -1,5 +1,6 @@
 import { useState, useEffect } from "preact/hooks";
 import type { BatchResultItem } from "../lib/types.ts";
+import { STATUS_COLORS, STATUS_BG_COLORS } from "../lib/types.ts";
 
 interface BatchResultData {
   timestamp: string;
@@ -8,6 +9,11 @@ interface BatchResultData {
 }
 
 const ACTION_MAP: Record<string, string> = {
+  "submit": "批量提交",
+  "audit_pass": "批量核验通过",
+  "audit_return": "批量核验退回",
+  "review_pass": "批量复核通过",
+  "review_return": "批量复核退回",
   "push_overdue": "推进至复核归档",
 };
 
@@ -220,7 +226,7 @@ export default function BatchResult() {
                   borderBottom: "1px solid #e5e7eb",
                 }}
               >
-                目标动作
+                执行动作
               </th>
               <th
                 style={{
@@ -232,7 +238,7 @@ export default function BatchResult() {
                   borderBottom: "1px solid #e5e7eb",
                 }}
               >
-                状态
+                状态变化
               </th>
               <th
                 style={{
@@ -244,7 +250,31 @@ export default function BatchResult() {
                   borderBottom: "1px solid #e5e7eb",
                 }}
               >
-                失败原因
+                证据
+              </th>
+              <th
+                style={{
+                  padding: "14px 16px",
+                  textAlign: "left",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: "#6b7280",
+                  borderBottom: "1px solid #e5e7eb",
+                }}
+              >
+                结果
+              </th>
+              <th
+                style={{
+                  padding: "14px 16px",
+                  textAlign: "left",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: "#6b7280",
+                  borderBottom: "1px solid #e5e7eb",
+                }}
+              >
+                拦截/说明
               </th>
             </tr>
           </thead>
@@ -252,7 +282,10 @@ export default function BatchResult() {
             {data.results.map((item, index) => (
               <tr
                 key={index}
-                style={{ borderBottom: "1px solid #f3f4f6" }}
+                style={{
+                  borderBottom: "1px solid #f3f4f6",
+                  backgroundColor: item.success ? "#ffffff" : "#fff5f5",
+                }}
               >
                 <td
                   style={{
@@ -260,9 +293,15 @@ export default function BatchResult() {
                     fontSize: "13px",
                     color: "#1f2937",
                     fontWeight: 500,
+                    fontFamily: "monospace",
                   }}
                 >
-                  {item.orderNo}
+                  <a
+                    href={`/orders/${item.orderID}`}
+                    style={{ color: "#1e40af", textDecoration: "none" }}
+                  >
+                    {item.orderNo}
+                  </a>
                 </td>
                 <td
                   style={{
@@ -271,7 +310,45 @@ export default function BatchResult() {
                     color: "#374151",
                   }}
                 >
-                  {actionName}
+                  {item.actionName || actionName}
+                </td>
+                <td style={{ padding: "14px 16px", fontSize: "12px", color: "#6b7280" }}>
+                  {item.previousStatus && (
+                    <span
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: "10px",
+                        backgroundColor: STATUS_BG_COLORS[item.previousStatus] || "#f3f4f6",
+                        color: STATUS_COLORS[item.previousStatus] || "#374151",
+                        marginRight: "6px",
+                      }}
+                    >
+                      {item.previousStatus}
+                    </span>
+                  )}
+                  {item.previousStatus && item.currentStatus && (
+                    <span style={{ color: "#9ca3af", marginRight: "6px" }}>→</span>
+                  )}
+                  {item.currentStatus && (
+                    <span
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: "10px",
+                        backgroundColor: STATUS_BG_COLORS[item.currentStatus] || "#f3f4f6",
+                        color: STATUS_COLORS[item.currentStatus] || "#374151",
+                      }}
+                    >
+                      {item.currentStatus}
+                    </span>
+                  )}
+                  {!item.previousStatus && !item.currentStatus && "-"}
+                </td>
+                <td style={{ padding: "14px 16px", fontSize: "12px", color: "#6b7280", maxWidth: "200px" }}>
+                  {item.evidenceURL ? (
+                    <span style={{ wordBreak: "break-all" }}>{item.evidenceURL}</span>
+                  ) : (
+                    <span style={{ color: "#9ca3af" }}>-</span>
+                  )}
                 </td>
                 <td style={{ padding: "14px 16px" }}>
                   <span
@@ -294,7 +371,8 @@ export default function BatchResult() {
                   style={{
                     padding: "14px 16px",
                     fontSize: "13px",
-                    color: item.reason ? "#dc2626" : "#9ca3af",
+                    color: item.success ? "#16a34a" : "#dc2626",
+                    maxWidth: "240px",
                   }}
                 >
                   {item.reason || "-"}

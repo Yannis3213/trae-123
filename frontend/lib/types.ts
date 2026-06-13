@@ -154,6 +154,10 @@ export interface BatchResultItem {
   orderNo: string;
   success: boolean;
   reason: string;
+  previousStatus?: string;
+  currentStatus?: string;
+  evidenceURL?: string;
+  actionName?: string;
 }
 
 export interface OrderFormData {

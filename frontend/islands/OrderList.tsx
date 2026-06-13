@@ -33,6 +33,7 @@ const pageSize = signal<number>(10);
 const orders = signal<TraceabilityOrder[]>([]);
 const total = signal<number>(0);
 const loading = signal<boolean>(false);
+const error = signal<string>("");
 const selectedIds = signal<Set<number>>(new Set());
 const batchResult = signal<BatchResultItem[] | null>(null);
 const showBatchResult = signal<boolean>(false);
@@ -41,6 +42,7 @@ const batchDialogType = signal<string>("");
 const batchEvidence = signal<string>("");
 const batchReturnReason = signal<string>("");
 const batchRemark = signal<string>("");
+const batchError = signal<string>("");
 
 const isAllSelected = computed(() => {
   if (orders.value.length === 0) return false;
@@ -53,6 +55,7 @@ const isReviewer = computed(() => currentUser.value?.role === ROLE_REVIEWER);
 
 async function fetchOrders() {
   loading.value = true;
+  error.value = "";
   try {
     const params: Record<string, string | number> = {
       page: page.value,
@@ -71,6 +74,7 @@ async function fetchOrders() {
   } catch (e) {
     orders.value = [];
     total.value = 0;
+    error.value = e instanceof Error ? e.message : "加载失败";
   } finally {
     loading.value = false;
   }
@@ -198,6 +202,7 @@ async function doBatchProcess(
   remark: string,
   versions: number[]
 ) {
+  batchError.value = "";
   try {
     const resp = await batchProcess({
       OrderIDs: Array.from(selectedIds.value),
@@ -210,15 +215,8 @@ async function doBatchProcess(
     batchResult.value = (resp.data || []) as BatchResultItem[];
   } catch (e) {
     const errMsg = e instanceof Error ? e.message : "批量操作失败";
-    batchResult.value = Array.from(selectedIds.value).map((id) => {
-      const order = orders.value.find((o) => o.id === id);
-      return {
-        orderID: id,
-        orderNo: order?.orderNo || String(id),
-        success: false,
-        reason: errMsg,
-      };
-    });
+    batchError.value = errMsg;
+    batchResult.value = null;
   }
   showBatchResult.value = true;
   selectedIds.value = new Set();
@@ -428,6 +426,22 @@ export default function OrderList() {
         </div>
       </div>
 
+      {error.value && (
+        <div
+          style={{
+            marginBottom: "16px",
+            padding: "12px 16px",
+            backgroundColor: "#fef2f2",
+            borderRadius: "8px",
+            border: "1px solid #fecaca",
+            color: "#dc2626",
+            fontSize: "13px",
+          }}
+        >
+          加载失败：{error.value}
+        </div>
+      )}
+
       <div style={{ backgroundColor: "#fff", borderRadius: "8px", overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
         <table style={{ marginBottom: 0 }}>
           <thead>
@@ -462,7 +476,7 @@ export default function OrderList() {
             {!loading.value && orders.value.length === 0 && (
               <tr>
                 <td colSpan={11} style={{ textAlign: "center", padding: "40px", color: "#6b7280" }}>
-                  暂无数据
+                  {error.value ? "加载失败，请刷新重试" : "暂无数据"}
                 </td>
               </tr>
             )}
@@ -591,7 +605,7 @@ export default function OrderList() {
         </div>
       </div>
 
-      {showBatchResult.value && batchResult.value && (
+      {showBatchResult.value && (
         <div
           style={{
             position: "fixed",
@@ -610,7 +624,7 @@ export default function OrderList() {
               borderRadius: "12px",
               padding: "24px",
               width: "90%",
-              maxWidth: "560px",
+              maxWidth: "680px",
               maxHeight: "80vh",
               overflow: "auto",
             }}
@@ -633,52 +647,92 @@ export default function OrderList() {
                 关闭
               </button>
             </div>
-            <div style={{ marginBottom: "12px", fontSize: "13px", color: "#6b7280" }}>
-              共 {batchResult.value.length} 条，成功{" "}
-              <span style={{ color: "#22c55e", fontWeight: 600 }}>
-                {batchResult.value.filter((r) => r.success).length}
-              </span>{" "}
-              条，失败{" "}
-              <span style={{ color: "#ef4444", fontWeight: 600 }}>
-                {batchResult.value.filter((r) => !r.success).length}
-              </span>{" "}
-              条
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-              {batchResult.value.map((item) => (
-                <div
-                  key={item.orderID}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    padding: "10px 12px",
-                    borderRadius: "6px",
-                    backgroundColor: item.success ? "#f0fdf4" : "#fef2f2",
-                    border: `1px solid ${item.success ? "#bbf7d0" : "#fecaca"}`,
-                    fontSize: "13px",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <span
+
+            {batchError.value && (
+              <div
+                style={{
+                  marginBottom: "12px",
+                  padding: "10px 12px",
+                  backgroundColor: "#fef2f2",
+                  borderRadius: "6px",
+                  border: "1px solid #fecaca",
+                  color: "#dc2626",
+                  fontSize: "13px",
+                }}
+              >
+                <div style={{ fontWeight: 600, marginBottom: "4px" }}>请求失败</div>
+                <div>{batchError.value}</div>
+              </div>
+            )}
+
+            {batchResult.value && (
+              <>
+                <div style={{ marginBottom: "12px", fontSize: "13px", color: "#6b7280" }}>
+                  共 {batchResult.value.length} 条，成功{" "}
+                  <span style={{ color: "#22c55e", fontWeight: 600 }}>
+                    {batchResult.value.filter((r) => r.success).length}
+                  </span>{" "}
+                  条，失败{" "}
+                  <span style={{ color: "#ef4444", fontWeight: 600 }}>
+                    {batchResult.value.filter((r) => !r.success).length}
+                  </span>{" "}
+                  条
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {batchResult.value.map((item) => (
+                    <div
+                      key={item.orderID}
                       style={{
-                        color: item.success ? "#16a34a" : "#dc2626",
-                        fontWeight: 600,
-                        fontSize: "16px",
+                        padding: "10px 12px",
+                        borderRadius: "6px",
+                        backgroundColor: item.success ? "#f0fdf4" : "#fef2f2",
+                        border: `1px solid ${item.success ? "#bbf7d0" : "#fecaca"}`,
+                        fontSize: "13px",
                       }}
                     >
-                      {item.success ? "✓" : "✗"}
-                    </span>
-                    <span style={{ fontFamily: "monospace", fontWeight: 500 }}>
-                      {item.orderNo}
-                    </span>
-                  </div>
-                  <span style={{ color: item.success ? "#16a34a" : "#dc2626" }}>
-                    {item.reason}
-                  </span>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px", flexWrap: "wrap" }}>
+                        <div style={{ display: "flex", flexDirection: "column", gap: "4px", flex: "1", minWidth: "200px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <span
+                              style={{
+                                color: item.success ? "#16a34a" : "#dc2626",
+                                fontWeight: 600,
+                                fontSize: "16px",
+                              }}
+                            >
+                              {item.success ? "✓" : "✗"}
+                            </span>
+                            <span style={{ fontFamily: "monospace", fontWeight: 500 }}>
+                              {item.orderNo}
+                            </span>
+                            {item.actionName && (
+                              <span style={{ color: "#6b7280", fontSize: "12px" }}>
+                              {item.actionName}
+                            </span>
+                            )}
+                          </div>
+                          {(item.previousStatus || item.currentStatus) && (
+                            <div style={{ color: "#6b7280", fontSize: "12px" }}>
+                              {item.previousStatus}
+                              {item.previousStatus && item.currentStatus && " → "}
+                              {item.currentStatus}
+                            </div>
+                          )}
+                          {item.evidenceURL && item.success && (
+                            <div style={{ color: "#6b7280", fontSize: "12px", wordBreak: "break-all" }}>
+                              证据：{item.evidenceURL}
+                            </div>
+                          )}
+                        </div>
+                        <span style={{ color: item.success ? "#16a34a" : "#dc2626", fontWeight: 500 }}>
+                          {item.reason}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}
