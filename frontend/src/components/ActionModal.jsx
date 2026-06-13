@@ -1,12 +1,12 @@
 import { useState } from 'preact/hooks'
 import { orderApi } from '../api.js'
-import { ACTION_NAMES } from '../utils.js'
+import { ACTION_NAMES, STATUS_NAMES } from '../utils.js'
 
 export default function ActionModal({ order, action, onClose, onComplete }) {
   const [notes, setNotes] = useState('')
   const [returnReason, setReturnReason] = useState('')
   const [auditNote, setAuditNote] = useState('')
-  const [requireEvidence, setRequireEvidence] = useState(true)
+  const [hasEvidence, setHasEvidence] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
@@ -27,21 +27,31 @@ export default function ActionModal({ order, action, onClose, onComplete }) {
         return_reason: needsReturnReason ? returnReason : undefined,
         audit_note: auditNote || undefined,
         version: order.version,
-        require_evidence: needsEvidence ? requireEvidence : false
+        has_evidence: needsEvidence ? hasEvidence : false
       })
 
-      setResult(res.data)
+      setResult({ ...res.data, success: true })
     } catch (err) {
-      if (err.response?.status === 409) {
+      const status = err.response?.status
+      const data = err.response?.data
+
+      if (status === 409) {
+        const detail = data?.detail || {}
         setError({
           type: 'conflict',
-          message: err.response.data.detail?.message || '版本冲突',
-          current_version: err.response.data.detail?.current_version
+          code: detail.code,
+          message: detail.detail || detail.message || '版本冲突',
+          current_version: detail.current_version,
+          remedy: detail.remedy
         })
       } else {
-        setResult(err.response?.data || {
+        const detail = data?.detail || {}
+        setResult({
           success: false,
-          error_message: err.response?.data?.detail || '操作失败'
+          code: detail.code,
+          message: detail.detail || detail.message || data?.detail || '操作失败',
+          required_role: detail.required_role,
+          remedy: detail.remedy
         })
       }
     } finally {
@@ -67,11 +77,18 @@ export default function ActionModal({ order, action, onClose, onComplete }) {
         <div class="modal-body">
           {error?.type === 'conflict' ? (
             <div class="alert alert-error">
-              <div><strong>版本冲突</strong></div>
+              <div><strong>版本冲突</strong> {error.code && <span class="error-code">[{error.code}]</span>}</div>
               <div>{error.message}</div>
-              <div style={{ marginTop: '8px', fontSize: '13px' }}>
-                当前版本: v{error.current_version}
-              </div>
+              {error.current_version && (
+                <div style={{ marginTop: '8px', fontSize: '13px' }}>
+                  当前版本: v{error.current_version}
+                </div>
+              )}
+              {error.remedy && (
+                <div class="alert alert-warning" style={{ marginTop: '12px' }}>
+                  <strong>🔧 补救措施：</strong> {error.remedy}
+                </div>
+              )}
             </div>
           ) : result ? (
             <div>
@@ -80,20 +97,24 @@ export default function ActionModal({ order, action, onClose, onComplete }) {
                   <div><strong>操作成功</strong></div>
                   <div>{result.action_name} 已完成</div>
                   <div style={{ marginTop: '8px', fontSize: '13px' }}>
-                    从「{result.from_status}」变更为「{result.to_status}」
+                    从「{STATUS_NAMES[result.from_status] || result.from_status}」
+                    变更为「{STATUS_NAMES[result.to_status] || result.to_status}」
                     <br />
-                    版本: v{result.version_before} → v{result.version_after}
+                    版本: v{result.version_before || order.version} → v{result.version_after || result.version}
                   </div>
                 </div>
               ) : (
                 <div>
                   <div class="alert alert-error">
-                    <div><strong>操作失败</strong></div>
-                    <div>{result.error_message}</div>
+                    <div>
+                      <strong>操作失败</strong>
+                      {result.code && <span class="error-code">[{result.code}]</span>}
+                    </div>
+                    <div>{result.message}</div>
                   </div>
-                  {result.corrective_action && (
+                  {result.remedy && (
                     <div class="alert alert-warning" style={{ marginTop: '12px' }}>
-                      <strong>处理建议：</strong> {result.corrective_action}
+                      <strong>🔧 补救措施：</strong> {result.remedy}
                     </div>
                   )}
                   {result.required_role && (
@@ -116,7 +137,10 @@ export default function ActionModal({ order, action, onClose, onComplete }) {
                 对采购单 <strong>{order.order_no}</strong> 执行
                 <strong>「{ACTION_NAMES[action]}」</strong>操作
                 <div style={{ marginTop: '4px', fontSize: '12px' }}>
-                  当前状态: {order.status} · 版本: v{order.version}
+                  当前状态: {STATUS_NAMES[order.status] || order.status} · 版本: v{order.version}
+                  {order.current_handler_name && (
+                    <span> · 当前处理人: {order.current_handler_name}</span>
+                  )}
                 </div>
               </div>
 
@@ -158,12 +182,12 @@ export default function ActionModal({ order, action, onClose, onComplete }) {
                   <input
                     type="checkbox"
                     class="checkbox"
-                    checked={requireEvidence}
-                    onChange={(e) => setRequireEvidence(e.target.checked)}
-                    id="require-evidence"
+                    checked={hasEvidence}
+                    onChange={(e) => setHasEvidence(e.target.checked)}
+                    id="has-evidence"
                   />
-                  <label for="require-evidence" style={{ fontSize: '13px', color: '#374151', margin: 0 }}>
-                    检查是否已上传必要凭证（验收单、上架单等）
+                  <label for="has-evidence" style={{ fontSize: '13px', color: '#374151', margin: 0 }}>
+                    我确认已上传必要凭证（验收单、上架单等）
                   </label>
                 </div>
               )}

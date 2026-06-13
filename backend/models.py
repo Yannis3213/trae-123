@@ -121,6 +121,7 @@ class HandlingRecord(Base):
     to_status = Column(Enum(PurchaseOrderStatus))
     result = Column(String(50))
     notes = Column(Text)
+    return_reason = Column(Text)
     version_before = Column(Integer)
     version_after = Column(Integer)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

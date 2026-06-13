@@ -93,6 +93,7 @@ class HandlingRecord(HandlingRecordBase):
     order_id: int
     handler_id: int
     handler: Optional[User] = None
+    return_reason: Optional[str] = None
     version_before: Optional[int] = None
     version_after: Optional[int] = None
     created_at: datetime

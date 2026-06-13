@@ -76,6 +76,28 @@ STATUS_DISPLAY_ORDER = [
 
 TERMINAL_STATUSES = {PurchaseOrderStatus.ARCHIVED, PurchaseOrderStatus.REJECTED}
 
+ACTIONS_REQUIRING_CURRENT_HANDLER = {
+    "accept",
+    "return_for_correction",
+    "reject",
+    "start_purchasing",
+    "mark_delivered",
+    "pass_inspection",
+    "fail_inspection",
+    "confirm_shelved",
+    "archive",
+}
+
+DIRECTOR_ACTIONS = {"archive"}
+REVIEWER_ACTIONS = {"accept", "return_for_correction", "reject", "start_purchasing", "mark_delivered",
+                    "pass_inspection", "fail_inspection", "confirm_shelved"}
+
+ROLE_NAMES_CN = {
+    UserRole.REGISTRAR: "图书采购登记员",
+    UserRole.REVIEWER: "图书采购审核主管",
+    UserRole.DIRECTOR: "图书馆复核负责人",
+}
+
 
 def get_next_handler_role(from_status: PurchaseOrderStatus, action: str) -> Optional[UserRole]:
     transition = WORKFLOW_TRANSITIONS.get(from_status, {})
@@ -105,29 +127,67 @@ def validate_transition(
 
     state_transitions = WORKFLOW_TRANSITIONS.get(order.status, {})
     if action not in state_transitions:
-        return False, f"当前状态「{STATUS_NAMES[order.status]}」不允许操作「{ACTION_NAMES[action]}」", None, None
+        return False, (
+            f"当前状态「{STATUS_NAMES[order.status]}」不允许操作「{ACTION_NAMES[action]}」。"
+            f"请按流程顺序推进，先完成前置节点。"
+        ), None, None
 
     target_status, allowed_roles = state_transitions[action]
 
     if current_user.role not in allowed_roles:
-        role_names = {
-            UserRole.REGISTRAR: "图书采购登记员",
-            UserRole.REVIEWER: "图书采购审核主管",
-            UserRole.DIRECTOR: "图书馆复核负责人",
-        }
-        allowed_names = [role_names[r] for r in allowed_roles]
+        allowed_names = [ROLE_NAMES_CN[r] for r in allowed_roles]
         return (
             False,
-            f"当前角色「{role_names[current_user.role]}」无权限执行此操作。需要角色: {', '.join(allowed_names)}",
+            (
+                f"当前角色「{ROLE_NAMES_CN[current_user.role]}」无权限执行「{ACTION_NAMES[action]}」。"
+                f"需要角色: {', '.join(allowed_names)}。请联系对应角色人员处理。"
+            ),
             None,
-            role_names[allowed_roles[0]]
+            ROLE_NAMES_CN[allowed_roles[0]]
         )
 
-    if order.current_handler_id and order.current_handler_id != current_user.id:
-        if order.status in {PurchaseOrderStatus.PENDING_ACCEPT, PurchaseOrderStatus.ACCEPTED,
-                           PurchaseOrderStatus.DELIVERED, PurchaseOrderStatus.INSPECTION_PASSED,
-                           PurchaseOrderStatus.SHELVED}:
-            return False, f"当前处理人为「{order.current_handler.full_name}」，请由其处理或先改派", None, None
+    if action in DIRECTOR_ACTIONS and current_user.role != UserRole.DIRECTOR:
+        return (
+            False,
+            f"「{ACTION_NAMES[action]}」必须由图书馆复核负责人（馆长）执行，不能由其他岗位代办。",
+            None,
+            ROLE_NAMES_CN[UserRole.DIRECTOR]
+        )
+
+    if action in ACTIONS_REQUIRING_CURRENT_HANDLER:
+        if order.current_handler_id is not None and order.current_handler_id != current_user.id:
+            handler_name = order.current_handler.full_name if order.current_handler else "未指定"
+            return (
+                False,
+                (
+                    f"当前处理人为「{handler_name}」，操作「{ACTION_NAMES[action]}」必须由其本人处理。"
+                    f"如需改派，请由管理员或对应人员调整处理人。"
+                ),
+                None,
+                handler_name
+            )
+
+    if current_user.role == UserRole.REGISTRAR and action in REVIEWER_ACTIONS:
+        return (
+            False,
+            (
+                f"流通馆员不能越权处理采编环节的「{ACTION_NAMES[action]}」操作。"
+                f"请按岗位分工流程流转。"
+            ),
+            None,
+            ROLE_NAMES_CN[UserRole.REVIEWER]
+        )
+
+    if current_user.role == UserRole.REVIEWER and action in DIRECTOR_ACTIONS:
+        return (
+            False,
+            (
+                f"采编馆员不能越权处理馆长环节的「{ACTION_NAMES[action]}」归档操作。"
+                f"请按流程推进到图书馆复核负责人处理。"
+            ),
+            None,
+            ROLE_NAMES_CN[UserRole.DIRECTOR]
+        )
 
     return True, None, target_status, None
 
@@ -139,9 +199,18 @@ def get_available_actions(order: PurchaseOrder, current_user: User) -> List[str]
     state_transitions = WORKFLOW_TRANSITIONS.get(order.status, {})
     available = []
     for action, (_, allowed_roles) in state_transitions.items():
-        if current_user.role in allowed_roles:
-            if not order.current_handler_id or order.current_handler_id == current_user.id:
-                available.append(action)
+        if current_user.role not in allowed_roles:
+            continue
+        if action in DIRECTOR_ACTIONS and current_user.role != UserRole.DIRECTOR:
+            continue
+        if current_user.role == UserRole.REGISTRAR and action in REVIEWER_ACTIONS:
+            continue
+        if current_user.role == UserRole.REVIEWER and action in DIRECTOR_ACTIONS:
+            continue
+        if action in ACTIONS_REQUIRING_CURRENT_HANDLER:
+            if order.current_handler_id is not None and order.current_handler_id != current_user.id:
+                continue
+        available.append(action)
     return available
 
 

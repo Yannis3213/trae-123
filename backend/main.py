@@ -1,7 +1,7 @@
 import os
 import shutil
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -25,7 +25,7 @@ from auth import (
 )
 from workflow import (
     validate_transition, get_available_actions, get_status_name, get_action_name,
-    get_next_handler_role, STATUS_NAMES, TERMINAL_STATUSES
+    get_next_handler_role, STATUS_NAMES, TERMINAL_STATUSES, ROLE_NAMES_CN
 )
 
 Base.metadata.create_all(bind=engine)
@@ -376,6 +376,141 @@ def update_purchase_order(
     return order
 
 
+def check_evidence_from_attachments(db: Session, order_id: int, action: str) -> Tuple[bool, Optional[str]]:
+    evidence_type_map = {
+        "pass_inspection": "inspection",
+        "confirm_shelved": "shelf",
+        "archive": "archive",
+    }
+    required_type = evidence_type_map.get(action)
+    if not required_type:
+        return True, None
+
+    evidence_names = {
+        "inspection": "验收单（验收凭证）",
+        "shelf": "上架单（上架凭证）",
+        "archive": "归档清单（归档凭证）",
+    }
+
+    attachment = db.query(Attachment).filter(
+        Attachment.order_id == order_id,
+        Attachment.evidence_type == required_type
+    ).first()
+
+    if not attachment:
+        return (
+            False,
+            (
+                f"缺少必要凭证：{evidence_names[required_type]}（类型: {required_type}）。"
+                f"请先在详情页上传对应类型的附件凭证，再执行此操作。"
+            )
+        )
+    return True, None
+
+
+def record_exception_and_audit(
+    db: Session,
+    order: PurchaseOrder,
+    action: str,
+    action_data: PurchaseOrderAction,
+    from_status,
+    target_status,
+    current_user: User,
+    version_before: int,
+    version_after: int
+):
+    if action == "return_for_correction" and action_data.return_reason:
+        order.return_reason = action_data.return_reason
+        order.exception_tag = "退回补正"
+        db_exception = ExceptionRecord(
+            order_id=order.id,
+            exception_type="return_for_correction",
+            reason=action_data.return_reason,
+            reported_by=current_user.id
+        )
+        db.add(db_exception)
+
+    elif action == "fail_inspection" and action_data.return_reason:
+        order.return_reason = action_data.return_reason
+        order.exception_tag = "验收不通过"
+        db_exception = ExceptionRecord(
+            order_id=order.id,
+            exception_type="inspection_failed",
+            reason=action_data.return_reason,
+            reported_by=current_user.id
+        )
+        db.add(db_exception)
+
+    elif action == "reject" and action_data.return_reason:
+        order.return_reason = action_data.return_reason
+        order.exception_tag = "已拒绝"
+        db_exception = ExceptionRecord(
+            order_id=order.id,
+            exception_type="rejected",
+            reason=action_data.return_reason,
+            reported_by=current_user.id
+        )
+        db.add(db_exception)
+
+    elif action in {"pass_inspection", "confirm_shelved", "resubmit"}:
+        if order.exception_tag in {"退回补正", "验收不通过"}:
+            order.exception_tag = None
+            unresolved = db.query(ExceptionRecord).filter(
+                ExceptionRecord.order_id == order.id,
+                ExceptionRecord.resolved == False
+            ).all()
+            for exc in unresolved:
+                exc.resolved = True
+                exc.resolved_at = datetime.utcnow()
+
+    db_record = HandlingRecord(
+        order_id=order.id,
+        handler_id=current_user.id,
+        action=get_action_name(action),
+        from_status=from_status,
+        to_status=target_status,
+        result="success",
+        notes=action_data.notes,
+        return_reason=action_data.return_reason if action_data.return_reason else None,
+        version_before=version_before,
+        version_after=version_after
+    )
+    db.add(db_record)
+
+    if action_data.audit_note:
+        db_audit = AuditNote(
+            order_id=order.id,
+            author_id=current_user.id,
+            content=action_data.audit_note
+        )
+        db.add(db_audit)
+
+
+def update_current_handler_after_action(
+    db: Session,
+    order: PurchaseOrder,
+    action: str,
+    target_status,
+    current_user: User
+):
+    if action == "accept":
+        order.current_handler_id = current_user.id
+    elif action in {"submit", "resubmit"}:
+        reviewer = db.query(User).filter(User.role == UserRole.REVIEWER, User.is_active == True).first()
+        if reviewer:
+            order.current_handler_id = reviewer.id
+    elif action == "archive":
+        order.current_handler_id = None
+    elif target_status == PurchaseOrderStatus.SHELVED:
+        director = db.query(User).filter(User.role == UserRole.DIRECTOR, User.is_active == True).first()
+        if director:
+            order.current_handler_id = director.id
+    elif target_status == PurchaseOrderStatus.INSPECTION_PASSED:
+        director = db.query(User).filter(User.role == UserRole.DIRECTOR, User.is_active == True).first()
+        if director:
+            order.current_handler_id = director.id
+
+
 @app.post("/api/purchase-orders/{order_id}/action")
 def execute_order_action(
     order_id: int,
@@ -385,9 +520,15 @@ def execute_order_action(
 ):
     order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
     if not order:
-        raise HTTPException(status_code=404, detail="采购单不存在")
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "NOT_FOUND",
+                "detail": "采购单不存在，请检查订单ID",
+                "remedy": "请刷新列表或检查订单ID是否正确"
+            }
+        )
 
-    # 1. 先校验工作流和角色权限
     valid, error_msg, target_status, required_role = validate_transition(order, action_data.action, current_user)
     if not valid:
         raise HTTPException(
@@ -396,118 +537,116 @@ def execute_order_action(
                 "code": "PERMISSION_DENIED",
                 "detail": error_msg,
                 "required_role": required_role,
-                "remedy": f"请由{required_role}处理" if required_role else "请检查操作权限和当前状态"
+                "remedy": f"请联系「{required_role}」处理" if required_role else "请检查操作权限、当前处理人和订单状态"
             }
         )
 
-    # 2. 再校验版本冲突（防止并发修改）
     if action_data.version != order.version:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
                 "code": "VERSION_CONFLICT",
-                "detail": "版本冲突，数据已被他人修改，请刷新页面后重试",
+                "detail": f"版本冲突：当前订单已被他人修改，当前版本 v{order.version}，您提交的是 v{action_data.version}",
                 "current_version": order.version,
                 "submitted_version": action_data.version,
-                "remedy": "请刷新页面获取最新数据后重试"
+                "remedy": "请关闭弹窗，刷新详情页获取最新数据后重试操作"
             }
         )
 
-    # 3. 校验必填证据
     actions_requiring_evidence = {"pass_inspection", "confirm_shelved", "archive"}
-    if action_data.action in actions_requiring_evidence and not action_data.has_evidence:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "MISSING_EVIDENCE",
-                "detail": "此操作需要上传凭证附件，请先上传验收单、上架单等凭证",
-                "remedy": "请上传必要凭证后重试"
-            }
-        )
+    if action_data.action in actions_requiring_evidence:
+        has_evidence_db, evidence_error = check_evidence_from_attachments(db, order.id, action_data.action)
+        if not has_evidence_db:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "MISSING_EVIDENCE",
+                    "detail": evidence_error,
+                    "remedy": "请在详情页「附件」区域上传对应类型的凭证文件后重试"
+                }
+            )
+
+    overdue_status = get_overdue_status(order.deadline)
+    if overdue_status == "overdue" and action_data.action not in {"return_for_correction", "reject"}:
+        existing_overdue = db.query(ExceptionRecord).filter(
+            ExceptionRecord.order_id == order.id,
+            ExceptionRecord.exception_type == "overdue",
+            ExceptionRecord.resolved == False
+        ).first()
+        if not existing_overdue:
+            db_exception = ExceptionRecord(
+                order_id=order.id,
+                exception_type="overdue",
+                reason=(
+                    f"订单截止时间 {order.deadline.strftime('%Y-%m-%d %H:%M')} 已逾期，"
+                    f"当前执行操作「{get_action_name(action_data.action)}」需先补正逾期说明"
+                ),
+                reported_by=current_user.id
+            )
+            db.add(db_exception)
+            db_record = HandlingRecord(
+                order_id=order.id,
+                handler_id=current_user.id,
+                action="逾期拦截",
+                from_status=order.status,
+                to_status=order.status,
+                result="blocked",
+                notes=f"截止时间已逾期，操作「{get_action_name(action_data.action)}」被系统拦截",
+                version_before=order.version,
+                version_after=order.version
+            )
+            db.add(db_record)
+            db.commit()
+
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "OVERDUE_BLOCKED",
+                    "detail": (
+                        f"订单已逾期（截止: {order.deadline.strftime('%Y-%m-%d %H:%M')}），"
+                        f"当前处理人「{order.current_handler.full_name if order.current_handler else '未指定'}」"
+                        f"需先补正逾期说明，或退回修改截止时间"
+                    ),
+                    "required_role": (
+                        order.current_handler.full_name
+                        if order.current_handler
+                        else ROLE_NAMES_CN.get(UserRole.REGISTRAR, "登记员")
+                    ),
+                    "remedy": "请退回补正修改截止时间，或联系当前处理人补正逾期说明后重试"
+                }
+            )
 
     version_before = order.version
     from_status = order.status
 
-    # 4. 执行状态变更
     if target_status:
         order.status = target_status
 
     order.version += 1
 
-    # 5. 处理异常标签和退回原因
-    if action_data.action == "return_for_correction" and action_data.return_reason:
-        order.return_reason = action_data.return_reason
-        order.exception_tag = "退回补正"
-
-        db_exception = ExceptionRecord(
-            order_id=order.id,
-            exception_type="return_for_correction",
-            reason=action_data.return_reason,
-            reported_by=current_user.id
-        )
-        db.add(db_exception)
-
-    elif action_data.action == "fail_inspection" and action_data.return_reason:
-        order.return_reason = action_data.return_reason
-        order.exception_tag = "验收不通过"
-
-        db_exception = ExceptionRecord(
-            order_id=order.id,
-            exception_type="inspection_failed",
-            reason=action_data.return_reason,
-            reported_by=current_user.id
-        )
-        db.add(db_exception)
-
-    elif action_data.action == "reject" and action_data.return_reason:
-        order.return_reason = action_data.return_reason
-        order.exception_tag = "已拒绝"
-
-    elif action_data.action in {"pass_inspection", "confirm_shelved"}:
-        if order.exception_tag in {"退回补正", "验收不通过"}:
-            order.exception_tag = None
-
-    # 6. 更新当前处理人
-    if action_data.action == "accept":
-        order.current_handler_id = current_user.id
-    elif action_data.action in {"submit", "resubmit"}:
-        reviewer = db.query(User).filter(User.role == UserRole.REVIEWER, User.is_active == True).first()
-        if reviewer:
-            order.current_handler_id = reviewer.id
-    elif action_data.action == "archive":
-        order.current_handler_id = None
-    elif target_status == PurchaseOrderStatus.SHELVED:
-        director = db.query(User).filter(User.role == UserRole.DIRECTOR, User.is_active == True).first()
-        if director:
-            order.current_handler_id = director.id
-
-    # 7. 记录处理日志
-    db_record = HandlingRecord(
-        order_id=order.id,
-        handler_id=current_user.id,
-        action=get_action_name(action_data.action),
+    record_exception_and_audit(
+        db=db,
+        order=order,
+        action=action_data.action,
+        action_data=action_data,
         from_status=from_status,
-        to_status=target_status,
-        result="success",
-        notes=action_data.notes,
+        target_status=target_status,
+        current_user=current_user,
         version_before=version_before,
         version_after=order.version
     )
-    db.add(db_record)
 
-    # 8. 记录审计备注
-    if action_data.audit_note:
-        db_audit = AuditNote(
-            order_id=order.id,
-            author_id=current_user.id,
-            content=action_data.audit_note
-        )
-        db.add(db_audit)
+    update_current_handler_after_action(
+        db=db,
+        order=order,
+        action=action_data.action,
+        target_status=target_status,
+        current_user=current_user
+    )
 
     db.commit()
     db.refresh(order)
 
-    # 9. 返回统一格式
     return {
         "success": True,
         "order_id": order.id,
@@ -515,10 +654,17 @@ def execute_order_action(
         "status": order.status.value,
         "status_name": get_status_name(order.status),
         "version": order.version,
+        "version_before": version_before,
+        "version_after": order.version,
         "action": action_data.action,
         "action_name": get_action_name(action_data.action),
         "from_status": from_status.value,
-        "to_status": target_status.value if target_status else None
+        "from_status_name": get_status_name(from_status),
+        "to_status": target_status.value if target_status else from_status.value,
+        "to_status_name": get_status_name(target_status) if target_status else get_status_name(from_status),
+        "current_handler_id": order.current_handler_id,
+        "current_handler_name": order.current_handler.full_name if order.current_handler else None,
+        "exception_tag": order.exception_tag
     }
 
 
@@ -544,12 +690,11 @@ def batch_execute_action(
                 "success": False,
                 "code": "NOT_FOUND",
                 "message": "采购单不存在",
-                "remedy": "请检查订单ID是否正确"
+                "remedy": "请刷新列表检查订单ID是否正确"
             })
             failed_count += 1
             continue
 
-        # 1. 先校验工作流和角色权限
         valid, error_msg, target_status, required_role = validate_transition(order, batch_data.action, current_user)
         if not valid:
             results.append({
@@ -559,12 +704,14 @@ def batch_execute_action(
                 "code": "PERMISSION_DENIED",
                 "message": error_msg,
                 "required_role": required_role,
-                "remedy": f"请由{required_role}处理" if required_role else "请检查操作权限和当前状态"
+                "remedy": f"请联系「{required_role}」处理" if required_role else "请检查操作权限、当前处理人和订单状态",
+                "status": order.status.value,
+                "status_name": get_status_name(order.status),
+                "version": order.version
             })
             failed_count += 1
             continue
 
-        # 2. 再校验版本冲突
         expected_version = version_map.get(str(order_id), order.version)
         if expected_version != order.version:
             results.append({
@@ -572,26 +719,87 @@ def batch_execute_action(
                 "order_no": order.order_no,
                 "success": False,
                 "code": "VERSION_CONFLICT",
-                "message": f"版本冲突：当前版本{order.version}，提交版本{expected_version}",
-                "remedy": "请刷新页面获取最新版本后重试"
+                "message": f"版本冲突：当前版本 v{order.version}，提交版本 v{expected_version}",
+                "remedy": "请关闭批量弹窗，刷新列表获取最新数据后重试",
+                "status": order.status.value,
+                "status_name": get_status_name(order.status),
+                "version": order.version
             })
             failed_count += 1
             continue
 
-        # 3. 校验必填证据
-        if batch_data.action in actions_requiring_evidence and not batch_data.has_evidence:
+        if batch_data.action in actions_requiring_evidence:
+            has_evidence_db, evidence_error = check_evidence_from_attachments(db, order.id, batch_data.action)
+            if not has_evidence_db:
+                results.append({
+                    "order_id": order_id,
+                    "order_no": order.order_no,
+                    "success": False,
+                    "code": "MISSING_EVIDENCE",
+                    "message": evidence_error,
+                    "remedy": "请进入详情页「附件」区域上传对应类型的凭证文件后再批量处理",
+                    "status": order.status.value,
+                    "status_name": get_status_name(order.status),
+                    "version": order.version
+                })
+                failed_count += 1
+                continue
+
+        overdue_status = get_overdue_status(order.deadline)
+        if overdue_status == "overdue" and batch_data.action not in {"return_for_correction", "reject"}:
+            existing_overdue = db.query(ExceptionRecord).filter(
+                ExceptionRecord.order_id == order.id,
+                ExceptionRecord.exception_type == "overdue",
+                ExceptionRecord.resolved == False
+            ).first()
+            if not existing_overdue:
+                db_exception = ExceptionRecord(
+                    order_id=order.id,
+                    exception_type="overdue",
+                    reason=(
+                        f"批量处理：订单截止时间 {order.deadline.strftime('%Y-%m-%d %H:%M')} 已逾期，"
+                        f"当前操作「{get_action_name(batch_data.action)}」被拦截"
+                    ),
+                    reported_by=current_user.id
+                )
+                db.add(db_exception)
+                db_record = HandlingRecord(
+                    order_id=order.id,
+                    handler_id=current_user.id,
+                    action="批量-逾期拦截",
+                    from_status=order.status,
+                    to_status=order.status,
+                    result="blocked",
+                    notes=f"截止时间已逾期，批量操作「{get_action_name(batch_data.action)}」被系统拦截",
+                    version_before=order.version,
+                    version_after=order.version
+                )
+                db.add(db_record)
+                db.commit()
+
+            handler_name = (
+                order.current_handler.full_name
+                if order.current_handler
+                else ROLE_NAMES_CN.get(UserRole.REGISTRAR, "登记员")
+            )
             results.append({
                 "order_id": order_id,
                 "order_no": order.order_no,
                 "success": False,
-                "code": "MISSING_EVIDENCE",
-                "message": "此操作需要上传凭证附件，请先上传验收单、上架单等凭证",
-                "remedy": "请上传必要凭证后重试"
+                "code": "OVERDUE_BLOCKED",
+                "message": (
+                    f"订单已逾期（截止: {order.deadline.strftime('%Y-%m-%d %H:%M')}），"
+                    f"需由「{handler_name}」补正逾期说明或退回修改截止时间"
+                ),
+                "required_role": handler_name,
+                "remedy": "请逐条进入详情页，退回补正修改截止时间，或联系当前处理人补正逾期说明",
+                "status": order.status.value,
+                "status_name": get_status_name(order.status),
+                "version": order.version
             })
             failed_count += 1
             continue
 
-        # 4. 执行状态变更
         version_before = order.version
         from_status = order.status
 
@@ -599,51 +807,49 @@ def batch_execute_action(
             order.status = target_status
         order.version += 1
 
-        # 5. 更新当前处理人
-        if batch_data.action == "accept":
-            order.current_handler_id = current_user.id
-        elif batch_data.action in {"submit", "resubmit"}:
-            reviewer = db.query(User).filter(User.role == UserRole.REVIEWER, User.is_active == True).first()
-            if reviewer:
-                order.current_handler_id = reviewer.id
-        elif batch_data.action == "archive":
-            order.current_handler_id = None
-        elif target_status == PurchaseOrderStatus.SHELVED:
-            director = db.query(User).filter(User.role == UserRole.DIRECTOR, User.is_active == True).first()
-            if director:
-                order.current_handler_id = director.id
+        class FakeActionData:
+            def __init__(self, action, notes, audit_note, return_reason=None, has_evidence=False):
+                self.action = action
+                self.notes = notes
+                self.audit_note = audit_note
+                self.return_reason = return_reason
+                self.has_evidence = has_evidence
 
-        # 6. 记录处理日志
-        db_record = HandlingRecord(
-            order_id=order.id,
-            handler_id=current_user.id,
-            action=get_action_name(batch_data.action),
-            from_status=from_status,
-            to_status=target_status,
-            result="success",
+        fake_data = FakeActionData(
+            action=batch_data.action,
             notes=batch_data.notes,
+            audit_note=getattr(batch_data, 'audit_note', None)
+        )
+        record_exception_and_audit(
+            db=db,
+            order=order,
+            action=batch_data.action,
+            action_data=fake_data,
+            from_status=from_status,
+            target_status=target_status,
+            current_user=current_user,
             version_before=version_before,
             version_after=order.version
         )
-        db.add(db_record)
-
-        # 7. 记录审计备注
-        if batch_data.audit_note:
-            db_audit = AuditNote(
-                order_id=order.id,
-                author_id=current_user.id,
-                content=batch_data.audit_note
-            )
-            db.add(db_audit)
+        update_current_handler_after_action(
+            db=db,
+            order=order,
+            action=batch_data.action,
+            target_status=target_status,
+            current_user=current_user
+        )
 
         results.append({
             "order_id": order_id,
             "order_no": order.order_no,
             "success": True,
+            "code": "OK",
             "message": f"操作成功：{get_action_name(batch_data.action)}",
             "status": order.status.value,
             "status_name": get_status_name(order.status),
-            "version": order.version
+            "version": order.version,
+            "version_before": version_before,
+            "version_after": order.version
         })
         success_count += 1
 

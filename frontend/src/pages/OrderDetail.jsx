@@ -275,29 +275,59 @@ export default function OrderDetail({ id }) {
             <div class="detail-section">
               <h3 style={{ fontSize: '15px', fontWeight: '600', marginBottom: '12px' }}>📋 处理记录</h3>
               <div>
-                {[...order.handling_records].reverse().map(record => (
-                  <div class="timeline-item" key={record.id}>
-                    <div class="timeline-action">
-                      {record.action}
-                      {record.from_status && record.to_status && (
-                        <span style={{ fontSize: '12px', color: '#6b7280', marginLeft: '8px' }}>
-                          「{STATUS_NAMES[record.from_status]}」→「{STATUS_NAMES[record.to_status]}」
+                {[...order.handling_records].reverse().map(record => {
+                  const isBlocked = record.result === 'blocked'
+                  return (
+                    <div class="timeline-item" key={record.id} style={{
+                      borderLeftColor: isBlocked ? '#ef4444' : undefined,
+                      opacity: isBlocked ? 0.75 : 1
+                    }}>
+                      <div class="timeline-action">
+                        <span style={{
+                          display: 'inline-block',
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          marginRight: '6px',
+                          background: isBlocked ? '#fee2e2' : record.result === 'success' ? '#dcfce7' : '#f3f4f6',
+                          color: isBlocked ? '#991b1b' : record.result === 'success' ? '#166534' : '#374151'
+                        }}>
+                          {isBlocked ? '⛔ 拦截' : record.result === 'success' ? '✓ 成功' : '● 操作'}
                         </span>
+                        {record.action}
+                        {record.from_status && record.to_status && record.from_status !== record.to_status && (
+                          <span style={{ fontSize: '12px', color: '#6b7280', marginLeft: '8px' }}>
+                            「{STATUS_NAMES[record.from_status]}」→「{STATUS_NAMES[record.to_status]}」
+                          </span>
+                        )}
+                        {record.version_before && record.version_after && (
+                          <span style={{ fontSize: '11px', color: '#9ca3af', marginLeft: '8px' }}>
+                            v{record.version_before} → v{record.version_after}
+                          </span>
+                        )}
+                      </div>
+                      <div class="timeline-meta">
+                        {record.handler?.full_name || '系统'} · {formatDateTime(record.created_at)}
+                      </div>
+                      {record.notes && (
+                        <div class="timeline-notes">{record.notes}</div>
                       )}
-                      {record.version_before && record.version_after && (
-                        <span style={{ fontSize: '11px', color: '#9ca3af', marginLeft: '8px' }}>
-                          v{record.version_before} → v{record.version_after}
-                        </span>
+                      {record.return_reason && (
+                        <div style={{
+                          marginTop: '6px',
+                          padding: '8px 12px',
+                          background: '#fffbeb',
+                          borderRadius: '4px',
+                          fontSize: '12px',
+                          color: '#92400e',
+                          border: '1px solid #fde68a'
+                        }}>
+                          <strong>退回原因：</strong>{record.return_reason}
+                        </div>
                       )}
                     </div>
-                    <div class="timeline-meta">
-                      {record.handler?.full_name || '系统'} · {formatDateTime(record.created_at)}
-                    </div>
-                    {record.notes && (
-                      <div class="timeline-notes">{record.notes}</div>
-                    )}
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )}
