@@ -259,13 +259,23 @@ def review_rectification(db: Session, data: ReviewRequest, user: User) -> Medica
 
 
 def batch_submit_for_qc(db: Session, record_ids: List[int], user: User) -> List[BatchOperationResult]:
-    if user.role != "DEPT_SECRETARY":
-        raise PermissionError("只有科室秘书可以批量提交")
+    from app.core.config import ROLES
+    role_ok = user.role == "DEPT_SECRETARY"
+    role_fail_msg = f"当前角色为{ROLES.get(user.role, user.role)}，只有科室秘书可以批量提交质控"
 
     results = []
     for record_id in record_ids:
         try:
             nested = db.begin_nested()
+            if not role_ok:
+                if nested.is_active:
+                    nested.rollback()
+                record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+                record_no = record.record_no if record else "未知"
+                add_audit_log(db, record_id, "批量提交质控", user.name, user.role, fail_reason=role_fail_msg)
+                add_exception(db, record_id, "批量操作失败", role_fail_msg, record.created_by if record else None)
+                results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=role_fail_msg))
+                continue
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             if not record:
                 if nested.is_active:
@@ -304,13 +314,23 @@ def batch_submit_for_qc(db: Session, record_ids: List[int], user: User) -> List[
 
 
 def batch_qc_review(db: Session, record_ids: List[int], passed: bool, opinion: str, user: User) -> List[BatchOperationResult]:
-    if user.role != "QC_DOCTOR":
-        raise PermissionError("只有质控医生可以批量质控")
+    from app.core.config import ROLES
+    role_ok = user.role == "QC_DOCTOR"
+    role_fail_msg = f"当前角色为{ROLES.get(user.role, user.role)}，只有质控医生可以批量质控审核"
 
     results = []
     for record_id in record_ids:
         try:
             nested = db.begin_nested()
+            if not role_ok:
+                if nested.is_active:
+                    nested.rollback()
+                record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+                record_no = record.record_no if record else "未知"
+                add_audit_log(db, record_id, "批量质控审核", user.name, user.role, fail_reason=role_fail_msg)
+                add_exception(db, record_id, "批量操作失败", role_fail_msg, record.created_by if record else None)
+                results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=role_fail_msg))
+                continue
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             if not record:
                 if nested.is_active:
@@ -339,13 +359,23 @@ def batch_qc_review(db: Session, record_ids: List[int], passed: bool, opinion: s
 
 
 def batch_review_rectification(db: Session, record_ids: List[int], passed: bool, opinion: str, user: User) -> List[BatchOperationResult]:
-    if user.role != "MEDICAL_DIRECTOR":
-        raise PermissionError("只有医务部主任可以批量复核")
+    from app.core.config import ROLES
+    role_ok = user.role == "MEDICAL_DIRECTOR"
+    role_fail_msg = f"当前角色为{ROLES.get(user.role, user.role)}，只有医务部主任可以批量复核归档"
 
     results = []
     for record_id in record_ids:
         try:
             nested = db.begin_nested()
+            if not role_ok:
+                if nested.is_active:
+                    nested.rollback()
+                record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+                record_no = record.record_no if record else "未知"
+                add_audit_log(db, record_id, "批量复核归档", user.name, user.role, fail_reason=role_fail_msg)
+                add_exception(db, record_id, "批量操作失败", role_fail_msg, record.created_by if record else None)
+                results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=role_fail_msg))
+                continue
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             if not record:
                 if nested.is_active:

@@ -1,3 +1,5 @@
+import { BatchOperationResponse, MedicalRecordBase, MedicalRecordDetail, PaginatedResponse, Statistics, User } from "@/types";
+
 const API_BASE_URL = "http://localhost:8108";
 
 function getAuthHeaders(): HeadersInit {
@@ -44,26 +46,26 @@ export async function login(username: string) {
   return response.json();
 }
 
-export async function getUsers() {
-  return apiRequest("/api/auth/users");
+export async function getUsers(): Promise<User[]> {
+  return apiRequest<User[]>("/api/auth/users");
 }
 
-export async function getCurrentUser() {
-  return apiRequest("/api/auth/me");
+export async function getCurrentUser(): Promise<User> {
+  return apiRequest<User>("/api/auth/me");
 }
 
-export async function getRecords(params: Record<string, any> = {}) {
+export async function getRecords(params: Record<string, any> = {}): Promise<PaginatedResponse<MedicalRecordBase>> {
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== "") {
       searchParams.append(key, String(value));
     }
   });
-  return apiRequest(`/api/records?${searchParams.toString()}`);
+  return apiRequest<PaginatedResponse<MedicalRecordBase>>(`/api/records?${searchParams.toString()}`);
 }
 
-export async function getRecord(id: number) {
-  return apiRequest(`/api/records/${id}`);
+export async function getRecord(id: number): Promise<MedicalRecordDetail> {
+  return apiRequest<MedicalRecordDetail>(`/api/records/${id}`);
 }
 
 export async function createRecord(data: any) {
@@ -115,26 +117,26 @@ export async function reviewRectification(recordId: number, passed: boolean, opi
   });
 }
 
-export async function getStatistics() {
-  return apiRequest("/api/records/statistics");
+export async function getStatistics(): Promise<Statistics> {
+  return apiRequest<Statistics>("/api/records/statistics");
 }
 
 export async function batchSubmit(recordIds: number[]) {
-  return apiRequest("/api/records/batch-submit", {
+  return apiRequest<BatchOperationResponse>("/api/records/batch-submit", {
     method: "POST",
     body: JSON.stringify({ record_ids: recordIds }),
   });
 }
 
 export async function batchQC(recordIds: number[], passed: boolean, opinion: string) {
-  return apiRequest("/api/records/batch-qc", {
+  return apiRequest<BatchOperationResponse>("/api/records/batch-qc", {
     method: "POST",
     body: JSON.stringify({ record_ids: recordIds, passed, opinion }),
   });
 }
 
 export async function batchReview(recordIds: number[], passed: boolean, opinion: string) {
-  return apiRequest("/api/records/batch-review", {
+  return apiRequest<BatchOperationResponse>("/api/records/batch-review", {
     method: "POST",
     body: JSON.stringify({ record_ids: recordIds, passed, opinion }),
   });

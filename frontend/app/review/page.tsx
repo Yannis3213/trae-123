@@ -355,11 +355,22 @@ export default function ReviewPage() {
                   失败 {batchResults.filter((r) => !r.success).length} 条
                 </span>
               </div>
+              {batchResults.length > 0 && batchResults.every(r => !r.success && r.message.includes("当前角色为")) && (
+                <div style={{background:"#fff2f0", border:"1px solid #ffccc7", borderRadius:4, padding:"10px 12px", marginBottom:16}}>
+                  <strong style={{color:"#ff4d4f"}}>⚠ 整单越权拦截</strong>
+                  <div style={{color:"#595959", fontSize:13, marginTop:4}}>
+                    {batchResults[0].message}
+                  </div>
+                  <div style={{color:"#8c8c8c", fontSize:12, marginTop:4}}>
+                    所有单据已逐条记录失败审计日志和异常原因，可在详情页查看。
+                  </div>
+                </div>
+              )}
               <div style={{ maxHeight: 300, overflow: "auto", border: "1px solid #f0f0f0", borderRadius: 4 }}>
                 {batchResults.map((result, index) => (
-                  <div key={index} className="batch-result-item">
+                  <div key={index} className="batch-result-item" style={!result.success ? {backgroundColor:"#fffbe6"} : {}}>
                     <span className="record-no">{result.record_no}</span>
-                    <span className={result.success ? "success" : "fail"}>
+                    <span className={result.success ? "success" : "fail"} style={{fontWeight: !result.success ? 500 : 400}}>
                       {result.success ? "✓ " : "✗ "}
                       {result.message}
                     </span>
