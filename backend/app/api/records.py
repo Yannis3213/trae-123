@@ -599,6 +599,9 @@ async def delete_attachment_endpoint(request: Request):
         if attachment.uploaded_by != user.name:
             raise PermissionError(f"只能删除自己上传的附件，该附件由 {attachment.uploaded_by} 上传")
 
+        if record.current_handler and record.current_handler != user.name:
+            raise ValueError(f"当前处理人为 {record.current_handler}，您无法删除附件")
+
         file_name = attachment.file_name
         db.delete(attachment)
         db.flush()

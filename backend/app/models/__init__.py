@@ -61,10 +61,10 @@ class MedicalRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    attachments = relationship("Attachment", back_populates="record", cascade="all, delete-orphan")
-    process_logs = relationship("ProcessLog", back_populates="record", cascade="all, delete-orphan")
-    audit_logs = relationship("AuditLog", back_populates="record", cascade="all, delete-orphan")
-    exceptions = relationship("ExceptionRecord", back_populates="record", cascade="all, delete-orphan")
+    attachments = relationship("Attachment", back_populates="record", cascade="all, delete-orphan", order_by="Attachment.created_at.desc()")
+    process_logs = relationship("ProcessLog", back_populates="record", cascade="all, delete-orphan", order_by="ProcessLog.created_at.desc()")
+    audit_logs = relationship("AuditLog", back_populates="record", cascade="all, delete-orphan", order_by="AuditLog.created_at.desc()")
+    exceptions = relationship("ExceptionRecord", back_populates="record", cascade="all, delete-orphan", order_by="ExceptionRecord.created_at.desc()")
 
 
 class Attachment(Base):

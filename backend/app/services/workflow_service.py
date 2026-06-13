@@ -270,14 +270,20 @@ def batch_submit_for_qc(db: Session, record_ids: List[int], user: User) -> List[
             if not record:
                 if nested.is_active:
                     nested.rollback()
-                results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message="病历整改单不存在"))
+                fail_msg = "病历整改单不存在"
+                add_audit_log(db, record_id, "批量提交质控", user.name, user.role, fail_reason=fail_msg)
+                add_exception(db, record_id, "批量操作失败", fail_msg, None)
+                results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message=fail_msg))
                 continue
 
             record_no = record.record_no
             if not can_access_record(user, record):
                 if nested.is_active:
                     nested.rollback()
-                results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message="无权操作该病历整改单"))
+                fail_msg = "无权操作该病历整改单"
+                add_audit_log(db, record_id, "批量提交质控", user.name, user.role, fail_reason=fail_msg)
+                add_exception(db, record_id, "批量操作失败", fail_msg, record.created_by)
+                results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=fail_msg))
                 continue
 
             submit_for_qc(db, record_id, user, record.version)
@@ -309,7 +315,10 @@ def batch_qc_review(db: Session, record_ids: List[int], passed: bool, opinion: s
             if not record:
                 if nested.is_active:
                     nested.rollback()
-                results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message="病历整改单不存在"))
+                fail_msg = "病历整改单不存在"
+                add_audit_log(db, record_id, "批量质控审核", user.name, user.role, fail_reason=fail_msg)
+                add_exception(db, record_id, "批量操作失败", fail_msg, None)
+                results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message=fail_msg))
                 continue
 
             qc_review(db, QCReviewRequest(record_id=record_id, passed=passed, opinion=opinion, version=record.version), user)
@@ -341,7 +350,10 @@ def batch_review_rectification(db: Session, record_ids: List[int], passed: bool,
             if not record:
                 if nested.is_active:
                     nested.rollback()
-                results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message="病历整改单不存在"))
+                fail_msg = "病历整改单不存在"
+                add_audit_log(db, record_id, "批量复核归档", user.name, user.role, fail_reason=fail_msg)
+                add_exception(db, record_id, "批量操作失败", fail_msg, None)
+                results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message=fail_msg))
                 continue
 
             review_rectification(db, ReviewRequest(record_id=record_id, passed=passed, opinion=opinion, version=record.version), user)
