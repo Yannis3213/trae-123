@@ -130,19 +130,36 @@ function seed() {
 
   insertReport.run(
     report1Id, 'RPT-W001', '周报-第一周进度汇报', 'weekly', 'pending_review', 'u2', 'reviewer', 'u1', 1, null, null, 'WL-2024-001',
-    JSON.stringify({ summary: '本周完成了基础架构搭建', progress: 60, issues: '暂无', plan: '下周完成核心模块开发' }),
+    JSON.stringify({
+      reportingPeriod: '2026年第24周（6月9日-6月15日）',
+      progressSummary: '本周完成了主体结构2层浇筑，配套管线预埋同步推进。',
+      completedItems: '1. 二层梁板模板及钢筋绑扎完成\n2. 混凝土浇筑完成\n3. 水电管线预埋完成',
+      nextWeekPlan: '1. 三层结构施工\n2. 安全巡检\n3. 材料进场验收',
+      issues: '混凝土供应偶有延迟，已协调备用供应商。'
+    }),
     now, now
   );
 
   insertReport.run(
     report2Id, 'RPT-D001', '偏差报告-材料供应延迟', 'deviation', 'approved', 'u3', 'approver', 'u1', 3, null, null, 'WL-2024-002',
-    JSON.stringify({ deviationType: '材料延迟', impact: '影响工期3天', measure: '增加供应商', correctiveAction: '调整施工计划' }),
+    JSON.stringify({
+      plannedProgress: 35,
+      actualProgress: 28,
+      deviationRate: 7,
+      deviationReason: '钢筋供应商产能不足，交货延迟3天；雨季影响混凝土浇筑。',
+      correctiveAction: '1. 增加第二供应商\n2. 调整施工顺序，优先室内作业\n3. 雨季施工方案落实'
+    }),
     now, now
   );
 
   insertReport.run(
     report3Id, 'RPT-O001', '业主通知-设计变更确认', 'owner', 'returned', 'u1', 'registrar', 'u1', 2, null, null, 'WL-2024-003',
-    JSON.stringify({ changeType: '设计变更', description: '3层布局调整', ownerResponse: '已确认', impact: '工期延长5天' }),
+    JSON.stringify({
+      milestoneAchieved: ['地基验槽通过', '主体结构2层完成'],
+      riskWarnings: ['材料供应延迟风险', '雨季施工质量风险'],
+      overallAssessment: '整体进度可控，偏差在允许范围内，需关注材料供应。',
+      ownerComments: '同意赶工方案，追加费用另行协商。'
+    }),
     now, now
   );
 

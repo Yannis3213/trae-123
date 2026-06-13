@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ScrollText } from 'lucide-svelte';
+  import { ScrollText, FileDown } from 'lucide-svelte';
   import { api } from '$lib/api';
   import { userMap } from '$lib/stores/auth';
   import { STATUS_LABELS, ROLE_LABELS, type ReportStatus } from '$lib/types';
@@ -12,8 +12,8 @@
   let error = $state('');
 
   let filterReportId = $state('');
-  let filterDateFrom = $state('');
-  let filterDateTo = $state('');
+  let startDate = $state('');
+  let endDate = $state('');
   let filterAction = $state('');
 
   async function loadLogs() {
@@ -25,8 +25,8 @@
         pageSize: String(pageSize),
       };
       if (filterReportId) params.reportId = filterReportId;
-      if (filterDateFrom) params.dateFrom = filterDateFrom;
-      if (filterDateTo) params.dateTo = filterDateTo;
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
       if (filterAction) params.action = filterAction;
       const result = await api.getAuditLogs(params);
       logs = result.data;
@@ -41,6 +41,26 @@
   function handleSearch() {
     page = 1;
     loadLogs();
+  }
+
+  async function handleExport() {
+    const params: Record<string, string> = {};
+    if (filterReportId) params.reportId = filterReportId;
+    if (startDate) params.startDate = startDate;
+    if (endDate) params.endDate = endDate;
+    if (filterAction) params.action = filterAction;
+    try {
+      const result = await api.exportAudit(params);
+      const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `审计日志_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      error = `导出失败：${e.message}`;
+    }
   }
 
   function totalPages(): number {
@@ -75,14 +95,14 @@
         <label class="text-sm text-slate-600">日期：</label>
         <input
           type="date"
-          bind:value={filterDateFrom}
+          bind:value={startDate}
           onchange={handleSearch}
           class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
         />
         <span class="text-slate-400">至</span>
         <input
           type="date"
-          bind:value={filterDateTo}
+          bind:value={endDate}
           onchange={handleSearch}
           class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
         />
@@ -110,6 +130,13 @@
         class="px-4 py-1.5 bg-slate-800 text-white rounded-lg text-sm font-medium hover:bg-slate-700 transition-colors"
       >
         搜索
+      </button>
+      <button
+        onclick={handleExport}
+        class="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors"
+      >
+        <FileDown size={16} />
+        导出
       </button>
     </div>
   </div>

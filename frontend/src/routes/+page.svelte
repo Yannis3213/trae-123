@@ -4,6 +4,7 @@
   import { api } from '$lib/api';
   import { currentUser, userMap } from '$lib/stores/auth';
   import { STATUS_LABELS, STATUS_COLORS, MODULE_LABELS, ROLE_LABELS, type ReportStatus, type ReportModule } from '$lib/types';
+  import { FileDown } from 'lucide-svelte';
 
   let reports = $state<any[]>([]);
   let total = $state(0);
@@ -14,8 +15,8 @@
 
   let selectedStatuses = $state<ReportStatus[]>([]);
   let moduleFilter = $state<string>('');
-  let dateFrom = $state('');
-  let dateTo = $state('');
+  let startDate = $state('');
+  let endDate = $state('');
   let searchText = $state('');
 
   let stats = $state({ total: 0, draft: 0, pending_review: 0, pending_approval: 0, approved: 0 });
@@ -46,11 +47,11 @@
       if (moduleFilter) {
         params.module = moduleFilter;
       }
-      if (dateFrom) {
-        params.dateFrom = dateFrom;
+      if (startDate) {
+        params.startDate = startDate;
       }
-      if (dateTo) {
-        params.dateTo = dateTo;
+      if (endDate) {
+        params.endDate = endDate;
       }
       if (searchText) {
         params.search = searchText;
@@ -87,6 +88,37 @@
   function handleSearch() {
     page = 1;
     loadReports();
+  }
+
+  async function handleExport() {
+    const params: Record<string, string> = {};
+    if (selectedStatuses.length > 0) {
+      params.status = selectedStatuses.join(',');
+    }
+    if (moduleFilter) {
+      params.module = moduleFilter;
+    }
+    if (startDate) {
+      params.startDate = startDate;
+    }
+    if (endDate) {
+      params.endDate = endDate;
+    }
+    if (searchText) {
+      params.search = searchText;
+    }
+    try {
+      const result = await api.exportReports(params);
+      const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `进度报告_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      error = `导出失败：${e.message}`;
+    }
   }
 
   function totalPages(): number {
@@ -185,14 +217,14 @@
         <label class="text-sm text-slate-600">日期：</label>
         <input
           type="date"
-          bind:value={dateFrom}
+          bind:value={startDate}
           onchange={() => { page = 1; loadReports(); }}
           class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
         />
         <span class="text-slate-400">至</span>
         <input
           type="date"
-          bind:value={dateTo}
+          bind:value={endDate}
           onchange={() => { page = 1; loadReports(); }}
           class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
         />
@@ -214,6 +246,13 @@
           class="px-4 py-1.5 bg-slate-800 text-white rounded-lg text-sm font-medium hover:bg-slate-700 transition-colors"
         >
           搜索
+        </button>
+        <button
+          onclick={handleExport}
+          class="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors"
+        >
+          <FileDown size={16} />
+          导出
         </button>
       </div>
 

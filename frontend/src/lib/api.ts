@@ -43,4 +43,8 @@ export const api = {
     const qs = new URLSearchParams(params).toString();
     return request<any>(`/export?${qs}`);
   },
+  exportAudit: (params: Record<string, string>) => {
+    const qs = new URLSearchParams(params).toString();
+    return request<any>(`/export/audit?${qs}`);
+  },
 };
