@@ -340,6 +340,19 @@ pub fn can_act_on(action: &str, user_role_val: &str, rec_status: &str, rec_resp_
             if user_role_val != ROLE_REVIEWER {
                 return PermissionCheck { allowed: false, message: "跨角色拦截：批量逾期推进需由中医馆复核负责人（院区主任）操作".into() };
             }
+            if rec_status != STATUS_OVERDUE {
+                return PermissionCheck { allowed: false, message: format!("状态冲突：{}不能执行逾期推进", status_name(rec_status)) };
+            }
+            if let Some(hr) = rec_resp_role {
+                if hr != ROLE_REVIEWER {
+                    return PermissionCheck { allowed: false, message: "逾期记录不归复核角色负责".into() };
+                }
+            }
+            if let Some(h) = rec_handler {
+                if h != user_id {
+                    return PermissionCheck { allowed: false, message: format!("当前处理人不是你，该逾期记录由{}负责", user_name(h)) };
+                }
+            }
             PermissionCheck { allowed: true, message: "".into() }
         }
         _ => PermissionCheck { allowed: false, message: "未知操作".into() },

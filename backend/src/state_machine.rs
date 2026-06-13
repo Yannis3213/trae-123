@@ -193,6 +193,35 @@ pub async fn transition(
             .execute(&mut *tx).await?;
         }
 
+        if !new_attachments.is_empty() {
+            let cat_names: Vec<String> = new_attachments.iter().map(|a| {
+                let cn = match a.category.as_str() {
+                    ATCH_APPOINTMENT => "预约凭证",
+                    ATCH_COURSE => "疗程记录",
+                    ATCH_FOLLOWUP_EFFECT => "复诊疗效",
+                    ATCH_PRESCRIPTION => "处方笺",
+                    ATCH_MEDICAL => "病历",
+                    _ => "其他",
+                };
+                let exp = match a.category.as_str() {
+                    ATCH_APPOINTMENT => (Local::now().date_naive() + chrono::Duration::days(90)).format("%Y-%m-%d").to_string(),
+                    ATCH_COURSE => (Local::now().date_naive() + chrono::Duration::days(30)).format("%Y-%m-%d").to_string(),
+                    ATCH_FOLLOWUP_EFFECT => (Local::now().date_naive() + chrono::Duration::days(180)).format("%Y-%m-%d").to_string(),
+                    ATCH_PRESCRIPTION => (Local::now().date_naive() + chrono::Duration::days(15)).format("%Y-%m-%d").to_string(),
+                    ATCH_MEDICAL => (Local::now().date_naive() + chrono::Duration::days(365)).format("%Y-%m-%d").to_string(),
+                    _ => "无".into(),
+                };
+                format!("{}（{}，有效期至 {}）", a.file_name, cn, exp)
+            }).collect();
+            let note = format!("上传 {} 个附件：{}", new_attachments.len(), cat_names.join("；"));
+            sqlx::query(
+                "INSERT INTO audit_notes (id, record_id, note_type, content, operator_id, created_at) VALUES (?, ?, 'ATTACHMENT_NOTE', ?, ?, ?)"
+            )
+            .bind(Uuid::new_v4().to_string()).bind(record_id).bind(&note)
+            .bind(operator_id).bind(now.to_rfc3339())
+            .execute(&mut *tx).await?;
+        }
+
         let max_order: Option<i64> = sqlx::query_scalar(
             "SELECT MAX(step_order) FROM process_records WHERE record_id = ?"
         ).bind(record_id).fetch_optional(&mut *tx).await?;

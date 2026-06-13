@@ -119,6 +119,8 @@ export interface RecordListItem {
   record: FollowUpRecord;
   warn?: WarnInfo;
   evidence: EvidenceSummary;
+  can_act: boolean;
+  denied_reason?: string | null;
 }
 
 export interface Attachment {

@@ -4,12 +4,17 @@ import { statusColor, warnColor } from '../types';
 
 export default function OverduePushModal({ records, onClose, onRun, curRole }: any) {
   const odue = records.filter((r: RecordListItem) => r.record.status === 'OVERDUE');
+  const canActList = odue.filter((r: RecordListItem) => r.can_act);
   const [submitting, setSubmitting] = useState(false);
   const [confirmText, setConfirmText] = useState('');
 
   const run = async () => {
     if (confirmText.trim() !== '确认批量逾期推进') {
       alert('请输入确认文本：确认批量逾期推进');
+      return;
+    }
+    if (canActList.length === 0) {
+      alert('没有可办理的逾期记录');
       return;
     }
     setSubmitting(true);
@@ -56,7 +61,7 @@ export default function OverduePushModal({ records, onClose, onRun, curRole }: a
 
           <div style={{ marginBottom: 14 }}>
             <div style={{ fontSize: 13, fontWeight: 500, color: '#374151', marginBottom: 8 }}>
-              待推进逾期记录（共 {odue.length} 条）
+              待推进逾期记录（共 {odue.length} 条，可办理 <b style={{ color: '#059669' }}>{canActList.length}</b> 条）
             </div>
             <div style={{ maxHeight: 300, overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: 8 }}>
               {odue.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>无逾期记录</div>}
@@ -64,11 +69,18 @@ export default function OverduePushModal({ records, onClose, onRun, curRole }: a
                 <div key={r.record.id} style={{
                   padding: '8px 12px', borderBottom: '1px solid #f1f5f9',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12,
+                  opacity: r.can_act ? 1 : 0.55,
+                  background: r.can_act ? '#fff' : '#fafafa',
                 }}>
                   <div>
                     <span style={{ fontWeight: 600, color: '#111827' }}>{r.record.patient_name}</span>
                     <span style={{ color: '#94a3b8', marginLeft: 8 }}>{r.record.id}</span>
                     <div style={{ color: '#6b7280', marginTop: 2 }}>{r.record.initial_diagnosis}</div>
+                    {!r.can_act && r.denied_reason && (
+                      <div style={{ color: '#b91c1c', marginTop: 3, fontSize: 11, fontWeight: 500 }}>
+                        ✕ {r.denied_reason}
+                      </div>
+                    )}
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div>
@@ -86,7 +98,7 @@ export default function OverduePushModal({ records, onClose, onRun, curRole }: a
                       )}
                     </div>
                     <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 4 }}>
-                      负责：{r.record.current_responsible_role ? ROLE_MAP[r.record.current_responsible_role] : '-'}
+                      处理人：{r.record.current_handler || '-'}
                     </div>
                   </div>
                 </div>
@@ -116,16 +128,16 @@ export default function OverduePushModal({ records, onClose, onRun, curRole }: a
             background: '#fff', color: '#374151', cursor: 'pointer', fontSize: 13,
           }}>取消</button>
           <button onClick={run}
-            disabled={odue.length === 0 || submitting || confirmText.trim() !== '确认批量逾期推进'}
+            disabled={canActList.length === 0 || submitting || confirmText.trim() !== '确认批量逾期推进'}
             style={{
               padding: '8px 20px', borderRadius: 6, border: 'none',
               background: '#dc2626', color: '#fff',
-              cursor: (odue.length === 0 || submitting || confirmText.trim() !== '确认批量逾期推进')
+              cursor: (canActList.length === 0 || submitting || confirmText.trim() !== '确认批量逾期推进')
                 ? 'not-allowed' : 'pointer',
               fontSize: 13, fontWeight: 600,
-              opacity: (odue.length === 0 || submitting || confirmText.trim() !== '确认批量逾期推进') ? 0.6 : 1,
+              opacity: (canActList.length === 0 || submitting || confirmText.trim() !== '确认批量逾期推进') ? 0.6 : 1,
             }}>
-            {submitting ? '执行中...' : `确认推进 ${odue.length} 条`}
+            {submitting ? '执行中...' : `确认推进 ${canActList.length} 条`}
           </button>
         </div>
       </div>

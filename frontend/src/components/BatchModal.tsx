@@ -24,7 +24,9 @@ export default function BatchModal({ selectedIds, records, curRole, onClose, onR
 
   const availActions = useMemo(() => {
     return (actionsByRole[curRole] || []).map((a: any) => {
-      const applicable = selRecs.filter((r: RecordListItem) => a.allow.includes(r.record.status));
+      const applicable = selRecs.filter((r: RecordListItem) =>
+        r.can_act && a.allow.includes(r.record.status)
+      );
       return { ...a, applicableCount: applicable.length, applicableIds: applicable.map((r: RecordListItem) => r.record.id) };
     });
   }, [curRole, selRecs]);
@@ -130,13 +132,17 @@ export default function BatchModal({ selectedIds, records, curRole, onClose, onR
                   记录列表（共 {selRecs.length} 条）
                 </div>
                 {selRecs.map((r: RecordListItem) => {
-                  const ok = selectedAction.allow.includes(r.record.status);
+                  const statusOk = selectedAction.allow.includes(r.record.status);
+                  const ok = r.can_act && statusOk;
+                  const reason = !r.can_act
+                    ? (r.denied_reason || '不可办理')
+                    : (!statusOk ? '状态不符' : '');
                   return (
                     <div key={r.record.id} style={{
                       display: 'flex', justifyContent: 'space-between',
                       padding: '6px 8px', fontSize: 12,
                       borderBottom: '1px solid #f1f5f9',
-                      opacity: ok ? 1 : 0.5,
+                      opacity: ok ? 1 : 0.55,
                     }}>
                       <div>
                         <span style={{ color: '#111827', fontWeight: 500 }}>{r.record.patient_name}</span>
@@ -149,9 +155,9 @@ export default function BatchModal({ selectedIds, records, curRole, onClose, onR
                         }}>{STATUS_MAP[r.record.status]}</span>
                         <span style={{
                           fontSize: 11, fontWeight: 600,
-                          color: ok ? '#059669' : '#94a3b8',
+                          color: ok ? '#059669' : '#b91c1c',
                         }}>
-                          {ok ? '✓ 可执行' : '✕ 状态不符'}
+                          {ok ? '✓ 可执行' : `✕ ${reason}`}
                         </span>
                       </div>
                     </div>

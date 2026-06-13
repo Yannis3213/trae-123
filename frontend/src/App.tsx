@@ -128,9 +128,11 @@ export default function App() {
 
   const batchAction = async (action: string, comment?: string) => {
     if (selectedIds.size === 0) { showToast('请先选择记录', false); return; }
+    const actIds = records.filter((r) => selectedIds.has(r.record.id) && r.can_act).map((r) => r.record.id);
+    if (actIds.length === 0) { showToast('所选记录均不可办理', false); return; }
     const r = await api.batchAction({
       operator_id: curUserId,
-      record_ids: Array.from(selectedIds), action,
+      record_ids: actIds, action,
       comment: comment || undefined,
     });
     if (r.data) {
@@ -144,8 +146,8 @@ export default function App() {
   };
 
   const batchOverduePush = async () => {
-    const odIds = records.filter((x) => x.record.status === 'OVERDUE').map((x) => x.record.id);
-    if (odIds.length === 0) { showToast('没有逾期记录可推进', false); return; }
+    const odIds = records.filter((x) => x.record.status === 'OVERDUE' && x.can_act).map((x) => x.record.id);
+    if (odIds.length === 0) { showToast('没有可办理的逾期记录', false); return; }
     const r = await api.batchOverduePush({ operator_id: curUserId, record_ids: odIds });
     if (r.data) {
       setBatchResults((r.data as any).results);
@@ -163,14 +165,7 @@ export default function App() {
   };
 
   const toggleAll = () => {
-    const all = records.filter((r) => {
-      const s = r.record.status;
-      return (
-        s === 'DRAFT' || s === 'RETURNED' ||
-        s === 'PENDING_REVIEW' || s === 'RESUBMITTED' ||
-        s === 'PENDING_APPROVAL' || s === 'OVERDUE'
-      );
-    }).map((x) => x.record.id);
+    const all = records.filter((r) => r.can_act).map((x) => x.record.id);
     const allSelected = all.every((i) => selectedIds.has(i));
     if (allSelected) setSelectedIds(new Set());
     else setSelectedIds(new Set(all));

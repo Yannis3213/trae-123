@@ -117,7 +117,9 @@ pub fn all_users() -> Vec<User> {
     vec![
         User { id: "u_reg_01".into(), name: "李登记".into(), role: ROLE_REGISTRAR.into() },
         User { id: "u_sup_01".into(), name: "王主管".into(), role: ROLE_SUPERVISOR.into() },
+        User { id: "u_sup_02".into(), name: "赵主管".into(), role: ROLE_SUPERVISOR.into() },
         User { id: "u_rev_01".into(), name: "陈主任".into(), role: ROLE_REVIEWER.into() },
+        User { id: "u_rev_02".into(), name: "刘主任".into(), role: ROLE_REVIEWER.into() },
         User { id: "u_rec_01".into(), name: "张助理".into(), role: ROLE_RECEPTION.into() },
         User { id: "u_phy_01".into(), name: "刘医师".into(), role: ROLE_PHYSICIAN.into() },
         User { id: "u_phm_01".into(), name: "赵药房".into(), role: ROLE_PHARMACY.into() },
@@ -215,6 +217,8 @@ pub struct RecordListItem {
     pub record: FollowUpRecord,
     pub warn: Option<WarnInfo>,
     pub evidence: EvidenceSummary,
+    pub can_act: bool,
+    pub denied_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

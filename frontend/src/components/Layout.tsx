@@ -190,7 +190,7 @@ export function RecordsView(props: any) {
   const sidePresc = [...sideApmt, ...sideCourse].filter((_, i) => i < 8);
 
   const allToggleableIds = records
-    .filter((r: RecordListItem) => ['DRAFT', 'RETURNED', 'PENDING_REVIEW', 'RESUBMITTED', 'PENDING_APPROVAL', 'OVERDUE'].includes(r.record.status))
+    .filter((r: RecordListItem) => r.can_act)
     .map((x: RecordListItem) => x.record.id);
   const allSelected = allToggleableIds.length > 0 && allToggleableIds.every((i) => selectedIds.has(i));
 
@@ -287,15 +287,18 @@ export function RecordsView(props: any) {
 
 function RecRow({ r, checked, onToggle, onOpen }: { r: RecordListItem; checked: boolean; onToggle: () => void; onOpen: () => void }) {
   const c = r.record;
-  const canToggle = ['DRAFT', 'RETURNED', 'PENDING_REVIEW', 'RESUBMITTED', 'PENDING_APPROVAL', 'OVERDUE'].includes(c.status);
+  const canToggle = !!r.can_act;
   return (
-    <tr style={{ borderBottom: '1px solid #f1f5f9', transition: 'background .15s', cursor: 'pointer' }}
+    <tr style={{ borderBottom: '1px solid #f1f5f9', transition: 'background .15s', cursor: 'pointer', opacity: canToggle ? 1 : 0.65 }}
       onMouseEnter={(e) => (e.currentTarget.style.background = '#f9fafb')}
       onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
       onDoubleClick={onOpen}
     >
       <td style={tdStyle()} onClick={(e) => e.stopPropagation()}>
-        <input type="checkbox" checked={checked} onChange={onToggle} disabled={!canToggle} />
+        <input
+          type="checkbox" checked={checked} onChange={onToggle} disabled={!canToggle}
+          title={canToggle ? '' : (r.denied_reason || '不可办理')}
+        />
       </td>
       <td style={tdStyle()}>
         <div>
