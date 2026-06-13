@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import HeaderLayout from '@/components/HeaderLayout';
 import { useAuth } from '@/lib/auth';
 import { getDeviationOrders, getStatistics, getUsers } from '@/lib/api';
 import { AssignModal } from '@/components/AssignModal';
 import CreateOrderModal from '@/components/CreateOrderModal';
+import { onOrderChange } from '@/lib/events';
 
 export default function DeviationOrdersPage() {
   const { user } = useAuth();
@@ -36,17 +37,11 @@ export default function DeviationOrdersPage() {
   }, [user, page, filters]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      (window as any).refreshListData = () => {
-        loadData();
-        loadStats();
-      };
-    }
-    return () => {
-      if (typeof window !== 'undefined') {
-        delete (window as any).refreshListData;
-      }
-    };
+    const unsubscribe = onOrderChange(() => {
+      loadData();
+      loadStats();
+    });
+    return unsubscribe;
   }, [filters, page]);
 
   const loadData = async () => {

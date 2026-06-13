@@ -15,7 +15,7 @@ from schemas import (
     DeviationOrderUpdate, DeviationOrderListSchema, PaginatedResponse,
     ProcessSchema, BatchProcessSchema, BatchProcessResponse, AssignSchema,
     StatisticsSchema, ExceptionReasonSchema, ProcessingRecordSchema,
-    AuditNoteSchema,
+    AuditNoteSchema, OperationResultSchema, ExceptionCleanupSummary,
 )
 from services import (
     get_db, get_user_by_username, list_users, create_deviation_order,
@@ -174,7 +174,7 @@ class DeviationOrderController(Controller):
             return Response(content={"detail": str(e)}, status_code=HTTP_400_BAD_REQUEST)
 
     @post("/{order_id:int}/process")
-    async def process(self, request: Request, db: Session, order_id: int, data: ProcessSchema) -> DeviationOrderSchema:
+    async def process(self, request: Request, db: Session, order_id: int, data: ProcessSchema) -> OperationResultSchema:
         username = request.headers.get("X-User-Name", "")
         if not username:
             return Response(content={"detail": "未登录"}, status_code=HTTP_403_FORBIDDEN)
@@ -182,15 +182,22 @@ class DeviationOrderController(Controller):
         if not user:
             return Response(content={"detail": "用户不存在"}, status_code=HTTP_404_NOT_FOUND)
         try:
-            order = process_order(db, order_id, data, user)
-            return to_schema(order, DeviationOrderSchema)
+            result = process_order(db, order_id, data, user)
+            return OperationResultSchema(
+                order=to_schema(result["order"], DeviationOrderSchema),
+                operation=result["operation"],
+                handler=result["handler"],
+                handler_role=result["handler_role"],
+                version=result["version"],
+                exception_cleanup=result.get("exception_cleanup"),
+            )
         except PermissionError as e:
             return Response(content={"detail": str(e)}, status_code=HTTP_403_FORBIDDEN)
         except ValueError as e:
             return Response(content={"detail": str(e)}, status_code=HTTP_400_BAD_REQUEST)
 
     @post("/{order_id:int}/correct")
-    async def correct(self, request: Request, db: Session, order_id: int, data: DeviationOrderUpdate) -> DeviationOrderSchema:
+    async def correct(self, request: Request, db: Session, order_id: int, data: DeviationOrderUpdate) -> OperationResultSchema:
         username = request.headers.get("X-User-Name", "")
         if not username:
             return Response(content={"detail": "未登录"}, status_code=HTTP_403_FORBIDDEN)
@@ -198,8 +205,15 @@ class DeviationOrderController(Controller):
         if not user:
             return Response(content={"detail": "用户不存在"}, status_code=HTTP_404_NOT_FOUND)
         try:
-            order = correct_order(db, order_id, data, user)
-            return to_schema(order, DeviationOrderSchema)
+            result = correct_order(db, order_id, data, user)
+            return OperationResultSchema(
+                order=to_schema(result["order"], DeviationOrderSchema),
+                operation=result["operation"],
+                handler=result["handler"],
+                handler_role=result["handler_role"],
+                version=result["version"],
+                exception_cleanup=result.get("exception_cleanup"),
+            )
         except PermissionError as e:
             return Response(content={"detail": str(e)}, status_code=HTTP_403_FORBIDDEN)
         except ValueError as e:

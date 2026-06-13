@@ -8,6 +8,7 @@ import {
   getDeviationOrder, processOrder, correctOrder,
   getProcessingRecords, getAuditNotes,
 } from '@/lib/api';
+import { emitOrderChange, onOrderChange } from '@/lib/events';
 
 type TabType = 'warning' | 'review' | 'compensation' | 'records' | 'audit';
 
@@ -33,6 +34,15 @@ export default function DeviationOrderDetailPage() {
       loadData();
     }
   }, [user, orderId]);
+
+  useEffect(() => {
+    const unsubscribe = onOrderChange((detail) => {
+      if (detail.orderId === orderId) {
+        loadData();
+      }
+    });
+    return unsubscribe;
+  }, [orderId]);
 
   const loadData = async () => {
     setLoading(true);
@@ -119,12 +129,18 @@ export default function DeviationOrderDetailPage() {
           exception_reason: exceptionReason || undefined,
         });
       }
-      setOrder(result);
+      const updatedOrder = result.order || result;
+      setOrder(updatedOrder);
       setEditing(false);
       loadData();
-      if (typeof window !== 'undefined' && window.refreshListData) {
-        window.refreshListData();
-      }
+      emitOrderChange({
+        action: user.role === '客户经理' ? 'order_corrected' : 'order_processed',
+        orderId: updatedOrder.id,
+        version: result.version || updatedOrder.version,
+        status: updatedOrder.status,
+        handler: updatedOrder.current_handler,
+        exceptionCleared: result.exception_cleanup?.cleared || !updatedOrder.exception_type,
+      });
       alert('操作成功');
     } catch (e: any) {
       alert(e.message || '操作失败');

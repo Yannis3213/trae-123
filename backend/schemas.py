@@ -42,6 +42,7 @@ class ProcessingRecordSchema(BaseModel):
     remark: Optional[str] = None
     version_before: Optional[int] = None
     version_after: Optional[int] = None
+    original_handler: Optional[str] = None
     created_at: datetime
 
     class Config:
@@ -128,6 +129,23 @@ class DeviationOrderSchema(DeviationOrderBase):
 
     class Config:
         from_attributes = True
+
+
+class ExceptionCleanupSummary(BaseModel):
+    had_exception: bool
+    old_exception_type: Optional[str] = None
+    old_exception_reason: Optional[str] = None
+    cleared: bool = False
+    new_exception_reason: Optional[str] = None
+
+
+class OperationResultSchema(BaseModel):
+    order: DeviationOrderSchema
+    operation: str
+    handler: Optional[str] = None
+    handler_role: Optional[str] = None
+    version: int
+    exception_cleanup: Optional[ExceptionCleanupSummary] = None
 
 
 class DeviationOrderListSchema(BaseModel):

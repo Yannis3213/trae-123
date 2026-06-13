@@ -79,6 +79,7 @@ export interface ProcessingRecord {
   remark: string | null;
   version_before: number | null;
   version_after: number | null;
+  original_handler: string | null;
   created_at: string;
 }
 
@@ -126,4 +127,21 @@ export interface BatchProcessResponse {
   success_count: number;
   fail_count: number;
   results: BatchResultItem[];
+}
+
+export interface ExceptionCleanupSummary {
+  had_exception: boolean;
+  old_exception_type: string | null;
+  old_exception_reason: string | null;
+  cleared: boolean;
+  new_exception_reason: string | null;
+}
+
+export interface OperationResult {
+  order: DeviationOrder;
+  operation: string;
+  handler: string | null;
+  handler_role: string | null;
+  version: number;
+  exception_cleanup: ExceptionCleanupSummary | null;
 }

@@ -52,7 +52,7 @@ export default function AuditPage() {
   };
 
   const filteredNotes = filterType
-    ? allAuditNotes.filter((n: any) => n.note_type === filterType
+    ? allAuditNotes.filter((n: any) => n.note_type === filterType)
     : allAuditNotes;
 
   const noteTypes = Array.from(new Set(allAuditNotes.map((n: any) => n.note_type)));

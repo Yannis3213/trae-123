@@ -69,7 +69,7 @@ def add_processing_record(
     db: Session, order_id: int, action: str, from_status: str | None,
     to_status: str | None, operator: str, operator_role: str,
     remark: str | None = None, version_before: int | None = None,
-    version_after: int | None = None
+    version_after: int | None = None, original_handler: str | None = None
 ):
     record = ProcessingRecord(
         deviation_order_id=order_id,
@@ -81,6 +81,7 @@ def add_processing_record(
         remark=remark,
         version_before=version_before,
         version_after=version_after,
+        original_handler=original_handler,
     )
     db.add(record)
 
@@ -398,13 +399,14 @@ def process_order(db: Session, order_id: int, process_data: ProcessSchema, curre
             add_processing_record(
                 db, order.id, "复核退回", old_status, "已转办",
                 current_user.username, current_user.role, process_data.remark or process_data.exception_reason,
-                old_version, order.version
+                old_version, order.version, original_handler=original_handler
             )
             add_audit_note(
                 db, order.id, "复核退回",
                 f"退回原处理人 {original_handler or '未知'}：{process_data.exception_reason or '复核不通过'}",
                 current_user.username, current_user.role
             )
+            order._reject_original_handler = original_handler
 
         elif process_data.action == "update_compensation":
             old_version = order.version
@@ -427,7 +429,37 @@ def process_order(db: Session, order_id: int, process_data: ProcessSchema, curre
 
     db.commit()
     db.refresh(order)
-    return order
+
+    action_name = process_data.action
+    if action_name == "submit_review":
+        action_name = "用电复盘处理"
+    elif action_name == "return":
+        action_name = "退回补正"
+    elif action_name == "approve":
+        action_name = "复核通过"
+    elif action_name == "reject":
+        action_name = "复核退回"
+    elif action_name == "update_material":
+        action_name = "更新材料"
+    elif action_name == "update_compensation":
+        action_name = "更新补偿信息"
+
+    reject_handler = getattr(order, '_reject_original_handler', None)
+
+    return {
+        "order": order,
+        "operation": action_name,
+        "handler": order.current_handler,
+        "handler_role": order.current_handler_role,
+        "version": order.version,
+        "exception_cleanup": {
+            "had_exception": True,
+            "old_exception_type": "流程异常" if action_name == "复核退回" else None,
+            "old_exception_reason": None,
+            "cleared": False,
+            "new_exception_reason": order.exception_reason if action_name == "复核退回" else None,
+        } if action_name == "复核退回" else None,
+    }
 
 
 def batch_process_orders(db: Session, batch_data: BatchProcessSchema, current_user: User):
@@ -630,6 +662,7 @@ def correct_order(db: Session, order_id: int, update_data: DeviationOrderUpdate,
     old_version = order.version
     old_exception_reason = order.exception_reason
     old_exception_type = order.exception_type
+    had_exception = bool(old_exception_reason or old_exception_type)
 
     update_dict = update_data.model_dump(exclude_unset=True)
     update_dict.pop("version", None)
@@ -654,6 +687,7 @@ def correct_order(db: Session, order_id: int, update_data: DeviationOrderUpdate,
     order.version += 1
     order.exception_type = None
     order.exception_reason = None
+    exception_cleared = had_exception
 
     record_remark = "客户经理补正材料"
     if changes:
@@ -681,4 +715,18 @@ def correct_order(db: Session, order_id: int, update_data: DeviationOrderUpdate,
 
     db.commit()
     db.refresh(order)
-    return order
+
+    return {
+        "order": order,
+        "operation": "补正",
+        "handler": order.current_handler,
+        "handler_role": order.current_handler_role,
+        "version": order.version,
+        "exception_cleanup": {
+            "had_exception": had_exception,
+            "old_exception_type": old_exception_type,
+            "old_exception_reason": old_exception_reason,
+            "cleared": exception_cleared,
+            "new_exception_reason": update_data.exception_reason if update_data.exception_reason and update_data.exception_reason != old_exception_reason else None,
+        } if had_exception else None,
+    }

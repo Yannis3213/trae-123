@@ -94,6 +94,7 @@ class ProcessingRecord(Base):
     remark = Column(Text, nullable=True)
     version_before = Column(Integer, nullable=True)
     version_after = Column(Integer, nullable=True)
+    original_handler = Column(String(50), nullable=True)
     created_at = Column(DateTime, default=datetime.now)
 
     deviation_order = relationship("DeviationOrder", back_populates="processing_records")
@@ -364,6 +365,7 @@ def init_db():
                         remark="退回原处理人 trader01：复盘证据不足，需补充用电台账",
                         version_before=3,
                         version_after=4,
+                        original_handler="trader01",
                     )
                     db.add(reject_record)
                     order.version = 4
