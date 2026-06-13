@@ -52,6 +52,9 @@ def create_record(db: Session, data: MedicalRecordCreate, user: User) -> Medical
 
 
 def update_record(db: Session, record_id: int, data: MedicalRecordUpdate, user: User) -> MedicalRecord:
+    if user.role != "DEPT_SECRETARY":
+        raise PermissionError("只有科室秘书可以编辑病历整改单")
+
     record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
     if not record:
         raise ValueError("病历整改单不存在")

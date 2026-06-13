@@ -1,19 +1,23 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import AppLayout from "@/components/AppLayout";
 import { useAuth } from "@/lib/auth-context";
 import {
   getRecord,
+  updateRecord,
   submitForQC,
   qcReview,
   issueNotice,
   submitRectification,
   reviewRectification,
+  uploadAttachment,
+  deleteAttachment,
 } from "@/lib/api";
 import {
   MedicalRecordDetail,
+  Attachment,
   STATUS_LABELS,
   STATUS_COLORS,
   WARN_LEVEL_LABELS,
@@ -21,6 +25,14 @@ import {
   ROLE_LABELS,
 } from "@/types";
 import dayjs from "dayjs";
+
+const ATTACHMENT_CATEGORIES = [
+  { value: "病史材料", label: "病史材料" },
+  { value: "检查报告", label: "检查报告" },
+  { value: "手术记录", label: "手术记录" },
+  { value: "整改材料", label: "整改材料" },
+  { value: "其他", label: "其他" },
+];
 
 export default function RecordDetailPage() {
   const { user } = useAuth();
@@ -40,6 +52,30 @@ export default function RecordDetailPage() {
   const [reviewPassed, setReviewPassed] = useState<boolean | null>(null);
   const [reviewOpinion, setReviewOpinion] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editForm, setEditForm] = useState({
+    record_no: "",
+    patient_name: "",
+    gender: "",
+    age: "",
+    department: "",
+    admitting_diagnosis: "",
+    discharge_diagnosis: "",
+    admission_date: "",
+    discharge_date: "",
+    attending_doctor: "",
+    qc_deadline: "",
+  });
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState("");
+
+  const [uploadCategory, setUploadCategory] = useState("病史材料");
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [supplementContent, setSupplementContent] = useState("");
+  const [supplementCategory, setSupplementCategory] = useState("整改材料");
 
   const fetchRecord = useCallback(async () => {
     if (!recordId || !user) return;
@@ -158,6 +194,104 @@ export default function RecordDetailPage() {
     }
   };
 
+  const handleOpenEdit = () => {
+    if (!record) return;
+    setEditForm({
+      record_no: record.record_no,
+      patient_name: record.patient_name,
+      gender: record.gender || "",
+      age: record.age != null ? String(record.age) : "",
+      department: record.department,
+      admitting_diagnosis: record.admitting_diagnosis || "",
+      discharge_diagnosis: record.discharge_diagnosis || "",
+      admission_date: record.admission_date ? dayjs(record.admission_date).format("YYYY-MM-DD") : "",
+      discharge_date: record.discharge_date ? dayjs(record.discharge_date).format("YYYY-MM-DD") : "",
+      attending_doctor: record.attending_doctor || "",
+      qc_deadline: record.qc_deadline ? dayjs(record.qc_deadline).format("YYYY-MM-DD") : "",
+    });
+    setEditError("");
+    setShowEditModal(true);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!record) return;
+    if (!editForm.record_no.trim()) {
+      setEditError("请输入病历号");
+      return;
+    }
+    if (!editForm.patient_name.trim()) {
+      setEditError("请输入患者姓名");
+      return;
+    }
+    setEditSubmitting(true);
+    setEditError("");
+    try {
+      const payload: Record<string, any> = {
+        record_no: editForm.record_no.trim(),
+        patient_name: editForm.patient_name.trim(),
+        gender: editForm.gender || null,
+        age: editForm.age ? Number(editForm.age) : null,
+        department: editForm.department.trim(),
+        admitting_diagnosis: editForm.admitting_diagnosis.trim() || null,
+        discharge_diagnosis: editForm.discharge_diagnosis.trim() || null,
+        admission_date: editForm.admission_date || null,
+        discharge_date: editForm.discharge_date || null,
+        attending_doctor: editForm.attending_doctor.trim() || null,
+        qc_deadline: editForm.qc_deadline || null,
+      };
+      await updateRecord(record.id, payload);
+      setShowEditModal(false);
+      fetchRecord();
+    } catch (err: any) {
+      setEditError(err.message || "保存失败");
+    } finally {
+      setEditSubmitting(false);
+    }
+  };
+
+  const handleUploadAttachment = async () => {
+    if (!record || !fileInputRef.current?.files?.length) return;
+    setUploading(true);
+    try {
+      await uploadAttachment(record.id, fileInputRef.current.files[0], uploadCategory);
+      fileInputRef.current.value = "";
+      fetchRecord();
+    } catch (err: any) {
+      alert(err.message || "上传失败");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (attachmentId: number) => {
+    if (!record) return;
+    if (!confirm("确定要删除此附件吗？")) return;
+    try {
+      await deleteAttachment(record.id, attachmentId);
+      fetchRecord();
+    } catch (err: any) {
+      alert(err.message || "删除失败");
+    }
+  };
+
+  const handleSupplementSubmit = async () => {
+    if (!record) return;
+    if (!supplementContent.trim() || supplementContent.trim().length < 5) {
+      alert("补正内容至少5个字符");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await submitRectification(record.id, `${record.rectification_content || ""}\n\n【补正】${supplementContent.trim()}`, record.version);
+      setSupplementContent("");
+      fetchRecord();
+    } catch (err: any) {
+      alert(err.message || "补正提交失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const getStatusTagClass = (status: string) => {
     const colorMap: Record<string, string> = {
       DRAFT: "tag-gray",
@@ -200,6 +334,14 @@ export default function RecordDetailPage() {
         return role === "DEPT_SECRETARY" && ["PENDING_RECTIFICATION", "RECTIFICATION_REJECTED"].includes(status);
       case "review":
         return role === "MEDICAL_DIRECTOR" && status === "RECTIFICATION_SUBMITTED";
+      case "edit_basic":
+        return role === "DEPT_SECRETARY" && ["DRAFT", "QC_REJECTED", "RECTIFICATION_REJECTED"].includes(status);
+      case "upload_attachment":
+        return role === "DEPT_SECRETARY" && ["DRAFT", "QC_REJECTED", "PENDING_RECTIFICATION", "RECTIFICATION_REJECTED"].includes(status);
+      case "delete_attachment":
+        return role === "DEPT_SECRETARY" && ["DRAFT", "QC_REJECTED", "PENDING_RECTIFICATION", "RECTIFICATION_REJECTED"].includes(status);
+      case "supplement":
+        return role === "DEPT_SECRETARY" && status === "RECTIFICATION_REJECTED";
       default:
         return false;
     }
@@ -301,6 +443,9 @@ export default function RecordDetailPage() {
           <div className={`tab-item ${activeTab === "review" ? "active" : ""}`} onClick={() => setActiveTab("review")}>
             复核归档
           </div>
+          <div className={`tab-item ${activeTab === "attachments" ? "active" : ""}`} onClick={() => setActiveTab("attachments")}>
+            附件
+          </div>
           <div className={`tab-item ${activeTab === "logs" ? "active" : ""}`} onClick={() => setActiveTab("logs")}>
             处理记录
           </div>
@@ -312,7 +457,14 @@ export default function RecordDetailPage() {
         <div className="card-body">
           {activeTab === "basic" && (
             <div>
-              <h3 className="section-title">患者信息</h3>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h3 className="section-title" style={{ marginBottom: 0 }}>患者信息</h3>
+                {canDoAction("edit_basic") && (
+                  <button className="btn btn-default" onClick={handleOpenEdit}>
+                    编辑
+                  </button>
+                )}
+              </div>
               <div className="detail-grid">
                 <div className="detail-item">
                   <span className="detail-label">病历号：</span>
@@ -527,6 +679,19 @@ export default function RecordDetailPage() {
                       </span>
                     </div>
                   </div>
+                  {record.attachments.filter((a) => a.category === "整改材料").length > 0 && (
+                    <div style={{ marginTop: 16 }}>
+                      <h4 style={{ marginBottom: 8 }}>整改材料附件</h4>
+                      {record.attachments
+                        .filter((a) => a.category === "整改材料")
+                        .map((att) => (
+                          <div key={att.id} style={{ padding: "8px 0", borderBottom: "1px solid #f0f0f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span>{att.file_name}</span>
+                            <span style={{ color: "#8c8c8c", fontSize: 12 }}>{dayjs(att.created_at).format("YYYY-MM-DD HH:mm")}</span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -562,7 +727,77 @@ export default function RecordDetailPage() {
                 </div>
               )}
 
-              {canDoAction("submit_rectification") && (
+              {canDoAction("submit_rectification") && record.status === "RECTIFICATION_REJECTED" ? (
+                <div style={{ marginTop: 24, padding: 20, background: "#fff7e6", borderRadius: 4, border: "1px solid #ffe58f" }}>
+                  <h4 style={{ marginBottom: 16, color: "#fa8c16" }}>复核退回 - 补正</h4>
+                  {record.review_opinion && (
+                    <div className="alert alert-error" style={{ marginBottom: 16 }}>
+                      退回原因：{record.review_opinion}
+                    </div>
+                  )}
+                  <div className="form-item">
+                    <label className="form-label required">补正内容</label>
+                    <textarea
+                      className="form-textarea"
+                      value={supplementContent}
+                      onChange={(e) => setSupplementContent(e.target.value)}
+                      placeholder="请输入补正内容（至少5个字符）"
+                      rows={5}
+                    />
+                  </div>
+                  <div className="form-item">
+                    <label className="form-label">上传补正材料</label>
+                    <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                      <div style={{ flex: 1 }}>
+                        <select
+                          className="form-select"
+                          value={supplementCategory}
+                          onChange={(e) => setSupplementCategory(e.target.value)}
+                        >
+                          {ATTACHMENT_CATEGORIES.map((cat) => (
+                            <option key={cat.value} value={cat.value}>{cat.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <input
+                        type="file"
+                        ref={fileInputRef}
+                        className="form-input"
+                        style={{ flex: 2 }}
+                      />
+                      <button
+                        className="btn btn-default"
+                        onClick={async () => {
+                          if (!record || !fileInputRef.current?.files?.length) {
+                            alert("请选择文件");
+                            return;
+                          }
+                          setUploading(true);
+                          try {
+                            await uploadAttachment(record.id, fileInputRef.current.files[0], supplementCategory);
+                            fileInputRef.current.value = "";
+                            fetchRecord();
+                          } catch (err: any) {
+                            alert(err.message || "上传失败");
+                          } finally {
+                            setUploading(false);
+                          }
+                        }}
+                        disabled={uploading}
+                      >
+                        {uploading ? "上传中..." : "上传"}
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    onClick={handleSupplementSubmit}
+                    disabled={submitting}
+                  >
+                    {submitting ? "提交中..." : "提交补正"}
+                  </button>
+                </div>
+              ) : canDoAction("submit_rectification") && record.status === "PENDING_RECTIFICATION" ? (
                 <div style={{ marginTop: 24, padding: 20, background: "#f9f9f9", borderRadius: 4 }}>
                   <h4 style={{ marginBottom: 16 }}>提交整改</h4>
                   <div className="form-item">
@@ -583,13 +818,39 @@ export default function RecordDetailPage() {
                     {submitting ? "提交中..." : "提交整改"}
                   </button>
                 </div>
-              )}
+              ) : null}
             </div>
           )}
 
           {activeTab === "review" && (
             <div>
               <h3 className="section-title">复核归档</h3>
+
+              {record.rectification_content && (
+                <div style={{ marginBottom: 24 }}>
+                  <h4 style={{ marginBottom: 12 }}>整改内容</h4>
+                  <div style={{ padding: 16, background: "#fafafa", borderRadius: 4, whiteSpace: "pre-wrap" }}>
+                    {record.rectification_content}
+                  </div>
+                  {record.attachments.filter((a) => a.category === "整改材料").length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <h4 style={{ marginBottom: 8 }}>整改材料附件</h4>
+                      {record.attachments
+                        .filter((a) => a.category === "整改材料")
+                        .map((att) => (
+                          <div key={att.id} style={{ padding: "8px 0", borderBottom: "1px solid #f0f0f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span>
+                              <span className="tag tag-blue" style={{ marginRight: 8 }}>{att.category}</span>
+                              {att.file_name}
+                            </span>
+                            <span style={{ color: "#8c8c8c", fontSize: 12 }}>{dayjs(att.created_at).format("YYYY-MM-DD HH:mm")}</span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {record.review_time ? (
                 <div className="detail-grid">
                   <div className="detail-item">
@@ -660,6 +921,89 @@ export default function RecordDetailPage() {
                   >
                     {submitting ? "提交中..." : "确认复核"}
                   </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "attachments" && (
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <h3 className="section-title" style={{ marginBottom: 0 }}>附件管理</h3>
+                {canDoAction("upload_attachment") && (
+                  <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
+                    <div>
+                      <label className="form-label" style={{ fontSize: 12 }}>分类</label>
+                      <select
+                        className="form-select"
+                        value={uploadCategory}
+                        onChange={(e) => setUploadCategory(e.target.value)}
+                        style={{ width: 140 }}
+                      >
+                        {ATTACHMENT_CATEGORIES.map((cat) => (
+                          <option key={cat.value} value={cat.value}>{cat.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: 12 }}>选择文件</label>
+                      <input type="file" ref={fileInputRef} className="form-input" style={{ width: 260 }} />
+                    </div>
+                    <button
+                      className="btn btn-primary"
+                      onClick={handleUploadAttachment}
+                      disabled={uploading}
+                    >
+                      {uploading ? "上传中..." : "上传"}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {record.attachments.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-icon">📎</div>
+                  <div>暂无附件</div>
+                </div>
+              ) : (
+                <div className="table-wrapper">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>文件名</th>
+                        <th>分类</th>
+                        <th>类型</th>
+                        <th>上传人</th>
+                        <th>上传时间</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {record.attachments.map((att: Attachment) => (
+                        <tr key={att.id}>
+                          <td>{att.file_name}</td>
+                          <td>
+                            <span className="tag tag-blue">{att.category || "未分类"}</span>
+                          </td>
+                          <td>{att.file_type || "-"}</td>
+                          <td>{att.uploaded_by || "-"}</td>
+                          <td>{dayjs(att.created_at).format("YYYY-MM-DD HH:mm")}</td>
+                          <td>
+                            <div className="action-links">
+                              {canDoAction("delete_attachment") && (
+                                <a
+                                  style={{ color: "#ff4d4f" }}
+                                  onClick={() => handleDeleteAttachment(att.id)}
+                                >
+                                  删除
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>
@@ -805,6 +1149,133 @@ export default function RecordDetailPage() {
           </button>
         </div>
       </div>
+
+      {showEditModal && (
+        <div className="modal-overlay" onClick={() => setShowEditModal(false)}>
+          <div className="modal" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              编辑基本信息
+              <button className="modal-close" onClick={() => setShowEditModal(false)}>×</button>
+            </div>
+            <div className="modal-body">
+              {editError && <div className="alert alert-error">{editError}</div>}
+              <div className="detail-grid">
+                <div className="form-item">
+                  <label className="form-label required">病历号</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={editForm.record_no}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, record_no: e.target.value }))}
+                  />
+                </div>
+                <div className="form-item">
+                  <label className="form-label required">患者姓名</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={editForm.patient_name}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, patient_name: e.target.value }))}
+                  />
+                </div>
+                <div className="form-item">
+                  <label className="form-label">性别</label>
+                  <select
+                    className="form-select"
+                    value={editForm.gender}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, gender: e.target.value }))}
+                  >
+                    <option value="">请选择</option>
+                    <option value="男">男</option>
+                    <option value="女">女</option>
+                  </select>
+                </div>
+                <div className="form-item">
+                  <label className="form-label">年龄</label>
+                  <input
+                    type="number"
+                    className="form-input"
+                    value={editForm.age}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, age: e.target.value }))}
+                    min="0"
+                    max="200"
+                  />
+                </div>
+                <div className="form-item">
+                  <label className="form-label required">科室</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={editForm.department}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, department: e.target.value }))}
+                    disabled={user?.role === "DEPT_SECRETARY"}
+                  />
+                </div>
+                <div className="form-item">
+                  <label className="form-label">主管医生</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={editForm.attending_doctor}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, attending_doctor: e.target.value }))}
+                  />
+                </div>
+                <div className="form-item">
+                  <label className="form-label">入院日期</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={editForm.admission_date}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, admission_date: e.target.value }))}
+                  />
+                </div>
+                <div className="form-item">
+                  <label className="form-label">出院日期</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={editForm.discharge_date}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, discharge_date: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="form-item">
+                <label className="form-label">入院诊断</label>
+                <textarea
+                  className="form-textarea"
+                  value={editForm.admitting_diagnosis}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, admitting_diagnosis: e.target.value }))}
+                  rows={3}
+                />
+              </div>
+              <div className="form-item">
+                <label className="form-label">出院诊断</label>
+                <textarea
+                  className="form-textarea"
+                  value={editForm.discharge_diagnosis}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, discharge_diagnosis: e.target.value }))}
+                  rows={3}
+                />
+              </div>
+              <div className="form-item">
+                <label className="form-label">质控截止日期</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={editForm.qc_deadline}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, qc_deadline: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-default" onClick={() => setShowEditModal(false)}>取消</button>
+              <button className="btn btn-primary" onClick={handleSaveEdit} disabled={editSubmitting}>
+                {editSubmitting ? "保存中..." : "保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 }

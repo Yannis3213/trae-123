@@ -140,6 +140,29 @@ export async function batchReview(recordIds: number[], passed: boolean, opinion:
   });
 }
 
+export async function uploadAttachment(recordId: number, file: File, category: string) {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("category", category);
+  const username = typeof window !== "undefined" ? localStorage.getItem("username") : null;
+  const response = await fetch(`${API_BASE_URL}/api/records/${recordId}/attachments`, {
+    method: "POST",
+    headers: { "X-User-Username": username || "" },
+    body: formData,
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ detail: "上传失败" }));
+    throw new Error(error.detail || "上传失败");
+  }
+  return response.json();
+}
+
+export async function deleteAttachment(recordId: number, attachmentId: number) {
+  return apiRequest(`/api/records/${recordId}/attachments/${attachmentId}`, {
+    method: "DELETE",
+  });
+}
+
 export async function exportRecords(params: Record<string, any> = {}) {
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {

@@ -3,7 +3,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from app.core.database import get_db
-from app.services.auth_service import get_user_by_username, get_warn_level
+from app.models import Attachment
+from app.services.auth_service import get_user_by_username, get_warn_level, add_audit_log
 from app.services.record_service import (
     create_record,
     update_record,
@@ -35,6 +36,7 @@ from app.schemas import (
     StatisticsResponse,
     BatchOperationResult,
     BatchOperationResponse,
+    AttachmentUploadResponse,
 )
 
 
@@ -196,9 +198,13 @@ async def submit_qc_endpoint(request: Request):
         return JSONResponse(result_dict)
     except PermissionError as e:
         db.rollback()
+        add_audit_log(db, record_id, "提交质控", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=403)
     except ValueError as e:
         db.rollback()
+        add_audit_log(db, record_id, "提交质控", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
@@ -228,9 +234,13 @@ async def qc_review_endpoint(request: Request):
         return JSONResponse(result_dict)
     except PermissionError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "质控审核", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=403)
     except ValueError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "质控审核", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
@@ -260,9 +270,13 @@ async def issue_notice_endpoint(request: Request):
         return JSONResponse(result_dict)
     except PermissionError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "下发整改通知", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=403)
     except ValueError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "下发整改通知", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
@@ -292,9 +306,13 @@ async def submit_rectification_endpoint(request: Request):
         return JSONResponse(result_dict)
     except PermissionError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "提交整改", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=403)
     except ValueError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "提交整改", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
@@ -324,9 +342,13 @@ async def review_rectification_endpoint(request: Request):
         return JSONResponse(result_dict)
     except PermissionError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "复核归档", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=403)
     except ValueError as e:
         db.rollback()
+        add_audit_log(db, data.record_id, "复核归档", user.name, user.role, fail_reason=str(e))
+        db.commit()
         return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
@@ -468,6 +490,92 @@ async def export_endpoint(request: Request):
         db.close()
 
 
+async def upload_attachment_endpoint(request: Request):
+    user, db = get_current_user_from_request(request)
+    if not user:
+        return JSONResponse({"detail": "未授权"}, status_code=401)
+
+    try:
+        record_id = int(request.path_params["id"])
+    except Exception:
+        db.close()
+        return JSONResponse({"detail": "无效的病历ID"}, status_code=400)
+
+    try:
+        form = await request.form()
+        upload_file = form.get("file")
+        if not upload_file:
+            return JSONResponse({"detail": "请选择要上传的文件"}, status_code=400)
+
+        file_name = upload_file.filename
+        file_type = upload_file.content_type
+        file_content = await upload_file.read()
+        file_size = len(file_content)
+        category = form.get("category", "其他")
+
+        from app.models import MedicalRecord
+        record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+        if not record:
+            return JSONResponse({"detail": "病历整改单不存在"}, status_code=404)
+
+        attachment = Attachment(
+            record_id=record_id,
+            file_name=file_name,
+            file_type=file_type,
+            file_size=file_size,
+            category=category,
+            uploaded_by=user.name,
+        )
+        db.add(attachment)
+        db.flush()
+
+        add_audit_log(db, record_id, "上传附件", user.name, user.role, fail_reason=None)
+        db.commit()
+
+        result = AttachmentUploadResponse.model_validate(attachment)
+        return JSONResponse(result.model_dump(mode="json"))
+    except Exception as e:
+        db.rollback()
+        return JSONResponse({"detail": str(e)}, status_code=500)
+    finally:
+        db.close()
+
+
+async def delete_attachment_endpoint(request: Request):
+    user, db = get_current_user_from_request(request)
+    if not user:
+        return JSONResponse({"detail": "未授权"}, status_code=401)
+
+    try:
+        record_id = int(request.path_params["id"])
+        attachment_id = int(request.path_params["attachment_id"])
+    except Exception:
+        db.close()
+        return JSONResponse({"detail": "无效的参数"}, status_code=400)
+
+    try:
+        attachment = db.query(Attachment).filter(
+            Attachment.id == attachment_id,
+            Attachment.record_id == record_id,
+        ).first()
+        if not attachment:
+            return JSONResponse({"detail": "附件不存在"}, status_code=404)
+
+        file_name = attachment.file_name
+        db.delete(attachment)
+        db.flush()
+
+        add_audit_log(db, record_id, "删除附件", user.name, user.role, fail_reason=None)
+        db.commit()
+
+        return JSONResponse({"detail": f"附件 {file_name} 已删除"})
+    except Exception as e:
+        db.rollback()
+        return JSONResponse({"detail": str(e)}, status_code=500)
+    finally:
+        db.close()
+
+
 routes = [
     Route("/api/records", create_record_endpoint, methods=["POST"]),
     Route("/api/records", list_records_endpoint, methods=["GET"]),
@@ -483,4 +591,6 @@ routes = [
     Route("/api/records/batch-qc", batch_qc_endpoint, methods=["POST"]),
     Route("/api/records/batch-review", batch_review_endpoint, methods=["POST"]),
     Route("/api/records/export", export_endpoint, methods=["GET"]),
+    Route("/api/records/{id:int}/attachments", upload_attachment_endpoint, methods=["POST"]),
+    Route("/api/records/{id:int}/attachments/{attachment_id:int}", delete_attachment_endpoint, methods=["DELETE"]),
 ]

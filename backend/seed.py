@@ -80,7 +80,7 @@ def seed_data():
                 "last_reject_reason": "病史记录不完整，缺少既往史详细描述；手术记录中手术步骤描述过于简略",
                 "reject_count": 1,
                 "created_by": "李秘书",
-                "version": 2,
+                "version": 3,
             },
             {
                 "record_no": "BL20250601004",
@@ -123,7 +123,7 @@ def seed_data():
                 "rectification_notice": "1. 术前讨论记录不完整，缺少手术风险评估内容；2. 术后病程记录频次不足；3. 出院指导记录过于简单。请于整改期限内完成整改并提交。",
                 "notice_time": now - timedelta(days=8),
                 "created_by": "李秘书",
-                "version": 3,
+                "version": 4,
             },
             {
                 "record_no": "BL20250601006",
@@ -149,7 +149,7 @@ def seed_data():
                 "rectification_submit_time": now - timedelta(days=1),
                 "rectification_department": "内科",
                 "created_by": "张秘书",
-                "version": 4,
+                "version": 5,
             },
             {
                 "record_no": "BL20250601007",
@@ -180,7 +180,7 @@ def seed_data():
                 "is_filed": True,
                 "filed_time": now - timedelta(days=10),
                 "created_by": "李秘书",
-                "version": 5,
+                "version": 6,
             },
             {
                 "record_no": "BL20250601008",
@@ -211,7 +211,52 @@ def seed_data():
                 "last_reject_reason": "整改不彻底，缺少大便培养及药敏试验结果，需重新整改",
                 "reject_count": 2,
                 "created_by": "张秘书",
-                "version": 5,
+                "version": 6,
+            },
+            {
+                "record_no": "BL20250601009",
+                "patient_name": "郑伟",
+                "gender": "男",
+                "age": 55,
+                "department": "内科",
+                "admitting_diagnosis": "2型糖尿病",
+                "discharge_diagnosis": "2型糖尿病、糖尿病肾病III期",
+                "admission_date": now - timedelta(days=18),
+                "discharge_date": now - timedelta(days=10),
+                "attending_doctor": "马医生",
+                "status": "QC_REJECTED",
+                "current_handler": None,
+                "qc_deadline": now - timedelta(days=2),
+                "qc_opinion": "缺少糖化血红蛋白检测记录；糖尿病饮食指导记录不完整；出院带药说明过于简单",
+                "qc_doctor": "赵医生",
+                "qc_time": now - timedelta(days=3),
+                "last_reject_reason": "缺少糖化血红蛋白检测记录；糖尿病饮食指导记录不完整；出院带药说明过于简单",
+                "reject_count": 1,
+                "created_by": "张秘书",
+                "version": 3,
+            },
+            {
+                "record_no": "BL20250601010",
+                "patient_name": "何丽萍",
+                "gender": "女",
+                "age": 40,
+                "department": "外科",
+                "admitting_diagnosis": "甲状腺结节",
+                "discharge_diagnosis": "结节性甲状腺肿",
+                "admission_date": now - timedelta(days=22),
+                "discharge_date": now - timedelta(days=14),
+                "attending_doctor": "林医生",
+                "status": "PENDING_RECTIFICATION",
+                "current_handler": None,
+                "qc_deadline": now + timedelta(days=12),
+                "rectification_deadline": now + timedelta(days=2),
+                "qc_opinion": "术前甲状腺功能检查记录缺失，术后病理报告未归档",
+                "qc_doctor": "王医生",
+                "qc_time": now - timedelta(days=8),
+                "rectification_notice": "1. 请补充术前甲状腺功能检查报告；2. 术后病理报告需归档至病历中。请于整改期限内完成。",
+                "notice_time": now - timedelta(days=6),
+                "created_by": "李秘书",
+                "version": 4,
             },
         ]
 
@@ -225,15 +270,94 @@ def seed_data():
         attachments = [
             Attachment(record_id=3, file_name="既往史补充说明.pdf", file_type="application/pdf", file_size=1024000, category="病史材料", uploaded_by="李秘书"),
             Attachment(record_id=6, file_name="肺功能检查报告.pdf", file_type="application/pdf", file_size=512000, category="检查报告", uploaded_by="张秘书"),
+            Attachment(record_id=6, file_name="治疗方案调整记录.pdf", file_type="application/pdf", file_size=380000, category="整改材料", uploaded_by="张秘书"),
             Attachment(record_id=7, file_name="手术记录.pdf", file_type="application/pdf", file_size=2048000, category="手术记录", uploaded_by="李秘书"),
             Attachment(record_id=8, file_name="大便常规报告.pdf", file_type="application/pdf", file_size=256000, category="检查报告", uploaded_by="张秘书"),
+            Attachment(record_id=9, file_name="糖化血红蛋白报告.pdf", file_type="application/pdf", file_size=420000, category="检查报告", uploaded_by="张秘书"),
+            Attachment(record_id=10, file_name="术前甲状腺功能检查.pdf", file_type="application/pdf", file_size=580000, category="检查报告", uploaded_by="李秘书"),
         ]
         db.add_all(attachments)
+
+        process_logs = [
+            ProcessLog(record_id=1, action="创建", operator="张秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=2, action="创建", operator="张秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=2, action="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=3, action="创建", operator="李秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=3, action="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=3, action="质控退回", operator="王医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_REJECTED", remark="病史记录不完整，缺少既往史详细描述；手术记录中手术步骤描述过于简略"),
+            ProcessLog(record_id=4, action="创建", operator="张秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=4, action="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=4, action="质控通过", operator="王医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_PASSED", remark="病历书写规范，诊断明确，治疗方案合理"),
+            ProcessLog(record_id=5, action="创建", operator="李秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=5, action="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=5, action="质控通过", operator="赵医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_PASSED", remark="病历质量基本合格，但存在以下问题需整改"),
+            ProcessLog(record_id=5, action="下发整改通知", operator="赵医生", operator_role="QC_DOCTOR", from_status="QC_PASSED", to_status="PENDING_RECTIFICATION", remark="1. 术前讨论记录不完整；2. 术后病程记录频次不足；3. 出院指导记录过于简单"),
+            ProcessLog(record_id=6, action="创建", operator="张秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=6, action="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=6, action="质控通过", operator="王医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_PASSED", remark="需补充肺功能检查结果及相关治疗记录"),
+            ProcessLog(record_id=6, action="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", from_status="QC_PASSED", to_status="PENDING_RECTIFICATION", remark="请补充肺功能检查报告及治疗方案调整记录"),
+            ProcessLog(record_id=6, action="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="PENDING_RECTIFICATION", to_status="RECTIFICATION_SUBMITTED", remark="提交整改待复核"),
+            ProcessLog(record_id=7, action="创建", operator="李秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=7, action="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=7, action="质控通过", operator="赵医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_PASSED", remark="病历书写规范，符合三甲医院病历质量标准"),
+            ProcessLog(record_id=7, action="下发整改通知", operator="赵医生", operator_role="QC_DOCTOR", from_status="QC_PASSED", to_status="PENDING_RECTIFICATION", remark="无需整改，直接归档"),
+            ProcessLog(record_id=7, action="提交整改", operator="李秘书", operator_role="DEPT_SECRETARY", from_status="PENDING_RECTIFICATION", to_status="RECTIFICATION_SUBMITTED", remark="提交整改待复核"),
+            ProcessLog(record_id=7, action="复核通过", operator="刘主任", operator_role="MEDICAL_DIRECTOR", from_status="RECTIFICATION_SUBMITTED", to_status="FILED", remark="复核通过，病历质量合格，同意归档"),
+            ProcessLog(record_id=8, action="创建", operator="张秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=8, action="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=8, action="质控通过", operator="王医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_PASSED", remark="病原学检查记录不完整"),
+            ProcessLog(record_id=8, action="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", from_status="QC_PASSED", to_status="PENDING_RECTIFICATION", remark="请补充大便培养结果及药敏试验记录"),
+            ProcessLog(record_id=8, action="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="PENDING_RECTIFICATION", to_status="RECTIFICATION_SUBMITTED", remark="提交整改待复核"),
+            ProcessLog(record_id=8, action="复核退回", operator="刘主任", operator_role="MEDICAL_DIRECTOR", from_status="RECTIFICATION_SUBMITTED", to_status="RECTIFICATION_REJECTED", remark="整改不彻底，缺少大便培养及药敏试验结果，需重新整改"),
+            ProcessLog(record_id=9, action="创建", operator="张秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=9, action="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=9, action="质控退回", operator="赵医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_REJECTED", remark="缺少糖化血红蛋白检测记录；糖尿病饮食指导记录不完整；出院带药说明过于简单"),
+            ProcessLog(record_id=10, action="创建", operator="李秘书", operator_role="DEPT_SECRETARY", from_status=None, to_status="DRAFT", remark="科室秘书创建病历整改单"),
+            ProcessLog(record_id=10, action="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", from_status="DRAFT", to_status="PENDING_QC", remark="提交至质控医生审核"),
+            ProcessLog(record_id=10, action="质控通过", operator="王医生", operator_role="QC_DOCTOR", from_status="PENDING_QC", to_status="QC_PASSED", remark="术前甲状腺功能检查记录缺失，术后病理报告未归档"),
+            ProcessLog(record_id=10, action="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", from_status="QC_PASSED", to_status="PENDING_RECTIFICATION", remark="1. 请补充术前甲状腺功能检查报告；2. 术后病理报告需归档至病历中"),
+        ]
+        db.add_all(process_logs)
+
+        audit_logs = [
+            AuditLog(record_id=2, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=3, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=3, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_REJECTED", before_version=2, after_version=3),
+            AuditLog(record_id=4, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=4, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=5, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=5, operation="质控审核", operator="赵医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=5, operation="下发整改通知", operator="赵医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+            AuditLog(record_id=6, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=6, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=6, operation="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+            AuditLog(record_id=6, operation="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="PENDING_RECTIFICATION", after_status="RECTIFICATION_SUBMITTED", before_version=4, after_version=5),
+            AuditLog(record_id=7, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=7, operation="质控审核", operator="赵医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=7, operation="下发整改通知", operator="赵医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+            AuditLog(record_id=7, operation="提交整改", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="PENDING_RECTIFICATION", after_status="RECTIFICATION_SUBMITTED", before_version=4, after_version=5),
+            AuditLog(record_id=7, operation="复核归档", operator="刘主任", operator_role="MEDICAL_DIRECTOR", before_status="RECTIFICATION_SUBMITTED", after_status="FILED", before_version=5, after_version=6),
+            AuditLog(record_id=8, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=8, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=8, operation="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+            AuditLog(record_id=8, operation="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="PENDING_RECTIFICATION", after_status="RECTIFICATION_SUBMITTED", before_version=4, after_version=5),
+            AuditLog(record_id=8, operation="复核归档", operator="刘主任", operator_role="MEDICAL_DIRECTOR", before_status="RECTIFICATION_SUBMITTED", after_status="RECTIFICATION_REJECTED", before_version=5, after_version=6),
+            AuditLog(record_id=9, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=9, operation="质控审核", operator="赵医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_REJECTED", before_version=2, after_version=3),
+            AuditLog(record_id=10, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
+            AuditLog(record_id=10, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=10, operation="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+        ]
+        db.add_all(audit_logs)
 
         exceptions = [
             ExceptionRecord(record_id=3, exception_type="质控退回", description="病史记录不完整，缺少既往史详细描述；手术记录中手术步骤描述过于简略", responsible_person="李秘书", is_resolved=False),
             ExceptionRecord(record_id=5, exception_type="逾期未整改", description="整改通知于8天前下发，整改期限已过3天，科室仍未提交整改材料", responsible_person="李秘书", is_resolved=False),
             ExceptionRecord(record_id=8, exception_type="复核退回", description="整改不彻底，缺少大便培养及药敏试验结果，需重新整改", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=8, exception_type="缺材料提交", description="首次整改时仅提供大便常规报告，未补充大便培养及药敏试验结果", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=9, exception_type="质控退回", description="缺少糖化血红蛋白检测记录；糖尿病饮食指导记录不完整；出院带药说明过于简单", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=9, exception_type="逾期未整改", description="质控退回已超过2天，科室仍未重新提交", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=10, exception_type="临期预警", description="整改期限仅剩2天，科室需尽快提交整改材料", responsible_person="李秘书", is_resolved=False),
         ]
         db.add_all(exceptions)
 
@@ -246,6 +370,14 @@ def seed_data():
         print("  质控医生：qc_doc2 / 赵医生")
         print("  医务部主任：med_dir / 刘主任")
         print(f"  共 {len(records_data)} 条演示病历整改单")
+        print("  演示数据分类：")
+        print("    正常流转：BL20250601007（已归档，完整流程走通）")
+        print("    待处理：草稿/待质控/质控通过/待整改/待复核 各有案例")
+        print("    缺材料：BL20250601008（整改退回-缺药敏试验）、BL20250601009（质控退回-缺检查记录）")
+        print("    逾期：BL20250601002（质控逾期）、BL20250601005（整改逾期）、BL20250601009（质控退回逾期）")
+        print("    退回补正：BL20250601003（质控退回）、BL20250601008（复核退回-第2次）、BL20250601009（质控退回）")
+        print("    临期预警：BL20250601010（整改临期2天）")
+        print(f"  附件 {len(attachments)} 条、处理记录 {len(process_logs)} 条、审计日志 {len(audit_logs)} 条、异常记录 {len(exceptions)} 条")
 
     except Exception as e:
         db.rollback()

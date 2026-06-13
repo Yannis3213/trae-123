@@ -38,6 +38,20 @@ class AttachmentResponse(AttachmentBase):
         from_attributes = True
 
 
+class AttachmentUploadResponse(BaseModel):
+    id: int
+    record_id: int
+    file_name: str
+    file_type: Optional[str] = None
+    file_size: Optional[int] = None
+    category: Optional[str] = None
+    uploaded_by: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class ProcessLogResponse(BaseModel):
     id: int
     action: str

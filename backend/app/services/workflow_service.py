@@ -20,6 +20,9 @@ from app.core.config import RECORD_STATUS
 
 
 def submit_for_qc(db: Session, record_id: int, user: User, version: int) -> MedicalRecord:
+    if user.role != "DEPT_SECRETARY":
+        raise PermissionError("只有科室秘书可以提交质控")
+
     record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
     if not record:
         raise ValueError("病历整改单不存在")
@@ -262,20 +265,29 @@ def batch_submit_for_qc(db: Session, record_ids: List[int], user: User) -> List[
     results = []
     for record_id in record_ids:
         try:
+            nested = db.begin_nested()
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             if not record:
+                if nested.is_active:
+                    nested.rollback()
                 results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message="病历整改单不存在"))
                 continue
 
+            record_no = record.record_no
             if not can_access_record(user, record):
-                results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no, success=False, message="无权操作该病历整改单"))
+                if nested.is_active:
+                    nested.rollback()
+                results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message="无权操作该病历整改单"))
                 continue
 
             submit_for_qc(db, record_id, user, record.version)
-            results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no, success=True, message="提交成功"))
+            results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=True, message="提交成功"))
         except Exception as e:
-            db.rollback()
-            results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no if 'record' in dir() and record else "未知", success=False, message=str(e)))
+            if nested.is_active:
+                nested.rollback()
+            record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+            record_no = record.record_no if record else "未知"
+            results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=str(e)))
 
     db.commit()
     return results
@@ -288,16 +300,22 @@ def batch_qc_review(db: Session, record_ids: List[int], passed: bool, opinion: s
     results = []
     for record_id in record_ids:
         try:
+            nested = db.begin_nested()
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             if not record:
+                if nested.is_active:
+                    nested.rollback()
                 results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message="病历整改单不存在"))
                 continue
 
             qc_review(db, QCReviewRequest(record_id=record_id, passed=passed, opinion=opinion, version=record.version), user)
             results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no, success=True, message="质控通过" if passed else "质控退回"))
         except Exception as e:
-            db.rollback()
-            results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no if 'record' in dir() and record else "未知", success=False, message=str(e)))
+            if nested.is_active:
+                nested.rollback()
+            record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+            record_no = record.record_no if record else "未知"
+            results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=str(e)))
 
     db.commit()
     return results
@@ -310,16 +328,22 @@ def batch_review_rectification(db: Session, record_ids: List[int], passed: bool,
     results = []
     for record_id in record_ids:
         try:
+            nested = db.begin_nested()
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             if not record:
+                if nested.is_active:
+                    nested.rollback()
                 results.append(BatchOperationResult(record_id=record_id, record_no="未知", success=False, message="病历整改单不存在"))
                 continue
 
             review_rectification(db, ReviewRequest(record_id=record_id, passed=passed, opinion=opinion, version=record.version), user)
             results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no, success=True, message="复核通过" if passed else "复核退回"))
         except Exception as e:
-            db.rollback()
-            results.append(BatchOperationResult(record_id=record_id, record_no=record.record_no if 'record' in dir() and record else "未知", success=False, message=str(e)))
+            if nested.is_active:
+                nested.rollback()
+            record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+            record_no = record.record_no if record else "未知"
+            results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=str(e)))
 
     db.commit()
     return results
