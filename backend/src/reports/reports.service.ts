@@ -1,6 +1,6 @@
 import { Injectable, Inject, BadRequestException, NotFoundException } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
-import { CreateReportDto, UpdateReportDto, ActionDto, BatchImportDto, QueryReportDto } from './reports.dto.js';
+import { CreateReportDto, UpdateReportDto, ActionDto, CorrectDto, BatchImportDto, QueryReportDto } from './reports.dto.js';
 
 const STATUS_TRANSITIONS: Record<string, { requiredRole: string; requiredStatus: string; nextStatus: string; nextHandlerRole: string }> = {
   submit: { requiredRole: 'registrar', requiredStatus: 'draft', nextStatus: 'pending_review', nextHandlerRole: 'reviewer' },
@@ -84,7 +84,7 @@ export class ReportsService {
     ).run(uuidv4(), reportId, action, fromStatus, toStatus, operatorId, operatorRole, comment);
   }
 
-  validateAction(report: any, action: string, operatorId: string, operatorRole: string, version: number): { valid: boolean; error?: string; transition?: any } {
+  validateAction(report: any, action: string, operatorId: string, operatorRole: string, version: number | undefined): { valid: boolean; error?: string; transition?: any } {
     let transitionKey = action;
     if (action === 'return' && operatorRole === 'approver') {
       transitionKey = 'return_approver';
@@ -188,12 +188,26 @@ export class ReportsService {
   }
 
   update(id: string, dto: UpdateReportDto) {
+    if (!dto.operatorId) {
+      throw new BadRequestException('缺少操作人信息');
+    }
+    const operator = this.db.prepare('SELECT id, role FROM users WHERE id = ?').get(dto.operatorId);
+    if (!operator) {
+      throw new BadRequestException('操作人不存在');
+    }
+
     const report = this.db.prepare('SELECT * FROM progress_reports WHERE id = ?').get(id);
     if (!report) {
       throw new NotFoundException('报告不存在');
     }
-    if (report.status !== 'draft') {
-      throw new BadRequestException('只有草稿状态的报告可以修改');
+    if (report.status !== 'draft' && report.status !== 'returned') {
+      throw new BadRequestException('只有草稿或已退回状态的报告可以修改');
+    }
+    if (operator.role !== 'registrar') {
+      throw new BadRequestException('只有进度登记员可以修改报告内容');
+    }
+    if (report.currentHandlerId !== dto.operatorId) {
+      throw new BadRequestException('操作者不是当前处理人');
     }
     if (report.version !== dto.version) {
       throw new BadRequestException('版本冲突');
@@ -206,8 +220,9 @@ export class ReportsService {
       params.push(dto.title);
     }
     if (dto.content !== undefined) {
+      const contentStr = typeof dto.content === 'string' ? dto.content : JSON.stringify(dto.content);
       updates.push('content = ?');
-      params.push(dto.content);
+      params.push(contentStr);
     }
     updates.push('version = version + 1');
     updates.push("updatedAt = datetime('now')");
@@ -215,7 +230,8 @@ export class ReportsService {
 
     this.db.prepare(`UPDATE progress_reports SET ${updates.join(', ')} WHERE id = ?`).run(...params);
 
-    this.writeAuditLog(id, 'update', report.currentHandlerId, report.currentHandlerRole, 'draft', 'draft', '更新草稿', null);
+    const actionLabel = report.status === 'returned' ? '补正编辑' : '更新草稿';
+    this.writeAuditLog(id, 'update', dto.operatorId, operator.role, report.status, report.status, `[${actionLabel}] ${report.status === 'returned' ? '已退回报告内容修改' : '草稿内容更新'}`, null);
 
     return this.db.prepare('SELECT * FROM progress_reports WHERE id = ?').get(id);
   }
@@ -290,6 +306,83 @@ export class ReportsService {
     } finally {
       processingReportIds.delete(id);
     }
+  }
+
+  correctWithUpdate(id: string, dto: CorrectDto) {
+    if (!dto.operatorId) {
+      throw new BadRequestException('缺少操作人信息');
+    }
+
+    const operator = this.db.prepare('SELECT id, role FROM users WHERE id = ?').get(dto.operatorId);
+    if (!operator) {
+      throw new BadRequestException('操作人不存在');
+    }
+    if (operator.role !== 'registrar') {
+      this.writeAuditLog(null, 'correct', dto.operatorId, operator.role, null, null, '[补正提交] 失败: 跨角色操作，需要registrar', `跨角色操作: 仅进度登记员可补正`);
+      throw new BadRequestException('跨角色操作: 仅进度登记员可补正');
+    }
+
+    const report = this.db.prepare('SELECT * FROM progress_reports WHERE id = ?').get(id);
+    if (!report) {
+      throw new NotFoundException('报告不存在');
+    }
+    if (report.status !== 'returned') {
+      const reason = `报告状态不匹配: 需要returned，实际${report.status}`;
+      this.writeAuditLog(id, 'correct', dto.operatorId, operator.role, report.status, report.status, `[补正提交] 失败: ${reason}`, reason);
+      throw new BadRequestException(reason);
+    }
+    if (report.currentHandlerId !== dto.operatorId) {
+      const reason = `操作者不是当前处理人: 需要${report.currentHandlerId}，实际${dto.operatorId}`;
+      this.writeAuditLog(id, 'correct', dto.operatorId, operator.role, report.status, report.status, `[补正提交] 失败: ${reason}`, reason);
+      throw new BadRequestException(reason);
+    }
+    if (report.version !== dto.version) {
+      const reason = `版本冲突: 需要${report.version}，实际${dto.version}`;
+      this.writeAuditLog(id, 'correct', dto.operatorId, operator.role, report.status, report.status, `[补正提交] 失败: ${reason}`, reason);
+      throw new BadRequestException(reason);
+    }
+
+    if (dto.title !== undefined || dto.content !== undefined) {
+      const updates: string[] = [];
+      const params: any[] = [];
+      if (dto.title !== undefined) {
+        updates.push('title = ?');
+        params.push(dto.title);
+      }
+      if (dto.content !== undefined) {
+        const contentStr = typeof dto.content === 'string' ? dto.content : JSON.stringify(dto.content);
+        updates.push('content = ?');
+        params.push(contentStr);
+      }
+      updates.push("updatedAt = datetime('now')");
+      params.push(id);
+      this.db.prepare(`UPDATE progress_reports SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+    }
+
+    const updatedReport = this.db.prepare('SELECT * FROM progress_reports WHERE id = ?').get(id);
+    const contentCheck = this.validateContent(updatedReport.module, updatedReport.content);
+    if (!contentCheck.valid) {
+      const reason = `必填证据不完整，缺少字段: ${contentCheck.missingFields?.join(', ')}`;
+      this.writeAuditLog(id, 'correct', dto.operatorId, operator.role, report.status, report.status, `[补正提交] 失败: ${reason}`, reason);
+      throw new BadRequestException(reason);
+    }
+
+    const reviewer = this.findUserByRole('reviewer');
+    if (!reviewer) {
+      throw new BadRequestException('未找到审核人');
+    }
+
+    const newVersion = updatedReport.version + 1;
+    this.db.prepare(
+      `UPDATE progress_reports SET status = 'pending_review', currentHandlerId = ?, currentHandlerRole = 'reviewer', version = ?, updatedAt = datetime('now') WHERE id = ?`
+    ).run(reviewer.id, newVersion, id);
+
+    this.writeProcessingRecord(id, 'correct', 'returned', 'pending_review', dto.operatorId, 'registrar', dto.comment || '补正后重新提交');
+
+    const detail = `[补正提交] 成功: 已退回 → 待审核, 版本 v${updatedReport.version}→v${newVersion}, 处理人变更为 ${reviewer.id}${dto.comment ? `, 备注: ${dto.comment}` : ''}`;
+    this.writeAuditLog(id, 'correct', dto.operatorId, 'registrar', 'returned', 'pending_review', detail, null);
+
+    return this.db.prepare('SELECT * FROM progress_reports WHERE id = ?').get(id);
   }
 
   batchImport(dto: BatchImportDto) {

@@ -157,8 +157,7 @@ function seed() {
     JSON.stringify({
       milestoneAchieved: ['地基验槽通过', '主体结构2层完成'],
       riskWarnings: ['材料供应延迟风险', '雨季施工质量风险'],
-      overallAssessment: '整体进度可控，偏差在允许范围内，需关注材料供应。',
-      ownerComments: '同意赶工方案，追加费用另行协商。'
+      overallAssessment: '整体进度可控，偏差在允许范围内，需关注材料供应。'
     }),
     now, now
   );
@@ -174,7 +173,7 @@ function seed() {
   insertProcessingRecord.run(uuidv4(), report2Id, 'approve', 'pending_approval', 'approved', 'u3', 'approver', '批准通过', now);
 
   insertProcessingRecord.run(uuidv4(), report3Id, 'submit', 'draft', 'pending_review', 'u1', 'registrar', '提交审核', now);
-  insertProcessingRecord.run(uuidv4(), report3Id, 'return', 'pending_review', 'returned', 'u2', 'reviewer', '信息不完整，请补充', now);
+  insertProcessingRecord.run(uuidv4(), report3Id, 'return', 'pending_review', 'returned', 'u2', 'reviewer', '必填证据不完整，缺少字段: ownerComments，请补充业主意见后重新提交', now);
 
   const insertAuditLog = db.prepare(
     `INSERT INTO audit_logs (id, reportId, action, operatorId, operatorRole, beforeStatus, afterStatus, detail, failureReason, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -190,7 +189,7 @@ function seed() {
 
   insertAuditLog.run(uuidv4(), report3Id, 'create', 'u1', 'registrar', null, 'draft', '创建业主通知', null, now);
   insertAuditLog.run(uuidv4(), report3Id, 'submit', 'u1', 'registrar', 'draft', 'pending_review', '提交业主通知审核', null, now);
-  insertAuditLog.run(uuidv4(), report3Id, 'return', 'u2', 'reviewer', 'pending_review', 'returned', '退回补充信息', null, now);
+  insertAuditLog.run(uuidv4(), report3Id, 'return', 'u2', 'reviewer', 'pending_review', 'returned', '[退回] 校验失败: 必填证据不完整，缺少字段: ownerComments', '必填证据不完整，缺少字段: ownerComments', now);
 
   const batchId = uuidv4();
   const batchNo = `IMP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}`;

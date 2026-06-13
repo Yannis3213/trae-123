@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Put, Body, Param, Query, Res, HttpException, HttpStatus } from '@nestjs/common';
 import { Response } from 'express';
 import { ReportsService } from './reports.service.js';
-import { CreateReportDto, UpdateReportDto, ActionDto, BatchImportDto, QueryReportDto } from './reports.dto.js';
+import { CreateReportDto, UpdateReportDto, ActionDto, CorrectDto, BatchImportDto, QueryReportDto } from './reports.dto.js';
 
 @Controller('reports')
 export class ReportsController {
@@ -86,6 +86,16 @@ export class ReportsController {
   correct(@Param('id') id: string, @Body() dto: ActionDto) {
     try {
       return this.reportsService.performAction(id, 'correct', dto);
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      throw new HttpException((e as Error).message, HttpStatus.BAD_REQUEST);
+    }
+  }
+
+  @Post(':id/correct-submit')
+  correctWithUpdate(@Param('id') id: string, @Body() dto: CorrectDto) {
+    try {
+      return this.reportsService.correctWithUpdate(id, dto);
     } catch (e) {
       if (e instanceof HttpException) throw e;
       throw new HttpException((e as Error).message, HttpStatus.BAD_REQUEST);

@@ -28,6 +28,7 @@ export const api = {
   approveReport: (id: string, data: any) => request<any>(`/reports/${id}/approve`, { method: 'POST', body: JSON.stringify(data) }),
   returnReport: (id: string, data: any) => request<any>(`/reports/${id}/return`, { method: 'POST', body: JSON.stringify(data) }),
   correctReport: (id: string, data: any) => request<any>(`/reports/${id}/correct`, { method: 'POST', body: JSON.stringify(data) }),
+  correctWithUpdate: (id: string, data: any) => request<any>(`/reports/${id}/correct-submit`, { method: 'POST', body: JSON.stringify(data) }),
   batchImport: (data: any) => request<any>('/reports/batch', { method: 'POST', body: JSON.stringify(data) }),
 
   getBatches: () => request<any[]>('/batch'),

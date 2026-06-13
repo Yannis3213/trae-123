@@ -7,6 +7,7 @@ export class CreateReportDto {
 }
 
 export class UpdateReportDto {
+  operatorId: string;
   title?: string;
   content?: string;
   version: number;
@@ -14,9 +15,16 @@ export class UpdateReportDto {
 
 export class ActionDto {
   operatorId: string;
-  operatorRole: 'registrar' | 'reviewer' | 'approver';
   comment?: string;
+  version?: number;
+}
+
+export class CorrectDto {
+  operatorId: string;
+  title?: string;
+  content?: string;
   version: number;
+  comment?: string;
 }
 
 export class BatchImportDto {
