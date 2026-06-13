@@ -1,9 +1,9 @@
 {
-  "build_id": "3b2e467deac9a9e28f5be70a24a3029886a0eac8",
+  "build_id": "8667ef90c9e217ecc1f70003e1fbeee2be4c9a62",
   "files": {
     "island-roleswitcher.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -11,14 +11,14 @@
       "chunk-J3IAKXSU.js"
     ],
     "island-statistics.js": [
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-NWW5PF2J.js",
       "chunk-KGZKDHPL.js",
       "chunk-J3IAKXSU.js"
     ],
     "island-warningqueue.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -43,7 +43,7 @@
     ],
     "island-loginform.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -52,7 +52,7 @@
     ],
     "island-orderdetail.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -61,7 +61,7 @@
     ],
     "island-orderform.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -70,7 +70,7 @@
     ],
     "island-orderlist.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-65JCIJ6D.js",
+      "chunk-TS5HJOH3.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -80,7 +80,7 @@
     "chunk-LWR7R7UD.js": [
       "chunk-FICZAZUK.js"
     ],
-    "chunk-65JCIJ6D.js": [],
+    "chunk-TS5HJOH3.js": [],
     "chunk-FICZAZUK.js": [
       "chunk-KGZKDHPL.js",
       "chunk-J3IAKXSU.js"

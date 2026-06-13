@@ -36,6 +36,11 @@ const loading = signal<boolean>(false);
 const selectedIds = signal<Set<number>>(new Set());
 const batchResult = signal<BatchResultItem[] | null>(null);
 const showBatchResult = signal<boolean>(false);
+const showBatchDialog = signal<boolean>(false);
+const batchDialogType = signal<string>("");
+const batchEvidence = signal<string>("");
+const batchReturnReason = signal<string>("");
+const batchRemark = signal<string>("");
 
 const isAllSelected = computed(() => {
   if (orders.value.length === 0) return false;
@@ -64,49 +69,11 @@ async function fetchOrders() {
     orders.value = data.list || [];
     total.value = data.total || 0;
   } catch (e) {
-    orders.value = generateMockOrders();
-    total.value = orders.value.length;
+    orders.value = [];
+    total.value = 0;
   } finally {
     loading.value = false;
   }
-}
-
-function generateMockOrders(): TraceabilityOrder[] {
-  const statuses = STATUS_LIST.filter((s) => s !== STATUS_ALL);
-  const names = ["张三", "李四", "王五", "赵六", "陈七", "刘八", "周九", "吴十"];
-  const devices = ["种植牙体", "正畸托槽", "烤瓷牙冠", "根管锉", "骨粉材料", "修复基台"];
-  const roles = [ROLE_REGISTRANT, ROLE_AUDITOR, ROLE_REVIEWER];
-  const mock: TraceabilityOrder[] = [];
-  for (let i = 0; i < 23; i++) {
-    const status = statuses[i % statuses.length];
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const due = new Date();
-    due.setDate(due.getDate() + (7 - (i % 10)));
-    mock.push({
-      id: i + 1,
-      orderNo: `TS${String(20240600 + i).padStart(10, "0")}`,
-      patientName: names[i % names.length],
-      patientID: `P${String(10000 + i)}`,
-      deviceName: devices[i % devices.length],
-      deviceBatchNo: `BATCH${2024}${String(i).padStart(4, "0")}`,
-      deviceType: ["一类", "二类", "三类"][i % 3],
-      usageDate: d.toISOString().split("T")[0],
-      materialList: "材料清单内容...",
-      evidenceURL: "",
-      quantity: 1 + (i % 3),
-      clinicName: ["总店", "分店A", "分店B"][i % 3],
-      status,
-      registrantID: 1,
-      registrantName: "林小前台",
-      currentHandlerRole: roles[i % roles.length],
-      version: 1 + (i % 3),
-      dueDate: due.toISOString().split("T")[0],
-      createdAt: d.toISOString(),
-      updatedAt: d.toISOString(),
-    });
-  }
-  return mock;
 }
 
 function handleSearch() {
@@ -165,104 +132,113 @@ function formatDateOnly(s: string) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-async function handleBatchSubmit() {
+function openBatchDialog(type: string) {
   if (selectedIds.value.size === 0) return;
+  batchDialogType.value = type;
+  batchEvidence.value = "";
+  batchReturnReason.value = "";
+  batchRemark.value = "";
+  showBatchDialog.value = true;
+}
+
+async function executeBatch() {
+  const type = batchDialogType.value;
+  let action = "";
+  const evidenceURL = batchEvidence.value;
+  const returnReason = batchReturnReason.value;
+  const remark = batchRemark.value;
+
+  switch (type) {
+    case "submit":
+      action = "submit";
+      break;
+    case "audit_pass":
+      action = "audit_pass";
+      break;
+    case "audit_return":
+      action = "audit_return";
+      if (!returnReason.trim()) {
+        alert("请填写退回原因");
+        return;
+      }
+      break;
+    case "review_pass":
+      action = "review_pass";
+      break;
+    case "review_return":
+      action = "review_return";
+      if (!returnReason.trim()) {
+        alert("请填写退回原因");
+        return;
+      }
+      break;
+    case "push_overdue":
+      action = "push_overdue";
+      break;
+  }
+
+  if (type === "audit_pass" || type === "review_pass") {
+    if (!evidenceURL.trim()) {
+      alert("请上传核验/复核证据");
+      return;
+    }
+  }
+
+  const selectedOrders = orders.value.filter((o) => selectedIds.value.has(o.id));
+  const versions = selectedOrders.map((o) => o.version);
+
+  showBatchDialog.value = false;
+  doBatchProcess(action, evidenceURL, returnReason, remark, versions);
+}
+
+async function doBatchProcess(
+  action: string,
+  evidenceURL: string,
+  returnReason: string,
+  remark: string,
+  versions: number[]
+) {
   try {
     const resp = await batchProcess({
       OrderIDs: Array.from(selectedIds.value),
-      Action: "submit",
+      Versions: versions,
+      Action: action,
+      EvidenceURL: evidenceURL || undefined,
+      ReturnReason: returnReason || undefined,
+      Remark: remark || undefined,
     });
     batchResult.value = (resp.data || []) as BatchResultItem[];
-  } catch {
+  } catch (e) {
+    const errMsg = e instanceof Error ? e.message : "批量操作失败";
     batchResult.value = Array.from(selectedIds.value).map((id) => {
       const order = orders.value.find((o) => o.id === id);
       return {
         orderID: id,
         orderNo: order?.orderNo || String(id),
-        success: Math.random() > 0.2,
-        reason: Math.random() > 0.2 ? "提交成功" : "该状态不允许提交",
+        success: false,
+        reason: errMsg,
       };
     });
   }
   showBatchResult.value = true;
   selectedIds.value = new Set();
   fetchOrders();
+}
+
+async function handleBatchSubmit() {
+  openBatchDialog("submit");
 }
 
 async function handleBatchAudit(pass: boolean) {
-  if (selectedIds.value.size === 0) return;
-  try {
-    const resp = await batchProcess({
-      OrderIDs: Array.from(selectedIds.value),
-      Action: pass ? "audit_pass" : "audit_return",
-    });
-    batchResult.value = (resp.data || []) as BatchResultItem[];
-  } catch {
-    batchResult.value = Array.from(selectedIds.value).map((id) => {
-      const order = orders.value.find((o) => o.id === id);
-      return {
-        orderID: id,
-        orderNo: order?.orderNo || String(id),
-        success: Math.random() > 0.15,
-        reason: Math.random() > 0.15
-          ? pass ? "核验通过" : "核验退回成功"
-          : "该状态不允许核验操作",
-      };
-    });
-  }
-  showBatchResult.value = true;
-  selectedIds.value = new Set();
-  fetchOrders();
+  openBatchDialog(pass ? "audit_pass" : "audit_return");
 }
 
 async function handleBatchReview(pass: boolean) {
-  if (selectedIds.value.size === 0) return;
-  try {
-    const resp = await batchProcess({
-      OrderIDs: Array.from(selectedIds.value),
-      Action: pass ? "review_pass" : "review_return",
-    });
-    batchResult.value = (resp.data || []) as BatchResultItem[];
-  } catch {
-    batchResult.value = Array.from(selectedIds.value).map((id) => {
-      const order = orders.value.find((o) => o.id === id);
-      return {
-        orderID: id,
-        orderNo: order?.orderNo || String(id),
-        success: Math.random() > 0.15,
-        reason: Math.random() > 0.15
-          ? pass ? "复核通过" : "复核退回成功"
-          : "该状态不允许复核操作",
-      };
-    });
-  }
-  showBatchResult.value = true;
-  selectedIds.value = new Set();
-  fetchOrders();
+  openBatchDialog(pass ? "review_pass" : "review_return");
 }
 
 async function handleBatchPushOverdue() {
-  if (selectedIds.value.size === 0) return;
-  try {
-    const resp = await batchProcess({
-      OrderIDs: Array.from(selectedIds.value),
-      Action: "push_overdue",
-    });
-    batchResult.value = (resp.data || []) as BatchResultItem[];
-  } catch {
-    batchResult.value = Array.from(selectedIds.value).map((id) => {
-      const order = orders.value.find((o) => o.id === id);
-      return {
-        orderID: id,
-        orderNo: order?.orderNo || String(id),
-        success: Math.random() > 0.1,
-        reason: Math.random() > 0.1 ? "已推进逾期" : "操作失败",
-      };
-    });
-  }
-  showBatchResult.value = true;
-  selectedIds.value = new Set();
-  fetchOrders();
+  openBatchDialog("push_overdue");
 }
 
 function renderOperationButtons(order: TraceabilityOrder) {
@@ -702,6 +678,97 @@ export default function OrderList() {
                   </span>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBatchDialog.value && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(0,0,0,0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 100,
+          }}
+          onClick={() => (showBatchDialog.value = false)}
+        >
+          <div
+            style={{
+              backgroundColor: "#fff",
+              borderRadius: "12px",
+              padding: "24px",
+              width: "90%",
+              maxWidth: "480px",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "16px" }}>
+              {batchDialogType.value === "submit" && "批量提交"}
+              {batchDialogType.value === "audit_pass" && "批量核验通过"}
+              {batchDialogType.value === "audit_return" && "批量核验退回"}
+              {batchDialogType.value === "review_pass" && "批量复核通过"}
+              {batchDialogType.value === "review_return" && "批量复核退回"}
+              {batchDialogType.value === "push_overdue" && "批量推进逾期"}
+            </h3>
+
+            {(batchDialogType.value === "submit" ||
+              batchDialogType.value === "audit_pass" ||
+              batchDialogType.value === "review_pass") && (
+              <div style={{ marginBottom: "12px" }}>
+                <label style={{ display: "block", fontSize: "13px", color: "#374151", marginBottom: "6px" }}>
+                  证据链接 {batchDialogType.value !== "submit" && <span style={{ color: "#ef4444" }}>*</span>}
+                </label>
+                <input
+                  type="text"
+                  placeholder="请输入证据文件链接"
+                  value={batchEvidence.value}
+                  onInput={(e) => (batchEvidence.value = (e.target as HTMLInputElement).value)}
+                  style={{ width: "100%", padding: "8px 12px" }}
+                />
+              </div>
+            )}
+
+            {(batchDialogType.value === "audit_return" ||
+              batchDialogType.value === "review_return") && (
+              <div style={{ marginBottom: "12px" }}>
+                <label style={{ display: "block", fontSize: "13px", color: "#374151", marginBottom: "6px" }}>
+                  退回原因 <span style={{ color: "#ef4444" }}>*</span>
+                </label>
+                <textarea
+                  placeholder="请输入退回原因"
+                  value={batchReturnReason.value}
+                  onInput={(e) => (batchReturnReason.value = (e.target as HTMLTextAreaElement).value)}
+                  style={{ width: "100%", padding: "8px 12px", minHeight: "80px" }}
+                />
+              </div>
+            )}
+
+            <div style={{ marginBottom: "16px" }}>
+              <label style={{ display: "block", fontSize: "13px", color: "#374151", marginBottom: "6px" }}>
+                备注（选填）
+              </label>
+              <textarea
+                placeholder="请输入备注信息"
+                value={batchRemark.value}
+                onInput={(e) => (batchRemark.value = (e.target as HTMLTextAreaElement).value)}
+                style={{ width: "100%", padding: "8px 12px", minHeight: "60px" }}
+              />
+            </div>
+
+            <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+              <button
+                class="secondary"
+                onClick={() => (showBatchDialog.value = false)}
+              >
+                取消
+              </button>
+              <button onClick={executeBatch}>
+                确认提交
+              </button>
             </div>
           </div>
         </div>

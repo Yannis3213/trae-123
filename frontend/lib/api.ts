@@ -134,6 +134,7 @@ export async function reviewOrder(id: number, data: {
 
 export async function batchProcess(data: {
   OrderIDs: number[];
+  Versions?: number[];
   Action: string;
   Remark?: string;
   EvidenceURL?: string;

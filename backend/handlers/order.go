@@ -146,24 +146,51 @@ func CreateOrder(c *gin.Context) {
 	db := getDB(c)
 	userID, username, _, realName := middleware.GetCurrentUser(c)
 
-	var input struct {
-		models.TraceabilityOrder
-		Version int `json:"version"`
+	var rawInput struct {
+		PatientName    string `json:"patientName"`
+		PatientID      string `json:"patientID"`
+		DeviceName     string `json:"deviceName"`
+		DeviceBatchNo  string `json:"deviceBatchNo"`
+		DeviceType     string `json:"deviceType"`
+		UsageDate      string `json:"usageDate"`
+		MaterialList   string `json:"materialList"`
+		EvidenceURL    string `json:"evidenceURL"`
+		Quantity       int    `json:"quantity"`
+		ClinicName     string `json:"clinicName"`
+		OrderNo        string `json:"orderNo"`
 	}
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := c.ShouldBindJSON(&rawInput); err != nil {
 		utils.Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
 
-	order := input.TraceabilityOrder
-
-	if order.PatientName == "" || order.PatientID == "" || order.DeviceName == "" ||
-		order.DeviceBatchNo == "" || order.DeviceType == "" || order.UsageDate.IsZero() || order.ClinicName == "" {
+	if rawInput.PatientName == "" || rawInput.PatientID == "" || rawInput.DeviceName == "" ||
+		rawInput.DeviceBatchNo == "" || rawInput.DeviceType == "" || rawInput.UsageDate == "" || rawInput.ClinicName == "" {
 		utils.Fail(c, http.StatusBadRequest, "必填字段不能为空")
 		return
 	}
 
-	if order.OrderNo == "" {
+	usageDate, _ := utils.ParseDate(rawInput.UsageDate)
+
+	order := models.TraceabilityOrder{
+		PatientName:   rawInput.PatientName,
+		PatientID:     rawInput.PatientID,
+		DeviceName:    rawInput.DeviceName,
+		DeviceBatchNo: rawInput.DeviceBatchNo,
+		DeviceType:    rawInput.DeviceType,
+		UsageDate:     usageDate,
+		MaterialList:  rawInput.MaterialList,
+		EvidenceURL:   rawInput.EvidenceURL,
+		Quantity:      rawInput.Quantity,
+		ClinicName:    rawInput.ClinicName,
+	}
+	if order.Quantity == 0 {
+		order.Quantity = 1
+	}
+
+	if rawInput.OrderNo != "" {
+		order.OrderNo = rawInput.OrderNo
+	} else {
 		orderNo, err := utils.GenerateOrderNo(db)
 		if err != nil {
 			utils.Fail(c, http.StatusInternalServerError, "生成订单号失败: "+err.Error())
@@ -178,12 +205,14 @@ func CreateOrder(c *gin.Context) {
 		order.DueDate = utils.GenerateDueDateDefault()
 	}
 
+	registrantName := realName
+	if registrantName == "" {
+		registrantName = username
+	}
+
 	order.Status = models.StatusDraft
 	order.RegistrantID = uint(userID)
-	order.RegistrantName = realName
-	if order.RegistrantName == "" {
-		order.RegistrantName = username
-	}
+	order.RegistrantName = registrantName
 	order.Version = 1
 	order.CurrentHandlerRole = models.RoleRegistrant
 	order.CurrentHandlerID = uint(userID)
@@ -198,13 +227,31 @@ func CreateOrder(c *gin.Context) {
 		return
 	}
 
+	if order.EvidenceURL != "" {
+		attachment := models.Attachment{
+			OrderID:      order.ID,
+			FileName:     "登记证据",
+			FileURL:      order.EvidenceURL,
+			UploaderID:   uint(userID),
+			UploaderName: registrantName,
+			Type:         "登记",
+			CreatedAt:    time.Now(),
+		}
+		if err := tx.Create(&attachment).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "创建附件失败")
+			return
+		}
+	}
+
 	processRecord := models.ProcessRecord{
 		OrderID:        order.ID,
 		HandlerID:      uint(userID),
-		HandlerName:    order.RegistrantName,
+		HandlerName:    registrantName,
 		HandlerRole:    models.RoleRegistrant,
 		Action:         "创建",
 		Remark:         "创建订单",
+		EvidenceURL:    order.EvidenceURL,
 		PreviousStatus: "",
 		CurrentStatus:  models.StatusDraft,
 		CreatedAt:      time.Now(),
@@ -218,7 +265,7 @@ func CreateOrder(c *gin.Context) {
 	auditLog := models.AuditLog{
 		OrderID:   order.ID,
 		UserID:    uint(userID),
-		UserName:  order.RegistrantName,
+		UserName:  registrantName,
 		Action:    "创建订单",
 		Detail:    "创建订单: " + order.OrderNo,
 		IPAddress: c.ClientIP(),
@@ -330,6 +377,23 @@ func SubmitOrder(c *gin.Context) {
 		return
 	}
 
+	if order.EvidenceURL != "" {
+		attachment := models.Attachment{
+			OrderID:      order.ID,
+			FileName:     "提交证据",
+			FileURL:      order.EvidenceURL,
+			UploaderID:   uint(userID),
+			UploaderName: handlerName,
+			Type:         "提交",
+			CreatedAt:    time.Now(),
+		}
+		if err := tx.Create(&attachment).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "创建附件失败")
+			return
+		}
+	}
+
 	auditLog := models.AuditLog{
 		OrderID:   order.ID,
 		UserID:    uint(userID),
@@ -365,8 +429,13 @@ func CorrectOrder(c *gin.Context) {
 		return
 	}
 
-	if order.Status != models.StatusReturned {
+	if order.Status != models.StatusReturned && order.Status != models.StatusRejected {
 		utils.Fail(c, http.StatusBadRequest, "只有已退回状态可以补正")
+		return
+	}
+
+	if int(order.RegistrantID) != userID {
+		utils.Fail(c, http.StatusForbidden, "无权补正该订单")
 		return
 	}
 
@@ -382,9 +451,15 @@ func CorrectOrder(c *gin.Context) {
 		EvidenceURL      string `json:"evidenceURL"`
 		Quantity         int    `json:"quantity"`
 		ClinicName       string `json:"clinicName"`
+		Version          int    `json:"version"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		utils.Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
+		return
+	}
+
+	if input.Version != 0 && input.Version != order.Version {
+		utils.Fail(c, http.StatusConflict, "单据已被他人修改，请刷新后重试")
 		return
 	}
 
@@ -417,7 +492,7 @@ func CorrectOrder(c *gin.Context) {
 		order.DeviceType = input.DeviceType
 	}
 	if input.UsageDate != "" {
-		if t, err := time.Parse(time.RFC3339, input.UsageDate); err == nil {
+		if t, err := utils.ParseDate(input.UsageDate); err == nil || !t.IsZero() {
 			order.UsageDate = t
 		}
 	}
@@ -433,12 +508,30 @@ func CorrectOrder(c *gin.Context) {
 	if input.ClinicName != "" {
 		order.ClinicName = input.ClinicName
 	}
+	order.Version++
 	order.UpdatedAt = time.Now()
 
 	if err := tx.Save(&order).Error; err != nil {
 		tx.Rollback()
 		utils.Fail(c, http.StatusInternalServerError, "更新订单失败")
 		return
+	}
+
+	if input.EvidenceURL != "" {
+		attachment := models.Attachment{
+			OrderID:      order.ID,
+			FileName:     "补正证据",
+			FileURL:      input.EvidenceURL,
+			UploaderID:   uint(userID),
+			UploaderName: handlerName,
+			Type:         "补正",
+			CreatedAt:    time.Now(),
+		}
+		if err := tx.Create(&attachment).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "创建附件失败")
+			return
+		}
 	}
 
 	processRecord := models.ProcessRecord{
@@ -449,8 +542,8 @@ func CorrectOrder(c *gin.Context) {
 		Action:         "补正",
 		Remark:         "补正原因: " + input.CorrectionReason,
 		EvidenceURL:    order.EvidenceURL,
-		PreviousStatus: models.StatusReturned,
-		CurrentStatus:  models.StatusReturned,
+		PreviousStatus: order.Status,
+		CurrentStatus:  order.Status,
 		CreatedAt:      time.Now(),
 	}
 	if err := tx.Create(&processRecord).Error; err != nil {
@@ -603,6 +696,27 @@ func AuditOrder(c *gin.Context) {
 		tx.Rollback()
 		utils.Fail(c, http.StatusInternalServerError, "创建流程记录失败")
 		return
+	}
+
+	if input.EvidenceURL != "" {
+		attachmentFileName := "核验证据"
+		if !input.Pass {
+			attachmentFileName = "核验退回说明"
+		}
+		attachment := models.Attachment{
+			OrderID:      order.ID,
+			FileName:     attachmentFileName,
+			FileURL:      input.EvidenceURL,
+			UploaderID:   uint(userID),
+			UploaderName: handlerName,
+			Type:         "核验",
+			CreatedAt:    time.Now(),
+		}
+		if err := tx.Create(&attachment).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "创建附件失败")
+			return
+		}
 	}
 
 	detail := input.Remark
@@ -764,6 +878,27 @@ func ReviewOrder(c *gin.Context) {
 		tx.Rollback()
 		utils.Fail(c, http.StatusInternalServerError, "创建流程记录失败")
 		return
+	}
+
+	if input.EvidenceURL != "" {
+		attachmentFileName := "复核证据"
+		if !input.Pass {
+			attachmentFileName = "复核退回说明"
+		}
+		attachment := models.Attachment{
+			OrderID:      order.ID,
+			FileName:     attachmentFileName,
+			FileURL:      input.EvidenceURL,
+			UploaderID:   uint(userID),
+			UploaderName: handlerName,
+			Type:         "复核",
+			CreatedAt:    time.Now(),
+		}
+		if err := tx.Create(&attachment).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "创建附件失败")
+			return
+		}
 	}
 
 	detail := input.Remark

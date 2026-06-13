@@ -12,8 +12,10 @@ import {
   STATUS_RETURNED,
   STATUS_RESUBMITTED,
   STATUS_AUDITED_PASS,
+  STATUS_AUDITED_FAIL,
   STATUS_REVIEWED,
   STATUS_REJECTED,
+  STATUS_ARCHIVED,
 } from "../lib/types.ts";
 import type {
   OrderDetailResponse,
@@ -175,11 +177,26 @@ export default function OrderDetail({ orderId, action }: OrderDetailProps) {
   };
 
   const filterAuditRecords = () => {
-    return processRecords.filter((r) => r.action === "审核" || r.action === "核验");
+    return processRecords.filter((r) =>
+      r.action.startsWith("核验") ||
+      r.handlerRole === ROLE_AUDITOR ||
+      r.currentStatus === STATUS_AUDITED_PASS ||
+      r.currentStatus === STATUS_AUDITED_FAIL ||
+      r.previousStatus === STATUS_SUBMITTED ||
+      r.previousStatus === STATUS_RESUBMITTED
+    );
   };
 
   const filterReviewRecords = () => {
-    return processRecords.filter((r) => r.action === "复核" || r.action === "归档");
+    return processRecords.filter((r) =>
+      r.action.startsWith("复核") ||
+      r.handlerRole === ROLE_REVIEWER ||
+      r.currentStatus === STATUS_ARCHIVED ||
+      r.currentStatus === STATUS_REJECTED ||
+      r.currentStatus === STATUS_REVIEWED ||
+      r.previousStatus === STATUS_AUDITED_PASS ||
+      r.previousStatus === STATUS_REJECTED
+    );
   };
 
   const handleSaveCorrection = async () => {

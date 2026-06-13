@@ -291,6 +291,45 @@ func BatchProcess(c *gin.Context) {
 			continue
 		}
 
+		if evidence != "" {
+			var attachmentType string
+			var attachmentFileName string
+			switch req.Action {
+			case "submit":
+				attachmentType = "提交"
+				attachmentFileName = "提交证据"
+			case "audit_pass":
+				attachmentType = "核验"
+				attachmentFileName = "核验证据"
+			case "audit_return":
+				attachmentType = "核验"
+				attachmentFileName = "核验退回说明"
+			case "review_pass":
+				attachmentType = "复核"
+				attachmentFileName = "复核证据"
+			case "review_return":
+				attachmentType = "复核"
+				attachmentFileName = "复核退回说明"
+			}
+			if attachmentType != "" {
+				attachment := models.Attachment{
+					OrderID:      order.ID,
+					FileName:     attachmentFileName,
+					FileURL:      evidence,
+					UploaderID:   uint(userID),
+					UploaderName: handlerName,
+					Type:         attachmentType,
+					CreatedAt:    time.Now(),
+				}
+				if err := tx.Create(&attachment).Error; err != nil {
+					tx.Rollback()
+					result.Reason = "创建附件失败: " + err.Error()
+					results = append(results, result)
+					continue
+				}
+			}
+		}
+
 		detail := remark
 		if returnReason != "" {
 			detail = "退回原因: " + returnReason
