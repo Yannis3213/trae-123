@@ -35,6 +35,20 @@ export default function DeviationOrdersPage() {
     }
   }, [user, page, filters]);
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      (window as any).refreshListData = () => {
+        loadData();
+        loadStats();
+      };
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        delete (window as any).refreshListData;
+      }
+    };
+  }, [filters, page]);
+
   const loadData = async () => {
     setLoading(true);
     try {

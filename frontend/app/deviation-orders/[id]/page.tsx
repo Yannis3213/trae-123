@@ -74,6 +74,7 @@ export default function DeviationOrderDetailPage() {
   const startEdit = () => {
     setFormData({
       warning_material_complete: order.warning_material_complete,
+      review_deadline: order.review_deadline ? new Date(order.review_deadline).toISOString().split('T')[0] : '',
       review_completed: order.review_completed,
       review_note: order.review_note || '',
       compensation_evidence_complete: order.compensation_evidence_complete,
@@ -82,7 +83,7 @@ export default function DeviationOrderDetailPage() {
     });
     setEditing(true);
     setRemark('');
-    setExceptionReason('');
+    setExceptionReason(order.exception_reason || '');
   };
 
   const cancelEdit = () => {
@@ -98,10 +99,17 @@ export default function DeviationOrderDetailPage() {
     try {
       let result;
       if (user.role === '客户经理') {
-        result = await correctOrder(orderId, {
+        const submitData: any = {
           ...formData,
           version: order.version,
-        });
+        };
+        if (exceptionReason) {
+          submitData.exception_reason = exceptionReason;
+        }
+        if (formData.review_deadline) {
+          submitData.review_deadline = new Date(formData.review_deadline).toISOString();
+        }
+        result = await correctOrder(orderId, submitData);
       } else {
         result = await processOrder(orderId, {
           action,
@@ -114,6 +122,9 @@ export default function DeviationOrderDetailPage() {
       setOrder(result);
       setEditing(false);
       loadData();
+      if (typeof window !== 'undefined' && window.refreshListData) {
+        window.refreshListData();
+      }
       alert('操作成功');
     } catch (e: any) {
       alert(e.message || '操作失败');
@@ -175,7 +186,7 @@ export default function DeviationOrderDetailPage() {
       </div>
 
       <div className="section-title" style={{ marginTop: 24 }}>材料状态</div>
-      {editing && user.role === '交易专员' ? (
+      {editing && (user.role === '交易专员' || user.role === '客户经理') ? (
         <div className="form-item">
           <label className="form-label">
             <input
@@ -216,23 +227,17 @@ export default function DeviationOrderDetailPage() {
   const renderReviewTab = () => (
     <div>
       <div className="section-title">用电复盘</div>
-      <div className="detail-grid">
-        <div className="detail-item">
-          <span className="detail-label">复盘时限:</span>
-          <span className="detail-value">
-            {order.review_deadline ? new Date(order.review_deadline).toLocaleDateString() : '-'}
-          </span>
-        </div>
-        <div className="detail-item">
-          <span className="detail-label">复盘状态:</span>
-          <span className={`detail-value ${order.review_completed ? 'warning-low' : 'warning-medium'}`}>
-            {order.review_completed ? '已完成' : '未完成'}
-          </span>
-        </div>
-      </div>
-
-      {editing && user.role === '交易专员' ? (
+      {editing && user.role === '客户经理' ? (
         <div style={{ marginTop: 16 }}>
+          <div className="form-item">
+            <label className="form-label">复盘时限</label>
+            <input
+              type="date"
+              className="form-input"
+              value={formData.review_deadline}
+              onChange={(e) => setFormData({ ...formData, review_deadline: e.target.value })}
+            />
+          </div>
           <div className="form-item">
             <label className="form-label">
               <input
@@ -254,25 +259,97 @@ export default function DeviationOrderDetailPage() {
           </div>
         </div>
       ) : (
-        <div className="detail-item" style={{ marginTop: 16 }}>
-          <span className="detail-label">复盘说明:</span>
-          <span className="detail-value">{order.review_note || '-'}</span>
+        <div>
+          <div className="detail-grid">
+            <div className="detail-item">
+              <span className="detail-label">复盘时限:</span>
+              <span className="detail-value">
+                {order.review_deadline ? new Date(order.review_deadline).toLocaleDateString() : '-'}
+              </span>
+            </div>
+            <div className="detail-item">
+              <span className="detail-label">复盘状态:</span>
+              <span className={`detail-value ${order.review_completed ? 'warning-low' : 'warning-medium'}`}>
+                {order.review_completed ? '已完成' : '未完成'}
+              </span>
+            </div>
+          </div>
+          {editing && user.role === '交易专员' ? (
+            <div style={{ marginTop: 16 }}>
+              <div className="form-item">
+                <label className="form-label">
+                  <input
+                    type="checkbox"
+                    checked={formData.review_completed}
+                    onChange={(e) => setFormData({ ...formData, review_completed: e.target.checked })}
+                  />
+                  {' '}完成用电复盘
+                </label>
+              </div>
+              <div className="form-item">
+                <label className="form-label">复盘说明</label>
+                <textarea
+                  className="form-textarea"
+                  value={formData.review_note}
+                  onChange={(e) => setFormData({ ...formData, review_note: e.target.value })}
+                  placeholder="请输入用电复盘说明"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="detail-item" style={{ marginTop: 16 }}>
+              <span className="detail-label">复盘说明:</span>
+              <span className="detail-value">{order.review_note || '-'}</span>
+            </div>
+          )}
         </div>
       )}
 
-      {order.exception_type && order.exception_reason && (
+      {(order.exception_type || (editing && user.role === '客户经理')) && (
         <div style={{ marginTop: 20 }}>
           <div className="section-title">异常信息</div>
-          <div className="detail-item">
-            <span className="detail-label">异常类型:</span>
-            <span className="detail-value">
-              <span className="status-tag status-exception">{order.exception_type}</span>
-            </span>
-          </div>
-          <div className="detail-item" style={{ marginTop: 8 }}>
-            <span className="detail-label">异常原因:</span>
-            <span className="detail-value">{order.exception_reason}</span>
-          </div>
+          {editing && user.role === '客户经理' ? (
+            <div>
+              <div className="form-item">
+                <label className="form-label">异常原因</label>
+                <textarea
+                  className="form-textarea"
+                  value={exceptionReason}
+                  onChange={(e) => setExceptionReason(e.target.value)}
+                  placeholder="请输入异常原因，补正后系统将自动清理原异常标记"
+                />
+              </div>
+              <div className="detail-item" style={{ marginTop: 8, color: '#666', fontSize: 13 }}>
+                <span className="detail-label">原异常类型:</span>
+                <span className="detail-value">
+                  {order.exception_type ? <span className="status-tag status-exception">{order.exception_type}</span> : '无'}
+                </span>
+              </div>
+              {order.exception_reason && (
+                <div className="detail-item" style={{ marginTop: 8, color: '#666', fontSize: 13 }}>
+                  <span className="detail-label">原异常原因:</span>
+                  <span className="detail-value">{order.exception_reason}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              {order.exception_type && (
+                <div className="detail-item">
+                  <span className="detail-label">异常类型:</span>
+                  <span className="detail-value">
+                    <span className="status-tag status-exception">{order.exception_type}</span>
+                  </span>
+                </div>
+              )}
+              {order.exception_reason && (
+                <div className="detail-item" style={{ marginTop: 8 }}>
+                  <span className="detail-label">异常原因:</span>
+                  <span className="detail-value">{order.exception_reason}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

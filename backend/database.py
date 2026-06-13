@@ -273,6 +273,31 @@ def init_db():
                     "created_by": "manager01",
                     "created_by_role": "客户经理",
                 },
+                {
+                    "order_no": "PC202606006",
+                    "status": "待分派",
+                    "current_handler": None,
+                    "current_handler_role": None,
+                    "customer_name": "恒信贸易有限公司",
+                    "electricity_account": "330100888888888",
+                    "deviation_amount": 15600.0,
+                    "deviation_rate": 7.2,
+                    "warning_level": "中",
+                    "warning_date": now - timedelta(days=8),
+                    "import_batch_no": "BATCH20260605-001",
+                    "import_source": "批量导入",
+                    "ledger_ref": "LEDGER-2026-06-006",
+                    "difference_detail": "当月实际用电量较申报电量超出15600度",
+                    "warning_material_complete": True,
+                    "review_deadline": now + timedelta(days=3),
+                    "review_completed": True,
+                    "review_note": "已完成用电复盘，偏差为临时设备调试",
+                    "exception_reason": None,
+                    "exception_type": None,
+                    "created_by": "manager01",
+                    "created_by_role": "客户经理",
+                    "version": 5,
+                },
             ]
 
             for idx, order_data in enumerate(demo_orders):
@@ -293,7 +318,107 @@ def init_db():
                 )
                 db.add(record)
 
-                if order_data["status"] != "待分派":
+                if order_data["order_no"] == "PC202606006":
+                    db.flush()
+                    assign_record = ProcessingRecord(
+                        deviation_order_id=order.id,
+                        action="分派",
+                        from_status="待分派",
+                        to_status="已转办",
+                        operator=order_data["created_by"],
+                        operator_role=order_data["created_by_role"],
+                        remark="分派给交易专员处理",
+                        version_before=1,
+                        version_after=2,
+                    )
+                    db.add(assign_record)
+                    order.version = 2
+                    db.flush()
+
+                    review_record = ProcessingRecord(
+                        deviation_order_id=order.id,
+                        action="用电复盘处理",
+                        from_status="已转办",
+                        to_status="已回访",
+                        operator="trader01",
+                        operator_role="交易专员",
+                        remark="交易员提交用电复盘",
+                        version_before=2,
+                        version_after=3,
+                    )
+                    db.add(review_record)
+                    order.version = 3
+                    order.status = "已回访"
+                    order.current_handler = "risk01"
+                    order.current_handler_role = "风控经理"
+                    order.exception_reason = None
+                    db.flush()
+
+                    reject_record = ProcessingRecord(
+                        deviation_order_id=order.id,
+                        action="复核退回",
+                        from_status="已回访",
+                        to_status="已转办",
+                        operator="risk01",
+                        operator_role="风控经理",
+                        remark="退回原处理人 trader01：复盘证据不足，需补充用电台账",
+                        version_before=3,
+                        version_after=4,
+                    )
+                    db.add(reject_record)
+                    order.version = 4
+                    order.status = "已转办"
+                    order.current_handler = "trader01"
+                    order.current_handler_role = "交易专员"
+                    order.exception_reason = "复盘证据不足，需补充用电台账"
+                    order.exception_type = "流程异常"
+                    db.flush()
+
+                    risk_audit = AuditNote(
+                        deviation_order_id=order.id,
+                        note_type="复核退回",
+                        content="退回原处理人 trader01：复盘证据不足，需补充用电台账",
+                        operator="risk01",
+                        operator_role="风控经理",
+                    )
+                    db.add(risk_audit)
+                    db.flush()
+
+                    correct_record = ProcessingRecord(
+                        deviation_order_id=order.id,
+                        action="补正",
+                        from_status=None,
+                        to_status=None,
+                        operator=order_data["created_by"],
+                        operator_role=order_data["created_by_role"],
+                        remark="客户经理补正材料；变更内容：复盘时限: 2026-06-10 → 2026-06-17；复盘说明: 已完成用电复盘 → 已完成用电复盘，偏差为临时设备调试",
+                        version_before=4,
+                        version_after=5,
+                    )
+                    db.add(correct_record)
+                    order.version = 5
+                    order.status = "待分派"
+                    order.current_handler = None
+                    order.current_handler_role = None
+                    order.warning_material_complete = True
+                    order.review_completed = True
+                    order.review_note = "已完成用电复盘，偏差为临时设备调试"
+                    order.review_deadline = now + timedelta(days=3)
+                    order.exception_reason = None
+                    order.exception_type = None
+                    db.flush()
+
+                    clean_audit = AuditNote(
+                        deviation_order_id=order.id,
+                        note_type="异常清理",
+                        content="客户经理补正后清理异常：原异常类型[流程异常]，原异常原因[复盘证据不足，需补充用电台账]",
+                        operator=order_data["created_by"],
+                        operator_role=order_data["created_by_role"],
+                    )
+                    db.add(clean_audit)
+                    db.flush()
+
+                elif order_data["status"] != "待分派":
                     dispatch_record = ProcessingRecord(
                         deviation_order_id=order.id,
                         action="分派",
@@ -308,14 +433,14 @@ def init_db():
                     db.add(dispatch_record)
                     order.version = 2
 
-                if order_data["status"] == "已回访":
+                if order_data["status"] == "已回访" and order_data["order_no"] != "PC202606006":
                     review_record = ProcessingRecord(
                         deviation_order_id=order.id,
                         action="用电复盘处理",
                         from_status="已转办",
                         to_status="已回访",
-                        operator=order_data["current_handler"],
-                        operator_role=order_data["current_handler_role"],
+                        operator="trader01",
+                        operator_role="交易专员",
                         remark="初始化时自动处理",
                         version_before=2,
                         version_after=3,
@@ -323,7 +448,7 @@ def init_db():
                     db.add(review_record)
                     order.version = 3
 
-                if order_data.get("exception_reason"):
+                if order_data.get("exception_reason") and order_data["order_no"] != "PC202606006":
                     audit_note = AuditNote(
                         deviation_order_id=order.id,
                         note_type=order_data.get("exception_type", "异常"),

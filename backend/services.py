@@ -381,7 +381,16 @@ def process_order(db: Session, order_id: int, process_data: ProcessSchema, curre
             old_status = order.status
             old_version = order.version
 
+            original_handler = None
+            for record in reversed(order.processing_records):
+                if record.action in ["用电复盘处理", "批量用电复盘处理"]:
+                    original_handler = record.operator
+                    break
+
             order.status = "已转办"
+            if original_handler:
+                order.current_handler = original_handler
+                order.current_handler_role = "交易专员"
             order.exception_reason = process_data.exception_reason or "复核不通过，退回补正"
             order.exception_type = "流程异常"
             order.version += 1
@@ -392,7 +401,8 @@ def process_order(db: Session, order_id: int, process_data: ProcessSchema, curre
                 old_version, order.version
             )
             add_audit_note(
-                db, order.id, "复核退回", process_data.exception_reason or "复核不通过",
+                db, order.id, "复核退回",
+                f"退回原处理人 {original_handler or '未知'}：{process_data.exception_reason or '复核不通过'}",
                 current_user.username, current_user.role
             )
 
@@ -618,21 +628,56 @@ def correct_order(db: Session, order_id: int, update_data: DeviationOrderUpdate,
         raise ValueError(f"当前状态「{order.status}」不允许补正")
 
     old_version = order.version
+    old_exception_reason = order.exception_reason
+    old_exception_type = order.exception_type
 
     update_dict = update_data.model_dump(exclude_unset=True)
     update_dict.pop("version", None)
+
+    changes = []
     for key, value in update_dict.items():
+        old_value = getattr(order, key, None)
+        if old_value != value:
+            field_name = {
+                "warning_material_complete": "偏差预警材料",
+                "review_deadline": "复盘时限",
+                "review_completed": "复盘完成状态",
+                "review_note": "复盘说明",
+                "compensation_evidence_complete": "补偿确认证据",
+                "compensation_amount": "补偿金额",
+                "compensation_note": "补偿说明",
+                "exception_reason": "异常原因",
+            }.get(key, key)
+            changes.append(f"{field_name}: {old_value} → {value}")
         setattr(order, key, value)
 
     order.version += 1
     order.exception_type = None
     order.exception_reason = None
 
+    record_remark = "客户经理补正材料"
+    if changes:
+        record_remark += "；变更内容：" + "；".join(changes)
+
     add_processing_record(
         db, order.id, "补正", None, None,
-        current_user.username, current_user.role, "客户经理补正材料",
+        current_user.username, current_user.role, record_remark,
         old_version, order.version
     )
+
+    if old_exception_reason:
+        add_audit_note(
+            db, order.id, "异常清理",
+            f"客户经理补正后清理异常：原异常类型[{old_exception_type}]，原异常原因[{old_exception_reason}]",
+            current_user.username, current_user.role
+        )
+
+    if update_data.exception_reason and update_data.exception_reason != old_exception_reason:
+        add_audit_note(
+            db, order.id, "异常更新",
+            f"更新异常原因：{update_data.exception_reason}",
+            current_user.username, current_user.role
+        )
 
     db.commit()
     db.refresh(order)
