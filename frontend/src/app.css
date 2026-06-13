@@ -1,0 +1,6 @@
+@import 'tailwindcss';
+
+body {
+  font-family: 'Noto Sans SC', sans-serif;
+  background-color: #f8fafc;
+}
