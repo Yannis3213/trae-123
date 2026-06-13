@@ -16,6 +16,14 @@ func NewImportService() *ImportService {
 	return &ImportService{}
 }
 
+func createFailedItem(tx *database_sql.Tx, batchID string, item *models.WorkOrderImportItem, errorCode, reason string, user *models.User) error {
+	_, err := tx.Exec(`
+		INSERT INTO import_failed_items (id, batch_id, ledger_no, order_no, source_system, original_data, error_code, reason)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, newID(), batchID, item.LedgerNo, item.OrderNo, item.SourceSystem, item.OriginalData, errorCode, reason)
+	return err
+}
+
 func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*models.BatchResult, error) {
 	tx, err := database.DB.Begin()
 	if err != nil {
@@ -77,6 +85,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "OVERWRITE_BLOCKED"
 			_ = createException(tx, "", batchID, models.ExceptionImportConflict, "OVERWRITE_BLOCKED",
 				res.Message, "import", user)
+			_ = createFailedItem(tx, batchID, &item, "OVERWRITE_BLOCKED", res.Message, user)
 			_ = createBatchAuditNote(tx, batchID, res.Message, user)
 			result.Items = append(result.Items, res)
 			failCount++
@@ -89,6 +98,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "DUPLICATE_LEDGER"
 			_ = createException(tx, "", batchID, models.ExceptionDuplicate, "DUPLICATE_LEDGER",
 				res.Message, "import", user)
+			_ = createFailedItem(tx, batchID, &item, "DUPLICATE_LEDGER", res.Message, user)
 			_ = createBatchAuditNote(tx, batchID, fmt.Sprintf("批次导入失败：台账号%s重复回填被拦截", item.LedgerNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
@@ -101,6 +111,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "ONLINE_OFFLINE_CONFLICT"
 			_ = createException(tx, "", batchID, models.ExceptionOnlineOffline, "ONLINE_OFFLINE_CONFLICT",
 				res.Message, "import", user)
+			_ = createFailedItem(tx, batchID, &item, "ONLINE_OFFLINE_CONFLICT", res.Message, user)
 			_ = createBatchAuditNote(tx, batchID, fmt.Sprintf("批次导入失败：工单号%s线上线下冲突被拦截", item.OrderNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
@@ -133,6 +144,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.Success = false
 			res.Message = "工单创建失败：" + err.Error()
 			res.ExceptionCode = "ORDER_CREATE_ERROR"
+			_ = createFailedItem(tx, batchID, &item, "ORDER_CREATE_ERROR", res.Message, user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -147,6 +159,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.Success = false
 			res.Message = "台账创建失败：" + err.Error()
 			res.ExceptionCode = "LEDGER_CREATE_ERROR"
+			_ = createFailedItem(tx, batchID, &item, "LEDGER_CREATE_ERROR", res.Message, user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -389,5 +402,290 @@ func (s *ImportService) GetBatchDetail(batchID string, user *models.User) (*mode
 	}
 	batch.AuditNotes = auditNotes
 
+	failedRows, err := database.DB.Query(`
+		SELECT id, ledger_no, order_no, source_system, original_data, error_code, reason,
+		       retry_status, retry_count, last_retry_at, created_at
+		FROM import_failed_items
+		WHERE batch_id = ?
+		ORDER BY created_at DESC
+	`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer failedRows.Close()
+
+	failedItems := []models.ImportFailedItem{}
+	for failedRows.Next() {
+		var f models.ImportFailedItem
+		var orderNo, sourceSystem, originalData database_sql.NullString
+		var lastRetryAt database_sql.NullString
+		var retryCount database_sql.NullInt64
+		err := failedRows.Scan(&f.ID, &f.LedgerNo, &orderNo, &sourceSystem, &originalData,
+			&f.ErrorCode, &f.Reason, &f.RetryStatus, &retryCount, &lastRetryAt, &f.CreatedAt)
+		if err != nil {
+			continue
+		}
+		f.BatchID = batchID
+		f.OrderNo = orderNo.String
+		f.SourceSystem = sourceSystem.String
+		f.OriginalData = originalData.String
+		f.RetryCount = int(retryCount.Int64)
+		f.LastRetryAt = lastRetryAt.String
+		switch f.RetryStatus {
+		case "pending":
+			f.RetryStatusName = "待重试"
+		case "retrying":
+			f.RetryStatusName = "重试中"
+		case "succeeded":
+			f.RetryStatusName = "重成功"
+		case "failed":
+			f.RetryStatusName = "重失败"
+		}
+		failedItems = append(failedItems, f)
+	}
+	batch.FailedItems = failedItems
+
 	return batch, nil
+}
+
+func (s *ImportService) RetryItems(req *models.RetryRequest, user *models.User) (*models.RetryResult, error) {
+	if user.Role != models.RoleWindowStaff && user.Role != models.RoleMeterSupervisor {
+		return nil, fmt.Errorf("当前角色无重试权限，仅窗口人员和抄表主管可操作")
+	}
+
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	where := "batch_id = ? AND retry_status IN ('pending', 'failed')"
+	args := []interface{}{req.BatchID}
+
+	if len(req.ItemIDs) > 0 {
+		placeholders := make([]string, len(req.ItemIDs))
+		for i, id := range req.ItemIDs {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		where += fmt.Sprintf(" AND id IN (%s)", strings.Join(placeholders, ","))
+	}
+
+	if len(req.ErrorCodes) > 0 {
+		placeholders := make([]string, len(req.ErrorCodes))
+		for i, code := range req.ErrorCodes {
+			placeholders[i] = "?"
+			args = append(args, code)
+		}
+		where += fmt.Sprintf(" AND error_code IN (%s)", strings.Join(placeholders, ","))
+	}
+
+	query := fmt.Sprintf(`
+		SELECT id, ledger_no, order_no, source_system, original_data, error_code, reason
+		FROM import_failed_items
+		WHERE %s
+		ORDER BY created_at ASC
+	`, where)
+
+	rows, err := tx.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type failedItem struct {
+		ID           string
+		LedgerNo     string
+		OrderNo      string
+		SourceSystem string
+		OriginalData string
+		ErrorCode    string
+		Reason       string
+	}
+
+	var items []failedItem
+	for rows.Next() {
+		var fi failedItem
+		var orderNo, sourceSystem, originalData database_sql.NullString
+		err := rows.Scan(&fi.ID, &fi.LedgerNo, &orderNo, &sourceSystem, &originalData, &fi.ErrorCode, &fi.Reason)
+		if err != nil {
+			continue
+		}
+		fi.OrderNo = orderNo.String
+		fi.SourceSystem = sourceSystem.String
+		fi.OriginalData = originalData.String
+		items = append(items, fi)
+	}
+
+	if len(items) == 0 {
+		return &models.RetryResult{Total: 0, Success: 0, Fail: 0, Items: []models.BatchResultItem{}}, nil
+	}
+
+	_, _ = tx.Exec(fmt.Sprintf(`
+		UPDATE import_failed_items SET retry_status = 'retrying', retry_count = retry_count + 1, last_retry_at = CURRENT_TIMESTAMP
+		WHERE %s
+	`, where), args...)
+
+	_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("开始重试%d条失败项", len(items)), user)
+
+	existingLedgers := make(map[string]bool)
+	existingOrders := make(map[string]bool)
+
+	lrows, _ := tx.Query("SELECT ledger_no FROM offline_ledgers")
+	for lrows.Next() {
+		var l string
+		lrows.Scan(&l)
+		existingLedgers[l] = true
+	}
+	lrows.Close()
+
+	orows, _ := tx.Query("SELECT order_no FROM work_orders")
+	for orows.Next() {
+		var o string
+		orows.Scan(&o)
+		existingOrders[o] = true
+	}
+	orows.Close()
+
+	result := &models.RetryResult{
+		Total: len(items),
+		Items: []models.BatchResultItem{},
+	}
+	successCount := 0
+	failCount := 0
+
+	for _, fi := range items {
+		res := models.BatchResultItem{
+			ID:      fi.LedgerNo,
+			OrderNo: fi.OrderNo,
+		}
+
+		if !req.Force {
+			if fi.ErrorCode == "DUPLICATE_LEDGER" && existingLedgers[fi.LedgerNo] {
+				res.Success = false
+				res.Message = fmt.Sprintf("重试失败：离线台账%s仍存在，重复回填被拦截", fi.LedgerNo)
+				res.ExceptionCode = "DUPLICATE_LEDGER"
+				_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+				result.Items = append(result.Items, res)
+				failCount++
+				continue
+			}
+
+			if fi.ErrorCode == "ONLINE_OFFLINE_CONFLICT" && existingOrders[fi.OrderNo] {
+				res.Success = false
+				res.Message = fmt.Sprintf("重试失败：工单号%s仍存在，线上线下冲突被拦截", fi.OrderNo)
+				res.ExceptionCode = "ONLINE_OFFLINE_CONFLICT"
+				_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+				result.Items = append(result.Items, res)
+				failCount++
+				continue
+			}
+
+			if fi.ErrorCode == "OVERWRITE_BLOCKED" && (strings.Contains(fi.OriginalData, "overwrite=true") || strings.Contains(fi.OriginalData, "force=true")) {
+				res.Success = false
+				res.Message = "重试失败：覆盖请求仍被拦截，需先移除覆盖参数"
+				res.ExceptionCode = "OVERWRITE_BLOCKED"
+				_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+				result.Items = append(result.Items, res)
+				failCount++
+				continue
+			}
+		}
+
+		if existingLedgers[fi.LedgerNo] || existingOrders[fi.OrderNo] {
+			res.Success = false
+			res.Message = fmt.Sprintf("重试失败：台账%s或工单%s仍已存在", fi.LedgerNo, fi.OrderNo)
+			res.ExceptionCode = "RETRY_CONFLICT"
+			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
+
+		ledgerID := newID()
+		woID := newID()
+		orderNo := fi.OrderNo
+		if orderNo == "" {
+			orderNo = fmt.Sprintf("WO%s%06d", time.Now().Format("20060102"), len(result.Items)+1)
+		}
+
+		importDiff := fmt.Sprintf("重试导入：来源系统=%s，原始数据=%v", fi.SourceSystem, fi.OriginalData)
+
+		_, err = tx.Exec(`
+			INSERT INTO work_orders (
+				id, order_no, status, version, is_overdue, is_timeout, due_date,
+				customer_name, customer_phone, customer_address,
+				report_source, report_content, leak_type, leak_location,
+				report_by, report_verified, current_handler, batch_id
+			) SELECT ?, ?, 'pending_review', 1, 0, 0, ?,
+				json_extract(original_data, '$.customerName'),
+				json_extract(original_data, '$.customerPhone'),
+				json_extract(original_data, '$.customerAddress'),
+				json_extract(original_data, '$.reportSource'),
+				json_extract(original_data, '$.reportContent'),
+				json_extract(original_data, '$.leakType'),
+				json_extract(original_data, '$.leakLocation'),
+				?, 1, 'user-002', ?
+			FROM import_failed_items WHERE id = ?
+		`, woID, orderNo, time.Now().Format("2006-01-02 18:00:00"),
+			user.ID, req.BatchID, fi.ID)
+
+		if err != nil {
+			res.Success = false
+			res.Message = "重试工单创建失败：" + err.Error()
+			res.ExceptionCode = "ORDER_CREATE_ERROR"
+			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
+
+		_, err = tx.Exec(`
+			INSERT INTO offline_ledgers (id, batch_id, ledger_no, source_system, original_data, import_diff, work_order_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`, ledgerID, req.BatchID, fi.LedgerNo, fi.SourceSystem, fi.OriginalData, importDiff, woID)
+
+		if err != nil {
+			res.Success = false
+			res.Message = "重试台账创建失败：" + err.Error()
+			res.ExceptionCode = "LEDGER_CREATE_ERROR"
+			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
+
+		_, _ = tx.Exec(`UPDATE work_orders SET ledger_id = ? WHERE id = ?`, ledgerID, woID)
+		_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'succeeded', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+
+		_ = createProcessingRecord(tx, woID, "import_retry", string(models.ModuleReport), "", "pending_review", user, nil,
+			fmt.Sprintf("重试导入成功：批次号=%s，台账号=%s", req.BatchID, fi.LedgerNo))
+		_ = createAuditNote(tx, woID, fmt.Sprintf("从批次%s重试导入成功，台账号%s", req.BatchID, fi.LedgerNo), user)
+
+		existingLedgers[fi.LedgerNo] = true
+		existingOrders[orderNo] = true
+
+		res.Success = true
+		res.Message = "重试成功"
+		result.Items = append(result.Items, res)
+		successCount++
+	}
+
+	var totalSuccess, totalFail database_sql.NullInt64
+	_ = tx.QueryRow(`SELECT success_count, fail_count FROM import_batches WHERE id = ?`, req.BatchID).Scan(&totalSuccess, &totalFail)
+
+	_, _ = tx.Exec(`
+		UPDATE import_batches SET success_count = ?, fail_count = ? WHERE id = ?
+	`, int(totalSuccess.Int64)+successCount, int(totalFail.Int64)-successCount, req.BatchID)
+
+	_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重试完成：成功%d条，失败%d条", successCount, failCount), user)
+
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	result.Success = successCount
+	result.Fail = failCount
+
+	return result, nil
 }

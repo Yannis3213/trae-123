@@ -419,5 +419,20 @@ func seedBatch002() {
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
 		"audit-batch-002-4", "batch-002", "批次导入完成：成功1条，失败2条", "user-001", "window_staff")
 
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO import_failed_items (id, batch_id, ledger_no, order_no, source_system, original_data, error_code, reason, retry_status, retry_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"fail-seed-001", "batch-002", "LEDGER-SEED-001", "WO-SEED-001", "线下台账系统",
+		`{"customer":"张三","address":"朝阳区建国路88号","leakType":"主管道漏损","customerName":"张三","customerPhone":"13900139001","customerAddress":"朝阳区建国路88号","reportSource":"线下台账","reportContent":"主管道漏水","leakType":"主管道漏损","leakLocation":"室外水表井"}`,
+		"DUPLICATE_LEDGER", "离线台账LEDGER-SEED-001已存在，重复回填被拦截", "pending", 0)
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO import_failed_items (id, batch_id, ledger_no, order_no, source_system, original_data, error_code, reason, retry_status, retry_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"fail-seed-002", "batch-002", "LEDGER-SEED-001-FORCE", "WO-SEED-001-FORCE", "Excel导入",
+		`{"customer":"张三","address":"朝阳区建国路88号","leakType":"主管道漏损","overwrite=true":"1","customerName":"张三","customerPhone":"13900139001","customerAddress":"朝阳区建国路88号","reportSource":"Excel导入","reportContent":"主管道漏水","leakType":"主管道漏损","leakLocation":"室外水表井"}`,
+		"OVERWRITE_BLOCKED", "覆盖请求被拦截：不允许覆盖已有数据", "pending", 0)
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-002-5", "batch-002", "已记录2条失败明细，可追溯台账号、工单号、来源系统、原始数据、错误码及重试状态", "user-001", "window_staff")
+
 	tx.Commit()
 }

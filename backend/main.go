@@ -45,6 +45,7 @@ func main() {
 		r.Post("/workorders/batch-status", woHandler.BatchUpdateStatus)
 
 		r.Post("/import", importHandler.Import)
+		r.Post("/import/retry", importHandler.RetryItems)
 		r.Get("/import/batches", importHandler.GetBatches)
 		r.Get("/import/batches/{id}", importHandler.GetBatchDetail)
 		r.Get("/import/ledgers", importHandler.GetLedgers)

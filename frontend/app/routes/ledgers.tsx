@@ -7,6 +7,9 @@ import type {
   BatchException,
   BatchAuditNote,
   LedgerItem,
+  FailedItem,
+  RetryResult,
+  User,
 } from "~/types";
 
 interface Ledger {
@@ -52,6 +55,18 @@ export default function LedgersPage() {
   const [batchDetail, setBatchDetail] = useState<BatchDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<"ledgers" | "exceptions" | "audit">("ledgers");
+  const [selectedFailedItems, setSelectedFailedItems] = useState<Set<string>>(new Set());
+  const [retryLoading, setRetryLoading] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+
+  const loadCurrentUser = async () => {
+    try {
+      const user = await apiRequest<User>("/auth/me");
+      setCurrentUser(user);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -66,6 +81,96 @@ export default function LedgersPage() {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const canRetry = () => {
+    if (!currentUser) return false;
+    return currentUser.role === "window_staff" || currentUser.role === "meter_supervisor";
+  };
+
+  const parseOriginalData = (data: string) => {
+    try {
+      const obj = JSON.parse(data);
+      return Object.entries(obj)
+        .filter(([k]) => !k.includes("overwrite") && !k.includes("force"))
+        .slice(0, 6)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(" | ");
+    } catch {
+      return data;
+    }
+  };
+
+  const formatOriginalData = (data: string) => {
+    try {
+      const obj = JSON.parse(data);
+      return JSON.stringify(obj, null, 2);
+    } catch {
+      return data;
+    }
+  };
+
+  const getRetryStatusBadge = (status: string) => {
+    switch (status) {
+      case "pending":
+        return { label: "待重试", color: "bg-yellow-100 text-yellow-700" };
+      case "retrying":
+        return { label: "重试中", color: "bg-blue-100 text-blue-700" };
+      case "succeeded":
+        return { label: "重成功", color: "bg-green-100 text-green-700" };
+      case "failed":
+        return { label: "重失败", color: "bg-red-100 text-red-700" };
+      default:
+        return { label: status, color: "bg-gray-100 text-gray-700" };
+    }
+  };
+
+  const toggleFailedItemSelection = (id: string) => {
+    const next = new Set(selectedFailedItems);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    setSelectedFailedItems(next);
+  };
+
+  const selectAllRetryable = () => {
+    if (!batchDetail?.failedItems) return;
+    const retryable = batchDetail.failedItems.filter(
+      (f) => f.retryStatus === "pending" || f.retryStatus === "failed"
+    );
+    if (selectedFailedItems.size === retryable.length) {
+      setSelectedFailedItems(new Set());
+    } else {
+      setSelectedFailedItems(new Set(retryable.map((f) => f.id)));
+    }
+  };
+
+  const handleRetry = async (force = false, errorCodes: string[] = []) => {
+    if (!batchDetail) return;
+    setRetryLoading(true);
+    try {
+      const itemIds = Array.from(selectedFailedItems);
+      const result = await apiRequest<RetryResult>("/import/retry", {
+        method: "POST",
+        body: JSON.stringify({
+          batchId: batchDetail.id,
+          itemIds: itemIds.length > 0 ? itemIds : [],
+          errorCodes,
+          force,
+        }),
+      });
+      alert(
+        `重试完成：共 ${result.total} 条，成功 ${result.success} 条，失败 ${result.fail} 条`
+      );
+      setSelectedFailedItems(new Set());
+      await loadBatchDetail(batchDetail.id);
+    } catch (err: any) {
+      alert(`重试失败：${err.message}`);
+    } finally {
+      setRetryLoading(false);
     }
   };
 
@@ -94,8 +199,16 @@ export default function LedgersPage() {
   };
 
   useEffect(() => {
+    loadCurrentUser();
+  }, []);
+
+  useEffect(() => {
     loadData();
   }, [selectedBatch]);
+
+  useEffect(() => {
+    setSelectedFailedItems(new Set());
+  }, [expandedBatchId]);
 
   const getStatusBadgeClass = (status: string) => {
     switch (status) {
@@ -214,66 +327,227 @@ export default function LedgersPage() {
     }
 
     if (detailTab === "exceptions") {
-      const exceptions = batchDetail.exceptions || [];
+      const failedItems = batchDetail.failedItems || [];
+      const retryableItems = failedItems.filter(
+        (f) => f.retryStatus === "pending" || f.retryStatus === "failed"
+      );
+
       return (
-        <div className="overflow-x-auto">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>异常类型</th>
-                <th>错误码</th>
-                <th>原因</th>
-                <th>模块</th>
-                <th>处理人</th>
-                <th>状态</th>
-                <th>时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              {exceptions.length === 0 ? (
+        <div>
+          {canRetry() && retryableItems.length > 0 && (
+            <div className="mb-4 p-4 bg-blue-50 rounded-lg border border-blue-200">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      selectedFailedItems.size === retryableItems.length &&
+                      retryableItems.length > 0
+                    }
+                    onChange={selectAllRetryable}
+                    className="w-4 h-4"
+                  />
+                  <span className="text-sm font-medium text-blue-800">
+                    全选可重试项 ({retryableItems.length}条)
+                  </span>
+                </label>
+                {selectedFailedItems.size > 0 && (
+                  <span className="text-sm text-blue-700">
+                    已选择 {selectedFailedItems.size} 条
+                  </span>
+                )}
+                <div className="flex gap-2 ml-auto">
+                  <button
+                    className="btn btn-secondary text-sm"
+                    disabled={retryLoading}
+                    onClick={() => handleRetry(false, ["DUPLICATE_LEDGER"])}
+                  >
+                    🔄 按错误码重试（重复台账）
+                  </button>
+                  <button
+                    className="btn btn-secondary text-sm"
+                    disabled={retryLoading}
+                    onClick={() => handleRetry(false, ["ONLINE_OFFLINE_CONFLICT"])}
+                  >
+                    🔄 按错误码重试（线上线下冲突）
+                  </button>
+                  <button
+                    className="btn btn-primary text-sm"
+                    disabled={
+                      retryLoading || selectedFailedItems.size === 0
+                    }
+                    onClick={() => handleRetry(false, [])}
+                  >
+                    🔄 重试选中
+                  </button>
+                  <button
+                    className="btn bg-orange-500 hover:bg-orange-600 text-white text-sm"
+                    disabled={
+                      retryLoading || selectedFailedItems.size === 0
+                    }
+                    onClick={() => handleRetry(true, [])}
+                  >
+                    ⚡ 强制重试选中
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {retryLoading && (
+            <div className="mb-4 p-3 bg-blue-50 rounded-lg text-blue-700 text-sm flex items-center gap-2">
+              <span className="animate-spin">⟳</span> 正在重试...
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="table">
+              <thead>
                 <tr>
-                  <td colSpan={7} className="text-center py-6 text-gray-500">
-                    暂无异常记录
-                  </td>
+                  <th className="w-10">
+                    {canRetry() && <span className="text-xs text-gray-500">选</span>}
+                  </th>
+                  <th>台账号</th>
+                  <th>工单号</th>
+                  <th>来源系统</th>
+                  <th>错误码</th>
+                  <th>失败原因</th>
+                  <th>原始数据摘要</th>
+                  <th>重试状态</th>
+                  <th>重试次数</th>
+                  <th>失败时间</th>
                 </tr>
-              ) : (
-                exceptions.map((ex: BatchException) => {
-                  const badge = getErrorCodeBadge(ex.exceptionCode);
-                  return (
-                    <tr key={ex.id}>
-                      <td>{ex.exceptionType || "-"}</td>
-                      <td>
-                        <span className={`badge ${badge.color}`}>
-                          {badge.label}
-                        </span>
-                      </td>
-                      <td className="max-w-xs">
-                        <div className="text-sm truncate" title={ex.reason}>
-                          {ex.reason || "-"}
-                        </div>
-                      </td>
-                      <td>{ex.module || "-"}</td>
-                      <td>{ex.handlerName || "-"}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            ex.isResolved === 1
-                              ? "bg-green-100 text-green-700"
-                              : "bg-yellow-100 text-yellow-700"
+              </thead>
+              <tbody>
+                {failedItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="text-center py-8 text-gray-500">
+                      暂无失败明细
+                    </td>
+                  </tr>
+                ) : (
+                  failedItems.map((item: FailedItem) => {
+                    const codeBadge = getErrorCodeBadge(item.errorCode);
+                    const retryBadge = getRetryStatusBadge(item.retryStatus);
+                    const isRetryable =
+                      item.retryStatus === "pending" || item.retryStatus === "failed";
+
+                    return (
+                      <Fragment key={item.id}>
+                        <tr
+                          className={`${
+                            isRetryable && canRetry()
+                              ? "cursor-pointer hover:bg-blue-50"
+                              : ""
                           }`}
+                          onClick={() => {
+                            if (isRetryable && canRetry()) {
+                              toggleFailedItemSelection(item.id);
+                            }
+                          }}
                         >
-                          {ex.isResolved === 1 ? "已解决" : "未解决"}
-                        </span>
-                      </td>
-                      <td className="text-sm text-gray-500">
-                        {ex.createdAt}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                          <td>
+                            {isRetryable && canRetry() && (
+                              <input
+                                type="checkbox"
+                                checked={selectedFailedItems.has(item.id)}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  toggleFailedItemSelection(item.id);
+                                }}
+                                className="w-4 h-4"
+                              />
+                            )}
+                          </td>
+                          <td>
+                            <span className="font-mono text-water-600">
+                              {item.ledgerNo}
+                            </span>
+                          </td>
+                          <td>
+                            {item.orderNo ? (
+                              <span className="font-mono text-gray-600">
+                                {item.orderNo}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="text-sm text-gray-600">
+                              {item.sourceSystem || "-"}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`badge ${codeBadge.color}`}>
+                              {codeBadge.label}
+                            </span>
+                          </td>
+                          <td className="max-w-xs">
+                            <div
+                              className="text-sm text-gray-700"
+                              title={item.reason}
+                            >
+                              {item.reason}
+                            </div>
+                          </td>
+                          <td className="max-w-xs">
+                            <div
+                              className="text-xs text-gray-500 font-mono truncate"
+                              title={formatOriginalData(item.originalData)}
+                            >
+                              {parseOriginalData(item.originalData)}
+                            </div>
+                          </td>
+                          <td>
+                            <span className={`badge ${retryBadge.color}`}>
+                              {retryBadge.label}
+                            </span>
+                          </td>
+                          <td className="text-center text-sm text-gray-600">
+                            {item.retryCount}
+                          </td>
+                          <td className="text-sm text-gray-500">
+                            {item.createdAt}
+                          </td>
+                        </tr>
+                        {item.retryCount > 0 && (
+                          <tr>
+                            <td colSpan={10} className="bg-gray-50 px-6 py-2">
+                              <div className="text-xs text-gray-500 pl-8">
+                                📌 上次重试: {item.lastRetryAt || "-"}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {failedItems.length > 0 && (
+            <div className="mt-4 p-4 bg-gray-50 rounded-lg text-xs text-gray-500">
+              <div className="font-medium text-gray-700 mb-2">📋 失败项说明</div>
+              <ul className="space-y-1 list-disc list-inside">
+                <li>
+                  <strong>重复台账 (DUPLICATE_LEDGER)</strong>: 台账号已存在，删除或修改台账后可重试
+                </li>
+                <li>
+                  <strong>线上线下冲突 (ONLINE_OFFLINE_CONFLICT)</strong>: 工单号已存在，删除或修改工单后可重试
+                </li>
+                <li>
+                  <strong>覆盖请求 (OVERWRITE_BLOCKED)</strong>: 原始数据含
+                  overwrite/force 参数，移除后可重试
+                </li>
+                <li>
+                  <strong>强制重试</strong>: 跳过规则检查直接尝试导入（需谨慎使用）
+                </li>
+              </ul>
+            </div>
+          )}
         </div>
       );
     }

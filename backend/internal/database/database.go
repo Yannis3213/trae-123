@@ -177,6 +177,22 @@ func createTables() {
 		FOREIGN KEY(handler) REFERENCES users(id)
 	);
 
+	CREATE TABLE IF NOT EXISTS import_failed_items (
+		id TEXT PRIMARY KEY,
+		batch_id TEXT NOT NULL,
+		ledger_no TEXT NOT NULL,
+		order_no TEXT,
+		source_system TEXT,
+		original_data TEXT,
+		error_code TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		retry_status TEXT NOT NULL DEFAULT 'pending' CHECK(retry_status IN ('pending', 'retrying', 'succeeded', 'failed')),
+		retry_count INTEGER NOT NULL DEFAULT 0,
+		last_retry_at DATETIME,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY(batch_id) REFERENCES import_batches(id)
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_work_orders_status ON work_orders(status);
 	CREATE INDEX IF NOT EXISTS idx_work_orders_current_handler ON work_orders(current_handler);
 	CREATE INDEX IF NOT EXISTS idx_work_orders_batch ON work_orders(batch_id);
@@ -186,6 +202,9 @@ func createTables() {
 	CREATE INDEX IF NOT EXISTS idx_exception_reasons_batch ON exception_reasons(batch_id);
 	CREATE INDEX IF NOT EXISTS idx_audit_notes_order ON audit_notes(work_order_id);
 	CREATE INDEX IF NOT EXISTS idx_audit_notes_batch ON audit_notes(batch_id);
+	CREATE INDEX IF NOT EXISTS idx_failed_items_batch ON import_failed_items(batch_id);
+	CREATE INDEX IF NOT EXISTS idx_failed_items_retry ON import_failed_items(retry_status);
+	CREATE INDEX IF NOT EXISTS idx_failed_items_error ON import_failed_items(error_code);
 	`
 
 	_, err := DB.Exec(schema)

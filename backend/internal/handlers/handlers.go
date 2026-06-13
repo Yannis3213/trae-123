@@ -305,3 +305,21 @@ func (h *ImportHandler) GetBatchDetail(w http.ResponseWriter, r *http.Request) {
 
 	middleware.JSONResponse(w, http.StatusOK, detail)
 }
+
+func (h *ImportHandler) RetryItems(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetCurrentUser(r.Context())
+
+	var req models.RetryRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		middleware.ErrorResponse(w, http.StatusBadRequest, "请求参数无效", "INVALID_REQUEST")
+		return
+	}
+
+	result, err := h.importService.RetryItems(&req, user)
+	if err != nil {
+		middleware.ErrorResponse(w, http.StatusBadRequest, err.Error(), "RETRY_FAILED")
+		return
+	}
+
+	middleware.JSONResponse(w, http.StatusOK, result)
+}

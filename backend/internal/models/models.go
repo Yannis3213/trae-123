@@ -217,19 +217,50 @@ type ImportRequest struct {
 }
 
 type BatchDetail struct {
-	ID             string            `json:"id"`
-	BatchNo        string            `json:"batchNo"`
-	Source         string            `json:"source"`
-	TotalCount     int               `json:"totalCount"`
-	SuccessCount   int               `json:"successCount"`
-	FailCount      int               `json:"failCount"`
-	ImportedAt     string            `json:"importedAt"`
-	Remarks        string            `json:"remarks"`
-	ImportedBy     string            `json:"importedBy"`
-	ImportedByName string            `json:"importedByName"`
-	Ledgers        []LedgerDetail    `json:"ledgers"`
-	Exceptions     []ExceptionReason `json:"exceptions"`
-	AuditNotes     []AuditNote       `json:"auditNotes"`
+	ID             string              `json:"id"`
+	BatchNo        string              `json:"batchNo"`
+	Source         string              `json:"source"`
+	TotalCount     int                 `json:"totalCount"`
+	SuccessCount   int                 `json:"successCount"`
+	FailCount      int                 `json:"failCount"`
+	ImportedAt     string              `json:"importedAt"`
+	Remarks        string              `json:"remarks"`
+	ImportedBy     string              `json:"importedBy"`
+	ImportedByName string              `json:"importedByName"`
+	Ledgers        []LedgerDetail      `json:"ledgers"`
+	Exceptions     []ExceptionReason   `json:"exceptions"`
+	AuditNotes     []AuditNote         `json:"auditNotes"`
+	FailedItems    []ImportFailedItem  `json:"failedItems"`
+}
+
+type ImportFailedItem struct {
+	ID           string `json:"id"`
+	BatchID      string `json:"batchId"`
+	LedgerNo     string `json:"ledgerNo"`
+	OrderNo      string `json:"orderNo"`
+	SourceSystem string `json:"sourceSystem"`
+	OriginalData string `json:"originalData"`
+	ErrorCode    string `json:"errorCode"`
+	Reason       string `json:"reason"`
+	RetryStatus  string `json:"retryStatus"`
+	RetryStatusName string `json:"retryStatusName"`
+	RetryCount   int    `json:"retryCount"`
+	LastRetryAt  string `json:"lastRetryAt"`
+	CreatedAt    string `json:"createdAt"`
+}
+
+type RetryRequest struct {
+	BatchID   string   `json:"batchId"`
+	ItemIDs   []string `json:"itemIds"`
+	ErrorCodes []string `json:"errorCodes"`
+	Force     bool     `json:"force"`
+}
+
+type RetryResult struct {
+	Total   int               `json:"total"`
+	Success int               `json:"success"`
+	Fail    int               `json:"fail"`
+	Items   []BatchResultItem `json:"items"`
 }
 
 type LedgerDetail struct {

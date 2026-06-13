@@ -233,6 +233,36 @@ export interface ImportRequest {
   items: WorkOrderImportItem[];
 }
 
+export interface FailedItem {
+  id: string;
+  batchId: string;
+  ledgerNo: string;
+  orderNo: string;
+  sourceSystem: string;
+  originalData: string;
+  errorCode: string;
+  reason: string;
+  retryStatus: string;
+  retryStatusName: string;
+  retryCount: number;
+  lastRetryAt: string;
+  createdAt: string;
+}
+
+export interface RetryRequest {
+  batchId: string;
+  itemIds: string[];
+  errorCodes: string[];
+  force?: boolean;
+}
+
+export interface RetryResult {
+  total: number;
+  success: number;
+  fail: number;
+  items: BatchResultItem[];
+}
+
 export interface BatchDetail {
   id: string;
   batchNo: string;
@@ -247,6 +277,7 @@ export interface BatchDetail {
   ledgers: LedgerItem[];
   exceptions: BatchException[];
   auditNotes: BatchAuditNote[];
+  failedItems: FailedItem[];
 }
 
 export interface BatchException {
