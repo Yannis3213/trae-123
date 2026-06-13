@@ -84,10 +84,10 @@ temp/
 uploads/
 upload/
 attachments/
-exports/
-export/
+/exports/
+/export/
 downloads/
-reports/
+/reports/
 backups/
 *.bak
 *.backup
@@ -124,4 +124,4 @@ Thumbs.db
 .stylelintcache
 playwright-report/
 test-results/
-reports/test-results/
+/reports/test-results/
