@@ -101,6 +101,22 @@ export default function OrdersPage() {
   const availableBatchActions = useMemo(() => {
     if (!user || selected.size === 0) return [];
     const map = roleActionMap[user.role] || {};
+    // 教务主管/校务负责人：必须全部都是当前处理人
+    if (user.role === '教务主管' || user.role === '校务负责人') {
+      const allMine = Array.from(selected).every((oid) => {
+        const o = orders.find((x) => x.id === oid);
+        return o && o.current_handler?.id === user.id;
+      });
+      if (!allMine) return [];
+    }
+    // 招生顾问：必须全部都是自己发起的
+    if (user.role === '招生顾问') {
+      const allMine = Array.from(selected).every((oid) => {
+        const o = orders.find((x) => x.id === oid);
+        return o && o.created_by?.id === user.id;
+      });
+      if (!allMine) return [];
+    }
     const common = new Set<string>();
     Array.from(selected).forEach((oid) => {
       const o = orders.find((x) => x.id === oid);
@@ -165,6 +181,15 @@ export default function OrdersPage() {
   if (!user) return null;
 
   const selectedActionMap = roleActionMap[user.role] || {};
+  const canHandle = (o: OrderListItem) => {
+    if (user.role === '教务主管' || user.role === '校务负责人') {
+      return o.current_handler?.id === user.id;
+    }
+    if (user.role === '招生顾问') {
+      return o.created_by?.id === user.id;
+    }
+    return false;
+  };
 
   return (
     <div className="space-y-6">
@@ -441,7 +466,7 @@ export default function OrdersPage() {
                       <Link href={`/orders/${o.id}`} className="btn-ghost !py-1 !px-2.5 text-xs">
                         详情办理
                       </Link>
-                      {(selectedActionMap[o.status] || []).map((a) => (
+                      {canHandle(o) && (selectedActionMap[o.status] || []).map((a) => (
                         <button
                           key={a.action}
                           onClick={() => router.push(`/orders/${o.id}?action=${a.action}`)}

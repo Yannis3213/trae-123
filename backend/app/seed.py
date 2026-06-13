@@ -24,6 +24,8 @@ def seed_data(db: Session):
          "department": "招生办公室", "phone": "13800000002", "password": "zs123456"},
         {"username": "jw01", "full_name": "王教务", "role": RoleEnum.ACADEMIC_DIRECTOR,
          "department": "教务处", "phone": "13800000003", "password": "jw123456"},
+        {"username": "jw02", "full_name": "刘教务", "role": RoleEnum.ACADEMIC_DIRECTOR,
+         "department": "教务处", "phone": "13800000005", "password": "jw123456"},
         {"username": "xw01", "full_name": "赵校长", "role": RoleEnum.SCHOOL_LEADER,
          "department": "校务委员会", "phone": "13800000004", "password": "xw123456"},
     ]
@@ -71,6 +73,7 @@ def seed_data(db: Session):
     zs01 = users["zs01"]
     zs02 = users["zs02"]
     jw01 = users["jw01"]
+    jw02 = users["jw02"]
     xw01 = users["xw01"]
 
     now = datetime.datetime.now()
@@ -433,6 +436,14 @@ def seed_data(db: Session):
         (created_orders[0], jw01, "MISSING_REASON",
          "退回必须填写退回意见和补正原因",
          {"request_return_opinion": "", "request_rectification": ""}),
+        # 同角色非当前处理人：jw02 尝试处理当前处理人为 jw01 的 #7 单
+        (created_orders[6], jw02, "PERMISSION_DENIED",
+         "越权操作：当前单据的处理人为 王教务(ID:3)，您不是当前处理人，无权办理此步",
+         {"reason": "NOT_CURRENT_HANDLER",
+          "current_handler_id": created_orders[6].current_handler_id,
+          "current_handler_name": jw01.full_name,
+          "operator_role": "教务主管",
+          "same_role_different_handler": True}),
     ]
     base_t = datetime.datetime.now()
     for i, (o, usr, code, msg, extra) in enumerate(interception_orders):

@@ -99,6 +99,12 @@ export default function OrderDetailPage({ id }: { id: string }) {
 
   const availableActions = useMemo(() => {
     if (!order || !user) return [];
+    if (user.role === '教务主管' || user.role === '校务负责人') {
+      if (order.current_handler?.id !== user.id) return [];
+    }
+    if (user.role === '招生顾问') {
+      if (order.created_by?.id !== user.id) return [];
+    }
     return roleActionMap[user.role]?.[order.status] || [];
   }, [order, user]);
 

@@ -240,20 +240,41 @@ def validate_process(order: EquipmentBorrowOrder, data: OrderProcessReq, user: A
                              f"版本冲突：您提交的版本为v{data.version}，当前单据已更新至v{order.version}，请刷新后重试",
                              extra_detail={"expected_version": order.version})
 
-    if order.created_by_id != user.id and order.current_handler_id != user.id:
-        msg = None
-        if role == RoleEnum.RECRUITER:
-            msg = "越权操作：您只能处理自己发起的借用单"
-        elif role == RoleEnum.ACADEMIC_DIRECTOR and not (
-                current_status in (OrderStatus.PENDING_ACCEPT, OrderStatus.ACCEPTED, OrderStatus.IN_USE)):
-            msg = "越权操作：教务主管只能处理待接单、已接单、使用中的单据"
-        elif role == RoleEnum.SCHOOL_LEADER and current_status != OrderStatus.PENDING_ACCEPTANCE:
-            msg = "越权操作：校务负责人只能验收待验收的单据"
-        if msg:
-            _raise_process_error(db, order, user, data, "PERMISSION_DENIED", msg,
-                                 extra_detail={"created_by_id": order.created_by_id,
-                                               "current_handler_id": order.current_handler_id,
-                                               "operator_id": user.id})
+    # ========== 严格按 current_handler_id 拦截 ==========
+    is_owner = (order.created_by_id == user.id)
+    is_handler = (order.current_handler_id == user.id)
+
+    if role == RoleEnum.ACADEMIC_DIRECTOR or role == RoleEnum.SCHOOL_LEADER:
+        if not is_handler:
+            handler_name = "未分配"
+            if order.current_handler:
+                handler_name = f"{order.current_handler.full_name}(ID:{order.current_handler_id})"
+            _raise_process_error(db, order, user, data, "PERMISSION_DENIED",
+                                 f"越权操作：当前单据的处理人为 {handler_name}，您不是当前处理人，无权办理此步",
+                                 extra_detail={
+                                     "created_by_id": order.created_by_id,
+                                     "current_handler_id": order.current_handler_id,
+                                     "current_handler_name": order.current_handler.full_name if order.current_handler else None,
+                                     "operator_id": user.id,
+                                     "operator_role": role.value,
+                                     "reason": "NOT_CURRENT_HANDLER",
+                                 })
+
+    if role == RoleEnum.RECRUITER:
+        if action in ("resubmit",):
+            if not is_owner:
+                _raise_process_error(db, order, user, data, "PERMISSION_DENIED",
+                                     "越权操作：您只能补正自己发起的借用单",
+                                     extra_detail={"created_by_id": order.created_by_id,
+                                                   "operator_id": user.id,
+                                                   "reason": "NOT_OWNER"})
+        elif action in ("cancel",):
+            if not is_owner:
+                _raise_process_error(db, order, user, data, "PERMISSION_DENIED",
+                                     "越权操作：您只能撤销自己发起的借用单",
+                                     extra_detail={"created_by_id": order.created_by_id,
+                                                   "operator_id": user.id,
+                                                   "reason": "NOT_OWNER"})
 
     needs_evidence = False
     # 动作-角色-状态映射
