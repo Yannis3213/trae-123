@@ -4,6 +4,14 @@ import AppLayout from "~/components/AppLayout";
 import { apiRequest } from "~/utils/api";
 import type { ImportRequest, WorkOrderImportItem, BatchResult } from "~/types";
 
+const ERROR_CODE_MAP: Record<string, { label: string; color: string }> = {
+  OVERWRITE_BLOCKED: { label: "覆盖请求拦截", color: "bg-red-100 text-red-700" },
+  DUPLICATE_LEDGER: { label: "重复台账", color: "bg-yellow-100 text-yellow-700" },
+  ONLINE_OFFLINE_CONFLICT: { label: "线上线下冲突", color: "bg-orange-100 text-orange-700" },
+  LEDGER_CREATE_ERROR: { label: "台账创建失败", color: "bg-red-100 text-red-700" },
+  ORDER_CREATE_ERROR: { label: "工单创建失败", color: "bg-red-100 text-red-700" },
+};
+
 export default function ImportPage() {
   const navigate = useNavigate();
   const [source, setSource] = useState("");
@@ -389,8 +397,19 @@ export default function ImportPage() {
                   </div>
                   <div className="mt-2 ml-9 text-sm text-gray-600">{item.message}</div>
                   {item.exceptionCode && (
-                    <div className="ml-9 text-xs text-gray-400 mt-1">
-                      错误码: {item.exceptionCode}
+                    <div className="ml-9 mt-2">
+                      <span
+                        className={`badge ${
+                          ERROR_CODE_MAP[item.exceptionCode]?.color ||
+                          "bg-gray-100 text-gray-700"
+                        }`}
+                      >
+                        {ERROR_CODE_MAP[item.exceptionCode]?.label ||
+                          item.exceptionCode}
+                      </span>
+                      <span className="ml-2 text-xs text-gray-400">
+                        ({item.exceptionCode})
+                      </span>
                     </div>
                   )}
                 </div>

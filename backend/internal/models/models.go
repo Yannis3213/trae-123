@@ -216,6 +216,35 @@ type ImportRequest struct {
 	Items   []WorkOrderImportItem    `json:"items"`
 }
 
+type BatchDetail struct {
+	ID             string            `json:"id"`
+	BatchNo        string            `json:"batchNo"`
+	Source         string            `json:"source"`
+	TotalCount     int               `json:"totalCount"`
+	SuccessCount   int               `json:"successCount"`
+	FailCount      int               `json:"failCount"`
+	ImportedAt     string            `json:"importedAt"`
+	Remarks        string            `json:"remarks"`
+	ImportedBy     string            `json:"importedBy"`
+	ImportedByName string            `json:"importedByName"`
+	Ledgers        []LedgerDetail    `json:"ledgers"`
+	Exceptions     []ExceptionReason `json:"exceptions"`
+	AuditNotes     []AuditNote       `json:"auditNotes"`
+}
+
+type LedgerDetail struct {
+	ID           string `json:"id"`
+	LedgerNo     string `json:"ledgerNo"`
+	OrderNo      string `json:"orderNo"`
+	SourceSystem string `json:"sourceSystem"`
+	ImportDiff   string `json:"importDiff"`
+	WorkOrderID  string `json:"workOrderId"`
+	Status       string `json:"status"`
+	StatusName   string `json:"statusName"`
+	CreatedAt    string `json:"createdAt"`
+	Success      bool   `json:"success"`
+}
+
 type WorkOrderImportItem struct {
 	LedgerNo       string `json:"ledgerNo"`
 	OrderNo        string `json:"orderNo"`
@@ -249,6 +278,7 @@ type ProcessingRecord struct {
 type AuditNote struct {
 	ID            string `json:"id"`
 	WorkOrderID   string `json:"workOrderId"`
+	BatchID       string `json:"batchId"`
 	Note          string `json:"note"`
 	Operator      string `json:"operator"`
 	OperatorName  string `json:"operatorName"`

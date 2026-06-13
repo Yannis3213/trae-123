@@ -233,6 +233,54 @@ export interface ImportRequest {
   items: WorkOrderImportItem[];
 }
 
+export interface BatchDetail {
+  id: string;
+  batchNo: string;
+  source: string;
+  totalCount: number;
+  successCount: number;
+  failCount: number;
+  importedAt: string;
+  remarks: string;
+  importedByName: string;
+  importDiff?: string;
+  ledgers: LedgerItem[];
+  exceptions: BatchException[];
+  auditNotes: BatchAuditNote[];
+}
+
+export interface BatchException {
+  id: string;
+  exceptionType: string;
+  exceptionCode: string;
+  reason: string;
+  module: string;
+  handlerName: string;
+  isResolved: number;
+  createdAt: string;
+}
+
+export interface BatchAuditNote {
+  id: string;
+  note: string;
+  operatorName: string;
+  operatorRole: string;
+  createdAt: string;
+}
+
+export interface LedgerItem {
+  id: string;
+  ledgerNo: string;
+  orderNo?: string;
+  sourceSystem: string;
+  importDiff: string;
+  workOrderId?: string;
+  status?: string;
+  statusName?: string;
+  createdAt: string;
+  success: boolean;
+}
+
 export const STATUS_MAP: Record<string, { label: string; color: string }> = {
   pending_review: { label: "待审核", color: "bg-yellow-100 text-yellow-800" },
   review_passed: { label: "审核通过", color: "bg-blue-100 text-blue-800" },

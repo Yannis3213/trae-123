@@ -46,6 +46,7 @@ func main() {
 
 		r.Post("/import", importHandler.Import)
 		r.Get("/import/batches", importHandler.GetBatches)
+		r.Get("/import/batches/{id}", importHandler.GetBatchDetail)
 		r.Get("/import/ledgers", importHandler.GetLedgers)
 	})
 

@@ -9,6 +9,7 @@ import (
 func seedData() {
 	seedUsers()
 	seedWorkOrders()
+	seedImportBatches()
 }
 
 func hashPassword(password string) string {
@@ -274,6 +275,149 @@ func seedWO004() {
 		"exc-004-1", "wo-004", "status_conflict", "RETURNED_FOR_CORRECTION", "工单已被退回补正，请先完善抢修派单的材料和证据后再提交", "status", "user-001", "window_staff")
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO exception_reasons (id, work_order_id, exception_type, exception_code, reason, module, handler, handler_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		"exc-004-2", "wo-004", "missing_material", "MISSING_DISPATCH", "缺少抢修派单信息：维修内容、材料使用明细、维修证据不全", "dispatch", "user-002", "meter_supervisor")
+
+	tx.Commit()
+}
+
+func seedImportBatches() {
+	seedBatch001()
+	seedBatch002()
+}
+
+func seedBatch001() {
+	tx, err := DB.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`
+		INSERT OR IGNORE INTO import_batches (id, batch_no, source, total_count, success_count, fail_count, imported_by, remarks)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, "batch-001", "BATCHSEED001", "线下台账导入", 2, 2, 0, "user-001", "历史数据迁移批次")
+	if err != nil {
+		log.Printf("Error seeding batch-001: %v", err)
+		return
+	}
+
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO work_orders (
+			id, order_no, status, version, is_overdue, is_timeout, due_date,
+			customer_name, customer_phone, customer_address,
+			report_source, report_content, leak_type, leak_location,
+			report_by, report_verified, current_handler,
+			batch_id
+		) VALUES (?, ?, 'pending_review', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'user-002', ?)
+	`, "wo-seed-001", "WO-SEED-001", "2024-06-15 18:00:00",
+		"张三", "13900139001", "朝阳区建国路88号",
+		"线下台账导入", "主管道漏水", "主管道漏损", "室外水表井",
+		"user-001", "batch-001")
+
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO work_orders (
+			id, order_no, status, version, is_overdue, is_timeout, due_date,
+			customer_name, customer_phone, customer_address,
+			report_source, report_content, leak_type, leak_location,
+			report_by, report_verified, current_handler,
+			batch_id
+		) VALUES (?, ?, 'pending_review', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'user-002', ?)
+	`, "wo-seed-002", "WO-SEED-002", "2024-06-16 18:00:00",
+		"李四", "13900139002", "海淀区中关村大街1号",
+		"线下台账导入", "厨房水龙头漏水", "龙头漏水", "室内厨房",
+		"user-001", "batch-001")
+
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO offline_ledgers (id, batch_id, ledger_no, source_system, original_data, import_diff, work_order_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "ledger-seed-001", "batch-001", "LEDGER-SEED-001", "线下台账系统",
+		`{"customer":"张三","address":"朝阳区建国路88号","leakType":"主管道漏损"}`,
+		"导入差异：来源系统=线下台账系统，原始数据=历史迁移数据1",
+		"wo-seed-001")
+
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO offline_ledgers (id, batch_id, ledger_no, source_system, original_data, import_diff, work_order_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "ledger-seed-002", "batch-001", "LEDGER-SEED-002", "线下台账系统",
+		`{"customer":"李四","address":"海淀区中关村大街1号","leakType":"龙头漏水"}`,
+		"导入差异：来源系统=线下台账系统，原始数据=历史迁移数据2",
+		"wo-seed-002")
+
+	_, _ = tx.Exec(`UPDATE work_orders SET ledger_id = 'ledger-seed-001' WHERE id = 'wo-seed-001'`)
+	_, _ = tx.Exec(`UPDATE work_orders SET ledger_id = 'ledger-seed-002' WHERE id = 'wo-seed-002'`)
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-001-1", "batch-001", "批次导入开始：共2条数据", "user-001", "window_staff")
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, work_order_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-seed-001-1", "wo-seed-001", "从批次BATCHSEED001导入创建，台账号LEDGER-SEED-001", "user-001", "window_staff")
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, work_order_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-seed-002-1", "wo-seed-002", "从批次BATCHSEED001导入创建，台账号LEDGER-SEED-002", "user-001", "window_staff")
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-001-2", "batch-001", "批次导入完成：成功2条，失败0条", "user-001", "window_staff")
+
+	tx.Commit()
+}
+
+func seedBatch002() {
+	tx, err := DB.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`
+		INSERT OR IGNORE INTO import_batches (id, batch_no, source, total_count, success_count, fail_count, imported_by, remarks)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, "batch-002", "BATCHSEED002", "Excel批量导入", 3, 1, 2, "user-001", "日常补录批次（含失败项）")
+	if err != nil {
+		log.Printf("Error seeding batch-002: %v", err)
+		return
+	}
+
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO work_orders (
+			id, order_no, status, version, is_overdue, is_timeout, due_date,
+			customer_name, customer_phone, customer_address,
+			report_source, report_content, leak_type, leak_location,
+			report_by, report_verified, current_handler,
+			batch_id
+		) VALUES (?, ?, 'pending_review', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'user-002', ?)
+	`, "wo-seed-003", "WO-SEED-003", "2024-06-17 18:00:00",
+		"王五", "13900139003", "西城区金融街15号",
+		"Excel批量导入", "消防栓漏水", "消防栓漏损", "室外人行道",
+		"user-001", "batch-002")
+
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO offline_ledgers (id, batch_id, ledger_no, source_system, original_data, import_diff, work_order_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "ledger-seed-003", "batch-002", "LEDGER-SEED-003", "Excel导入",
+		`{"customer":"王五","address":"西城区金融街15号","leakType":"消防栓漏损"}`,
+		"导入差异：来源系统=Excel导入，原始数据=日常补录数据3",
+		"wo-seed-003")
+
+	_, _ = tx.Exec(`UPDATE work_orders SET ledger_id = 'ledger-seed-003' WHERE id = 'wo-seed-003'`)
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-002-1", "batch-002", "批次导入开始：共3条数据", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, work_order_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-seed-003-1", "wo-seed-003", "从批次BATCHSEED002导入创建，台账号LEDGER-SEED-003", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO exception_reasons (id, work_order_id, batch_id, exception_type, exception_code, reason, module, handler, handler_role) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?)`,
+		"exc-batch-002-1", "", "batch-002", "duplicate", "DUPLICATE_LEDGER",
+		"离线台账LEDGER-SEED-001已存在，重复回填被拦截", "import", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO exception_reasons (id, work_order_id, batch_id, exception_type, exception_code, reason, module, handler, handler_role) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?)`,
+		"exc-batch-002-2", "", "batch-002", "import_conflict", "OVERWRITE_BLOCKED",
+		"覆盖请求被拦截：不允许覆盖已有数据", "import", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-002-2", "batch-002", "批次导入失败：台账号LEDGER-SEED-001重复回填被拦截", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-002-3", "batch-002", "覆盖请求被拦截：不允许覆盖已有数据", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-002-4", "batch-002", "批次导入完成：成功1条，失败2条", "user-001", "window_staff")
 
 	tx.Commit()
 }

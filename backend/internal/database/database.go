@@ -148,18 +148,20 @@ func createTables() {
 
 	CREATE TABLE IF NOT EXISTS audit_notes (
 		id TEXT PRIMARY KEY,
-		work_order_id TEXT NOT NULL,
+		work_order_id TEXT,
+		batch_id TEXT,
 		note TEXT NOT NULL,
 		operator TEXT NOT NULL,
 		operator_role TEXT NOT NULL,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY(work_order_id) REFERENCES work_orders(id),
+		FOREIGN KEY(batch_id) REFERENCES import_batches(id),
 		FOREIGN KEY(operator) REFERENCES users(id)
 	);
 
 	CREATE TABLE IF NOT EXISTS exception_reasons (
 		id TEXT PRIMARY KEY,
-		work_order_id TEXT NOT NULL,
+		work_order_id TEXT,
 		batch_id TEXT,
 		exception_type TEXT NOT NULL,
 		exception_code TEXT NOT NULL,
@@ -181,7 +183,9 @@ func createTables() {
 	CREATE INDEX IF NOT EXISTS idx_processing_records_order ON processing_records(work_order_id);
 	CREATE INDEX IF NOT EXISTS idx_attachments_order ON attachments(work_order_id);
 	CREATE INDEX IF NOT EXISTS idx_exception_reasons_order ON exception_reasons(work_order_id);
+	CREATE INDEX IF NOT EXISTS idx_exception_reasons_batch ON exception_reasons(batch_id);
 	CREATE INDEX IF NOT EXISTS idx_audit_notes_order ON audit_notes(work_order_id);
+	CREATE INDEX IF NOT EXISTS idx_audit_notes_batch ON audit_notes(batch_id);
 	`
 
 	_, err := DB.Exec(schema)

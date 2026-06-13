@@ -230,7 +230,7 @@ func createException(tx *sql.Tx, woID, batchID string, exType models.ExceptionTy
 	}
 	_, err := getExecer(tx).Exec(`
 		INSERT INTO exception_reasons (id, work_order_id, batch_id, exception_type, exception_code, reason, module, handler, handler_role)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), ?)
 	`, id, woID, batchID, exType, code, reason, module, handlerID, handlerRole)
 	return err
 }
@@ -241,6 +241,15 @@ func createAuditNote(tx *sql.Tx, woID, note string, user *models.User) error {
 		INSERT INTO audit_notes (id, work_order_id, note, operator, operator_role)
 		VALUES (?, ?, ?, ?, ?)
 	`, id, woID, note, user.ID, user.Role)
+	return err
+}
+
+func createBatchAuditNote(tx *sql.Tx, batchID string, note string, user *models.User) error {
+	id := newID()
+	_, err := getExecer(tx).Exec(`
+		INSERT INTO audit_notes (id, batch_id, note, operator, operator_role)
+		VALUES (?, ?, ?, ?, ?)
+	`, id, batchID, note, user.ID, user.Role)
 	return err
 }
 

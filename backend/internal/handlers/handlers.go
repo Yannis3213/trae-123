@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -286,4 +287,21 @@ func (h *ImportHandler) GetLedgers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	middleware.JSONResponse(w, http.StatusOK, ledgers)
+}
+
+func (h *ImportHandler) GetBatchDetail(w http.ResponseWriter, r *http.Request) {
+	user := middleware.GetCurrentUser(r.Context())
+	batchID := chi.URLParam(r, "id")
+
+	detail, err := h.importService.GetBatchDetail(batchID, user)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			middleware.ErrorResponse(w, http.StatusNotFound, "批次不存在", "BATCH_NOT_FOUND")
+			return
+		}
+		middleware.ErrorResponse(w, http.StatusInternalServerError, err.Error(), "QUERY_FAILED")
+		return
+	}
+
+	middleware.JSONResponse(w, http.StatusOK, detail)
 }

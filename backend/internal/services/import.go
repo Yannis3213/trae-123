@@ -1,7 +1,7 @@
 package services
 
 import (
-	"database/sql"
+	database_sql "database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -34,6 +34,8 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 	if err != nil {
 		return nil, err
 	}
+
+	_ = createBatchAuditNote(tx, batchID, fmt.Sprintf("批次导入开始：共%d条数据", len(req.Items)), user)
 
 	result := &models.BatchResult{
 		BatchID: batchID,
@@ -75,7 +77,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "OVERWRITE_BLOCKED"
 			_ = createException(tx, "", batchID, models.ExceptionImportConflict, "OVERWRITE_BLOCKED",
 				res.Message, "import", user)
-			_ = createAuditNote(tx, "", res.Message, user)
+			_ = createBatchAuditNote(tx, batchID, res.Message, user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -87,7 +89,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "DUPLICATE_LEDGER"
 			_ = createException(tx, "", batchID, models.ExceptionDuplicate, "DUPLICATE_LEDGER",
 				res.Message, "import", user)
-			_ = createAuditNote(tx, "", fmt.Sprintf("批次导入失败：台账号%s重复回填被拦截", item.LedgerNo), user)
+			_ = createBatchAuditNote(tx, batchID, fmt.Sprintf("批次导入失败：台账号%s重复回填被拦截", item.LedgerNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -99,7 +101,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "ONLINE_OFFLINE_CONFLICT"
 			_ = createException(tx, "", batchID, models.ExceptionOnlineOffline, "ONLINE_OFFLINE_CONFLICT",
 				res.Message, "import", user)
-			_ = createAuditNote(tx, "", fmt.Sprintf("批次导入失败：工单号%s线上线下冲突被拦截", item.OrderNo), user)
+			_ = createBatchAuditNote(tx, batchID, fmt.Sprintf("批次导入失败：工单号%s线上线下冲突被拦截", item.OrderNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -115,6 +117,28 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 		importDiff := fmt.Sprintf("导入差异：来源系统=%s，原始数据=%v", item.SourceSystem, item.OriginalData)
 
 		_, err = tx.Exec(`
+			INSERT INTO work_orders (
+				id, order_no, status, version, is_overdue, is_timeout, due_date,
+				customer_name, customer_phone, customer_address,
+				report_source, report_content, leak_type, leak_location,
+				report_by, report_verified, current_handler,
+				batch_id
+			) VALUES (?, ?, 'pending_review', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'user-002', ?)
+		`, woID, orderNo, item.DueDate,
+			item.CustomerName, item.CustomerPhone, item.CustomerAddress,
+			item.ReportSource, item.ReportContent, item.LeakType, item.LeakLocation,
+			user.ID, batchID)
+
+		if err != nil {
+			res.Success = false
+			res.Message = "工单创建失败：" + err.Error()
+			res.ExceptionCode = "ORDER_CREATE_ERROR"
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
+
+		_, err = tx.Exec(`
 			INSERT INTO offline_ledgers (id, batch_id, ledger_no, source_system, original_data, import_diff, work_order_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 		`, ledgerID, batchID, item.LedgerNo, item.SourceSystem, item.OriginalData, importDiff, woID)
@@ -128,27 +152,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			continue
 		}
 
-		_, err = tx.Exec(`
-			INSERT INTO work_orders (
-				id, order_no, status, version, is_overdue, is_timeout, due_date,
-				customer_name, customer_phone, customer_address,
-				report_source, report_content, leak_type, leak_location,
-				report_by, report_verified, current_handler,
-				batch_id, ledger_id
-			) VALUES (?, ?, 'pending_review', 1, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'user-002', ?, ?)
-		`, woID, orderNo, item.DueDate,
-			item.CustomerName, item.CustomerPhone, item.CustomerAddress,
-			item.ReportSource, item.ReportContent, item.LeakType, item.LeakLocation,
-			user.ID, batchID, ledgerID)
-
-		if err != nil {
-			res.Success = false
-			res.Message = "工单创建失败：" + err.Error()
-			res.ExceptionCode = "ORDER_CREATE_ERROR"
-			result.Items = append(result.Items, res)
-			failCount++
-			continue
-		}
+		_, _ = tx.Exec(`UPDATE work_orders SET ledger_id = ? WHERE id = ?`, ledgerID, woID)
 
 		_ = createProcessingRecord(tx, woID, "import_create", string(models.ModuleReport), "", "pending_review", user, nil,
 			fmt.Sprintf("批次导入创建工单：批次号=%s，台账号=%s", batchNo, item.LedgerNo))
@@ -170,6 +174,8 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 	if err != nil {
 		return nil, err
 	}
+
+	_ = createBatchAuditNote(tx, batchID, fmt.Sprintf("批次导入完成：成功%d条，失败%d条", successCount, failCount), user)
 
 	if err = tx.Commit(); err != nil {
 		return nil, err
@@ -241,7 +247,7 @@ func (s *ImportService) GetLedgerList(batchID string, user *models.User) ([]map[
 
 	ledgers := []map[string]interface{}{}
 	for rows.Next() {
-		var id, ledgerNo, sourceSystem, importDiff, workOrderID, createdAt, orderNo, status, batchNo sql.NullString
+		var id, ledgerNo, sourceSystem, importDiff, workOrderID, createdAt, orderNo, status, batchNo database_sql.NullString
 		err := rows.Scan(&id, &ledgerNo, &sourceSystem, &importDiff, &workOrderID, &createdAt, &orderNo, &status, &batchNo)
 		if err != nil {
 			continue
@@ -264,4 +270,124 @@ func (s *ImportService) GetLedgerList(batchID string, user *models.User) ([]map[
 		})
 	}
 	return ledgers, nil
+}
+
+func (s *ImportService) GetBatchDetail(batchID string, user *models.User) (*models.BatchDetail, error) {
+	batch := &models.BatchDetail{}
+	var importedBy, importedAt, remarks database_sql.NullString
+	var totalCount, successCount, failCount database_sql.NullInt64
+
+	err := database.DB.QueryRow(`
+		SELECT ib.id, ib.batch_no, ib.source, ib.total_count, ib.success_count, ib.fail_count,
+		       ib.imported_at, ib.remarks, ib.imported_by, u.name
+		FROM import_batches ib
+		LEFT JOIN users u ON ib.imported_by = u.id
+		WHERE ib.id = ?
+	`, batchID).Scan(&batch.ID, &batch.BatchNo, &batch.Source, &totalCount, &successCount,
+		&failCount, &importedAt, &remarks, &importedBy, &batch.ImportedByName)
+
+	if err != nil {
+		return nil, err
+	}
+
+	batch.TotalCount = int(totalCount.Int64)
+	batch.SuccessCount = int(successCount.Int64)
+	batch.FailCount = int(failCount.Int64)
+	batch.ImportedAt = importedAt.String
+	batch.Remarks = remarks.String
+	batch.ImportedBy = importedBy.String
+
+	ledgerRows, err := database.DB.Query(`
+		SELECT ol.id, ol.ledger_no, ol.source_system, ol.import_diff, ol.work_order_id, ol.created_at,
+		       wo.order_no, wo.status
+		FROM offline_ledgers ol
+		LEFT JOIN work_orders wo ON ol.work_order_id = wo.id
+		WHERE ol.batch_id = ?
+		ORDER BY ol.created_at DESC
+	`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer ledgerRows.Close()
+
+	ledgers := []models.LedgerDetail{}
+	for ledgerRows.Next() {
+		var l models.LedgerDetail
+		var orderNo, status, workOrderID database_sql.NullString
+		err := ledgerRows.Scan(&l.ID, &l.LedgerNo, &l.SourceSystem, &l.ImportDiff,
+			&workOrderID, &l.CreatedAt, &orderNo, &status)
+		if err != nil {
+			continue
+		}
+		l.OrderNo = orderNo.String
+		l.WorkOrderID = workOrderID.String
+		l.Status = status.String
+		l.StatusName = models.Status(status.String).Name()
+		l.Success = workOrderID.Valid && workOrderID.String != ""
+		ledgers = append(ledgers, l)
+	}
+	batch.Ledgers = ledgers
+
+	exRows, err := database.DB.Query(`
+		SELECT er.id, er.exception_type, er.exception_code, er.reason, er.module,
+		       er.handler, er.is_resolved, er.created_at, u.name
+		FROM exception_reasons er
+		LEFT JOIN users u ON er.handler = u.id
+		WHERE er.batch_id = ?
+		ORDER BY er.created_at DESC
+	`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer exRows.Close()
+
+	exceptions := []models.ExceptionReason{}
+	for exRows.Next() {
+		var e models.ExceptionReason
+		var handler database_sql.NullString
+		var handlerName database_sql.NullString
+		err := exRows.Scan(&e.ID, &e.ExceptionType, &e.ExceptionCode, &e.Reason, &e.Module,
+			&handler, &e.IsResolved, &e.CreatedAt, &handlerName)
+		if err != nil {
+			continue
+		}
+		e.Handler = handler.String
+		e.HandlerName = handlerName.String
+		e.BatchID = batchID
+		exceptions = append(exceptions, e)
+	}
+	batch.Exceptions = exceptions
+
+	auditRows, err := database.DB.Query(`
+		SELECT an.id, an.note, an.operator, an.operator_role, an.created_at, u.name
+		FROM audit_notes an
+		LEFT JOIN users u ON an.operator = u.id
+		WHERE an.batch_id = ?
+		ORDER BY an.created_at ASC
+	`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer auditRows.Close()
+
+	auditNotes := []models.AuditNote{}
+	for auditRows.Next() {
+		var a models.AuditNote
+		var operator database_sql.NullString
+		var operatorRole database_sql.NullString
+		var operatorName database_sql.NullString
+		err := auditRows.Scan(&a.ID, &a.Note, &operator, &operatorRole, &a.CreatedAt, &operatorName)
+		if err != nil {
+			continue
+		}
+		a.Operator = operator.String
+		a.OperatorName = operatorName.String
+		a.OperatorRole = operatorRole.String
+		a.OperatorRoleName = models.Role(a.OperatorRole).Name()
+		a.BatchID = batchID
+		auditNotes = append(auditNotes, a)
+	}
+	batch.AuditNotes = auditNotes
+
+	return batch, nil
 }

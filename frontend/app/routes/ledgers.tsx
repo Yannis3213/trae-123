@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, Fragment } from "react";
 import AppLayout from "~/components/AppLayout";
 import { apiRequest } from "~/utils/api";
 import { STATUS_MAP } from "~/types";
+import type {
+  BatchDetail,
+  BatchException,
+  BatchAuditNote,
+  LedgerItem,
+} from "~/types";
 
 interface Ledger {
   id: string;
@@ -28,12 +34,24 @@ interface Batch {
   importedByName: string;
 }
 
+const ERROR_CODE_MAP: Record<string, { label: string; color: string }> = {
+  OVERWRITE_BLOCKED: { label: "覆盖请求拦截", color: "bg-red-100 text-red-700" },
+  DUPLICATE_LEDGER: { label: "重复台账", color: "bg-yellow-100 text-yellow-700" },
+  ONLINE_OFFLINE_CONFLICT: { label: "线上线下冲突", color: "bg-orange-100 text-orange-700" },
+  LEDGER_CREATE_ERROR: { label: "台账创建失败", color: "bg-red-100 text-red-700" },
+  ORDER_CREATE_ERROR: { label: "工单创建失败", color: "bg-red-100 text-red-700" },
+};
+
 export default function LedgersPage() {
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"ledgers" | "batches">("ledgers");
   const [selectedBatch, setSelectedBatch] = useState("");
+  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [batchDetail, setBatchDetail] = useState<BatchDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<"ledgers" | "exceptions" | "audit">("ledgers");
 
   const loadData = async () => {
     setLoading(true);
@@ -48,6 +66,30 @@ export default function LedgersPage() {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadBatchDetail = async (batchId: string) => {
+    setDetailLoading(true);
+    try {
+      const data = await apiRequest<BatchDetail>(`/import/batches/${batchId}`);
+      setBatchDetail(data);
+    } catch (err: any) {
+      console.error(err);
+      setBatchDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const toggleBatchExpand = (batchId: string) => {
+    if (expandedBatchId === batchId) {
+      setExpandedBatchId(null);
+      setBatchDetail(null);
+    } else {
+      setExpandedBatchId(batchId);
+      setDetailTab("ledgers");
+      loadBatchDetail(batchId);
     }
   };
 
@@ -68,6 +110,210 @@ export default function LedgersPage() {
       default:
         return "bg-gray-100 text-gray-800";
     }
+  };
+
+  const getErrorCodeBadge = (code: string) => {
+    const info = ERROR_CODE_MAP[code];
+    if (info) {
+      return { label: info.label, color: info.color };
+    }
+    return { label: code, color: "bg-gray-100 text-gray-700" };
+  };
+
+  const renderDetailContent = () => {
+    if (detailLoading) {
+      return (
+        <div className="text-center py-8 text-gray-500">加载中...</div>
+      );
+    }
+
+    if (!batchDetail) {
+      return (
+        <div className="text-center py-8 text-gray-400">
+          暂无详细数据（后端接口待实现）
+        </div>
+      );
+    }
+
+    if (detailTab === "ledgers") {
+      const items = batchDetail.ledgers || [];
+      return (
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>台账号</th>
+                <th>工单号</th>
+                <th>来源系统</th>
+                <th>状态</th>
+                <th>导入差异</th>
+                <th>导入时间</th>
+                <th>结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="text-center py-6 text-gray-500">
+                    暂无台账数据
+                  </td>
+                </tr>
+              ) : (
+                items.map((item: LedgerItem) => (
+                  <tr key={item.id}>
+                    <td>
+                      <span className="font-mono">{item.ledgerNo}</span>
+                    </td>
+                    <td>
+                      {item.orderNo ? (
+                        <span className="font-mono text-water-600">
+                          {item.orderNo}
+                        </span>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+                    <td>{item.sourceSystem || "-"}</td>
+                    <td>
+                      {item.status ? (
+                        <span
+                          className={`badge ${getStatusBadgeClass(item.status)}`}
+                        >
+                          {STATUS_MAP[item.status]?.label || item.statusName || item.status}
+                        </span>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+                    <td className="max-w-xs">
+                      <div className="text-xs text-gray-600 truncate" title={item.importDiff}>
+                        {item.importDiff || "-"}
+                      </div>
+                    </td>
+                    <td className="text-sm text-gray-500">
+                      {item.createdAt}
+                    </td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          item.success
+                            ? "bg-green-100 text-green-700"
+                            : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        {item.success ? "成功" : "失败"}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    if (detailTab === "exceptions") {
+      const exceptions = batchDetail.exceptions || [];
+      return (
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>异常类型</th>
+                <th>错误码</th>
+                <th>原因</th>
+                <th>模块</th>
+                <th>处理人</th>
+                <th>状态</th>
+                <th>时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              {exceptions.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="text-center py-6 text-gray-500">
+                    暂无异常记录
+                  </td>
+                </tr>
+              ) : (
+                exceptions.map((ex: BatchException) => {
+                  const badge = getErrorCodeBadge(ex.exceptionCode);
+                  return (
+                    <tr key={ex.id}>
+                      <td>{ex.exceptionType || "-"}</td>
+                      <td>
+                        <span className={`badge ${badge.color}`}>
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="max-w-xs">
+                        <div className="text-sm truncate" title={ex.reason}>
+                          {ex.reason || "-"}
+                        </div>
+                      </td>
+                      <td>{ex.module || "-"}</td>
+                      <td>{ex.handlerName || "-"}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            ex.isResolved === 1
+                              ? "bg-green-100 text-green-700"
+                              : "bg-yellow-100 text-yellow-700"
+                          }`}
+                        >
+                          {ex.isResolved === 1 ? "已解决" : "未解决"}
+                        </span>
+                      </td>
+                      <td className="text-sm text-gray-500">
+                        {ex.createdAt}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    if (detailTab === "audit") {
+      const notes = batchDetail.auditNotes || [];
+      return (
+        <div className="space-y-3">
+          {notes.length === 0 ? (
+            <div className="text-center py-6 text-gray-500">
+              暂无审计记录
+            </div>
+          ) : (
+            notes.map((note: BatchAuditNote) => (
+              <div
+                key={note.id}
+                className="p-4 bg-gray-50 rounded-lg border border-gray-200"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-gray-900">
+                      {note.operatorName}
+                    </span>
+                    <span className="text-xs text-gray-500 bg-gray-200 px-2 py-0.5 rounded">
+                      {note.operatorRole || "-"}
+                    </span>
+                  </div>
+                  <span className="text-sm text-gray-500">
+                    {note.createdAt}
+                  </span>
+                </div>
+                <div className="text-sm text-gray-700">{note.note}</div>
+              </div>
+            ))
+          )}
+        </div>
+      );
+    }
+
+    return null;
   };
 
   return (
@@ -209,6 +455,7 @@ export default function LedgersPage() {
                 <table className="table">
                   <thead>
                     <tr>
+                      <th className="w-10"></th>
                       <th>批次号</th>
                       <th>来源</th>
                       <th>总数</th>
@@ -223,49 +470,109 @@ export default function LedgersPage() {
                   <tbody>
                     {batches.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="text-center py-8 text-gray-500">
+                        <td colSpan={10} className="text-center py-8 text-gray-500">
                           暂无批次数据
                         </td>
                       </tr>
                     ) : (
                       batches.map((batch) => (
-                        <tr key={batch.id}>
-                          <td>
-                            <button
-                              className="font-mono text-water-600 hover:text-water-800"
-                              onClick={() => {
-                                setSelectedBatch(batch.id);
-                                setActiveTab("ledgers");
-                              }}
-                            >
-                              {batch.batchNo}
-                            </button>
-                          </td>
-                          <td>{batch.source}</td>
-                          <td>{batch.totalCount}</td>
-                          <td className="text-green-600 font-medium">
-                            {batch.successCount}
-                          </td>
-                          <td className="text-red-600 font-medium">
-                            {batch.failCount}
-                          </td>
-                          <td>
-                            {batch.totalCount > 0
-                              ? (
-                                  (batch.successCount / batch.totalCount) *
-                                  100
-                                ).toFixed(1)
-                              : 0}
-                            %
-                          </td>
-                          <td>{batch.importedByName}</td>
-                          <td className="text-sm text-gray-500">
-                            {batch.importedAt}
-                          </td>
-                          <td className="text-sm text-gray-500 max-w-xs truncate">
-                            {batch.remarks || "-"}
-                          </td>
-                        </tr>
+                        <Fragment key={batch.id}>
+                          <tr
+                            className="cursor-pointer"
+                            onClick={() => toggleBatchExpand(batch.id)}
+                          >
+                            <td>
+                              <span
+                                className={`inline-block transition-transform ${
+                                  expandedBatchId === batch.id ? "rotate-90" : ""
+                                }`}
+                              >
+                                ▶
+                              </span>
+                            </td>
+                            <td>
+                              <button
+                                className="font-mono text-water-600 hover:text-water-800"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedBatch(batch.id);
+                                  setActiveTab("ledgers");
+                                }}
+                              >
+                                {batch.batchNo}
+                              </button>
+                            </td>
+                            <td>{batch.source}</td>
+                            <td>{batch.totalCount}</td>
+                            <td className="text-green-600 font-medium">
+                              {batch.successCount}
+                            </td>
+                            <td className="text-red-600 font-medium">
+                              {batch.failCount}
+                            </td>
+                            <td>
+                              {batch.totalCount > 0
+                                ? (
+                                    (batch.successCount / batch.totalCount) *
+                                    100
+                                  ).toFixed(1)
+                                : 0}
+                              %
+                            </td>
+                            <td>{batch.importedByName}</td>
+                            <td className="text-sm text-gray-500">
+                              {batch.importedAt}
+                            </td>
+                            <td className="text-sm text-gray-500 max-w-xs truncate">
+                              {batch.remarks || "-"}
+                            </td>
+                          </tr>
+                          {expandedBatchId === batch.id && (
+                            <tr>
+                              <td colSpan={10} className="p-0">
+                                <div className="bg-gray-50 border-t border-b border-gray-200">
+                                  <div className="px-6 py-3 border-b border-gray-200 bg-white">
+                                    <div className="flex gap-4">
+                                      <button
+                                        className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
+                                          detailTab === "ledgers"
+                                            ? "bg-water-50 text-water-700"
+                                            : "text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                                        }`}
+                                        onClick={() => setDetailTab("ledgers")}
+                                      >
+                                        📋 台账明细
+                                      </button>
+                                      <button
+                                        className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
+                                          detailTab === "exceptions"
+                                            ? "bg-water-50 text-water-700"
+                                            : "text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                                        }`}
+                                        onClick={() => setDetailTab("exceptions")}
+                                      >
+                                        ⚠️ 失败异常
+                                      </button>
+                                      <button
+                                        className={`px-4 py-2 rounded-lg font-medium text-sm transition-colors ${
+                                          detailTab === "audit"
+                                            ? "bg-water-50 text-water-700"
+                                            : "text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                                        }`}
+                                        onClick={() => setDetailTab("audit")}
+                                      >
+                                        📝 审计记录
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="p-6">
+                                    {renderDetailContent()}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       ))
                     )}
                   </tbody>
