@@ -1,0 +1,101 @@
+{
+  "build_id": "586301183d675324dda54e69115255f3e19e84a0",
+  "files": {
+    "island-roleswitcher.js": [
+      "chunk-YDJHE36R.js",
+      "chunk-LWR7R7UD.js",
+      "chunk-GCTXQI7P.js",
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-statistics.js": [
+      "chunk-GCTXQI7P.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-warningqueue.js": [
+      "chunk-LWR7R7UD.js",
+      "chunk-GCTXQI7P.js",
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "main.js": [
+      "chunk-D4CPDDRE.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "deserializer.js": [],
+    "signals.js": [
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-batchresult.js": [
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-loginform.js": [
+      "chunk-LWR7R7UD.js",
+      "chunk-GCTXQI7P.js",
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-orderdetail.js": [
+      "chunk-YDJHE36R.js",
+      "chunk-LWR7R7UD.js",
+      "chunk-GCTXQI7P.js",
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-orderform.js": [
+      "chunk-GCTXQI7P.js",
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "island-orderlist.js": [
+      "chunk-YDJHE36R.js",
+      "chunk-LWR7R7UD.js",
+      "chunk-GCTXQI7P.js",
+      "chunk-FICZAZUK.js",
+      "chunk-D4CPDDRE.js",
+      "chunk-NWW5PF2J.js",
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "chunk-YDJHE36R.js": [],
+    "chunk-LWR7R7UD.js": [
+      "chunk-FICZAZUK.js"
+    ],
+    "chunk-GCTXQI7P.js": [],
+    "chunk-FICZAZUK.js": [
+      "chunk-KGZKDHPL.js",
+      "chunk-J3IAKXSU.js"
+    ],
+    "chunk-D4CPDDRE.js": [],
+    "chunk-NWW5PF2J.js": [
+      "chunk-J3IAKXSU.js"
+    ],
+    "chunk-KGZKDHPL.js": [
+      "chunk-J3IAKXSU.js"
+    ],
+    "chunk-J3IAKXSU.js": [],
+    "metafile.json": []
+  }
+}
