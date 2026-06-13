@@ -26,7 +26,7 @@ WORKFLOW_TRANSITIONS: Dict[PurchaseOrderStatus, Dict[str, Tuple[PurchaseOrderSta
         "fail_inspection": (PurchaseOrderStatus.RETURNED_FOR_CORRECTION, [UserRole.REVIEWER, UserRole.REGISTRAR]),
     },
     PurchaseOrderStatus.INSPECTION_PASSED: {
-        "confirm_shelved": (PurchaseOrderStatus.SHELVED, [UserRole.REGISTRAR, UserRole.REVIEWER]),
+        "confirm_shelved": (PurchaseOrderStatus.SHELVED, [UserRole.REGISTRAR, UserRole.REVIEWER, UserRole.DIRECTOR]),
     },
     PurchaseOrderStatus.SHELVED: {
         "archive": (PurchaseOrderStatus.ARCHIVED, [UserRole.DIRECTOR]),
@@ -90,7 +90,7 @@ ACTIONS_REQUIRING_CURRENT_HANDLER = {
 
 DIRECTOR_ACTIONS = {"archive"}
 REVIEWER_ACTIONS = {"accept", "return_for_correction", "reject", "start_purchasing", "mark_delivered",
-                    "pass_inspection", "fail_inspection", "confirm_shelved"}
+                    "pass_inspection", "fail_inspection"}
 
 ROLE_NAMES_CN = {
     UserRole.REGISTRAR: "图书采购登记员",

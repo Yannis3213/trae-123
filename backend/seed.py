@@ -262,14 +262,14 @@ try:
                        created_at=today - timedelta(days=5))
     db.add(audit3)
 
-    print("  [单据4] 状态冲突测试 - 验收通过待上架，有异常记录")
+    print("  [单据4] 状态冲突测试 - 验收通过待上架（馆长作为当前处理人）")
     order4 = PurchaseOrder(
         order_no=f"PO-{today.strftime('%Y%m%d')}-004",
         title="经济管理类教师参考用书",
-        description="采购经济管理学院教师科研和教学参考用书。",
+        description="采购经济管理学院教师科研和教学参考用书。已验收通过，馆长可直接上架并归档。",
         status=PurchaseOrderStatus.INSPECTION_PASSED,
         priority=Priority.LOW,
-        current_handler_id=registrar.id,
+        current_handler_id=director.id,
         responsible_person_id=registrar2.id,
         deadline=today + timedelta(days=1),
         book_count=20,
@@ -278,8 +278,8 @@ try:
         has_attachment=True,
         has_evidence=True,
         exception_tag=None,
-        inspection_result="图书验收合格，共20册，品相良好，无破损。",
-        version=7,
+        inspection_result="图书验收合格，共20册，品相良好，无破损。ISBN、书名、数量与采购清单一致。",
+        version=8,
         created_at=today - timedelta(days=30),
         updated_at=today - timedelta(hours=12)
     )
@@ -360,20 +360,37 @@ try:
             db.add(att)
 
     os.makedirs(f"attachments/{order4.id}", exist_ok=True)
-    for suffix in ["需求单.pdf", "报价单.xlsx", "验收单.pdf"]:
-        fname = f"attachments/{order4.id}/单据4_{suffix}"
+    attachments4 = [
+        ("单据4_需求单.pdf", None),
+        ("单据4_报价单.xlsx", None),
+        ("单据4_验收单.pdf", "inspection"),
+        ("单据4_上架确认单.pdf", "shelf"),
+        ("单据4_归档清单.pdf", "archive"),
+    ]
+    for suffix, evidence_type in attachments4:
+        fname = f"attachments/{order4.id}/{suffix}"
         with open(fname, "w") as f:
-            f.write(f"Fake attachment for order {order4.id}: {suffix}\n")
-        evidence_type = "inspection" if "验收" in suffix else None
+            f.write(f"Fake attachment for order {order4.id}: {suffix} (evidence_type={evidence_type})\n")
         att = Attachment(
             order_id=order4.id,
-            filename=f"单据4_{suffix}",
+            filename=suffix,
             file_path=fname,
             file_size=1024,
-            uploaded_by=registrar2.id,
+            uploaded_by=registrar2.id if evidence_type is None else reviewer.id if evidence_type == "inspection" else director.id,
             evidence_type=evidence_type
         )
         db.add(att)
+
+    audit4 = [
+        AuditNote(order_id=order4.id, author_id=reviewer.id,
+                  content="第一次退回因缺少教师需求单，补正后重新提交，材料已齐全。",
+                  created_at=today - timedelta(days=22)),
+        AuditNote(order_id=order4.id, author_id=reviewer.id,
+                  content="验收完成：20册图书逐项核对ISBN、数量、品相，全部合格。验收单已上传。",
+                  created_at=today - timedelta(hours=12)),
+    ]
+    for a in audit4:
+        db.add(a)
 
     db.commit()
 

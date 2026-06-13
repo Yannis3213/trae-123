@@ -128,13 +128,16 @@ export default function OrderList() {
       actions.push({ value: 'start_purchasing', label: '批量开始采购' })
       actions.push({ value: 'mark_delivered', label: '批量到馆登记' })
       actions.push({ value: 'pass_inspection', label: '批量验收通过' })
+      actions.push({ value: 'confirm_shelved', label: '批量上架确认' })
     }
     if (user.role === 'registrar') {
       actions.push({ value: 'submit', label: '批量提交' })
       actions.push({ value: 'resubmit', label: '批量重新提交' })
+      actions.push({ value: 'pass_inspection', label: '批量验收通过' })
       actions.push({ value: 'confirm_shelved', label: '批量上架确认' })
     }
     if (user.role === 'director') {
+      actions.push({ value: 'confirm_shelved', label: '批量上架确认' })
       actions.push({ value: 'archive', label: '批量归档' })
     }
     return actions
