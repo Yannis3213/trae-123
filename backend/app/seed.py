@@ -410,4 +410,67 @@ def seed_data(db: Session):
         registered_at=passed_order.updated_at,
     ))
 
+    # ========== 演示拦截场景：模拟 5 类异常拦截的 audit_notes ==========
+    interception_orders = [
+        # 版本冲突：用 #1 验收通过单（用户拿 v1 提交 v4）
+        (created_orders[0], xw01, "VERSION_CONFLICT",
+         "版本冲突：您提交的版本为v1，当前单据已更新至v4，请刷新后重试",
+         {"request_version": 1, "current_version": 4, "expected_version": 4}),
+        # 越权：用 #3 临期待验收单（招生顾问尝试验收）
+        (created_orders[2], zs01, "PERMISSION_DENIED",
+         "越权操作：您只能处理自己发起的借用单",
+         {"operator_id": zs01.id, "created_by_id": created_orders[2].created_by_id,
+          "current_handler_id": created_orders[2].current_handler_id}),
+        # 状态冲突：用 #7 已接单状态冲突单（尝试验收通过）
+        (created_orders[6], xw01, "STATUS_CONFLICT",
+         "状态冲突：当前单据为【已接单】，acceptance_pass 要求从【待验收】开始流转",
+         {"expected_from_status": "待验收", "actual_status": "已接单"}),
+        # 缺证据：用 #2 缺材料单（教务尝试确认使用无证据）
+        (created_orders[1], jw01, "MISSING_EVIDENCE",
+         "缺少必要的证据材料（实训方案/签到/照片等）",
+         {"request_evidence_count": 0, "action": "confirm_use"}),
+        # 退回缺原因：用 #1 单（教务尝试退回但不填原因）
+        (created_orders[0], jw01, "MISSING_REASON",
+         "退回必须填写退回意见和补正原因",
+         {"request_return_opinion": "", "request_rectification": ""}),
+    ]
+    base_t = datetime.datetime.now()
+    for i, (o, usr, code, msg, extra) in enumerate(interception_orders):
+        note_type_map = {
+            "VERSION_CONFLICT": "异常拦截-版本冲突",
+            "PERMISSION_DENIED": "异常拦截-越权操作",
+            "ROLE_MISMATCH": "异常拦截-角色不匹配",
+            "STATUS_CONFLICT": "异常拦截-状态冲突",
+            "MISSING_EVIDENCE": "异常拦截-缺证据/缺原因",
+            "UNKNOWN_ACTION": "异常拦截-未知动作",
+            "MISSING_REASON": "异常拦截-退回缺原因",
+        }
+        detail = {
+            "error_code": code,
+            "error_message": msg,
+            "operator": {"id": usr.id, "username": usr.username,
+                         "full_name": usr.full_name, "role": usr.role.value},
+            "request_action": {
+                "VERSION_CONFLICT": "acceptance_pass",
+                "PERMISSION_DENIED": "acceptance_pass",
+                "STATUS_CONFLICT": "acceptance_pass",
+                "MISSING_EVIDENCE": "confirm_use",
+                "MISSING_REASON": "return_rectify",
+            }.get(code, "process"),
+            "request_version": extra.get("request_version", 1),
+            "current_version": o.version,
+            "current_status": o.status.value,
+            "order_no": o.order_no,
+            "timestamp": (base_t - datetime.timedelta(minutes=30 - i * 7)).isoformat(),
+        }
+        detail.update(extra)
+        db.add(AuditNote(
+            order_id=o.id,
+            note_type=note_type_map.get(code, f"异常拦截-{code}"),
+            content=msg,
+            detail=detail,
+            created_by=f"{usr.full_name}(拦截)",
+            created_at=base_t - datetime.timedelta(minutes=30 - i * 7),
+        ))
+
     db.commit()

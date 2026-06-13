@@ -181,31 +181,79 @@ def create_order(db: Session, data: OrderCreate, user: AuthUser) -> EquipmentBor
 
 
 class ProcessError(Exception):
-    def __init__(self, message: str, code: str = "PROCESS_ERROR"):
+    def __init__(self, message: str, code: str = "PROCESS_ERROR", audit_detail: dict = None):
         super().__init__(message)
         self.message = message
         self.code = code
+        self.audit_detail = audit_detail or {}
 
 
-def validate_process(order: EquipmentBorrowOrder, data: OrderProcessReq, user: AuthUser, db: Session) -> Tuple[str, OrderStatus, OrderStatus]:
+def _raise_process_error(db: Session, order: EquipmentBorrowOrder, user: AuthUser,
+                         data: OrderProcessReq, code: str, message: str,
+                         extra_detail: dict = None) -> None:
+    """统一拦截：写入审计备注后抛出 ProcessError，追溯闭环。"""
+    import datetime as _dt
+    detail = {
+        "error_code": code,
+        "error_message": message,
+        "operator": {"id": user.id, "username": user.username,
+                     "full_name": user.full_name, "role": user.role.value},
+        "request_action": data.action,
+        "request_version": data.version,
+        "current_version": order.version,
+        "current_status": order.status.value,
+        "order_no": order.order_no,
+        "timestamp": _dt.datetime.now().isoformat(),
+    }
+    if data.comment:
+        detail["request_comment"] = data.comment
+    if data.rectification_reason:
+        detail["request_rectification"] = data.rectification_reason
+    if data.return_opinion:
+        detail["request_return_opinion"] = data.return_opinion
+    if data.evidence_urls:
+        detail["request_evidence_count"] = len(data.evidence_urls)
+    if extra_detail:
+        detail.update(extra_detail)
+    note_type_map = {
+        "VERSION_CONFLICT": "异常拦截-版本冲突",
+        "PERMISSION_DENIED": "异常拦截-越权操作",
+        "ROLE_MISMATCH": "异常拦截-角色不匹配",
+        "STATUS_CONFLICT": "异常拦截-状态冲突",
+        "MISSING_EVIDENCE": "异常拦截-缺证据/缺原因",
+        "UNKNOWN_ACTION": "异常拦截-未知动作",
+        "MISSING_REASON": "异常拦截-退回缺原因",
+    }
+    note_type = note_type_map.get(code, f"异常拦截-{code}")
+    add_audit(db, order.id, note_type, message, detail, created_by=f"{user.full_name}(拦截)")
+    db.commit()
+    raise ProcessError(message, code=code, audit_detail=detail)
+
+
+def validate_process(order: EquipmentBorrowOrder, data: OrderProcessReq, user: AuthUser, db: Session) -> Tuple[str, OrderStatus, OrderStatus, bool, bool, bool]:
     role = user.role
     action = data.action
     current_status = order.status
 
     if data.version != order.version:
-        raise ProcessError(
-            f"版本冲突：您提交的版本为v{data.version}，当前单据已更新至v{order.version}，请刷新后重试",
-            code="VERSION_CONFLICT",
-        )
+        _raise_process_error(db, order, user, data, "VERSION_CONFLICT",
+                             f"版本冲突：您提交的版本为v{data.version}，当前单据已更新至v{order.version}，请刷新后重试",
+                             extra_detail={"expected_version": order.version})
 
     if order.created_by_id != user.id and order.current_handler_id != user.id:
+        msg = None
         if role == RoleEnum.RECRUITER:
-            raise ProcessError("越权操作：您只能处理自己发起的借用单", code="PERMISSION_DENIED")
-        if role == RoleEnum.ACADEMIC_DIRECTOR and not (
+            msg = "越权操作：您只能处理自己发起的借用单"
+        elif role == RoleEnum.ACADEMIC_DIRECTOR and not (
                 current_status in (OrderStatus.PENDING_ACCEPT, OrderStatus.ACCEPTED, OrderStatus.IN_USE)):
-            raise ProcessError("越权操作：教务主管只能处理待接单、已接单、使用中的单据", code="PERMISSION_DENIED")
-        if role == RoleEnum.SCHOOL_LEADER and current_status != OrderStatus.PENDING_ACCEPTANCE:
-            raise ProcessError("越权操作：校务负责人只能验收待验收的单据", code="PERMISSION_DENIED")
+            msg = "越权操作：教务主管只能处理待接单、已接单、使用中的单据"
+        elif role == RoleEnum.SCHOOL_LEADER and current_status != OrderStatus.PENDING_ACCEPTANCE:
+            msg = "越权操作：校务负责人只能验收待验收的单据"
+        if msg:
+            _raise_process_error(db, order, user, data, "PERMISSION_DENIED", msg,
+                                 extra_detail={"created_by_id": order.created_by_id,
+                                               "current_handler_id": order.current_handler_id,
+                                               "operator_id": user.id})
 
     needs_evidence = False
     # 动作-角色-状态映射
@@ -225,22 +273,21 @@ def validate_process(order: EquipmentBorrowOrder, data: OrderProcessReq, user: A
     }
 
     if action not in action_map:
-        raise ProcessError(f"未知处理动作: {action}", code="UNKNOWN_ACTION")
+        _raise_process_error(db, order, user, data, "UNKNOWN_ACTION", f"未知处理动作: {action}")
 
     allowed_role, from_status, to_status, need_ev = action_map[action]
     needs_evidence = need_ev
 
     if role != allowed_role:
-        raise ProcessError(
-            f"角色不匹配：{action} 需要 {allowed_role.value} 角色，当前为 {role.value}",
-            code="ROLE_MISMATCH",
-        )
+        _raise_process_error(db, order, user, data, "ROLE_MISMATCH",
+                             f"角色不匹配：{action} 需要 {allowed_role.value} 角色，当前为 {role.value}",
+                             extra_detail={"required_role": allowed_role.value, "actual_role": role.value})
 
     if current_status != from_status:
-        raise ProcessError(
-            f"状态冲突：当前单据为【{current_status.value}】，{action} 要求从【{from_status.value}】开始流转",
-            code="STATUS_CONFLICT",
-        )
+        _raise_process_error(db, order, user, data, "STATUS_CONFLICT",
+                             f"状态冲突：当前单据为【{current_status.value}】，{action} 要求从【{from_status.value}】开始流转",
+                             extra_detail={"expected_from_status": from_status.value,
+                                           "actual_status": current_status.value})
 
     if needs_evidence:
         all_evidence = list(data.evidence_urls) + list(order.evidence_urls)
@@ -250,22 +297,25 @@ def validate_process(order: EquipmentBorrowOrder, data: OrderProcessReq, user: A
         if not all_evidence:
             if action in ("return_rectify", "acceptance_return"):
                 if not data.return_opinion or not data.rectification_reason:
-                    raise ProcessError("退回时必须填写退回意见和补正原因", code="MISSING_EVIDENCE")
+                    _raise_process_error(db, order, user, data, "MISSING_EVIDENCE",
+                                         "退回时必须填写退回意见和补正原因")
             elif action == "resubmit":
                 if not data.rectification_reason or len(all_evidence) == 0:
-                    raise ProcessError("补正重提必须填写补正原因并补充证据材料", code="MISSING_EVIDENCE")
+                    _raise_process_error(db, order, user, data, "MISSING_EVIDENCE",
+                                         "补正重提必须填写补正原因并补充证据材料")
             else:
-                raise ProcessError("缺少必要的证据材料（实训方案/签到/照片等）", code="MISSING_EVIDENCE")
+                _raise_process_error(db, order, user, data, "MISSING_EVIDENCE",
+                                     "缺少必要的证据材料（实训方案/签到/照片等）")
 
     if action in ("return_rectify", "acceptance_return"):
         if not data.return_opinion:
-            raise ProcessError("退回必须填写退回意见", code="MISSING_REASON")
+            _raise_process_error(db, order, user, data, "MISSING_REASON", "退回必须填写退回意见")
         if not data.rectification_reason:
-            raise ProcessError("退回必须填写补正原因", code="MISSING_REASON")
+            _raise_process_error(db, order, user, data, "MISSING_REASON", "退回必须填写补正原因")
 
     if action == "resubmit":
         if not data.rectification_reason:
-            raise ProcessError("重新提交必须填写补正说明", code="MISSING_REASON")
+            _raise_process_error(db, order, user, data, "MISSING_REASON", "重新提交必须填写补正说明")
 
     prev_check_ok = True
     if action in ("confirm_use", "register_return", "acceptance_pass"):

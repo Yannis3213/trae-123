@@ -21,8 +21,6 @@ cors_config = CORSConfig(
         f"http://localhost:{FRONTEND_PORT}",
         f"http://127.0.0.1:{FRONTEND_PORT}",
         f"http://0.0.0.0:{FRONTEND_PORT}",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
     ],
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allow_headers=["*"],

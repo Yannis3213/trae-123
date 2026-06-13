@@ -156,8 +156,10 @@ export default function OrderDetailPage({ id }: { id: string }) {
       end_use: endUse,
     };
     try {
-      const newOrder = await apiProcessOrder(orderId, req);
-      setOrder(newOrder);
+      await apiProcessOrder(orderId, req);
+      const fresh = await apiGetOrder(orderId);
+      setOrder(fresh);
+      useAuthStore.getState().bumpDataVersion();
       setAction('');
       setComment('');
       setRectificationReason('');
@@ -168,8 +170,11 @@ export default function OrderDetailPage({ id }: { id: string }) {
       setLossRecords([]);
       setStartUse(false);
       setEndUse(false);
+      setTab('records');
     } catch (e: any) {
       setProcessError(e.message || '处理失败');
+      const fresh = await apiGetOrder(orderId).catch(() => null);
+      if (fresh) setOrder(fresh);
     } finally {
       setProcessing(false);
     }

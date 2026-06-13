@@ -39,7 +39,11 @@ export default function NewOrderPage() {
   const [attachments, setAttachments] = useState<AttachmentCreate[]>([]);
 
   useEffect(() => {
-    apiListEquipments().then(setEquips);
+    const loadEq = async () => {
+      const list = await apiListEquipments();
+      setEquips(list);
+    };
+    loadEq();
     const d = new Date();
     const d2 = new Date(d.getTime() + 3 * 86400000);
     const fmt = (x: Date) => {
@@ -51,6 +55,34 @@ export default function NewOrderPage() {
     setExpectedStart(fmt(d));
     setExpectedEnd(fmt(d2));
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const q = new URLSearchParams(window.location.search);
+    const eqId = q.get('eq') || q.get('equipment_id');
+    const start = q.get('start');
+    const end = q.get('end');
+    const title_ = q.get('title');
+    const purpose_ = q.get('purpose');
+    if (start) setExpectedStart(start);
+    if (end) setExpectedEnd(end);
+    if (title_) setTitle(title_);
+    if (purpose_) setPurpose(purpose_);
+
+    if (eqId && equips.length > 0) {
+      const id = parseInt(eqId, 10);
+      const eq = equips.find((x) => x.id === id);
+      if (eq) {
+        setEquipmentId(id);
+        setEquipmentName(eq.name);
+        setEquipmentModel(eq.model || '');
+        setQuantity(Math.min(1, eq.available_quantity));
+        const date = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        setTitle(`${eq.name}借用申请-${pad(date.getMonth()+1)}${pad(date.getDate())}`);
+      }
+    }
+  }, [equips]);
 
   useEffect(() => {
     const eq = equips.find((e) => e.id === equipmentId);

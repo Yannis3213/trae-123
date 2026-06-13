@@ -55,7 +55,7 @@ const WARNINGS = [
 
 export default function OrdersPage() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, dataVersion } = useAuthStore();
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -88,7 +88,7 @@ export default function OrdersPage() {
 
   useEffect(() => {
     loadAll();
-  }, [scope, status, warning]);
+  }, [scope, status, warning, dataVersion]);
 
   const versionMap = useMemo(() => {
     const m: Record<number, number> = {};
@@ -148,6 +148,7 @@ export default function OrdersPage() {
         comment: `批量${action}`,
       });
       setBatchResults(results);
+      useAuthStore.getState().bumpDataVersion();
     } catch (e: any) {
       setBatchResults([
         {

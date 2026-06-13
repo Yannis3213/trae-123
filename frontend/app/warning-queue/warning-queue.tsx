@@ -24,7 +24,7 @@ const LEVELS = [
 
 export default function WarningQueuePage() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, dataVersion } = useAuthStore();
   const [level, setLevel] = useState('');
   const [items, setItems] = useState<WarningQueueItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -42,7 +42,7 @@ export default function WarningQueuePage() {
 
   useEffect(() => {
     load();
-  }, [level]);
+  }, [level, dataVersion]);
 
   const grouped = useMemo(() => {
     const g: Record<string, WarningQueueItem[]> = { 逾期: [], 临期: [], 正常: [] };

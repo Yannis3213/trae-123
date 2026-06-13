@@ -8,10 +8,12 @@ interface AuthState {
   token: string | null;
   user: UserInfo | null;
   isLoading: boolean;
+  dataVersion: number;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
   refreshMe: () => Promise<void>;
   setUser: (user: UserInfo) => void;
+  bumpDataVersion: () => void;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -20,6 +22,7 @@ export const useAuthStore = create<AuthState>()(
       token: null,
       user: null,
       isLoading: false,
+      dataVersion: 0,
 
       login: async (username, password) => {
         set({ isLoading: true });
@@ -52,6 +55,7 @@ export const useAuthStore = create<AuthState>()(
       },
 
       setUser: (user) => set({ user }),
+      bumpDataVersion: () => set((s) => ({ dataVersion: s.dataVersion + 1 })),
     }),
     {
       name: 'auth-storage',
