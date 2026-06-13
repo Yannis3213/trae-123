@@ -367,7 +367,7 @@ func seedBatch002() {
 	_, err = tx.Exec(`
 		INSERT OR IGNORE INTO import_batches (id, batch_no, source, total_count, success_count, fail_count, imported_by, remarks)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, "batch-002", "BATCHSEED002", "Excel批量导入", 3, 1, 2, "user-001", "日常补录批次（含失败项）")
+	`, "batch-002", "BATCHSEED002", "Excel批量导入", 4, 1, 3, "user-001", "日常补录批次（含失败项：重复台账/覆盖请求/线上线下冲突）")
 	if err != nil {
 		log.Printf("Error seeding batch-002: %v", err)
 		return
@@ -397,7 +397,7 @@ func seedBatch002() {
 	_, _ = tx.Exec(`UPDATE work_orders SET ledger_id = 'ledger-seed-003' WHERE id = 'wo-seed-003'`)
 
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
-		"audit-batch-002-1", "batch-002", "批次导入开始：共3条数据", "user-001", "window_staff")
+		"audit-batch-002-1", "batch-002", "批次导入开始：共4条数据", "user-001", "window_staff")
 
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, work_order_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
 		"audit-seed-003-1", "wo-seed-003", "从批次BATCHSEED002导入创建，台账号LEDGER-SEED-003", "user-001", "window_staff")
@@ -410,6 +410,10 @@ func seedBatch002() {
 		"exc-batch-002-2", "", "batch-002", "import_conflict", "OVERWRITE_BLOCKED",
 		"覆盖请求被拦截：不允许覆盖已有数据", "import", "user-001", "window_staff")
 
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO exception_reasons (id, work_order_id, batch_id, exception_type, exception_code, reason, module, handler, handler_role) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?)`,
+		"exc-batch-002-3", "", "batch-002", "online_offline_conflict", "ONLINE_OFFLINE_CONFLICT",
+		"工单号WO-SEED-001已存在，线上线下冲突被拦截（关联工单wo-seed-001）", "import", "user-001", "window_staff")
+
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
 		"audit-batch-002-2", "batch-002", "批次导入失败：台账号LEDGER-SEED-001重复回填被拦截", "user-001", "window_staff")
 
@@ -417,11 +421,14 @@ func seedBatch002() {
 		"audit-batch-002-3", "batch-002", "覆盖请求被拦截：不允许覆盖已有数据", "user-001", "window_staff")
 
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
-		"audit-batch-002-4", "batch-002", "批次导入完成：成功1条，失败2条", "user-001", "window_staff")
+		"audit-batch-002-4", "batch-002", "批次导入失败：工单号WO-SEED-001线上线下冲突，已存在于工单wo-seed-001", "user-001", "window_staff")
+
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
+		"audit-batch-002-5", "batch-002", "批次导入完成：成功1条，失败3条", "user-001", "window_staff")
 
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO import_failed_items (id, batch_id, ledger_no, order_no, source_system, original_data, error_code, reason, retry_status, retry_count)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		"fail-seed-001", "batch-002", "LEDGER-SEED-001", "WO-SEED-001", "线下台账系统",
+		"fail-seed-001", "batch-002", "LEDGER-SEED-001", "WO-SEED-001-NEW", "线下台账系统",
 		`{"customer":"张三","address":"朝阳区建国路88号","leakType":"主管道漏损","customerName":"张三","customerPhone":"13900139001","customerAddress":"朝阳区建国路88号","reportSource":"线下台账","reportContent":"主管道漏水","leakType":"主管道漏损","leakLocation":"室外水表井"}`,
 		"DUPLICATE_LEDGER", "离线台账LEDGER-SEED-001已存在，重复回填被拦截", "pending", 0)
 
@@ -431,8 +438,14 @@ func seedBatch002() {
 		`{"customer":"张三","address":"朝阳区建国路88号","leakType":"主管道漏损","overwrite=true":"1","customerName":"张三","customerPhone":"13900139001","customerAddress":"朝阳区建国路88号","reportSource":"Excel导入","reportContent":"主管道漏水","leakType":"主管道漏损","leakLocation":"室外水表井"}`,
 		"OVERWRITE_BLOCKED", "覆盖请求被拦截：不允许覆盖已有数据", "pending", 0)
 
+	_, _ = tx.Exec(`INSERT OR IGNORE INTO import_failed_items (id, batch_id, ledger_no, order_no, source_system, original_data, error_code, reason, retry_status, retry_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"fail-seed-003", "batch-002", "LEDGER-SEED-CONFLICT-001", "WO-SEED-001", "线上工单系统",
+		`{"customer":"陈先生","address":"朝阳区建国路88号","leakType":"主管道漏损","customerName":"陈先生","customerPhone":"13800138001","customerAddress":"朝阳区建国路88号","reportSource":"线上报漏","reportContent":"主管道漏水","leakType":"主管道漏损","leakLocation":"室外水表井"}`,
+		"ONLINE_OFFLINE_CONFLICT", "工单号WO-SEED-001已存在，线上线下冲突被拦截（关联工单wo-seed-001）", "pending", 0)
+
 	_, _ = tx.Exec(`INSERT OR IGNORE INTO audit_notes (id, batch_id, note, operator, operator_role) VALUES (?, ?, ?, ?, ?)`,
-		"audit-batch-002-5", "batch-002", "已记录2条失败明细，可追溯台账号、工单号、来源系统、原始数据、错误码及重试状态", "user-001", "window_staff")
+		"audit-batch-002-6", "batch-002", "已记录3条失败明细：DUPLICATE_LEDGER、OVERWRITE_BLOCKED、ONLINE_OFFLINE_CONFLICT，含台账号、工单号、来源系统、原始数据、错误码及重试状态", "user-001", "window_staff")
 
 	tx.Commit()
 }

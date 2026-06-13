@@ -560,36 +560,37 @@ func (s *ImportService) RetryItems(req *models.RetryRequest, user *models.User) 
 			OrderNo: fi.OrderNo,
 		}
 
-		if !req.Force {
-			if fi.ErrorCode == "DUPLICATE_LEDGER" && existingLedgers[fi.LedgerNo] {
-				res.Success = false
-				res.Message = fmt.Sprintf("重试失败：离线台账%s仍存在，重复回填被拦截", fi.LedgerNo)
-				res.ExceptionCode = "DUPLICATE_LEDGER"
-				_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
-				result.Items = append(result.Items, res)
-				failCount++
-				continue
-			}
+		if fi.ErrorCode == "DUPLICATE_LEDGER" && existingLedgers[fi.LedgerNo] {
+			res.Success = false
+			res.Message = fmt.Sprintf("重试失败：离线台账%s仍存在，重复回填被拦截", fi.LedgerNo)
+			res.ExceptionCode = "DUPLICATE_LEDGER"
+			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重失败：台账号%s，DUPLICATE_LEDGER，台账仍存在", fi.LedgerNo), user)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
 
-			if fi.ErrorCode == "ONLINE_OFFLINE_CONFLICT" && existingOrders[fi.OrderNo] {
-				res.Success = false
-				res.Message = fmt.Sprintf("重试失败：工单号%s仍存在，线上线下冲突被拦截", fi.OrderNo)
-				res.ExceptionCode = "ONLINE_OFFLINE_CONFLICT"
-				_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
-				result.Items = append(result.Items, res)
-				failCount++
-				continue
-			}
+		if fi.ErrorCode == "ONLINE_OFFLINE_CONFLICT" && existingOrders[fi.OrderNo] {
+			res.Success = false
+			res.Message = fmt.Sprintf("重试失败：工单号%s仍存在，线上线下冲突被拦截", fi.OrderNo)
+			res.ExceptionCode = "ONLINE_OFFLINE_CONFLICT"
+			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重失败：台账号%s，ONLINE_OFFLINE_CONFLICT，工单号%s仍存在", fi.LedgerNo, fi.OrderNo), user)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
 
-			if fi.ErrorCode == "OVERWRITE_BLOCKED" && (strings.Contains(fi.OriginalData, "overwrite=true") || strings.Contains(fi.OriginalData, "force=true")) {
-				res.Success = false
-				res.Message = "重试失败：覆盖请求仍被拦截，需先移除覆盖参数"
-				res.ExceptionCode = "OVERWRITE_BLOCKED"
-				_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
-				result.Items = append(result.Items, res)
-				failCount++
-				continue
-			}
+		if fi.ErrorCode == "OVERWRITE_BLOCKED" && (strings.Contains(fi.OriginalData, "overwrite=true") || strings.Contains(fi.OriginalData, "force=true")) {
+			res.Success = false
+			res.Message = "重试失败：覆盖请求仍被拦截，需先移除覆盖参数"
+			res.ExceptionCode = "OVERWRITE_BLOCKED"
+			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重失败：台账号%s，OVERWRITE_BLOCKED，原始数据仍含覆盖参数", fi.LedgerNo), user)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
 		}
 
 		if existingLedgers[fi.LedgerNo] || existingOrders[fi.OrderNo] {
@@ -597,6 +598,7 @@ func (s *ImportService) RetryItems(req *models.RetryRequest, user *models.User) 
 			res.Message = fmt.Sprintf("重试失败：台账%s或工单%s仍已存在", fi.LedgerNo, fi.OrderNo)
 			res.ExceptionCode = "RETRY_CONFLICT"
 			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重失败：台账号%s，RETRY_CONFLICT，台账或工单仍存在", fi.LedgerNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -635,6 +637,7 @@ func (s *ImportService) RetryItems(req *models.RetryRequest, user *models.User) 
 			res.Message = "重试工单创建失败：" + err.Error()
 			res.ExceptionCode = "ORDER_CREATE_ERROR"
 			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重失败：台账号%s，ORDER_CREATE_ERROR", fi.LedgerNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -650,6 +653,7 @@ func (s *ImportService) RetryItems(req *models.RetryRequest, user *models.User) 
 			res.Message = "重试台账创建失败：" + err.Error()
 			res.ExceptionCode = "LEDGER_CREATE_ERROR"
 			_, _ = tx.Exec(`UPDATE import_failed_items SET retry_status = 'failed', last_retry_at = CURRENT_TIMESTAMP WHERE id = ?`, fi.ID)
+			_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重失败：台账号%s，LEDGER_CREATE_ERROR", fi.LedgerNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -661,6 +665,7 @@ func (s *ImportService) RetryItems(req *models.RetryRequest, user *models.User) 
 		_ = createProcessingRecord(tx, woID, "import_retry", string(models.ModuleReport), "", "pending_review", user, nil,
 			fmt.Sprintf("重试导入成功：批次号=%s，台账号=%s", req.BatchID, fi.LedgerNo))
 		_ = createAuditNote(tx, woID, fmt.Sprintf("从批次%s重试导入成功，台账号%s", req.BatchID, fi.LedgerNo), user)
+		_ = createBatchAuditNote(tx, req.BatchID, fmt.Sprintf("重成功：台账号%s，错误码=%s，已创建工单和台账", fi.LedgerNo, fi.ErrorCode), user)
 
 		existingLedgers[fi.LedgerNo] = true
 		existingOrders[orderNo] = true

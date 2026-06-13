@@ -253,7 +253,6 @@ export interface RetryRequest {
   batchId: string;
   itemIds: string[];
   errorCodes: string[];
-  force?: boolean;
 }
 
 export interface RetryResult {

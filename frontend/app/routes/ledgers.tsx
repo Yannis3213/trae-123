@@ -136,19 +136,53 @@ export default function LedgersPage() {
     setSelectedFailedItems(next);
   };
 
+  const hasOverwriteParam = (data: string) => {
+    try {
+      const obj = JSON.parse(data);
+      const keys = Object.keys(obj).map((k) => k.toLowerCase());
+      return keys.some(
+        (k) =>
+          k.includes("overwrite") ||
+          k.includes("force") ||
+          obj[k] === "true" ||
+          obj[k] === true ||
+          obj[k] === "1"
+      );
+    } catch {
+      return data.includes("overwrite=true") || data.includes("force=true");
+    }
+  };
+
+  const isActuallyRetryable = (item: FailedItem) => {
+    if (item.retryStatus !== "pending" && item.retryStatus !== "failed") {
+      return false;
+    }
+    if (item.errorCode === "OVERWRITE_BLOCKED" && hasOverwriteParam(item.originalData)) {
+      return false;
+    }
+    return true;
+  };
+
+  const getItemBlockedReason = (item: FailedItem) => {
+    if (item.retryStatus === "succeeded") return "已重试成功";
+    if (item.retryStatus === "retrying") return "重试中";
+    if (item.errorCode === "OVERWRITE_BLOCKED" && hasOverwriteParam(item.originalData)) {
+      return "原始数据仍含覆盖参数，需移除后再重试";
+    }
+    return "";
+  };
+
   const selectAllRetryable = () => {
     if (!batchDetail?.failedItems) return;
-    const retryable = batchDetail.failedItems.filter(
-      (f) => f.retryStatus === "pending" || f.retryStatus === "failed"
-    );
-    if (selectedFailedItems.size === retryable.length) {
+    const retryable = batchDetail.failedItems.filter((f) => isActuallyRetryable(f));
+    if (selectedFailedItems.size === retryable.length && retryable.length > 0) {
       setSelectedFailedItems(new Set());
     } else {
       setSelectedFailedItems(new Set(retryable.map((f) => f.id)));
     }
   };
 
-  const handleRetry = async (force = false, errorCodes: string[] = []) => {
+  const handleRetry = async (errorCodes: string[] = []) => {
     if (!batchDetail) return;
     setRetryLoading(true);
     try {
@@ -159,7 +193,6 @@ export default function LedgersPage() {
           batchId: batchDetail.id,
           itemIds: itemIds.length > 0 ? itemIds : [],
           errorCodes,
-          force,
         }),
       });
       alert(
@@ -328,13 +361,20 @@ export default function LedgersPage() {
 
     if (detailTab === "exceptions") {
       const failedItems = batchDetail.failedItems || [];
-      const retryableItems = failedItems.filter(
-        (f) => f.retryStatus === "pending" || f.retryStatus === "failed"
+      const retryableItems = failedItems.filter((f) => isActuallyRetryable(f));
+      const dupItems = failedItems.filter(
+        (f) => f.errorCode === "DUPLICATE_LEDGER" && isActuallyRetryable(f)
+      );
+      const conflictItems = failedItems.filter(
+        (f) => f.errorCode === "ONLINE_OFFLINE_CONFLICT" && isActuallyRetryable(f)
+      );
+      const overwriteItems = failedItems.filter(
+        (f) => f.errorCode === "OVERWRITE_BLOCKED" && isActuallyRetryable(f)
       );
 
       return (
         <div>
-          {canRetry() && retryableItems.length > 0 && (
+          {canRetry() && failedItems.length > 0 && (
             <div className="mb-4 p-4 bg-blue-50 rounded-lg border border-blue-200">
               <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -345,6 +385,7 @@ export default function LedgersPage() {
                       retryableItems.length > 0
                     }
                     onChange={selectAllRetryable}
+                    disabled={retryableItems.length === 0 || retryLoading}
                     className="w-4 h-4"
                   />
                   <span className="text-sm font-medium text-blue-800">
@@ -356,38 +397,42 @@ export default function LedgersPage() {
                     已选择 {selectedFailedItems.size} 条
                   </span>
                 )}
-                <div className="flex gap-2 ml-auto">
+                {failedItems.length > retryableItems.length && (
+                  <span className="text-xs text-orange-600 bg-orange-50 px-2 py-0.5 rounded">
+                    另有 {failedItems.length - retryableItems.length} 条不符合重试规则，已置灰
+                  </span>
+                )}
+                <div className="flex gap-2 ml-auto flex-wrap">
                   <button
                     className="btn btn-secondary text-sm"
-                    disabled={retryLoading}
-                    onClick={() => handleRetry(false, ["DUPLICATE_LEDGER"])}
+                    disabled={retryLoading || dupItems.length === 0}
+                    onClick={() => handleRetry(["DUPLICATE_LEDGER"])}
+                    title={dupItems.length === 0 ? "暂无可重试的重复台账项" : `重试${dupItems.length}条重复台账`}
                   >
-                    🔄 按错误码重试（重复台账）
+                    🔄 重复台账 ({dupItems.length})
                   </button>
                   <button
                     className="btn btn-secondary text-sm"
-                    disabled={retryLoading}
-                    onClick={() => handleRetry(false, ["ONLINE_OFFLINE_CONFLICT"])}
+                    disabled={retryLoading || conflictItems.length === 0}
+                    onClick={() => handleRetry(["ONLINE_OFFLINE_CONFLICT"])}
+                    title={conflictItems.length === 0 ? "暂无可重试的线上线下冲突项" : `重试${conflictItems.length}条线上线下冲突`}
                   >
-                    🔄 按错误码重试（线上线下冲突）
+                    🔄 线上线下冲突 ({conflictItems.length})
+                  </button>
+                  <button
+                    className="btn btn-secondary text-sm"
+                    disabled={retryLoading || overwriteItems.length === 0}
+                    onClick={() => handleRetry(["OVERWRITE_BLOCKED"])}
+                    title={overwriteItems.length === 0 ? "暂无可重试的覆盖请求项（仍含覆盖参数）" : `重试${overwriteItems.length}条覆盖请求`}
+                  >
+                    🔄 覆盖请求 ({overwriteItems.length})
                   </button>
                   <button
                     className="btn btn-primary text-sm"
-                    disabled={
-                      retryLoading || selectedFailedItems.size === 0
-                    }
-                    onClick={() => handleRetry(false, [])}
+                    disabled={retryLoading || selectedFailedItems.size === 0}
+                    onClick={() => handleRetry([])}
                   >
-                    🔄 重试选中
-                  </button>
-                  <button
-                    className="btn bg-orange-500 hover:bg-orange-600 text-white text-sm"
-                    disabled={
-                      retryLoading || selectedFailedItems.size === 0
-                    }
-                    onClick={() => handleRetry(true, [])}
-                  >
-                    ⚡ 强制重试选中
+                    🔄 重试选中 ({selectedFailedItems.size})
                   </button>
                 </div>
               </div>
@@ -429,25 +474,25 @@ export default function LedgersPage() {
                   failedItems.map((item: FailedItem) => {
                     const codeBadge = getErrorCodeBadge(item.errorCode);
                     const retryBadge = getRetryStatusBadge(item.retryStatus);
-                    const isRetryable =
-                      item.retryStatus === "pending" || item.retryStatus === "failed";
+                    const actuallyRetryable = isActuallyRetryable(item);
+                    const blockedReason = getItemBlockedReason(item);
 
                     return (
                       <Fragment key={item.id}>
                         <tr
                           className={`${
-                            isRetryable && canRetry()
+                            actuallyRetryable && canRetry()
                               ? "cursor-pointer hover:bg-blue-50"
-                              : ""
+                              : "bg-gray-50 opacity-70"
                           }`}
                           onClick={() => {
-                            if (isRetryable && canRetry()) {
+                            if (actuallyRetryable && canRetry()) {
                               toggleFailedItemSelection(item.id);
                             }
                           }}
                         >
                           <td>
-                            {isRetryable && canRetry() && (
+                            {actuallyRetryable && canRetry() ? (
                               <input
                                 type="checkbox"
                                 checked={selectedFailedItems.has(item.id)}
@@ -457,7 +502,14 @@ export default function LedgersPage() {
                                 }}
                                 className="w-4 h-4"
                               />
-                            )}
+                            ) : canRetry() ? (
+                              <span
+                                className="inline-block w-4 h-4 text-gray-300 text-center"
+                                title={blockedReason}
+                              >
+                                🔒
+                              </span>
+                            ) : null}
                           </td>
                           <td>
                             <span className="font-mono text-water-600">
@@ -489,6 +541,11 @@ export default function LedgersPage() {
                               title={item.reason}
                             >
                               {item.reason}
+                              {blockedReason && (
+                                <div className="text-xs text-orange-600 mt-1" title={blockedReason}>
+                                  ⚠ {blockedReason}
+                                </div>
+                              )}
                             </div>
                           </td>
                           <td className="max-w-xs">
@@ -512,7 +569,7 @@ export default function LedgersPage() {
                           </td>
                         </tr>
                         {item.retryCount > 0 && (
-                          <tr>
+                          <tr className={!actuallyRetryable ? "bg-gray-50 opacity-70" : ""}>
                             <td colSpan={10} className="bg-gray-50 px-6 py-2">
                               <div className="text-xs text-gray-500 pl-8">
                                 📌 上次重试: {item.lastRetryAt || "-"}
@@ -530,20 +587,19 @@ export default function LedgersPage() {
 
           {failedItems.length > 0 && (
             <div className="mt-4 p-4 bg-gray-50 rounded-lg text-xs text-gray-500">
-              <div className="font-medium text-gray-700 mb-2">📋 失败项说明</div>
+              <div className="font-medium text-gray-700 mb-2">📋 失败项说明与重试规则</div>
               <ul className="space-y-1 list-disc list-inside">
                 <li>
-                  <strong>重复台账 (DUPLICATE_LEDGER)</strong>: 台账号已存在，删除或修改台账后可重试
+                  <strong>重复台账 (DUPLICATE_LEDGER)</strong>: 台账号已存在，需删除或修改原台账后再重试（后端统一校验）
                 </li>
                 <li>
-                  <strong>线上线下冲突 (ONLINE_OFFLINE_CONFLICT)</strong>: 工单号已存在，删除或修改工单后可重试
+                  <strong>线上线下冲突 (ONLINE_OFFLINE_CONFLICT)</strong>: 工单号已存在于系统，需删除或修改原工单后再重试（后端统一校验）
                 </li>
                 <li>
-                  <strong>覆盖请求 (OVERWRITE_BLOCKED)</strong>: 原始数据含
-                  overwrite/force 参数，移除后可重试
+                  <strong>覆盖请求 (OVERWRITE_BLOCKED)</strong>: 原始数据含 overwrite/force 参数，<span className="text-orange-600 font-medium">必须先移除覆盖参数后方可重试</span>
                 </li>
                 <li>
-                  <strong>强制重试</strong>: 跳过规则检查直接尝试导入（需谨慎使用）
+                  <strong>统一规则</strong>: 三类拦截规则均由后端强制执行，无任何强制绕过路径
                 </li>
               </ul>
             </div>

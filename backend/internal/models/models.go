@@ -250,10 +250,9 @@ type ImportFailedItem struct {
 }
 
 type RetryRequest struct {
-	BatchID   string   `json:"batchId"`
-	ItemIDs   []string `json:"itemIds"`
+	BatchID    string   `json:"batchId"`
+	ItemIDs    []string `json:"itemIds"`
 	ErrorCodes []string `json:"errorCodes"`
-	Force     bool     `json:"force"`
 }
 
 type RetryResult struct {
