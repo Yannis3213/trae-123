@@ -1,0 +1,10 @@
+[default]
+address = "0.0.0.0"
+port = 8108
+workers = 4
+log_level = "normal"
+ident = "kindergarten-pickup-backend"
+
+[default.limits]
+json = "10485760"
+
