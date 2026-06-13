@@ -1,0 +1,341 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import AppLayout from "@/components/AppLayout";
+import { useAuth } from "@/lib/auth-context";
+import { getRecords, batchQC } from "@/lib/api";
+import {
+  MedicalRecordBase,
+  STATUS_LABELS,
+  WARN_LEVEL_LABELS,
+  WARN_LEVEL_COLORS,
+  BatchOperationResult,
+} from "@/types";
+import dayjs from "dayjs";
+
+export default function QCPage() {
+  const { user } = useAuth();
+  const router = useRouter();
+  const [records, setRecords] = useState<MedicalRecordBase[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [keyword, setKeyword] = useState("");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchPassed, setBatchPassed] = useState<boolean | null>(null);
+  const [batchOpinion, setBatchOpinion] = useState("");
+  const [batchResults, setBatchResults] = useState<BatchOperationResult[]>([]);
+  const [showBatchResult, setShowBatchResult] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const fetchRecords = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const data = await getRecords({
+        page,
+        page_size: pageSize,
+        status: "PENDING_QC",
+        keyword,
+      });
+      setRecords(data.items);
+      setTotal(data.total);
+    } catch (err: any) {
+      alert(err.message || "获取列表失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [user, page, pageSize, keyword]);
+
+  useEffect(() => {
+    if (user) {
+      fetchRecords();
+    }
+  }, [user, fetchRecords]);
+
+  const handleSelectAll = (checked: boolean) => {
+    if (checked) {
+      setSelectedIds(records.map((r) => r.id));
+    } else {
+      setSelectedIds([]);
+    }
+  };
+
+  const handleSelectOne = (id: number, checked: boolean) => {
+    if (checked) {
+      setSelectedIds([...selectedIds, id]);
+    } else {
+      setSelectedIds(selectedIds.filter((i) => i !== id));
+    }
+  };
+
+  const handleBatchQC = async () => {
+    if (batchPassed === null) {
+      alert("请选择质控结果");
+      return;
+    }
+    if (batchOpinion.trim().length < 5) {
+      alert("质控意见至少5个字符");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const results = await batchQC(selectedIds, batchPassed, batchOpinion);
+      setBatchResults(results.results);
+      setShowBatchModal(false);
+      setShowBatchResult(true);
+      setSelectedIds([]);
+      setBatchPassed(null);
+      setBatchOpinion("");
+      fetchRecords();
+    } catch (err: any) {
+      alert(err.message || "批量质控失败");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const getStatusTagClass = (status: string) => {
+    const colorMap: Record<string, string> = {
+      PENDING_QC: "tag-blue",
+    };
+    return colorMap[status] || "tag-default";
+  };
+
+  const totalPages = Math.ceil(total / pageSize);
+
+  return (
+    <AppLayout>
+      <div className="page-header">
+        <h1 className="page-title">病历质控</h1>
+      </div>
+
+      <div className="card">
+        <div className="filter-bar">
+          <div className="filter-item">
+            <label>关键词</label>
+            <input
+              type="text"
+              placeholder="病历号/患者姓名"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+          </div>
+          <div className="filter-actions">
+            <button className="btn btn-primary" onClick={fetchRecords}>
+              查询
+            </button>
+          </div>
+        </div>
+
+        <div className="toolbar" style={{ padding: "0 24px 16px" }}>
+          <div className="toolbar-left">
+            {selectedIds.length > 0 && (
+              <div className="batch-actions">
+                <span>
+                  已选 <span className="selected-count">{selectedIds.length}</span> 条待质控病历
+                </span>
+                <button className="btn btn-sm btn-success" onClick={() => { setBatchPassed(true); setShowBatchModal(true); }}>
+                  批量通过
+                </button>
+                <button className="btn btn-sm btn-danger" onClick={() => { setBatchPassed(false); setShowBatchModal(true); }}>
+                  批量退回
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="toolbar-right">
+            <span style={{ color: "#8c8c8c" }}>共 {total} 条待质控</span>
+          </div>
+        </div>
+
+        <div className="table-wrapper" style={{ padding: "0 24px 16px" }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.length === records.length && records.length > 0}
+                    onChange={(e) => handleSelectAll(e.target.checked)}
+                  />
+                </th>
+                <th>病历号</th>
+                <th>患者姓名</th>
+                <th>科室</th>
+                <th>预警级别</th>
+                <th>质控截止</th>
+                <th>创建人</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: "center", padding: 40 }}>
+                    加载中...
+                  </td>
+                </tr>
+              ) : records.length === 0 ? (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty-state">
+                      <div className="empty-icon">✅</div>
+                      <div>暂无待质控病历</div>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                records.map((record) => (
+                  <tr key={record.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(record.id)}
+                        onChange={(e) => handleSelectOne(record.id, e.target.checked)}
+                      />
+                    </td>
+                    <td>
+                      <span
+                        className="record-no-text"
+                        onClick={() => router.push(`/records/${record.id}`)}
+                      >
+                        {record.record_no}
+                      </span>
+                    </td>
+                    <td>{record.patient_name}</td>
+                    <td>{record.department}</td>
+                    <td>
+                      {record.warn_level && (
+                        <span
+                          style={{
+                            color: WARN_LEVEL_COLORS[record.warn_level] || "#333",
+                            fontWeight: 500,
+                          }}
+                        >
+                          {WARN_LEVEL_LABELS[record.warn_level]}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {record.qc_deadline
+                        ? dayjs(record.qc_deadline).format("YYYY-MM-DD")
+                        : "-"}
+                    </td>
+                    <td>{record.created_by}</td>
+                    <td>
+                      <div className="action-links">
+                        <a onClick={() => router.push(`/records/${record.id}`)}>质控审核</a>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="pagination" style={{ padding: "0 24px 24px" }}>
+          <button disabled={page === 1} onClick={() => setPage(page - 1)}>
+            上一页
+          </button>
+          {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => i + 1).map((pageNum) => (
+            <button
+              key={pageNum}
+              className={page === pageNum ? "active" : ""}
+              onClick={() => setPage(pageNum)}
+            >
+              {pageNum}
+            </button>
+          ))}
+          <button disabled={page === totalPages || totalPages === 0} onClick={() => setPage(page + 1)}>
+            下一页
+          </button>
+          <span style={{ marginLeft: 12, color: "#8c8c8c" }}>共 {total} 条</span>
+        </div>
+      </div>
+
+      {showBatchModal && (
+        <div className="modal-overlay" onClick={() => setShowBatchModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              批量{batchPassed ? "通过" : "退回"}
+              <button className="modal-close" onClick={() => setShowBatchModal(false)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ marginBottom: 16 }}>
+                确定要批量{batchPassed ? "通过" : "退回"} <strong>{selectedIds.length}</strong> 份病历吗？
+              </p>
+              <div className="form-item">
+                <label className="form-label required">质控意见</label>
+                <textarea
+                  className="form-textarea"
+                  value={batchOpinion}
+                  onChange={(e) => setBatchOpinion(e.target.value)}
+                  placeholder={`请输入${batchPassed ? "通过" : "退回"}意见（至少5个字符）`}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-default" onClick={() => setShowBatchModal(false)}>
+                取消
+              </button>
+              <button
+                className={`btn ${batchPassed ? "btn-success" : "btn-danger"}`}
+                onClick={handleBatchQC}
+                disabled={submitting}
+              >
+                {submitting ? "提交中..." : "确认"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBatchResult && (
+        <div className="modal-overlay" onClick={() => setShowBatchResult(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              批量质控结果
+              <button className="modal-close" onClick={() => setShowBatchResult(false)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <div style={{ marginBottom: 16 }}>
+                <span>共 {batchResults.length} 条，</span>
+                <span style={{ color: "#52c41a" }}>
+                  成功 {batchResults.filter((r) => r.success).length} 条，
+                </span>
+                <span style={{ color: "#ff4d4f" }}>
+                  失败 {batchResults.filter((r) => !r.success).length} 条
+                </span>
+              </div>
+              <div style={{ maxHeight: 300, overflow: "auto", border: "1px solid #f0f0f0", borderRadius: 4 }}>
+                {batchResults.map((result, index) => (
+                  <div key={index} className="batch-result-item">
+                    <span className="record-no">{result.record_no}</span>
+                    <span className={result.success ? "success" : "fail"}>
+                      {result.success ? "✓ " : "✗ "}
+                      {result.message}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-primary" onClick={() => setShowBatchResult(false)}>
+                确定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppLayout>
+  );
+}
