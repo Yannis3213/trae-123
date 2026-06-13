@@ -1,5 +1,5 @@
 module.exports = {
-  port: 81010,
+  port: 18010,
   jwtSecret: 'eye-clinic-secret-key-2024',
   jwtExpiresIn: '24h',
   corsWhitelist: ['http://localhost:31010'],

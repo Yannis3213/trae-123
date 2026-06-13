@@ -1,7 +1,6 @@
 <script>
   import { createEventDispatcher } from 'svelte';
   import { records } from '../stores/records';
-  import { auth } from '../stores/auth';
 
   const dispatch = createEventDispatcher();
 
@@ -10,10 +9,13 @@
   export let record;
   export let show = false;
 
-  let evidenceFiles = [];
+  let evidenceType = '';
+  let pendingFile = null;
+  let uploadedEvidences = [];
   let anomalyReason = '';
   let remarks = '';
   let submitting = false;
+  let uploading = false;
   let error = '';
 
   const anomalyReasons = [
@@ -32,12 +34,65 @@
     'return': '退回补正'
   };
 
-  const handleFileChange = (e) => {
-    evidenceFiles = Array.from(e.target.files);
+  const evidenceTypeOptions = {
+    'submit': [
+      { value: 'registration', label: '登记材料' }
+    ],
+    'verify': [
+      { value: 'verification', label: '核验材料' }
+    ],
+    'archive': [
+      { value: 'review', label: '复核材料' }
+    ]
   };
 
-  const removeFile = (index) => {
-    evidenceFiles = evidenceFiles.filter((_, i) => i !== index);
+  const actionEvidenceRequirements = {
+    'submit': 'registration',
+    'verify': 'verification',
+    'archive': 'review'
+  };
+
+  const handleFileSelect = (e) => {
+    const files = Array.from(e.target.files);
+    if (files.length > 0) {
+      pendingFile = files[0];
+    }
+  };
+
+  const getDefaultEvidenceType = () => {
+    const required = actionEvidenceRequirements[action];
+    if (required) return required;
+    return '';
+  };
+
+  const handleUploadEvidence = async () => {
+    if (!pendingFile) {
+      error = '请选择要上传的文件';
+      return;
+    }
+    if (!evidenceType) {
+      error = '请选择证据类型';
+      return;
+    }
+
+    uploading = true;
+    error = '';
+
+    try {
+      const response = await records.uploadAttachmentWithType(recordId, pendingFile, evidenceType);
+      const attachment = response.data || response;
+      uploadedEvidences = [...uploadedEvidences, attachment];
+      pendingFile = null;
+      evidenceType = getDefaultEvidenceType();
+    } catch (err) {
+      error = err.message || '上传失败';
+    } finally {
+      uploading = false;
+    }
+  };
+
+  const removeUploadedEvidence = (index) => {
+    uploadedEvidences = uploadedEvidences.filter((_, i) => i !== index);
   };
 
   const handleSubmit = async () => {
@@ -53,15 +108,11 @@
       const formData = {
         anomaly_reason: anomalyReason || null,
         remarks: remarks || null,
-        version: record?.version || 1
+        version: record?.version || 1,
+        evidenceIds: uploadedEvidences.map(e => e.id)
       };
 
       const result = await records.processRecord(recordId, action, formData);
-
-      for (const file of evidenceFiles) {
-        await records.uploadAttachment(recordId, file);
-      }
-
       dispatch('success', result);
       resetForm();
     } catch (err) {
@@ -72,7 +123,9 @@
   };
 
   const resetForm = () => {
-    evidenceFiles = [];
+    evidenceType = '';
+    pendingFile = null;
+    uploadedEvidences = [];
     anomalyReason = '';
     remarks = '';
     error = '';
@@ -85,6 +138,17 @@
 
   $: actionLabel = actionLabels[action] || action;
   $: requireReason = action === 'reject' || action === 'return';
+  $: requireEvidence = !!actionEvidenceRequirements[action];
+  $: availableEvidenceTypes = evidenceTypeOptions[action] || [
+    { value: 'registration', label: '登记材料' },
+    { value: 'verification', label: '核验材料' },
+    { value: 'review', label: '复核材料' }
+  ];
+  $: {
+    if (show && action) {
+      evidenceType = getDefaultEvidenceType();
+    }
+  }
 </script>
 
 {#if show}
@@ -98,6 +162,65 @@
       <div class="modal-body">
         {#if error}
           <div class="error-message">{error}</div>
+        {/if}
+
+        {#if requireEvidence}
+          <div class="form-group">
+            <label>上传证据材料</label>
+            <div class="evidence-hint">
+              请先上传{actionEvidenceRequirements[action] === 'registration' ? '登记材料' : actionEvidenceRequirements[action] === 'verification' ? '核验材料' : '复核材料'}，再提交处理
+            </div>
+
+            <div class="upload-row">
+              <div class="upload-input-group">
+                <select 
+                  bind:value={evidenceType}
+                  class="form-select form-select-sm"
+                >
+                  {#each availableEvidenceTypes as et}
+                    <option value={et.value}>{et.label}</option>
+                  {/each}
+                </select>
+
+                <div class="file-upload-small">
+                  <input 
+                    type="file" 
+                    accept="image/*,.pdf,.doc,.docx"
+                    on:change={handleFileSelect}
+                    class="file-input"
+                    id="evidence-file-upload"
+                  />
+                  <label for="evidence-file-upload" class="file-label-small">
+                    {pendingFile ? pendingFile.name : '选择文件'}
+                  </label>
+                </div>
+
+                <button 
+                  class="btn btn-outline"
+                  on:click={handleUploadEvidence}
+                  disabled={uploading || !pendingFile}
+                >
+                  {uploading ? '上传中...' : '上传'}
+                </button>
+              </div>
+            </div>
+
+            {#if uploadedEvidences.length > 0}
+              <div class="file-list">
+                <div class="file-list-title">
+                  已上传 ({uploadedEvidences.length})
+                </div>
+                {#each uploadedEvidences as file, index}
+                  <div class="file-item">
+                    <span class="file-icon">{file.file_type?.startsWith('image/') ? '🖼️' : '📄'}</span>
+                    <span class="file-name">{file.file_name}</span>
+                    <span class="file-type-tag">{file.evidence_type === 'registration' ? '登记' : file.evidence_type === 'verification' ? '核验' : '复核'}</span>
+                    <button type="button" class="remove-file" on:click={() => removeUploadedEvidence(index)}>×</button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
         {/if}
 
         {#if requireReason}
@@ -114,36 +237,6 @@
             </select>
           </div>
         {/if}
-
-        <div class="form-group">
-          <label>上传证据</label>
-          <div class="file-upload">
-            <input 
-              type="file" 
-              multiple
-              accept="image/*,.pdf,.doc,.docx"
-              on:change={handleFileChange}
-              class="file-input"
-              id="evidence-upload"
-            />
-            <label for="evidence-upload" class="file-label">
-              <span class="upload-icon">📎</span>
-              <span>点击或拖拽上传文件</span>
-            </label>
-          </div>
-          
-          {#if evidenceFiles.length > 0}
-            <div class="file-list">
-              {#each evidenceFiles as file, index}
-                <div class="file-item">
-                  <span class="file-name">{file.name}</span>
-                  <span class="file-size">({(file.size / 1024).toFixed(1)} KB)</span>
-                  <button type="button" class="remove-file" on:click={() => removeFile(index)}>×</button>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        </div>
 
         <div class="form-group">
           <label>备注</label>
@@ -167,9 +260,9 @@
         <button 
           class="btn btn-primary"
           on:click={handleSubmit}
-          disabled={submitting}
+          disabled={submitting || uploading}
         >
-          {submitting ? '处理中...' : '确认'}
+          {submitting ? '处理中...' : '确认提交'}
         </button>
       </div>
     </div>
@@ -191,7 +284,7 @@
     background: white;
     border-radius: 12px;
     width: 100%;
-    max-width: 500px;
+    max-width: 560px;
     max-height: 90vh;
     overflow-y: auto;
     box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
@@ -260,7 +353,27 @@
     color: #ef4444;
   }
 
+  .evidence-hint {
+    background: #eff6ff;
+    color: #1e40af;
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+
+  .upload-row {
+    margin-bottom: 12px;
+  }
+
+  .upload-input-group {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
   .form-select,
+  .form-select-sm,
   .form-textarea {
     width: 100%;
     padding: 10px 14px;
@@ -272,7 +385,15 @@
     font-family: inherit;
   }
 
+  .form-select-sm {
+    padding: 8px 12px;
+    font-size: 13px;
+    flex: 0 0 auto;
+    min-width: 100px;
+  }
+
   .form-select:focus,
+  .form-select-sm:focus,
   .form-textarea:focus {
     border-color: #2563eb;
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
@@ -282,41 +403,46 @@
     resize: vertical;
   }
 
-  .file-upload {
-    margin-bottom: 12px;
+  .file-upload-small {
+    flex: 1;
   }
 
   .file-input {
     display: none;
   }
 
-  .file-label {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    border: 2px dashed #d1d5db;
-    border-radius: 8px;
+  .file-label-small {
+    display: block;
+    padding: 8px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 13px;
     cursor: pointer;
-    transition: all 0.2s;
+    text-align: center;
     color: #6b7280;
+    background: white;
+    transition: all 0.2s;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .file-label:hover {
+  .file-label-small:hover {
     border-color: #2563eb;
-    background: #eff6ff;
-  }
-
-  .upload-icon {
-    font-size: 24px;
-    margin-bottom: 8px;
+    color: #2563eb;
   }
 
   .file-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #f3f4f6;
+  }
+
+  .file-list-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: #374151;
+    margin-bottom: 8px;
   }
 
   .file-item {
@@ -327,6 +453,11 @@
     background: #f9fafb;
     border-radius: 6px;
     font-size: 13px;
+    margin-bottom: 6px;
+  }
+
+  .file-icon {
+    font-size: 16px;
   }
 
   .file-name {
@@ -337,15 +468,19 @@
     white-space: nowrap;
   }
 
-  .file-size {
-    color: #6b7280;
-    font-size: 12px;
+  .file-type-tag {
+    background: #dbeafe;
+    color: #1d4ed8;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
   }
 
   .remove-file {
     background: none;
     border: none;
-    font-size: 20px;
+    font-size: 18px;
     cursor: pointer;
     color: #9ca3af;
     line-height: 1;
@@ -395,5 +530,18 @@
 
   .btn-primary:hover:not(:disabled) {
     background: #1d4ed8;
+  }
+
+  .btn-outline {
+    background: white;
+    color: #2563eb;
+    border: 1px solid #2563eb;
+    padding: 8px 16px;
+    font-size: 13px;
+    flex: 0 0 auto;
+  }
+
+  .btn-outline:hover:not(:disabled) {
+    background: #eff6ff;
   }
 </style>

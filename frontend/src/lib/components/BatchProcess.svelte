@@ -16,9 +16,10 @@
   let exceptionReasons = [];
 
   const actionOptions = [
-    { value: 'verify', label: '核验通过', roles: [ROLES.DOCTOR], needEvidence: 'verification' },
-    { value: 'reject', label: '退回补正', roles: [ROLES.DOCTOR, ROLES.OPERATIONS], needReason: true },
-    { value: 'archive', label: '归档', roles: [ROLES.OPERATIONS], needEvidence: 'review' }
+    { value: 'verify', label: '核验通过', roles: ['ophthalmologist'], needEvidence: 'verification' },
+    { value: 'reject', label: '退回修改', roles: ['ophthalmologist'], needReason: true },
+    { value: 'return', label: '退回补正', roles: ['operation_supervisor'], needReason: true },
+    { value: 'archive', label: '归档', roles: ['operation_supervisor'], needEvidence: 'review' }
   ];
 
   const availableActions = (role) => {
@@ -92,6 +93,7 @@
       remarks = '';
       
       await records.fetchRecords({ status: RECORD_STATUS.PENDING_REVIEW });
+      await records.fetchQueue();
     } catch (err) {
       console.error('批量处理失败:', err);
       alert(err.message || '批量处理失败');
@@ -109,9 +111,31 @@
     return classes[status] || '';
   };
 
+  const getNextExpectedRole = (record) => {
+    if (!record) return null;
+    const status = record.status;
+    if (status === RECORD_STATUS.DRAFT) return 'optometrist';
+    if (status === RECORD_STATUS.PENDING_REVIEW) {
+      const history = record.processingHistory || [];
+      const lastProcessing = history.length > 0 ? history[history.length - 1] : null;
+      if (lastProcessing && lastProcessing.operator_role === 'ophthalmologist' && lastProcessing.to_status === 'pending_review') {
+        return 'operation_supervisor';
+      }
+      return 'ophthalmologist';
+    }
+    return null;
+  };
+
+  const isMyTask = (record) => {
+    const expectedRole = getNextExpectedRole(record);
+    return expectedRole === currentUser?.role;
+  };
+
   const getCurrentStage = (record) => {
-    if (record.handler_role === ROLES.DOCTOR) return '待眼科医生核验';
-    if (record.handler_role === ROLES.OPERATIONS) return '待运营主管归档';
+    const expectedRole = getNextExpectedRole(record);
+    if (expectedRole === 'ophthalmologist') return '待眼科医生核验';
+    if (expectedRole === 'operation_supervisor') return '待运营主管归档';
+    if (expectedRole === 'optometrist') return '待验光师补充';
     return '待处理';
   };
 
@@ -125,7 +149,9 @@
   });
 
   $: currentUser = $auth.user;
-  $: pendingRecords = $records.list.filter(r => r.status === RECORD_STATUS.PENDING_REVIEW);
+  $: pendingRecords = $records.list
+    .filter(r => r.status === RECORD_STATUS.PENDING_REVIEW)
+    .filter(r => isMyTask(r));
   $: loading = $records.loading;
   $: allSelected = pendingRecords.length > 0 && selectedRecords.length === pendingRecords.length;
   $: canProcess = currentUser && canBatchProcess(currentUser.role, RECORD_STATUS.PENDING_REVIEW);

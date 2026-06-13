@@ -47,4 +47,10 @@ export const getToday = () => {
   return dayjs().format('YYYY-MM-DD');
 };
 
+export const DUE_STATUS_LABELS = {
+  'normal': '正常',
+  'warning': '临期',
+  'overdue': '逾期'
+};
+
 export default dayjs;

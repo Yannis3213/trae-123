@@ -1,265 +1,416 @@
 <script>
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { records } from '../stores/records';
   import { auth } from '../stores/auth';
-  import { RECORD_STATUS, STATUS_LABELS, canEditDraft, canSubmitForReview, canReview, canArchive } from '../utils/role';
+  import { RECORD_STATUS, STATUS_LABELS, ROLE_LABELS } from '../utils/role';
   import { formatDate, getDueStatus } from '../utils/date';
-  import { goto } from '$app/navigation';
+  import ProcessForm from './ProcessForm.svelte';
 
-  export let showTabs = true;
-
-  let searchQuery = '';
+  let currentTab = RECORD_STATUS.DRAFT;
+  let searchKeyword = '';
   let sortBy = 'created_at';
   let sortOrder = 'desc';
-  let activeTab = null;
+  let showProcessForm = false;
+  let processAction = '';
+  let processRecord = null;
+  let message = '';
 
-  const tabs = [
-    { key: null, label: '全部' },
+  const TABS = [
     { key: RECORD_STATUS.DRAFT, label: '草稿' },
     { key: RECORD_STATUS.PENDING_REVIEW, label: '待复核' },
     { key: RECORD_STATUS.ARCHIVED, label: '已归档' }
   ];
 
-  const statusClass = (status) => {
-    const classes = {
-      [RECORD_STATUS.DRAFT]: 'status-draft',
-      [RECORD_STATUS.PENDING_REVIEW]: 'status-pending',
-      [RECORD_STATUS.ARCHIVED]: 'status-archived'
+  const getActionLabel = (action) => {
+    const labels = {
+      'submit': '提交复核',
+      'verify': '核验通过',
+      'reject': '退回修改',
+      'return': '退回补正',
+      'archive': '归档'
     };
-    return classes[status] || '';
+    return labels[action] || action;
   };
 
-  const dueStatusClass = (date) => {
-    const status = getDueStatus(date);
-    const classes = {
-      'normal': 'due-normal',
-      'warning': 'due-warning',
-      'overdue': 'due-overdue'
-    };
-    return classes[status] || '';
+  const getNextExpectedRole = (record) => {
+    if (!record) return null;
+    const status = record.status;
+    if (status === RECORD_STATUS.DRAFT) return 'optometrist';
+    if (status === RECORD_STATUS.PENDING_REVIEW) {
+      const history = record.processingHistory || [];
+      const lastProcessing = history.length > 0 ? history[history.length - 1] : null;
+      if (lastProcessing && lastProcessing.operator_role === 'ophthalmologist' && lastProcessing.to_status === 'pending_review') {
+        return 'operation_supervisor';
+      }
+      return 'ophthalmologist';
+    }
+    return null;
   };
 
-  const handleTabClick = (tabKey) => {
-    activeTab = tabKey;
-    records.setStatusFilter(tabKey);
+  const canPerformAction = (record, action) => {
+    if (!record || !$auth.user) return false;
+    const userRole = $auth.user.role;
+    const status = record.status;
+    const expectedRole = getNextExpectedRole(record);
+
+    if (action === 'submit') {
+      return status === RECORD_STATUS.DRAFT && userRole === 'optometrist';
+    }
+    if (action === 'verify' || action === 'reject') {
+      return status === RECORD_STATUS.PENDING_REVIEW && userRole === expectedRole && expectedRole === 'ophthalmologist';
+    }
+    if (action === 'archive' || action === 'return') {
+      return status === RECORD_STATUS.PENDING_REVIEW && userRole === expectedRole && expectedRole === 'operation_supervisor';
+    }
+    return false;
   };
 
-  const handleSearch = (e) => {
-    searchQuery = e.target.value;
-    records.setSearch(searchQuery);
+  const getAvailableActions = (record) => {
+    const actions = [];
+    if (canPerformAction(record, 'submit')) actions.push('submit');
+    if (canPerformAction(record, 'verify')) actions.push('verify');
+    if (canPerformAction(record, 'reject')) actions.push('reject');
+    if (canPerformAction(record, 'archive')) actions.push('archive');
+    if (canPerformAction(record, 'return')) actions.push('return');
+    return actions;
+  };
+
+  const isMyTask = (record) => {
+    const expectedRole = getNextExpectedRole(record);
+    return expectedRole === $auth.user?.role;
+  };
+
+  const handleAction = (record, action) => {
+    processRecord = record;
+    processAction = action;
+    showProcessForm = true;
+  };
+
+  const handleProcessSuccess = async () => {
+    showProcessForm = false;
+    message = '操作成功，列表已刷新';
+    setTimeout(() => { message = ''; }, 3000);
+    await loadRecords();
+    await records.fetchQueue();
+  };
+
+  const handleTabChange = (tab) => {
+    currentTab = tab;
+    loadRecords();
+  };
+
+  const loadRecords = async () => {
+    await records.fetchRecords({
+      status: currentTab,
+      patient_name: searchKeyword || undefined,
+      sort_by: sortBy,
+      sort_order: sortOrder
+    });
+  };
+
+  const handleSearch = () => {
+    loadRecords();
   };
 
   const handleSort = (field) => {
     if (sortBy === field) {
-      sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+      sortOrder = sortOrder === 'desc' ? 'asc' : 'desc';
     } else {
       sortBy = field;
       sortOrder = 'desc';
     }
-    records.setSort(sortBy, sortOrder);
+    loadRecords();
   };
 
-  const viewDetail = (id) => {
+  const goToDetail = (id) => {
     goto(`/records/${id}`);
   };
 
-  const handleAction = async (e, id, action) => {
-    e.stopPropagation();
-    try {
-      const record = $records.list.find(r => r.id === id);
-      await records.processRecord(id, action, { version: record?.version || 1 });
-    } catch (err) {
-      console.error('操作失败:', err);
-      alert(err.message || '操作失败');
-    }
+  const goToEdit = (id) => {
+    goto(`/records/${id}/edit`);
   };
 
-  const getSortIcon = (field) => {
-    if (sortBy !== field) return '↕';
-    return sortOrder === 'asc' ? '↑' : '↓';
+  const goToBatch = () => {
+    goto('/records/batch');
   };
 
-  onMount(async () => {
-    try {
-      await records.fetchRecords();
-    } catch (err) {
-      console.error('加载记录失败:', err);
-    }
+  const filteredList = () => {
+    return $records.list || [];
+  };
+
+  onMount(() => {
+    loadRecords();
   });
-
-  $: currentUser = $auth.user;
-  $: filteredList = $records.filteredRecords;
-  $: loading = $records.loading;
-  $: error = $records.error;
 </script>
 
-<div class="record-list">
-  {#if showTabs}
-    <div class="tabs">
-      {#each tabs as tab}
-        <button 
-          class="tab-btn {activeTab === tab.key ? 'active' : ''}"
-          on:click={() => handleTabClick(tab.key)}
-        >
-          {tab.label}
-          {#if tab.key}
-            <span class="tab-count">
-              {$records.list.filter(r => r.status === tab.key).length}
-            </span>
-          {/if}
-        </button>
-      {/each}
-    </div>
-  {/if}
-
+<div class="record-list-container">
   <div class="list-header">
-    <div class="search-box">
-      <input 
-        type="text" 
-        placeholder="搜索患者姓名、身份证或记录号..."
-        value={searchQuery}
-        on:input={handleSearch}
-        class="search-input"
-      />
+    <div class="header-left">
+      <h2 class="page-title">检查记录列表</h2>
+      {#if message}
+        <span class="success-message">{message}</span>
+      {/if}
+    </div>
+    <div class="header-right">
+      {#if $auth.user?.role === 'operation_supervisor' || $auth.user?.role === 'ophthalmologist'}
+        <button class="btn btn-outline" on:click={goToBatch}>
+          批量处理
+        </button>
+      {/if}
+      {#if $auth.user?.role === 'optometrist'}
+        <button class="btn btn-primary" on:click={() => goto('/records/new')}>
+          新建记录
+        </button>
+      {/if}
     </div>
   </div>
 
-  {#if error}
-    <div class="error-message">{error}</div>
-  {/if}
-
-  {#if loading}
-    <div class="loading">加载中...</div>
-  {:else if filteredList.length === 0}
-    <div class="empty-state">
-      <p>暂无记录</p>
+  <div class="search-bar">
+    <div class="search-input-wrap">
+      <input 
+        type="text" 
+        class="search-input"
+        bind:value={searchKeyword}
+        placeholder="搜索患者姓名..."
+        on:keydown={(e) => e.key === 'Enter' && handleSearch()}
+      />
+      <button class="btn btn-search" on:click={handleSearch}>搜索</button>
     </div>
-  {:else}
-    <div class="table-container">
+  </div>
+
+  <div class="tabs">
+    {#each TABS as tab}
+      <button 
+        class="tab-btn {currentTab === tab.key ? 'active' : ''}"
+        on:click={() => handleTabChange(tab.key)}
+      >
+        {tab.label}
+        <span class="tab-count">
+          {($records.list || []).length}
+        </span>
+      </button>
+    {/each}
+  </div>
+
+  <div class="table-container">
+    {#if $records.loading}
+      <div class="loading">加载中...</div>
+    {:else if $records.error}
+      <div class="error-state">
+        <p>{$records.error}</p>
+        <button class="btn btn-primary" on:click={loadRecords}>重新加载</button>
+      </div>
+    {:else if filteredList().length === 0}
+      <div class="empty-state">暂无数据</div>
+    {:else}
       <table class="record-table">
         <thead>
           <tr>
-            <th on:click={() => handleSort('record_no')}>
-              记录号 {getSortIcon('record_no')}
+            <th on:click={() => handleSort('record_no')} class="sortable">
+              记录编号 {sortBy === 'record_no' ? (sortOrder === 'desc' ? '↓' : '↑') : ''}
             </th>
-            <th on:click={() => handleSort('patient_name')}>
-              患者姓名 {getSortIcon('patient_name')}
-            </th>
-            <th>身份证号</th>
-            <th on:click={() => handleSort('examination_type')}>
-              检查类型 {getSortIcon('examination_type')}
-            </th>
+            <th>患者姓名</th>
+            <th>检查类型</th>
             <th>状态</th>
-            <th on:click={() => handleSort('deadline')}>
-              截止日期 {getSortIcon('deadline')}
-            </th>
-            <th on:click={() => handleSort('created_at')}>
-              创建时间 {getSortIcon('created_at')}
+            <th on:click={() => handleSort('deadline')} class="sortable">
+              截止日期 {sortBy === 'deadline' ? (sortOrder === 'desc' ? '↓' : '↑') : ''}
             </th>
             <th>当前处理人</th>
-            <th>操作</th>
+            <th>预警</th>
+            <th class="actions-col">操作</th>
           </tr>
         </thead>
         <tbody>
-          {#each filteredList as record (record.id)}
-            <tr class="record-row {record.is_overdue ? 'row-overdue' : ''}" on:click={() => viewDetail(record.id)}>
-              <td>{record.record_no}</td>
-              <td>{record.patient_name || '-'}</td>
-              <td>{record.patient_id_card || '-'}</td>
-              <td>{record.examination_type || '-'}</td>
+          {#each filteredList() as record (record.id)}
+            <tr 
+              class="{isMyTask(record) ? 'my-task' : ''} {record.is_overdue ? 'overdue-row' : ''}"
+              on:dblclick={() => goToDetail(record.id)}
+            >
+              <td class="record-no">{record.record_no}</td>
+              <td class="patient-name">{record.patient_name}</td>
+              <td>{record.examination_type}</td>
               <td>
-                <span class="status-badge {statusClass(record.status)}">
-                  {STATUS_LABELS[record.status] || record.status}
+                <span class="status-badge {record.status}">
+                  {STATUS_LABELS[record.status]}
                 </span>
                 {#if record.anomaly_reason}
-                  <span class="anomaly-badge">异常</span>
+                  <span class="anomaly-dot" title={record.anomaly_reason}>!</span>
                 {/if}
               </td>
               <td>
-                <span class="due-badge {dueStatusClass(record.deadline)}">
-                  {formatDate(record.deadline, 'YYYY-MM-DD')}
+                <span class={getDueStatus(record.deadline) === 'overdue' ? 'due-overdue' : getDueStatus(record.deadline) === 'warning' ? 'due-warning' : ''}>
+                  {formatDate(record.deadline)}
                 </span>
               </td>
-              <td>{formatDate(record.created_at)}</td>
-              <td>{record.handler_name || '-'}</td>
-              <td class="actions-cell" on:click|stopPropagation>
-                {#if currentUser && canEditDraft(currentUser.role, record.status)}
-                  <button 
-                    class="btn btn-sm btn-primary"
-                    on:click={(e) => goto(`/records/${record.id}/edit`)}
-                  >
-                    编辑
-                  </button>
+              <td>
+                {record.handler_name || '-'}
+                {#if isMyTask(record)}
+                  <span class="my-task-tag">我的</span>
                 {/if}
-                {#if currentUser && canSubmitForReview(currentUser.role, record.status)}
-                  <button 
-                    class="btn btn-sm btn-warning"
-                    on:click={(e) => handleAction(e, record.id, 'submit')}
-                  >
-                    提交
-                  </button>
+              </td>
+              <td>
+                {#if record.is_overdue}
+                  <span class="warning-tag overdue">逾期</span>
+                {:else if getDueStatus(record.deadline) === 'warning'}
+                  <span class="warning-tag warning">临期</span>
+                {:else}
+                  <span class="warning-tag normal">正常</span>
                 {/if}
-                {#if currentUser && canReview(currentUser.role, record.status)}
-                  <button 
-                    class="btn btn-sm btn-success"
-                    on:click={(e) => handleAction(e, record.id, 'verify')}
-                  >
-                    核验
+              </td>
+              <td class="actions-col">
+                <div class="action-buttons">
+                  <button class="btn-link" on:click={() => goToDetail(record.id)}>
+                    详情
                   </button>
-                  <button 
-                    class="btn btn-sm btn-danger"
-                    on:click={(e) => handleAction(e, record.id, 'reject')}
-                  >
-                    退回
-                  </button>
-                {/if}
-                {#if currentUser && canArchive(currentUser.role, record.status)}
-                  <button 
-                    class="btn btn-sm btn-success"
-                    on:click={(e) => handleAction(e, record.id, 'archive')}
-                  >
-                    归档
-                  </button>
-                  <button 
-                    class="btn btn-sm btn-warning"
-                    on:click={(e) => handleAction(e, record.id, 'return')}
-                  >
-                    退回
-                  </button>
-                {/if}
+                  
+                  {#if getAvailableActions(record).length > 0}
+                    {#each getAvailableActions(record) as action}
+                      {#if action === 'submit'}
+                        <button class="btn-link action-primary" on:click={() => handleAction(record, action)}>
+                          提交
+                        </button>
+                      {:else if action === 'verify'}
+                        <button class="btn-link action-success" on:click={() => handleAction(record, action)}>
+                          核验
+                        </button>
+                      {:else if action === 'archive'}
+                        <button class="btn-link action-secondary" on:click={() => handleAction(record, action)}>
+                          归档
+                        </button>
+                      {:else if action === 'reject' || action === 'return'}
+                        <button class="btn-link action-danger" on:click={() => handleAction(record, action)}>
+                          {action === 'reject' ? '退回' : '补正'}
+                        </button>
+                      {/if}
+                    {/each}
+                  {/if}
+
+                  {#if record.status === RECORD_STATUS.DRAFT && $auth.user?.role === 'optometrist'}
+                    <button class="btn-link" on:click={() => goToEdit(record.id)}>
+                      编辑
+                    </button>
+                  {/if}
+                </div>
               </td>
             </tr>
           {/each}
         </tbody>
       </table>
-    </div>
+
+      {#if $records.total > 0}
+        <div class="pagination-info">
+          共 {$records.total} 条记录
+        </div>
+      {/if}
+    {/if}
+  </div>
+
+  {#if showProcessForm && processRecord}
+    <ProcessForm 
+      recordId={processRecord.id}
+      action={processAction}
+      record={processRecord}
+      show={showProcessForm}
+      on:close={() => { showProcessForm = false; processRecord = null; }}
+      on:success={handleProcessSuccess}
+    />
   {/if}
 </div>
 
 <style>
-  .record-list {
-    padding: 20px;
+  .record-list-container {
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    padding: 24px;
+  }
+
+  .list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .page-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    color: #111827;
+  }
+
+  .success-message {
+    background: #d1fae5;
+    color: #065f46;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+
+  .search-bar {
+    margin-bottom: 20px;
+  }
+
+  .search-input-wrap {
+    display: flex;
+    gap: 8px;
+  }
+
+  .search-input {
+    flex: 1;
+    max-width: 300px;
+    padding: 10px 14px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 14px;
+    outline: none;
+  }
+
+  .search-input:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+  }
+
+  .btn-search {
+    background: #f3f4f6;
+    color: #374151;
+    padding: 10px 20px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .btn-search:hover {
+    background: #e5e7eb;
   }
 
   .tabs {
     display: flex;
-    gap: 8px;
+    gap: 4px;
+    border-bottom: 1px solid #e5e7eb;
     margin-bottom: 20px;
-    border-bottom: 2px solid #e5e7eb;
   }
 
   .tab-btn {
-    padding: 10px 20px;
-    border: none;
-    background: none;
-    cursor: pointer;
-    font-size: 14px;
-    color: #6b7280;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -2px;
     display: flex;
     align-items: center;
     gap: 6px;
+    padding: 12px 20px;
+    background: none;
+    border: none;
+    font-size: 14px;
+    font-weight: 500;
+    color: #6b7280;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
     transition: all 0.2s;
   }
 
@@ -274,58 +425,19 @@
 
   .tab-count {
     background: #e5e7eb;
+    color: #6b7280;
     padding: 2px 8px;
     border-radius: 10px;
     font-size: 12px;
   }
 
-  .list-header {
-    margin-bottom: 16px;
-  }
-
-  .search-box {
-    max-width: 400px;
-  }
-
-  .search-input {
-    width: 100%;
-    padding: 10px 16px;
-    border: 1px solid #d1d5db;
-    border-radius: 6px;
-    font-size: 14px;
-    outline: none;
-    transition: border-color 0.2s;
-  }
-
-  .search-input:focus {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
-  }
-
-  .error-message {
-    background: #fef2f2;
-    color: #dc2626;
-    padding: 12px 16px;
-    border-radius: 6px;
-    margin-bottom: 16px;
-  }
-
-  .loading {
-    text-align: center;
-    padding: 40px;
-    color: #6b7280;
-  }
-
-  .empty-state {
-    text-align: center;
-    padding: 60px 20px;
-    color: #9ca3af;
+  .tab-btn.active .tab-count {
+    background: #dbeafe;
+    color: #1e40af;
   }
 
   .table-container {
     overflow-x: auto;
-    border: 1px solid #e5e7eb;
-    border-radius: 8px;
   }
 
   .record-table {
@@ -333,124 +445,188 @@
     border-collapse: collapse;
   }
 
-  .record-table th {
-    background: #f9fafb;
+  .record-table th,
+  .record-table td {
     padding: 12px 16px;
     text-align: left;
-    font-size: 13px;
+    border-bottom: 1px solid #f3f4f6;
+    font-size: 14px;
+  }
+
+  .record-table th {
+    background: #f9fafb;
     font-weight: 600;
     color: #374151;
-    border-bottom: 1px solid #e5e7eb;
+    font-size: 13px;
+  }
+
+  .record-table th.sortable {
     cursor: pointer;
-    user-select: none;
   }
 
-  .record-table th:hover {
-    background: #f3f4f6;
+  .record-table th.sortable:hover {
+    color: #2563eb;
   }
 
-  .record-row {
-    cursor: pointer;
-    transition: background 0.2s;
+  .record-table tbody tr {
+    transition: background 0.15s;
   }
 
-  .record-row:hover {
+  .record-table tbody tr:hover {
     background: #f9fafb;
   }
 
-  .row-overdue {
+  .record-table tbody tr.my-task {
+    background: #eff6ff;
+  }
+
+  .record-table tbody tr.overdue-row {
     background: #fef2f2;
   }
 
-  .row-overdue:hover {
-    background: #fee2e2;
+  .record-no {
+    font-family: monospace;
+    color: #2563eb;
+    font-weight: 500;
+    cursor: pointer;
   }
 
-  .record-table td {
-    padding: 12px 16px;
-    border-bottom: 1px solid #e5e7eb;
-    font-size: 14px;
-    color: #374151;
+  .patient-name {
+    font-weight: 500;
+    color: #111827;
   }
 
   .status-badge {
     display: inline-block;
-    padding: 4px 12px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: 500;
-    margin-right: 6px;
-  }
-
-  .anomaly-badge {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 10px;
-    font-size: 10px;
-    font-weight: 500;
-    background: #fee2e2;
-    color: #dc2626;
-  }
-
-  .status-draft {
-    background: #f3f4f6;
-    color: #6b7280;
-  }
-
-  .status-pending {
-    background: #fff7ed;
-    color: #c2410c;
-  }
-
-  .status-archived {
-    background: #dcfce7;
-    color: #166534;
-  }
-
-  .due-badge {
-    display: inline-block;
     padding: 4px 10px;
-    border-radius: 6px;
+    border-radius: 20px;
     font-size: 12px;
+    font-weight: 500;
   }
 
-  .due-normal {
-    background: #dbeafe;
-    color: #1d4ed8;
-  }
-
-  .due-warning {
+  .status-badge.draft {
     background: #fef3c7;
     color: #92400e;
   }
 
+  .status-badge.pending_review {
+    background: #dbeafe;
+    color: #1e40af;
+  }
+
+  .status-badge.archived {
+    background: #d1fae5;
+    color: #065f46;
+  }
+
+  .anomaly-dot {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    background: #fef2f2;
+    color: #dc2626;
+    border-radius: 50%;
+    text-align: center;
+    font-size: 12px;
+    font-weight: bold;
+    line-height: 18px;
+    margin-left: 4px;
+  }
+
+  .due-warning {
+    color: #d97706;
+  }
+
   .due-overdue {
-    background: #fee2e2;
     color: #dc2626;
   }
 
-  .actions-cell {
+  .my-task-tag {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 6px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+
+  .warning-tag {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .warning-tag.overdue {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .warning-tag.warning {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .warning-tag.normal {
+    background: #d1fae5;
+    color: #065f46;
+  }
+
+  .actions-col {
+    min-width: 200px;
+  }
+
+  .action-buttons {
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn-link {
+    background: none;
+    border: none;
+    padding: 4px 8px;
+    color: #2563eb;
+    cursor: pointer;
+    font-size: 13px;
+    border-radius: 4px;
+    transition: background 0.15s;
+  }
+
+  .btn-link:hover {
+    background: #eff6ff;
+  }
+
+  .btn-link.action-primary {
+    color: #2563eb;
+    font-weight: 500;
+  }
+
+  .btn-link.action-success {
+    color: #059669;
+    font-weight: 500;
+  }
+
+  .btn-link.action-secondary {
+    color: #4b5563;
+    font-weight: 500;
+  }
+
+  .btn-link.action-danger {
+    color: #dc2626;
+    font-weight: 500;
   }
 
   .btn {
-    padding: 6px 12px;
+    padding: 10px 20px;
     border: none;
-    border-radius: 4px;
-    font-size: 12px;
-    cursor: pointer;
+    border-radius: 6px;
+    font-size: 14px;
     font-weight: 500;
-    transition: opacity 0.2s;
-  }
-
-  .btn:hover {
-    opacity: 0.8;
-  }
-
-  .btn-sm {
-    padding: 4px 10px;
-    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s;
   }
 
   .btn-primary {
@@ -458,18 +634,37 @@
     color: white;
   }
 
-  .btn-warning {
-    background: #f59e0b;
-    color: white;
+  .btn-primary:hover {
+    background: #1d4ed8;
   }
 
-  .btn-success {
-    background: #22c55e;
-    color: white;
+  .btn-outline {
+    background: white;
+    color: #2563eb;
+    border: 1px solid #2563eb;
   }
 
-  .btn-danger {
-    background: #ef4444;
-    color: white;
+  .btn-outline:hover {
+    background: #eff6ff;
+  }
+
+  .loading,
+  .empty-state {
+    text-align: center;
+    padding: 40px;
+    color: #6b7280;
+  }
+
+  .error-state {
+    text-align: center;
+    padding: 40px;
+    color: #dc2626;
+  }
+
+  .pagination-info {
+    margin-top: 16px;
+    text-align: right;
+    color: #6b7280;
+    font-size: 13px;
   }
 </style>

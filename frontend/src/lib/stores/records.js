@@ -188,8 +188,13 @@ function createRecordsStore() {
     },
 
     uploadAttachment: async (recordId, file) => {
+      return await records.uploadAttachmentWithType(recordId, file, 'registration');
+    },
+
+    uploadAttachmentWithType: async (recordId, file, evidenceType) => {
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('evidence_type', evidenceType);
       
       try {
         const response = await api.post(`/records/${recordId}/attachments`, formData, {

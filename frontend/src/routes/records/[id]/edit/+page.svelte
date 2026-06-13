@@ -2,7 +2,8 @@
   import { onMount } from 'svelte';
   import { auth } from '$lib/stores/auth';
   import { records } from '$lib/stores/records';
-  import { goto, page } from '$app/navigation';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/stores';
   import { canEditDraft, RECORD_STATUS } from '$lib/utils/role';
 
   let patient_name = '';

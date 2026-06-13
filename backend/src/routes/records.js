@@ -40,6 +40,205 @@ function getHandlerForNextStage(currentStatus, lastOperatorRole) {
   return null;
 }
 
+function getRecordWithDetails(id) {
+  return db.prepare(`
+    SELECT er.*, u1.role as handler_role 
+    FROM examination_records er 
+    LEFT JOIN users u ON er.current_handler = u.id 
+    WHERE er.id = ?
+  `).get(id);
+}
+
+function validateAndProcessRecord(recordId, action, remark, anomaly_reason, evidenceIds, version, user) {
+  const record = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(recordId);
+  if (!record) {
+    return { success: false, message: '记录不存在' };
+  }
+
+  const roleActions = {
+    'optometrist': ['create', 'submit', 'update'],
+    'ophthalmologist': ['verify', 'reject'],
+    'operation_supervisor': ['archive', 'return']
+  };
+  if (!roleActions[user.role]?.includes(action)) {
+    return { 
+      success: false, 
+      message: `权限不足：${user.role}角色不允许执行${action}操作`,
+      needRole: action === 'verify' || action === 'reject' ? 'ophthalmologist' : 
+                action === 'archive' || action === 'return' ? 'operation_supervisor' : 'optometrist'
+    };
+  }
+
+  if (!version) {
+    return { success: false, message: '缺少版本号参数' };
+  }
+  if (record.version !== version) {
+    return { 
+      success: false, 
+      message: '版本冲突，记录已被其他用户修改',
+      currentVersion: record.version,
+      currentStatus: record.status
+    };
+  }
+
+  const actionConfig = {
+    'submit': { from: 'draft', to: 'pending_review', checkEvidence: 'registration' },
+    'verify': { from: 'pending_review', to: 'pending_review', checkEvidence: 'verification' },
+    'reject': { from: 'pending_review', to: 'draft' },
+    'archive': { from: 'pending_review', to: 'archived', checkEvidence: 'review' },
+    'return': { from: 'pending_review', to: 'pending_review' }
+  };
+
+  const cfg = actionConfig[action];
+  if (!cfg) {
+    return { success: false, message: '无效的操作类型' };
+  }
+
+  if (record.status !== cfg.from) {
+    return { 
+      success: false, 
+      message: `当前状态为${record.status}，不允许执行${action}操作`,
+      currentStatus: record.status,
+      needStatus: cfg.from
+    };
+  }
+
+  const transitionCheck = checkStatusTransition(cfg.from, cfg.to);
+  if (cfg.to !== cfg.from && !transitionCheck.valid) {
+    return { success: false, message: transitionCheck.message };
+  }
+
+  const recentRecord = db.prepare(`
+    SELECT * FROM processing_records 
+    WHERE record_id = ? AND action = ? 
+    ORDER BY id DESC LIMIT 1
+  `).get(recordId, action);
+  if (recentRecord) {
+    const now = new Date();
+    const recordTime = new Date(recentRecord.created_at);
+    const diffSeconds = (now - recordTime) / 1000;
+    if (diffSeconds < 5) {
+      return { success: false, message: '操作过于频繁，请稍后再试' };
+    }
+  }
+
+  const handlerCheck = (() => {
+    if (record.status === 'draft') {
+      if (user.role !== 'optometrist') {
+        return { valid: false, message: '草稿状态只能由验光师处理', needRole: 'optometrist' };
+      }
+    } else if (record.status === 'pending_review') {
+      const processingRecord = db.prepare(`
+        SELECT to_status, operator_role 
+        FROM processing_records 
+        WHERE record_id = ? 
+        ORDER BY id DESC LIMIT 1
+      `).get(recordId);
+      
+      let expectedRole = 'ophthalmologist';
+      if (processingRecord && processingRecord.operator_role === 'ophthalmologist' && 
+          processingRecord.to_status === 'pending_review') {
+        expectedRole = 'operation_supervisor';
+      }
+      if (action === 'reject') {
+        expectedRole = 'ophthalmologist';
+      }
+      
+      if (user.role !== expectedRole) {
+        return { 
+          valid: false, 
+          message: `待复核状态当前需要${expectedRole === 'ophthalmologist' ? '眼科医生' : '运营主管'}处理`,
+          needRole: expectedRole
+        };
+      }
+    }
+    return { valid: true };
+  })();
+  if (!handlerCheck.valid) {
+    return { success: false, message: handlerCheck.message, needRole: handlerCheck.needRole };
+  }
+
+  if (cfg.checkEvidence) {
+    const evidenceRequirements = {
+      'submit': ['registration'],
+      'verify': ['verification'],
+      'archive': ['review']
+    };
+    const requiredTypes = evidenceRequirements[action];
+    if (requiredTypes) {
+      const attachments = db.prepare(`
+        SELECT evidence_type FROM attachments WHERE record_id = ?
+      `).all(recordId);
+      const uploadedTypes = attachments.map(a => a.evidence_type);
+      const allEvidenceIds = evidenceIds || [];
+      if (allEvidenceIds.length > 0) {
+        const newAttachments = db.prepare(`
+          SELECT evidence_type FROM attachments WHERE id IN (${allEvidenceIds.map(() => '?').join(',')})
+        `).all(...allEvidenceIds);
+        newAttachments.forEach(a => uploadedTypes.push(a.evidence_type));
+      }
+      
+      const missingTypes = requiredTypes.filter(t => !uploadedTypes.includes(t));
+      if (missingTypes.length > 0) {
+        return { 
+          success: false, 
+          message: '缺少必填证据材料',
+          missingEvidence: missingTypes
+        };
+      }
+    }
+  }
+
+  let anomalyHandlerRole = null;
+  if (action === 'reject' || action === 'return') {
+    anomalyHandlerRole = action === 'reject' ? 'optometrist' : 
+                        (user.role === 'operation_supervisor' ? 'ophthalmologist' : 'optometrist');
+  }
+
+  let nextHandler = getHandlerForNextStage(cfg.to, user.role);
+  if (action === 'verify') {
+    nextHandler = db.prepare("SELECT id FROM users WHERE role = 'operation_supervisor' LIMIT 1").get()?.id;
+  }
+  if (action === 'reject') {
+    nextHandler = record.created_by;
+  }
+  if (action === 'archive') {
+    nextHandler = null;
+  }
+
+  const transaction = db.transaction(() => {
+    db.prepare(`
+      UPDATE examination_records 
+      SET status = ?, current_handler = ?, version = ?, 
+          anomaly_reason = ?, anomaly_handler_role = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(cfg.to, nextHandler, version + 1, anomaly_reason || null, anomalyHandlerRole, recordId);
+
+    db.prepare(`
+      INSERT INTO processing_records 
+      (record_id, action, from_status, to_status, operator_id, operator_role, 
+       remark, anomaly_reason, evidence_ids, version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(recordId, action, cfg.from, cfg.to, user.id, user.role, 
+           remark || null, anomaly_reason || null, 
+           evidenceIds ? JSON.stringify(evidenceIds) : null, version + 1);
+
+    const auditRemark = remark 
+      ? `${action}: ${remark}` 
+      : action;
+    db.prepare(`
+      INSERT INTO audit_notes (record_id, note, operator_id, operator_role)
+      VALUES (?, ?, ?, ?)
+    `).run(recordId, auditRemark, user.id, user.role);
+  });
+
+  transaction();
+
+  const updated = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(recordId);
+  return { success: true, message: '操作成功', data: updated };
+}
+
 router.get('/', (req, res) => {
   const { 
     status, 
@@ -168,11 +367,19 @@ router.post('/', requireRole('optometrist'), (req, res) => {
 
   const recordId = info.lastInsertRowid;
 
-  db.prepare(`
-    INSERT INTO processing_records 
-    (record_id, action, from_status, to_status, operator_id, operator_role, remark, version)
-    VALUES (?, 'create', 'draft', 'draft', ?, ?, '创建检查记录', 1)
-  `).run(recordId, req.user.id, req.user.role);
+  const transaction = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO processing_records 
+      (record_id, action, from_status, to_status, operator_id, operator_role, remark, version)
+      VALUES (?, 'create', 'draft', 'draft', ?, ?, '创建检查记录', 1)
+    `).run(recordId, req.user.id, req.user.role);
+
+    db.prepare(`
+      INSERT INTO audit_notes (record_id, note, operator_id, operator_role)
+      VALUES (?, '创建检查记录', ?, ?)
+    `).run(recordId, req.user.id, req.user.role);
+  });
+  transaction();
 
   const record = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(recordId);
 
@@ -193,15 +400,29 @@ router.put('/:id', requireRole('optometrist'), checkVersionConflict, (req, res) 
     return res.status(400).json({ code: 400, message: '只能编辑草稿状态的记录' });
   }
 
-  db.prepare(`
-    UPDATE examination_records 
-    SET patient_name = ?, patient_id_card = ?, examination_type = ?, 
-        version = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `).run(patient_name || record.patient_name, 
-         patient_id_card || record.patient_id_card, 
-         examination_type || record.examination_type, 
-         version + 1, id);
+  const transaction = db.transaction(() => {
+    db.prepare(`
+      UPDATE examination_records 
+      SET patient_name = ?, patient_id_card = ?, examination_type = ?, 
+          version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(patient_name || record.patient_name, 
+           patient_id_card || record.patient_id_card, 
+           examination_type || record.examination_type, 
+           version + 1, id);
+
+    db.prepare(`
+      INSERT INTO processing_records 
+      (record_id, action, from_status, to_status, operator_id, operator_role, remark, version)
+      VALUES (?, 'update', 'draft', 'draft', ?, ?, '编辑检查记录', ?)
+    `).run(id, req.user.id, req.user.role, version + 1);
+
+    db.prepare(`
+      INSERT INTO audit_notes (record_id, note, operator_id, operator_role)
+      VALUES (?, '编辑检查记录', ?, ?)
+    `).run(id, req.user.id, req.user.role);
+  });
+  transaction();
 
   const updated = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(id);
 
@@ -240,99 +461,42 @@ router.delete('/:id', requireRole('optometrist'), (req, res) => {
 });
 
 router.post('/:id/process', 
-  checkHandlerRole,
-  checkVersionConflict,
-  checkDuplicateSubmit,
-  checkCrossRoleOperation,
+  (req, res, next) => {
+    const { id } = req.params;
+    const record = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(id);
+    if (!record) {
+      return res.status(404).json({ code: 404, message: '记录不存在' });
+    }
+    req.record = record;
+    next();
+  },
   (req, res) => {
     const { id } = req.params;
     const { action, remark, anomaly_reason, evidenceIds, version } = req.body;
-    const record = req.record;
 
-    const actionConfig = {
-      'submit': { from: 'draft', to: 'pending_review', checkEvidence: 'submit' },
-      'verify': { from: 'pending_review', to: 'pending_review', checkEvidence: 'verify' },
-      'reject': { from: 'pending_review', to: 'draft' },
-      'archive': { from: 'pending_review', to: 'archived', checkEvidence: 'archive' },
-      'return': { from: 'pending_review', to: 'pending_review' }
-    };
+    const result = validateAndProcessRecord(
+      id, action, remark, anomaly_reason, evidenceIds, version, req.user
+    );
 
-    const config = actionConfig[action];
-    if (!config) {
-      return res.status(400).json({ code: 400, message: '无效的操作类型' });
-    }
-
-    if (record.status !== config.from) {
-      return res.status(400).json({ 
-        code: 400, 
-        message: `当前状态为${record.status}，不允许执行${action}操作`,
-        currentStatus: record.status,
-        needStatus: config.from
+    if (!result.success) {
+      const statusCode = result.message.includes('版本冲突') ? 409 : 
+                         result.message.includes('权限') || result.message.includes('角色') ? 403 :
+                         result.message.includes('频繁') ? 429 : 400;
+      return res.status(statusCode).json({
+        code: statusCode,
+        message: result.message,
+        needRole: result.needRole,
+        currentVersion: result.currentVersion,
+        currentStatus: result.currentStatus,
+        needStatus: result.needStatus,
+        missingEvidence: result.missingEvidence
       });
     }
 
-    const transitionCheck = checkStatusTransition(config.from, config.to);
-    if (config.to !== config.from && !transitionCheck.valid) {
-      return res.status(400).json({ code: 400, message: transitionCheck.message });
-    }
-
-    if (config.checkEvidence) {
-      const evidenceCheck = checkRequiredEvidence(config.checkEvidence);
-      let evidenceError = null;
-      const mockReq = { params: { id }, body: { evidenceIds } };
-      const mockRes = {
-        status: (code) => ({ json: (data) => { evidenceError = data; } })
-      };
-      evidenceCheck(mockReq, mockRes, () => {});
-      if (evidenceError) {
-        return res.status(400).json(evidenceError);
-      }
-    }
-
-    let anomalyHandlerRole = null;
-    if (action === 'reject' || action === 'return') {
-      anomalyHandlerRole = action === 'reject' ? 'optometrist' : 
-                          (req.user.role === 'operation_supervisor' ? 'ophthalmologist' : 'optometrist');
-    }
-
-    let nextHandler = getHandlerForNextStage(config.to, req.user.role);
-    if (action === 'verify') {
-      nextHandler = db.prepare("SELECT id FROM users WHERE role = 'operation_supervisor' LIMIT 1").get()?.id;
-    }
-    if (action === 'reject') {
-      nextHandler = record.created_by;
-    }
-    if (action === 'archive') {
-      nextHandler = null;
-    }
-
-    const transaction = db.transaction(() => {
-      db.prepare(`
-        UPDATE examination_records 
-        SET status = ?, current_handler = ?, version = ?, 
-            anomaly_reason = ?, anomaly_handler_role = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(config.to, nextHandler, version + 1, anomaly_reason || null, anomalyHandlerRole, id);
-
-      db.prepare(`
-        INSERT INTO processing_records 
-        (record_id, action, from_status, to_status, operator_id, operator_role, 
-         remark, anomaly_reason, evidence_ids, version)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, action, config.from, config.to, req.user.id, req.user.role, 
-             remark || null, anomaly_reason || null, 
-             evidenceIds ? JSON.stringify(evidenceIds) : null, version + 1);
-    });
-
-    transaction();
-
-    const updated = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(id);
-
     res.json({
       code: 200,
-      message: '操作成功',
-      data: updated
+      message: result.message,
+      data: result.data
     });
   }
 );
@@ -350,88 +514,20 @@ router.post('/batch', (req, res) => {
     try {
       const { id, action, remark, anomaly_reason, evidenceIds, version } = actionItem;
 
-      const record = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(id);
-      if (!record) {
-        results.push({ id, success: false, message: '记录不存在' });
-        continue;
-      }
+      const result = validateAndProcessRecord(
+        id, action, remark, anomaly_reason, evidenceIds, version, req.user
+      );
 
-      const roleCheck = requireRole(req.user.role);
-      let roleError = null;
-      const mockReq = { user: req.user };
-      const mockRes = {
-        status: (code) => ({ json: (data) => { roleError = data; } })
-      };
-      roleCheck(mockReq, mockRes, () => {});
-      if (roleError) {
-        results.push({ id, success: false, message: roleError.message });
-        continue;
-      }
-
-      if (record.version !== version) {
-        results.push({ 
-          id, 
-          success: false, 
-          message: '版本冲突',
-          currentVersion: record.version 
-        });
-        continue;
-      }
-
-      const actionConfig = {
-        'submit': { from: 'draft', to: 'pending_review' },
-        'verify': { from: 'pending_review', to: 'pending_review' },
-        'reject': { from: 'pending_review', to: 'draft' },
-        'archive': { from: 'pending_review', to: 'archived' },
-        'return': { from: 'pending_review', to: 'pending_review' }
-      };
-
-      const config = actionConfig[action];
-      if (!config || record.status !== config.from) {
-        results.push({ 
-          id, 
-          success: false, 
-          message: `状态${record.status}不允许${action}操作`,
-          currentStatus: record.status 
-        });
-        continue;
-      }
-
-      let nextHandler = getHandlerForNextStage(config.to, req.user.role);
-      if (action === 'verify') {
-        nextHandler = db.prepare("SELECT id FROM users WHERE role = 'operation_supervisor' LIMIT 1").get()?.id;
-      }
-      if (action === 'reject') {
-        nextHandler = record.created_by;
-      }
-      if (action === 'archive') {
-        nextHandler = null;
-      }
-
-      let anomalyHandlerRole = null;
-      if (action === 'reject' || action === 'return') {
-        anomalyHandlerRole = action === 'reject' ? 'optometrist' : 
-                            (req.user.role === 'operation_supervisor' ? 'ophthalmologist' : 'optometrist');
-      }
-
-      db.prepare(`
-        UPDATE examination_records 
-        SET status = ?, current_handler = ?, version = ?, 
-            anomaly_reason = ?, anomaly_handler_role = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(config.to, nextHandler, version + 1, anomaly_reason || null, anomalyHandlerRole, id);
-
-      db.prepare(`
-        INSERT INTO processing_records 
-        (record_id, action, from_status, to_status, operator_id, operator_role, 
-         remark, anomaly_reason, evidence_ids, version)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, action, config.from, config.to, req.user.id, req.user.role, 
-             remark || null, anomaly_reason || null, 
-             evidenceIds ? JSON.stringify(evidenceIds) : null, version + 1);
-
-      results.push({ id, success: true, message: '操作成功' });
+      results.push({
+        id,
+        success: result.success,
+        message: result.message,
+        needRole: result.needRole,
+        currentVersion: result.currentVersion,
+        currentStatus: result.currentStatus,
+        needStatus: result.needStatus,
+        missingEvidence: result.missingEvidence
+      });
     } catch (error) {
       results.push({ 
         id: actionItem.id, 
@@ -466,14 +562,14 @@ router.post('/:id/attachments', (req, res) => {
     }
 
     const { id } = req.params;
-    const { evidence_type } = req.body;
+    const { evidence_type = 'registration' } = req.body;
     const file = req.file;
 
     if (!file) {
       return res.status(400).json({ code: 400, message: '未选择文件' });
     }
 
-    if (!evidence_type || !['registration', 'verification', 'review'].includes(evidence_type)) {
+    if (!['registration', 'verification', 'review'].includes(evidence_type)) {
       return res.status(400).json({ code: 400, message: '无效的证据类型' });
     }
 

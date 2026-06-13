@@ -7,7 +7,7 @@
 ## 技术栈
 
 - **前端**: SvelteKit (端口: 31010)
-- **后端**: Node.js + Express (端口: 81010)
+- **后端**: Node.js + Express (端口: 18010)
 - **数据库**: SQLite (本地文件存储)
 - **认证**: JWT Token
 - **文件上传**: Multer
@@ -17,7 +17,7 @@
 | 服务 | 端口 | 地址 | 说明 |
 |------|------|------|------|
 | 前端 | 31010 | http://localhost:31010 | SvelteKit 前端服务 |
-| 后端 | 81010 | http://localhost:81010 | Express API 服务 |
+| 后端 | 18010 | http://localhost:18010 | Express API 服务 |
 
 **注意**: 前端请求地址、后端监听端口、CORS 白名单统一使用上述端口。
 
@@ -74,7 +74,7 @@ npm run seed-db
 ### 3. 启动服务
 
 ```bash
-# 启动后端服务 (端口 81010)
+# 启动后端服务 (端口 18010)
 cd backend
 npm run dev
 
@@ -301,7 +301,7 @@ curl -X POST http://localhost:81010/api/records/1/process \
 ### 1. 端口被占用
 ```bash
 # 查看端口占用
-lsof -i :81010  # 后端
+lsof -i :18010  # 后端
 lsof -i :31010  # 前端
 
 # 杀掉占用进程
