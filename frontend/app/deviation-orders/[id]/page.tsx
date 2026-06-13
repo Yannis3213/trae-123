@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import HeaderLayout from '@/components/HeaderLayout';
 import { useAuth } from '@/lib/auth';
@@ -9,6 +9,7 @@ import {
   getProcessingRecords, getAuditNotes,
 } from '@/lib/api';
 import { emitOrderChange, onOrderChange } from '@/lib/events';
+import type { DeviationOrder, ProcessingRecord, AuditNote } from '@/lib/types';
 
 type TabType = 'warning' | 'review' | 'compensation' | 'records' | 'audit';
 
@@ -16,13 +17,13 @@ export default function DeviationOrderDetailPage() {
   const params = useParams();
   const router = useRouter();
   const { user } = useAuth();
-  const [order, setOrder] = useState<any>(null);
-  const [records, setRecords] = useState<any[]>([]);
-  const [auditNotes, setAuditNotes] = useState<any[]>([]);
+  const [order, setOrder] = useState<DeviationOrder | null>(null);
+  const [records, setRecords] = useState<ProcessingRecord[]>([]);
+  const [auditNotes, setAuditNotes] = useState<AuditNote[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabType>('warning');
   const [editing, setEditing] = useState(false);
-  const [formData, setFormData] = useState<any>({});
+  const [formData, setFormData] = useState<Record<string, any>>({});
   const [remark, setRemark] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [exceptionReason, setExceptionReason] = useState('');
@@ -82,6 +83,7 @@ export default function DeviationOrderDetailPage() {
   };
 
   const startEdit = () => {
+    if (!order) return;
     setFormData({
       warning_material_complete: order.warning_material_complete,
       review_deadline: order.review_deadline ? new Date(order.review_deadline).toISOString().split('T')[0] : '',
@@ -103,13 +105,21 @@ export default function DeviationOrderDetailPage() {
     setExceptionReason('');
   };
 
+  const canEdit = useMemo(() => {
+    if (!user || !order) return false;
+    if (user.role === '客户经理' && order.status === '待分派') return true;
+    if (user.role === '交易专员' && order.status === '已转办' && order.current_handler === user.username) return true;
+    if (user.role === '风控经理' && order.status === '已回访') return true;
+    return false;
+  }, [user, order]);
+
   const handleSubmit = async (action: string) => {
-    if (!user) return;
+    if (!user || !order) return;
     setSubmitting(true);
     try {
       let result;
       if (user.role === '客户经理') {
-        const submitData: any = {
+        const submitData: Record<string, any> = {
           ...formData,
           version: order.version,
         };
@@ -129,14 +139,14 @@ export default function DeviationOrderDetailPage() {
           exception_reason: exceptionReason || undefined,
         });
       }
-      const updatedOrder = result.order || result;
+      const updatedOrder = result.order;
       setOrder(updatedOrder);
       setEditing(false);
       loadData();
       emitOrderChange({
         action: user.role === '客户经理' ? 'order_corrected' : 'order_processed',
         orderId: updatedOrder.id,
-        version: result.version || updatedOrder.version,
+        version: result.version,
         status: updatedOrder.status,
         handler: updatedOrder.current_handler,
         exceptionCleared: result.exception_cleanup?.cleared || !updatedOrder.exception_type,
@@ -147,14 +157,6 @@ export default function DeviationOrderDetailPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const canEdit = () => {
-    if (!user || !order) return false;
-    if (user.role === '客户经理' && order.status === '待分派') return true;
-    if (user.role === '交易专员' && order.status === '已转办' && order.current_handler === user.username) return true;
-    if (user.role === '风控经理' && order.status === '已回访') return true;
-    return false;
   };
 
   if (loading) {
@@ -202,7 +204,7 @@ export default function DeviationOrderDetailPage() {
       </div>
 
       <div className="section-title" style={{ marginTop: 24 }}>材料状态</div>
-      {editing && (user.role === '交易专员' || user.role === '客户经理') ? (
+      {editing && user && (user.role === '交易专员' || user.role === '客户经理') ? (
         <div className="form-item">
           <label className="form-label">
             <input
@@ -243,7 +245,7 @@ export default function DeviationOrderDetailPage() {
   const renderReviewTab = () => (
     <div>
       <div className="section-title">用电复盘</div>
-      {editing && user.role === '客户经理' ? (
+      {editing && user && user.role === '客户经理' ? (
         <div style={{ marginTop: 16 }}>
           <div className="form-item">
             <label className="form-label">复盘时限</label>
@@ -290,7 +292,7 @@ export default function DeviationOrderDetailPage() {
               </span>
             </div>
           </div>
-          {editing && user.role === '交易专员' ? (
+          {editing && user && user.role === '交易专员' ? (
             <div style={{ marginTop: 16 }}>
               <div className="form-item">
                 <label className="form-label">
@@ -321,10 +323,10 @@ export default function DeviationOrderDetailPage() {
         </div>
       )}
 
-      {(order.exception_type || (editing && user.role === '客户经理')) && (
+      {(order.exception_type || (editing && user && user.role === '客户经理')) && (
         <div style={{ marginTop: 20 }}>
           <div className="section-title">异常信息</div>
-          {editing && user.role === '客户经理' ? (
+          {editing && user && user.role === '客户经理' ? (
             <div>
               <div className="form-item">
                 <label className="form-label">异常原因</label>
@@ -389,7 +391,7 @@ export default function DeviationOrderDetailPage() {
         </div>
       </div>
 
-      {editing && user.role === '风控经理' ? (
+      {editing && user && user.role === '风控经理' ? (
         <div style={{ marginTop: 16 }}>
           <div className="form-item">
             <label className="form-label">
@@ -449,6 +451,11 @@ export default function DeviationOrderDetailPage() {
                     {record.from_status} → {record.to_status}
                   </span>
                 )}
+                {record.original_handler && (
+                  <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>
+                    原处理人: {record.original_handler}
+                  </div>
+                )}
                 {record.remark && (
                   <div style={{ marginTop: 4, color: '#666' }}>{record.remark}</div>
                 )}
@@ -501,7 +508,7 @@ export default function DeviationOrderDetailPage() {
   };
 
   const renderActions = () => {
-    if (!canEdit()) return null;
+    if (!canEdit || !user) return null;
 
     if (!editing) {
       return (
