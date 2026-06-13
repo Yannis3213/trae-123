@@ -12,28 +12,28 @@ export class BatchController {
 
   @Post('submit')
   batchSubmit(
-    @Body() body: { checkIds: string[] },
+    @Body() body: { items: Array<{ check_id: string; version: number; check_conclusion: string; supplementary_materials?: string }> },
     @User() user: AuthUser,
   ) {
-    const result = this.batchService.batchSubmit(body.checkIds, user);
+    const result = this.batchService.batchSubmit(body.items, user);
     return toCamelCase(result);
   }
 
   @Post('review')
   batchReview(
-    @Body() body: { checkIds: string[]; opinion: string; passed: boolean },
+    @Body() body: { items: Array<{ check_id: string; version: number; review_opinion: string; passed: boolean }> },
     @User() user: AuthUser,
   ) {
-    const result = this.batchService.batchReview(body.checkIds, body.opinion, body.passed, user);
+    const result = this.batchService.batchReview(body.items, user);
     return toCamelCase(result);
   }
 
   @Post('confirm')
   batchConfirm(
-    @Body() body: { checkIds: string[]; opinion: string; passed: boolean },
+    @Body() body: { items: Array<{ check_id: string; version: number; confirm_opinion: string; passed: boolean }> },
     @User() user: AuthUser,
   ) {
-    const result = this.batchService.batchConfirm(body.checkIds, body.opinion, body.passed, user);
+    const result = this.batchService.batchConfirm(body.items, user);
     return toCamelCase(result);
   }
 }

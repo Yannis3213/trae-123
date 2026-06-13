@@ -90,7 +90,7 @@ export const api = {
 				});
 			}
 			const qs = query.toString();
-			return request<Check[]>(`/checks${qs ? '?' + qs : ''}`);
+			return request<{ data: Check[]; total: number; groups: { pendingCorrection: number; underReview: number; completed: number } }>(`/checks${qs ? '?' + qs : ''}`);
 		},
 		get(id: string) {
 			return request<Check>(`/checks/${id}`);
@@ -137,22 +137,43 @@ export const api = {
 	},
 
 	batch: {
-		submit(checkIds: string[]) {
+		submit(items: Array<{ checkId: string; version: number; checkConclusion: string; supplementaryMaterials?: string }>) {
 			return request<BatchResult>('/batch/submit', {
 				method: 'POST',
-				body: JSON.stringify({ checkIds })
+				body: JSON.stringify({
+					items: items.map(i => ({
+						check_id: i.checkId,
+						version: i.version,
+						check_conclusion: i.checkConclusion,
+						supplementary_materials: i.supplementaryMaterials
+					}))
+				})
 			});
 		},
-		review(checkIds: string[], opinion: string, passed: boolean) {
+		review(items: Array<{ checkId: string; version: number; reviewOpinion: string; passed: boolean }>) {
 			return request<BatchResult>('/batch/review', {
 				method: 'POST',
-				body: JSON.stringify({ checkIds, opinion, passed })
+				body: JSON.stringify({
+					items: items.map(i => ({
+						check_id: i.checkId,
+						version: i.version,
+						review_opinion: i.reviewOpinion,
+						passed: i.passed
+					}))
+				})
 			});
 		},
-		confirm(checkIds: string[], opinion: string, passed: boolean) {
+		confirm(items: Array<{ checkId: string; version: number; confirmOpinion: string; passed: boolean }>) {
 			return request<BatchResult>('/batch/confirm', {
 				method: 'POST',
-				body: JSON.stringify({ checkIds, opinion, passed })
+				body: JSON.stringify({
+					items: items.map(i => ({
+						check_id: i.checkId,
+						version: i.version,
+						confirm_opinion: i.confirmOpinion,
+						passed: i.passed
+					}))
+				})
 			});
 		}
 	},

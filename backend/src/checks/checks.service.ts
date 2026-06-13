@@ -265,12 +265,16 @@ export class ChecksService {
     const requiredRole = ACTION_REQUIRED_ROLE[action];
     if (requiredRole && user.role !== requiredRole) {
       if (check.current_handler_role !== user.role) {
-        throw new ForbiddenException(`角色 ${user.role} 无权执行此操作，需要 ${requiredRole} 角色`);
+        const reason = `越权操作：角色 ${user.role} 无权执行此操作，需要 ${requiredRole} 角色`;
+        this.addAbnormalReason(id, reason, 'status_conflict');
+        throw new ForbiddenException(reason);
       }
     }
 
     if (check.current_handler_id !== user.id) {
-      throw new ForbiddenException('您不是当前处理人');
+      const reason = '您不是当前处理人，无权执行此操作';
+      this.addAbnormalReason(id, reason, 'status_conflict');
+      throw new ForbiddenException(reason);
     }
 
     if (check.version !== version) {

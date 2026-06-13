@@ -26,7 +26,7 @@
 			if (opType === 'submit') status = 'pending_correction';
 			else if (opType === 'review' || opType === 'confirm') status = 'under_review';
 			const res = await api.checks.list({ status, role: $currentRole ?? undefined, page: 1, size: 100 });
-			checks = res;
+			checks = res.data;
 		} catch {
 			// ignore
 		}
@@ -56,18 +56,32 @@
 			alert('请选择或输入核查单号');
 			return;
 		}
-		const ids = selected.map(c => c.id);
 
 		loading = true;
 		batchStore.setLoading(true);
 		try {
 			let result: BatchResultType;
 			if (opType === 'submit') {
-				result = await api.batch.submit(ids);
+				result = await api.batch.submit(selected.map(c => ({
+					checkId: c.id,
+					version: c.version,
+					checkConclusion: c.checkConclusion || '批量提交',
+					supplementaryMaterials: c.supplementaryMaterials || ''
+				})));
 			} else if (opType === 'review') {
-				result = await api.batch.review(ids, opinion, passed);
+				result = await api.batch.review(selected.map(c => ({
+					checkId: c.id,
+					version: c.version,
+					reviewOpinion: opinion,
+					passed: passed
+				})));
 			} else {
-				result = await api.batch.confirm(ids, opinion, passed);
+				result = await api.batch.confirm(selected.map(c => ({
+					checkId: c.id,
+					version: c.version,
+					confirmOpinion: opinion,
+					passed: passed
+				})));
 			}
 			batchStore.setResult(result);
 			await fetchAvailableChecks();
@@ -79,18 +93,34 @@
 	}
 
 	async function retryFailed(failedIds: string[]) {
-		if (failedIds.length === 0) return;
+		const failedChecks = checks.filter(c => failedIds.includes(c.id));
+		if (failedChecks.length === 0) return;
 
 		loading = true;
 		batchStore.setLoading(true);
 		try {
 			let result: BatchResultType;
 			if (opType === 'submit') {
-				result = await api.batch.submit(failedIds);
+				result = await api.batch.submit(failedChecks.map(c => ({
+					checkId: c.id,
+					version: c.version,
+					checkConclusion: c.checkConclusion || '批量提交',
+					supplementaryMaterials: c.supplementaryMaterials || ''
+				})));
 			} else if (opType === 'review') {
-				result = await api.batch.review(failedIds, opinion, passed);
+				result = await api.batch.review(failedChecks.map(c => ({
+					checkId: c.id,
+					version: c.version,
+					reviewOpinion: opinion,
+					passed: passed
+				})));
 			} else {
-				result = await api.batch.confirm(failedIds, opinion, passed);
+				result = await api.batch.confirm(failedChecks.map(c => ({
+					checkId: c.id,
+					version: c.version,
+					confirmOpinion: opinion,
+					passed: passed
+				})));
 			}
 			batchStore.setResult(result);
 			await fetchAvailableChecks();

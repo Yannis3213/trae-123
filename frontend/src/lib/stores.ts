@@ -84,7 +84,7 @@ function createChecksStore() {
 	async function fetchChecks() {
 		update(s => ({ ...s, loading: true, error: null }));
 		try {
-			const [checks, groups] = await Promise.all([
+			const [listRes, groupsRes] = await Promise.all([
 				api.checks.list({
 					status: derived_store_filters().status,
 					role: derived_store_filters().role,
@@ -96,11 +96,16 @@ function createChecksStore() {
 				}),
 				api.checks.groups()
 			]);
+			const groups = listRes.groups || groupsRes;
 			update(s => ({
 				...s,
-				checks,
-				total: checks.length,
-				groups,
+				checks: listRes.data,
+				total: listRes.total,
+				groups: {
+					pending_correction: groups.pendingCorrection,
+					under_review: groups.underReview,
+					completed: groups.completed
+				},
 				loading: false
 			}));
 		} catch (e: unknown) {
