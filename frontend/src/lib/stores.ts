@@ -31,8 +31,8 @@ function createAuthStore() {
 		},
 		async login(username: string, password: string) {
 			const res = await api.auth.login(username, password);
-			api.setToken(res.user.token);
-			update(s => ({ ...s, user: res.user, token: res.user.token }));
+			api.setToken(res.token);
+			update(s => ({ ...s, user: res.user, token: res.token }));
 			return res.user;
 		},
 		logout() {

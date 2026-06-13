@@ -9,19 +9,41 @@
 		checkId,
 		role,
 		status,
+		currentHandlerRole,
 		onChange
 	}: {
 		attachments: Attachment[];
 		checkId: string;
 		role: Role;
 		status: CheckStatus;
+		currentHandlerRole: Role;
 		onChange: () => void;
 	} = $props();
 
 	let uploading = $state(false);
+	let selectedCategory = $state<Attachment['category']>('registration_evidence');
 
-	const canUpload = $derived(role === 'advisor' && status === 'pending_correction');
-	const canDelete = $derived(role === 'advisor' && status === 'pending_correction');
+	const availableCategories = $derived(() => {
+		const cats: Array<{ value: Attachment['category']; label: string }> = [];
+		if (status === 'pending_correction' && role === 'advisor') {
+			cats.push({ value: 'abnormal_material', label: ATTACHMENT_CATEGORY_LABELS.abnormal_material });
+			cats.push({ value: 'registration_evidence', label: ATTACHMENT_CATEGORY_LABELS.registration_evidence });
+		} else if (status === 'under_review' && role === 'compliance' && currentHandlerRole === 'compliance') {
+			cats.push({ value: 'review_evidence', label: ATTACHMENT_CATEGORY_LABELS.review_evidence });
+		} else if (status === 'under_review' && role === 'manager' && currentHandlerRole === 'manager') {
+			cats.push({ value: 'confirm_evidence', label: ATTACHMENT_CATEGORY_LABELS.confirm_evidence });
+		}
+		return cats;
+	});
+
+	const canUpload = $derived(availableCategories().length > 0);
+	const canDelete = $derived(status === 'pending_correction' && role === 'advisor');
+
+	$effect(() => {
+		if (availableCategories().length > 0) {
+			selectedCategory = availableCategories()[0].value;
+		}
+	});
 
 	function formatSize(bytes: number): string {
 		if (bytes < 1024) return bytes + ' B';
@@ -35,11 +57,14 @@
 		uploading = true;
 		try {
 			for (const file of Array.from(input.files)) {
-				const fd = new FormData();
-				fd.append('file', file);
-				fd.append('checkId', checkId);
-				fd.append('category', 'registration_evidence');
-				await api.attachments.upload(fd);
+				await api.attachments.create({
+					checkId,
+					fileName: file.name,
+					fileType: file.type || 'application/octet-stream',
+					fileSize: file.size,
+					filePath: `/uploads/${checkId}/${file.name}`,
+					category: selectedCategory
+				});
 			}
 			onChange();
 		} catch (err: unknown) {
@@ -65,11 +90,21 @@
 	<div class="flex items-center justify-between">
 		<h4 class="text-sm font-medium text-surface-text">附件列表</h4>
 		{#if canUpload}
-			<label class="btn-primary inline-flex items-center gap-1.5 cursor-pointer text-xs px-3 py-1.5">
-				<Upload size={14} />
-				上传附件
-				<input type="file" multiple class="hidden" onchange={handleUpload} disabled={uploading} />
-			</label>
+			<div class="flex items-center gap-2">
+				<select
+					bind:value={selectedCategory}
+					class="text-xs border border-surface-border rounded-btn px-2 py-1 bg-white"
+				>
+					{#each availableCategories() as cat (cat.value)}
+						<option value={cat.value}>{cat.label}</option>
+					{/each}
+				</select>
+				<label class="btn-primary inline-flex items-center gap-1.5 cursor-pointer text-xs px-3 py-1.5">
+					<Upload size={14} />
+					上传
+					<input type="file" multiple class="hidden" onchange={handleUpload} disabled={uploading} />
+				</label>
+			</div>
 		{/if}
 	</div>
 

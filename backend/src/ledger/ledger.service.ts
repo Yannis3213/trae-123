@@ -101,9 +101,9 @@ export class LedgerService {
 
   backfill(batchNo: string, records: Array<{ check_id: string; offline_data: string }>): {
     total: number;
-    succeeded: number;
+    success: number;
     failed: number;
-    errors: Array<{ check_id: string; reason: string }>;
+    errors: Array<{ check_id: string; reason: string; category: string }>;
   } {
     const batch = this.dbService.get<LedgerBatchRow>(
       'SELECT id FROM ledger_batch WHERE batch_no = ?',
@@ -113,13 +113,13 @@ export class LedgerService {
       throw new ConflictException(`批次号 ${batchNo} 不存在`);
     }
 
-    const result = { total: records.length, succeeded: 0, failed: 0, errors: [] as Array<{ check_id: string; reason: string }> };
+    const result = { total: records.length, success: 0, failed: 0, errors: [] as Array<{ check_id: string; reason: string; category: string }> };
 
     for (const record of records) {
-      const check = this.dbService.get('SELECT id FROM "check" WHERE id = ?', [record.check_id]);
+      const check = this.dbService.get('SELECT id, status FROM "check" WHERE id = ?', [record.check_id]);
       if (!check) {
         result.failed++;
-        result.errors.push({ check_id: record.check_id, reason: '核查单不存在' });
+        result.errors.push({ check_id: record.check_id, reason: '核查单不存在', category: 'status_conflict' });
         continue;
       }
 
@@ -129,7 +129,17 @@ export class LedgerService {
       );
       if (existingMapping) {
         result.failed++;
-        result.errors.push({ check_id: record.check_id, reason: '该核查单在此批次中已有映射，重复回填被拦截' });
+        result.errors.push({ check_id: record.check_id, reason: '该核查单在此批次中已有映射，重复回填被拦截', category: 'duplicate_backfill' });
+        continue;
+      }
+
+      const allMappings = this.dbService.get<LedgerMappingRow>(
+        'SELECT id FROM ledger_mapping WHERE check_id = ?',
+        [record.check_id],
+      );
+      if (allMappings) {
+        result.failed++;
+        result.errors.push({ check_id: record.check_id, reason: '该核查单已有其他批次的台账映射，线上线下冲突', category: 'online_offline_conflict' });
         continue;
       }
 
@@ -137,7 +147,7 @@ export class LedgerService {
         'INSERT INTO ledger_mapping (id, check_id, batch_id, offline_data, difference_note) VALUES (?, ?, ?, ?, ?)',
         [uuidv4(), record.check_id, batch.id, record.offline_data, null],
       );
-      result.succeeded++;
+      result.success++;
     }
 
     return result;

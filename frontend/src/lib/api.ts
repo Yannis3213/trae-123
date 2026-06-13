@@ -1,5 +1,5 @@
 import { browser } from '$app/environment';
-import type { Check, ProcessingRecord, BatchResult, LedgerBatch, LedgerImportResponse, User } from './types';
+import type { Check, ProcessingRecord, BatchResult, LedgerBatch, LedgerImportResponse, User, Attachment } from './types';
 import { toCheckDetail } from './types';
 
 const TOKEN_KEY = 'auth_token';
@@ -71,13 +71,13 @@ export const api = {
 
 	auth: {
 		login(username: string, password: string) {
-			return request<{ user: User & { token: string } }>('/auth/login', {
+			return request<{ token: string; user: User }>('/auth/login', {
 				method: 'POST',
 				body: JSON.stringify({ username, password })
 			});
 		},
 		me() {
-			return request<User & { token: string }>('/auth/me');
+			return request<User>('/auth/me');
 		}
 	},
 
@@ -137,53 +137,38 @@ export const api = {
 	},
 
 	batch: {
-		submit(items: Array<{ checkId: string; version: number; checkConclusion: string; supplementaryMaterials?: string }>) {
+		submit(checkIds: string[]) {
 			return request<BatchResult>('/batch/submit', {
 				method: 'POST',
-				body: JSON.stringify({ items: items.map(i => ({
-					check_id: i.checkId,
-					version: i.version,
-					check_conclusion: i.checkConclusion,
-					supplementary_materials: i.supplementaryMaterials
-				})) })
+				body: JSON.stringify({ checkIds })
 			});
 		},
-		review(items: Array<{ checkId: string; version: number; reviewOpinion: string; pass: boolean }>) {
+		review(checkIds: string[], opinion: string, passed: boolean) {
 			return request<BatchResult>('/batch/review', {
 				method: 'POST',
-				body: JSON.stringify({ items: items.map(i => ({
-					check_id: i.checkId,
-					version: i.version,
-					review_opinion: i.reviewOpinion,
-					pass: i.pass
-				})) })
+				body: JSON.stringify({ checkIds, opinion, passed })
 			});
 		},
-		confirm(items: Array<{ checkId: string; version: number; confirmOpinion: string; pass: boolean }>) {
+		confirm(checkIds: string[], opinion: string, passed: boolean) {
 			return request<BatchResult>('/batch/confirm', {
 				method: 'POST',
-				body: JSON.stringify({ items: items.map(i => ({
-					check_id: i.checkId,
-					version: i.version,
-					confirm_opinion: i.confirmOpinion,
-					pass: i.pass
-				})) })
+				body: JSON.stringify({ checkIds, opinion, passed })
 			});
 		}
 	},
 
 	attachments: {
-		upload(formData: FormData) {
-			const token = getToken();
-			const headers: Record<string, string> = {};
-			if (token) headers['Authorization'] = `Bearer ${token}`;
-			return fetch('/api/attachments', {
+		create(data: { checkId: string; fileName: string; fileType: string; fileSize: number; filePath: string; category: Attachment['category'] }) {
+			return request<Attachment>('/attachments', {
 				method: 'POST',
-				headers,
-				body: formData
-			}).then(res => {
-				if (!res.ok) throw new Error('上传失败');
-				return res.json().then(toCamelCase) as Promise<import('./types').Attachment>;
+				body: JSON.stringify({
+					check_id: data.checkId,
+					file_name: data.fileName,
+					file_type: data.fileType,
+					file_size: data.fileSize,
+					file_path: data.filePath,
+					category: data.category
+				})
 			});
 		},
 		delete(id: string) {

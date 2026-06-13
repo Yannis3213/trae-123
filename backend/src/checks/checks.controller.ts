@@ -24,13 +24,13 @@ export class ChecksController {
     return {
       data: toCamelCase(checks),
       total: checks.length,
-      groups,
+      groups: toCamelCase(groups),
     };
   }
 
   @Get('groups')
   findGroups(@User() user: AuthUser) {
-    return this.checksService.findGroups(user);
+    return toCamelCase(this.checksService.findGroups(user));
   }
 
   @Get(':id')

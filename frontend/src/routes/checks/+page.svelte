@@ -69,14 +69,8 @@
 		if ($selectedCount === 0) return;
 		if (!confirm(`确认批量提交 ${$selectedCount} 项？`)) return;
 		try {
-			const selected = getSelectedChecks();
-			const items = selected.map(c => ({
-				checkId: c.id,
-				version: c.version,
-				checkConclusion: c.checkConclusion || '',
-				supplementaryMaterials: c.supplementaryMaterials || undefined
-			}));
-			const result = await api.batch.submit(items);
+			const ids = Array.from($checksStore.selectedIds);
+			const result = await api.batch.submit(ids);
 			showBatchResult(result);
 		} catch (e: unknown) {
 			alert(e instanceof Error ? e.message : '操作失败');
@@ -88,14 +82,8 @@
 		const opText = passed ? '复核通过' : '复核退回';
 		const opinion = prompt(`请输入${opText}意见：`) || '';
 		try {
-			const selected = getSelectedChecks();
-			const items = selected.map(c => ({
-				checkId: c.id,
-				version: c.version,
-				reviewOpinion: opinion,
-				pass: passed
-			}));
-			const result = await api.batch.review(items);
+			const ids = Array.from($checksStore.selectedIds);
+			const result = await api.batch.review(ids, opinion, passed);
 			showBatchResult(result);
 		} catch (e: unknown) {
 			alert(e instanceof Error ? e.message : '操作失败');
@@ -107,14 +95,8 @@
 		const opText = passed ? '确认通过' : '确认退回';
 		const opinion = prompt(`请输入${opText}意见：`) || '';
 		try {
-			const selected = getSelectedChecks();
-			const items = selected.map(c => ({
-				checkId: c.id,
-				version: c.version,
-				confirmOpinion: opinion,
-				pass: passed
-			}));
-			const result = await api.batch.confirm(items);
+			const ids = Array.from($checksStore.selectedIds);
+			const result = await api.batch.confirm(ids, opinion, passed);
 			showBatchResult(result);
 		} catch (e: unknown) {
 			alert(e instanceof Error ? e.message : '操作失败');
@@ -122,7 +104,10 @@
 	}
 
 	function showBatchResult(result: BatchResult) {
-		alert(`批量操作完成：总计 ${result.total}，成功 ${result.success}，失败 ${result.failed}`);
+		const failedMsg = result.errors.length > 0
+			? `\n失败项：\n${result.errors.map(e => `  ${e.checkId}: ${e.reason}`).join('\n')}`
+			: '';
+		alert(`批量操作完成：总计 ${result.total}，成功 ${result.success}，失败 ${result.failed}${failedMsg}`);
 		checksStore.clearSelection();
 		fetchData();
 	}

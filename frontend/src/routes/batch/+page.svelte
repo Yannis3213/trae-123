@@ -56,34 +56,21 @@
 			alert('请选择或输入核查单号');
 			return;
 		}
+		const ids = selected.map(c => c.id);
 
 		loading = true;
 		batchStore.setLoading(true);
 		try {
 			let result: BatchResultType;
 			if (opType === 'submit') {
-				result = await api.batch.submit(selected.map(c => ({
-					checkId: c.id,
-					version: c.version,
-					checkConclusion: c.checkConclusion || '',
-					supplementaryMaterials: c.supplementaryMaterials || undefined
-				})));
+				result = await api.batch.submit(ids);
 			} else if (opType === 'review') {
-				result = await api.batch.review(selected.map(c => ({
-					checkId: c.id,
-					version: c.version,
-					reviewOpinion: opinion,
-					pass: passed
-				})));
+				result = await api.batch.review(ids, opinion, passed);
 			} else {
-				result = await api.batch.confirm(selected.map(c => ({
-					checkId: c.id,
-					version: c.version,
-					confirmOpinion: opinion,
-					pass: passed
-				})));
+				result = await api.batch.confirm(ids, opinion, passed);
 			}
 			batchStore.setResult(result);
+			await fetchAvailableChecks();
 		} catch (e: unknown) {
 			batchStore.setError(e instanceof Error ? e.message : '操作失败');
 		} finally {
@@ -92,36 +79,21 @@
 	}
 
 	async function retryFailed(failedIds: string[]) {
-		const failedChecks = checks.filter(c => failedIds.includes(c.id));
-		if (failedChecks.length === 0) return;
+		if (failedIds.length === 0) return;
 
 		loading = true;
 		batchStore.setLoading(true);
 		try {
 			let result: BatchResultType;
 			if (opType === 'submit') {
-				result = await api.batch.submit(failedChecks.map(c => ({
-					checkId: c.id,
-					version: c.version,
-					checkConclusion: c.checkConclusion || '',
-					supplementaryMaterials: c.supplementaryMaterials || undefined
-				})));
+				result = await api.batch.submit(failedIds);
 			} else if (opType === 'review') {
-				result = await api.batch.review(failedChecks.map(c => ({
-					checkId: c.id,
-					version: c.version,
-					reviewOpinion: opinion,
-					pass: passed
-				})));
+				result = await api.batch.review(failedIds, opinion, passed);
 			} else {
-				result = await api.batch.confirm(failedChecks.map(c => ({
-					checkId: c.id,
-					version: c.version,
-					confirmOpinion: opinion,
-					pass: passed
-				})));
+				result = await api.batch.confirm(failedIds, opinion, passed);
 			}
 			batchStore.setResult(result);
+			await fetchAvailableChecks();
 		} catch (e: unknown) {
 			batchStore.setError(e instanceof Error ? e.message : '重试失败');
 		} finally {

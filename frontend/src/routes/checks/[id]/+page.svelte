@@ -205,6 +205,7 @@
 					checkId={detail.id}
 					role={$currentRole ?? 'advisor'}
 					status={detail.status}
+					currentHandlerRole={detail.currentHandlerRole}
 					onChange={fetchDetail}
 				/>
 			</div>

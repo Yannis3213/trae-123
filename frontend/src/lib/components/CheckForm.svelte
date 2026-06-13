@@ -24,10 +24,19 @@
 	let returnReason = $state('');
 	let submitting = $state(false);
 
-	const canEditRegistration = $derived(role === 'advisor' && detail.status === 'pending_correction');
-	const canEditReview = $derived(role === 'compliance' && detail.status === 'under_review');
-	const canEditConfirm = $derived(role === 'manager' && detail.status === 'under_review' && detail.reviewForm?.passed === true);
-	const canReturn = $derived((role === 'compliance' || role === 'manager') && detail.status !== 'completed');
+	const canEditRegistration = $derived(
+		role === 'advisor' && detail.status === 'pending_correction' && detail.currentHandlerRole === 'advisor'
+	);
+	const canEditReview = $derived(
+		role === 'compliance' && detail.status === 'under_review' && detail.currentHandlerRole === 'compliance'
+	);
+	const canEditConfirm = $derived(
+		role === 'manager' && detail.status === 'under_review' && detail.currentHandlerRole === 'manager' && detail.reviewForm?.passed === true
+	);
+	const canReturn = $derived(
+		(role === 'compliance' && detail.currentHandlerRole === 'compliance' && detail.status === 'under_review') ||
+		(role === 'manager' && detail.currentHandlerRole === 'manager' && detail.status === 'under_review')
+	);
 
 	async function handleSubmit() {
 		if (!checkConclusion.trim()) return;

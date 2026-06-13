@@ -191,7 +191,8 @@ export interface CheckListResponse {
 }
 
 export interface LoginResponse {
-	user: User & { token: string };
+	token: string;
+	user: User;
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
