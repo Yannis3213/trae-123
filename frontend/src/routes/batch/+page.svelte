@@ -1,9 +1,49 @@
 <script lang="ts">
   import { api } from '$lib/api';
   import { currentUser } from '$lib/stores/auth';
+  import { ROLE_LABELS } from '$lib/types';
   import { Upload } from 'lucide-svelte';
 
-  const JSON_PLACEHOLDER = '[{"title":"报告标题","module":"weekly","content":{"reportingPeriod":"2024年第15周","progressSummary":"..."}},{...}]';
+  const JSON_PLACEHOLDER = `[
+  {
+    "reportNo": "BATCH-W001",
+    "title": "批量导入-2026第24周进度周报",
+    "module": "weekly",
+    "offlineLedgerNo": "WL-BATCH-W001",
+    "content": {
+      "reportingPeriod": "2026年第24周（6月9日-6月15日）",
+      "progressSummary": "本周完成主体结构2层浇筑...",
+      "completedItems": "1. ...\n2. ...",
+      "nextWeekPlan": "1. ...\n2. ...",
+      "issues": "当前存在的问题..."
+    }
+  },
+  {
+    "reportNo": "BATCH-D001",
+    "title": "批量导入-6月中旬进度偏差分析",
+    "module": "deviation",
+    "offlineLedgerNo": "WL-BATCH-D001",
+    "content": {
+      "plannedProgress": 45,
+      "actualProgress": 38,
+      "deviationRate": 7,
+      "deviationReason": "偏差原因说明...",
+      "correctiveAction": "纠偏措施..."
+    }
+  },
+  {
+    "reportNo": "BATCH-O001",
+    "title": "批量导入-6月业主汇报",
+    "module": "owner",
+    "offlineLedgerNo": "WL-BATCH-O001",
+    "content": {
+      "milestoneAchieved": ["里程碑1", "里程碑2"],
+      "riskWarnings": ["风险1", "风险2"],
+      "overallAssessment": "总体评价...",
+      "ownerComments": "业主意见..."
+    }
+  }
+]`;
 
   let importSource = $state('离线台账');
   let batchData = $state('');
@@ -15,7 +55,13 @@
   let loadingBatches = $state(false);
   let selectedBatch = $state<any>(null);
 
+  const isRegistrar = $derived($currentUser.role === 'registrar');
+
   async function handleImport() {
+    if (!isRegistrar) {
+      error = `仅进度登记员可批量导入，当前角色为${ROLE_LABELS[$currentUser.role as keyof typeof ROLE_LABELS] || $currentUser.role}`;
+      return;
+    }
     if (!batchData.trim()) {
       error = '请输入批量数据';
       return;
@@ -76,7 +122,19 @@
 
 <div class="space-y-6">
   <div class="bg-white rounded-lg border border-slate-200 p-6">
-    <h3 class="text-sm font-semibold text-slate-500 mb-4">批量导入</h3>
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-sm font-semibold text-slate-500">批量导入</h3>
+      <span class="text-xs text-slate-500">
+        当前身份：<span class="font-medium text-slate-700">{$currentUser.name}</span>
+        （{ROLE_LABELS[$currentUser.role as keyof typeof ROLE_LABELS] || $currentUser.role}）
+      </span>
+    </div>
+
+    {#if !isRegistrar}
+      <div class="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-700 mb-4">
+        ⚠️ 仅进度登记员可执行批量导入操作，请切换角色后再试。
+      </div>
+    {/if}
 
     {#if error}
       <div class="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700 mb-4">{error}</div>
@@ -107,11 +165,11 @@
 
       <button
         onclick={handleImport}
-        disabled={importing}
-        class="px-5 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 disabled:opacity-50 transition-colors flex items-center gap-2"
+        disabled={importing || !isRegistrar}
+        class="px-5 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
       >
         <Upload size={16} />
-        {importing ? '导入中...' : '开始导入'}
+        {importing ? '导入中...' : (isRegistrar ? '开始导入' : '仅登记员可导入')}
       </button>
     </div>
   </div>

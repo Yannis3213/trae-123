@@ -197,17 +197,38 @@ function seed() {
 
   db.prepare(
     `INSERT INTO import_batches (id, batchNo, importSource, totalCount, successCount, failCount, importedAt) VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(batchId, batchNo, '离线台账', 3, 2, 1, now);
+  ).run(batchId, batchNo, '离线台账', 3, 3, 0, now);
 
   const importReport1Id = uuidv4();
   const importReport2Id = uuidv4();
+  const importReport3Id = uuidv4();
 
   db.prepare(
     `INSERT INTO progress_reports (id, reportNo, title, module, status, currentHandlerId, currentHandlerRole, creatorId, version, importBatchId, importSource, offlineLedgerNo, content, createdAt, updatedAt) VALUES (?, ?, ?, ?, 'pending_review', ?, 'reviewer', 'u1', 1, ?, ?, ?, ?, datetime('now'), datetime('now'))`
-  ).run(importReport1Id, 'RPT-B001', '批量导入-周报1', 'weekly', 'u2', batchId, '离线台账', 'WL-B001', JSON.stringify({ summary: '批量导入周报' }));
+  ).run(importReport1Id, 'RPT-B001', '批量导入-2026第23周进度周报', 'weekly', 'u2', batchId, '离线台账', 'WL-B001', JSON.stringify({
+    reportingPeriod: '2026年第23周（6月2日-6月8日）',
+    progressSummary: '本周完成主体结构1层浇筑及2层模板安装，施工人员到位率95%。',
+    completedItems: '1. 一层柱、梁、板混凝土浇筑完成\n2. 二层模板及支架搭设完成\n3. 水电管线预埋同步完成',
+    nextWeekPlan: '1. 二层钢筋绑扎及混凝土浇筑\n2. 三层模板搭设\n3. 进场材料质量检验',
+    issues: '近期多雨，室外施工受影响，已调整室内作业顺序。'
+  }));
   db.prepare(
     `INSERT INTO progress_reports (id, reportNo, title, module, status, currentHandlerId, currentHandlerRole, creatorId, version, importBatchId, importSource, offlineLedgerNo, content, createdAt, updatedAt) VALUES (?, ?, ?, ?, 'pending_review', ?, 'reviewer', 'u1', 1, ?, ?, ?, ?, datetime('now'), datetime('now'))`
-  ).run(importReport2Id, 'RPT-B002', '批量导入-偏差1', 'deviation', 'u2', batchId, '离线台账', 'WL-B002', JSON.stringify({ deviationType: '批量偏差' }));
+  ).run(importReport2Id, 'RPT-B002', '批量导入-6月上旬进度偏差分析', 'deviation', 'u2', batchId, '离线台账', 'WL-B002', JSON.stringify({
+    plannedProgress: 40,
+    actualProgress: 32,
+    deviationRate: 8,
+    deviationReason: '钢筋供应商交货延迟5天，叠加连续阴雨天气影响混凝土浇筑。',
+    correctiveAction: '1. 启用第二供应商补充供货\n2. 增加夜间施工班组抢回工期\n3. 调整关键线路工序作业顺序'
+  }));
+  db.prepare(
+    `INSERT INTO progress_reports (id, reportNo, title, module, status, currentHandlerId, currentHandlerRole, creatorId, version, importBatchId, importSource, offlineLedgerNo, content, createdAt, updatedAt) VALUES (?, ?, ?, ?, 'pending_review', ?, 'reviewer', 'u1', 1, ?, ?, ?, ?, datetime('now'), datetime('now'))`
+  ).run(importReport3Id, 'RPT-B003', '批量导入-6月中旬业主汇报', 'owner', 'u2', batchId, '离线台账', 'WL-B003', JSON.stringify({
+    milestoneAchieved: ['地基与基础分部验收通过', '主体结构1层完成', '质量监督站首次巡检合格'],
+    riskWarnings: ['材料供应不稳定风险', '雨季施工质量控制风险', '工期偏差扩大风险'],
+    overallAssessment: '项目整体可控，进度偏差8%在预警范围内，已采取纠偏措施，预计2周内回归计划轨道。',
+    ownerComments: '同意赶工方案，请每周报送偏差修正情况，确保里程碑节点不后延。'
+  }));
 
   db.prepare(
     `INSERT INTO import_results (id, batchId, rowNo, reportNo, success, reason, reportId) VALUES (?, ?, ?, ?, 1, NULL, ?)`
@@ -216,17 +237,18 @@ function seed() {
     `INSERT INTO import_results (id, batchId, rowNo, reportNo, success, reason, reportId) VALUES (?, ?, ?, ?, 1, NULL, ?)`
   ).run(uuidv4(), batchId, 2, 'RPT-B002', importReport2Id);
   db.prepare(
-    `INSERT INTO import_results (id, batchId, rowNo, reportNo, success, reason, reportId) VALUES (?, ?, ?, ?, 0, ?, NULL)`
-  ).run(uuidv4(), batchId, 3, 'RPT-D001', '报告编号重复: RPT-D001');
+    `INSERT INTO import_results (id, batchId, rowNo, reportNo, success, reason, reportId) VALUES (?, ?, ?, ?, 1, NULL, ?)`
+  ).run(uuidv4(), batchId, 3, 'RPT-B003', importReport3Id);
 
-  insertAuditLog.run(uuidv4(), importReport1Id, 'batch_import', 'u1', 'registrar', null, 'pending_review', '批量导入: RPT-B001', null, now);
-  insertAuditLog.run(uuidv4(), importReport2Id, 'batch_import', 'u1', 'registrar', null, 'pending_review', '批量导入: RPT-B002', null, now);
+  insertAuditLog.run(uuidv4(), importReport1Id, 'batch_import', 'u1', 'registrar', null, 'pending_review', '[批量导入] 成功导入: 编号=RPT-B001, 模块=weekly, 批次号=' + batchNo + ', 来源=离线台账, 离线台账=WL-B001', null, now);
+  insertAuditLog.run(uuidv4(), importReport2Id, 'batch_import', 'u1', 'registrar', null, 'pending_review', '[批量导入] 成功导入: 编号=RPT-B002, 模块=deviation, 批次号=' + batchNo + ', 来源=离线台账, 离线台账=WL-B002', null, now);
+  insertAuditLog.run(uuidv4(), importReport3Id, 'batch_import', 'u1', 'registrar', null, 'pending_review', '[批量导入] 成功导入: 编号=RPT-B003, 模块=owner, 批次号=' + batchNo + ', 来源=离线台账, 离线台账=WL-B003', null, now);
 
   console.log('Seed data inserted successfully!');
   console.log('- 3 progress reports (weekly/pending_review, deviation/approved, owner/returned)');
   console.log('- Processing records for each transition');
   console.log('- Audit log entries for each action');
-  console.log('- 1 import batch with 3 results (2 success, 1 fail)');
+  console.log('- 1 import batch with 3 results (3 success, 0 fail) - 三类模块必填字段完整');
 
   db.close();
 }
