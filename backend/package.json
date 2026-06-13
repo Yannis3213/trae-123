@@ -1,0 +1,21 @@
+{
+  "name": "eye-clinic-backend",
+  "version": "1.0.0",
+  "description": "眼科诊所检查记录管理系统 - 后端",
+  "main": "src/server.js",
+  "scripts": {
+    "init-db": "node src/scripts/initDb.js",
+    "seed-db": "node src/scripts/seedData.js",
+    "start": "node src/server.js",
+    "dev": "node src/server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "better-sqlite3": "^9.2.2",
+    "cors": "^2.8.5",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.2",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.1"
+  }
+}
