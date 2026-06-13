@@ -1,0 +1,845 @@
+import os
+import shutil
+from datetime import datetime, timedelta
+from typing import List, Optional
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+from sqlalchemy import func, case, and_
+
+from database import engine, get_db, Base
+from models import (
+    User, PurchaseOrder, OrderBook, Attachment, HandlingRecord,
+    AuditNote, ExceptionRecord, UserRole, PurchaseOrderStatus, Priority
+)
+from schemas import (
+    User as UserSchema, UserLogin, Token, PurchaseOrderCreate, PurchaseOrderUpdate,
+    PurchaseOrder as PurchaseOrderSchema, PurchaseOrderListItem, PurchaseOrderAction,
+    BatchPurchaseOrderAction, BatchResponse, BatchActionResult, StatisticsResponse,
+    AuditNoteCreate, ExceptionRecordCreate
+)
+from auth import (
+    get_current_user, verify_password, create_access_token, get_password_hash,
+    require_roles, ACCESS_TOKEN_EXPIRE_MINUTES
+)
+from workflow import (
+    validate_transition, get_available_actions, get_status_name, get_action_name,
+    get_next_handler_role, STATUS_NAMES, TERMINAL_STATUSES
+)
+
+Base.metadata.create_all(bind=engine)
+
+UPLOAD_DIR = "attachments"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+app = FastAPI(title="图书馆图书采购单系统", version="1.0.0")
+
+FRONTEND_PORT = 3105
+BACKEND_PORT = 8105
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        f"http://localhost:{FRONTEND_PORT}",
+        f"http://127.0.0.1:{FRONTEND_PORT}",
+        f"http://0.0.0.0:{FRONTEND_PORT}",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def get_overdue_status(deadline: Optional[datetime]) -> Optional[str]:
+    if not deadline:
+        return None
+    now = datetime.utcnow()
+    if deadline < now:
+        return "overdue"
+    if deadline - now <= timedelta(days=3):
+        return "approaching"
+    return "normal"
+
+
+def generate_order_no(db: Session) -> str:
+    today = datetime.now().strftime("%Y%m%d")
+    prefix = f"PO-{today}-"
+    max_no = db.query(func.max(PurchaseOrder.order_no)).filter(
+        PurchaseOrder.order_no.like(f"{prefix}%")
+    ).scalar()
+    if not max_no:
+        return f"{prefix}001"
+    seq = int(max_no.split("-")[-1]) + 1
+    return f"{prefix}{seq:03d}"
+
+
+def map_order_to_list_item(order: PurchaseOrder) -> PurchaseOrderListItem:
+    return PurchaseOrderListItem(
+        id=order.id,
+        order_no=order.order_no,
+        title=order.title,
+        status=order.status,
+        priority=order.priority,
+        current_handler_id=order.current_handler_id,
+        current_handler_name=order.current_handler.full_name if order.current_handler else None,
+        responsible_person_id=order.responsible_person_id,
+        responsible_person_name=order.responsible_person.full_name if order.responsible_person else None,
+        deadline=order.deadline,
+        exception_tag=order.exception_tag,
+        has_attachment=order.has_attachment,
+        has_evidence=order.has_evidence,
+        book_count=order.book_count,
+        total_amount=order.total_amount,
+        version=order.version,
+        created_at=order.created_at,
+        updated_at=order.updated_at,
+        overdue_status=get_overdue_status(order.deadline)
+    )
+
+
+@app.post("/api/auth/login", response_model=Token)
+async def login(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    content_type = request.headers.get("content-type", "")
+    
+    if "application/json" in content_type:
+        body = await request.json()
+        username = body.get("username")
+        password = body.get("password")
+    else:
+        form = await request.form()
+        username = form.get("username")
+        password = form.get("password")
+    
+    if not username or not password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="用户名和密码不能为空"
+        )
+    
+    user = db.query(User).filter(User.username == username).first()
+    if not user or not verify_password(password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户名或密码错误",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户已被禁用"
+        )
+    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = create_access_token(
+        data={"sub": user.username, "role": user.role.value},
+        expires_delta=access_token_expires
+    )
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": UserSchema.model_validate(user)
+    }
+
+
+@app.get("/api/auth/me", response_model=UserSchema)
+def read_current_user(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
+@app.post("/api/users", response_model=UserSchema)
+def create_user(
+    username: str,
+    password: str,
+    full_name: str,
+    role: UserRole,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.DIRECTOR))
+):
+    db_user = db.query(User).filter(User.username == username).first()
+    if db_user:
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    hashed_pw = get_password_hash(password)
+    db_user = User(
+        username=username,
+        hashed_password=hashed_pw,
+        full_name=full_name,
+        role=role
+    )
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+    return db_user
+
+
+@app.get("/api/users", response_model=List[UserSchema])
+def list_users(
+    role: Optional[UserRole] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(User).filter(User.is_active == True)
+    if role:
+        query = query.filter(User.role == role)
+    return query.all()
+
+
+@app.post("/api/purchase-orders", response_model=PurchaseOrderSchema)
+def create_purchase_order(
+    order_data: PurchaseOrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.REGISTRAR))
+):
+    order_no = generate_order_no(db)
+
+    book_count = sum(b.quantity for b in order_data.books)
+    total_amount = sum(b.quantity * b.unit_price for b in order_data.books)
+
+    db_order = PurchaseOrder(
+        order_no=order_no,
+        title=order_data.title,
+        description=order_data.description,
+        priority=order_data.priority,
+        deadline=order_data.deadline,
+        supplier=order_data.supplier,
+        book_count=book_count,
+        total_amount=total_amount,
+        responsible_person_id=current_user.id,
+        version=1
+    )
+
+    db.add(db_order)
+    db.flush()
+
+    for book in order_data.books:
+        db_book = OrderBook(
+            order_id=db_order.id,
+            isbn=book.isbn,
+            book_title=book.book_title,
+            author=book.author,
+            publisher=book.publisher,
+            quantity=book.quantity,
+            unit_price=book.unit_price
+        )
+        db.add(db_book)
+
+    db_record = HandlingRecord(
+        order_id=db_order.id,
+        handler_id=current_user.id,
+        action="创建采购单",
+        from_status=None,
+        to_status=PurchaseOrderStatus.DRAFT,
+        result="success",
+        version_before=None,
+        version_after=1
+    )
+    db.add(db_record)
+
+    db.commit()
+    db.refresh(db_order)
+    return db_order
+
+
+@app.get("/api/purchase-orders", response_model=List[PurchaseOrderListItem])
+def list_purchase_orders(
+    status: Optional[PurchaseOrderStatus] = None,
+    priority: Optional[Priority] = None,
+    overdue_status: Optional[str] = Query(None, description="normal, approaching, overdue"),
+    current_handler: Optional[int] = None,
+    responsible_person: Optional[int] = None,
+    has_exception: Optional[bool] = None,
+    search: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(PurchaseOrder)
+
+    if current_user.role == UserRole.REGISTRAR:
+        pass
+    elif current_user.role == UserRole.REVIEWER:
+        pass
+    elif current_user.role == UserRole.DIRECTOR:
+        pass
+
+    if status:
+        query = query.filter(PurchaseOrder.status == status)
+    if priority:
+        query = query.filter(PurchaseOrder.priority == priority)
+    if current_handler:
+        query = query.filter(PurchaseOrder.current_handler_id == current_handler)
+    if responsible_person:
+        query = query.filter(PurchaseOrder.responsible_person_id == responsible_person)
+    if has_exception is not None:
+        if has_exception:
+            query = query.filter(PurchaseOrder.exception_tag.isnot(None))
+        else:
+            query = query.filter(PurchaseOrder.exception_tag.is_(None))
+    if search:
+        search_pattern = f"%{search}%"
+        query = query.filter(
+            (PurchaseOrder.order_no.like(search_pattern)) |
+            (PurchaseOrder.title.like(search_pattern))
+        )
+
+    orders = query.order_by(PurchaseOrder.created_at.desc()).all()
+    result = [map_order_to_list_item(o) for o in orders]
+
+    if overdue_status:
+        result = [r for r in result if r.overdue_status == overdue_status]
+
+    return result
+
+
+@app.get("/api/purchase-orders/{order_id}", response_model=PurchaseOrderSchema)
+def get_purchase_order(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+    return order
+
+
+@app.put("/api/purchase-orders/{order_id}", response_model=PurchaseOrderSchema)
+def update_purchase_order(
+    order_id: int,
+    order_data: PurchaseOrderUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.REGISTRAR))
+):
+    order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+
+    if order.status not in {PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.RETURNED_FOR_CORRECTION}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"当前状态「{get_status_name(order.status)}」不允许编辑"
+        )
+
+    if order.responsible_person_id != current_user.id:
+        raise HTTPException(status_code=403, detail="仅责任人可编辑此采购单")
+
+    if order_data.title is not None:
+        order.title = order_data.title
+    if order_data.description is not None:
+        order.description = order_data.description
+    if order_data.priority is not None:
+        order.priority = order_data.priority
+    if order_data.deadline is not None:
+        order.deadline = order_data.deadline
+    if order_data.supplier is not None:
+        order.supplier = order_data.supplier
+    if order_data.return_reason is not None:
+        order.return_reason = order_data.return_reason
+    if order_data.inspection_result is not None:
+        order.inspection_result = order_data.inspection_result
+    if order_data.shelf_result is not None:
+        order.shelf_result = order_data.shelf_result
+
+    if order_data.books is not None:
+        db.query(OrderBook).filter(OrderBook.order_id == order_id).delete()
+        for book in order_data.books:
+            db_book = OrderBook(
+                order_id=order.id,
+                isbn=book.isbn,
+                book_title=book.book_title,
+                author=book.author,
+                publisher=book.publisher,
+                quantity=book.quantity,
+                unit_price=book.unit_price
+            )
+            db.add(db_book)
+        order.book_count = sum(b.quantity for b in order_data.books)
+        order.total_amount = sum(b.quantity * b.unit_price for b in order_data.books)
+
+    order.version += 1
+
+    db_record = HandlingRecord(
+        order_id=order.id,
+        handler_id=current_user.id,
+        action="编辑采购单",
+        from_status=order.status,
+        to_status=order.status,
+        result="success",
+        version_before=order.version - 1,
+        version_after=order.version
+    )
+    db.add(db_record)
+
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+@app.post("/api/purchase-orders/{order_id}/action")
+def execute_order_action(
+    order_id: int,
+    action_data: PurchaseOrderAction,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+
+    # 1. 先校验工作流和角色权限
+    valid, error_msg, target_status, required_role = validate_transition(order, action_data.action, current_user)
+    if not valid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "PERMISSION_DENIED",
+                "detail": error_msg,
+                "required_role": required_role,
+                "remedy": f"请由{required_role}处理" if required_role else "请检查操作权限和当前状态"
+            }
+        )
+
+    # 2. 再校验版本冲突（防止并发修改）
+    if action_data.version != order.version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "VERSION_CONFLICT",
+                "detail": "版本冲突，数据已被他人修改，请刷新页面后重试",
+                "current_version": order.version,
+                "submitted_version": action_data.version,
+                "remedy": "请刷新页面获取最新数据后重试"
+            }
+        )
+
+    # 3. 校验必填证据
+    actions_requiring_evidence = {"pass_inspection", "confirm_shelved", "archive"}
+    if action_data.action in actions_requiring_evidence and not action_data.has_evidence:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "MISSING_EVIDENCE",
+                "detail": "此操作需要上传凭证附件，请先上传验收单、上架单等凭证",
+                "remedy": "请上传必要凭证后重试"
+            }
+        )
+
+    version_before = order.version
+    from_status = order.status
+
+    # 4. 执行状态变更
+    if target_status:
+        order.status = target_status
+
+    order.version += 1
+
+    # 5. 处理异常标签和退回原因
+    if action_data.action == "return_for_correction" and action_data.return_reason:
+        order.return_reason = action_data.return_reason
+        order.exception_tag = "退回补正"
+
+        db_exception = ExceptionRecord(
+            order_id=order.id,
+            exception_type="return_for_correction",
+            reason=action_data.return_reason,
+            reported_by=current_user.id
+        )
+        db.add(db_exception)
+
+    elif action_data.action == "fail_inspection" and action_data.return_reason:
+        order.return_reason = action_data.return_reason
+        order.exception_tag = "验收不通过"
+
+        db_exception = ExceptionRecord(
+            order_id=order.id,
+            exception_type="inspection_failed",
+            reason=action_data.return_reason,
+            reported_by=current_user.id
+        )
+        db.add(db_exception)
+
+    elif action_data.action == "reject" and action_data.return_reason:
+        order.return_reason = action_data.return_reason
+        order.exception_tag = "已拒绝"
+
+    elif action_data.action in {"pass_inspection", "confirm_shelved"}:
+        if order.exception_tag in {"退回补正", "验收不通过"}:
+            order.exception_tag = None
+
+    # 6. 更新当前处理人
+    if action_data.action == "accept":
+        order.current_handler_id = current_user.id
+    elif action_data.action in {"submit", "resubmit"}:
+        reviewer = db.query(User).filter(User.role == UserRole.REVIEWER, User.is_active == True).first()
+        if reviewer:
+            order.current_handler_id = reviewer.id
+    elif action_data.action == "archive":
+        order.current_handler_id = None
+    elif target_status == PurchaseOrderStatus.SHELVED:
+        director = db.query(User).filter(User.role == UserRole.DIRECTOR, User.is_active == True).first()
+        if director:
+            order.current_handler_id = director.id
+
+    # 7. 记录处理日志
+    db_record = HandlingRecord(
+        order_id=order.id,
+        handler_id=current_user.id,
+        action=get_action_name(action_data.action),
+        from_status=from_status,
+        to_status=target_status,
+        result="success",
+        notes=action_data.notes,
+        version_before=version_before,
+        version_after=order.version
+    )
+    db.add(db_record)
+
+    # 8. 记录审计备注
+    if action_data.audit_note:
+        db_audit = AuditNote(
+            order_id=order.id,
+            author_id=current_user.id,
+            content=action_data.audit_note
+        )
+        db.add(db_audit)
+
+    db.commit()
+    db.refresh(order)
+
+    # 9. 返回统一格式
+    return {
+        "success": True,
+        "order_id": order.id,
+        "order_no": order.order_no,
+        "status": order.status.value,
+        "status_name": get_status_name(order.status),
+        "version": order.version,
+        "action": action_data.action,
+        "action_name": get_action_name(action_data.action),
+        "from_status": from_status.value,
+        "to_status": target_status.value if target_status else None
+    }
+
+
+@app.post("/api/purchase-orders/batch-action", response_model=BatchResponse)
+def batch_execute_action(
+    batch_data: BatchPurchaseOrderAction,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    results = []
+    success_count = 0
+    failed_count = 0
+
+    version_map = batch_data.version_map or {}
+    actions_requiring_evidence = {"pass_inspection", "confirm_shelved", "archive"}
+
+    for order_id in batch_data.order_ids:
+        order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+        if not order:
+            results.append({
+                "order_id": order_id,
+                "order_no": "UNKNOWN",
+                "success": False,
+                "code": "NOT_FOUND",
+                "message": "采购单不存在",
+                "remedy": "请检查订单ID是否正确"
+            })
+            failed_count += 1
+            continue
+
+        # 1. 先校验工作流和角色权限
+        valid, error_msg, target_status, required_role = validate_transition(order, batch_data.action, current_user)
+        if not valid:
+            results.append({
+                "order_id": order_id,
+                "order_no": order.order_no,
+                "success": False,
+                "code": "PERMISSION_DENIED",
+                "message": error_msg,
+                "required_role": required_role,
+                "remedy": f"请由{required_role}处理" if required_role else "请检查操作权限和当前状态"
+            })
+            failed_count += 1
+            continue
+
+        # 2. 再校验版本冲突
+        expected_version = version_map.get(str(order_id), order.version)
+        if expected_version != order.version:
+            results.append({
+                "order_id": order_id,
+                "order_no": order.order_no,
+                "success": False,
+                "code": "VERSION_CONFLICT",
+                "message": f"版本冲突：当前版本{order.version}，提交版本{expected_version}",
+                "remedy": "请刷新页面获取最新版本后重试"
+            })
+            failed_count += 1
+            continue
+
+        # 3. 校验必填证据
+        if batch_data.action in actions_requiring_evidence and not batch_data.has_evidence:
+            results.append({
+                "order_id": order_id,
+                "order_no": order.order_no,
+                "success": False,
+                "code": "MISSING_EVIDENCE",
+                "message": "此操作需要上传凭证附件，请先上传验收单、上架单等凭证",
+                "remedy": "请上传必要凭证后重试"
+            })
+            failed_count += 1
+            continue
+
+        # 4. 执行状态变更
+        version_before = order.version
+        from_status = order.status
+
+        if target_status:
+            order.status = target_status
+        order.version += 1
+
+        # 5. 更新当前处理人
+        if batch_data.action == "accept":
+            order.current_handler_id = current_user.id
+        elif batch_data.action in {"submit", "resubmit"}:
+            reviewer = db.query(User).filter(User.role == UserRole.REVIEWER, User.is_active == True).first()
+            if reviewer:
+                order.current_handler_id = reviewer.id
+        elif batch_data.action == "archive":
+            order.current_handler_id = None
+        elif target_status == PurchaseOrderStatus.SHELVED:
+            director = db.query(User).filter(User.role == UserRole.DIRECTOR, User.is_active == True).first()
+            if director:
+                order.current_handler_id = director.id
+
+        # 6. 记录处理日志
+        db_record = HandlingRecord(
+            order_id=order.id,
+            handler_id=current_user.id,
+            action=get_action_name(batch_data.action),
+            from_status=from_status,
+            to_status=target_status,
+            result="success",
+            notes=batch_data.notes,
+            version_before=version_before,
+            version_after=order.version
+        )
+        db.add(db_record)
+
+        # 7. 记录审计备注
+        if batch_data.audit_note:
+            db_audit = AuditNote(
+                order_id=order.id,
+                author_id=current_user.id,
+                content=batch_data.audit_note
+            )
+            db.add(db_audit)
+
+        results.append({
+            "order_id": order_id,
+            "order_no": order.order_no,
+            "success": True,
+            "message": f"操作成功：{get_action_name(batch_data.action)}",
+            "status": order.status.value,
+            "status_name": get_status_name(order.status),
+            "version": order.version
+        })
+        success_count += 1
+
+    db.commit()
+
+    return {
+        "total": len(batch_data.order_ids),
+        "success_count": success_count,
+        "failed_count": failed_count,
+        "results": results
+    }
+
+
+@app.get("/api/purchase-orders/{order_id}/available-actions")
+def get_available_actions_api(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+
+    actions = get_available_actions(order, current_user)
+    return {
+        "order_id": order_id,
+        "current_status": order.status.value,
+        "current_status_name": get_status_name(order.status),
+        "available_actions": [
+            {"action": a, "name": get_action_name(a)} for a in actions
+        ]
+    }
+
+
+@app.post("/api/purchase-orders/{order_id}/attachments")
+def upload_attachment(
+    order_id: int,
+    file: UploadFile = File(...),
+    evidence_type: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+
+    if order.status in TERMINAL_STATUSES:
+        raise HTTPException(status_code=400, detail="已归档/拒绝的订单不可上传附件")
+
+    os.makedirs(f"{UPLOAD_DIR}/{order_id}", exist_ok=True)
+    file_path = f"{UPLOAD_DIR}/{order_id}/{datetime.now().strftime('%Y%m%d%H%M%S')}_{file.filename}"
+
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    file_size = os.path.getsize(file_path)
+
+    db_attachment = Attachment(
+        order_id=order_id,
+        filename=file.filename,
+        file_path=file_path,
+        file_size=file_size,
+        uploaded_by=current_user.id,
+        evidence_type=evidence_type
+    )
+    db.add(db_attachment)
+
+    order.has_attachment = True
+    if evidence_type in {"inspection", "shelf", "archive"}:
+        order.has_evidence = True
+
+    db_record = HandlingRecord(
+        order_id=order_id,
+        handler_id=current_user.id,
+        action="上传附件",
+        from_status=order.status,
+        to_status=order.status,
+        result="success",
+        notes=f"上传附件：{file.filename}"
+    )
+    db.add(db_record)
+
+    db.commit()
+    db.refresh(db_attachment)
+
+    return {"id": db_attachment.id, "filename": file.filename, "file_path": file_path}
+
+
+@app.get("/api/attachments/{attachment_id}/download")
+def download_attachment(
+    attachment_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    attachment = db.query(Attachment).filter(Attachment.id == attachment_id).first()
+    if not attachment:
+        raise HTTPException(status_code=404, detail="附件不存在")
+    if not os.path.exists(attachment.file_path):
+        raise HTTPException(status_code=404, detail="文件不存在")
+    return FileResponse(attachment.file_path, filename=attachment.filename)
+
+
+@app.post("/api/purchase-orders/{order_id}/audit-notes")
+def add_audit_note(
+    order_id: int,
+    note_data: AuditNoteCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+
+    db_note = AuditNote(
+        order_id=order_id,
+        author_id=current_user.id,
+        content=note_data.content
+    )
+    db.add(db_note)
+    db.commit()
+    db.refresh(db_note)
+    return db_note
+
+
+@app.get("/api/statistics", response_model=StatisticsResponse)
+def get_statistics(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(PurchaseOrder)
+
+    total = query.count()
+
+    status_counts = {}
+    for status_enum in PurchaseOrderStatus:
+        status_counts[status_enum.value] = query.filter(PurchaseOrder.status == status_enum).count()
+
+    now = datetime.utcnow()
+    approaching_cutoff = now + timedelta(days=3)
+
+    normal = query.filter(
+        PurchaseOrder.deadline.isnot(None),
+        PurchaseOrder.deadline > approaching_cutoff
+    ).count()
+
+    approaching = query.filter(
+        PurchaseOrder.deadline.isnot(None),
+        PurchaseOrder.deadline <= approaching_cutoff,
+        PurchaseOrder.deadline > now
+    ).count()
+
+    overdue = query.filter(
+        PurchaseOrder.deadline.isnot(None),
+        PurchaseOrder.deadline <= now
+    ).count()
+
+    return StatisticsResponse(
+        total=total,
+        draft=status_counts.get("draft", 0),
+        pending_accept=status_counts.get("pending_accept", 0),
+        accepted=status_counts.get("accepted", 0),
+        purchasing=status_counts.get("purchasing", 0),
+        delivered=status_counts.get("delivered", 0),
+        inspection_passed=status_counts.get("inspection_passed", 0),
+        shelved=status_counts.get("shelved", 0),
+        archived=status_counts.get("archived", 0),
+        rejected=status_counts.get("rejected", 0),
+        returned_for_correction=status_counts.get("returned_for_correction", 0),
+        normal=normal,
+        approaching=approaching,
+        overdue=overdue
+    )
+
+
+@app.get("/api/workflow/config")
+def get_workflow_config(current_user: User = Depends(get_current_user)):
+    return {
+        "statuses": [
+            {"value": s.value, "label": get_status_name(s)}
+            for s in PurchaseOrderStatus
+        ],
+        "priorities": [
+            {"value": p.value, "label": {"low": "低", "medium": "中", "high": "高", "urgent": "紧急"}[p.value]}
+            for p in Priority
+        ],
+        "roles": [
+            {"value": r.value, "label": {
+                "registrar": "图书采购登记员",
+                "reviewer": "图书采购审核主管",
+                "director": "图书馆复核负责人"
+            }[r.value]}
+            for r in UserRole
+        ]
+    }
+
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "service": "library-purchase-system"}
