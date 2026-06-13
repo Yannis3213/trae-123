@@ -61,11 +61,11 @@ export default function Timeline({ records }: TimelineProps) {
           >
             <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px", flexWrap: "wrap" }}>
               <span style={{ fontWeight: 600, fontSize: "14px", color: "#1f2937" }}>
-                {record.operator?.realName || record.operator?.username || "未知操作人"}
+                {record.handlerName || "未知操作人"}
               </span>
-              {record.operator?.roleName && (
+              {record.handlerRole && (
                 <span style={{ fontSize: "12px", color: "#6b7280", backgroundColor: "#f3f4f6", padding: "2px 8px", borderRadius: "4px" }}>
-                  {record.operator.roleName}
+                  {record.handlerRole}
                 </span>
               )}
               <span style={{ fontSize: "13px", color: "#3b82f6", fontWeight: 500 }}>
@@ -75,50 +75,46 @@ export default function Timeline({ records }: TimelineProps) {
                 {record.createdAt}
               </span>
             </div>
-            {(record.comment || (record as unknown as Record<string, unknown>).note) && (
+            {record.remark && (
               <div style={{ fontSize: "13px", color: "#4b5563", marginBottom: "8px" }}>
                 <span style={{ color: "#6b7280" }}>备注：</span>
-                {record.comment || (record as unknown as { note: string }).note}
+                {record.remark}
               </div>
             )}
-            {(record as unknown as { prevStatus?: string; nextStatus?: string }).prevStatus && (
+            {record.previousStatus && record.currentStatus && (
               <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "8px" }}>
                 状态变更：
                 <span style={{ color: "#ef4444" }}>
-                  {(record as unknown as { prevStatus?: string }).prevStatus}
+                  {record.previousStatus}
                 </span>
                 {" → "}
                 <span style={{ color: "#22c55e" }}>
-                  {(record as unknown as { nextStatus?: string }).nextStatus}
+                  {record.currentStatus}
                 </span>
               </div>
             )}
-            {(record as unknown as { evidence?: string[] }).evidence &&
-              (record as unknown as { evidence: string[] }).evidence.length > 0 && (
-                <div>
-                  <span style={{ fontSize: "12px", color: "#6b7280" }}>证据：</span>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
-                    {(record as unknown as { evidence: string[] }).evidence.map((url, i) => (
-                      <a
-                        key={i}
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          fontSize: "12px",
-                          color: "#3b82f6",
-                          textDecoration: "none",
-                          backgroundColor: "#eff6ff",
-                          padding: "4px 8px",
-                          borderRadius: "4px",
-                        }}
-                      >
-                        证据 {i + 1}
-                      </a>
-                    ))}
-                  </div>
+            {record.evidenceURL && (
+              <div>
+                <span style={{ fontSize: "12px", color: "#6b7280" }}>证据：</span>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
+                  <a
+                    href={record.evidenceURL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      fontSize: "12px",
+                      color: "#3b82f6",
+                      textDecoration: "none",
+                      backgroundColor: "#eff6ff",
+                      padding: "4px 8px",
+                      borderRadius: "4px",
+                    }}
+                  >
+                    查看证据
+                  </a>
                 </div>
-              )}
+              </div>
+            )}
           </div>
         </div>
       ))}

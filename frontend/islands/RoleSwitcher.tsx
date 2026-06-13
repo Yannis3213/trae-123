@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { currentUser, login } from "../lib/store.ts";
 import type { CurrentUser } from "../lib/store.ts";
 import { login as apiLogin } from "../lib/api.ts";
-import { ROLE_STAFF, ROLE_MANAGER, ROLE_ADMIN, ROLE_NAME_REGISTRANT, ROLE_NAME_AUDITOR, ROLE_NAME_REVIEWER } from "../lib/types.ts";
+import { ROLE_REGISTRANT, ROLE_AUDITOR, ROLE_REVIEWER } from "../lib/types.ts";
 
 const demoAccounts: { username: string; password: string; user: CurrentUser; roleName: string }[] = [
   {
@@ -12,9 +12,9 @@ const demoAccounts: { username: string; password: string; user: CurrentUser; rol
       id: 1,
       username: "qiantai",
       realName: "林小前台",
-      role: ROLE_STAFF,
+      role: ROLE_REGISTRANT,
     },
-    roleName: ROLE_NAME_REGISTRANT,
+    roleName: ROLE_REGISTRANT,
   },
   {
     username: "yisheng",
@@ -23,9 +23,9 @@ const demoAccounts: { username: string; password: string; user: CurrentUser; rol
       id: 2,
       username: "yisheng",
       realName: "王医生",
-      role: ROLE_MANAGER,
+      role: ROLE_AUDITOR,
     },
-    roleName: ROLE_NAME_AUDITOR,
+    roleName: ROLE_AUDITOR,
   },
   {
     username: "yuanzhang",
@@ -34,9 +34,9 @@ const demoAccounts: { username: string; password: string; user: CurrentUser; rol
       id: 3,
       username: "yuanzhang",
       realName: "张院长",
-      role: ROLE_ADMIN,
+      role: ROLE_REVIEWER,
     },
-    roleName: ROLE_NAME_REVIEWER,
+    roleName: ROLE_REVIEWER,
   },
 ];
 
@@ -46,9 +46,9 @@ export default function RoleSwitcher() {
 
   const handleSwitch = async (account: typeof demoAccounts[number]) => {
     try {
-      const result = await apiLogin(account.username, account.password);
-      const userData: CurrentUser = result.data.user;
-      const tokenStr: string = result.data.token;
+      const resp = await apiLogin(account.username, account.password);
+      const userData: CurrentUser = resp.data.user;
+      const tokenStr: string = resp.data.token;
       login(userData, tokenStr);
     } catch {
       login(account.user, `token-${account.username}-${Date.now()}`);

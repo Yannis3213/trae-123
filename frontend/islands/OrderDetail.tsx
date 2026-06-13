@@ -1,73 +1,32 @@
 import { useState, useEffect } from "preact/hooks";
-import { getOrder, correctOrder, submitOrder, auditOrder, reviewOrder, getAuditLogs } from "../lib/api.ts";
+import { getOrder, correctOrder, submitOrder, auditOrder, reviewOrder } from "../lib/api.ts";
 import { currentUser } from "../lib/store.ts";
 import StatusBadge from "../components/StatusBadge.tsx";
 import Timeline from "../components/Timeline.tsx";
-import { ROLE_STAFF, ROLE_MANAGER, ROLE_ADMIN, STATUS_DRAFT, STATUS_SUBMITTED, STATUS_RETURNED, STATUS_RESUBMITTED, STATUS_AUDITED_PASS, STATUS_REJECTED } from "../lib/types.ts";
-import type { ProcessRecord, Attachment, User } from "../lib/types.ts";
-
-export interface AbnormalRecord {
-  id: string;
-  orderId: string;
-  type: "退回补正" | "超时" | "缺材料" | "状态冲突";
-  reason: string;
-  operatorId?: string;
-  operator?: User;
-  createdAt: string;
-}
-
-export interface OrderDetailData {
-  id: string;
-  orderNo: string;
-  title: string;
-  description: string;
-  instrumentType?: string;
-  instrumentModel?: string;
-  batchNo?: string;
-  quantity?: number;
-  clinic?: string;
-  applicantId: string;
-  applicant?: User & { realName?: string; roleName?: string };
-  status: string;
-  currentHandlerId?: string;
-  currentHandler?: User & { realName?: string; roleName?: string };
-  verifierId?: string;
-  verifier?: User & { realName?: string; roleName?: string };
-  archiverId?: string;
-  archiver?: User & { realName?: string; roleName?: string };
-  attachments: Attachment[];
-  processRecords: ProcessRecord[];
-  abnormalRecords: AbnormalRecord[];
-  verifyRecord?: {
-    id: string;
-    result: "通过" | "退回";
-    comment?: string;
-    evidence?: string[];
-    rejectReason?: string;
-    operatorId?: string;
-    operator?: User & { realName?: string; roleName?: string };
-    createdAt: string;
-  };
-  archiveRecord?: {
-    id: string;
-    result: "通过归档" | "退回";
-    comment?: string;
-    evidence?: string[];
-    rejectReason?: string;
-    operatorId?: string;
-    operator?: User & { realName?: string; roleName?: string };
-    createdAt: string;
-  };
-  correctionReason?: string;
-  evidenceURL?: string;
-  returnReason?: string;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-}
+import {
+  ROLE_REGISTRANT,
+  ROLE_AUDITOR,
+  ROLE_REVIEWER,
+  STATUS_DRAFT,
+  STATUS_SUBMITTED,
+  STATUS_RETURNED,
+  STATUS_RESUBMITTED,
+  STATUS_AUDITED_PASS,
+  STATUS_REVIEWED,
+  STATUS_REJECTED,
+} from "../lib/types.ts";
+import type {
+  OrderDetailResponse,
+  ProcessRecord,
+  Attachment,
+  AbnormalRecord,
+  AuditLog,
+  TraceabilityOrder,
+} from "../lib/types.ts";
 
 interface OrderDetailProps {
-  orderId: string;
+  orderId: number;
+  action?: "correct" | "audit" | "review";
 }
 
 const abnormalTypeColors: Record<string, { bg: string; color: string; border: string }> = {
@@ -77,28 +36,64 @@ const abnormalTypeColors: Record<string, { bg: string; color: string; border: st
   "状态冲突": { bg: "#fce7f3", color: "#9d174d", border: "#f9a8d4" },
 };
 
-export default function OrderDetail({ orderId }: OrderDetailProps) {
-  const [order, setOrder] = useState<OrderDetailData | null>(null);
+export default function OrderDetail({ orderId, action }: OrderDetailProps) {
+  const [order, setOrder] = useState<TraceabilityOrder | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [processRecords, setProcessRecords] = useState<ProcessRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [abnormalRecords, setAbnormalRecords] = useState<AbnormalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
-
   const [activeTab, setActiveTab] = useState("basic");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (action === "correct") {
+      setActiveTab("basic");
+      setTimeout(() => {
+        const input = document.querySelector('textarea[placeholder="请输入补正原因说明"]') as HTMLTextAreaElement;
+        if (input) input.focus();
+      }, 100);
+    } else if (action === "audit") {
+      setActiveTab("verify");
+      setTimeout(() => {
+        const input = document.querySelector('textarea[placeholder="请输入核验意见（选填）"]') as HTMLTextAreaElement;
+        if (input) input.focus();
+      }, 100);
+    } else if (action === "review") {
+      setActiveTab("review");
+      setTimeout(() => {
+        const input = document.querySelector('textarea[placeholder="请输入复核意见（选填）"]') as HTMLTextAreaElement;
+        if (input) input.focus();
+      }, 100);
+    }
+  }, [action, order]);
 
   const [correctionReason, setCorrectionReason] = useState("");
   const [correctionEvidence, setCorrectionEvidence] = useState("");
+  const [editPatientName, setEditPatientName] = useState("");
+  const [editPatientID, setEditPatientID] = useState("");
+  const [editDeviceName, setEditDeviceName] = useState("");
+  const [editDeviceBatchNo, setEditDeviceBatchNo] = useState("");
+  const [editDeviceType, setEditDeviceType] = useState("");
+  const [editUsageDate, setEditUsageDate] = useState("");
+  const [editMaterialList, setEditMaterialList] = useState("");
+  const [editQuantity, setEditQuantity] = useState("");
+  const [editClinicName, setEditClinicName] = useState("");
+  const [editDueDate, setEditDueDate] = useState("");
   const [savedCorrection, setSavedCorrection] = useState(false);
 
-  const [verifyResult, setVerifyResult] = useState<"通过" | "退回">("通过");
-  const [verifyComment, setVerifyComment] = useState("");
-  const [verifyEvidence, setVerifyEvidence] = useState("");
-  const [verifyRejectReason, setVerifyRejectReason] = useState("");
+  const [submitEvidence, setSubmitEvidence] = useState("");
 
-  const [archiveResult, setArchiveResult] = useState<"通过归档" | "退回">("通过归档");
-  const [archiveComment, setArchiveComment] = useState("");
-  const [archiveEvidence, setArchiveEvidence] = useState("");
-  const [archiveRejectReason, setArchiveRejectReason] = useState("");
+  const [auditPass, setAuditPass] = useState(true);
+  const [auditRemark, setAuditRemark] = useState("");
+  const [auditEvidence, setAuditEvidence] = useState("");
+  const [auditReturnReason, setAuditReturnReason] = useState("");
 
-  const [submitting, setSubmitting] = useState(false);
+  const [reviewPass, setReviewPass] = useState(true);
+  const [reviewRemark, setReviewRemark] = useState("");
+  const [reviewEvidence, setReviewEvidence] = useState("");
+  const [reviewReturnReason, setReviewReturnReason] = useState("");
 
   const user = currentUser.value;
 
@@ -106,14 +101,30 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
     try {
       setLoading(true);
       const resp = await getOrder(orderId);
-      const data = resp.data as OrderDetailData;
-      setOrder(data);
+      const data = resp.data as unknown as OrderDetailResponse;
+      setOrder(data.order);
+      setAttachments(data.attachments || []);
+      setProcessRecords(data.processRecords || []);
+      setAuditLogs(data.auditLogs || []);
+      setAbnormalRecords(data.abnormalRecords || []);
       if (savedCorrection) {
-        setCorrectionReason(data.correctionReason || "");
-        setCorrectionEvidence(data.evidenceURL || "");
+        setCorrectionReason(data.order.correctionReason || "");
+        setCorrectionEvidence(data.order.evidenceURL || "");
       }
+      setEditPatientName(data.order.patientName || "");
+      setEditPatientID(data.order.patientID || "");
+      setEditDeviceName(data.order.deviceName || "");
+      setEditDeviceBatchNo(data.order.deviceBatchNo || "");
+      setEditDeviceType(data.order.deviceType || "");
+      setEditUsageDate(data.order.usageDate || "");
+      setEditMaterialList(data.order.materialList || "");
+      setEditQuantity(String(data.order.quantity || ""));
+      setEditClinicName(data.order.clinicName || "");
+      setEditDueDate(data.order.dueDate || "");
+      setSubmitEvidence(data.order.evidenceURL || "");
     } catch (e) {
-      setMessage({ type: "error", text: e instanceof Error ? e.message : "加载详情失败" });
+      const errMsg = e instanceof Error ? e.message : "加载详情失败";
+      setMessage({ type: "error", text: errMsg });
     } finally {
       setLoading(false);
     }
@@ -134,18 +145,18 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
     setMessage({ type, text });
   };
 
-  const canShowVerifyButtons = () => {
+  const canShowAuditButtons = () => {
     if (!order || !user) return false;
     return (
-      user.role === ROLE_MANAGER &&
+      user.role === ROLE_AUDITOR &&
       (order.status === STATUS_SUBMITTED || order.status === STATUS_RESUBMITTED)
     );
   };
 
-  const canShowArchiveButtons = () => {
+  const canShowReviewButtons = () => {
     if (!order || !user) return false;
     return (
-      user.role === ROLE_ADMIN &&
+      user.role === ROLE_REVIEWER &&
       (order.status === STATUS_AUDITED_PASS || order.status === STATUS_REJECTED)
     );
   };
@@ -153,118 +164,138 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
   const canShowCorrectionForm = () => {
     if (!order || !user) return false;
     return (
-      user.role === ROLE_STAFF &&
+      user.role === ROLE_REGISTRANT &&
       (order.status === STATUS_RETURNED || order.status === STATUS_REJECTED)
     );
   };
 
+  const canShowAllRecords = () => {
+    if (!order || !user) return false;
+    return user.role === ROLE_REVIEWER && order.status !== STATUS_REVIEWED;
+  };
+
+  const filterAuditRecords = () => {
+    return processRecords.filter((r) => r.action === "审核" || r.action === "核验");
+  };
+
+  const filterReviewRecords = () => {
+    return processRecords.filter((r) => r.action === "复核" || r.action === "归档");
+  };
+
   const handleSaveCorrection = async () => {
+    if (!order) return;
     if (!correctionReason.trim()) {
       showMessage("error", "请输入补正原因");
       return;
     }
     try {
       setSubmitting(true);
-      const data: Record<string, unknown> = {
+      const data: { correctionReason: string; evidenceURL?: string; version: number; [key: string]: unknown; } = {
         correctionReason: correctionReason,
+        version: order.version,
       };
       if (correctionEvidence.trim()) {
         data.evidenceURL = correctionEvidence;
       }
+      if (editPatientName.trim()) data.patientName = editPatientName;
+      if (editPatientID.trim()) data.patientID = editPatientID;
+      if (editDeviceName.trim()) data.deviceName = editDeviceName;
+      if (editDeviceBatchNo.trim()) data.deviceBatchNo = editDeviceBatchNo;
+      if (editDeviceType.trim()) data.deviceType = editDeviceType;
+      if (editUsageDate.trim()) data.usageDate = editUsageDate;
+      if (editMaterialList.trim()) data.materialList = editMaterialList;
+      if (editQuantity.trim()) data.quantity = Number(editQuantity);
+      if (editClinicName.trim()) data.clinicName = editClinicName;
+      if (editDueDate.trim()) data.dueDate = editDueDate;
       await correctOrder(orderId, data);
       setSavedCorrection(true);
       showMessage("success", "补正信息保存成功");
       await fetchDetail();
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : "保存失败";
-      if (errMsg.includes("越权")) showMessage("error", "越权操作：您没有权限保存补正信息");
-      else if (errMsg.includes("状态冲突")) showMessage("error", "状态冲突：当前状态不允许补正操作");
-      else showMessage("error", `保存失败：${errMsg}`);
+      showMessage("error", errMsg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleResubmit = async () => {
-    if (!correctionReason.trim()) {
-      showMessage("error", "请先填写并保存补正原因");
-      return;
-    }
+  const handleSubmit = async () => {
+    if (!order) return;
     try {
       setSubmitting(true);
-      await submitOrder(orderId);
+      const data: { version: number; evidenceURL?: string } = {
+        version: order.version,
+      };
+      if (submitEvidence.trim()) {
+        data.evidenceURL = submitEvidence;
+      }
+      await submitOrder(orderId, data);
       setSavedCorrection(false);
-      showMessage("success", "重新提交成功");
+      showMessage("success", "提交成功");
       await fetchDetail();
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : "提交失败";
-      if (errMsg.includes("越权")) showMessage("error", "越权操作：您没有权限重新提交");
-      else if (errMsg.includes("状态冲突")) showMessage("error", "状态冲突：当前状态不允许重新提交");
-      else if (errMsg.includes("旧版本") || errMsg.includes("version")) showMessage("error", "版本冲突：数据已更新，请刷新页面后重试");
-      else if (errMsg.includes("缺证据")) showMessage("error", "缺证据：请上传补正证据");
-      else showMessage("error", `提交失败：${errMsg}`);
+      showMessage("error", errMsg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleVerify = async () => {
-    if (verifyResult === "退回" && !verifyRejectReason.trim()) {
-      showMessage("error", "请填写退回意见");
+  const handleAudit = async () => {
+    if (!order) return;
+    if (!auditPass && !auditReturnReason.trim()) {
+      showMessage("error", "请填写退回原因");
       return;
     }
     try {
       setSubmitting(true);
       const data = {
-        pass: verifyResult === "通过",
-        remark: verifyComment,
-        evidenceURL: verifyEvidence || undefined,
-        returnReason: verifyResult === "退回" ? verifyRejectReason : undefined,
+        pass: auditPass,
+        remark: auditRemark,
+        evidenceURL: auditEvidence || undefined,
+        returnReason: !auditPass ? auditReturnReason : undefined,
+        version: order.version,
       };
       await auditOrder(orderId, data);
-      showMessage("success", `核验${verifyResult}成功`);
-      setVerifyComment("");
-      setVerifyEvidence("");
-      setVerifyRejectReason("");
+      showMessage("success", `核验${auditPass ? "通过" : "退回"}成功`);
+      setAuditRemark("");
+      setAuditEvidence("");
+      setAuditReturnReason("");
+      setAuditPass(true);
       await fetchDetail();
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : "核验失败";
-      if (errMsg.includes("越权")) showMessage("error", "越权操作：您没有权限进行核验");
-      else if (errMsg.includes("状态冲突")) showMessage("error", "状态冲突：当前状态不允许核验");
-      else if (errMsg.includes("旧版本") || errMsg.includes("version")) showMessage("error", "版本冲突：数据已更新，请刷新页面后重试");
-      else if (errMsg.includes("缺证据")) showMessage("error", "缺证据：请上传核验证据");
-      else showMessage("error", `核验失败：${errMsg}`);
+      showMessage("error", errMsg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleArchive = async () => {
-    if (archiveResult === "退回" && !archiveRejectReason.trim()) {
-      showMessage("error", "请填写退回意见");
+  const handleReview = async () => {
+    if (!order) return;
+    if (!reviewPass && !reviewReturnReason.trim()) {
+      showMessage("error", "请填写退回原因");
       return;
     }
     try {
       setSubmitting(true);
       const data = {
-        pass: archiveResult === "通过归档",
-        remark: archiveComment,
-        evidenceURL: archiveEvidence || undefined,
-        returnReason: archiveResult === "退回" ? archiveRejectReason : undefined,
+        pass: reviewPass,
+        remark: reviewRemark,
+        evidenceURL: reviewEvidence || undefined,
+        returnReason: !reviewPass ? reviewReturnReason : undefined,
+        version: order.version,
       };
       await reviewOrder(orderId, data);
-      showMessage("success", `复核${archiveResult}成功`);
-      setArchiveComment("");
-      setArchiveEvidence("");
-      setArchiveRejectReason("");
+      showMessage("success", `复核${reviewPass ? "通过" : "退回"}成功`);
+      setReviewRemark("");
+      setReviewEvidence("");
+      setReviewReturnReason("");
+      setReviewPass(true);
       await fetchDetail();
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : "复核失败";
-      if (errMsg.includes("越权")) showMessage("error", "越权操作：您没有权限进行复核");
-      else if (errMsg.includes("状态冲突")) showMessage("error", "状态冲突：当前状态不允许复核");
-      else if (errMsg.includes("旧版本") || errMsg.includes("version")) showMessage("error", "版本冲突：数据已更新，请刷新页面后重试");
-      else if (errMsg.includes("缺证据")) showMessage("error", "缺证据：请上传复核证据");
-      else showMessage("error", `复核失败：${errMsg}`);
+      showMessage("error", errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -288,11 +319,15 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
 
   const tabs = [
     { key: "basic", label: "登记信息" },
-    { key: "verify", label: "过程核验" },
-    { key: "archive", label: "复核归档" },
+    { key: "verify", label: "核验记录" },
+    { key: "review", label: "复核记录" },
     { key: "timeline", label: "处理记录" },
     { key: "abnormal", label: "异常原因" },
+    { key: "audit", label: "审计日志" },
   ];
+
+  const auditRecords = filterAuditRecords();
+  const reviewRecords = filterReviewRecords();
 
   return (
     <div>
@@ -316,15 +351,14 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
 
       <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "24px", flexWrap: "wrap" }}>
         <h2 style={{ fontSize: "22px", fontWeight: 700, color: "#1f2937", margin: 0 }}>
-          {order.orderNo || order.title}
+          {order.orderNo}
         </h2>
         <StatusBadge status={order.status} />
-        {order.currentHandler && (
+        {order.currentHandlerRole && (
           <span style={{ fontSize: "13px", color: "#6b7280" }}>
-            当前处理人：
+            当前处理角色：
             <span style={{ color: "#3b82f6", fontWeight: 500 }}>
-              {order.currentHandler.realName || order.currentHandler.username}
-              {order.currentHandler.roleName && `（${order.currentHandler.roleName}）`}
+              {order.currentHandlerRole}
             </span>
           </span>
         )}
@@ -370,62 +404,118 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
               <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.orderNo}</div>
             </div>
             <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>标题</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.title}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>器械类型</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.instrumentType || "-"}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>器械型号</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.instrumentModel || "-"}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>批次号</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.batchNo || "-"}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>数量</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.quantity ?? "-"}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>所属门诊</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.clinic || "-"}</div>
-            </div>
-            <div>
               <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>状态</div>
               <StatusBadge status={order.status} />
             </div>
             <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>登记人</div>
-              <div style={{ fontSize: "14px", color: "#1f2937" }}>
-                {order.applicant?.realName || order.applicant?.username || "-"}
-                {order.applicant?.roleName && `（${order.applicant.roleName}）`}
-              </div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>患者姓名</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.patientName}</div>
             </div>
             <div>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>登记时间</div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>患者ID</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.patientID}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>器械名称</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.deviceName}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>器械批次号</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.deviceBatchNo}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>器械类型</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.deviceType}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>使用日期</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.usageDate}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>数量</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.quantity}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>所属门诊</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.clinicName}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>登记人ID</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.registrantID}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>登记人</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.registrantName}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>版本号</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.version}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>截止日期</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.dueDate}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>创建时间</div>
               <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.createdAt}</div>
             </div>
-            <div style={{ gridColumn: "1 / -1" }}>
-              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>描述说明</div>
-              <div style={{ fontSize: "14px", color: "#1f2937", whiteSpace: "pre-wrap" }}>
-                {order.description || "-"}
-              </div>
+            <div>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>更新时间</div>
+              <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.updatedAt}</div>
             </div>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>材料清单</div>
+              <div style={{ fontSize: "14px", color: "#1f2937", whiteSpace: "pre-wrap" }}>{order.materialList || "-"}</div>
+            </div>
+            {order.evidenceURL && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>证据链接</div>
+                <a
+                  href={order.evidenceURL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: "14px", color: "#3b82f6", textDecoration: "none" }}
+                >
+                  {order.evidenceURL}
+                </a>
+              </div>
+            )}
+            {order.returnReason && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>退回原因</div>
+                <div style={{ fontSize: "14px", color: "#991b1b" }}>{order.returnReason}</div>
+              </div>
+            )}
+            {order.correctionReason && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>补正原因</div>
+                <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.correctionReason}</div>
+              </div>
+            )}
+            {order.abnormalReason && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>异常原因</div>
+                <div style={{ fontSize: "14px", color: "#991b1b" }}>{order.abnormalReason}</div>
+              </div>
+            )}
+            {order.auditRemark && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "4px" }}>审核备注</div>
+                <div style={{ fontSize: "14px", color: "#1f2937" }}>{order.auditRemark}</div>
+              </div>
+            )}
           </div>
 
-          {order.attachments && order.attachments.length > 0 && (
+          {attachments && attachments.length > 0 && (
             <div style={{ marginTop: "24px" }}>
               <div style={{ fontSize: "14px", fontWeight: 500, marginBottom: "12px", color: "#1f2937" }}>
                 附件列表
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {order.attachments.map((att) => (
+                {attachments.map((att) => (
                   <a
                     key={att.id}
-                    href={att.url}
+                    href={att.fileURL}
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{
@@ -441,9 +531,15 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     }}
                   >
                     <span>📎</span>
-                    <span>{att.originalName || att.filename}</span>
+                    <span>{att.fileName}</span>
+                    <span style={{ color: "#9ca3af", fontSize: "12px" }}>
+                      [{att.type}]
+                    </span>
+                    <span style={{ color: "#6b7280", fontSize: "12px" }}>
+                      上传人：{att.uploaderName}
+                    </span>
                     <span style={{ color: "#9ca3af", fontSize: "12px", marginLeft: "auto" }}>
-                      {(att.size / 1024).toFixed(1)} KB
+                      {att.createdAt}
                     </span>
                   </a>
                 ))}
@@ -451,12 +547,152 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
             </div>
           )}
 
+          {order.status === STATUS_DRAFT && user?.role === ROLE_REGISTRANT && (
+            <div style={{ marginTop: "32px", paddingTop: "24px", borderTop: "1px solid #e5e7eb" }}>
+              <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "16px", color: "#1f2937" }}>
+                提交操作
+              </h3>
+              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    证据链接
+                  </label>
+                  <input
+                    type="text"
+                    value={submitEvidence}
+                    onInput={(e) => setSubmitEvidence((e.target as HTMLInputElement).value)}
+                    placeholder="https://example.com/evidence.jpg"
+                  />
+                </div>
+                <div>
+                  <button
+                    onClick={handleSubmit}
+                    disabled={submitting}
+                    style={{ opacity: submitting ? 0.6 : 1 }}
+                  >
+                    提交审核
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {canShowCorrectionForm() && (
             <div style={{ marginTop: "32px", paddingTop: "24px", borderTop: "1px solid #e5e7eb" }}>
               <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "16px", color: "#1f2937" }}>
-                补正动作
+                补正操作
               </h3>
-              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "16px" }}>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    患者姓名
+                  </label>
+                  <input
+                    type="text"
+                    value={editPatientName}
+                    onInput={(e) => setEditPatientName((e.target as HTMLInputElement).value)}
+                    placeholder="请输入患者姓名"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    患者ID
+                  </label>
+                  <input
+                    type="text"
+                    value={editPatientID}
+                    onInput={(e) => setEditPatientID((e.target as HTMLInputElement).value)}
+                    placeholder="请输入患者ID"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    器械名称
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeviceName}
+                    onInput={(e) => setEditDeviceName((e.target as HTMLInputElement).value)}
+                    placeholder="请输入器械名称"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    器械批次号
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeviceBatchNo}
+                    onInput={(e) => setEditDeviceBatchNo((e.target as HTMLInputElement).value)}
+                    placeholder="请输入器械批次号"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    器械类型
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeviceType}
+                    onInput={(e) => setEditDeviceType((e.target as HTMLInputElement).value)}
+                    placeholder="请输入器械类型"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    使用日期
+                  </label>
+                  <input
+                    type="text"
+                    value={editUsageDate}
+                    onInput={(e) => setEditUsageDate((e.target as HTMLInputElement).value)}
+                    placeholder="YYYY-MM-DD"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    数量
+                  </label>
+                  <input
+                    type="number"
+                    value={editQuantity}
+                    onInput={(e) => setEditQuantity((e.target as HTMLInputElement).value)}
+                    placeholder="请输入数量"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    所属门诊
+                  </label>
+                  <input
+                    type="text"
+                    value={editClinicName}
+                    onInput={(e) => setEditClinicName((e.target as HTMLInputElement).value)}
+                    placeholder="请输入所属门诊"
+                  />
+                </div>
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    材料清单
+                  </label>
+                  <textarea
+                    value={editMaterialList}
+                    onInput={(e) => setEditMaterialList((e.target as HTMLTextAreaElement).value)}
+                    placeholder="请输入材料清单"
+                    style={{ minHeight: "60px" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
+                    截止日期
+                  </label>
+                  <input
+                    type="text"
+                    value={editDueDate}
+                    onInput={(e) => setEditDueDate((e.target as HTMLInputElement).value)}
+                    placeholder="YYYY-MM-DD"
+                  />
+                </div>
                 <div>
                   <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
                     补正原因 <span style={{ color: "#ef4444" }}>*</span>
@@ -465,10 +701,10 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     value={correctionReason}
                     onInput={(e) => setCorrectionReason((e.target as HTMLTextAreaElement).value)}
                     placeholder="请输入补正原因说明"
-                    style={{ minHeight: "80px" }}
+                    style={{ minHeight: "60px" }}
                   />
                 </div>
-                <div>
+                <div style={{ gridColumn: "1 / -1" }}>
                   <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
                     证据链接
                   </label>
@@ -479,23 +715,23 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     placeholder="https://example.com/evidence.jpg"
                   />
                 </div>
-                <div style={{ display: "flex", gap: "12px" }}>
-                  <button
-                    onClick={handleSaveCorrection}
-                    disabled={submitting}
-                    className="secondary"
-                    style={{ opacity: submitting ? 0.6 : 1 }}
-                  >
-                    补正保存
-                  </button>
-                  <button
-                    onClick={handleResubmit}
-                    disabled={submitting}
-                    style={{ opacity: submitting ? 0.6 : 1 }}
-                  >
-                    重新提交
-                  </button>
-                </div>
+              </div>
+              <div style={{ display: "flex", gap: "12px", marginTop: "16px" }}>
+                <button
+                  onClick={handleSaveCorrection}
+                  disabled={submitting}
+                  className="secondary"
+                  style={{ opacity: submitting ? 0.6 : 1 }}
+                >
+                  补正保存
+                </button>
+                <button
+                  onClick={handleSubmit}
+                  disabled={submitting}
+                  style={{ opacity: submitting ? 0.6 : 1 }}
+                >
+                  重新提交
+                </button>
               </div>
             </div>
           )}
@@ -512,74 +748,77 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
           }}
         >
           <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "20px", color: "#1f2937" }}>
-            过程核验
+            核验记录
           </h3>
 
-          {order.verifyRecord ? (
-            <div style={{ backgroundColor: "#f9fafb", borderRadius: "8px", padding: "16px", marginBottom: "20px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "12px", flexWrap: "wrap" }}>
-                <span
-                  style={{
-                    padding: "4px 12px",
-                    fontSize: "13px",
-                    fontWeight: 500,
-                    borderRadius: "20px",
-                    backgroundColor: order.verifyRecord.result === "通过" ? "#dcfce7" : "#fee2e2",
-                    color: order.verifyRecord.result === "通过" ? "#166534" : "#991b1b",
-                    border: `1px solid ${order.verifyRecord.result === "通过" ? "#86efac" : "#fca5a5"}`,
-                  }}
-                >
-                  {order.verifyRecord.result}
-                </span>
-                <span style={{ fontSize: "14px", fontWeight: 500 }}>
-                  {order.verifyRecord.operator?.realName || order.verifyRecord.operator?.username || "未知"}
-                </span>
-                {order.verifyRecord.operator?.roleName && (
-                  <span style={{ fontSize: "12px", color: "#6b7280" }}>
-                    （{order.verifyRecord.operator.roleName}）
-                  </span>
-                )}
-                <span style={{ fontSize: "12px", color: "#9ca3af", marginLeft: "auto" }}>
-                  {order.verifyRecord.createdAt}
-                </span>
-              </div>
-              {order.verifyRecord.comment && (
-                <div style={{ fontSize: "13px", color: "#4b5563", marginBottom: "8px" }}>
-                  <span style={{ color: "#6b7280" }}>核验意见：</span>
-                  {order.verifyRecord.comment}
-                </div>
-              )}
-              {order.verifyRecord.rejectReason && (
-                <div style={{ fontSize: "13px", color: "#991b1b", marginBottom: "8px" }}>
-                  <span style={{ color: "#6b7280" }}>退回原因：</span>
-                  {order.verifyRecord.rejectReason}
-                </div>
-              )}
-              {order.verifyRecord.evidence && order.verifyRecord.evidence.length > 0 && (
-                <div>
-                  <span style={{ fontSize: "12px", color: "#6b7280" }}>核验证据：</span>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
-                    {order.verifyRecord.evidence.map((url, i) => (
-                      <a
-                        key={i}
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          fontSize: "12px",
-                          color: "#3b82f6",
-                          textDecoration: "none",
-                          backgroundColor: "#eff6ff",
-                          padding: "4px 8px",
-                          borderRadius: "4px",
-                        }}
-                      >
-                        证据 {i + 1}
-                      </a>
-                    ))}
+          {auditRecords.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+              {auditRecords.map((record) => (
+                <div key={record.id} style={{ backgroundColor: "#f9fafb", borderRadius: "8px", padding: "16px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "12px", flexWrap: "wrap" }}>
+                    <span
+                      style={{
+                        padding: "4px 12px",
+                        fontSize: "13px",
+                        fontWeight: 500,
+                        borderRadius: "20px",
+                        backgroundColor: record.currentStatus === STATUS_AUDITED_PASS ? "#dcfce7" : "#fee2e2",
+                        color: record.currentStatus === STATUS_AUDITED_PASS ? "#166534" : "#991b1b",
+                        border: `1px solid ${record.currentStatus === STATUS_AUDITED_PASS ? "#86efac" : "#fca5a5"}`,
+                      }}
+                    >
+                      {record.action}
+                    </span>
+                    <span style={{ fontSize: "14px", fontWeight: 500 }}>
+                      {record.handlerName}
+                    </span>
+                    {record.handlerRole && (
+                      <span style={{ fontSize: "12px", color: "#6b7280" }}>
+                        （{record.handlerRole}）
+                      </span>
+                    )}
+                    <span style={{ fontSize: "12px", color: "#9ca3af", marginLeft: "auto" }}>
+                      {record.createdAt}
+                    </span>
                   </div>
+                  {record.remark && (
+                    <div style={{ fontSize: "13px", color: "#4b5563", marginBottom: "8px" }}>
+                      <span style={{ color: "#6b7280" }}>核验意见：</span>
+                      {record.remark}
+                    </div>
+                  )}
+                  {record.previousStatus && record.currentStatus && (
+                    <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "8px" }}>
+                      状态变更：
+                      <span style={{ color: "#ef4444" }}>{record.previousStatus}</span>
+                      {" → "}
+                      <span style={{ color: "#22c55e" }}>{record.currentStatus}</span>
+                    </div>
+                  )}
+                  {record.evidenceURL && (
+                    <div>
+                      <span style={{ fontSize: "12px", color: "#6b7280" }}>核验证据：</span>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
+                        <a
+                          href={record.evidenceURL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            fontSize: "12px",
+                            color: "#3b82f6",
+                            textDecoration: "none",
+                            backgroundColor: "#eff6ff",
+                            padding: "4px 8px",
+                            borderRadius: "4px",
+                          }}
+                        >
+                          查看证据
+                        </a>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
+              ))}
             </div>
           ) : (
             <div style={{ padding: "24px", textAlign: "center", color: "#6b7280", backgroundColor: "#f9fafb", borderRadius: "8px", marginBottom: "20px" }}>
@@ -587,7 +826,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
             </div>
           )}
 
-          {canShowVerifyButtons() && (
+          {canShowAuditButtons() && (
             <div style={{ paddingTop: "20px", borderTop: "1px solid #e5e7eb" }}>
               <h4 style={{ fontSize: "14px", fontWeight: 600, marginBottom: "16px", color: "#1f2937" }}>
                 核验操作
@@ -601,9 +840,9 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
                       <input
                         type="radio"
-                        name="verifyResult"
-                        checked={verifyResult === "通过"}
-                        onChange={() => setVerifyResult("通过")}
+                        name="auditResult"
+                        checked={auditPass}
+                        onChange={() => setAuditPass(true)}
                         style={{ width: "auto" }}
                       />
                       <span>通过</span>
@@ -611,9 +850,9 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
                       <input
                         type="radio"
-                        name="verifyResult"
-                        checked={verifyResult === "退回"}
-                        onChange={() => setVerifyResult("退回")}
+                        name="auditResult"
+                        checked={!auditPass}
+                        onChange={() => setAuditPass(false)}
                         style={{ width: "auto" }}
                       />
                       <span>退回</span>
@@ -625,20 +864,20 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     核验意见
                   </label>
                   <textarea
-                    value={verifyComment}
-                    onInput={(e) => setVerifyComment((e.target as HTMLTextAreaElement).value)}
+                    value={auditRemark}
+                    onInput={(e) => setAuditRemark((e.target as HTMLTextAreaElement).value)}
                     placeholder="请输入核验意见（选填）"
                     style={{ minHeight: "80px" }}
                   />
                 </div>
-                {verifyResult === "退回" && (
+                {!auditPass && (
                   <div>
                     <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
-                      退回意见 <span style={{ color: "#ef4444" }}>*</span>
+                      退回原因 <span style={{ color: "#ef4444" }}>*</span>
                     </label>
                     <textarea
-                      value={verifyRejectReason}
-                      onInput={(e) => setVerifyRejectReason((e.target as HTMLTextAreaElement).value)}
+                      value={auditReturnReason}
+                      onInput={(e) => setAuditReturnReason((e.target as HTMLTextAreaElement).value)}
                       placeholder="请详细说明退回原因"
                       style={{ minHeight: "80px" }}
                     />
@@ -650,16 +889,16 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                   </label>
                   <input
                     type="text"
-                    value={verifyEvidence}
-                    onInput={(e) => setVerifyEvidence((e.target as HTMLInputElement).value)}
+                    value={auditEvidence}
+                    onInput={(e) => setAuditEvidence((e.target as HTMLInputElement).value)}
                     placeholder="https://example.com/evidence.jpg"
                   />
                 </div>
                 <div>
                   <button
-                    onClick={handleVerify}
+                    onClick={handleAudit}
                     disabled={submitting}
-                    className={verifyResult === "通过" ? "success" : "danger"}
+                    className={auditPass ? "success" : "danger"}
                     style={{ opacity: submitting ? 0.6 : 1 }}
                   >
                     提交核验
@@ -671,7 +910,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
         </div>
       )}
 
-      {activeTab === "archive" && (
+      {activeTab === "review" && (
         <div
           style={{
             backgroundColor: "#ffffff",
@@ -681,74 +920,85 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
           }}
         >
           <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "20px", color: "#1f2937" }}>
-            复核归档
+            复核记录
           </h3>
 
-          {order.archiveRecord ? (
-            <div style={{ backgroundColor: "#f9fafb", borderRadius: "8px", padding: "16px", marginBottom: "20px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "12px", flexWrap: "wrap" }}>
-                <span
-                  style={{
-                    padding: "4px 12px",
-                    fontSize: "13px",
-                    fontWeight: 500,
-                    borderRadius: "20px",
-                    backgroundColor: order.archiveRecord.result === "通过归档" ? "#dcfce7" : "#fee2e2",
-                    color: order.archiveRecord.result === "通过归档" ? "#166534" : "#991b1b",
-                    border: `1px solid ${order.archiveRecord.result === "通过归档" ? "#86efac" : "#fca5a5"}`,
-                  }}
-                >
-                  {order.archiveRecord.result}
-                </span>
-                <span style={{ fontSize: "14px", fontWeight: 500 }}>
-                  {order.archiveRecord.operator?.realName || order.archiveRecord.operator?.username || "未知"}
-                </span>
-                {order.archiveRecord.operator?.roleName && (
-                  <span style={{ fontSize: "12px", color: "#6b7280" }}>
-                    （{order.archiveRecord.operator.roleName}）
-                  </span>
-                )}
-                <span style={{ fontSize: "12px", color: "#9ca3af", marginLeft: "auto" }}>
-                  {order.archiveRecord.createdAt}
-                </span>
-              </div>
-              {order.archiveRecord.comment && (
-                <div style={{ fontSize: "13px", color: "#4b5563", marginBottom: "8px" }}>
-                  <span style={{ color: "#6b7280" }}>复核意见：</span>
-                  {order.archiveRecord.comment}
-                </div>
-              )}
-              {order.archiveRecord.rejectReason && (
-                <div style={{ fontSize: "13px", color: "#991b1b", marginBottom: "8px" }}>
-                  <span style={{ color: "#6b7280" }}>退回原因：</span>
-                  {order.archiveRecord.rejectReason}
-                </div>
-              )}
-              {order.archiveRecord.evidence && order.archiveRecord.evidence.length > 0 && (
-                <div>
-                  <span style={{ fontSize: "12px", color: "#6b7280" }}>复核证据：</span>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
-                    {order.archiveRecord.evidence.map((url, i) => (
-                      <a
-                        key={i}
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          fontSize: "12px",
-                          color: "#3b82f6",
-                          textDecoration: "none",
-                          backgroundColor: "#eff6ff",
-                          padding: "4px 8px",
-                          borderRadius: "4px",
-                        }}
-                      >
-                        证据 {i + 1}
-                      </a>
-                    ))}
+          {canShowAllRecords() && (
+            <div style={{ backgroundColor: "#eff6ff", padding: "12px 16px", borderRadius: "6px", marginBottom: "16px" }}>
+              <span style={{ fontSize: "13px", color: "#1e40af" }}>
+                作为复核负责人，您可以查看全部核验记录和复核记录
+              </span>
+            </div>
+          )}
+
+          {reviewRecords.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+              {reviewRecords.map((record) => (
+                <div key={record.id} style={{ backgroundColor: "#f9fafb", borderRadius: "8px", padding: "16px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "12px", flexWrap: "wrap" }}>
+                    <span
+                      style={{
+                        padding: "4px 12px",
+                        fontSize: "13px",
+                        fontWeight: 500,
+                        borderRadius: "20px",
+                        backgroundColor: record.currentStatus === STATUS_REVIEWED ? "#dcfce7" : "#fee2e2",
+                        color: record.currentStatus === STATUS_REVIEWED ? "#166534" : "#991b1b",
+                        border: `1px solid ${record.currentStatus === STATUS_REVIEWED ? "#86efac" : "#fca5a5"}`,
+                      }}
+                    >
+                      {record.action}
+                    </span>
+                    <span style={{ fontSize: "14px", fontWeight: 500 }}>
+                      {record.handlerName}
+                    </span>
+                    {record.handlerRole && (
+                      <span style={{ fontSize: "12px", color: "#6b7280" }}>
+                        （{record.handlerRole}）
+                      </span>
+                    )}
+                    <span style={{ fontSize: "12px", color: "#9ca3af", marginLeft: "auto" }}>
+                      {record.createdAt}
+                    </span>
                   </div>
+                  {record.remark && (
+                    <div style={{ fontSize: "13px", color: "#4b5563", marginBottom: "8px" }}>
+                      <span style={{ color: "#6b7280" }}>复核意见：</span>
+                      {record.remark}
+                    </div>
+                  )}
+                  {record.previousStatus && record.currentStatus && (
+                    <div style={{ fontSize: "12px", color: "#6b7280", marginBottom: "8px" }}>
+                      状态变更：
+                      <span style={{ color: "#ef4444" }}>{record.previousStatus}</span>
+                      {" → "}
+                      <span style={{ color: "#22c55e" }}>{record.currentStatus}</span>
+                    </div>
+                  )}
+                  {record.evidenceURL && (
+                    <div>
+                      <span style={{ fontSize: "12px", color: "#6b7280" }}>复核证据：</span>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
+                        <a
+                          href={record.evidenceURL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            fontSize: "12px",
+                            color: "#3b82f6",
+                            textDecoration: "none",
+                            backgroundColor: "#eff6ff",
+                            padding: "4px 8px",
+                            borderRadius: "4px",
+                          }}
+                        >
+                          查看证据
+                        </a>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
+              ))}
             </div>
           ) : (
             <div style={{ padding: "24px", textAlign: "center", color: "#6b7280", backgroundColor: "#f9fafb", borderRadius: "8px", marginBottom: "20px" }}>
@@ -756,7 +1006,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
             </div>
           )}
 
-          {canShowArchiveButtons() && (
+          {canShowReviewButtons() && (
             <div style={{ paddingTop: "20px", borderTop: "1px solid #e5e7eb" }}>
               <h4 style={{ fontSize: "14px", fontWeight: 600, marginBottom: "16px", color: "#1f2937" }}>
                 复核操作
@@ -770,19 +1020,19 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
                       <input
                         type="radio"
-                        name="archiveResult"
-                        checked={archiveResult === "通过归档"}
-                        onChange={() => setArchiveResult("通过归档")}
+                        name="reviewResult"
+                        checked={reviewPass}
+                        onChange={() => setReviewPass(true)}
                         style={{ width: "auto" }}
                       />
-                      <span>通过归档</span>
+                      <span>通过</span>
                     </label>
                     <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
                       <input
                         type="radio"
-                        name="archiveResult"
-                        checked={archiveResult === "退回"}
-                        onChange={() => setArchiveResult("退回")}
+                        name="reviewResult"
+                        checked={!reviewPass}
+                        onChange={() => setReviewPass(false)}
                         style={{ width: "auto" }}
                       />
                       <span>退回</span>
@@ -794,20 +1044,20 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                     复核意见
                   </label>
                   <textarea
-                    value={archiveComment}
-                    onInput={(e) => setArchiveComment((e.target as HTMLTextAreaElement).value)}
+                    value={reviewRemark}
+                    onInput={(e) => setReviewRemark((e.target as HTMLTextAreaElement).value)}
                     placeholder="请输入复核意见（选填）"
                     style={{ minHeight: "80px" }}
                   />
                 </div>
-                {archiveResult === "退回" && (
+                {!reviewPass && (
                   <div>
                     <label style={{ display: "block", marginBottom: "6px", fontSize: "14px", fontWeight: 500 }}>
-                      退回意见 <span style={{ color: "#ef4444" }}>*</span>
+                      退回原因 <span style={{ color: "#ef4444" }}>*</span>
                     </label>
                     <textarea
-                      value={archiveRejectReason}
-                      onInput={(e) => setArchiveRejectReason((e.target as HTMLTextAreaElement).value)}
+                      value={reviewReturnReason}
+                      onInput={(e) => setReviewReturnReason((e.target as HTMLTextAreaElement).value)}
                       placeholder="请详细说明退回原因"
                       style={{ minHeight: "80px" }}
                     />
@@ -819,16 +1069,16 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                   </label>
                   <input
                     type="text"
-                    value={archiveEvidence}
-                    onInput={(e) => setArchiveEvidence((e.target as HTMLInputElement).value)}
+                    value={reviewEvidence}
+                    onInput={(e) => setReviewEvidence((e.target as HTMLInputElement).value)}
                     placeholder="https://example.com/evidence.jpg"
                   />
                 </div>
                 <div>
                   <button
-                    onClick={handleArchive}
+                    onClick={handleReview}
                     disabled={submitting}
-                    className={archiveResult === "通过归档" ? "success" : "danger"}
+                    className={reviewPass ? "success" : "danger"}
                     style={{ opacity: submitting ? 0.6 : 1 }}
                   >
                     提交复核
@@ -850,9 +1100,9 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
           }}
         >
           <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "20px", color: "#1f2937" }}>
-            处理记录和审计轨迹
+            处理记录
           </h3>
-          <Timeline records={order.processRecords || []} />
+          <Timeline records={processRecords} />
         </div>
       )}
 
@@ -868,13 +1118,13 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
           <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "20px", color: "#1f2937" }}>
             异常原因
           </h3>
-          {!order.abnormalRecords || order.abnormalRecords.length === 0 ? (
+          {!abnormalRecords || abnormalRecords.length === 0 ? (
             <div style={{ padding: "24px", textAlign: "center", color: "#6b7280" }}>
               暂无异常记录
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              {order.abnormalRecords.map((record) => {
+              {abnormalRecords.map((record) => {
                 const colors = abnormalTypeColors[record.type] || {
                   bg: "#f3f4f6",
                   color: "#4b5563",
@@ -912,12 +1162,6 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                         {record.reason}
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-                        {record.operator && (
-                          <span style={{ fontSize: "12px", color: colors.color, opacity: 0.8 }}>
-                            {record.operator.realName || record.operator.username}
-                            {record.operator.roleName && `（${record.operator.roleName}）`}
-                          </span>
-                        )}
                         <span style={{ fontSize: "12px", color: colors.color, opacity: 0.8 }}>
                           {record.createdAt}
                         </span>
@@ -926,6 +1170,49 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "audit" && (
+        <div
+          style={{
+            backgroundColor: "#ffffff",
+            borderRadius: "8px",
+            border: "1px solid #e5e7eb",
+            padding: "24px",
+          }}
+        >
+          <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "20px", color: "#1f2937" }}>
+            审计日志
+          </h3>
+          {!auditLogs || auditLogs.length === 0 ? (
+            <div style={{ padding: "24px", textAlign: "center", color: "#6b7280" }}>
+              暂无审计日志
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {auditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  style={{
+                    padding: "12px 16px",
+                    backgroundColor: "#f9fafb",
+                    borderRadius: "6px",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "4px", flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 500, fontSize: "14px", color: "#1f2937" }}>{log.action}</span>
+                    <span style={{ fontSize: "13px", color: "#6b7280" }}>{log.userName}</span>
+                    <span style={{ fontSize: "12px", color: "#9ca3af", marginLeft: "auto" }}>{log.createdAt}</span>
+                  </div>
+                  <div style={{ fontSize: "13px", color: "#4b5563" }}>{log.detail}</div>
+                  {log.ipAddress && (
+                    <div style={{ fontSize: "12px", color: "#9ca3af", marginTop: "4px" }}>IP: {log.ipAddress}</div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>

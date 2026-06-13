@@ -1,11 +1,6 @@
-export const ROLE_ADMIN = "admin";
-export const ROLE_MANAGER = "manager";
-export const ROLE_STAFF = "staff";
-export const ROLE_USER = "user";
-
-export const ROLE_NAME_REGISTRANT = "器械追溯登记员";
-export const ROLE_NAME_AUDITOR = "器械追溯审核主管";
-export const ROLE_NAME_REVIEWER = "口腔连锁门诊复核负责人";
+export const ROLE_REGISTRANT = "器械追溯登记员";
+export const ROLE_AUDITOR = "器械追溯审核主管";
+export const ROLE_REVIEWER = "口腔连锁门诊复核负责人";
 
 export const STATUS_DRAFT = "待提交";
 export const STATUS_SUBMITTED = "待核验";
@@ -16,21 +11,6 @@ export const STATUS_AUDITED_FAIL = "核验不通过";
 export const STATUS_REVIEWED = "复核通过";
 export const STATUS_REJECTED = "复核退回";
 export const STATUS_ARCHIVED = "已归档";
-
-export const STATUS_ALL = "全部";
-
-export const STATUS_LIST = [
-  STATUS_ALL,
-  STATUS_DRAFT,
-  STATUS_SUBMITTED,
-  STATUS_RETURNED,
-  STATUS_RESUBMITTED,
-  STATUS_AUDITED_PASS,
-  STATUS_AUDITED_FAIL,
-  STATUS_REVIEWED,
-  STATUS_REJECTED,
-  STATUS_ARCHIVED,
-] as const;
 
 export const STATUS_COLORS: Record<string, string> = {
   [STATUS_DRAFT]: "#6b7280",
@@ -56,71 +36,30 @@ export const STATUS_BG_COLORS: Record<string, string> = {
   [STATUS_ARCHIVED]: "#e5e7eb",
 };
 
+export const STATUS_ALL = "全部";
+export const STATUS_LIST = [
+  STATUS_ALL,
+  STATUS_DRAFT,
+  STATUS_SUBMITTED,
+  STATUS_RETURNED,
+  STATUS_RESUBMITTED,
+  STATUS_AUDITED_PASS,
+  STATUS_AUDITED_FAIL,
+  STATUS_REVIEWED,
+  STATUS_REJECTED,
+  STATUS_ARCHIVED,
+];
+
 export interface User {
-  id: string;
+  id: number;
   username: string;
-  email: string;
+  realName: string;
   role: string;
-  department?: string;
-  phone?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Order {
-  id: string;
-  title: string;
-  description: string;
-  applicantId: string;
-  applicant?: User;
-  status: string;
-  currentStep: number;
-  totalSteps: number;
-  amount?: number;
-  attachments?: Attachment[];
-  processRecords?: ProcessRecord[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ProcessRecord {
-  id: string;
-  orderId: string;
-  step: number;
-  operatorId: string;
-  operator?: User;
-  action: string;
-  comment: string;
-  createdAt: string;
-}
-
-export interface Attachment {
-  id: string;
-  orderId: string;
-  filename: string;
-  originalName: string;
-  size: number;
-  mimeType: string;
-  url: string;
-  uploadedBy: string;
-  uploadedAt: string;
-}
-
-export interface AuditLog {
-  id: string;
-  userId: string;
-  user?: User;
-  action: string;
-  resource: string;
-  resourceId: string;
-  ipAddress?: string;
-  userAgent?: string;
-  details?: Record<string, unknown>;
   createdAt: string;
 }
 
 export interface TraceabilityOrder {
-  id: string;
+  id: number;
   orderNo: string;
   patientName: string;
   patientID: string;
@@ -133,9 +72,9 @@ export interface TraceabilityOrder {
   quantity: number;
   clinicName: string;
   status: string;
-  registrantID: string;
+  registrantID: number;
   registrantName: string;
-  currentHandlerID?: string;
+  currentHandlerID?: number;
   currentHandlerRole?: string;
   returnReason?: string;
   correctionReason?: string;
@@ -147,24 +86,111 @@ export interface TraceabilityOrder {
   updatedAt: string;
 }
 
+export interface ProcessRecord {
+  id: number;
+  orderID: number;
+  handlerID: number;
+  handlerName: string;
+  handlerRole: string;
+  action: string;
+  remark: string;
+  evidenceURL: string;
+  previousStatus: string;
+  currentStatus: string;
+  createdAt: string;
+}
+
+export interface Attachment {
+  id: number;
+  orderID: number;
+  fileName: string;
+  fileURL: string;
+  uploaderID: number;
+  uploaderName: string;
+  type: string;
+  createdAt: string;
+}
+
+export interface AuditLog {
+  id: number;
+  orderID: number;
+  userID: number;
+  userName: string;
+  action: string;
+  detail: string;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export interface AbnormalRecord {
+  id: number;
+  orderID: number;
+  type: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface OrderDetailResponse {
+  order: TraceabilityOrder;
+  attachments: Attachment[];
+  processRecords: ProcessRecord[];
+  auditLogs: AuditLog[];
+  abnormalRecords: AbnormalRecord[];
+}
+
+export interface WarningItem {
+  order: TraceabilityOrder;
+  remainingDays: number;
+}
+
+export interface WarningQueueResponse {
+  normal: WarningItem[];
+  nearDue: WarningItem[];
+  overdue: WarningItem[];
+}
+
+export interface BatchResultItem {
+  orderID: number;
+  orderNo: string;
+  success: boolean;
+  reason: string;
+}
+
 export interface OrderFormData {
+  orderNo: string;
   patientName: string;
   patientID: string;
   deviceName: string;
   deviceBatchNo: string;
   deviceType: string;
   usageDate: string;
-  quantity: number;
   materialList: string;
   evidenceURL: string;
+  quantity: number;
   clinicName: string;
+  dueDate: string;
 }
 
-export interface BatchResultItem {
-  id: string;
-  orderNo: string;
-  success: boolean;
-  message: string;
+export interface AuditTrailItem {
+  id: number;
+  orderID: number;
+  action: string;
+  detail: string;
+  userName: string;
+  userRole: string;
+  createdAt: string;
+  type: string;
+}
+
+export interface StatisticsResponse {
+  statusCounts: Record<string, number>;
+  todayCount: number;
+  weekCount: number;
+  todoCounts: {
+    registrant: number;
+    auditor: number;
+    reviewer: number;
+  };
 }
 
 export interface OrderListResponse {

@@ -39,8 +39,8 @@ func ListOrders(c *gin.Context) {
 	case models.RoleRegistrant:
 		query = query.Where("registrant_id = ?", userID)
 	case models.RoleAuditor:
-		query = query.Where("status IN ? OR current_handler_id = ?",
-			[]string{models.StatusDraft, models.StatusReturned, models.StatusResubmitted, models.StatusSubmitted}, userID)
+		query = query.Where("status IN ? AND current_handler_role = ?",
+			[]string{models.StatusSubmitted, models.StatusReturned, models.StatusResubmitted}, models.RoleAuditor)
 	case models.RoleReviewer:
 		query = query.Where("status IN ?",
 			[]string{models.StatusAuditedPass, models.StatusAuditedFail, models.StatusReviewed, models.StatusRejected, models.StatusArchived})
@@ -94,7 +94,6 @@ func GetOrder(c *gin.Context) {
 		}
 	case models.RoleAuditor:
 		if order.CurrentHandlerRole == models.RoleAuditor ||
-			order.Status == models.StatusDraft ||
 			order.Status == models.StatusReturned ||
 			order.Status == models.StatusResubmitted ||
 			order.Status == models.StatusSubmitted {
@@ -104,7 +103,6 @@ func GetOrder(c *gin.Context) {
 		if order.CurrentHandlerRole == models.RoleReviewer ||
 			order.Status == models.StatusAuditedPass ||
 			order.Status == models.StatusAuditedFail ||
-			order.Status == models.StatusReviewed ||
 			order.Status == models.StatusRejected ||
 			order.Status == models.StatusArchived {
 			hasAccess = true
@@ -148,10 +146,36 @@ func CreateOrder(c *gin.Context) {
 	db := getDB(c)
 	userID, username, _, realName := middleware.GetCurrentUser(c)
 
-	var order models.TraceabilityOrder
-	if err := c.ShouldBindJSON(&order); err != nil {
+	var input struct {
+		models.TraceabilityOrder
+		Version int `json:"version"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
 		utils.Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
+	}
+
+	order := input.TraceabilityOrder
+
+	if order.PatientName == "" || order.PatientID == "" || order.DeviceName == "" ||
+		order.DeviceBatchNo == "" || order.DeviceType == "" || order.UsageDate.IsZero() || order.ClinicName == "" {
+		utils.Fail(c, http.StatusBadRequest, "必填字段不能为空")
+		return
+	}
+
+	if order.OrderNo == "" {
+		orderNo, err := utils.GenerateOrderNo(db)
+		if err != nil {
+			utils.Fail(c, http.StatusInternalServerError, "生成订单号失败: "+err.Error())
+			return
+		}
+		order.OrderNo = orderNo
+	}
+
+	if !order.UsageDate.IsZero() {
+		order.DueDate = utils.GenerateDueDate(order.UsageDate)
+	} else {
+		order.DueDate = utils.GenerateDueDateDefault()
 	}
 
 	order.Status = models.StatusDraft
@@ -226,6 +250,21 @@ func SubmitOrder(c *gin.Context) {
 		return
 	}
 
+	var input struct {
+		Version     int    `json:"version"`
+		EvidenceURL string `json:"evidenceURL"`
+	}
+	c.ShouldBindJSON(&input)
+
+	if input.Version != 0 && input.Version != order.Version {
+		utils.Fail(c, http.StatusConflict, "单据已被他人修改，请刷新后重试")
+		return
+	}
+
+	if input.EvidenceURL != "" {
+		order.EvidenceURL = input.EvidenceURL
+	}
+
 	if order.Status != models.StatusDraft && order.Status != models.StatusReturned {
 		utils.Fail(c, http.StatusBadRequest, "当前状态不允许提交")
 		return
@@ -263,6 +302,10 @@ func SubmitOrder(c *gin.Context) {
 	order.CurrentHandlerID = 0
 	order.Version++
 	order.UpdatedAt = time.Now()
+	if previousStatus == models.StatusReturned {
+		order.ReturnReason = ""
+		order.CorrectionReason = ""
+	}
 	if err := tx.Save(&order).Error; err != nil {
 		tx.Rollback()
 		utils.Fail(c, http.StatusInternalServerError, "更新订单失败")
@@ -451,6 +494,28 @@ func AuditOrder(c *gin.Context) {
 		return
 	}
 
+	var input struct {
+		Pass         bool   `json:"pass"`
+		Remark       string `json:"remark"`
+		EvidenceURL  string `json:"evidenceURL"`
+		ReturnReason string `json:"returnReason"`
+		Version      int    `json:"version"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		utils.Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
+		return
+	}
+
+	if input.Version != 0 && input.Version != order.Version {
+		utils.Fail(c, http.StatusConflict, "单据已被他人修改，请刷新后重试")
+		return
+	}
+
+	if order.CurrentHandlerID != 0 && int(order.CurrentHandlerID) != userID {
+		utils.Fail(c, http.StatusForbidden, "当前处理人不是您")
+		return
+	}
+
 	if order.Status != models.StatusSubmitted && order.Status != models.StatusResubmitted {
 		utils.Fail(c, http.StatusBadRequest, "当前状态不允许审核")
 		return
@@ -458,17 +523,6 @@ func AuditOrder(c *gin.Context) {
 
 	if order.CurrentHandlerRole != models.RoleAuditor {
 		utils.Fail(c, http.StatusForbidden, "当前处理人不是您")
-		return
-	}
-
-	var input struct {
-		Pass         bool   `json:"pass"`
-		Remark       string `json:"remark"`
-		EvidenceURL  string `json:"evidenceURL"`
-		ReturnReason string `json:"returnReason"`
-	}
-	if err := c.ShouldBindJSON(&input); err != nil {
-		utils.Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
 
@@ -502,6 +556,15 @@ func AuditOrder(c *gin.Context) {
 	}
 
 	tx := db.Begin()
+
+	if order.CurrentHandlerID == 0 {
+		order.CurrentHandlerID = uint(userID)
+		if err := tx.Save(&order).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "绑定处理人失败")
+			return
+		}
+	}
 
 	order.Status = targetStatus
 	order.Version++
@@ -595,19 +658,30 @@ func ReviewOrder(c *gin.Context) {
 		return
 	}
 
-	if order.Status != models.StatusAuditedPass && order.Status != models.StatusRejected {
-		utils.Fail(c, http.StatusBadRequest, "当前状态不允许复核")
-		return
-	}
-
 	var input struct {
 		Pass         bool   `json:"pass"`
 		Remark       string `json:"remark"`
 		EvidenceURL  string `json:"evidenceURL"`
 		ReturnReason string `json:"returnReason"`
+		Version      int    `json:"version"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		utils.Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
+		return
+	}
+
+	if input.Version != 0 && input.Version != order.Version {
+		utils.Fail(c, http.StatusConflict, "单据已被他人修改，请刷新后重试")
+		return
+	}
+
+	if order.CurrentHandlerID != 0 && int(order.CurrentHandlerID) != userID {
+		utils.Fail(c, http.StatusForbidden, "当前处理人不是您")
+		return
+	}
+
+	if order.Status != models.StatusAuditedPass && order.Status != models.StatusRejected {
+		utils.Fail(c, http.StatusBadRequest, "当前状态不允许复核")
 		return
 	}
 
@@ -641,6 +715,15 @@ func ReviewOrder(c *gin.Context) {
 	}
 
 	tx := db.Begin()
+
+	if order.CurrentHandlerID == 0 {
+		order.CurrentHandlerID = uint(userID)
+		if err := tx.Save(&order).Error; err != nil {
+			tx.Rollback()
+			utils.Fail(c, http.StatusInternalServerError, "绑定处理人失败")
+			return
+		}
+	}
 
 	order.Status = targetStatus
 	order.Version++

@@ -40,7 +40,8 @@ func BatchProcess(c *gin.Context) {
 	userID, _, role, realName := middleware.GetCurrentUser(c)
 
 	var req struct {
-		OrderIDs     []int  `json:"OrderIDs"`
+		OrderIDs     []int `json:"OrderIDs"`
+		Versions     []int `json:"Versions"`
 		Action       string `json:"Action"`
 		Remark       string `json:"Remark"`
 		EvidenceURL  string `json:"EvidenceURL"`
@@ -88,7 +89,7 @@ func BatchProcess(c *gin.Context) {
 
 	results := make([]batchResult, 0, len(req.OrderIDs))
 
-	for _, oid := range req.OrderIDs {
+	for idx, oid := range req.OrderIDs {
 		result := batchResult{OrderID: uint(oid), Success: false}
 
 		var order models.TraceabilityOrder
@@ -98,6 +99,20 @@ func BatchProcess(c *gin.Context) {
 			continue
 		}
 		result.OrderNo = order.OrderNo
+
+		if idx < len(req.Versions) && req.Versions[idx] != 0 && req.Versions[idx] != order.Version {
+			result.Reason = "单据已被他人修改，请刷新后重试"
+			results = append(results, result)
+			continue
+		}
+
+		if req.Action == "audit_pass" || req.Action == "audit_return" || req.Action == "review_pass" || req.Action == "review_return" {
+			if order.CurrentHandlerID != 0 && int(order.CurrentHandlerID) != userID {
+				result.Reason = "当前处理人不是您"
+				results = append(results, result)
+				continue
+			}
+		}
 
 		if role == models.RoleRegistrant && int(order.RegistrantID) != userID {
 			result.Reason = "无权操作该订单"
@@ -205,6 +220,16 @@ func BatchProcess(c *gin.Context) {
 
 		tx := db.Begin()
 
+		if (req.Action == "audit_pass" || req.Action == "audit_return" || req.Action == "review_pass" || req.Action == "review_return") && order.CurrentHandlerID == 0 {
+			order.CurrentHandlerID = uint(userID)
+			if err := tx.Save(&order).Error; err != nil {
+				tx.Rollback()
+				result.Reason = "绑定处理人失败: " + err.Error()
+				results = append(results, result)
+				continue
+			}
+		}
+
 		order.Status = targetStatus
 		order.Version++
 		order.UpdatedAt = time.Now()
@@ -216,6 +241,10 @@ func BatchProcess(c *gin.Context) {
 		}
 		if req.Remark != "" {
 			order.AuditRemark = req.Remark
+		}
+		if req.Action == "submit" && previousStatus == models.StatusReturned {
+			order.ReturnReason = ""
+			order.CorrectionReason = ""
 		}
 
 		switch req.Action {
@@ -319,8 +348,8 @@ func WarningQueue(c *gin.Context) {
 	case models.RoleRegistrant:
 		query = query.Where("registrant_id = ?", userID)
 	case models.RoleAuditor:
-		query = query.Where("(current_handler_id = ? OR current_handler_role = ?) OR registrant_id = ?",
-			userID, models.RoleAuditor, userID)
+		query = query.Where("current_handler_id = ? OR current_handler_role = ?",
+			userID, models.RoleAuditor)
 	case models.RoleReviewer:
 	default:
 		query = query.Where("current_handler_id = ? OR registrant_id = ?", userID, userID)

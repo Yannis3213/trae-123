@@ -1,57 +1,17 @@
 import { useState, useEffect } from "preact/hooks";
 import { getStatistics } from "../lib/api.ts";
-
-interface StatusStat {
-  status: string;
-  label: string;
-  count: number;
-  color: string;
-  bgColor: string;
-}
-
-interface RoleTodo {
-  role: string;
-  roleName: string;
-  count: number;
-  color: string;
-}
-
-const mockStatusStats: StatusStat[] = [
-  { status: "pending", label: "待处理", count: 18, color: "#f59e0b", bgColor: "#fffbeb" },
-  { status: "processing", label: "处理中", count: 12, color: "#3b82f6", bgColor: "#eff6ff" },
-  { status: "approved", label: "已通过", count: 25, color: "#22c55e", bgColor: "#f0fdf4" },
-  { status: "rejected", label: "已驳回", count: 4, color: "#ef4444", bgColor: "#fef2f2" },
-  { status: "completed", label: "已完成", count: 36, color: "#10b981", bgColor: "#ecfdf5" },
-];
-
-const mockRoleTodos: RoleTodo[] = [
-  { role: "staff", roleName: "登记员待办", count: 15, color: "#3b82f6" },
-  { role: "manager", roleName: "审核主管待办", count: 8, color: "#8b5cf6" },
-  { role: "admin", roleName: "复核负责人待办", count: 5, color: "#f59e0b" },
-];
-
-const mockTodayProcessed = 7;
-const mockWeekProcessed = 42;
+import type { StatisticsResponse } from "../lib/types.ts";
+import { STATUS_LIST, STATUS_COLORS, STATUS_BG_COLORS, ROLE_REGISTRANT, ROLE_AUDITOR, ROLE_REVIEWER } from "../lib/types.ts";
 
 export default function Statistics() {
   const [loading, setLoading] = useState(true);
-  const [statusStats, setStatusStats] = useState<StatusStat[]>(mockStatusStats);
-  const [roleTodos, setRoleTodos] = useState<RoleTodo[]>(mockRoleTodos);
-  const [todayProcessed, setTodayProcessed] = useState<number>(mockTodayProcessed);
-  const [weekProcessed, setWeekProcessed] = useState<number>(mockWeekProcessed);
-  const [overdueCount, setOverdueCount] = useState<number>(3);
+  const [data, setData] = useState<StatisticsResponse | null>(null);
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const resp = await getStatistics();
-        const data = resp.data || {};
-        if (data.statusStats) setStatusStats(data.statusStats);
-        if (data.roleTodos) setRoleTodos(data.roleTodos);
-        if (data.todayProcessed !== undefined) setTodayProcessed(data.todayProcessed);
-        if (data.weekProcessed !== undefined) setWeekProcessed(data.weekProcessed);
-        if (data.overdueCount !== undefined) setOverdueCount(data.overdueCount);
-      } catch {
+        setData(resp.data);
       } finally {
         setLoading(false);
       }
@@ -67,9 +27,31 @@ export default function Statistics() {
     );
   }
 
-  const maxStatusCount = Math.max(...statusStats.map((s) => s.count));
-  const totalCount = statusStats.reduce((sum, s) => sum + s.count, 0);
-  const maxRoleCount = Math.max(...roleTodos.map((r) => r.count));
+  const statusCounts = data?.statusCounts || {};
+  const todayCount = data?.todayCount || 0;
+  const weekCount = data?.weekCount || 0;
+  const todoCounts = data?.todoCounts || { registrant: 0, auditor: 0, reviewer: 0 };
+
+  const statusStats = STATUS_LIST
+    .filter((s) => s !== "全部")
+    .map((status) => ({
+      status,
+      label: status,
+      count: statusCounts[status] || 0,
+      color: STATUS_COLORS[status] || "#6b7280",
+      bgColor: STATUS_BG_COLORS[status] || "#f3f4f6",
+    }))
+    .filter((s) => s.count > 0);
+
+  const roleTodos = [
+    { role: "registrant", roleName: ROLE_REGISTRANT, count: todoCounts.registrant, color: "#3b82f6" },
+    { role: "auditor", roleName: ROLE_AUDITOR, count: todoCounts.auditor, color: "#8b5cf6" },
+    { role: "reviewer", roleName: ROLE_REVIEWER, count: todoCounts.reviewer, color: "#f59e0b" },
+  ];
+
+  const totalCount = Object.values(statusCounts).reduce((sum, c) => sum + (c || 0), 0);
+  const maxStatusCount = Math.max(...statusStats.map((s) => s.count), 1);
+  const maxRoleCount = Math.max(...roleTodos.map((r) => r.count), 1);
 
   return (
     <div>
@@ -126,7 +108,7 @@ export default function Statistics() {
             今日处理量
           </div>
           <div style={{ fontSize: "32px", fontWeight: 700, color: "#2563eb" }}>
-            {todayProcessed}
+            {todayCount}
           </div>
         </div>
         <div
@@ -141,7 +123,7 @@ export default function Statistics() {
             本周处理量
           </div>
           <div style={{ fontSize: "32px", fontWeight: 700, color: "#16a34a" }}>
-            {weekProcessed}
+            {weekCount}
           </div>
         </div>
         <div
@@ -153,10 +135,10 @@ export default function Statistics() {
           }}
         >
           <div style={{ fontSize: "13px", color: "#dc2626", marginBottom: "8px" }}>
-            逾期未处理
+            各角色待办总数
           </div>
           <div style={{ fontSize: "32px", fontWeight: 700, color: "#dc2626" }}>
-            {overdueCount}
+            {todoCounts.registrant + todoCounts.auditor + todoCounts.reviewer}
           </div>
         </div>
       </div>
@@ -236,6 +218,11 @@ export default function Statistics() {
                 </div>
               </div>
             ))}
+            {statusStats.length === 0 && (
+              <div style={{ textAlign: "center", padding: "40px 0", color: "#9ca3af", fontSize: "13px" }}>
+                暂无数据
+              </div>
+            )}
           </div>
         </div>
 
@@ -333,11 +320,11 @@ export default function Statistics() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(5, 1fr)",
+            gridTemplateColumns: `repeat(${Math.min(statusStats.length, 5)}, 1fr)`,
             gap: "12px",
           }}
         >
-          {mockStatusStats.map((stat) => (
+          {statusStats.map((stat) => (
             <div
               key={stat.status}
               style={{

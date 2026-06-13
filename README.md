@@ -229,6 +229,304 @@ curl -H "Authorization: Bearer $TOKEN" \
 # 用 qiantai token 调 /api/orders/1/audit → 返回 403 权限不足
 curl -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"pass":true,"evidenceURL":"/x.pdf"}' \
   http://localhost:8109/api/orders/1/audit
 ```
+
+---
+
+## 附录 1：前后端字段/常量映射表
+
+### 角色常量（前端 ↔ 后端 完全一致）
+
+| 前端 `types.ts` 常量 | 后端 `models.go` 常量 | 显示名称 |
+| -------------------- | --------------------- | -------- |
+| `ROLE_REGISTRANT` | `RoleRegistrant` | **器械追溯登记员** |
+| `ROLE_AUDITOR` | `RoleAuditor` | **器械追溯审核主管** |
+| `ROLE_REVIEWER` | `RoleReviewer` | **口腔连锁门诊复核负责人** |
+
+> ⚠️ 所有组件使用上述常量判断角色，不使用 `role === "admin"` 等旧值。
+
+---
+
+### 状态常量（前端 ↔ 后端 完全一致）
+
+| 前端常量 | 后端常量 | 显示名称 |
+| -------- | -------- | -------- |
+| `STATUS_DRAFT` | `StatusDraft` | 待提交 |
+| `STATUS_SUBMITTED` | `StatusSubmitted` | 待核验 |
+| `STATUS_RETURNED` | `StatusReturned` | 已退回 |
+| `STATUS_RESUBMITTED` | `StatusResubmitted` | 重新提交待核验 |
+| `STATUS_AUDIT_PASS` | `StatusAuditPass` | 核验通过 |
+| `STATUS_AUDIT_RETURN` | `StatusAuditReturn` | 核验不通过 |
+| `STATUS_REVIEW_PASS` | `StatusReviewPass` | 复核通过 |
+| `STATUS_REVIEW_RETURN` | `StatusReviewReturn` | 复核退回 |
+| `STATUS_ARCHIVED` | `StatusArchived` | 已归档 |
+
+---
+
+### 接口字段映射表（前端请求/响应 ↔ 后端 JSON）
+
+| 前端 TypeScript 字段 | 后端 Go 字段（JSON tag） | 类型 | 说明 |
+| -------------------- | ------------------------ | ---- | ---- |
+| `id` | `id` | `number / uint` | 主键 |
+| `orderNo` | `order_no` | `string` | 单号（自动生成 QXZS-YYYYMM-NNN） |
+| `patientName` | `patient_name` | `string` | 患者姓名 |
+| `deviceName` | `device_name` | `string` | 器械名称 |
+| `deviceBatchNo` | `device_batch_no` | `string` | 器械批次号 |
+| `usageDate` | `usage_date` | `string (YYYY-MM-DD)` | 使用日期 |
+| `dueDate` | `due_date` | `string (YYYY-MM-DD)` | 到期日期（自动生成：UsageDate+7天） |
+| `status` | `status` | `string` | 状态（见上表） |
+| `version` | `version` | `number / int` | 乐观锁版本号（每次修改+1） |
+| `registrantID` | `registrant_id` | `number / uint` | 登记人ID |
+| `registrantName` | `registrant_name` | `string` | 登记人姓名 |
+| `registrantRole` | `registrant_role` | `string` | 登记人角色 |
+| `auditorID` | `auditor_id` | `number / uint` | 审核主管ID |
+| `auditorName` | `auditor_name` | `string` | 审核主管姓名 |
+| `reviewerID` | `reviewer_id` | `number / uint` | 复核负责人ID |
+| `reviewerName` | `reviewer_name` | `string` | 复核负责人姓名 |
+| `currentHandlerID` | `current_handler_id` | `number / uint` | 当前处理人ID |
+| `currentHandlerRole` | `current_handler_role` | `string` | 当前处理人角色 |
+| `evidenceURL` | `evidence_url` | `string` | 核验/复核证据URL（必填） |
+| `returnReason` | `return_reason` | `string` | 退回意见（退回时必填） |
+| `correctionReason` | `correction_reason` | `string` | 补正原因（重新提交时必填） |
+| `abnormalReason` | `abnormal_reason` | `string` | 异常原因 |
+| `remark` | `remark` | `string` | 备注 |
+| `attachments` | `attachments` | `Attachment[]` | 附件列表 |
+| `processRecords` | `process_records` | `ProcessRecord[]` | 处理记录列表 |
+| `auditLogs` | `audit_logs` | `AuditLog[]` | 审计日志列表 |
+| `abnormalRecords` | `abnormal_records` | `AbnormalRecord[]` | 异常记录列表 |
+| `createdAt` | `created_at` | `string` | 创建时间 |
+| `updatedAt` | `updated_at` | `string` | 更新时间 |
+
+---
+
+### 子模型字段映射
+
+**Attachment（附件）：**
+
+| 前端 | 后端 JSON | 说明 |
+| ---- | --------- | ---- |
+| `fileName` | `file_name` | 文件名 |
+| `fileType` | `file_type` | 文件类型 |
+| `fileURL` | `file_url` | 文件URL |
+| `fileSize` | `file_size` | 文件大小（字节） |
+| `uploaderName` | `uploader_name` | 上传人 |
+| `stage` | `stage` | 阶段（登记/核验/复核） |
+
+**ProcessRecord（处理记录）：**
+
+| 前端 | 后端 JSON | 说明 |
+| ---- | --------- | ---- |
+| `fromStatus` | `from_status` | 原状态 |
+| `toStatus` | `to_status` | 新状态 |
+| `operatorName` | `operator_name` | 操作人 |
+| `operatorRole` | `operator_role` | 操作人角色 |
+| `evidenceURL` | `evidence_url` | 证据URL |
+| `remark` | `remark` | 备注 |
+| `processedAt` | `processed_at` | 处理时间 |
+
+**AuditLog（审计日志）：**
+
+| 前端 | 后端 JSON | 说明 |
+| ---- | --------- | ---- |
+| `action` | `action` | 操作类型 |
+| `operatorName` | `operator_name` | 操作人 |
+| `operatorRole` | `operator_role` | 操作人角色 |
+| `ipAddress` | `ip_address` | IP地址 |
+| `details` | `details` | 详情 |
+| `createdAt` | `created_at` | 时间 |
+
+**AbnormalRecord（异常记录）：**
+
+| 前端 | 后端 JSON | 说明 |
+| ---- | --------- | ---- |
+| `abnormalType` | `abnormal_type` | 异常类型 |
+| `reason` | `reason` | 异常原因 |
+| `reportedByName` | `reported_by_name` | 上报人 |
+| `handledByName` | `handled_by_name` | 处理人 |
+| `stage` | `stage` | 发生阶段 |
+| `createdAt` | `created_at` | 时间 |
+
+---
+
+## 附录 2：端到端测试步骤
+
+### 测试 1：正常完整闭环（登记→提交→核验→复核→归档）
+
+```bash
+# 1. 登录登记员
+TOKEN_QT=$(curl -s -X POST http://localhost:8109/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"qiantai","password":"123456"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['token'])")
+
+# 2. 新建追溯单（草稿）
+RESULT=$(curl -s -X POST http://localhost:8109/api/orders \
+  -H "Authorization: Bearer $TOKEN_QT" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "patientName": "测试患者",
+    "deviceName": "测试种植体",
+    "deviceBatchNo": "TEST202606001",
+    "usageDate": "2026-06-14",
+    "clinicName": "测试门诊",
+    "evidenceURL": "/uploads/test-evidence.pdf",
+    "remark": "端到端测试"
+  }')
+ORDER_ID=$(echo $RESULT | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['id'])")
+echo "新建订单ID: $ORDER_ID"
+
+# 3. 提交到核验
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/submit \
+  -H "Authorization: Bearer $TOKEN_QT" \
+  -H "Content-Type: application/json" \
+  -d '{"version":1}' | python3 -m json.tool
+
+# 4. 登录审核主管
+TOKEN_YSH=$(curl -s -X POST http://localhost:8109/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"yisheng","password":"123456"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['token'])")
+
+# 5. 核验通过
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/audit \
+  -H "Authorization: Bearer $TOKEN_YSH" \
+  -H "Content-Type: application/json" \
+  -d '{"pass":true,"evidenceURL":"/uploads/audit-pass.pdf","remark":"核验通过","version":2}' | python3 -m json.tool
+
+# 6. 登录复核负责人
+TOKEN_YZH=$(curl -s -X POST http://localhost:8109/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"yuanzhang","password":"123456"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['token'])")
+
+# 7. 复核通过并归档
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/review \
+  -H "Authorization: Bearer $TOKEN_YZH" \
+  -H "Content-Type: application/json" \
+  -d '{"pass":true,"evidenceURL":"/uploads/review-pass.pdf","remark":"复核通过，归档","version":3}' | python3 -m json.tool
+
+# 8. 验证详情（检查 status=已归档、version=4）
+curl -s -H "Authorization: Bearer $TOKEN_YZH" \
+  http://localhost:8109/api/orders/$ORDER_ID | python3 -m json.tool
+```
+
+---
+
+### 测试 2：退回补正流程
+
+```bash
+# 1. 登记员新建并提交（复用上面步骤 1-3，假设 ORDER_ID=10）
+# 2. 审核主管退回（缺少消毒批次证明）
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/audit \
+  -H "Authorization: Bearer $TOKEN_YSH" \
+  -H "Content-Type: application/json" \
+  -d '{"pass":false,"returnReason":"缺少消毒批次证明，请补充","version":2}' | python3 -m json.tool
+
+# 3. 登记员补正后重新提交
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/correct \
+  -H "Authorization: Bearer $TOKEN_QT" \
+  -H "Content-Type: application/json" \
+  -d '{"correctionReason":"已补充消毒批次证明，批次号 DIS202606001","evidenceURL":"/uploads/dis-proof.pdf","version":3}' | python3 -m json.tool
+
+# 4. 查看详情确认状态=重新提交待核验，returnReason 已清空
+curl -s -H "Authorization: Bearer $TOKEN_QT" \
+  http://localhost:8109/api/orders/$ORDER_ID | python3 -c "import sys,json; d=json.load(sys.stdin); print('状态:', d['data']['status']); print('退回原因:', d['data']['returnReason'])"
+```
+
+---
+
+### 测试 3：异常拦截验证
+
+```bash
+# 1. 越权拦截：登记员尝试核验 → 403
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/audit \
+  -H "Authorization: Bearer $TOKEN_QT" \
+  -H "Content-Type: application/json" \
+  -d '{"pass":true,"evidenceURL":"/x.pdf","version":1}' | python3 -c "import sys,json; d=json.load(sys.stdin); print('Code:', d['code'], 'Message:', d['message'])"
+
+# 2. 版本冲突拦截：用旧 version 提交 → 409
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/submit \
+  -H "Authorization: Bearer $TOKEN_QT" \
+  -H "Content-Type: application/json" \
+  -d '{"version":999}' | python3 -c "import sys,json; d=json.load(sys.stdin); print('Code:', d['code'], 'Message:', d['message'])"
+
+# 3. 缺证据拦截：EvidenceURL 为空 → 400
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/audit \
+  -H "Authorization: Bearer $TOKEN_YSH" \
+  -H "Content-Type: application/json" \
+  -d '{"pass":true,"version":2}' | python3 -c "import sys,json; d=json.load(sys.stdin); print('Code:', d['code'], 'Message:', d['message'])"
+
+# 4. 退回原因必填拦截 → 400
+curl -s -X POST http://localhost:8109/api/orders/$ORDER_ID/audit \
+  -H "Authorization: Bearer $TOKEN_YSH" \
+  -H "Content-Type: application/json" \
+  -d '{"pass":false,"version":2}' | python3 -c "import sys,json; d=json.load(sys.stdin); print('Code:', d['code'], 'Message:', d['message'])"
+```
+
+---
+
+### 测试 4：数据库落库验证
+
+```bash
+sqlite3 backend/data/traceability.db "
+.headers on
+.mode column
+
+SELECT '=== 订单表 ===' AS '';
+SELECT id, order_no, patient_name, status, version, current_handler_role
+FROM traceability_orders ORDER BY id DESC LIMIT 5;
+
+SELECT '' AS '';
+SELECT '=== 处理记录表（最新5条） ===' AS '';
+SELECT order_id, from_status, to_status, operator_name, operator_role, evidence_url
+FROM process_records ORDER BY id DESC LIMIT 5;
+
+SELECT '' AS '';
+SELECT '=== 异常记录表（最新5条） ===' AS '';
+SELECT order_id, abnormal_type, reason, stage, reported_by_name
+FROM abnormal_records ORDER BY id DESC LIMIT 5;
+"
+```
+
+---
+
+### 测试 5：预警队列与统计
+
+```bash
+# 预警队列（按角色过滤）
+curl -s -H "Authorization: Bearer $TOKEN_YZH" \
+  http://localhost:8109/api/warning-queue | python3 -m json.tool
+
+# 统计数据
+curl -s -H "Authorization: Bearer $TOKEN_YZH" \
+  http://localhost:8109/api/statistics | python3 -m json.tool
+```
+
+---
+
+## 编译验证命令
+
+```bash
+# 后端编译验证
+cd backend && go build -o bin/server . && echo "✅ 后端编译通过"
+
+# 前端编译验证
+cd frontend && deno task build && echo "✅ 前端编译通过"
+
+# 数据库验证（启动后检查数据）
+cd backend && ./bin/server &
+sleep 2
+sqlite3 data/traceability.db "SELECT 'users:',count(*) FROM users UNION ALL SELECT 'orders:',count(*) FROM traceability_orders;"
+kill %1
+```
+
+---
+
+## 常见问题
+
+| 问题 | 原因 | 解决 |
+| ---- | ---- | ---- |
+| 前端请求跨域 | CORS 白名单配置错误 | 确认 `config.go` 中 `FrontendURL` 为 `http://localhost:3109` |
+| 数据库文件创建在 frontend 下 | cwd 不在 backend 目录 | 启动后端前 `cd backend`，或使用已修复的绝对路径配置 |
+| 越权但未拦截 | token 错误或中间件顺序 | 检查请求头 `Authorization: Bearer <token>` |
+| 版本冲突 409 | 数据已被修改 | 刷新页面获取最新 version 后重试 |
+| 角色按钮不显示 | 前端用了旧角色常量 | 确认使用 `ROLE_REGISTRANT` / `ROLE_AUDITOR` / `ROLE_REVIEWER` |
+

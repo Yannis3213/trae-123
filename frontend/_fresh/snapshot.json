@@ -1,10 +1,9 @@
 {
-  "build_id": "586301183d675324dda54e69115255f3e19e84a0",
+  "build_id": "3b2e467deac9a9e28f5be70a24a3029886a0eac8",
   "files": {
     "island-roleswitcher.js": [
-      "chunk-YDJHE36R.js",
       "chunk-LWR7R7UD.js",
-      "chunk-GCTXQI7P.js",
+      "chunk-65JCIJ6D.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -12,14 +11,14 @@
       "chunk-J3IAKXSU.js"
     ],
     "island-statistics.js": [
-      "chunk-GCTXQI7P.js",
+      "chunk-65JCIJ6D.js",
       "chunk-NWW5PF2J.js",
       "chunk-KGZKDHPL.js",
       "chunk-J3IAKXSU.js"
     ],
     "island-warningqueue.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-GCTXQI7P.js",
+      "chunk-65JCIJ6D.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -44,7 +43,7 @@
     ],
     "island-loginform.js": [
       "chunk-LWR7R7UD.js",
-      "chunk-GCTXQI7P.js",
+      "chunk-65JCIJ6D.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -52,9 +51,8 @@
       "chunk-J3IAKXSU.js"
     ],
     "island-orderdetail.js": [
-      "chunk-YDJHE36R.js",
       "chunk-LWR7R7UD.js",
-      "chunk-GCTXQI7P.js",
+      "chunk-65JCIJ6D.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -62,7 +60,8 @@
       "chunk-J3IAKXSU.js"
     ],
     "island-orderform.js": [
-      "chunk-GCTXQI7P.js",
+      "chunk-LWR7R7UD.js",
+      "chunk-65JCIJ6D.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
@@ -70,20 +69,18 @@
       "chunk-J3IAKXSU.js"
     ],
     "island-orderlist.js": [
-      "chunk-YDJHE36R.js",
       "chunk-LWR7R7UD.js",
-      "chunk-GCTXQI7P.js",
+      "chunk-65JCIJ6D.js",
       "chunk-FICZAZUK.js",
       "chunk-D4CPDDRE.js",
       "chunk-NWW5PF2J.js",
       "chunk-KGZKDHPL.js",
       "chunk-J3IAKXSU.js"
     ],
-    "chunk-YDJHE36R.js": [],
     "chunk-LWR7R7UD.js": [
       "chunk-FICZAZUK.js"
     ],
-    "chunk-GCTXQI7P.js": [],
+    "chunk-65JCIJ6D.js": [],
     "chunk-FICZAZUK.js": [
       "chunk-KGZKDHPL.js",
       "chunk-J3IAKXSU.js"

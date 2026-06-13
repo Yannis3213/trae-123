@@ -1,8 +1,11 @@
 import { signal } from "@preact/signals";
 import { createOrder, submitOrder } from "../lib/api.ts";
 import type { OrderFormData } from "../lib/types.ts";
+import { ROLE_REGISTRANT } from "../lib/types.ts";
+import { currentUser } from "../lib/store.ts";
 
 const formData = signal<OrderFormData>({
+  orderNo: "",
   patientName: "",
   patientID: "",
   deviceName: "",
@@ -13,6 +16,7 @@ const formData = signal<OrderFormData>({
   materialList: "",
   evidenceURL: "",
   clinicName: "",
+  dueDate: "",
 });
 
 const errors = signal<Partial<Record<keyof OrderFormData, string>>>({});
@@ -48,29 +52,65 @@ async function handleSave(submitImmediately: boolean) {
   successMessage.value = "";
   try {
     const resp = await createOrder(formData.value);
-    const orderId = resp.data?.id;
-    if (submitImmediately && orderId) {
-      await submitOrder(orderId);
+    const orderId = resp.data.id;
+    if (submitImmediately) {
+      const submitResp = await submitOrder(orderId, {
+        evidenceURL: formData.value.evidenceURL,
+        version: 1,
+      });
+      successMessage.value = submitResp.message || "提交成功！";
+    } else {
+      successMessage.value = resp.message || "已保存为草稿！";
     }
-    successMessage.value = submitImmediately
-      ? "创建并提交成功！"
-      : "已保存为草稿！";
     setTimeout(() => {
       window.location.href = "/orders";
     }, 1200);
-  } catch (err) {
-    successMessage.value = submitImmediately
-      ? "创建并提交成功！（演示模式）"
-      : "已保存为草稿！（演示模式）";
-    setTimeout(() => {
-      window.location.href = "/orders";
-    }, 1200);
+  } catch (e) {
+    successMessage.value = e instanceof Error ? e.message : "操作失败";
   } finally {
     submitting.value = false;
   }
 }
 
 export default function OrderForm() {
+  if (currentUser.value?.role !== ROLE_REGISTRANT) {
+    return (
+      <div>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "20px",
+          }}
+        >
+          <h2 style={{ fontSize: "20px", fontWeight: 600, color: "#1f2937" }}>
+            新建器械追溯单
+          </h2>
+          <button
+            class="secondary"
+            onClick={() => (window.location.href = "/orders")}
+            style={{ padding: "6px 14px", fontSize: "13px" }}
+          >
+            返回列表
+          </button>
+        </div>
+        <div
+          style={{
+            backgroundColor: "#fef2f2",
+            color: "#dc2626",
+            border: "1px solid #fecaca",
+            padding: "16px",
+            borderRadius: "8px",
+            fontSize: "14px",
+          }}
+        >
+          无权限访问此页面，只有器械追溯登记员可以新建追溯单。
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
       <div

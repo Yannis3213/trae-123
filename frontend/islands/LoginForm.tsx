@@ -2,22 +2,23 @@ import { useState } from "preact/hooks";
 import { login as storeLogin } from "../lib/store.ts";
 import { login as apiLogin } from "../lib/api.ts";
 import type { CurrentUser } from "../lib/store.ts";
+import { ROLE_REGISTRANT, ROLE_AUDITOR, ROLE_REVIEWER } from "../lib/types.ts";
 
 const demoAccounts: { username: string; password: string; roleName: string }[] = [
   {
     username: "qiantai",
     password: "123456",
-    roleName: "器械追溯登记员",
+    roleName: ROLE_REGISTRANT,
   },
   {
     username: "yisheng",
     password: "123456",
-    roleName: "器械追溯审核主管",
+    roleName: ROLE_AUDITOR,
   },
   {
     username: "yuanzhang",
     password: "123456",
-    roleName: "口腔连锁门诊复核负责人",
+    roleName: ROLE_REVIEWER,
   },
 ];
 

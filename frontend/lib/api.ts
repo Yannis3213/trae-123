@@ -1,3 +1,19 @@
+import type {
+  OrderDetailResponse,
+  OrderListResponse,
+  WarningQueueResponse,
+  BatchResultItem,
+  StatisticsResponse,
+  AuditTrailItem,
+  TraceabilityOrder,
+} from "./types.ts";
+
+export interface ApiResponse<T> {
+  code: number;
+  message: string;
+  data: T;
+}
+
 export const API_BASE = "http://localhost:8109/api";
 
 export async function request(path: string, options: RequestInit = {}) {
@@ -47,7 +63,7 @@ export async function getOrders(params: {
   keyword?: string;
   page?: number;
   pageSize?: number;
-}) {
+}): Promise<ApiResponse<OrderListResponse>> {
   const query = new URLSearchParams();
   if (params.status) query.set("status", params.status);
   if (params.keyword) query.set("keyword", params.keyword);
@@ -56,52 +72,60 @@ export async function getOrders(params: {
   return request(`/orders?${query.toString()}`);
 }
 
-export async function getOrder(id: string) {
+export async function getOrder(id: number): Promise<ApiResponse<OrderDetailResponse>> {
   return request(`/orders/${id}`);
 }
 
-export async function createOrder(data: unknown) {
+export async function createOrder(data: unknown): Promise<ApiResponse<TraceabilityOrder>> {
   return request("/orders", {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
 
-export async function submitOrder(id: string) {
+export async function submitOrder(id: number, data: {
+  evidenceURL?: string;
+  version?: number;
+  [key: string]: unknown;
+}): Promise<ApiResponse<TraceabilityOrder>> {
   return request(`/orders/${id}/submit`, {
     method: "POST",
+    body: JSON.stringify(data),
   });
 }
 
-export async function correctOrder(id: string, data: {
+export async function correctOrder(id: number, data: {
   correctionReason: string;
   evidenceURL?: string;
+  version: number;
   [key: string]: unknown;
-}) {
+}): Promise<ApiResponse<TraceabilityOrder>> {
   return request(`/orders/${id}/correct`, {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
 
-export async function auditOrder(id: string, data: {
+export async function auditOrder(id: number, data: {
   pass: boolean;
   remark?: string;
   evidenceURL?: string;
   returnReason?: string;
-}) {
+  version: number;
+}): Promise<ApiResponse<TraceabilityOrder>> {
   return request(`/orders/${id}/audit`, {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
 
-export async function reviewOrder(id: string, data: {
+export async function reviewOrder(id: number, data: {
   pass: boolean;
   remark?: string;
   evidenceURL?: string;
   returnReason?: string;
-}) {
+  version: number;
+}): Promise<ApiResponse<TraceabilityOrder>> {
   return request(`/orders/${id}/review`, {
     method: "POST",
     body: JSON.stringify(data),
@@ -109,29 +133,29 @@ export async function reviewOrder(id: string, data: {
 }
 
 export async function batchProcess(data: {
-  OrderIDs: string[];
+  OrderIDs: number[];
   Action: string;
   Remark?: string;
   EvidenceURL?: string;
   ReturnReason?: string;
-}) {
+}): Promise<ApiResponse<BatchResultItem[]>> {
   return request("/batch/process", {
     method: "POST",
     body: JSON.stringify(data),
   });
 }
 
-export async function getWarningQueue() {
+export async function getWarningQueue(): Promise<ApiResponse<WarningQueueResponse>> {
   return request("/warning-queue");
 }
 
-export async function getStatistics() {
+export async function getStatistics(): Promise<ApiResponse<StatisticsResponse>> {
   return request("/statistics");
 }
 
-export async function getAuditLogs(orderID: string, page: number, pageSize: number) {
+export async function getAuditLogs(orderID: number, page: number, pageSize: number): Promise<ApiResponse<{list: AuditTrailItem[], total: number, page: number, pageSize: number}>> {
   const query = new URLSearchParams();
-  query.set("orderID", orderID);
+  query.set("orderID", String(orderID));
   query.set("page", String(page));
   query.set("pageSize", String(pageSize));
   return request(`/audit-logs?${query.toString()}`);

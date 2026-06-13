@@ -1,17 +1,15 @@
 import { useState, useEffect } from "preact/hooks";
-
-interface BatchResultItem {
-  orderNo: string;
-  patientName?: string;
-  targetAction: string;
-  success: boolean;
-  failReason: string;
-}
+import type { BatchResultItem } from "../lib/types.ts";
 
 interface BatchResultData {
   timestamp: string;
+  action: string;
   results: BatchResultItem[];
 }
+
+const ACTION_MAP: Record<string, string> = {
+  "push_overdue": "推进至复核归档",
+};
 
 function formatTime(iso: string): string {
   try {
@@ -96,6 +94,7 @@ export default function BatchResult() {
     );
   }
 
+  const actionName = ACTION_MAP[data.action] || data.action;
   const successCount = data.results.filter((r) => r.success).length;
   const failCount = data.results.length - successCount;
 
@@ -221,18 +220,6 @@ export default function BatchResult() {
                   borderBottom: "1px solid #e5e7eb",
                 }}
               >
-                患者
-              </th>
-              <th
-                style={{
-                  padding: "14px 16px",
-                  textAlign: "left",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  color: "#6b7280",
-                  borderBottom: "1px solid #e5e7eb",
-                }}
-              >
                 目标动作
               </th>
               <th
@@ -284,16 +271,7 @@ export default function BatchResult() {
                     color: "#374151",
                   }}
                 >
-                  {item.patientName || "-"}
-                </td>
-                <td
-                  style={{
-                    padding: "14px 16px",
-                    fontSize: "13px",
-                    color: "#374151",
-                  }}
-                >
-                  {item.targetAction}
+                  {actionName}
                 </td>
                 <td style={{ padding: "14px 16px" }}>
                   <span
@@ -316,10 +294,10 @@ export default function BatchResult() {
                   style={{
                     padding: "14px 16px",
                     fontSize: "13px",
-                    color: item.failReason ? "#dc2626" : "#9ca3af",
+                    color: item.reason ? "#dc2626" : "#9ca3af",
                   }}
                 >
-                  {item.failReason || "-"}
+                  {item.reason || "-"}
                 </td>
               </tr>
             ))}

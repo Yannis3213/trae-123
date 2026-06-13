@@ -2,7 +2,7 @@ import { useEffect } from "preact/hooks";
 import Layout from "../../components/Layout.tsx";
 import OrderForm from "../../islands/OrderForm.tsx";
 import { currentUser, isLoggedIn } from "../../lib/store.ts";
-import { ROLE_STAFF } from "../../lib/types.ts";
+import { ROLE_REGISTRANT } from "../../lib/types.ts";
 
 export default function NewOrderPage() {
   useEffect(() => {
@@ -10,12 +10,13 @@ export default function NewOrderPage() {
       window.location.href = "/login";
       return;
     }
-    if (currentUser.value?.role !== ROLE_STAFF) {
+    if (currentUser.value?.role !== ROLE_REGISTRANT) {
+      alert("无权限访问此页面");
       window.location.href = "/orders";
     }
   }, []);
 
-  if (!isLoggedIn.value || currentUser.value?.role !== ROLE_STAFF) {
+  if (!isLoggedIn.value || currentUser.value?.role !== ROLE_REGISTRANT) {
     return (
       <Layout active="orders">
         <div

@@ -1,173 +1,23 @@
 import { useState, useEffect } from "preact/hooks";
 import { currentUser } from "../lib/store.ts";
-import { getWarningQueue } from "../lib/api.ts";
-
-interface WarningOrder {
-  id: string;
-  orderNo: string;
-  patientName: string;
-  deviceName: string;
-  dueDate: string;
-  currentHandler: string;
-  status: string;
-  statusText: string;
-  remainingDays: number;
-}
-
-const STATUS_MAP: Record<string, { text: string; color: string }> = {
-  pending: { text: "待处理", color: "#f59e0b" },
-  processing: { text: "处理中", color: "#3b82f6" },
-  approved: { text: "已通过", color: "#22c55e" },
-  rejected: { text: "已驳回", color: "#ef4444" },
-  completed: { text: "已完成", color: "#10b981" },
-};
-
-function getToday() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
-
-function mockWarningOrders(): WarningOrder[] {
-  return [
-    {
-      id: "1",
-      orderNo: "QX20260601001",
-      patientName: "张三",
-      deviceName: "种植牙系统-登腾",
-      dueDate: "2026-06-20",
-      currentHandler: "林小前台",
-      status: "pending",
-      statusText: "待处理",
-      remainingDays: 6,
-    },
-    {
-      id: "2",
-      orderNo: "QX20260601002",
-      patientName: "李四",
-      deviceName: "正畸托槽-自锁",
-      dueDate: "2026-06-17",
-      currentHandler: "王医生",
-      status: "processing",
-      statusText: "处理中",
-      remainingDays: 3,
-    },
-    {
-      id: "3",
-      orderNo: "QX20260601003",
-      patientName: "王五",
-      deviceName: "烤瓷牙冠-二氧化锆",
-      dueDate: "2026-06-16",
-      currentHandler: "张院长",
-      status: "approved",
-      statusText: "已通过",
-      remainingDays: 2,
-    },
-    {
-      id: "4",
-      orderNo: "QX20260601004",
-      patientName: "赵六",
-      deviceName: "义齿基托-维他灵",
-      dueDate: "2026-06-15",
-      currentHandler: "林小前台",
-      status: "pending",
-      statusText: "待处理",
-      remainingDays: 1,
-    },
-    {
-      id: "5",
-      orderNo: "QX20260528001",
-      patientName: "孙七",
-      deviceName: "种植牙系统-奥齿泰",
-      dueDate: "2026-06-13",
-      currentHandler: "王医生",
-      status: "processing",
-      statusText: "处理中",
-      remainingDays: -1,
-    },
-    {
-      id: "6",
-      orderNo: "QX20260525002",
-      patientName: "周八",
-      deviceName: "正畸保持器-透明",
-      dueDate: "2026-06-10",
-      currentHandler: "张院长",
-      status: "pending",
-      statusText: "待处理",
-      remainingDays: -4,
-    },
-    {
-      id: "7",
-      orderNo: "QX20260520003",
-      patientName: "吴九",
-      deviceName: "根管充填材料",
-      dueDate: "2026-06-05",
-      currentHandler: "林小前台",
-      status: "rejected",
-      statusText: "已驳回",
-      remainingDays: -9,
-    },
-    {
-      id: "8",
-      orderNo: "QX20260605005",
-      patientName: "郑十",
-      deviceName: "拔牙钳-微创",
-      dueDate: "2026-06-25",
-      currentHandler: "王医生",
-      status: "pending",
-      statusText: "待处理",
-      remainingDays: 11,
-    },
-    {
-      id: "9",
-      orderNo: "QX20260608006",
-      patientName: "冯十一",
-      deviceName: "龋齿填充树脂-3M",
-      dueDate: "2026-06-22",
-      currentHandler: "林小前台",
-      status: "processing",
-      statusText: "处理中",
-      remainingDays: 8,
-    },
-  ];
-}
-
-function groupOrders(orders: WarningOrder[]) {
-  const today = getToday();
-  const threeDaysLater = today + 3 * 24 * 60 * 60 * 1000;
-
-  const normal: WarningOrder[] = [];
-  const approaching: WarningOrder[] = [];
-  const overdue: WarningOrder[] = [];
-
-  orders.forEach((order) => {
-    const due = new Date(order.dueDate).getTime();
-    if (due < today) {
-      overdue.push(order);
-    } else if (due <= threeDaysLater) {
-      approaching.push(order);
-    } else {
-      normal.push(order);
-    }
-  });
-
-  return { normal, approaching, overdue };
-}
+import { getWarningQueue, batchProcess } from "../lib/api.ts";
+import type { WarningQueueResponse, WarningItem } from "../lib/types.ts";
+import { ROLE_REVIEWER } from "../lib/types.ts";
 
 interface CardProps {
-  order: WarningOrder;
+  item: WarningItem;
+  showCheckbox?: boolean;
+  checked?: boolean;
+  onToggle?: (orderId: number) => void;
 }
 
-function OrderCard({ order }: CardProps) {
-  const statusInfo = STATUS_MAP[order.status] || {
-    text: order.statusText,
-    color: "#6b7280",
-  };
-  const isOverdue = order.remainingDays < 0;
+function OrderCard({ item, showCheckbox, checked, onToggle }: CardProps) {
+  const { order, remainingDays } = item;
+  const isOverdue = remainingDays < 0;
   const daysText = isOverdue
-    ? `已逾期 ${Math.abs(order.remainingDays)} 天`
-    : `剩余 ${order.remainingDays} 天`;
-  const daysColor = isOverdue ? "#ef4444" : order.remainingDays <= 3 ? "#f59e0b" : "#6b7280";
+    ? `已逾期 ${Math.abs(remainingDays)} 天`
+    : `剩余 ${remainingDays} 天`;
+  const daysColor = isOverdue ? "#ef4444" : remainingDays <= 3 ? "#f59e0b" : "#6b7280";
 
   return (
     <div
@@ -188,27 +38,34 @@ function OrderCard({ order }: CardProps) {
           marginBottom: "8px",
         }}
       >
-        <span
-          style={{
-            fontSize: "13px",
-            fontWeight: 600,
-            color: "#1f2937",
-          }}
-        >
-          {order.orderNo}
-        </span>
-        <span
-          style={{
-            fontSize: "11px",
-            padding: "2px 8px",
-            borderRadius: "4px",
-            backgroundColor: `${statusInfo.color}15`,
-            color: statusInfo.color,
-            fontWeight: 500,
-          }}
-        >
-          {statusInfo.text}
-        </span>
+        {showCheckbox ? (
+          <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => onToggle?.(order.id)}
+            />
+            <span
+              style={{
+                fontSize: "13px",
+                fontWeight: 600,
+                color: "#1f2937",
+              }}
+            >
+              {order.orderNo}
+            </span>
+          </label>
+        ) : (
+          <span
+            style={{
+              fontSize: "13px",
+              fontWeight: 600,
+              color: "#1f2937",
+            }}
+          >
+            {order.orderNo}
+          </span>
+        )}
       </div>
       <div style={{ fontSize: "13px", color: "#374151", marginBottom: "4px" }}>
         <span style={{ color: "#6b7280" }}>患者：</span>
@@ -217,10 +74,6 @@ function OrderCard({ order }: CardProps) {
       <div style={{ fontSize: "13px", color: "#374151", marginBottom: "4px" }}>
         <span style={{ color: "#6b7280" }}>器械：</span>
         {order.deviceName}
-      </div>
-      <div style={{ fontSize: "13px", color: "#374151", marginBottom: "4px" }}>
-        <span style={{ color: "#6b7280" }}>处理人：</span>
-        {order.currentHandler}
       </div>
       <div
         style={{
@@ -242,7 +95,10 @@ interface ColumnProps {
   color: string;
   bgColor: string;
   borderColor: string;
-  orders: WarningOrder[];
+  items: WarningItem[];
+  showCheckbox?: boolean;
+  checkedIds?: number[];
+  onToggle?: (orderId: number) => void;
 }
 
 function WarningColumn({
@@ -251,7 +107,10 @@ function WarningColumn({
   color,
   bgColor,
   borderColor,
-  orders,
+  items,
+  showCheckbox,
+  checkedIds,
+  onToggle,
 }: ColumnProps) {
   return (
     <div
@@ -305,7 +164,7 @@ function WarningColumn({
           overflowY: "auto",
         }}
       >
-        {orders.length === 0 ? (
+        {items.length === 0 ? (
           <div
             style={{
               textAlign: "center",
@@ -317,7 +176,15 @@ function WarningColumn({
             暂无数据
           </div>
         ) : (
-          orders.map((order) => <OrderCard key={order.id} order={order} />)
+          items.map((item, index) => (
+            <OrderCard
+              key={`${item.order.id}-${index}`}
+              item={item}
+              showCheckbox={showCheckbox}
+              checked={checkedIds?.includes(item.order.id)}
+              onToggle={onToggle}
+            />
+          ))
         )}
       </div>
     </div>
@@ -325,17 +192,16 @@ function WarningColumn({
 }
 
 export default function WarningQueue() {
-  const [orders, setOrders] = useState<WarningOrder[]>([]);
+  const [data, setData] = useState<WarningQueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectedOverdue, setSelectedOverdue] = useState<number[]>([]);
   const user = currentUser.value;
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const resp = await getWarningQueue();
-        setOrders((resp.data || []) as WarningOrder[]);
-      } catch {
-        setOrders(mockWarningOrders());
+        setData(resp.data);
       } finally {
         setLoading(false);
       }
@@ -343,31 +209,46 @@ export default function WarningQueue() {
     fetchData();
   }, []);
 
-  const { normal, approaching, overdue } = groupOrders(orders);
+  const normal = data?.normal || [];
+  const nearDue = data?.nearDue || [];
+  const overdue = data?.overdue || [];
 
-  const isReviewManager = user?.role === "admin";
+  const isReviewer = user?.role === ROLE_REVIEWER;
 
-  const handleBatchPush = () => {
-    const batchResult = overdue.map((order) => {
-      const success = Math.random() > 0.3;
-      const reasons = ["越权操作", "状态冲突", "缺少证据材料", "版本不匹配"];
-      return {
-        orderNo: order.orderNo,
-        patientName: order.patientName,
-        targetAction: "推进至复核归档",
-        success,
-        failReason: success ? "" : reasons[Math.floor(Math.random() * reasons.length)],
-      };
-    });
-
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("lastBatchResult", JSON.stringify({
-        timestamp: new Date().toISOString(),
-        results: batchResult,
-      }));
+  const handleSelectAllOverdue = () => {
+    if (selectedOverdue.length === overdue.length) {
+      setSelectedOverdue([]);
+    } else {
+      setSelectedOverdue(overdue.map((item) => item.order.id));
     }
+  };
 
-    window.location.href = "/batch/result";
+  const handleSelectOverdue = (orderId: number) => {
+    setSelectedOverdue((prev) =>
+      prev.includes(orderId)
+        ? prev.filter((id) => id !== orderId)
+        : [...prev, orderId]
+    );
+  };
+
+  const handleBatchPush = async () => {
+    if (selectedOverdue.length === 0) return;
+    try {
+      const resp = await batchProcess({
+        OrderIDs: selectedOverdue,
+        Action: "push_overdue",
+      });
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("lastBatchResult", JSON.stringify({
+          timestamp: new Date().toISOString(),
+          action: "push_overdue",
+          results: resp.data,
+        }));
+      }
+      window.location.href = "/batch/result";
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   if (loading) {
@@ -396,24 +277,43 @@ export default function WarningQueue() {
             按应完成日期自动分类，节点超时按当前责任人计算
           </p>
         </div>
-        {isReviewManager && (
-          <button
-            onClick={handleBatchPush}
-            style={{
-              backgroundColor: "#ef4444",
-              color: "#ffffff",
-              padding: "8px 18px",
-              borderRadius: "6px",
-              border: "none",
-              cursor: "pointer",
-              fontSize: "14px",
-              fontWeight: 500,
-            }}
-          >
-            批量推进逾期
-          </button>
+        {isReviewer && (
+          <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", color: "#374151" }}>
+              <input
+                type="checkbox"
+                checked={selectedOverdue.length === overdue.length && overdue.length > 0}
+                onChange={handleSelectAllOverdue}
+              />
+              全选逾期
+            </label>
+            <button
+              onClick={handleBatchPush}
+              disabled={selectedOverdue.length === 0}
+              style={{
+                backgroundColor: selectedOverdue.length === 0 ? "#9ca3af" : "#ef4444",
+                color: "#ffffff",
+                padding: "8px 18px",
+                borderRadius: "6px",
+                border: "none",
+                cursor: selectedOverdue.length === 0 ? "not-allowed" : "pointer",
+                fontSize: "14px",
+                fontWeight: 500,
+              }}
+            >
+              批量推进逾期 ({selectedOverdue.length})
+            </button>
+          </div>
         )}
       </div>
+
+      {isReviewer && overdue.length > 0 && (
+        <div style={{ marginBottom: "16px", padding: "12px 16px", backgroundColor: "#fef2f2", borderRadius: "8px", border: "1px solid #fecaca" }}>
+          <p style={{ fontSize: "13px", color: "#dc2626", margin: 0 }}>
+            请勾选需要批量推进的逾期订单，然后点击"批量推进逾期"按钮
+          </p>
+        </div>
+      )}
 
       <div
         style={{
@@ -428,15 +328,15 @@ export default function WarningQueue() {
           color="#22c55e"
           bgColor="#f0fdf4"
           borderColor="#bbf7d0"
-          orders={normal}
+          items={normal}
         />
         <WarningColumn
           title="临期警告"
-          count={approaching.length}
+          count={nearDue.length}
           color="#f59e0b"
           bgColor="#fffbeb"
           borderColor="#fde68a"
-          orders={approaching}
+          items={nearDue}
         />
         <WarningColumn
           title="逾期危险"
@@ -444,7 +344,10 @@ export default function WarningQueue() {
           color="#ef4444"
           bgColor="#fef2f2"
           borderColor="#fecaca"
-          orders={overdue}
+          items={overdue}
+          showCheckbox={isReviewer}
+          checkedIds={selectedOverdue}
+          onToggle={handleSelectOverdue}
         />
       </div>
     </div>

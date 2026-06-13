@@ -21,9 +21,9 @@ import {
   STATUS_RESUBMITTED,
   STATUS_AUDITED_PASS,
   STATUS_REJECTED,
-  ROLE_STAFF,
-  ROLE_MANAGER,
-  ROLE_ADMIN,
+  ROLE_REGISTRANT,
+  ROLE_AUDITOR,
+  ROLE_REVIEWER,
 } from "../lib/types.ts";
 
 const filterStatus = signal<string>(STATUS_ALL);
@@ -33,7 +33,7 @@ const pageSize = signal<number>(10);
 const orders = signal<TraceabilityOrder[]>([]);
 const total = signal<number>(0);
 const loading = signal<boolean>(false);
-const selectedIds = signal<Set<string>>(new Set());
+const selectedIds = signal<Set<number>>(new Set());
 const batchResult = signal<BatchResultItem[] | null>(null);
 const showBatchResult = signal<boolean>(false);
 
@@ -42,9 +42,9 @@ const isAllSelected = computed(() => {
   return orders.value.every((o) => selectedIds.value.has(o.id));
 });
 
-const isRegistrant = computed(() => currentUser.value?.role === ROLE_STAFF);
-const isAuditor = computed(() => currentUser.value?.role === ROLE_MANAGER);
-const isReviewer = computed(() => currentUser.value?.role === ROLE_ADMIN);
+const isRegistrant = computed(() => currentUser.value?.role === ROLE_REGISTRANT);
+const isAuditor = computed(() => currentUser.value?.role === ROLE_AUDITOR);
+const isReviewer = computed(() => currentUser.value?.role === ROLE_REVIEWER);
 
 async function fetchOrders() {
   loading.value = true;
@@ -75,7 +75,7 @@ function generateMockOrders(): TraceabilityOrder[] {
   const statuses = STATUS_LIST.filter((s) => s !== STATUS_ALL);
   const names = ["张三", "李四", "王五", "赵六", "陈七", "刘八", "周九", "吴十"];
   const devices = ["种植牙体", "正畸托槽", "烤瓷牙冠", "根管锉", "骨粉材料", "修复基台"];
-  const roles = ["器械追溯登记员", "器械追溯审核主管", "口腔连锁门诊复核负责人"];
+  const roles = [ROLE_REGISTRANT, ROLE_AUDITOR, ROLE_REVIEWER];
   const mock: TraceabilityOrder[] = [];
   for (let i = 0; i < 23; i++) {
     const status = statuses[i % statuses.length];
@@ -84,7 +84,7 @@ function generateMockOrders(): TraceabilityOrder[] {
     const due = new Date();
     due.setDate(due.getDate() + (7 - (i % 10)));
     mock.push({
-      id: String(i + 1),
+      id: i + 1,
       orderNo: `TS${String(20240600 + i).padStart(10, "0")}`,
       patientName: names[i % names.length],
       patientID: `P${String(10000 + i)}`,
@@ -97,7 +97,7 @@ function generateMockOrders(): TraceabilityOrder[] {
       quantity: 1 + (i % 3),
       clinicName: ["总店", "分店A", "分店B"][i % 3],
       status,
-      registrantID: "1",
+      registrantID: 1,
       registrantName: "林小前台",
       currentHandlerRole: roles[i % roles.length],
       version: 1 + (i % 3),
@@ -130,7 +130,7 @@ function toggleSelectAll() {
   }
 }
 
-function toggleSelect(id: string) {
+function toggleSelect(id: number) {
   const next = new Set(selectedIds.value);
   if (next.has(id)) {
     next.delete(id);
@@ -177,10 +177,10 @@ async function handleBatchSubmit() {
     batchResult.value = Array.from(selectedIds.value).map((id) => {
       const order = orders.value.find((o) => o.id === id);
       return {
-        id,
-        orderNo: order?.orderNo || id,
+        orderID: id,
+        orderNo: order?.orderNo || String(id),
         success: Math.random() > 0.2,
-        message: Math.random() > 0.2 ? "提交成功" : "该状态不允许提交",
+        reason: Math.random() > 0.2 ? "提交成功" : "该状态不允许提交",
       };
     });
   }
@@ -194,17 +194,17 @@ async function handleBatchAudit(pass: boolean) {
   try {
     const resp = await batchProcess({
       OrderIDs: Array.from(selectedIds.value),
-      Action: pass ? "audit_pass" : "audit_reject",
+      Action: pass ? "audit_pass" : "audit_return",
     });
     batchResult.value = (resp.data || []) as BatchResultItem[];
   } catch {
     batchResult.value = Array.from(selectedIds.value).map((id) => {
       const order = orders.value.find((o) => o.id === id);
       return {
-        id,
-        orderNo: order?.orderNo || id,
+        orderID: id,
+        orderNo: order?.orderNo || String(id),
         success: Math.random() > 0.15,
-        message: Math.random() > 0.15
+        reason: Math.random() > 0.15
           ? pass ? "核验通过" : "核验退回成功"
           : "该状态不允许核验操作",
       };
@@ -220,17 +220,17 @@ async function handleBatchReview(pass: boolean) {
   try {
     const resp = await batchProcess({
       OrderIDs: Array.from(selectedIds.value),
-      Action: pass ? "review_pass" : "review_reject",
+      Action: pass ? "review_pass" : "review_return",
     });
     batchResult.value = (resp.data || []) as BatchResultItem[];
   } catch {
     batchResult.value = Array.from(selectedIds.value).map((id) => {
       const order = orders.value.find((o) => o.id === id);
       return {
-        id,
-        orderNo: order?.orderNo || id,
+        orderID: id,
+        orderNo: order?.orderNo || String(id),
         success: Math.random() > 0.15,
-        message: Math.random() > 0.15
+        reason: Math.random() > 0.15
           ? pass ? "复核通过" : "复核退回成功"
           : "该状态不允许复核操作",
       };
@@ -253,10 +253,10 @@ async function handleBatchPushOverdue() {
     batchResult.value = Array.from(selectedIds.value).map((id) => {
       const order = orders.value.find((o) => o.id === id);
       return {
-        id,
-        orderNo: order?.orderNo || id,
+        orderID: id,
+        orderNo: order?.orderNo || String(id),
         success: Math.random() > 0.1,
-        message: Math.random() > 0.1 ? "已推进逾期" : "操作失败",
+        reason: Math.random() > 0.1 ? "已推进逾期" : "操作失败",
       };
     });
   }
@@ -272,7 +272,7 @@ function renderOperationButtons(order: TraceabilityOrder) {
       key="view"
       class="secondary"
       style={{ padding: "4px 10px", fontSize: "12px", marginRight: "6px" }}
-      onClick={() => alert(`查看详情: ${order.orderNo}`)}
+      onClick={() => (window.location.href = `/orders/${order.id}`)}
     >
       查看详情
     </button>
@@ -284,7 +284,7 @@ function renderOperationButtons(order: TraceabilityOrder) {
           key="correct"
           class="warning"
           style={{ padding: "4px 10px", fontSize: "12px", marginRight: "6px" }}
-          onClick={() => alert(`补正: ${order.orderNo}`)}
+          onClick={() => (window.location.href = `/orders/${order.id}?action=correct`)}
         >
           补正
         </button>
@@ -293,7 +293,7 @@ function renderOperationButtons(order: TraceabilityOrder) {
         <button
           key="resubmit"
           style={{ padding: "4px 10px", fontSize: "12px" }}
-          onClick={() => alert(`重新提交: ${order.orderNo}`)}
+          onClick={() => (window.location.href = `/orders/${order.id}?action=resubmit`)}
         >
           重新提交
         </button>
@@ -307,7 +307,7 @@ function renderOperationButtons(order: TraceabilityOrder) {
           key="audit"
           class="success"
           style={{ padding: "4px 10px", fontSize: "12px" }}
-          onClick={() => alert(`核验: ${order.orderNo}`)}
+          onClick={() => (window.location.href = `/orders/${order.id}?action=audit`)}
         >
           核验
         </button>
@@ -320,7 +320,7 @@ function renderOperationButtons(order: TraceabilityOrder) {
         <button
           key="review"
           style={{ padding: "4px 10px", fontSize: "12px", backgroundColor: "#059669" }}
-          onClick={() => alert(`复核: ${order.orderNo}`)}
+          onClick={() => (window.location.href = `/orders/${order.id}?action=review`)}
         >
           复核
         </button>
@@ -671,7 +671,7 @@ export default function OrderList() {
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               {batchResult.value.map((item) => (
                 <div
-                  key={item.id}
+                  key={item.orderID}
                   style={{
                     display: "flex",
                     justifyContent: "space-between",
@@ -698,7 +698,7 @@ export default function OrderList() {
                     </span>
                   </div>
                   <span style={{ color: item.success ? "#16a34a" : "#dc2626" }}>
-                    {item.message}
+                    {item.reason}
                   </span>
                 </div>
               ))}
