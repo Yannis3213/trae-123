@@ -55,25 +55,25 @@ router.get('/queue', (req, res) => {
   
   let roleCondition = '';
   const params = [];
-  
+
   if (role === 'optometrist') {
     roleCondition = 'AND (er.status = ? OR er.anomaly_handler_role = ?)';
     params.push('draft', 'optometrist');
   } else if (role === 'ophthalmologist') {
     roleCondition = `AND (
-      (er.status = ? AND (
-        SELECT operator_role FROM processing_records pr 
+      (er.status = ? AND er.anomaly_handler_role IS NULL AND (
+        SELECT operator_role FROM processing_records pr
         WHERE pr.record_id = er.id ORDER BY pr.id DESC LIMIT 1
-      ) != ?) 
+      ) != ?)
       OR er.anomaly_handler_role = ?
     )`;
     params.push('pending_review', 'ophthalmologist', 'ophthalmologist');
   } else if (role === 'operation_supervisor') {
     roleCondition = `AND (
-      (er.status = ? AND (
-        SELECT operator_role FROM processing_records pr 
+      (er.status = ? AND er.anomaly_handler_role IS NULL AND (
+        SELECT operator_role FROM processing_records pr
         WHERE pr.record_id = er.id ORDER BY pr.id DESC LIMIT 1
-      ) = ?) 
+      ) = ?)
       OR er.anomaly_handler_role = ?
     )`;
     params.push('pending_review', 'ophthalmologist', 'operation_supervisor');

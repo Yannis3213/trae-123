@@ -18,7 +18,7 @@
       await records.fetchRecords();
       const list = $records.list;
       stats = {
-        total: list.length,
+        total: typeof $records.total === 'number' ? $records.total : list.length,
         draft: list.filter(r => r.status === RECORD_STATUS.DRAFT).length,
         pending: list.filter(r => r.status === RECORD_STATUS.PENDING_REVIEW).length,
         archived: list.filter(r => r.status === RECORD_STATUS.ARCHIVED).length

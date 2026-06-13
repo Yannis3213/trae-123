@@ -24,13 +24,13 @@ function seedUsers() {
     INSERT OR IGNORE INTO users (username, password, role, name)
     VALUES (?, ?, ?, ?)
   `);
-  
+
   const transaction = db.transaction((users) => {
     for (const user of users) {
       insertUser.run(user.username, user.password, user.role, user.name);
     }
   });
-  
+
   transaction(users);
   console.log('用户数据插入完成');
 }
@@ -40,13 +40,13 @@ function seedExceptionReasons() {
     INSERT OR IGNORE INTO exception_reasons (code, name, description, applicable_stage)
     VALUES (?, ?, ?, ?)
   `);
-  
+
   const transaction = db.transaction((reasons) => {
     for (const reason of reasons) {
       insertReason.run(reason.code, reason.name, reason.description, reason.applicable_stage);
     }
   });
-  
+
   transaction(exceptionReasons);
   console.log('异常原因数据插入完成');
 }
@@ -55,15 +55,15 @@ function seedExaminationRecords() {
   const optometrist = db.prepare("SELECT id FROM users WHERE role = 'optometrist'").get();
   const ophthalmologist = db.prepare("SELECT id FROM users WHERE role = 'ophthalmologist'").get();
   const operationSupervisor = db.prepare("SELECT id FROM users WHERE role = 'operation_supervisor'").get();
-  
+
   const now = new Date();
-  
+
   const addDays = (date, days) => {
     const result = new Date(date);
     result.setDate(result.getDate() + days);
     return result.toISOString().replace('T', ' ').substring(0, 19);
   };
-  
+
   const records = [
     {
       record_no: 'REC-2024-0001',
@@ -74,7 +74,9 @@ function seedExaminationRecords() {
       current_handler: null,
       created_by: optometrist.id,
       deadline: addDays(now, -5),
-      version: 3
+      version: 4,
+      anomaly_reason: null,
+      anomaly_handler_role: null
     },
     {
       record_no: 'REC-2024-0002',
@@ -85,8 +87,8 @@ function seedExaminationRecords() {
       current_handler: optometrist.id,
       created_by: optometrist.id,
       deadline: addDays(now, 2),
-      version: 1,
-      anomaly_reason: 'MISSING_ID',
+      version: 2,
+      anomaly_reason: '缺少身份证件',
       anomaly_handler_role: 'optometrist'
     },
     {
@@ -99,7 +101,9 @@ function seedExaminationRecords() {
       created_by: optometrist.id,
       deadline: addDays(now, -2),
       version: 2,
-      is_overdue: 1
+      is_overdue: 1,
+      anomaly_reason: null,
+      anomaly_handler_role: null
     },
     {
       record_no: 'REC-2024-0004',
@@ -109,18 +113,33 @@ function seedExaminationRecords() {
       status: 'pending_review',
       current_handler: operationSupervisor.id,
       created_by: optometrist.id,
+      deadline: addDays(now, 5),
+      version: 3,
+      anomaly_reason: null,
+      anomaly_handler_role: null
+    },
+    {
+      record_no: 'REC-2024-0005',
+      patient_name: '孙七',
+      patient_id_card: '110101199005055678',
+      examination_type: '角膜地形图',
+      status: 'pending_review',
+      current_handler: ophthalmologist.id,
+      created_by: optometrist.id,
       deadline: addDays(now, 1),
-      version: 3
+      version: 4,
+      anomaly_reason: '检查项目不完整，需补测曲率',
+      anomaly_handler_role: 'ophthalmologist'
     }
   ];
-  
+
   const insertRecord = db.prepare(`
-    INSERT OR IGNORE INTO examination_records 
-    (record_no, patient_name, patient_id_card, examination_type, status, current_handler, 
+    INSERT OR IGNORE INTO examination_records
+    (record_no, patient_name, patient_id_card, examination_type, status, current_handler,
      created_by, deadline, version, is_overdue, anomaly_reason, anomaly_handler_role)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  
+
   const transaction = db.transaction((records) => {
     for (const record of records) {
       insertRecord.run(
@@ -132,47 +151,69 @@ function seedExaminationRecords() {
       );
     }
   });
-  
+
   transaction(records);
-  
+
   const insertProcessing = db.prepare(`
-    INSERT INTO processing_records 
-    (record_id, action, from_status, to_status, operator_id, operator_role, remark, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO processing_records
+    (record_id, action, from_status, to_status, operator_id, operator_role,
+     remark, anomaly_reason, evidence_ids, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  
-  const record1 = db.prepare("SELECT id FROM examination_records WHERE record_no = 'REC-2024-0001'").get();
-  if (record1) {
-    insertProcessing.run(record1.id, 'create', 'draft', 'draft', optometrist.id, 'optometrist', '创建检查记录', 1);
-    insertProcessing.run(record1.id, 'submit', 'draft', 'pending_review', optometrist.id, 'optometrist', '提交复核', 1);
-    insertProcessing.run(record1.id, 'verify', 'pending_review', 'pending_review', ophthalmologist.id, 'ophthalmologist', '核验通过', 2);
-    insertProcessing.run(record1.id, 'archive', 'pending_review', 'archived', operationSupervisor.id, 'operation_supervisor', '归档完成', 3);
+
+  const insertAudit = db.prepare(`
+    INSERT INTO audit_notes (record_id, note, operator_id, operator_role)
+    VALUES (?, ?, ?, ?)
+  `);
+
+  function addProcessing(recordNo, rows) {
+    const rec = db.prepare("SELECT id FROM examination_records WHERE record_no = ?").get(recordNo);
+    if (!rec) return;
+    for (const row of rows) {
+      insertProcessing.run(
+        rec.id, row.action, row.from, row.to,
+        row.operator_id, row.operator_role,
+        row.remark || null, row.anomaly_reason || null,
+        row.evidence_ids || null, row.version
+      );
+      const auditNote = row.remark ? `${row.action}: ${row.remark}` : row.action;
+      insertAudit.run(rec.id, auditNote, row.operator_id, row.operator_role);
+    }
   }
-  
-  const record2 = db.prepare("SELECT id FROM examination_records WHERE record_no = 'REC-2024-0002'").get();
-  if (record2) {
-    insertProcessing.run(record2.id, 'create', 'draft', 'draft', optometrist.id, 'optometrist', '创建检查记录', 1);
-    insertProcessing.run(record2.id, 'submit', 'draft', 'pending_review', optometrist.id, 'optometrist', '提交复核', 1);
-    insertProcessing.run(record2.id, 'reject', 'pending_review', 'draft', ophthalmologist.id, 'ophthalmologist', '缺少身份证件，退回补正', 1);
-    insertProcessing.run(record2.id, 'anomaly_mark', 'draft', 'draft', ophthalmologist.id, 'ophthalmologist', '标记异常：缺少身份证件', 1);
-  }
-  
-  const record3 = db.prepare("SELECT id FROM examination_records WHERE record_no = 'REC-2024-0003'").get();
-  if (record3) {
-    insertProcessing.run(record3.id, 'create', 'draft', 'draft', optometrist.id, 'optometrist', '创建检查记录', 1);
-    insertProcessing.run(record3.id, 'submit', 'draft', 'pending_review', optometrist.id, 'optometrist', '提交复核', 1);
-    insertProcessing.run(record3.id, 'verify', 'pending_review', 'pending_review', ophthalmologist.id, 'ophthalmologist', '核验通过，待运营复核', 2);
-  }
-  
-  const record4 = db.prepare("SELECT id FROM examination_records WHERE record_no = 'REC-2024-0004'").get();
-  if (record4) {
-    insertProcessing.run(record4.id, 'create', 'draft', 'draft', optometrist.id, 'optometrist', '创建检查记录', 1);
-    insertProcessing.run(record4.id, 'submit', 'draft', 'pending_review', optometrist.id, 'optometrist', '提交复核', 1);
-    insertProcessing.run(record4.id, 'verify', 'pending_review', 'pending_review', ophthalmologist.id, 'ophthalmologist', '核验通过，待运营复核', 2);
-    insertProcessing.run(record4.id, 'return', 'pending_review', 'pending_review', operationSupervisor.id, 'operation_supervisor', '需补充材料说明', 3);
-  }
-  
-  console.log('检查记录数据插入完成');
+
+  addProcessing('REC-2024-0001', [
+    { action: 'create', from: 'draft', to: 'draft', operator_id: optometrist.id, operator_role: 'optometrist', remark: '创建检查记录', version: 1 },
+    { action: 'submit', from: 'draft', to: 'pending_review', operator_id: optometrist.id, operator_role: 'optometrist', remark: '提交复核，材料已齐全', version: 2, evidence_ids: JSON.stringify([1, 2]) },
+    { action: 'verify', from: 'pending_review', to: 'pending_review', operator_id: ophthalmologist.id, operator_role: 'ophthalmologist', remark: '医生核验：检查结果正常，建议配镜', version: 3, evidence_ids: JSON.stringify([3, 4]) },
+    { action: 'archive', from: 'pending_review', to: 'archived', operator_id: operationSupervisor.id, operator_role: 'operation_supervisor', remark: '运营复核通过，已归档', version: 4, evidence_ids: JSON.stringify([5]) }
+  ]);
+
+  addProcessing('REC-2024-0002', [
+    { action: 'create', from: 'draft', to: 'draft', operator_id: optometrist.id, operator_role: 'optometrist', remark: '创建检查记录', version: 1 },
+    { action: 'submit', from: 'draft', to: 'pending_review', operator_id: optometrist.id, operator_role: 'optometrist', remark: '提交复核', version: 2 },
+    { action: 'reject', from: 'pending_review', to: 'draft', operator_id: ophthalmologist.id, operator_role: 'ophthalmologist', remark: '缺少身份证件，退回补正', version: 2, anomaly_reason: '缺少身份证件' },
+    { action: 'anomaly_mark', from: 'draft', to: 'draft', operator_id: ophthalmologist.id, operator_role: 'ophthalmologist', remark: '标记异常：缺少身份证件', version: 2, anomaly_reason: '缺少身份证件' }
+  ]);
+
+  addProcessing('REC-2024-0003', [
+    { action: 'create', from: 'draft', to: 'draft', operator_id: optometrist.id, operator_role: 'optometrist', remark: '创建检查记录', version: 1 },
+    { action: 'submit', from: 'draft', to: 'pending_review', operator_id: optometrist.id, operator_role: 'optometrist', remark: '提交复核', version: 2, evidence_ids: JSON.stringify([6]) }
+  ]);
+
+  addProcessing('REC-2024-0004', [
+    { action: 'create', from: 'draft', to: 'draft', operator_id: optometrist.id, operator_role: 'optometrist', remark: '创建检查记录', version: 1 },
+    { action: 'submit', from: 'draft', to: 'pending_review', operator_id: optometrist.id, operator_role: 'optometrist', remark: '提交复核，检查完成', version: 2, evidence_ids: JSON.stringify([7, 8]) },
+    { action: 'verify', from: 'pending_review', to: 'pending_review', operator_id: ophthalmologist.id, operator_role: 'ophthalmologist', remark: '医生核验通过，所有结果正常，待运营主管归档', version: 3, evidence_ids: JSON.stringify([9, 10]) }
+  ]);
+
+  addProcessing('REC-2024-0005', [
+    { action: 'create', from: 'draft', to: 'draft', operator_id: optometrist.id, operator_role: 'optometrist', remark: '创建检查记录', version: 1 },
+    { action: 'submit', from: 'draft', to: 'pending_review', operator_id: optometrist.id, operator_role: 'optometrist', remark: '提交复核', version: 2, evidence_ids: JSON.stringify([11]) },
+    { action: 'verify', from: 'pending_review', to: 'pending_review', operator_id: ophthalmologist.id, operator_role: 'ophthalmologist', remark: '核验通过，待运营复核', version: 3, evidence_ids: JSON.stringify([12]) },
+    { action: 'return', from: 'pending_review', to: 'pending_review', operator_id: operationSupervisor.id, operator_role: 'operation_supervisor', remark: '需补充角膜曲率数据说明，请眼科医生补充检查项目', version: 4, anomaly_reason: '检查项目不完整，需补测曲率' }
+  ]);
+
+  console.log('检查记录数据（含 processing_records、audit_notes）插入完成');
 }
 
 try {

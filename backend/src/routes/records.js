@@ -220,18 +220,26 @@ function validateAndProcessRecord(recordId, action, remark, anomaly_reason, evid
 
   let anomalyHandlerRole = null;
   if (action === 'reject' || action === 'return') {
-    anomalyHandlerRole = action === 'reject' ? 'optometrist' : 
+    anomalyHandlerRole = action === 'reject' ? 'optometrist' :
                         (user.role === 'operation_supervisor' ? 'ophthalmologist' : 'optometrist');
   }
 
-  let nextHandler = getHandlerForNextStage(cfg.to, user.role);
-  if (action === 'verify') {
-    nextHandler = db.prepare("SELECT id FROM users WHERE role = 'operation_supervisor' LIMIT 1").get()?.id;
+  function getUserIdsByRole(role) {
+    return db.prepare("SELECT id FROM users WHERE role = ? LIMIT 1").get(role)?.id || null;
   }
-  if (action === 'reject') {
-    nextHandler = record.created_by;
-  }
-  if (action === 'archive') {
+
+  let nextHandler;
+  if (action === 'submit') {
+    nextHandler = getUserIdsByRole('ophthalmologist');
+  } else if (action === 'verify') {
+    nextHandler = getUserIdsByRole('operation_supervisor');
+  } else if (action === 'reject') {
+    nextHandler = record.created_by || getUserIdsByRole('optometrist');
+  } else if (action === 'return') {
+    nextHandler = anomalyHandlerRole ? getUserIdsByRole(anomalyHandlerRole) : null;
+  } else if (action === 'archive') {
+    nextHandler = null;
+  } else {
     nextHandler = null;
   }
 

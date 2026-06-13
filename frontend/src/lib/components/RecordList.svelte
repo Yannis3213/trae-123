@@ -198,13 +198,16 @@
                 {/if}
               </td>
               <td>
-                <span class={getDueStatus(record.deadline) === 'overdue' ? 'due-overdue' : getDueStatus(record.deadline) === 'warning' ? 'due-warning' : ''}>
+                <span
+                  class:due-overdue={getDueStatus(record.deadline) === 'overdue'}
+                  class:due-warning={getDueStatus(record.deadline) === 'warning'}
+                >
                   {formatDate(record.deadline)}
                 </span>
               </td>
               <td>
                 {#if record.next_handler_role}
-                  <span class="{record.next_handler_role === $auth.user?.role ? 'handler-role-me' : ''}">
+                  <span class:handler-role-me={record.next_handler_role === $auth.user?.role}>
                     {ROLE_LABELS[record.next_handler_role] || '-'}
                     {#if record.next_handler_role === $auth.user?.role}
                       <span class="my-task-tag-inline">我的</span>

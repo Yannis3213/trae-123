@@ -98,7 +98,12 @@
                 <div class="queue-card" on:click={() => viewDetail(item.id)}>
                   <div class="card-header">
                     <span class="card-id">{item.record_no}</span>
-                    <span class="status-badge {getStatusClass(item.status)}">
+                    <span
+                      class="status-badge"
+                      class:status-draft={item.status === RECORD_STATUS.DRAFT}
+                      class:status-pending={item.status === RECORD_STATUS.PENDING_REVIEW}
+                      class:status-archived={item.status === RECORD_STATUS.ARCHIVED}
+                    >
                       {STATUS_LABELS[item.status]}
                     </span>
                   </div>
