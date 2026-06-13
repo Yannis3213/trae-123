@@ -11,7 +11,9 @@ from app.services.record_service import (
     get_record,
     list_records,
     get_statistics,
+    can_access_record,
 )
+from app.core.config import RECORD_STATUS
 from app.services.workflow_service import (
     submit_for_qc,
     qc_review,
@@ -518,6 +520,18 @@ async def upload_attachment_endpoint(request: Request):
         if not record:
             return JSONResponse({"detail": "病历整改单不存在"}, status_code=404)
 
+        if user.role != "DEPT_SECRETARY":
+            raise PermissionError("只有科室秘书可以上传附件")
+
+        if not can_access_record(user, record):
+            raise PermissionError("无权操作该病历整改单")
+
+        if record.status not in ["DRAFT", "QC_REJECTED", "RECTIFICATION_REJECTED", "PENDING_RECTIFICATION"]:
+            raise ValueError(f"当前状态 [{RECORD_STATUS[record.status]}] 不支持上传附件")
+
+        if record.current_handler and record.current_handler != user.name:
+            raise ValueError(f"当前处理人为 {record.current_handler}，您无法上传附件")
+
         attachment = Attachment(
             record_id=record_id,
             file_name=file_name,
@@ -534,6 +548,16 @@ async def upload_attachment_endpoint(request: Request):
 
         result = AttachmentUploadResponse.model_validate(attachment)
         return JSONResponse(result.model_dump(mode="json"))
+    except PermissionError as e:
+        db.rollback()
+        add_audit_log(db, record_id, "上传附件", user.name, user.role, fail_reason=str(e))
+        db.commit()
+        return JSONResponse({"detail": str(e)}, status_code=403)
+    except ValueError as e:
+        db.rollback()
+        add_audit_log(db, record_id, "上传附件", user.name, user.role, fail_reason=str(e))
+        db.commit()
+        return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
         return JSONResponse({"detail": str(e)}, status_code=500)
@@ -561,6 +585,20 @@ async def delete_attachment_endpoint(request: Request):
         if not attachment:
             return JSONResponse({"detail": "附件不存在"}, status_code=404)
 
+        if user.role != "DEPT_SECRETARY":
+            raise PermissionError("只有科室秘书可以删除附件")
+
+        from app.models import MedicalRecord
+        record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
+        if not can_access_record(user, record):
+            raise PermissionError("无权操作该病历整改单")
+
+        if record.status not in ["DRAFT", "QC_REJECTED", "RECTIFICATION_REJECTED", "PENDING_RECTIFICATION"]:
+            raise ValueError(f"当前状态 [{RECORD_STATUS[record.status]}] 不支持删除附件")
+
+        if attachment.uploaded_by != user.name:
+            raise PermissionError(f"只能删除自己上传的附件，该附件由 {attachment.uploaded_by} 上传")
+
         file_name = attachment.file_name
         db.delete(attachment)
         db.flush()
@@ -569,6 +607,16 @@ async def delete_attachment_endpoint(request: Request):
         db.commit()
 
         return JSONResponse({"detail": f"附件 {file_name} 已删除"})
+    except PermissionError as e:
+        db.rollback()
+        add_audit_log(db, record_id, "删除附件", user.name, user.role, fail_reason=str(e))
+        db.commit()
+        return JSONResponse({"detail": str(e)}, status_code=403)
+    except ValueError as e:
+        db.rollback()
+        add_audit_log(db, record_id, "删除附件", user.name, user.role, fail_reason=str(e))
+        db.commit()
+        return JSONResponse({"detail": str(e)}, status_code=400)
     except Exception as e:
         db.rollback()
         return JSONResponse({"detail": str(e)}, status_code=500)

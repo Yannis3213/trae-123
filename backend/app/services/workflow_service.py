@@ -287,6 +287,10 @@ def batch_submit_for_qc(db: Session, record_ids: List[int], user: User) -> List[
                 nested.rollback()
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             record_no = record.record_no if record else "未知"
+            add_audit_log(db, record_id, "批量提交质控", user.name, user.role, fail_reason=str(e))
+            if isinstance(e, ValueError) or isinstance(e, PermissionError):
+                exc_type = "批量操作失败"
+                add_exception(db, record_id, exc_type, str(e), record.created_by if record else None)
             results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=str(e)))
 
     db.commit()
@@ -315,6 +319,10 @@ def batch_qc_review(db: Session, record_ids: List[int], passed: bool, opinion: s
                 nested.rollback()
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             record_no = record.record_no if record else "未知"
+            add_audit_log(db, record_id, "批量质控审核", user.name, user.role, fail_reason=str(e))
+            if isinstance(e, ValueError) or isinstance(e, PermissionError):
+                exc_type = "批量操作失败"
+                add_exception(db, record_id, exc_type, str(e), record.created_by if record else None)
             results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=str(e)))
 
     db.commit()
@@ -343,6 +351,10 @@ def batch_review_rectification(db: Session, record_ids: List[int], passed: bool,
                 nested.rollback()
             record = db.query(MedicalRecord).filter(MedicalRecord.id == record_id).first()
             record_no = record.record_no if record else "未知"
+            add_audit_log(db, record_id, "批量复核归档", user.name, user.role, fail_reason=str(e))
+            if isinstance(e, ValueError) or isinstance(e, PermissionError):
+                exc_type = "批量操作失败"
+                add_exception(db, record_id, exc_type, str(e), record.created_by if record else None)
             results.append(BatchOperationResult(record_id=record_id, record_no=record_no, success=False, message=str(e)))
 
     db.commit()

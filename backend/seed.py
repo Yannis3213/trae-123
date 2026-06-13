@@ -323,41 +323,71 @@ def seed_data():
             AuditLog(record_id=2, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=3, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=3, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_REJECTED", before_version=2, after_version=3),
+            AuditLog(record_id=3, operation="上传附件", operator="王医生", operator_role="QC_DOCTOR", fail_reason="只有科室秘书可以上传附件"),
+            AuditLog(record_id=3, operation="批量提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="无权操作该病历整改单"),
             AuditLog(record_id=4, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=4, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
+            AuditLog(record_id=4, operation="批量质控审核", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="只有质控医生可以批量质控"),
             AuditLog(record_id=5, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=5, operation="质控审核", operator="赵医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
             AuditLog(record_id=5, operation="下发整改通知", operator="赵医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+            AuditLog(record_id=5, operation="删除附件", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="无权操作该病历整改单"),
+            AuditLog(record_id=5, operation="批量提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", fail_reason="当前状态 [待整改] 不支持提交质控"),
             AuditLog(record_id=6, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=6, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
             AuditLog(record_id=6, operation="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
             AuditLog(record_id=6, operation="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="PENDING_RECTIFICATION", after_status="RECTIFICATION_SUBMITTED", before_version=4, after_version=5),
+            AuditLog(record_id=6, operation="批量复核归档", operator="王医生", operator_role="QC_DOCTOR", fail_reason="只有医务部主任可以批量复核"),
             AuditLog(record_id=7, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=7, operation="质控审核", operator="赵医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
             AuditLog(record_id=7, operation="下发整改通知", operator="赵医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
             AuditLog(record_id=7, operation="提交整改", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="PENDING_RECTIFICATION", after_status="RECTIFICATION_SUBMITTED", before_version=4, after_version=5),
             AuditLog(record_id=7, operation="复核归档", operator="刘主任", operator_role="MEDICAL_DIRECTOR", before_status="RECTIFICATION_SUBMITTED", after_status="FILED", before_version=5, after_version=6),
+            AuditLog(record_id=7, operation="上传附件", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="无权操作该病历整改单"),
+            AuditLog(record_id=7, operation="批量质控审核", operator="王医生", operator_role="QC_DOCTOR", fail_reason="当前状态 [已归档] 不支持质控审核"),
             AuditLog(record_id=8, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=8, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
             AuditLog(record_id=8, operation="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
             AuditLog(record_id=8, operation="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="PENDING_RECTIFICATION", after_status="RECTIFICATION_SUBMITTED", before_version=4, after_version=5),
             AuditLog(record_id=8, operation="复核归档", operator="刘主任", operator_role="MEDICAL_DIRECTOR", before_status="RECTIFICATION_SUBMITTED", after_status="RECTIFICATION_REJECTED", before_version=5, after_version=6),
+            AuditLog(record_id=8, operation="提交整改", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="整改退回后重新提交需上传整改证明材料"),
+            AuditLog(record_id=8, operation="批量复核归档", operator="刘主任", operator_role="MEDICAL_DIRECTOR", fail_reason="当前状态 [整改退回] 不支持复核"),
             AuditLog(record_id=9, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=9, operation="质控审核", operator="赵医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_REJECTED", before_version=2, after_version=3),
+            AuditLog(record_id=9, operation="提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="缺少必填信息：admitting_diagnosis，请补充后再提交"),
+            AuditLog(record_id=9, operation="批量提交质控", operator="张秘书", operator_role="DEPT_SECRETARY", fail_reason="版本冲突：当前版本为 3，您提交的版本为 2，请刷新后重试"),
+            AuditLog(record_id=9, operation="删除附件", operator="李秘书", operator_role="DEPT_SECRETARY", fail_reason="无权操作该病历整改单"),
             AuditLog(record_id=10, operation="提交质控", operator="李秘书", operator_role="DEPT_SECRETARY", before_status="DRAFT", after_status="PENDING_QC", before_version=1, after_version=2),
             AuditLog(record_id=10, operation="质控审核", operator="王医生", operator_role="QC_DOCTOR", before_status="PENDING_QC", after_status="QC_PASSED", before_version=2, after_version=3),
             AuditLog(record_id=10, operation="下发整改通知", operator="王医生", operator_role="QC_DOCTOR", before_status="QC_PASSED", after_status="PENDING_RECTIFICATION", before_version=3, after_version=4),
+            AuditLog(record_id=10, operation="上传附件", operator="刘主任", operator_role="MEDICAL_DIRECTOR", fail_reason="只有科室秘书可以上传附件"),
+            AuditLog(record_id=10, operation="批量质控审核", operator="王医生", operator_role="QC_DOCTOR", fail_reason="当前状态 [待整改] 不支持质控审核"),
         ]
         db.add_all(audit_logs)
 
         exceptions = [
             ExceptionRecord(record_id=3, exception_type="质控退回", description="病史记录不完整，缺少既往史详细描述；手术记录中手术步骤描述过于简略", responsible_person="李秘书", is_resolved=False),
+            ExceptionRecord(record_id=3, exception_type="批量操作失败", description="批量提交质控时拦截：无权操作该病历整改单（外科病历由内科张秘书提交）", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=3, exception_type="越权操作", description="质控医生王医生尝试上传附件被拦截：只有科室秘书可以上传附件", responsible_person="王医生", is_resolved=False),
+            ExceptionRecord(record_id=4, exception_type="批量操作失败", description="批量质控审核时拦截：张秘书为科室秘书角色，只有质控医生可以批量质控", responsible_person="张秘书", is_resolved=False),
             ExceptionRecord(record_id=5, exception_type="逾期未整改", description="整改通知于8天前下发，整改期限已过3天，科室仍未提交整改材料", responsible_person="李秘书", is_resolved=False),
+            ExceptionRecord(record_id=5, exception_type="批量操作失败", description="批量提交质控时拦截：当前状态 [待整改] 不支持提交质控", responsible_person="李秘书", is_resolved=False),
+            ExceptionRecord(record_id=5, exception_type="越权操作", description="内科张秘书尝试删除外科病历附件被拦截：无权操作该病历整改单", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=6, exception_type="批量操作失败", description="批量复核归档时拦截：质控医生王医生角色无权限，只有医务部主任可以批量复核", responsible_person="王医生", is_resolved=False),
+            ExceptionRecord(record_id=7, exception_type="批量操作失败", description="批量质控审核时拦截：当前状态 [已归档] 不支持质控审核", responsible_person="王医生", is_resolved=False),
+            ExceptionRecord(record_id=7, exception_type="越权操作", description="内科张秘书尝试上传附件到外科病历被拦截：无权操作该病历整改单", responsible_person="张秘书", is_resolved=False),
             ExceptionRecord(record_id=8, exception_type="复核退回", description="整改不彻底，缺少大便培养及药敏试验结果，需重新整改", responsible_person="张秘书", is_resolved=False),
             ExceptionRecord(record_id=8, exception_type="缺材料提交", description="首次整改时仅提供大便常规报告，未补充大便培养及药敏试验结果", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=8, exception_type="退回补正失败", description="整改退回后重新提交时未上传整改证明材料，被后端校验拦截", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=8, exception_type="批量操作失败", description="批量复核归档时拦截：当前状态 [整改退回] 不支持复核", responsible_person="刘主任", is_resolved=False),
             ExceptionRecord(record_id=9, exception_type="质控退回", description="缺少糖化血红蛋白检测记录；糖尿病饮食指导记录不完整；出院带药说明过于简单", responsible_person="张秘书", is_resolved=False),
             ExceptionRecord(record_id=9, exception_type="逾期未整改", description="质控退回已超过2天，科室仍未重新提交", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=9, exception_type="退回补正失败", description="重新提交质控时缺少必填信息：入院诊断未填写完整", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=9, exception_type="批量操作失败", description="批量提交质控时拦截：版本冲突，当前版本为 3，提交版本为 2", responsible_person="张秘书", is_resolved=False),
+            ExceptionRecord(record_id=9, exception_type="越权操作", description="外科李秘书尝试删除内科病历附件被拦截：无权操作该病历整改单", responsible_person="李秘书", is_resolved=False),
             ExceptionRecord(record_id=10, exception_type="临期预警", description="整改期限仅剩2天，科室需尽快提交整改材料", responsible_person="李秘书", is_resolved=False),
+            ExceptionRecord(record_id=10, exception_type="越权操作", description="医务部主任刘主任尝试上传附件被拦截：只有科室秘书可以上传附件", responsible_person="刘主任", is_resolved=False),
+            ExceptionRecord(record_id=10, exception_type="批量操作失败", description="批量质控审核时拦截：当前状态 [待整改] 不支持质控审核", responsible_person="王医生", is_resolved=False),
         ]
         db.add_all(exceptions)
 
@@ -377,7 +407,11 @@ def seed_data():
         print("    逾期：BL20250601002（质控逾期）、BL20250601005（整改逾期）、BL20250601009（质控退回逾期）")
         print("    退回补正：BL20250601003（质控退回）、BL20250601008（复核退回-第2次）、BL20250601009（质控退回）")
         print("    临期预警：BL20250601010（整改临期2天）")
+        print("    越权操作记录：BL20250601003/005/007/009/010（质控医生/医务部主任/跨科室秘书越权上传/删除附件）")
+        print("    批量部分失败：BL20250601003/004/005/006/007/008/009/010（批量提交/质控/复核逐条拦截）")
+        print("    退回补正失败：BL20250601008（缺整改材料）、BL20250601009（缺少必填信息）")
         print(f"  附件 {len(attachments)} 条、处理记录 {len(process_logs)} 条、审计日志 {len(audit_logs)} 条、异常记录 {len(exceptions)} 条")
+        print(f"  其中失败审计日志 {sum(1 for a in audit_logs if a.fail_reason)} 条、未解决异常 {sum(1 for e in exceptions if not e.is_resolved)} 条")
 
     except Exception as e:
         db.rollback()

@@ -1042,7 +1042,13 @@ export default function RecordDetailPage() {
               {record.exceptions.length > 0 && (
                 <>
                   <h3 className="section-title" style={{ marginTop: 32 }}>
-                    异常记录
+                    异常与补正记录
+                    <span
+                      className="tag tag-red"
+                      style={{ marginLeft: 12 }}
+                    >
+                      {record.exceptions.filter((e) => !e.is_resolved).length} 条未解决
+                    </span>
                   </h3>
                   <table className="data-table">
                     <thead>
@@ -1056,17 +1062,31 @@ export default function RecordDetailPage() {
                     </thead>
                     <tbody>
                       {record.exceptions.map((exc) => (
-                        <tr key={exc.id}>
+                        <tr key={exc.id} style={!exc.is_resolved ? { backgroundColor: "#fff7e6" } : {}}>
                           <td>
-                            <span className="tag tag-red">{exc.exception_type}</span>
+                            <span
+                              className={`tag ${
+                                exc.exception_type.includes("逾期")
+                                  ? "tag-red"
+                                  : exc.exception_type.includes("退回")
+                                  ? "tag-orange"
+                                  : exc.exception_type.includes("批量")
+                                  ? "tag-blue"
+                                  : "tag-gray"
+                              }`}
+                            >
+                              {exc.exception_type}
+                            </span>
                           </td>
-                          <td>{exc.description}</td>
+                          <td style={{ fontWeight: !exc.is_resolved ? 500 : 400 }}>
+                            {exc.description}
+                          </td>
                           <td>{exc.responsible_person || "-"}</td>
                           <td>
                             {exc.is_resolved ? (
                               <span className="tag tag-green">已解决</span>
                             ) : (
-                              <span className="tag tag-red">未解决</span>
+                              <span className="tag tag-red">待补正</span>
                             )}
                           </td>
                           <td>{dayjs(exc.created_at).format("YYYY-MM-DD HH:mm")}</td>
@@ -1104,11 +1124,16 @@ export default function RecordDetailPage() {
                       </tr>
                     ) : (
                       record.audit_logs.map((log) => (
-                        <tr key={log.id}>
+                        <tr key={log.id} style={log.fail_reason ? { backgroundColor: "#fff2f0" } : {}}>
                           <td>{dayjs(log.created_at).format("YYYY-MM-DD HH:mm:ss")}</td>
                           <td>{log.operator}</td>
                           <td>{log.operator_role ? ROLE_LABELS[log.operator_role] : "-"}</td>
-                          <td>{log.operation}</td>
+                          <td>
+                            {log.operation}
+                            {log.fail_reason && (
+                              <span className="tag tag-red" style={{ marginLeft: 6 }}>失败</span>
+                            )}
+                          </td>
                           <td>
                             {log.before_status
                               ? `${STATUS_LABELS[log.before_status]} → ${
@@ -1121,7 +1146,9 @@ export default function RecordDetailPage() {
                               ? `v${log.before_version} → v${log.after_version}`
                               : "-"}
                           </td>
-                          <td style={{ color: "#ff4d4f" }}>{log.fail_reason || "-"}</td>
+                          <td style={{ color: "#ff4d4f", fontWeight: log.fail_reason ? 500 : 400 }}>
+                            {log.fail_reason || "-"}
+                          </td>
                         </tr>
                       ))
                     )}
