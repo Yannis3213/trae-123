@@ -430,6 +430,14 @@ func (s *WorkOrderService) UpdateStatus(req *models.StatusUpdateRequest, user *m
 		return nil, fmt.Errorf("版本冲突：该工单已被其他操作更新，请刷新后重试")
 	}
 
+	if wo.CurrentHandler != user.ID {
+		if !(user.Role == models.RoleBusinessManager && req.TargetStatus == models.StatusReviewPassed) {
+			_ = createException(nil, wo.ID, "", models.ExceptionPermission, "PERMISSION_DENIED",
+				fmt.Sprintf("当前用户%s不是该工单的处理人%s", user.ID, wo.CurrentHandler), "status", user)
+			return nil, fmt.Errorf("当前用户不是该工单的处理人")
+		}
+	}
+
 	if err = validateStatusTransition(wo.Status, req.TargetStatus, user); err != nil {
 		_ = createException(nil, wo.ID, "", models.ExceptionStatusConflict, "INVALID_TRANSITION",
 			err.Error(), "status", user)
@@ -490,6 +498,8 @@ func (s *WorkOrderService) UpdateStatus(req *models.StatusUpdateRequest, user *m
 
 	nextHandler := ""
 	switch req.TargetStatus {
+	case models.StatusPendingReview:
+		nextHandler = "user-002"
 	case models.StatusReviewPassed:
 		nextHandler = "user-003"
 	case models.StatusReturned:
@@ -500,7 +510,7 @@ func (s *WorkOrderService) UpdateStatus(req *models.StatusUpdateRequest, user *m
 
 	_, err = tx.Exec(`
 		UPDATE work_orders SET
-			status = ?, version = version + 1, current_handler = ?, updated_at = CURRENT_TIMESTAMP
+			status = ?, version = version + 1, current_handler = NULLIF(?, ''), updated_at = CURRENT_TIMESTAMP
 		WHERE id = ? AND version = ?
 	`, req.TargetStatus, nextHandler, req.WorkOrderID, req.Version)
 
@@ -578,15 +588,23 @@ func (s *WorkOrderService) BatchUpdateStatus(req *models.BatchStatusRequest, use
 			item.Success = false
 			item.Message = err.Error()
 
-			if strings.Contains(err.Error(), "版本冲突") {
+			errMsg := err.Error()
+			switch {
+			case strings.Contains(errMsg, "版本冲突"):
 				item.ExceptionCode = "VERSION_MISMATCH"
-			} else if strings.Contains(err.Error(), "材料不齐全") {
+			case strings.Contains(errMsg, "材料不齐全"):
 				item.ExceptionCode = "MISSING_MATERIAL"
-			} else if strings.Contains(err.Error(), "证据不齐全") {
+			case strings.Contains(errMsg, "证据不齐全"):
 				item.ExceptionCode = "MISSING_EVIDENCE"
-			} else if strings.Contains(err.Error(), "不允许转换") {
+			case strings.Contains(errMsg, "不允许转换") || strings.Contains(errMsg, "无法从状态"):
 				item.ExceptionCode = "INVALID_TRANSITION"
-			} else {
+			case strings.Contains(errMsg, "不是该工单的处理人"):
+				item.ExceptionCode = "PERMISSION_DENIED"
+			case strings.Contains(errMsg, "无状态转换权限"):
+				item.ExceptionCode = "ROLE_UNAUTHORIZED"
+			case strings.Contains(errMsg, "工单不存在"):
+				item.ExceptionCode = "NOT_FOUND"
+			default:
 				item.ExceptionCode = "UNKNOWN_ERROR"
 			}
 
@@ -632,7 +650,7 @@ func (s *WorkOrderService) GetStats(user *models.User) (*models.WorkOrderStat, e
 func (s *WorkOrderService) getExceptions(woID string) ([]models.ExceptionReason, error) {
 	rows, err := database.DB.Query(`
 		SELECT id, work_order_id, batch_id, exception_type, exception_code, reason, module,
-		       handler, is_resolved, resolved_at, created_at
+		       handler, handler_role, is_resolved, resolved_at, created_at
 		FROM exception_reasons WHERE work_order_id = ? ORDER BY created_at DESC
 	`, woID)
 	if err != nil {
@@ -643,14 +661,17 @@ func (s *WorkOrderService) getExceptions(woID string) ([]models.ExceptionReason,
 	exceptions := []models.ExceptionReason{}
 	for rows.Next() {
 		var e models.ExceptionReason
-		var handler database_sql.NullString
-		err := rows.Scan(&e.ID, &e.WorkOrderID, &e.BatchID, &e.ExceptionType, &e.ExceptionCode,
-			&e.Reason, &e.Module, &handler, &e.IsResolved, &e.ResolvedAt, &e.CreatedAt)
+		var batchID, handler, handlerRole, resolvedAt database_sql.NullString
+		err := rows.Scan(&e.ID, &e.WorkOrderID, &batchID, &e.ExceptionType, &e.ExceptionCode,
+			&e.Reason, &e.Module, &handler, &handlerRole, &e.IsResolved, &resolvedAt, &e.CreatedAt)
 		if err != nil {
 			continue
 		}
+		e.BatchID = batchID.String
 		e.Handler = handler.String
 		e.HandlerName = GetUserNameByID(handler.String)
+		e.HandlerRole = handlerRole.String
+		e.ResolvedAt = resolvedAt.String
 		exceptions = append(exceptions, e)
 	}
 	return exceptions, nil

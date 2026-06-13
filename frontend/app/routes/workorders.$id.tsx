@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "@remix-run/react";
 import AppLayout from "~/components/AppLayout";
-import { apiRequest } from "~/utils/api";
+import { apiRequest, getCurrentUser } from "~/utils/api";
 import {
   STATUS_MAP,
   MODULE_MAP,
@@ -12,6 +12,298 @@ import {
   type VisitUpdate,
   type StatusUpdateRequest,
 } from "~/types";
+
+const EVIDENCE_TYPES = {
+  report: [
+    { value: "photo", label: "📷 照片" },
+    { value: "video", label: "🎥 视频" },
+  ],
+  dispatch: [
+    { value: "photo", label: "📷 照片" },
+    { value: "receipt", label: "🧾 收据" },
+  ],
+  visit: [
+    { value: "signature", label: "✍️ 签名" },
+    { value: "audio", label: "🎤 录音" },
+  ],
+};
+
+const REQUIRED_EVIDENCE = {
+  report: ["photo", "video"],
+  dispatch: ["photo", "receipt"],
+  visit: ["signature", "audio"],
+};
+
+const EVIDENCE_TYPE_LABELS: Record<string, string> = {
+  photo: "📷 照片",
+  video: "🎥 视频",
+  receipt: "🧾 收据",
+  signature: "✍️ 签名",
+  audio: "🎤 录音",
+};
+
+function EvidenceEditor({
+  evidence,
+  onChange,
+  allowedTypes,
+  editing,
+  requiredTypes,
+}: {
+  evidence: EvidenceItem[];
+  onChange: (items: EvidenceItem[]) => void;
+  allowedTypes: { value: string; label: string }[];
+  editing: boolean;
+  requiredTypes: string[];
+}) {
+  const [newItemType, setNewItemType] = useState(allowedTypes[0]?.value || "");
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemUrl, setNewItemUrl] = useState("");
+
+  const handleAdd = () => {
+    if (!newItemName.trim()) return;
+    const item: EvidenceItem = {
+      name: newItemName.trim(),
+      url: newItemUrl.trim() || "#",
+      type: newItemType,
+    };
+    onChange([...evidence, item]);
+    setNewItemName("");
+    setNewItemUrl("");
+    setNewItemType(allowedTypes[0]?.value || "");
+  };
+
+  const handleRemove = (index: number) => {
+    const arr = [...evidence];
+    arr.splice(index, 1);
+    onChange(arr);
+  };
+
+  const handleItemChange = (index: number, field: keyof EvidenceItem, value: string) => {
+    const arr = [...evidence];
+    arr[index] = { ...arr[index], [field]: value };
+    onChange(arr);
+  };
+
+  const presentTypes = evidence.map((e) => e.type);
+  const missingRequired = requiredTypes.filter((t) => !presentTypes.includes(t));
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center gap-2">
+          <label className="label mb-0">
+            证据材料 {evidence.length > 0 && `(${evidence.length})`}
+          </label>
+          <div className="flex gap-1">
+            {requiredTypes.map((rt) => (
+              <span
+                key={rt}
+                className={`text-xs px-2 py-0.5 rounded-full ${
+                  presentTypes.includes(rt)
+                    ? "bg-green-100 text-green-700"
+                    : "bg-red-100 text-red-700"
+                }`}
+              >
+                {EVIDENCE_TYPE_LABELS[rt] || rt}
+                {!presentTypes.includes(rt) && " (缺失)"}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {missingRequired.length > 0 && (
+        <div className="mb-3 p-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">
+          缺少必填证据: {missingRequired.map((t) => EVIDENCE_TYPE_LABELS[t] || t).join("、")}
+        </div>
+      )}
+
+      {editing && (
+        <div className="mb-4 p-4 border border-gray-200 rounded-lg bg-gray-50 space-y-3">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="label">证据类型</label>
+              <select
+                className="input"
+                value={newItemType}
+                onChange={(e) => setNewItemType(e.target.value)}
+              >
+                {allowedTypes.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label">名称 <span className="text-red-500">*</span></label>
+              <input
+                type="text"
+                className="input"
+                value={newItemName}
+                onChange={(e) => setNewItemName(e.target.value)}
+                placeholder="证据名称"
+              />
+            </div>
+            <div>
+              <label className="label">URL</label>
+              <input
+                type="text"
+                className="input"
+                value={newItemUrl}
+                onChange={(e) => setNewItemUrl(e.target.value)}
+                placeholder="https://..."
+              />
+            </div>
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={handleAdd}
+            disabled={!newItemName.trim()}
+          >
+            + 添加证据
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-3">
+        {evidence.map((ev, idx) => (
+          <div key={idx} className="border border-gray-200 rounded-lg p-3 relative">
+            {editing ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm">{EVIDENCE_TYPE_LABELS[ev.type] || ev.type}</span>
+                  <button
+                    className="text-red-500 text-sm"
+                    onClick={() => handleRemove(idx)}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  className="input text-sm"
+                  value={ev.name}
+                  onChange={(e) => handleItemChange(idx, "name", e.target.value)}
+                  placeholder="名称"
+                />
+                <input
+                  type="text"
+                  className="input text-sm"
+                  value={ev.url}
+                  onChange={(e) => handleItemChange(idx, "url", e.target.value)}
+                  placeholder="URL"
+                />
+              </div>
+            ) : (
+              <div>
+                <div className="text-sm">{EVIDENCE_TYPE_LABELS[ev.type] || ev.type}</div>
+                <div className="text-sm font-medium mt-1">{ev.name}</div>
+                {ev.url && ev.url !== "#" && (
+                  <a
+                    href={ev.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-water-600 hover:text-water-800 mt-1 block truncate"
+                  >
+                    {ev.url}
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+        {evidence.length === 0 && (
+          <div className="col-span-3 text-center py-8 text-gray-400 border-2 border-dashed border-gray-200 rounded-lg">
+            暂无证据材料
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PreviousModuleSummary({ order, module }: { order: WorkOrder; module: "report" | "dispatch" | "visit" }) {
+  if (module === "report") return null;
+
+  return (
+    <div className="mb-6 space-y-4">
+      <div className="p-4 bg-water-50 border border-water-200 rounded-lg">
+        <div className="flex items-center gap-2 mb-3">
+          <span className="text-sm font-bold text-water-800">📞 上一环节: 报漏报修</span>
+          {order.reportVerified === 1 && (
+            <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">已核实</span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          <div>
+            <span className="text-gray-500">报漏来源: </span>
+            <span>{order.reportSource || "-"}</span>
+          </div>
+          <div>
+            <span className="text-gray-500">漏水类型: </span>
+            <span>{order.leakType || "-"}</span>
+          </div>
+          <div className="col-span-2">
+            <span className="text-gray-500">漏水位置: </span>
+            <span>{order.leakLocation || "-"}</span>
+          </div>
+          <div className="col-span-2">
+            <span className="text-gray-500">报漏内容: </span>
+            <span>{order.reportContent || "-"}</span>
+          </div>
+        </div>
+        {order.reportEvidence && order.reportEvidence.length > 0 && (
+          <div className="mt-2 flex gap-2 flex-wrap">
+            {order.reportEvidence.map((ev, idx) => (
+              <span key={idx} className="text-xs bg-white border border-water-200 px-2 py-1 rounded">
+                {EVIDENCE_TYPE_LABELS[ev.type] || ev.type} - {ev.name}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {module === "visit" && (
+        <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="text-sm font-bold text-blue-800">🔧 上一环节: 抢修派单</span>
+            {order.dispatchVerified === 1 && (
+              <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">已核实</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-sm">
+            <div>
+              <span className="text-gray-500">维修班组: </span>
+              <span>{order.repairTeam || "-"}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">费用金额: </span>
+              <span>¥{order.costAmount?.toFixed(2) || "0.00"}</span>
+            </div>
+            <div className="col-span-2">
+              <span className="text-gray-500">维修内容: </span>
+              <span>{order.repairContent || "-"}</span>
+            </div>
+            <div className="col-span-2">
+              <span className="text-gray-500">材料使用: </span>
+              <span>{order.materialUsed || "-"}</span>
+            </div>
+          </div>
+          {order.repairEvidence && order.repairEvidence.length > 0 && (
+            <div className="mt-2 flex gap-2 flex-wrap">
+              {order.repairEvidence.map((ev, idx) => (
+                <span key={idx} className="text-xs bg-white border border-blue-200 px-2 py-1 rounded">
+                  {EVIDENCE_TYPE_LABELS[ev.type] || ev.type} - {ev.name}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function WorkOrderDetail() {
   const { id } = useParams();
@@ -47,6 +339,9 @@ export default function WorkOrderDetail() {
     customerSatisfaction: 5,
     visitEvidence: [],
   });
+
+  const currentUser = getCurrentUser();
+  const currentUserRole = currentUser?.role || "";
 
   const loadOrder = async () => {
     if (!id) return;
@@ -172,44 +467,30 @@ export default function WorkOrderDetail() {
     }
   };
 
-  const addEvidence = (type: "report" | "dispatch" | "visit") => {
-    const newEvidence: EvidenceItem = {
-      name: `证据${Date.now()}`,
-      url: "#",
-      type: "photo",
-    };
+  const handleResubmit = async () => {
+    if (!order) return;
+    setProcessing(true);
+    try {
+      const req: StatusUpdateRequest = {
+        workOrderId: order.id,
+        targetStatus: "pending_review",
+        version: order.version,
+        reason: "重新提交",
+        auditNote: "",
+        requiredEvidence: [],
+      };
 
-    if (type === "report") {
-      setReportForm({
-        ...reportForm,
-        reportEvidence: [...reportForm.reportEvidence, newEvidence],
+      const data = await apiRequest<WorkOrder>("/workorders/status", {
+        method: "POST",
+        body: JSON.stringify(req),
       });
-    } else if (type === "dispatch") {
-      setDispatchForm({
-        ...dispatchForm,
-        repairEvidence: [...dispatchForm.repairEvidence, newEvidence],
-      });
-    } else {
-      setVisitForm({
-        ...visitForm,
-        visitEvidence: [...visitForm.visitEvidence, newEvidence],
-      });
-    }
-  };
 
-  const removeEvidence = (type: "report" | "dispatch" | "visit", index: number) => {
-    if (type === "report") {
-      const arr = [...reportForm.reportEvidence];
-      arr.splice(index, 1);
-      setReportForm({ ...reportForm, reportEvidence: arr });
-    } else if (type === "dispatch") {
-      const arr = [...dispatchForm.repairEvidence];
-      arr.splice(index, 1);
-      setDispatchForm({ ...dispatchForm, repairEvidence: arr });
-    } else {
-      const arr = [...visitForm.visitEvidence];
-      arr.splice(index, 1);
-      setVisitForm({ ...visitForm, visitEvidence: arr });
+      setOrder(data);
+      alert("工单已重新提交审核");
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setProcessing(false);
     }
   };
 
@@ -257,6 +538,8 @@ export default function WorkOrderDetail() {
     return actions;
   };
 
+  const isResubmitVisible = order.status === "returned" && currentUserRole === "window_staff";
+
   return (
     <AppLayout>
       <div className="mb-6">
@@ -291,7 +574,16 @@ export default function WorkOrderDetail() {
               )}
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex gap-2 flex-wrap">
+              {isResubmitVisible && (
+                <button
+                  className="btn bg-orange-500 hover:bg-orange-600 text-white"
+                  onClick={handleResubmit}
+                  disabled={processing}
+                >
+                  🔄 重新提交
+                </button>
+              )}
               {availableStatusActions().length > 0 && (
                 <select
                   className="input !w-auto"
@@ -360,6 +652,15 @@ export default function WorkOrderDetail() {
               )}
             </div>
           </div>
+
+          {order.status === "returned" && currentUserRole === "window_staff" && (
+            <div className="mt-4 p-4 bg-orange-50 border border-orange-200 rounded-lg">
+              <div className="text-orange-700 font-medium mb-1">⚠️ 工单已被退回</div>
+              <div className="text-sm text-orange-600">
+                请补正材料后点击"重新提交"按钮，工单将重新进入待审核状态。
+              </div>
+            </div>
+          )}
 
           {!order.hasAllMaterials && order.missingMaterials && (
             <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
@@ -479,40 +780,13 @@ export default function WorkOrderDetail() {
                     </div>
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="label mb-0">证据材料 {reportForm.reportEvidence.length > 0 && `(${reportForm.reportEvidence.length})`}</label>
-                      {editing && (
-                        <button
-                          className="text-sm text-water-600 hover:text-water-800"
-                          onClick={() => addEvidence("report")}
-                        >
-                          + 添加证据
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      {reportForm.reportEvidence.map((ev, idx) => (
-                        <div key={idx} className="border border-gray-200 rounded-lg p-3 relative">
-                          <div className="text-sm font-medium">{ev.name}</div>
-                          <div className="text-xs text-gray-500 mt-1">类型: {ev.type}</div>
-                          {editing && (
-                            <button
-                              className="absolute top-2 right-2 text-red-500 text-sm"
-                              onClick={() => removeEvidence("report", idx)}
-                            >
-                              ✕
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {reportForm.reportEvidence.length === 0 && (
-                        <div className="col-span-3 text-center py-8 text-gray-400 border-2 border-dashed border-gray-200 rounded-lg">
-                          暂无证据材料
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <EvidenceEditor
+                    evidence={reportForm.reportEvidence}
+                    onChange={(items) => setReportForm({ ...reportForm, reportEvidence: items })}
+                    allowedTypes={EVIDENCE_TYPES.report}
+                    editing={editing}
+                    requiredTypes={REQUIRED_EVIDENCE.report}
+                  />
 
                   <div className="pt-4 border-t border-gray-200">
                     <div className="grid grid-cols-2 gap-4 text-sm">
@@ -531,6 +805,8 @@ export default function WorkOrderDetail() {
 
               {activeTab === "dispatch" && (
                 <div className="space-y-4">
+                  <PreviousModuleSummary order={order} module="dispatch" />
+
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="label">维修班组</label>
@@ -587,42 +863,13 @@ export default function WorkOrderDetail() {
                     </div>
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="label mb-0">
-                        维修证据 {dispatchForm.repairEvidence.length > 0 && `(${dispatchForm.repairEvidence.length})`}
-                      </label>
-                      {editing && (
-                        <button
-                          className="text-sm text-water-600 hover:text-water-800"
-                          onClick={() => addEvidence("dispatch")}
-                        >
-                          + 添加证据
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      {dispatchForm.repairEvidence.map((ev, idx) => (
-                        <div key={idx} className="border border-gray-200 rounded-lg p-3 relative">
-                          <div className="text-sm font-medium">{ev.name}</div>
-                          <div className="text-xs text-gray-500 mt-1">类型: {ev.type}</div>
-                          {editing && (
-                            <button
-                              className="absolute top-2 right-2 text-red-500 text-sm"
-                              onClick={() => removeEvidence("dispatch", idx)}
-                            >
-                              ✕
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {dispatchForm.repairEvidence.length === 0 && (
-                        <div className="col-span-3 text-center py-8 text-gray-400 border-2 border-dashed border-gray-200 rounded-lg">
-                          暂无维修证据
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <EvidenceEditor
+                    evidence={dispatchForm.repairEvidence}
+                    onChange={(items) => setDispatchForm({ ...dispatchForm, repairEvidence: items })}
+                    allowedTypes={EVIDENCE_TYPES.dispatch}
+                    editing={editing}
+                    requiredTypes={REQUIRED_EVIDENCE.dispatch}
+                  />
 
                   <div className="pt-4 border-t border-gray-200">
                     <div className="grid grid-cols-2 gap-4 text-sm">
@@ -641,6 +888,8 @@ export default function WorkOrderDetail() {
 
               {activeTab === "visit" && (
                 <div className="space-y-4">
+                  <PreviousModuleSummary order={order} module="visit" />
+
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="label">客户满意度</label>
@@ -687,42 +936,13 @@ export default function WorkOrderDetail() {
                     )}
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="label mb-0">
-                        回访证据 {visitForm.visitEvidence.length > 0 && `(${visitForm.visitEvidence.length})`}
-                      </label>
-                      {editing && (
-                        <button
-                          className="text-sm text-water-600 hover:text-water-800"
-                          onClick={() => addEvidence("visit")}
-                        >
-                          + 添加证据
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-3">
-                      {visitForm.visitEvidence.map((ev, idx) => (
-                        <div key={idx} className="border border-gray-200 rounded-lg p-3 relative">
-                          <div className="text-sm font-medium">{ev.name}</div>
-                          <div className="text-xs text-gray-500 mt-1">类型: {ev.type}</div>
-                          {editing && (
-                            <button
-                              className="absolute top-2 right-2 text-red-500 text-sm"
-                              onClick={() => removeEvidence("visit", idx)}
-                            >
-                              ✕
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {visitForm.visitEvidence.length === 0 && (
-                        <div className="col-span-3 text-center py-8 text-gray-400 border-2 border-dashed border-gray-200 rounded-lg">
-                          暂无回访证据
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <EvidenceEditor
+                    evidence={visitForm.visitEvidence}
+                    onChange={(items) => setVisitForm({ ...visitForm, visitEvidence: items })}
+                    allowedTypes={EVIDENCE_TYPES.visit}
+                    editing={editing}
+                    requiredTypes={REQUIRED_EVIDENCE.visit}
+                  />
 
                   <div className="pt-4 border-t border-gray-200">
                     <div className="grid grid-cols-2 gap-4 text-sm">

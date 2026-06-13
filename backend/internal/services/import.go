@@ -69,12 +69,25 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			OrderNo: item.OrderNo,
 		}
 
+		if strings.Contains(item.OriginalData, "overwrite=true") || strings.Contains(item.OriginalData, "force=true") {
+			res.Success = false
+			res.Message = "覆盖请求被拦截：不允许覆盖已有数据"
+			res.ExceptionCode = "OVERWRITE_BLOCKED"
+			_ = createException(tx, "", batchID, models.ExceptionImportConflict, "OVERWRITE_BLOCKED",
+				res.Message, "import", user)
+			_ = createAuditNote(tx, "", res.Message, user)
+			result.Items = append(result.Items, res)
+			failCount++
+			continue
+		}
+
 		if existingLedgers[item.LedgerNo] {
 			res.Success = false
 			res.Message = fmt.Sprintf("离线台账%s已存在，重复回填被拦截", item.LedgerNo)
 			res.ExceptionCode = "DUPLICATE_LEDGER"
 			_ = createException(tx, "", batchID, models.ExceptionDuplicate, "DUPLICATE_LEDGER",
 				res.Message, "import", user)
+			_ = createAuditNote(tx, "", fmt.Sprintf("批次导入失败：台账号%s重复回填被拦截", item.LedgerNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
@@ -86,6 +99,7 @@ func (s *ImportService) Import(req *models.ImportRequest, user *models.User) (*m
 			res.ExceptionCode = "ONLINE_OFFLINE_CONFLICT"
 			_ = createException(tx, "", batchID, models.ExceptionOnlineOffline, "ONLINE_OFFLINE_CONFLICT",
 				res.Message, "import", user)
+			_ = createAuditNote(tx, "", fmt.Sprintf("批次导入失败：工单号%s线上线下冲突被拦截", item.OrderNo), user)
 			result.Items = append(result.Items, res)
 			failCount++
 			continue
