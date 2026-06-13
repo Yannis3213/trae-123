@@ -38,6 +38,7 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
             file_url TEXT NOT NULL,
             uploaded_by TEXT NOT NULL,
             uploaded_at TEXT NOT NULL,
+            expire_date TEXT,
             FOREIGN KEY (record_id) REFERENCES follow_up_records(id)
         );
         "#
@@ -215,21 +216,36 @@ pub async fn seed_initial_data(pool: &SqlitePool) -> Result<()> {
 }
 
 async fn attach_seed_for(pool: &SqlitePool, rid: &str, status: &str, diag: &str, by: &str) -> Result<()> {
-    use chrono::Local;
+    use chrono::{Duration, Local, NaiveDate};
     use uuid::Uuid;
-    let now = Local::now().to_rfc3339();
+    let now = Local::now();
+    let today = now.date_naive();
 
-    let mut items: Vec<(String, String, String)> = Vec::new();
+    let mut items: Vec<(String, String, String, String, Option<String>)> = Vec::new();
+
+    let mk_expire = |days: i64| -> Option<String> {
+        Some((today + Duration::days(days)).format("%Y-%m-%d").to_string())
+    };
+
+    let ts_create = (now - Duration::days(14)).to_rfc3339();
+    let ts_submit = (now - Duration::days(12)).to_rfc3339();
+    let ts_review = (now - Duration::days(10)).to_rfc3339();
+    let ts_approve = (now - Duration::days(8)).to_rfc3339();
+
     items.push((
         "APPOINTMENT".into(),
         format!("预约单-{}.pdf", rid),
         format!("/uploads/{}/appt.pdf", rid),
+        ts_create.clone(),
+        mk_expire(90),
     ));
     if !matches!(status, "DRAFT") {
         items.push((
             "COURSE".into(),
             format!("疗程记录-{}.xlsx", rid),
             format!("/uploads/{}/course.xlsx", rid),
+            ts_submit.clone(),
+            mk_expire(30),
         ));
     }
     if matches!(status, "PENDING_APPROVAL" | "ARCHIVED" | "OVERDUE") {
@@ -237,6 +253,8 @@ async fn attach_seed_for(pool: &SqlitePool, rid: &str, status: &str, diag: &str,
             "FOLLOWUP_EFFECT".into(),
             format!("效果回访-{}.doc", rid),
             format!("/uploads/{}/effect.doc", rid),
+            ts_review.clone(),
+            mk_expire(180),
         ));
     }
     if matches!(status, "PENDING_REVIEW" | "RESUBMITTED" | "PENDING_APPROVAL" | "ARCHIVED") {
@@ -244,6 +262,8 @@ async fn attach_seed_for(pool: &SqlitePool, rid: &str, status: &str, diag: &str,
             "PRESCRIPTION".into(),
             format!("处方笺-{}.png", rid),
             format!("/uploads/{}/rx.png", rid),
+            ts_approve.clone(),
+            mk_expire(15),
         ));
     }
     if matches!(status, "ARCHIVED") {
@@ -251,24 +271,26 @@ async fn attach_seed_for(pool: &SqlitePool, rid: &str, status: &str, diag: &str,
             "MEDICAL".into(),
             format!("病历摘要-{}.pdf", rid),
             format!("/uploads/{}/med.pdf", rid),
+            ts_approve.clone(),
+            mk_expire(365),
         ));
     }
 
     if matches!(status, "PENDING_REVIEW") && diag.contains("支架") {
-        items.retain(|(_, _, u)| !u.contains("course"));
+        items.retain(|(_, _, u, _, _)| !u.contains("course"));
     }
     if matches!(status, "OVERDUE") && diag.contains("骨质疏松") {
-        items.retain(|(_, _, u)| !u.contains("effect"));
+        items.retain(|(_, _, u, _, _)| !u.contains("effect"));
     }
 
-    for (cat, fname, furl) in items {
+    for (cat, fname, furl, up_at, exp) in items {
         sqlx::query(
-            "INSERT INTO attachments (id, record_id, category, file_name, file_url, uploaded_by, uploaded_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO attachments (id, record_id, category, file_name, file_url, uploaded_by, uploaded_at, expire_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(Uuid::new_v4().to_string())
         .bind(rid).bind(cat).bind(fname).bind(furl)
-        .bind(by).bind(now.clone())
+        .bind(by).bind(up_at).bind(exp)
         .execute(pool).await?;
     }
 
@@ -287,62 +309,72 @@ async fn seed_process_records(pool: &SqlitePool, rid: &str, status: &str, create
     ].iter().cloned().collect();
 
     let mut order = 1;
-    let mut push = |action: &str, from_s: &str, to_s: &str, by: &str, comment: Option<&str>, days_ago: i64| -> Result<()> {
+
+    type InsTuple = (i64, String, String, String, String, String, String, Option<String>, String);
+
+    let mut push = |action: &str, from_s: &str, to_s: &str, by: &str, comment: Option<&str>, days_ago: i64| -> InsTuple {
         let (uname, urole) = users.get(by).unwrap_or(&("系统", "SYSTEM"));
         let ts = (t0 + Duration::days(days_ago)).to_rfc3339();
-        let q = "INSERT INTO process_records (id, record_id, step_order, action, from_status, to_status, operator_id, operator_name, operator_role, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        let _ = sqlx::query(q)
-            .bind(Uuid::new_v4().to_string()).bind(rid).bind(order)
-            .bind(action).bind(from_s).bind(to_s).bind(by).bind(*uname).bind(*urole)
-            .bind(comment).bind(ts).execute(pool);
+        let current_order = order;
         order += 1;
-        Ok(())
+        (current_order, action.to_string(), from_s.to_string(), to_s.to_string(), by.to_string(), uname.to_string(), urole.to_string(), comment.map(|s| s.to_string()), ts)
     };
+
+    let mut inserts: Vec<InsTuple> = Vec::new();
 
     match status {
         "DRAFT" => {
-            push("CREATE", "", "DRAFT", created_by, Some(&format!("初诊登记：{}", pname)), 0)?;
+            inserts.push(push("CREATE", "", "DRAFT", created_by, Some(&format!("初诊登记：{}", pname)), 0));
         }
         "PENDING_REVIEW" => {
-            push("CREATE", "", "DRAFT", "u_reg_01", Some("建档案"), 0)?;
-            push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", Some("资料齐备，提交审核"), 2)?;
+            inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", Some("建档案"), 0));
+            inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", Some("资料齐备，提交审核"), 2));
         }
         "RESUBMITTED" => {
-            push("CREATE", "", "DRAFT", "u_reg_01", None, 0)?;
-            push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 2)?;
-            push("REVIEW_RETURN", "PENDING_REVIEW", "RETURNED", "u_sup_01", Some("缺少肺功能报告，请补充"), 4)?;
-            push("RESUBMIT", "RETURNED", "RESUBMITTED", "u_reg_01", Some("已补充肺功能检查单"), 5)?;
+            inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", None, 0));
+            inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 2));
+            inserts.push(push("REVIEW_RETURN", "PENDING_REVIEW", "RETURNED", "u_sup_01", Some("缺少肺功能报告，请补充"), 4));
+            inserts.push(push("RESUBMIT", "RETURNED", "RESUBMITTED", "u_reg_01", Some("已补充肺功能检查单"), 5));
         }
         "PENDING_APPROVAL" => {
-            push("CREATE", "", "DRAFT", "u_reg_01", None, 0)?;
-            push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1)?;
-            push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", Some("审核通过，呈复核"), 3)?;
+            inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", None, 0));
+            inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1));
+            inserts.push(push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", Some("审核通过，呈复核"), 3));
         }
         "RETURNED" => {
-            push("CREATE", "", "DRAFT", "u_reg_01", None, 0)?;
-            push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1)?;
-            push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", None, 2)?;
-            push("APPROVE_RETURN", "PENDING_APPROVAL", "RETURNED", "u_rev_01", Some("甲功检验单过期，请3天内复查后补正"), 3)?;
+            inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", None, 0));
+            inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1));
+            inserts.push(push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", None, 2));
+            inserts.push(push("APPROVE_RETURN", "PENDING_APPROVAL", "RETURNED", "u_rev_01", Some("甲功检验单过期，请3天内复查后补正"), 3));
         }
         "ARCHIVED" => {
-            push("CREATE", "", "DRAFT", "u_reg_01", None, 0)?;
-            push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1)?;
-            push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", None, 2)?;
-            push("APPROVE_PASS", "PENDING_APPROVAL", "ARCHIVED", "u_rev_01", Some("已复核归档"), 4)?;
+            inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", None, 0));
+            inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1));
+            inserts.push(push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", None, 2));
+            inserts.push(push("APPROVE_PASS", "PENDING_APPROVAL", "ARCHIVED", "u_rev_01", Some("已复核归档"), 4));
         }
         "OVERDUE" => {
             if pname.contains("蒋") {
-                push("CREATE", "", "DRAFT", "u_reg_01", None, 0)?;
-                push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1)?;
-                push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", None, 3)?;
-                push("MARK_OVERDUE", "PENDING_APPROVAL", "OVERDUE", "u_sup_01", Some("超期未复核"), 9)?;
+                inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", None, 0));
+                inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1));
+                inserts.push(push("REVIEW_PASS", "PENDING_REVIEW", "PENDING_APPROVAL", "u_sup_01", None, 3));
+                inserts.push(push("MARK_OVERDUE", "PENDING_APPROVAL", "OVERDUE", "u_sup_01", Some("超期未复核"), 9));
             } else {
-                push("CREATE", "", "DRAFT", "u_reg_01", None, 0)?;
-                push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1)?;
-                push("MARK_OVERDUE", "PENDING_REVIEW", "OVERDUE", "u_reg_01", Some("超期未审核"), 11)?;
+                inserts.push(push("CREATE", "", "DRAFT", "u_reg_01", None, 0));
+                inserts.push(push("SUBMIT", "DRAFT", "PENDING_REVIEW", "u_reg_01", None, 1));
+                inserts.push(push("MARK_OVERDUE", "PENDING_REVIEW", "OVERDUE", "u_reg_01", Some("超期未审核"), 11));
             }
         }
         _ => {}
+    }
+
+    let q = "INSERT INTO process_records (id, record_id, step_order, action, from_status, to_status, operator_id, operator_name, operator_role, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    for (step_order, action, from_s, to_s, by, uname, urole, comment, ts) in inserts {
+        sqlx::query(q)
+            .bind(Uuid::new_v4().to_string()).bind(rid).bind(step_order)
+            .bind(action).bind(from_s).bind(to_s).bind(by).bind(uname).bind(urole)
+            .bind(comment).bind(ts)
+            .execute(pool).await?;
     }
 
     Ok(())

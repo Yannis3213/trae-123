@@ -86,8 +86,18 @@ export default function App() {
 
   useEffect(() => {
     if (!detailId) { setDetail(null); return; }
-    api.recordDetail(detailId).then((r) => r.data && setDetail(r.data as RecordDetail));
-  }, [detailId, refreshTick]);
+    api.recordDetail(detailId, { role: curRole, user_id: curUserId }).then((r) => {
+      if (r.data) {
+        setDetail(r.data as RecordDetail);
+        const perm = (r.data as RecordDetail).permission;
+        if (perm && !perm.can_view && perm.denied_reason) {
+          showToast(perm.denied_reason, false);
+        }
+      } else if (r.code !== 0) {
+        showToast(r.message || '记录不存在或无权查看', false);
+      }
+    });
+  }, [detailId, refreshTick, curRole, curUserId]);
 
   const showToast = (msg: string, ok = true) => {
     setToast({ msg, ok });
@@ -111,7 +121,7 @@ export default function App() {
     } else {
       showToast(r.message || '操作失败', false);
       setTimeout(() => {
-        api.recordDetail(id).then((rd) => rd.data && setDetail(rd.data as RecordDetail));
+        api.recordDetail(id, { role: curRole, user_id: curUserId }).then((rd) => rd.data && setDetail(rd.data as RecordDetail));
       }, 200);
     }
   };

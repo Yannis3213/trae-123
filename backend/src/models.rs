@@ -48,6 +48,7 @@ pub struct Attachment {
     pub file_url: String,
     pub uploaded_by: String,
     pub uploaded_at: DateTime<Local>,
+    pub expire_date: Option<String>,
 }
 
 pub const ATCH_APPOINTMENT: &str = "APPOINTMENT";
@@ -149,19 +150,56 @@ pub struct RecordDetail {
     pub audit_notes: Vec<AuditNote>,
     pub exceptions: Vec<ExceptionLog>,
     pub evidence_summary: EvidenceSummary,
+    pub permission: PermissionResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionResult {
+    pub can_view: bool,
+    pub can_act: bool,
+    pub denied_reason: Option<String>,
+    pub allowed_actions: Vec<String>,
+}
+
+impl Default for PermissionResult {
+    fn default() -> Self {
+        PermissionResult { can_view: true, can_act: false, denied_reason: None, allowed_actions: vec![] }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EvidenceItem {
+    pub has: bool,
+    pub note: String,
+    pub ok: bool,
+    pub uploaded_at: Option<String>,
+    pub expire_date: Option<String>,
+    pub days_remaining: Option<i64>,
+    pub days_since_upload: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct EvidenceSummary {
     pub has_appointment: bool,
     pub appointment_note: String,
+    pub appointment: EvidenceItem,
     pub has_course: bool,
     pub course_deadline_ok: bool,
     pub course_note: String,
+    pub course: EvidenceItem,
     pub has_followup_effect: bool,
     pub followup_note: String,
+    pub followup_effect: EvidenceItem,
     pub has_prescription: bool,
     pub prescription_note: String,
+    pub prescription: EvidenceItem,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvidenceValidateResult {
+    pub ok: bool,
+    pub failed_items: Vec<String>,
+    pub details: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

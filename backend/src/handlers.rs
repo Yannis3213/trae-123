@@ -155,19 +155,19 @@ async fn list_records(
         qb.fetch_all(pool).await.unwrap_or_default()
     };
 
-    let cats_by_rec: std::collections::HashMap<String, Vec<String>> = {
-        let mut m: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let cats_by_rec: std::collections::HashMap<String, Vec<Attachment>> = {
+        let mut m: std::collections::HashMap<String, Vec<Attachment>> = std::collections::HashMap::new();
         for a in atts {
-            m.entry(a.record_id.clone()).or_default().push(a.category.clone());
+            m.entry(a.record_id.clone()).or_default().push(a);
         }
         m
     };
 
     let list: Vec<RecordListItem> = filtered.into_iter().map(|r| {
-        let cats = cats_by_rec.get(&r.id).cloned().unwrap_or_default();
+        let rec_atts = cats_by_rec.get(&r.id).cloned().unwrap_or_default();
         RecordListItem {
             warn: warn_for_record(&r),
-            evidence: compute_evidence(&cats),
+            evidence: compute_evidence(&rec_atts, &r.next_follow_up_date),
             record: r,
         }
     }).collect();
@@ -199,9 +199,12 @@ async fn create_record_handler(
 async fn get_record_detail(
     state: web::Data<AppState>,
     path: web::Path<String>,
+    q: web::Query<ListQuery>,
 ) -> impl Responder {
     let pool = &state.pool;
     let id = path.into_inner();
+    let role = q.role.clone().unwrap_or_default();
+    let user_id = q.user_id.clone().unwrap_or_default();
 
     let rec: Option<FollowUpRecord> = sqlx::query_as::<_, FollowUpRecord>(
         "SELECT * FROM follow_up_records WHERE id = ?"
@@ -211,6 +214,33 @@ async fn get_record_detail(
         Some(r) => r,
         None => return HttpResponse::Ok().json(ApiResp::<RecordDetail>::err(4004, "记录不存在")),
     };
+
+    let view_check = if !role.is_empty() && !user_id.is_empty() {
+        can_view_record(&role, &rec.status, rec.current_responsible_role.as_deref(), &rec.created_by, &user_id)
+    } else {
+        PermissionCheck { allowed: true, message: "".into() }
+    };
+
+    let urole = if !role.is_empty() {
+        Some(role.clone())
+    } else {
+        user_role(&user_id)
+    };
+
+    let mut allowed_actions: Vec<String> = Vec::new();
+    if view_check.allowed {
+        if let Some(ur) = &urole {
+            for act in ["SUBMIT", "REVIEW_PASS", "REVIEW_RETURN", "RESUBMIT",
+                         "APPROVE_PASS", "APPROVE_RETURN", "ARCHIVE"] {
+                let act_perm = can_act_on(act, ur, &rec.status,
+                    rec.current_responsible_role.as_deref(),
+                    rec.current_handler.as_deref(), &user_id);
+                if act_perm.allowed {
+                    allowed_actions.push(act.to_string());
+                }
+            }
+        }
+    }
 
     let atts: Vec<Attachment> = sqlx::query_as::<_, Attachment>(
         "SELECT * FROM attachments WHERE record_id = ? ORDER BY uploaded_at"
@@ -228,15 +258,21 @@ async fn get_record_detail(
         "SELECT * FROM exception_logs WHERE record_id = ? ORDER BY created_at DESC"
     ).bind(&id).fetch_all(pool).await.unwrap_or_default();
 
-    let cats: Vec<String> = atts.iter().map(|a| a.category.clone()).collect();
+    let permission = PermissionResult {
+        can_view: view_check.allowed,
+        can_act: !allowed_actions.is_empty(),
+        denied_reason: if view_check.allowed { None } else { Some(view_check.message) },
+        allowed_actions,
+    };
 
     HttpResponse::Ok().json(ApiResp::ok(RecordDetail {
-        evidence_summary: compute_evidence(&cats),
+        evidence_summary: compute_evidence(&atts, &rec.next_follow_up_date),
         record: rec,
         attachments: atts,
         process_records: procs,
         audit_notes: notes,
         exceptions: excs,
+        permission,
     }))
 }
 

@@ -57,40 +57,31 @@ pub async fn transition(
             return Ok(TransitionResult { success: false, error: Some(perm.message), new_status: None, new_version: None, process_id: None });
         }
 
-        let existing_cats: Vec<String> = sqlx::query_scalar::<_, String>(
-            "SELECT DISTINCT category FROM attachments WHERE record_id = ?"
+        let existing_attachments: Vec<Attachment> = sqlx::query_as::<_, Attachment>(
+            "SELECT * FROM attachments WHERE record_id = ? ORDER BY uploaded_at ASC"
         ).bind(record_id).fetch_all(&mut *tx).await?;
 
-        let mut cats = existing_cats.clone();
-        for a in new_attachments {
-            cats.push(a.category.clone());
-        }
-        cats.sort();
-        cats.dedup();
-
-        let evidence = compute_evidence(&cats);
-        let required = required_evidence_for_action(action);
-        for req in required {
-            let ok = match req {
-                ATCH_APPOINTMENT => evidence.has_appointment,
-                ATCH_COURSE => evidence.has_course,
-                ATCH_FOLLOWUP_EFFECT => evidence.has_followup_effect,
-                ATCH_PRESCRIPTION => evidence.has_prescription,
-                _ => true,
-            };
-            if !ok {
-                let msg = format!("缺证据：{}需要{}材料", action_label(action), attachment_category_name(req));
-                log_exception(&mut tx, record_id, "MISSING_EVIDENCE", &msg, operator_id, &urole, action, batch_id).await?;
-                return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
-            }
+        let mut all_attachments = existing_attachments.clone();
+        let now_ts = Local::now();
+        for (i, a) in new_attachments.iter().enumerate() {
+            all_attachments.push(Attachment {
+                id: Uuid::new_v4().to_string(),
+                record_id: record_id.to_string(),
+                category: a.category.clone(),
+                file_name: a.file_name.clone(),
+                file_url: a.file_url.clone(),
+                uploaded_by: operator_id.to_string(),
+                uploaded_at: now_ts + Duration::seconds(i as i64),
+                expire_date: None,
+            });
         }
 
-        if matches!(action, "REVIEW_PASS" | "APPROVE_PASS") {
-            if action == "APPROVE_PASS" && !evidence.course_deadline_ok {
-                let msg: String = "疗程记录已超时限，需重新确认".to_string();
-                log_exception(&mut tx, record_id, "COURSE_EXPIRED", &msg, operator_id, &urole, action, batch_id).await?;
-                return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
-            }
+        let evidence = compute_evidence(&all_attachments, &rec.next_follow_up_date);
+        let ev_chk = validate_evidence_for_action(&all_attachments, action, &rec.next_follow_up_date);
+        if !ev_chk.ok {
+            let msg = format!("证据校验失败：{}", ev_chk.details.join("；"));
+            log_exception(&mut tx, record_id, "EVIDENCE_CHECK_FAILED", &msg, operator_id, &urole, action, batch_id).await?;
+            return Ok(TransitionResult { success: false, error: Some(msg), new_status: None, new_version: None, process_id: None });
         }
 
         let (from_status, to_status, new_resp_role, new_handler) = match action {
@@ -171,11 +162,20 @@ pub async fn transition(
         .execute(&mut *tx).await?;
 
         for a in new_attachments {
+            use chrono::{Duration, NaiveDate};
+            let exp = match a.category.as_str() {
+                ATCH_APPOINTMENT => Some((Local::now().date_naive() + Duration::days(90)).format("%Y-%m-%d").to_string()),
+                ATCH_COURSE => Some((Local::now().date_naive() + Duration::days(30)).format("%Y-%m-%d").to_string()),
+                ATCH_FOLLOWUP_EFFECT => Some((Local::now().date_naive() + Duration::days(180)).format("%Y-%m-%d").to_string()),
+                ATCH_PRESCRIPTION => Some((Local::now().date_naive() + Duration::days(15)).format("%Y-%m-%d").to_string()),
+                ATCH_MEDICAL => Some((Local::now().date_naive() + Duration::days(365)).format("%Y-%m-%d").to_string()),
+                _ => None,
+            };
             sqlx::query(
-                "INSERT INTO attachments (id, record_id, category, file_name, file_url, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO attachments (id, record_id, category, file_name, file_url, uploaded_by, uploaded_at, expire_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             )
             .bind(Uuid::new_v4().to_string()).bind(record_id).bind(&a.category).bind(&a.file_name).bind(&a.file_url)
-            .bind(operator_id).bind(now.to_rfc3339())
+            .bind(operator_id).bind(now.to_rfc3339()).bind(exp)
             .execute(&mut *tx).await?;
         }
 

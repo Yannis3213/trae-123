@@ -60,16 +60,37 @@ export interface WarnInfo {
   deadline_type: string;
 }
 
+export interface EvidenceItem {
+  has: boolean;
+  note: string;
+  ok: boolean;
+  uploaded_at?: string;
+  expire_date?: string;
+  days_remaining?: number;
+  days_since_upload?: number;
+}
+
 export interface EvidenceSummary {
   has_appointment: boolean;
   appointment_note: string;
+  appointment: EvidenceItem;
   has_course: boolean;
   course_deadline_ok: boolean;
   course_note: string;
+  course: EvidenceItem;
   has_followup_effect: boolean;
   followup_note: string;
+  followup_effect: EvidenceItem;
   has_prescription: boolean;
   prescription_note: string;
+  prescription: EvidenceItem;
+}
+
+export interface PermissionResult {
+  can_view: boolean;
+  can_act: boolean;
+  denied_reason?: string;
+  allowed_actions: string[];
 }
 
 export interface FollowUpRecord {
@@ -108,6 +129,7 @@ export interface Attachment {
   file_url: string;
   uploaded_by: string;
   uploaded_at: string;
+  expire_date?: string | null;
 }
 
 export interface ProcessRecord {
@@ -152,6 +174,7 @@ export interface RecordDetail {
   audit_notes: AuditNote[];
   exceptions: ExceptionLog[];
   evidence_summary: EvidenceSummary;
+  permission: PermissionResult;
 }
 
 export interface StatsResult {

@@ -23,24 +23,23 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
   const [submitting, setSubmitting] = useState(false);
   const r = detail.record;
   const ev: EvidenceSummary = detail.evidence_summary || detail.evidence;
+  const perm = detail.permission || { can_view: true, can_act: false, denied_reason: null, allowed_actions: [] };
 
-  const actionsByRole: Record<string, any[]> = {
-    REGISTRAR: [
-      { k: 'SUBMIT', label: '提交审核', need: ['DRAFT', 'RETURNED'], color: '#2563eb', req: true },
-      { k: 'RESUBMIT', label: '重新提交（补正后）', need: ['RETURNED'], color: '#7c3aed', req: false },
-    ],
-    SUPERVISOR: [
-      { k: 'REVIEW_PASS', label: '审核通过 → 待复核', need: ['PENDING_REVIEW', 'RESUBMITTED'], color: '#10b981', req: true },
-      { k: 'REVIEW_RETURN', label: '审核退回补正', need: ['PENDING_REVIEW', 'RESUBMITTED'], color: '#dc2626', req: false },
-    ],
-    REVIEWER: [
-      { k: 'APPROVE_PASS', label: '复核通过 → 归档', need: ['PENDING_APPROVAL'], color: '#10b981', req: true },
-      { k: 'APPROVE_RETURN', label: '复核退回补正', need: ['PENDING_APPROVAL'], color: '#dc2626', req: false },
-    ],
-    RECEPTION: [], PHYSICIAN: [], PHARMACY: [],
+  const actionConfigs: Record<string, { label: string; color: string; need_comment?: boolean }> = {
+    SUBMIT: { label: '提交审核', color: '#2563eb' },
+    RESUBMIT: { label: '重新提交（补正后）', color: '#7c3aed' },
+    REVIEW_PASS: { label: '审核通过 → 待复核', color: '#10b981' },
+    REVIEW_RETURN: { label: '审核退回补正', color: '#dc2626', need_comment: true },
+    APPROVE_PASS: { label: '复核通过 → 归档', color: '#10b981' },
+    APPROVE_RETURN: { label: '复核退回补正', color: '#dc2626', need_comment: true },
+    ARCHIVE: { label: '归档', color: '#059669' },
   };
 
-  const available = (actionsByRole[curRole] || []).filter((a) => a.need.includes(r.status));
+  const allowed_actions = perm.allowed_actions || [];
+  const available = allowed_actions.map((k: string) => ({
+    k,
+    ...actionConfigs[k],
+  })).filter(Boolean);
 
   const addAtt = () => {
     setNewAtts([...newAtts, { category: 'APPOINTMENT', file_name: '', file_url: `/uploads/${r.id}/att-${Date.now()}` }]);
@@ -54,7 +53,8 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
 
   const run = async () => {
     if (!action) return;
-    if ((action === 'REVIEW_RETURN' || action === 'APPROVE_RETURN') && !comment.trim()) {
+    const cfg = actionConfigs[action] || {};
+    if (cfg.need_comment && !comment.trim()) {
       alert('退回操作必须填写补正原因');
       return;
     }
@@ -62,6 +62,23 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
     try {
       await onAction(r.id, action, comment || undefined, newAtts.length ? newAtts : undefined);
     } finally { setSubmitting(false); }
+  };
+
+  const evRow = (key: 'appointment' | 'course' | 'prescription' | 'followup_effect', cat: string, label: string) => {
+    const item = ev?.[key];
+    if (!item) return null;
+    return (
+      <EvidenceRow
+        ok={item.ok}
+        cat={cat}
+        note={item.note}
+        label={label}
+        uploadedAt={item.uploaded_at}
+        expireDate={item.expire_date}
+        daysRemaining={item.days_remaining}
+        daysSince={item.days_since_upload}
+      />
+    );
   };
 
   return (
@@ -208,6 +225,11 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
                           borderRadius: 3,
                         }}>{ATTCH_CAT[a.category] || a.category}</span>
                         <span>{a.uploaded_by}</span>
+                        {a.expire_date && (
+                          <span style={{
+                            color: '#f59e0b', fontWeight: 500,
+                          }}>有效期至 {a.expire_date}</span>
+                        )}
                       </div>
                       <div style={{ color: '#94a3b8', fontSize: 10, marginTop: 2 }}>{fmtDate(a.uploaded_at)}</div>
                     </div>
@@ -218,17 +240,22 @@ export default function DetailModal({ detail, onClose, curRole, curUser, onActio
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 0 }}>
+            {perm && !perm.can_view && perm.denied_reason && (
+              <div style={{
+                padding: 14, borderRadius: 8, background: '#fef2f2',
+                border: '1px solid #fca5a5', color: '#991b1b',
+                fontSize: 13, fontWeight: 500,
+              }}>
+                🚫 <b>无权查看：</b>{perm.denied_reason}
+              </div>
+            )}
             <div style={panelStyle}>
               <div style={secTitle}>🔍 证据摘要（接口校验项）</div>
               <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {ev && (
-                  <>
-                    <EvidenceRow ok={ev.has_appointment} cat="APPOINTMENT" note={ev.appointment_note} label="复诊预约材料" />
-                    <EvidenceRow ok={ev.has_course} cat="COURSE" note={ev.course_note} sub={!ev.course_deadline_ok ? '⚠️ 疗程时限超时' : ''} label="疗程记录" />
-                    <EvidenceRow ok={ev.has_prescription} cat="PRESCRIPTION" note={ev.prescription_note} label="处方笺（药房确认）" />
-                    <EvidenceRow ok={ev.has_followup_effect} cat="FOLLOWUP_EFFECT" note={ev.followup_note} label="效果回访证据" />
-                  </>
-                )}
+                {evRow('appointment', 'APPOINTMENT', '复诊预约材料')}
+                {evRow('course', 'COURSE', '疗程记录')}
+                {evRow('prescription', 'PRESCRIPTION', '处方笺（药房确认）')}
+                {evRow('followup_effect', 'FOLLOWUP_EFFECT', '效果回访证据')}
               </div>
             </div>
 
@@ -429,7 +456,7 @@ function TimelineItem({ p, last }: any) {
   );
 }
 
-function EvidenceRow({ ok, cat, note, sub, label }: any) {
+function EvidenceRow({ ok, cat, note, label, uploadedAt, expireDate, daysRemaining, daysSince }: any) {
   return (
     <div style={{
       display: 'flex', gap: 10, alignItems: 'flex-start',
@@ -447,7 +474,21 @@ function EvidenceRow({ ok, cat, note, sub, label }: any) {
           {label || ATTCH_CAT[cat] || cat}
         </div>
         <div style={{ fontSize: 11, color: '#374151', marginTop: 2 }}>{note}</div>
-        {sub && <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 2, fontWeight: 500 }}>{sub}</div>}
+        {(uploadedAt || expireDate) && (
+          <div style={{ fontSize: 10, color: '#6b7280', marginTop: 3, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {uploadedAt && <span>上传：{fmtDate(uploadedAt)}</span>}
+            {typeof daysSince === 'number' && <span>已上传 {daysSince} 天</span>}
+            {expireDate && <span>有效期至：{expireDate}</span>}
+            {typeof daysRemaining === 'number' && (
+              <span style={{
+                color: daysRemaining < 0 ? '#dc2626' : daysRemaining <= 3 ? '#f59e0b' : '#6b7280',
+                fontWeight: 500,
+              }}>
+                {daysRemaining < 0 ? `已过期 ${-daysRemaining} 天` : `剩余 ${daysRemaining} 天`}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
