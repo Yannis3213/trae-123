@@ -49,6 +49,35 @@ function getRecordWithDetails(id) {
   `).get(id);
 }
 
+function computeNextHandlerRole(record) {
+  if (record.status === 'archived') return null;
+  if (record.status === 'draft') return 'optometrist';
+  if (record.status === 'pending_review') {
+    const lastProcessing = db.prepare(`
+      SELECT operator_role, to_status 
+      FROM processing_records 
+      WHERE record_id = ? 
+      ORDER BY id DESC LIMIT 1
+    `).get(record.id);
+    
+    if (record.anomaly_handler_role) {
+      return record.anomaly_handler_role;
+    }
+    
+    if (lastProcessing && lastProcessing.operator_role === 'ophthalmologist' && lastProcessing.to_status === 'pending_review') {
+      return 'operation_supervisor';
+    }
+    return 'ophthalmologist';
+  }
+  return null;
+}
+
+function enrichRecord(record) {
+  if (!record) return record;
+  record.next_handler_role = computeNextHandlerRole(record);
+  return record;
+}
+
 function validateAndProcessRecord(recordId, action, remark, anomaly_reason, evidenceIds, version, user) {
   const record = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(recordId);
   if (!record) {
@@ -235,7 +264,7 @@ function validateAndProcessRecord(recordId, action, remark, anomaly_reason, evid
 
   transaction();
 
-  const updated = db.prepare('SELECT * FROM examination_records WHERE id = ?').get(recordId);
+  const updated = enrichRecord(db.prepare('SELECT * FROM examination_records WHERE id = ?').get(recordId));
   return { success: true, message: '操作成功', data: updated };
 }
 
@@ -291,7 +320,7 @@ router.get('/', (req, res) => {
   sql += ' LIMIT ? OFFSET ?';
   params.push(parseInt(pageSize), parseInt(offset));
 
-  const records = db.prepare(sql).all(...params);
+  const records = db.prepare(sql).all(...params).map(enrichRecord);
 
   res.json({
     code: 200,
@@ -340,6 +369,7 @@ router.get('/:id', (req, res) => {
 
   record.attachments = attachments;
   record.processingHistory = processingRecords;
+  enrichRecord(record);
 
   res.json({
     code: 200,

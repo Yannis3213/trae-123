@@ -107,7 +107,7 @@
     try {
       const formData = {
         anomaly_reason: anomalyReason || null,
-        remarks: remarks || null,
+        remark: remarks || null,
         version: record?.version || 1,
         evidenceIds: uploadedEvidences.map(e => e.id)
       };

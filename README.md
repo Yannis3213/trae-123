@@ -237,7 +237,7 @@ GET /api/exception-reasons     # 获取异常原因列表
 ### 5. 接口越权测试
 ```bash
 # 使用验光师token尝试归档（应返回403）
-curl -X POST http://localhost:81010/api/records/1/process \
+curl -X POST http://localhost:18010/api/records/1/process \
   -H "Authorization: Bearer {optometrist_token}" \
   -H "Content-Type: application/json" \
   -d '{"action":"archive","version":1}'
@@ -246,7 +246,7 @@ curl -X POST http://localhost:81010/api/records/1/process \
 ### 6. 重复提交测试
 ```bash
 # 5秒内重复提交相同请求（应返回429）
-curl -X POST http://localhost:81010/api/records/1/process \
+curl -X POST http://localhost:18010/api/records/1/process \
   -H "Authorization: Bearer {token}" \
   -H "Content-Type: application/json" \
   -d '{"action":"verify","version":1}'
@@ -255,7 +255,7 @@ curl -X POST http://localhost:81010/api/records/1/process \
 ### 7. 版本冲突测试
 ```bash
 # 使用旧版本号提交（应返回409）
-curl -X POST http://localhost:81010/api/records/1/process \
+curl -X POST http://localhost:18010/api/records/1/process \
   -H "Authorization: Bearer {token}" \
   -H "Content-Type: application/json" \
   -d '{"action":"verify","version":1}'  # 当前版本已为2
@@ -264,7 +264,7 @@ curl -X POST http://localhost:81010/api/records/1/process \
 ### 8. 缺证据测试
 ```bash
 # 提交复核但未上传登记材料（应返回400）
-curl -X POST http://localhost:81010/api/records/1/process \
+curl -X POST http://localhost:18010/api/records/1/process \
   -H "Authorization: Bearer {token}" \
   -H "Content-Type: application/json" \
   -d '{"action":"submit","version":1}'

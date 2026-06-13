@@ -125,7 +125,7 @@
           {detail.record_no} - {detail.patient_name}
         </h2>
         <div class="record-meta">
-          <span class="status-badge {detail.status}">{STATUS_LABELS[detail.status]}</span>
+          <span class="status-badge" class:status-draft={detail.status === 'draft'} class:status-pending={detail.status === 'pending_review'} class:status-archived={detail.status === 'archived'}>{STATUS_LABELS[detail.status]}</span>
           {#if detail.is_overdue}
             <span class="status-badge overdue">已逾期</span>
           {/if}
@@ -214,7 +214,7 @@
             </div>
             <div class="info-item">
               <label>当前状态</label>
-              <span class="status-badge {detail.status}">{STATUS_LABELS[detail.status]}</span>
+              <span class="status-badge" class:status-draft={detail.status === 'draft'} class:status-pending={detail.status === 'pending_review'} class:status-archived={detail.status === 'archived'}>{STATUS_LABELS[detail.status]}</span>
             </div>
             <div class="info-item">
               <label>当前处理人</label>
@@ -226,7 +226,7 @@
             </div>
             <div class="info-item">
               <label>截止日期</label>
-              <span class:{"due-warning": getDueStatus(detail.deadline) === 'warning'} class:{"due-overdue": getDueStatus(detail.deadline) === 'overdue'}>
+              <span class:due-warning={getDueStatus(detail.deadline) === 'warning'} class:due-overdue={getDueStatus(detail.deadline) === 'overdue'}>
                 {formatDate(detail.deadline)}
                 {#if getDueStatus(detail.deadline) !== 'normal'}
                   <span class="due-tag">({DUE_STATUS_LABELS[getDueStatus(detail.deadline)]})</span>
@@ -362,17 +362,17 @@
     font-weight: 500;
   }
 
-  .status-badge.draft {
+  .status-badge.status-draft {
     background: #fef3c7;
     color: #92400e;
   }
 
-  .status-badge.pending_review {
+  .status-badge.status-pending {
     background: #dbeafe;
     color: #1e40af;
   }
 
-  .status-badge.archived {
+  .status-badge.status-archived {
     background: #d1fae5;
     color: #065f46;
   }
