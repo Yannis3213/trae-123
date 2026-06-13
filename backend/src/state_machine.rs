@@ -320,10 +320,48 @@ pub async fn create_record(
 
     if let Some(atts) = &req.attachments {
         for a in atts {
+            use chrono::{Duration, NaiveDate};
+            let exp = match a.category.as_str() {
+                ATCH_APPOINTMENT => Some((Local::now().date_naive() + Duration::days(90)).format("%Y-%m-%d").to_string()),
+                ATCH_COURSE => Some((Local::now().date_naive() + Duration::days(30)).format("%Y-%m-%d").to_string()),
+                ATCH_FOLLOWUP_EFFECT => Some((Local::now().date_naive() + Duration::days(180)).format("%Y-%m-%d").to_string()),
+                ATCH_PRESCRIPTION => Some((Local::now().date_naive() + Duration::days(15)).format("%Y-%m-%d").to_string()),
+                ATCH_MEDICAL => Some((Local::now().date_naive() + Duration::days(365)).format("%Y-%m-%d").to_string()),
+                _ => None,
+            };
             sqlx::query(
-                "INSERT INTO attachments (id, record_id, category, file_name, file_url, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO attachments (id, record_id, category, file_name, file_url, uploaded_by, uploaded_at, expire_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
             )
             .bind(Uuid::new_v4().to_string()).bind(&id).bind(&a.category).bind(&a.file_name).bind(&a.file_url)
+            .bind(&req.operator_id).bind(now.to_rfc3339()).bind(exp)
+            .execute(pool).await?;
+        }
+
+        if !atts.is_empty() {
+            let cat_names: Vec<String> = atts.iter().map(|a| {
+                let cn = match a.category.as_str() {
+                    ATCH_APPOINTMENT => "预约凭证",
+                    ATCH_COURSE => "疗程记录",
+                    ATCH_FOLLOWUP_EFFECT => "复诊疗效",
+                    ATCH_PRESCRIPTION => "处方笺",
+                    ATCH_MEDICAL => "病历",
+                    _ => "其他",
+                };
+                let exp = match a.category.as_str() {
+                    ATCH_APPOINTMENT => (Local::now().date_naive() + chrono::Duration::days(90)).format("%Y-%m-%d").to_string(),
+                    ATCH_COURSE => (Local::now().date_naive() + chrono::Duration::days(30)).format("%Y-%m-%d").to_string(),
+                    ATCH_FOLLOWUP_EFFECT => (Local::now().date_naive() + chrono::Duration::days(180)).format("%Y-%m-%d").to_string(),
+                    ATCH_PRESCRIPTION => (Local::now().date_naive() + chrono::Duration::days(15)).format("%Y-%m-%d").to_string(),
+                    ATCH_MEDICAL => (Local::now().date_naive() + chrono::Duration::days(365)).format("%Y-%m-%d").to_string(),
+                    _ => "无".into(),
+                };
+                format!("{}（{}，有效期至 {}）", a.file_name, cn, exp)
+            }).collect();
+            let note = format!("上传 {} 个附件：{}", atts.len(), cat_names.join("；"));
+            sqlx::query(
+                "INSERT INTO audit_notes (id, record_id, note_type, content, operator_id, created_at) VALUES (?, ?, 'ATTACHMENT_NOTE', ?, ?, ?)"
+            )
+            .bind(Uuid::new_v4().to_string()).bind(&id).bind(&note)
             .bind(&req.operator_id).bind(now.to_rfc3339())
             .execute(pool).await?;
         }

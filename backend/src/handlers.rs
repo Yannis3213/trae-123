@@ -163,13 +163,13 @@ async fn list_records(
         m
     };
 
-    let list: Vec<RecordListItem> = filtered.into_iter().map(|r| {
+    let mut list: Vec<RecordListItem> = filtered.into_iter().map(|r| {
         let rec_atts = cats_by_rec.get(&r.id).cloned().unwrap_or_default();
         let mut can_act = false;
         let mut denied_reason: Option<String> = None;
         if !role.is_empty() && !user_id.is_empty() {
             let actions = ["SUBMIT", "REVIEW_PASS", "REVIEW_RETURN", "RESUBMIT",
-                "APPROVE_PASS", "APPROVE_RETURN", "ARCHIVE"];
+                "APPROVE_PASS", "APPROVE_RETURN", "ARCHIVE", "BATCH_OVERDUE_PUSH"];
             for act in actions {
                 let p = can_act_on(act, &role, &r.status,
                     r.current_responsible_role.as_deref(),
@@ -190,6 +190,8 @@ async fn list_records(
             denied_reason: if can_act { None } else { denied_reason },
         }
     }).collect();
+
+    list.retain(|item| item.can_act);
 
     let total = list.len() as u32;
     let page = q.page.unwrap_or(1);

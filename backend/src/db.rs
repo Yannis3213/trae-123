@@ -212,6 +212,26 @@ pub async fn seed_initial_data(pool: &SqlitePool) -> Result<()> {
         seed_process_records(pool, id, status, created_by, name).await?;
     }
 
+    sqlx::query(
+        "UPDATE follow_up_records SET current_handler = ? WHERE id = ?"
+    ).bind("u_sup_02").bind("REC_PENDREV_002").execute(pool).await?;
+
+    sqlx::query(
+        "UPDATE follow_up_records SET current_handler = ? WHERE id = ?"
+    ).bind("u_rev_02").bind("REC_PENDAPP_001").execute(pool).await?;
+
+    sqlx::query(
+        "UPDATE follow_up_records SET current_handler = ?, current_responsible_role = ? WHERE id = ?"
+    ).bind("u_sup_02").bind(ROLE_SUPERVISOR).bind("REC_ODUE_002").execute(pool).await?;
+
+    sqlx::query(
+        "UPDATE process_records SET operator_id = ?, operator_name = ? WHERE record_id = ? AND step_order = ?"
+    ).bind("u_sup_02").bind("赵主管").bind("REC_PENDREV_002").bind(2).execute(pool).await?;
+
+    sqlx::query(
+        "UPDATE process_records SET operator_id = ?, operator_name = ? WHERE record_id = ? AND action = ?"
+    ).bind("u_rev_02").bind("刘主任").bind("REC_PENDAPP_001").bind("REVIEW_PASS").execute(pool).await?;
+
     Ok(())
 }
 
