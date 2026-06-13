@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/web-manifest-combined.json",
+  "name": "高校实验室-月底集中处理仪器借用单系统",
+  "short_name": "实验室借用单系统",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#fff",
+  "description": "月底集中处理高校实验室仪器借用单的办理系统",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

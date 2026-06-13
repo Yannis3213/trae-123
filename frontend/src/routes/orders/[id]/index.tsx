@@ -1,0 +1,508 @@
+import { component$, useContext, useSignal, useStore, $, useTask$, useVisibleTask$ } from '@builder.io/qwik';
+import { useNavigate, useLocation, type DocumentHead } from '@builder.io/qwik-city';
+import { api, clearAuth, getToken, type OrderDetail, type Attachment } from '~/api';
+import { AppContext } from '../layout';
+import AppShell from '~/components/AppShell';
+import dayjs from 'dayjs';
+
+const STAGE_LABELS: Record<string, string> = {
+  borrow: '借用申请阶段',
+  usage: '使用登记阶段',
+  return: '归还验收阶段',
+};
+const STAGE_REQ: Record<string, string> = {
+  borrow: '借用申请单',
+  usage: '使用登记记录',
+  return: '归还验收凭证',
+};
+
+export default component$(() => {
+  const loc = useLocation();
+  const nav = useNavigate();
+  const app = useContext(AppContext);
+  const id = loc.params.id;
+  const loading = useSignal(false);
+  const detail = useSignal<OrderDetail | null>(null);
+  const actionModal = useSignal<string>('');
+  const actionComment = useSignal('');
+  const actionException = useSignal('');
+  const actionSubmitting = useSignal(false);
+  const showUpload = useSignal<'' | 'borrow' | 'usage' | ''>('');
+  const uploadStage = useSignal<'borrow' | 'usage' | 'return'>('borrow');
+  const uploadFileName = useSignal('');
+  const uploadNote = useSignal('');
+  const noteText = useSignal('');
+
+  const loadDetail = $(async () => {
+    if (!id) return;
+    loading.value = true;
+    try {
+      const r = await api.getOrder(id);
+      if (r.code === 0) {
+        detail.value = r.data;
+      } else if (r.code === 401) {
+        clearAuth();
+        nav('/');
+      } else {
+        app.showToast(r.message || '加载失败', 'error');
+      }
+    } catch (e: any) {
+      app.showToast('网络错误', 'error');
+    } finally {
+      loading.value = false;
+    }
+  });
+
+  useVisibleTask$(() => {
+    const t = getToken();
+    if (!t) { nav('/'); return; }
+    loadDetail();
+  });
+
+  const getAttachs = (stage: 'borrow' | 'usage' | 'return') => {
+    return (detail.value?.attachments || []).filter(a => a.stage === stage);
+  };
+
+  const hasEvidence = (stage: 'borrow' | 'usage' | 'return') => getAttachs(stage).length > 0;
+
+  const openAction = $((action: string) => {
+    actionModal.value = action;
+    actionComment.value = '';
+    actionException.value = '';
+  });
+
+  const submitAction = $(async () => {
+    if (!detail.value) return;
+    actionSubmitting.value = true;
+    try {
+      const payload: any = {
+        action: actionModal.value,
+        comment: actionComment.value,
+        version: detail.value.order.version,
+      };
+      if (actionModal.value === 'verify_fail' || actionModal.value === 'review_fail' || actionModal.value === 'reject_archive') {
+        payload.exception_reason = actionException.value || actionComment.value || '退回补正';
+      }
+      const r = await api.orderAction(id, payload);
+      if (r.code === 0) {
+        app.showToast(r.message, 'success');
+        actionModal.value = '';
+        actionSubmitting.value = false;
+        detail.value = r.data;
+        app.refreshList();
+        return;
+      } else {
+        app.showToast(r.message || '处理失败', 'error');
+      }
+    } catch (e: any) {
+      app.showToast('网络错误', 'error');
+    }
+    actionSubmitting.value = false;
+  });
+
+  const openUpload = $((stage: 'borrow' | 'usage' | 'return') => {
+    uploadStage.value = stage;
+    uploadFileName.value = '';
+    uploadNote.value = '';
+    showUpload.value = stage;
+  });
+
+  const doUpload = $(async () => {
+    if (!uploadFileName.value) { app.showToast('请输入文件名', 'error'); return; }
+    try {
+      const r = await api.uploadAttachment(id, {
+        stage: uploadStage.value,
+        file_name: uploadFileName.value,
+        file_content_base64: btoa(`模拟文件内容: ${uploadFileName.value} @ ${Date.now()}`),
+        note: uploadNote.value,
+      });
+      if (r.code === 0) {
+        app.showToast('附件上传成功', 'success');
+        showUpload.value = '';
+        loadDetail();
+      } else {
+        app.showToast(r.message || '上传失败', 'error');
+      }
+    } catch (e: any) {
+      app.showToast('网络错误', 'error');
+    }
+  });
+
+  const delAttach = $(async (aid: string) => {
+    if (!confirm('确认删除该附件？')) return;
+    try {
+      const r = await api.deleteAttachment(aid);
+      if (r.code === 0) {
+        app.showToast('已删除', 'success');
+        loadDetail();
+      } else {
+        app.showToast(r.message || '删除失败', 'error');
+      }
+    } catch (e: any) {
+      app.showToast('网络错误', 'error');
+    }
+  });
+
+  const addNote = $(async () => {
+    if (!noteText.value.trim()) { app.showToast('请输入备注内容', 'error'); return; }
+    try {
+      const r = await api.addNote(id, noteText.value.trim());
+      if (r.code === 0) {
+        app.showToast('备注已添加', 'success');
+        noteText.value = '';
+        loadDetail();
+      } else {
+        app.showToast(r.message || '添加失败', 'error');
+      }
+    } catch (e: any) {
+      app.showToast('网络错误', 'error');
+    }
+  });
+
+  const o = detail.value?.order;
+  const isArchived = o?.status === 'archived';
+
+  return (
+    <AppShell>
+      <div class="page-head">
+        <h2 class="page-title">
+          <span class="back-btn" onClick$={() => nav('/orders')} title="返回列表">←</span>
+          仪器借用单详情
+        </h2>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+          {o && (
+            <>
+              <span style={{ fontFamily: 'monospace', color: '#64748b' }}>
+                {o.order_no} · v{o.version}
+              </span>
+              <span class={`badge ${
+                o.display_status === '核验失败' ? 'badge-danger' :
+                o.display_status === '核验完成' ? 'badge-success' :
+                'badge-primary'
+              }`}>
+                {o.display_status}
+              </span>
+              {o.warning_level === 'overdue' && <span class="badge badge-danger">⚠️ 逾期</span>}
+              {o.warning_level === 'warning' && <span class="badge badge-warning">⏰ 临期</span>}
+            </>
+          )}
+          <button onClick$={loadDetail} disabled={loading.value}>
+            {loading.value ? '加载中' : '🔄 刷新'}
+          </button>
+        </div>
+      </div>
+
+      {loading.value && !detail.value && <div class="card"><div class="loading">加载中...</div></div>}
+
+      {detail.value && o && (
+        <div class="grid-2">
+          <div>
+            <div class="card">
+              <h3 class="card-title">📑 借用单基本信息</h3>
+              <div class="detail-grid">
+                <div class="detail-item"><span class="k">借用单号</span><span class="v" style={{ fontFamily: 'monospace' }}>{o.order_no}</span></div>
+                <div class="detail-item"><span class="k">版本号</span><span class="v">v{o.version}</span></div>
+                <div class="detail-item"><span class="k">申请人</span><span class="v">{o.applicant}</span></div>
+                <div class="detail-item"><span class="k">学院部门</span><span class="v">{o.department}</span></div>
+                <div class="detail-item full" />
+                <div class="detail-item"><span class="k">仪器名称</span><span class="v">{o.instrument_name}</span></div>
+                <div class="detail-item"><span class="k">型号规格</span><span class="v">{o.instrument_model || '—'}</span></div>
+                <div class="detail-item"><span class="k">资产编号</span><span class="v">{o.serial_no || '—'}</span></div>
+                <div class="detail-item"><span class="k">数量</span><span class="v">{o.quantity} 台</span></div>
+                <div class="detail-item full" />
+                <div class="detail-item"><span class="k">借用日期</span><span class="v">{o.borrow_date}</span></div>
+                <div class="detail-item"><span class="k">预计归还</span><span class="v">
+                  {o.expected_return_date}
+                  {o.warning_level === 'overdue' && <span style={{ color: '#dc2626', marginLeft: '6px' }}>(逾期{dayjs().diff(o.expected_return_date, 'day')}天)</span>}
+                  {o.warning_level === 'warning' && <span style={{ color: '#d97706', marginLeft: '6px' }}>(临期{dayjs(o.expected_return_date).diff(dayjs(), 'day') + 1}天)</span>}
+                </span></div>
+                <div class="detail-item"><span class="k">实际归还</span><span class="v">{o.actual_return_date || '—'}</span></div>
+                <div class="detail-item"><span class="k">创建人</span><span class="v">{detail.value.creator?.name || o.created_by}</span></div>
+                <div class="detail-item full" />
+                <div class="detail-item"><span class="k">单据状态</span><span class="v">
+                  <span class={`badge ${o.display_status === '核验失败' ? 'badge-danger' : o.display_status === '核验完成' ? 'badge-success' : 'badge-primary'}`}>
+                    {o.display_status}
+                  </span>
+                  <span style={{ marginLeft: '8px', fontSize: '12px', color: '#64748b' }}>({o.status_name})</span>
+                </span></div>
+                <div class="detail-item"><span class="k">当前处理角色</span><span class="v">{o.handler_role_name || '—'}</span></div>
+                <div class="detail-item full" />
+                <div class="detail-item full"><span class="k">使用目的</span><span class="v">{o.purpose}</span></div>
+                {o.overdue_reason && (
+                  <div class="detail-item full" style={{ padding: '10px 12px', background: '#fef2f2', borderRadius: '6px' }}>
+                    <span class="k">⚠️ 逾期原因</span><span class="v" style={{ color: '#991b1b' }}>{o.overdue_reason}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">🔗 三阶段证据链</h3>
+              {(['borrow', 'usage', 'return'] as const).map(stage => (
+                <div key={stage} class={`evidence-block ${stage}`}>
+                  <div class="title">
+                    <div>
+                      {STAGE_LABELS[stage]} · <span class="stage-tag">{STAGE_REQ[stage]}</span>
+                      <span style={{ marginLeft: '10px', fontSize: '12px' }}>
+                        {hasEvidence(stage) ? (
+                          <span style={{ color: '#16a34a' }}>✅ 已上传</span>
+                        ) : (
+                          <span style={{ color: '#dc2626' }}>❌ 缺少证据</span>
+                        )}
+                      </span>
+                    </div>
+                    {!isArchived && (
+                      <button class="sm" onClick$={() => openUpload(stage)}>
+                        上传{stage === 'borrow' ? '借用申请' : stage === 'usage' ? '使用登记' : '归还验收'}
+                      </button>
+                    )}
+                  </div>
+                  <div class="attach-list">
+                    {getAttachs(stage).length === 0 && (
+                      <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
+                        暂无{STAGE_REQ[stage]}
+                      </div>
+                    )}
+                    {getAttachs(stage).map((a: Attachment) => (
+                      <div key={a.id} class="attach-item">
+                        <div class="info">
+                          <div>
+                            <div style={{ fontWeight: 500 }}>{a.file_name}</div>
+                            <div class="meta">
+                              上传于 {dayjs(a.uploaded_at).format('MM-DD HH:mm')}
+                              {a.note ? ` · ${a.note}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        {!isArchived && a.uploaded_by === app.user?.id && (
+                          <button class="sm danger ghost" onClick$={() => delAttach(a.id)}>删除</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div class="card">
+              <h3 class="card-title">📝 办理动作</h3>
+              {detail.value.can_actions.length === 0 ? (
+                <div style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>
+                  当前角色在此状态下无可用办理动作
+                  {isArchived && <div style={{ marginTop: '8px', color: '#16a34a' }}>✅ 单据已完成归档</div>}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {detail.value.can_actions.map(a => (
+                    <button
+                      key={a.action}
+                      class={
+                        a.action.includes('pass') || a.action === 'archive' ? 'success' :
+                        a.action.includes('fail') || a.action === 'reject_archive' ? 'danger' :
+                        a.action.includes('correct') ? 'warning' : 'primary'
+                      }
+                      onClick$={() => openAction(a.action)}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">
+                <span>🕒 处理时间线</span>
+                <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 'normal' }}>
+                  共 {detail.value.records.length} 条记录
+                </span>
+              </h3>
+              <div class="timeline">
+                {detail.value.records.map(r => (
+                  <div
+                    key={r.id}
+                    class={`timeline-item ${
+                      r.action.includes('fail') || r.action === 'reject_archive' ? 'danger' :
+                      r.action.includes('pass') || r.action === 'archive' ? 'success' : ''
+                    }`}
+                  >
+                    <div class="timeline-head">
+                      <span class="actor">{r.actor_name}</span>
+                      <span class="role">{r.actor_role_name}</span>
+                      <span class="time">{dayjs(r.created_at).format('YYYY-MM-DD HH:mm:ss')}</span>
+                    </div>
+                    <div class="timeline-action">
+                      <span class="badge badge-primary">{r.action_name}</span>
+                      {r.evidence_stage && (
+                        <span class="timeline-evidence">证据:{STAGE_LABELS[r.evidence_stage]}</span>
+                      )}
+                      <span style={{ fontSize: '11px', color: '#94a3b8', marginLeft: '6px' }}>
+                        v{r.version_after}
+                      </span>
+                    </div>
+                    {r.comment && <div class="timeline-comment">💬 {r.comment}</div>}
+                    {r.exception_reason && (
+                      <div class="timeline-exception">⛔ 异常/退回原因：{r.exception_reason}</div>
+                    )}
+                    {r.from_status && (
+                      <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
+                        状态流转：{r.from_status} → <strong>{r.to_status}</strong>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">📌 审计备注</h3>
+              <div style={{ marginBottom: '12px', display: 'flex', gap: '8px' }}>
+                <input
+                  style={{ flex: 1 }}
+                  placeholder="添加审计备注/补充说明"
+                  bind:value={noteText}
+                  onKeyDown$={(e: any) => e.key === 'Enter' && addNote()}
+                />
+                <button class="primary" onClick$={addNote}>添加</button>
+              </div>
+              <div>
+                {detail.value.notes.length === 0 && (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '12px' }}>
+                    暂无备注
+                  </div>
+                )}
+                {detail.value.notes.map(n => (
+                  <div key={n.id} class="note-item">
+                    <div class="note-meta">
+                      <span>{n.created_name || n.created_by} · {n.created_role || ''}</span>
+                      <span>{dayjs(n.created_at).format('MM-DD HH:mm')}</span>
+                    </div>
+                    <div>{n.note}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {actionModal.value && (
+        <div class="modal-mask" onClick$={() => !actionSubmitting.value && (actionModal.value = '')}>
+          <div class="modal" onClick$={(e: Event) => e.stopPropagation()}>
+            <div class="modal-head">
+              <h3>⚠️ 确认办理动作</h3>
+              <button class="ghost sm" disabled={actionSubmitting.value} onClick$={() => (actionModal.value = '')}>✕</button>
+            </div>
+            <div class="modal-body">
+              <div style={{ padding: '14px', background: '#eff6ff', borderRadius: '8px', marginBottom: '16px', border: '1px solid #bfdbfe' }}>
+                <div style={{ marginBottom: '6px' }}>
+                  单据：<strong style={{ fontFamily: 'monospace' }}>{o?.order_no}</strong>
+                </div>
+                <div style={{ marginBottom: '6px' }}>
+                  当前状态：<span class={`badge ${o?.display_status === '核验失败' ? 'badge-danger' : 'badge-primary'}`}>{o?.display_status}</span>
+                </div>
+                <div>
+                  执行动作：<strong style={{ color: '#1e40af' }}>{
+                    detail.value?.can_actions.find(a => a.action === actionModal.value)?.label || actionModal.value
+                  }</strong>
+                </div>
+              </div>
+
+              {o?.warning_level === 'overdue' && (
+                <div style={{
+                  padding: '12px 14px', background: '#fef2f2', borderRadius: '8px',
+                  marginBottom: '16px', border: '1px solid #fecaca', color: '#991b1b', fontSize: '13px'
+                }}>
+                  ⚠️ 该单据已 <strong>逾期</strong>，直接推进将被系统拦截。
+                  请先：1) 到【三阶段证据链】补充逾期说明附件；2) 到【审计备注】记录催还过程。
+                  完成后再尝试办理。
+                </div>
+              )}
+
+              {(actionModal.value === 'verify_fail' || actionModal.value === 'review_fail' || actionModal.value === 'reject_archive') && (
+                <div class="field">
+                  <label>⛔ 退回/异常原因 *</label>
+                  <textarea bind:value={actionException} rows={3} placeholder="请明确说明核验失败/退回的具体原因，便于登记员补正" />
+                </div>
+              )}
+
+              <div class="field" style={{ marginBottom: 0 }}>
+                <label>办理备注 {
+                  (actionModal.value === 'verify_fail' || actionModal.value === 'review_fail' || actionModal.value === 'reject_archive')
+                    ? '（可选）' : '（如涉及状态变更请说明理由）'
+                }</label>
+                <textarea bind:value={actionComment} rows={3} placeholder="记录本次办理的说明，将永久存入处理时间线" />
+              </div>
+
+              <div style={{ marginTop: '14px', padding: '10px 12px', background: '#f8fafc', borderRadius: '6px', fontSize: '12px', color: '#64748b' }}>
+                🔒 提交前系统将校验：<br />
+                ① 当前角色是否有权限执行此动作<br />
+                ② 处理人归属是否匹配<br />
+                ③ 当前单据状态是否允许此流转<br />
+                ④ 版本号是否为最新（防重复提交）<br />
+                ⑤ 是否上传了必要证据附件<br />
+                ⑥ 逾期单据会被拦截
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button disabled={actionSubmitting.value} onClick$={() => (actionModal.value = '')}>取消</button>
+              <button
+                class="primary"
+                disabled={actionSubmitting.value}
+                onClick$={submitAction}
+              >
+                {actionSubmitting.value ? '提交中...' : '确认提交'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showUpload.value && (
+        <div class="modal-mask" onClick$={() => (showUpload.value = '')}>
+          <div class="modal" onClick$={(e: Event) => e.stopPropagation()}>
+            <div class="modal-head">
+              <h3>⬆️ 上传{STAGE_LABELS[uploadStage.value]}</h3>
+              <button class="ghost sm" onClick$={() => (showUpload.value = '')}>✕</button>
+            </div>
+            <div class="modal-body">
+              <div class="upload-area" onClick$={() => {
+                uploadFileName.value = `${STAGE_REQ[uploadStage.value]}_${o?.order_no || 'demo'}_${Date.now().toString().slice(-5)}.pdf`;
+                app.showToast('已模拟选择文件', 'info');
+              }}>
+                <div style={{ fontSize: '32px', marginBottom: '8px' }}>📤</div>
+                <div><strong>点击模拟选择文件</strong> 或拖拽到此处</div>
+                <div style={{ fontSize: '12px', marginTop: '4px' }}>
+                  演示环境：点击即可生成演示文件名，无需真实文件
+                </div>
+              </div>
+              {uploadFileName.value && (
+                <div style={{ marginTop: '12px', padding: '10px 12px', background: '#f0fdf4', borderRadius: '6px', fontSize: '13px', color: '#166534' }}>
+                  ✅ 已选择：{uploadFileName.value}
+                </div>
+              )}
+              <div class="field" style={{ marginTop: '16px' }}>
+                <label>文件名称 *</label>
+                <input bind:value={uploadFileName} placeholder="完整文件名，含后缀" />
+              </div>
+              <div class="field" style={{ marginBottom: 0 }}>
+                <label>备注说明（可选）</label>
+                <textarea bind:value={uploadNote} rows={2} placeholder="如：补正版本/签字扫描件等" />
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button onClick$={() => (showUpload.value = '')}>取消</button>
+              <button class="primary" onClick$={doUpload}>确认上传</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+});
+
+export const head: DocumentHead = {
+  title: '借用单详情 - 高校实验室-月底集中处理仪器借用单系统',
+};

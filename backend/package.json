@@ -1,0 +1,19 @@
+{
+  "name": "lab-borrow-backend",
+  "version": "1.0.0",
+  "description": "高校实验室-月底集中处理仪器借用单系统 - 后端",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "init-db": "node src/init-db.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.0",
+    "jsonwebtoken": "^9.0.2",
+    "dayjs": "^1.11.13",
+    "uuid": "^10.0.0"
+  }
+}
