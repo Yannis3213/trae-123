@@ -74,7 +74,22 @@ def generate_order_no(db: Session) -> str:
     return f"{prefix}{seq:03d}"
 
 
-def map_order_to_list_item(order: PurchaseOrder) -> PurchaseOrderListItem:
+def map_order_to_list_item(order: PurchaseOrder, current_user: User = None) -> PurchaseOrderListItem:
+    available = []
+    not_actionable = None
+
+    if current_user:
+        available = get_available_actions(order, current_user)
+        if not available:
+            if order.status in TERMINAL_STATUSES:
+                not_actionable = f"订单已「{get_status_name(order.status)}」，流程结束"
+            elif order.current_handler_id and order.current_handler_id != current_user.id:
+                handler_name = order.current_handler.full_name if order.current_handler else "他人"
+                not_actionable = f"当前处理人为「{handler_name}」，需由其处理"
+            else:
+                from workflow import ROLE_NAMES_CN
+                not_actionable = f"当前角色「{ROLE_NAMES_CN.get(current_user.role, current_user.role.value)}」无权操作此状态的单据"
+
     return PurchaseOrderListItem(
         id=order.id,
         order_no=order.order_no,
@@ -94,7 +109,9 @@ def map_order_to_list_item(order: PurchaseOrder) -> PurchaseOrderListItem:
         version=order.version,
         created_at=order.created_at,
         updated_at=order.updated_at,
-        overdue_status=get_overdue_status(order.deadline)
+        overdue_status=get_overdue_status(order.deadline),
+        available_actions=available,
+        not_actionable_reason=not_actionable
     )
 
 
@@ -284,7 +301,7 @@ def list_purchase_orders(
         )
 
     orders = query.order_by(PurchaseOrder.created_at.desc()).all()
-    result = [map_order_to_list_item(o) for o in orders]
+    result = [map_order_to_list_item(o, current_user) for o in orders]
 
     if overdue_status:
         result = [r for r in result if r.overdue_status == overdue_status]
@@ -292,7 +309,7 @@ def list_purchase_orders(
     return result
 
 
-@app.get("/api/purchase-orders/{order_id}", response_model=PurchaseOrderSchema)
+@app.get("/api/purchase-orders/{order_id}")
 def get_purchase_order(
     order_id: int,
     db: Session = Depends(get_db),
@@ -301,7 +318,22 @@ def get_purchase_order(
     order = db.query(PurchaseOrder).filter(PurchaseOrder.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="采购单不存在")
-    return order
+
+    order_dict = PurchaseOrderSchema.model_validate(order).model_dump()
+
+    order_dict["available_actions"] = get_available_actions(order, current_user)
+    not_actionable = None
+    if not order_dict["available_actions"]:
+        if order.status in TERMINAL_STATUSES:
+            not_actionable = f"订单已「{get_status_name(order.status)}」，流程结束"
+        elif order.current_handler_id and order.current_handler_id != current_user.id:
+            handler_name = order.current_handler.full_name if order.current_handler else "他人"
+            not_actionable = f"当前处理人为「{handler_name}」，需由其处理"
+        else:
+            not_actionable = f"当前角色「{ROLE_NAMES_CN.get(current_user.role, current_user.role.value)}」无权操作此状态的单据"
+    order_dict["not_actionable_reason"] = not_actionable
+
+    return order_dict
 
 
 @app.put("/api/purchase-orders/{order_id}", response_model=PurchaseOrderSchema)

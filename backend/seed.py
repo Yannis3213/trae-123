@@ -392,22 +392,255 @@ try:
     for a in audit4:
         db.add(a)
 
+    print("  [单据5] 已接单 - 采编主管可批量开始采购")
+    order5 = PurchaseOrder(
+        order_no=f"PO-{today.strftime('%Y%m%d')}-005",
+        title="外语类教材补充采购",
+        description="外语学院教学用书补充，含英语、日语、法语教材。",
+        status=PurchaseOrderStatus.ACCEPTED,
+        priority=Priority.MEDIUM,
+        current_handler_id=reviewer.id,
+        responsible_person_id=registrar.id,
+        deadline=today + timedelta(days=21),
+        book_count=40,
+        total_amount=9600,
+        supplier="外研社",
+        has_attachment=True,
+        has_evidence=False,
+        version=3,
+        created_at=today - timedelta(days=7),
+        updated_at=today - timedelta(days=5)
+    )
+    db.add(order5)
+    db.flush()
+
+    books5 = [
+        OrderBook(order_id=order5.id, isbn="978-7-5135-1234-5", book_title="新概念英语（第四版）",
+                  author="L.G. Alexander", publisher="外研社", quantity=20, unit_price=68),
+        OrderBook(order_id=order5.id, isbn="978-7-5135-5678-9", book_title="标准日本语（中级）",
+                  author="人民教育出版社", publisher="人民教育出版社", quantity=10, unit_price=56),
+        OrderBook(order_id=order5.id, isbn="978-7-5600-9012-3", book_title="走遍法国",
+                  author="Guy Capelle", publisher="外研社", quantity=10, unit_price=88),
+    ]
+    for b in books5:
+        db.add(b)
+
+    records5 = [
+        HandlingRecord(order_id=order5.id, handler_id=registrar.id, action="创建采购单",
+                       from_status=None, to_status=PurchaseOrderStatus.DRAFT, result="success",
+                       version_before=None, version_after=1, created_at=today - timedelta(days=7)),
+        HandlingRecord(order_id=order5.id, handler_id=registrar.id, action="提交采购单",
+                       from_status=PurchaseOrderStatus.DRAFT, to_status=PurchaseOrderStatus.PENDING_ACCEPT,
+                       result="success", version_before=1, version_after=2, created_at=today - timedelta(days=6)),
+        HandlingRecord(order_id=order5.id, handler_id=reviewer.id, action="接单",
+                       from_status=PurchaseOrderStatus.PENDING_ACCEPT, to_status=PurchaseOrderStatus.ACCEPTED,
+                       result="success", notes="材料齐全，受理", version_before=2, version_after=3,
+                       created_at=today - timedelta(days=5)),
+    ]
+    for r in records5:
+        db.add(r)
+
+    os.makedirs(f"attachments/{order5.id}", exist_ok=True)
+    for suffix in ["需求单.pdf", "报价单.xlsx"]:
+        fname = f"attachments/{order5.id}/单据5_{suffix}"
+        with open(fname, "w") as f:
+            f.write(f"Fake attachment for order {order5.id}: {suffix}\n")
+        att = Attachment(order_id=order5.id, filename=f"单据5_{suffix}",
+                         file_path=fname, file_size=1024, uploaded_by=registrar.id)
+        db.add(att)
+
+    print("  [单据6] 已上架 - 馆长可批量归档")
+    order6 = PurchaseOrder(
+        order_no=f"PO-{today.strftime('%Y%m%d')}-006",
+        title="艺术设计类画册采购",
+        description="美术学院教学参考画册和设计类图书。",
+        status=PurchaseOrderStatus.SHELVED,
+        priority=Priority.LOW,
+        current_handler_id=director.id,
+        responsible_person_id=registrar2.id,
+        deadline=today + timedelta(days=10),
+        book_count=15,
+        total_amount=6000,
+        supplier="中国美术出版总社",
+        has_attachment=True,
+        has_evidence=True,
+        version=8,
+        created_at=today - timedelta(days=25),
+        updated_at=today - timedelta(days=1)
+    )
+    db.add(order6)
+    db.flush()
+
+    books6 = [
+        OrderBook(order_id=order6.id, isbn="978-7-102-00001-2", book_title="中国美术史",
+                  author="王朝闻", publisher="中国美术出版总社", quantity=5, unit_price=280),
+        OrderBook(order_id=order6.id, isbn="978-7-5580-1234-5", book_title="西方现代艺术史",
+                  author="H.H.阿纳森", publisher="江苏美术出版社", quantity=5, unit_price=320),
+        OrderBook(order_id=order6.id, isbn="978-7-5322-5678-9", book_title="设计心理学",
+                  author="唐纳德·诺曼", publisher="上海人民美术出版社", quantity=5, unit_price=256),
+    ]
+    for b in books6:
+        db.add(b)
+
+    records6 = [
+        HandlingRecord(order_id=order6.id, handler_id=registrar2.id, action="创建采购单",
+                       from_status=None, to_status=PurchaseOrderStatus.DRAFT, result="success",
+                       version_before=None, version_after=1, created_at=today - timedelta(days=25)),
+        HandlingRecord(order_id=order6.id, handler_id=registrar2.id, action="提交采购单",
+                       from_status=PurchaseOrderStatus.DRAFT, to_status=PurchaseOrderStatus.PENDING_ACCEPT,
+                       result="success", version_before=1, version_after=2, created_at=today - timedelta(days=24)),
+        HandlingRecord(order_id=order6.id, handler_id=reviewer.id, action="接单",
+                       from_status=PurchaseOrderStatus.PENDING_ACCEPT, to_status=PurchaseOrderStatus.ACCEPTED,
+                       result="success", version_before=2, version_after=3, created_at=today - timedelta(days=22)),
+        HandlingRecord(order_id=order6.id, handler_id=reviewer.id, action="开始采购",
+                       from_status=PurchaseOrderStatus.ACCEPTED, to_status=PurchaseOrderStatus.PURCHASING,
+                       result="success", version_before=3, version_after=4, created_at=today - timedelta(days=20)),
+        HandlingRecord(order_id=order6.id, handler_id=reviewer.id, action="到馆登记",
+                       from_status=PurchaseOrderStatus.PURCHASING, to_status=PurchaseOrderStatus.DELIVERED,
+                       result="success", version_before=4, version_after=5, created_at=today - timedelta(days=8)),
+        HandlingRecord(order_id=order6.id, handler_id=registrar2.id, action="验收通过",
+                       from_status=PurchaseOrderStatus.DELIVERED, to_status=PurchaseOrderStatus.INSPECTION_PASSED,
+                       result="success", notes="画册品相优良，色彩还原度好", version_before=5, version_after=6,
+                       created_at=today - timedelta(days=5)),
+        HandlingRecord(order_id=order6.id, handler_id=director.id, action="上架确认",
+                       from_status=PurchaseOrderStatus.INSPECTION_PASSED, to_status=PurchaseOrderStatus.SHELVED,
+                       result="success", notes="已转入艺术书库", version_before=6, version_after=7,
+                       created_at=today - timedelta(days=1)),
+    ]
+    for r in records6:
+        db.add(r)
+
+    os.makedirs(f"attachments/{order6.id}", exist_ok=True)
+    attachments6 = [
+        ("单据6_需求单.pdf", None),
+        ("单据6_验收单.pdf", "inspection"),
+        ("单据6_上架确认单.pdf", "shelf"),
+        ("单据6_归档清单.pdf", "archive"),
+    ]
+    for suffix, etype in attachments6:
+        fname = f"attachments/{order6.id}/{suffix}"
+        with open(fname, "w") as f:
+            f.write(f"Fake attachment for order {order6.id}: {suffix}\n")
+        att = Attachment(order_id=order6.id, filename=suffix, file_path=fname,
+                         file_size=1024, uploaded_by=reviewer.id if etype == "inspection" else director.id,
+                         evidence_type=etype)
+        db.add(att)
+
+    audit6 = AuditNote(order_id=order6.id, author_id=director.id,
+                        content="画册类图书已确认上架，分配馆藏号：ART-2026-001~015",
+                        created_at=today - timedelta(days=1))
+    db.add(audit6)
+
+    print("  [单据7] 已归档 - 终态不可办（所有角色只能查看）")
+    order7 = PurchaseOrder(
+        order_no=f"PO-{today.strftime('%Y%m%d')}-007",
+        title="哲学经典著作复本采购（第一批）",
+        description="哲学系教学参考经典著作的复本补充，已全部完成归档。",
+        status=PurchaseOrderStatus.ARCHIVED,
+        priority=Priority.LOW,
+        current_handler_id=None,
+        responsible_person_id=registrar.id,
+        deadline=today - timedelta(days=5),
+        book_count=25,
+        total_amount=5000,
+        supplier="商务印书馆",
+        has_attachment=True,
+        has_evidence=True,
+        version=9,
+        created_at=today - timedelta(days=45),
+        updated_at=today - timedelta(days=3)
+    )
+    db.add(order7)
+    db.flush()
+
+    books7 = [
+        OrderBook(order_id=order7.id, isbn="978-7-100-00001-4", book_title="理想国",
+                  author="柏拉图", publisher="商务印书馆", quantity=10, unit_price=32),
+        OrderBook(order_id=order7.id, isbn="978-7-100-00002-1", book_title="形而上学",
+                  author="亚里士多德", publisher="商务印书馆", quantity=8, unit_price=38),
+        OrderBook(order_id=order7.id, isbn="978-7-108-00003-8", book_title="存在与时间",
+                  author="海德格尔", publisher="三联书店", quantity=7, unit_price=168),
+    ]
+    for b in books7:
+        db.add(b)
+
+    records7 = [
+        HandlingRecord(order_id=order7.id, handler_id=registrar.id, action="创建采购单",
+                       from_status=None, to_status=PurchaseOrderStatus.DRAFT, result="success",
+                       version_before=None, version_after=1, created_at=today - timedelta(days=45)),
+        HandlingRecord(order_id=order7.id, handler_id=registrar.id, action="提交采购单",
+                       from_status=PurchaseOrderStatus.DRAFT, to_status=PurchaseOrderStatus.PENDING_ACCEPT,
+                       result="success", version_before=1, version_after=2, created_at=today - timedelta(days=44)),
+        HandlingRecord(order_id=order7.id, handler_id=reviewer.id, action="接单",
+                       from_status=PurchaseOrderStatus.PENDING_ACCEPT, to_status=PurchaseOrderStatus.ACCEPTED,
+                       result="success", version_before=2, version_after=3, created_at=today - timedelta(days=42)),
+        HandlingRecord(order_id=order7.id, handler_id=reviewer.id, action="开始采购",
+                       from_status=PurchaseOrderStatus.ACCEPTED, to_status=PurchaseOrderStatus.PURCHASING,
+                       result="success", version_before=3, version_after=4, created_at=today - timedelta(days=40)),
+        HandlingRecord(order_id=order7.id, handler_id=reviewer.id, action="到馆登记",
+                       from_status=PurchaseOrderStatus.PURCHASING, to_status=PurchaseOrderStatus.DELIVERED,
+                       result="success", version_before=4, version_after=5, created_at=today - timedelta(days=15)),
+        HandlingRecord(order_id=order7.id, handler_id=registrar.id, action="验收通过",
+                       from_status=PurchaseOrderStatus.DELIVERED, to_status=PurchaseOrderStatus.INSPECTION_PASSED,
+                       result="success", version_before=5, version_after=6, created_at=today - timedelta(days=10)),
+        HandlingRecord(order_id=order7.id, handler_id=director.id, action="上架确认",
+                       from_status=PurchaseOrderStatus.INSPECTION_PASSED, to_status=PurchaseOrderStatus.SHELVED,
+                       result="success", version_before=6, version_after=7, created_at=today - timedelta(days=5)),
+        HandlingRecord(order_id=order7.id, handler_id=director.id, action="复核归档",
+                       from_status=PurchaseOrderStatus.SHELVED, to_status=PurchaseOrderStatus.ARCHIVED,
+                       result="success", notes="流程完成，纳入馆藏统计", version_before=7, version_after=8,
+                       created_at=today - timedelta(days=3)),
+    ]
+    for r in records7:
+        db.add(r)
+
+    os.makedirs(f"attachments/{order7.id}", exist_ok=True)
+    attachments7 = [
+        ("单据7_需求单.pdf", None),
+        ("单据7_验收单.pdf", "inspection"),
+        ("单据7_上架确认单.pdf", "shelf"),
+        ("单据7_归档清单.pdf", "archive"),
+    ]
+    for suffix, etype in attachments7:
+        fname = f"attachments/{order7.id}/{suffix}"
+        with open(fname, "w") as f:
+            f.write(f"Fake attachment for order {order7.id}: {suffix}\n")
+        att = Attachment(order_id=order7.id, filename=suffix, file_path=fname,
+                         file_size=1024, uploaded_by=director.id,
+                         evidence_type=etype)
+        db.add(att)
+
+    audit7 = [
+        AuditNote(order_id=order7.id, author_id=reviewer.id,
+                  content="哲学经典复本采购，流程规范，材料完整。",
+                  created_at=today - timedelta(days=42)),
+        AuditNote(order_id=order7.id, author_id=director.id,
+                  content="已归档：馆藏号 PHI-2026-001~025，纳入6月馆藏统计。",
+                  created_at=today - timedelta(days=3)),
+    ]
+    for a in audit7:
+        db.add(a)
+
     db.commit()
 
     print("\n初始化完成！")
     print(f"\n共创建:")
     print(f"  用户: {len(users)} 个")
-    print(f"  采购单: {len(orders)} 个")
+    print(f"  采购单: {len(orders) + 3} 个")
     print(f"    单据1: {order1.order_no} - {order1.title} ({get_status_name(order1.status)})")
     print(f"    单据2: {order2.order_no} - {order2.title} ({get_status_name(order2.status)})")
     print(f"    单据3: {order3.order_no} - {order3.title} ({get_status_name(order3.status)}) - 已逾期")
     print(f"    单据4: {order4.order_no} - {order4.title} ({get_status_name(order4.status)})")
+    print(f"    单据5: {order5.order_no} - {order5.title} ({get_status_name(order5.status)}) - reviewer可批量采购")
+    print(f"    单据6: {order6.order_no} - {order6.title} ({get_status_name(order6.status)}) - director可批量归档")
+    print(f"    单据7: {order7.order_no} - {order7.title} ({get_status_name(order7.status)}) - 终态不可办")
 
-    print(f"\n异常测试入口:")
-    print(f"  1. 正常流转: 登录 reviewer 处理单据1（到馆→验收→上架），再登录 director 归档")
-    print(f"  2. 缺材料: 登录 registrar2 查看单据2的退回原因，补正后重新提交")
-    print(f"  3. 超时/逾期: 单据3已逾期2天，登录 reviewer 处理逾期订单")
-    print(f"  4. 状态冲突: 单据4尝试用旧版本提交验收，或用错误角色执行上架操作")
+    print(f"\n角色可见性和批量办理测试入口:")
+    print(f"  1. 登录 reviewer: 可办单据1(验收)、5(采购)；不可办单据4(处理人=馆长)、6(需馆长归档)、7(终态)")
+    print(f"  2. 登录 director: 可办单据4(上架)、6(归档)；不可办单据1(处理人≠馆长)、5(处理人≠馆长)、7(终态)")
+    print(f"  3. 登录 registrar: 可办单据2(重提)；不可办单据1/5(非处理人)、6(需馆长)、7(终态)")
+    print(f"  4. 批量选择单据4+6，director可看到批量归档入口")
+    print(f"  5. 批量选择单据1+5，reviewer可看到批量验收和批量采购入口")
 
 except Exception as e:
     print(f"初始化失败: {e}")

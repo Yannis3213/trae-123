@@ -389,7 +389,7 @@ export default function OrderDetail({ id }) {
             <div class="action-buttons">
               {availableActions.length === 0 ? (
                 <div style={{ fontSize: '13px', color: '#6b7280', textAlign: 'center', padding: '20px 0' }}>
-                  当前状态无可用操作
+                  {order.not_actionable_reason || '当前状态无可用操作'}
                 </div>
               ) : (
                 availableActions.map(action => (

@@ -122,25 +122,28 @@ export default function OrderList() {
   }
 
   const getAvailableBatchActions = () => {
-    const actions = []
-    if (user.role === 'reviewer') {
-      actions.push({ value: 'accept', label: '批量接单' })
-      actions.push({ value: 'start_purchasing', label: '批量开始采购' })
-      actions.push({ value: 'mark_delivered', label: '批量到馆登记' })
-      actions.push({ value: 'pass_inspection', label: '批量验收通过' })
-      actions.push({ value: 'confirm_shelved', label: '批量上架确认' })
-    }
-    if (user.role === 'registrar') {
-      actions.push({ value: 'submit', label: '批量提交' })
-      actions.push({ value: 'resubmit', label: '批量重新提交' })
-      actions.push({ value: 'pass_inspection', label: '批量验收通过' })
-      actions.push({ value: 'confirm_shelved', label: '批量上架确认' })
-    }
-    if (user.role === 'director') {
-      actions.push({ value: 'confirm_shelved', label: '批量上架确认' })
-      actions.push({ value: 'archive', label: '批量归档' })
-    }
-    return actions
+    const selectedOrders = orders.filter(o => selected[o.id])
+    if (selectedOrders.length === 0) return []
+
+    const allActions = new Set()
+    selectedOrders.forEach(o => {
+      (o.available_actions || []).forEach(a => allActions.add(a))
+    })
+
+    const batchable = []
+    allActions.forEach(action => {
+      const count = selectedOrders.filter(o => (o.available_actions || []).includes(action)).length
+      if (count > 0) {
+        batchable.push({
+          value: action,
+          label: `批量${ACTION_NAMES[action] || action}（${count}条）`,
+          count
+        })
+      }
+    })
+
+    batchable.sort((a, b) => b.count - a.count)
+    return batchable
   }
 
   if (loading) return <div class="loading">加载中...</div>
@@ -380,6 +383,31 @@ export default function OrderList() {
                   >
                     详情
                   </button>
+                  {order.available_actions && order.available_actions.length > 0 && (
+                    <button
+                      class="btn btn-sm btn-primary"
+                      style={{ marginLeft: '4px' }}
+                      onClick={() => route(`/orders/${order.id}`)}
+                    >
+                      {ACTION_NAMES[order.available_actions[0]] || '办理'}
+                    </button>
+                  )}
+                  {order.not_actionable_reason && !order.available_actions?.length && (
+                    <span style={{
+                      fontSize: '11px',
+                      color: '#9ca3af',
+                      display: 'block',
+                      marginTop: '2px',
+                      maxWidth: '140px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                    title={order.not_actionable_reason}
+                    >
+                      🔒 {order.not_actionable_reason}
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

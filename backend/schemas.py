@@ -254,6 +254,8 @@ class PurchaseOrderListItem(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
     overdue_status: Optional[str] = None
+    available_actions: List[str] = Field(default_factory=list)
+    not_actionable_reason: Optional[str] = None
 
     class Config:
         from_attributes = True
