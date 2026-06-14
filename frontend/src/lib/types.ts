@@ -35,6 +35,7 @@ export interface ProcessingRecord {
 	remark: string | null;
 	anomaly_reason: string | null;
 	version_at_action: number;
+	node_deadline: string | null;
 	created_at: string;
 }
 
@@ -67,6 +68,9 @@ export interface RentBill {
 	evidence_receipt: boolean;
 	evidence_identity: boolean;
 	anomaly_reason: string | null;
+	node_deadline: string | null;
+	entered_status_at: string;
+	timeout_responsible: string | null;
 	created_at: string;
 	updated_at: string;
 	attachments?: Attachment[];
@@ -90,6 +94,9 @@ export interface RentBillListItem {
 	current_handler_role: Role | null;
 	version: number;
 	anomaly_reason: string | null;
+	node_deadline: string | null;
+	entered_status_at: string;
+	timeout_responsible: string | null;
 	created_at: string;
 	updated_at: string;
 }

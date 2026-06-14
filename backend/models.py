@@ -57,6 +57,9 @@ class RentBill(Base):
     evidence_receipt = Column(Boolean, nullable=False, default=False)
     evidence_identity = Column(Boolean, nullable=False, default=False)
     anomaly_reason = Column(Text, nullable=True)
+    node_deadline = Column(DateTime, nullable=True)
+    entered_status_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    timeout_responsible = Column(String(64), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -92,6 +95,7 @@ class ProcessingRecord(Base):
     remark = Column(Text, nullable=True)
     anomaly_reason = Column(Text, nullable=True)
     version_at_action = Column(Integer, nullable=False)
+    node_deadline = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     bill = relationship("RentBill", back_populates="processing_records")

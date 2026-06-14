@@ -43,6 +43,7 @@ class ProcessingRecordOut(BaseModel):
     remark: Optional[str] = None
     anomaly_reason: Optional[str] = None
     version_at_action: int
+    node_deadline: Optional[datetime] = None
     created_at: datetime
 
 
@@ -93,6 +94,9 @@ class RentBillOut(BaseModel):
     evidence_receipt: bool
     evidence_identity: bool
     anomaly_reason: Optional[str] = None
+    node_deadline: Optional[datetime] = None
+    entered_status_at: datetime
+    timeout_responsible: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     attachments: list[AttachmentOut] = []
@@ -116,6 +120,9 @@ class RentBillListItem(BaseModel):
     current_handler_role: Optional[Role] = None
     version: int
     anomaly_reason: Optional[str] = None
+    node_deadline: Optional[datetime] = None
+    entered_status_at: datetime
+    timeout_responsible: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

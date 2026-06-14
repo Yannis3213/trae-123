@@ -342,6 +342,34 @@
 			return t;
 		}
 	}
+
+	function formatDate(t: string | null) {
+		if (!t) return '-';
+		try {
+			const d = new Date(t);
+			return d.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+		} catch {
+			return t;
+		}
+	}
+
+	function isNodeTimeout(deadline: string | null): boolean {
+		if (!deadline) return false;
+		return new Date(deadline) < new Date();
+	}
+
+	function getNodeDaysLeft(deadline: string | null): number | null {
+		if (!deadline) return null;
+		const diff = new Date(deadline).getTime() - new Date().getTime();
+		return Math.ceil(diff / (1000 * 60 * 60 * 24));
+	}
+
+	function handlerDisplay(handler: string | null, role: any): string {
+		if (!handler) return '-';
+		const nameMap: Record<string, string> = { zhangwei: '张伟', liuna: '刘娜', wangqiang: '王强' };
+		const name = nameMap[handler] || handler;
+		return `${name}（${roleLabel(role)}）`;
+	}
 </script>
 
 {#if !$currentUser}
@@ -490,8 +518,9 @@
 						<th>到期日</th>
 						<th>状态</th>
 						<th>到期</th>
-						<th>处理人</th>
-						<th>异常</th>
+						<th>当前责任人</th>
+						<th>节点期限</th>
+						<th>异常/超时原因</th>
 						<th>操作</th>
 					</tr>
 				</thead>
@@ -510,8 +539,26 @@
 						<td>{bill.due_date}</td>
 						<td><span class="status-tag {statusClass(bill.status)}">{statusLabel(bill.status)}</span></td>
 						<td><span class="due-tag {dueClass(bill.due_status)}">{dueLabel(bill.due_status)}</span></td>
-						<td>{bill.current_handler ? roleLabel(bill.current_handler_role!) : '-'}</td>
-						<td class="anomaly">{bill.anomaly_reason || '-'}</td>
+						<td>{handlerDisplay(bill.current_handler, bill.current_handler_role)}</td>
+						<td>
+							{#if bill.node_deadline}
+								{#if isNodeTimeout(bill.node_deadline)}
+								<span class="due-tag due-overdue">已超时 {Math.abs(getNodeDaysLeft(bill.node_deadline)!)} 天</span>
+								{:else if getNodeDaysLeft(bill.node_deadline)! <= 1}
+								<span class="due-tag due-approaching">{formatDate(bill.node_deadline)}（临期）</span>
+								{:else}
+								<span class="due-tag due-normal">{formatDate(bill.node_deadline)}</span>
+								{/if}
+							{:else}
+							-
+							{/if}
+						</td>
+						<td class="anomaly">
+							{#if bill.timeout_responsible}
+								<span class="text-danger">节点超时，责任人：{handlerDisplay(bill.timeout_responsible, null)}</span><br/>
+							{/if}
+							{bill.anomaly_reason || '-'}
+						</td>
 						<td class="actions">
 							<button class="btn btn-sm btn-outline" onclick={() => { selectedBillId = bill.id; showDetail = true; }}>详情</button>
 							{#if bill.due_status === 'overdue' && $currentUser?.role !== 'rental_specialist'}
@@ -626,13 +673,34 @@
 				<div class="detail-item"><span class="detail-label">到期日</span><span>{detailBill.due_date}</span></div>
 				<div class="detail-item"><span class="detail-label">状态</span><span class="status-tag {statusClass(detailBill.status)}">{statusLabel(detailBill.status)}</span></div>
 				<div class="detail-item"><span class="detail-label">到期状态</span><span class="due-tag {dueClass(detailBill.due_status)}">{dueLabel(detailBill.due_status)}</span></div>
-				<div class="detail-item"><span class="detail-label">当前处理人</span><span>{detailBill.current_handler ? roleLabel(detailBill.current_handler_role!) : '无'}</span></div>
+				<div class="detail-item"><span class="detail-label">当前责任人</span><span>{handlerDisplay(detailBill.current_handler, detailBill.current_handler_role)}</span></div>
+				<div class="detail-item"><span class="detail-label">进入状态时间</span><span>{formatTime(detailBill.entered_status_at)}</span></div>
+				<div class="detail-item">
+					<span class="detail-label">节点期限</span>
+					<span>
+						{#if detailBill.node_deadline}
+							{#if isNodeTimeout(detailBill.node_deadline)}
+							<span class="due-tag due-overdue">已超时 {Math.abs(getNodeDaysLeft(detailBill.node_deadline)!)} 天</span>
+							{:else}
+							<span class="due-tag due-approaching">{formatDate(detailBill.node_deadline)}（还剩 {getNodeDaysLeft(detailBill.node_deadline)} 天）</span>
+							{/if}
+						{:else}
+						-
+						{/if}
+					</span>
+				</div>
 				<div class="detail-item"><span class="detail-label">更新时间</span><span>{formatTime(detailBill.updated_at)}</span></div>
 			</div>
 
+			{#if detailBill.timeout_responsible}
+			<div class="timeout-box">
+				<strong>⏰ 节点超时责任人：</strong>{handlerDisplay(detailBill.timeout_responsible, null)}
+			</div>
+			{/if}
+
 			{#if detailBill.anomaly_reason}
 			<div class="anomaly-box">
-				<strong>⚠ 异常原因：</strong>{detailBill.anomaly_reason}
+				<strong>⚠ 异常/超时原因：</strong>{detailBill.anomaly_reason}
 			</div>
 			{/if}
 
@@ -718,7 +786,7 @@
 					{:else}
 					<div class="timeline">
 						{#each detailBill.processing_records as record}
-						<div class="timeline-item">
+						<div class="timeline-item {isNodeTimeout(record.node_deadline) ? 'timeline-timeout' : ''}">
 							<div class="timeline-dot"></div>
 							<div class="timeline-content">
 								<div class="timeline-header">
@@ -734,11 +802,19 @@
 									{/if}
 									<span class="version-tag">v{record.version_at_action}</span>
 								</div>
+								{#if record.node_deadline}
+								<div class="timeline-deadline">
+									📅 节点期限：{formatDate(record.node_deadline)}
+									{#if isNodeTimeout(record.node_deadline)}
+									 <span class="timeout-text">（已超时 {Math.abs(getNodeDaysLeft(record.node_deadline)!)} 天）</span>
+									{/if}
+								</div>
+								{/if}
 								{#if record.remark}
 								<div class="timeline-remark">备注：{record.remark}</div>
 								{/if}
 								{#if record.anomaly_reason}
-								<div class="timeline-anomaly">⚠ 异常：{record.anomaly_reason}</div>
+								<div class="timeline-anomaly">⚠ 异常/超时原因：{record.anomaly_reason}</div>
 								{/if}
 							</div>
 						</div>
@@ -894,6 +970,8 @@
 	.detail-item { display: flex; flex-direction: column; gap: 2px; }
 	.detail-label { font-size: 12px; color: #94a3b8; }
 	.anomaly-box { background: #fff3e0; padding: 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; border-left: 4px solid #ed6c02; }
+	.timeout-box { background: #ffebee; padding: 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; border-left: 4px solid #d32f2f; color: #c62828; }
+	.text-danger { color: #d32f2f; }
 	.evidence-box { background: #f8fafc; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
 	.evidence-box strong { display: block; margin-bottom: 8px; font-size: 14px; }
 	.evidence-items { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
@@ -927,6 +1005,8 @@
 	.timeline { position: relative; padding-left: 24px; }
 	.timeline-item { position: relative; padding-bottom: 16px; }
 	.timeline-item:last-child { padding-bottom: 0; }
+	.timeline-item.timeline-timeout .timeline-dot { background: #d32f2f; box-shadow: 0 0 0 2px #d32f2f; }
+	.timeline-item.timeline-timeout .timeline-content { background: #ffebee; border-left: 3px solid #d32f2f; }
 	.timeline-dot { position: absolute; left: -24px; top: 4px; width: 12px; height: 12px; background: #1976d2; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 0 2px #1976d2; }
 	.timeline-content { background: #f8fafc; padding: 10px 12px; border-radius: 6px; }
 	.timeline-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
@@ -936,6 +1016,8 @@
 	.handler-tag { background: #e8f5e9; color: #2e7d32; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
 	.status-flow { color: #64748b; }
 	.version-tag { background: #f3e5f5; color: #7b1fa2; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+	.timeline-deadline { margin-top: 6px; font-size: 12px; color: #1565c0; padding-top: 6px; border-top: 1px dashed #e2e8f0; }
+	.timeline-deadline .timeout-text { color: #d32f2f; font-weight: 500; }
 	.timeline-remark { margin-top: 6px; font-size: 13px; color: #475569; padding-top: 6px; border-top: 1px solid #e2e8f0; }
 	.timeline-anomaly { margin-top: 6px; font-size: 13px; color: #d32f2f; padding: 6px 8px; background: #ffebee; border-radius: 4px; }
 

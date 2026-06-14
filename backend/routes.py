@@ -1,6 +1,6 @@
 from __future__ import annotations
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from litestar import get, post, put, delete, Request
@@ -33,6 +33,14 @@ ROLE_TRANSITION_RULES = {
     Role.STORE_MANAGER: {
         BillStatus.UNDER_REVIEW: [BillStatus.COMPLETED, BillStatus.PENDING_CORRECTION, BillStatus.REJECTED],
     },
+}
+
+NODE_DEADLINE_DAYS = {
+    BillStatus.PENDING_CORRECTION: 3,
+    BillStatus.PROCESSING: 5,
+    BillStatus.UNDER_REVIEW: 3,
+    BillStatus.REJECTED: 7,
+    BillStatus.COMPLETED: 0,
 }
 
 EVIDENCE_REQUIRED = {
@@ -91,6 +99,32 @@ def _check_evidence(bill: RentBill, target_status: BillStatus) -> Optional[str]:
     if missing:
         return f"缺少必要证据: {', '.join(missing)}"
     return None
+
+
+def _compute_node_deadline(status: BillStatus, base_time: datetime) -> Optional[datetime]:
+    days = NODE_DEADLINE_DAYS.get(status)
+    if days and days > 0:
+        return base_time + timedelta(days=days)
+    return None
+
+
+def _is_node_timeout(bill: RentBill) -> bool:
+    if not bill.node_deadline:
+        return False
+    return datetime.utcnow() > bill.node_deadline
+
+
+def _get_next_handler(to_status: BillStatus) -> tuple[Optional[str], Optional[Role]]:
+    if to_status == BillStatus.PENDING_CORRECTION:
+        return "zhangwei", Role.RENTAL_SPECIALIST
+    elif to_status == BillStatus.PROCESSING:
+        return "liuna", Role.MAINTENANCE_COORDINATOR
+    elif to_status == BillStatus.UNDER_REVIEW:
+        return "wangqiang", Role.STORE_MANAGER
+    elif to_status == BillStatus.REJECTED:
+        return "zhangwei", Role.RENTAL_SPECIALIST
+    else:
+        return None, None
 
 
 @post("/api/login", status_code=200)
@@ -174,6 +208,8 @@ async def list_bills(
         new_due = _compute_due_status(b.due_date)
         if new_due != b.due_status:
             b.due_status = new_due
+        if _is_node_timeout(b) and not b.timeout_responsible and b.current_handler:
+            b.timeout_responsible = b.current_handler
         items.append(RentBillListItem(
             id=b.id,
             bill_no=b.bill_no,
@@ -190,6 +226,9 @@ async def list_bills(
             current_handler_role=b.current_handler_role,
             version=b.version,
             anomaly_reason=b.anomaly_reason,
+            node_deadline=b.node_deadline,
+            entered_status_at=b.entered_status_at,
+            timeout_responsible=b.timeout_responsible,
             created_at=b.created_at,
             updated_at=b.updated_at,
         ))
@@ -243,7 +282,9 @@ async def get_bill(bill_id: int, request: Request, session: AsyncSession = Depen
     new_due = _compute_due_status(bill.due_date)
     if new_due != bill.due_status:
         bill.due_status = new_due
-        await session.flush()
+
+    if _is_node_timeout(bill) and not bill.timeout_responsible and bill.current_handler:
+        bill.timeout_responsible = bill.current_handler
 
     return await _get_full_bill_out(bill, session)
 
@@ -279,6 +320,9 @@ async def _get_full_bill_out(bill: RentBill, session: AsyncSession) -> RentBillO
         evidence_receipt=bill.evidence_receipt,
         evidence_identity=bill.evidence_identity,
         anomaly_reason=bill.anomaly_reason,
+        node_deadline=bill.node_deadline,
+        entered_status_at=bill.entered_status_at,
+        timeout_responsible=bill.timeout_responsible,
         created_at=bill.created_at,
         updated_at=bill.updated_at,
         attachments=[AttachmentOut(
@@ -291,7 +335,8 @@ async def _get_full_bill_out(bill: RentBill, session: AsyncSession) -> RentBillO
             handler_role=r.handler_role, action=r.action,
             from_status=r.from_status, to_status=r.to_status,
             remark=r.remark, anomaly_reason=r.anomaly_reason,
-            version_at_action=r.version_at_action, created_at=r.created_at,
+            version_at_action=r.version_at_action, node_deadline=r.node_deadline,
+            created_at=r.created_at,
         ) for r in records_result.scalars().all()],
         audit_notes=[AuditNoteOut(
             id=n.id, bill_id=n.bill_id, author_name=n.author_name,
@@ -312,6 +357,7 @@ async def create_bill(data: RentBillCreate, request: Request, session: AsyncSess
 
     due_status = _compute_due_status(data.due_date)
 
+    now = datetime.utcnow()
     bill = RentBill(
         bill_no=bill_no,
         tenant_name=data.tenant_name,
@@ -330,6 +376,8 @@ async def create_bill(data: RentBillCreate, request: Request, session: AsyncSess
         evidence_payment=data.evidence_payment,
         evidence_receipt=data.evidence_receipt,
         evidence_identity=data.evidence_identity,
+        node_deadline=_compute_node_deadline(BillStatus.PENDING_CORRECTION, now),
+        entered_status_at=now,
     )
     session.add(bill)
     await session.flush()
@@ -344,6 +392,7 @@ async def create_bill(data: RentBillCreate, request: Request, session: AsyncSess
         remark="账单登记创建",
         anomaly_reason=None,
         version_at_action=bill.version,
+        node_deadline=bill.node_deadline,
     )
     session.add(record)
 
@@ -387,11 +436,15 @@ async def process_bill(bill_id: int, data: ProcessAction, request: Request, sess
         )
 
     if bill.current_handler and bill.current_handler != user:
-        if bill.status != BillStatus.PENDING_CORRECTION:
+        if bill.status not in [BillStatus.PENDING_CORRECTION, BillStatus.REJECTED]:
             raise HTTPException(
                 status_code=HTTP_403_FORBIDDEN,
                 detail=f"当前处理人为{bill.current_handler}，您无权操作此账单",
             )
+
+    is_timeout_before = _is_node_timeout(bill)
+    if is_timeout_before and not bill.timeout_responsible and bill.current_handler:
+        bill.timeout_responsible = bill.current_handler
 
     if data.evidence_contract is not None:
         bill.evidence_contract = data.evidence_contract
@@ -412,26 +465,25 @@ async def process_bill(bill_id: int, data: ProcessAction, request: Request, sess
     bill.version += 1
     bill.updated_at = datetime.utcnow()
 
-    if data.to_status == BillStatus.PENDING_CORRECTION:
-        bill.current_handler = "zhangwei"
-        bill.current_handler_role = Role.RENTAL_SPECIALIST
-    elif data.to_status == BillStatus.PROCESSING:
-        bill.current_handler = "liuna"
-        bill.current_handler_role = Role.MAINTENANCE_COORDINATOR
-    elif data.to_status == BillStatus.UNDER_REVIEW:
-        bill.current_handler = "wangqiang"
-        bill.current_handler_role = Role.STORE_MANAGER
-    elif data.to_status == BillStatus.COMPLETED:
-        bill.current_handler = None
-        bill.current_handler_role = None
-    elif data.to_status == BillStatus.REJECTED:
-        bill.current_handler = "zhangwei"
-        bill.current_handler_role = Role.RENTAL_SPECIALIST
+    now = datetime.utcnow()
+    bill.entered_status_at = now
+    bill.node_deadline = _compute_node_deadline(data.to_status, now)
+    if data.to_status == BillStatus.COMPLETED:
+        bill.node_deadline = None
+        bill.timeout_responsible = None
+
+    next_handler, next_role = _get_next_handler(data.to_status)
+    bill.current_handler = next_handler
+    bill.current_handler_role = next_role
 
     if data.anomaly_reason:
         bill.anomaly_reason = data.anomaly_reason
     elif data.to_status != BillStatus.REJECTED:
         bill.anomaly_reason = None
+
+    timeout_remark = None
+    if is_timeout_before and bill.timeout_responsible:
+        timeout_remark = f"超时处理，节点责任：{bill.timeout_responsible}"
 
     record = ProcessingRecord(
         bill_id=bill.id,
@@ -441,8 +493,9 @@ async def process_bill(bill_id: int, data: ProcessAction, request: Request, sess
         from_status=old_status,
         to_status=data.to_status,
         remark=data.remark,
-        anomaly_reason=data.anomaly_reason,
+        anomaly_reason=data.anomaly_reason or timeout_remark,
         version_at_action=bill.version,
+        node_deadline=bill.node_deadline,
     )
     session.add(record)
 
@@ -527,13 +580,17 @@ async def batch_process(data: BatchProcessRequest, request: Request, session: As
                 fail_count += 1
                 continue
 
-            if bill.current_handler and bill.current_handler != user and bill.status != BillStatus.PENDING_CORRECTION:
+            if bill.current_handler and bill.current_handler != user and bill.status not in [BillStatus.PENDING_CORRECTION, BillStatus.REJECTED]:
                 results.append(BatchProcessResultItem(
                     bill_id=action.bill_id, bill_no=bill.bill_no, success=False,
                     reason=f"当前处理人为{bill.current_handler}，您无权操作",
                 ))
                 fail_count += 1
                 continue
+
+            is_timeout_before = _is_node_timeout(bill)
+            if is_timeout_before and not bill.timeout_responsible and bill.current_handler:
+                bill.timeout_responsible = bill.current_handler
 
             if action.evidence_contract is not None:
                 bill.evidence_contract = action.evidence_contract
@@ -557,28 +614,26 @@ async def batch_process(data: BatchProcessRequest, request: Request, session: As
             old_status = bill.status
             bill.status = action.to_status
             bill.version += 1
-            bill.updated_at = datetime.utcnow()
+            now = datetime.utcnow()
+            bill.updated_at = now
+            bill.entered_status_at = now
+            bill.node_deadline = _compute_node_deadline(action.to_status, now)
+            if action.to_status == BillStatus.COMPLETED:
+                bill.node_deadline = None
+                bill.timeout_responsible = None
 
-            if action.to_status == BillStatus.PENDING_CORRECTION:
-                bill.current_handler = "zhangwei"
-                bill.current_handler_role = Role.RENTAL_SPECIALIST
-            elif action.to_status == BillStatus.PROCESSING:
-                bill.current_handler = "liuna"
-                bill.current_handler_role = Role.MAINTENANCE_COORDINATOR
-            elif action.to_status == BillStatus.UNDER_REVIEW:
-                bill.current_handler = "wangqiang"
-                bill.current_handler_role = Role.STORE_MANAGER
-            elif action.to_status == BillStatus.COMPLETED:
-                bill.current_handler = None
-                bill.current_handler_role = None
-            elif action.to_status == BillStatus.REJECTED:
-                bill.current_handler = "zhangwei"
-                bill.current_handler_role = Role.RENTAL_SPECIALIST
+            next_handler, next_role = _get_next_handler(action.to_status)
+            bill.current_handler = next_handler
+            bill.current_handler_role = next_role
 
             if action.anomaly_reason:
                 bill.anomaly_reason = action.anomaly_reason
             elif action.to_status != BillStatus.REJECTED:
                 bill.anomaly_reason = None
+
+            timeout_remark = None
+            if is_timeout_before and bill.timeout_responsible:
+                timeout_remark = f"超时处理，节点责任：{bill.timeout_responsible}"
 
             record = ProcessingRecord(
                 bill_id=bill.id,
@@ -588,8 +643,9 @@ async def batch_process(data: BatchProcessRequest, request: Request, session: As
                 from_status=old_status,
                 to_status=action.to_status,
                 remark=action.remark,
-                anomaly_reason=action.anomaly_reason,
+                anomaly_reason=action.anomaly_reason or timeout_remark,
                 version_at_action=bill.version,
+                node_deadline=bill.node_deadline,
             )
             session.add(record)
 
@@ -722,22 +778,27 @@ async def overdue_push(bill_id: int, request: Request, session: AsyncSession = D
     if bill.status not in allowed:
         raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail=f"角色无权处理状态为{bill.status.value}的逾期账单")
 
+    old_handler = bill.current_handler
+    if not bill.timeout_responsible and old_handler:
+        bill.timeout_responsible = old_handler
+    timeout_reason = f"节点超时，责任人为{bill.timeout_responsible or old_handler}"
+
     old_status = bill.status
     next_status = allowed[bill.status][0]
     bill.status = next_status
     bill.version += 1
-    bill.updated_at = datetime.utcnow()
-    bill.anomaly_reason = f"逾期强制推进：由{old_status.value}推进至{next_status.value}"
+    now = datetime.utcnow()
+    bill.updated_at = now
+    bill.entered_status_at = now
+    bill.node_deadline = _compute_node_deadline(next_status, now)
+    if next_status == BillStatus.COMPLETED:
+        bill.node_deadline = None
+        bill.timeout_responsible = None
+    bill.anomaly_reason = f"逾期强制推进：{timeout_reason}"
 
-    if next_status == BillStatus.PROCESSING:
-        bill.current_handler = "liuna"
-        bill.current_handler_role = Role.MAINTENANCE_COORDINATOR
-    elif next_status == BillStatus.UNDER_REVIEW:
-        bill.current_handler = "wangqiang"
-        bill.current_handler_role = Role.STORE_MANAGER
-    elif next_status == BillStatus.COMPLETED:
-        bill.current_handler = None
-        bill.current_handler_role = None
+    next_handler, next_role = _get_next_handler(next_status)
+    bill.current_handler = next_handler
+    bill.current_handler_role = next_role
 
     record = ProcessingRecord(
         bill_id=bill.id,
@@ -749,6 +810,7 @@ async def overdue_push(bill_id: int, request: Request, session: AsyncSession = D
         remark="逾期强制推进",
         anomaly_reason=bill.anomaly_reason,
         version_at_action=bill.version,
+        node_deadline=bill.node_deadline,
     )
     session.add(record)
 
@@ -765,7 +827,7 @@ async def overdue_push(bill_id: int, request: Request, session: AsyncSession = D
         bill_id=bill.id,
         author_name=user,
         author_role=role,
-        content=f"逾期强制推进：{from_l} → {to_l}，节点超时逾期未处理",
+        content=f"逾期强制推进：{from_l} → {to_l}，{timeout_reason}",
     )
     session.add(note)
 
