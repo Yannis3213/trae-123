@@ -3,7 +3,7 @@ import { useLoaderData, useOutletContext, useSearchParams, Link } from "@remix-r
 import { useState } from "react";
 import type { User } from "~/lib/types";
 
-const BACKEND_URL = "http://localhost:81010";
+const BACKEND_URL = "http://localhost:18010";
 
 export async function loader({ request }: { request: Request }) {
   return json({});

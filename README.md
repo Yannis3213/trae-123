@@ -5,7 +5,7 @@
 ## 技术栈
 
 - 前端：Remix + React + Tailwind CSS（端口 31010）
-- 后端：Python + FastAPI + SQLite（端口 81010）
+- 后端：Python + FastAPI + SQLite（端口 18010）
 
 ## 快速启动
 
@@ -37,7 +37,7 @@ cd backend
 python3 run.py
 ```
 
-后端运行在 http://localhost:81010
+后端运行在 http://localhost:18010
 
 ### 4. 启动前端
 
@@ -150,6 +150,6 @@ npm run dev
 ## 端口说明
 
 - 前端开发服务器：http://localhost:31010
-- 后端 API 服务器：http://localhost:81010
+- 后端 API 服务器：http://localhost:18010
 - CORS 白名单：http://localhost:31010
-- 前端 Vite 代理：/api → http://localhost:81010
+- 前端 Vite 代理：/api → http://localhost:18010
