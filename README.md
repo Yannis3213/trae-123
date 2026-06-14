@@ -5,8 +5,8 @@
 面向高校实验室月底集中办理场景的仪器借用单流程系统。
 
 - **技术栈**：Qwik City (前端) + Node/Express (后端) + SQLite (本地数据库)
-- **架构设计**：三角色审批流 + 三阶段证据链 + 后端强校验（非单纯前端按钮隐藏）
-- **端口约定**：前端 `31010`，后端 `81010`（CORS 白名单、Vite 代理、启动脚本均统一此配置）
+- **架构设计**：三角色审批流 + 四阶段证据链 + 后端强校验（非单纯前端按钮隐藏）
+- **端口约定**：前端 `31010`，后端 `51010`（CORS 白名单、Vite 代理、启动脚本均统一此配置）
 
 ---
 
@@ -25,12 +25,12 @@
 cd backend
 npm install
 npm run init-db    # 仅首次执行：初始化 SQLite 数据库并插入演示数据
-npm start          # 启动服务，监听 http://localhost:81010
+npm start          # 启动服务，监听 http://localhost:51010
 ```
 
 启动后终端会打印：
 ```
-🚀 后端服务已启动: http://localhost:81010
+🚀 后端服务已启动: http://localhost:51010
 🌐 前端白名单: http://localhost:31010
 💾 数据库文件: backend/data/lab-borrow.db
 ```
@@ -58,52 +58,80 @@ npm start          # 启动后自动打开 http://localhost:31010
 
 ---
 
-## 📋 四类演示单据（初始化后即存在）
+## 📋 五类演示单据（初始化后即存在）
 
 | 单号 | 场景 | 当前状态 | 设计目的 |
 |------|------|---------|---------|
 | **BY2026060001** | ✅ **正常流转** | 待核验（审核主管办理） | 材料齐全，演示完整的"提交→核验→复核→使用→归还→归档"流程 |
-| **BY2026060002** | 📭 **缺材料** | 待核验（审核主管办理） | 缺少「使用登记记录」和「归还验收凭证」附件，测试后端缺证据拦截 |
-| **BY2026060003** | ⚠️ **逾期** | 待核验（复核负责人办理） | 超期 5 天，测试逾期预警分组、逾期批量拦截、责任人定位 |
+| **BY2026060002** | 📭 **缺材料** | 待核验（审核主管办理） | 缺少「借用申请单」附件，测试后端缺证据拦截 + 补录后自动续办 |
+| **BY2026060003** | 🔴 **逾期未补正** | 待复核（复核负责人办理） | 超期 5 天，**无逾期说明、无催还记录**，测试逾期强拦截与详情页补正引导 |
+| **BY2026060005** | 🟢 **逾期已补正** | 待复核（复核负责人办理） | 超期 3 天，但**有逾期说明附件 + 有催还记录**，可直接推进办理 |
 | **BY2026060004** | 🔄 **退回补正/状态冲突** | 待补正（登记员办理） | 审核主管已核验失败，测试补正→重新提交流程与状态冲突拦截 |
 
-### 四类单据的详细演示路径
+### 五类单据的详细演示路径
 
 1. **正常流转 (BY2026060001)**：
    - auditor 登录 → 核验通过 → reviewer 复核通过 → registrar 提交使用登记 → auditor 归还验收 → reviewer 归档
 
-2. **缺材料拦截 (BY2026060002)**：
-   - 直接在 auditor 角色点击"核验通过" → 后端返回缺证据错误（前端也会提示，绕开前端时后端仍拦截）
-   - 切换 registrar → 进详情 → 上传使用登记/归还验收附件 → 再次推进
+2. **缺材料拦截 + 自动续办 (BY2026060002)**：
+   - auditor 点击"核验通过" → 前端自动提示"缺借用申请证据，是否去上传" → 是 → 上传借用申请单 → 上传完成后自动弹出核验确认框（无需再次手动点击办理）
+   - 后端 `POST /action` 返回 `{ code: 422, error_type: 'missing_evidence', evidence_stage: 'borrow' }`
 
-3. **逾期处理 (BY2026060003)**：
-   - 列表页"逾期"分组高亮显示为红色，自动计算逾期天数
-   - 在 reviewer 角色批量选择此单尝试"批量复核通过" → 逐条拦截，提示先补正
-   - 进详情页 → 添加逾期原因备注 → 补充催还说明附件 → 单独推进
+3. **逾期未补正强拦截 + 补正闭环 (BY2026060003)**：
+   - reviewer 尝试"复核通过" → 返回 `{ code: 422, error_type: 'overdue_block', missing_items: ['逾期说明附件','催还记录备注'], overdue_status: {has_attachment:false, has_reminder_note:false, fixed:false} }`
+   - 详情页顶部红色「逾期办理提醒」卡片 → 点击"📄 上传逾期说明" → auditor 上传 → 再点"📌 快捷加催还记录" → auditor 添加 tag=overdue_reminder 备注
+   - 补正完成 → 卡片变绿「🟢 逾期补正完成，可正常办理」→ 自动弹出"继续办理 review_pass"按钮
+   - 点击后即可成功推进
 
-4. **退回补正/状态冲突 (BY2026060004)**：
+4. **逾期已补正直接推进 (BY2026060005)**：
+   - reviewer 复核通过 → 直接通过（补正状态已持久化：`overdue_fixed=1`）
+   - 处理时间线显示 `exception_reason: 样本量突增导致逾期，已按流程完成补正`
+
+5. **批量失败回跳 + 补正继续 (BY2026060003)**：
+   - auditor/reviewer 在列表页批量勾选正常单+逾期单 → 批量核验/复核 → 跳转批量结果页
+   - 失败项显示：「逾期拦截：请先补充逾期说明附件、催还记录备注」
+   - 点失败单号 → 跳转详情 → 顶部红色「批量处理失败回跳通知」带错误类型 + 待办动作
+   - 按提示补正 → 完成后自动继续之前的批量动作
+
+6. **退回补正/状态冲突 (BY2026060004)**：
    - 时间线可查看：审核主管已退回（异常原因：附件不清晰+缺签字页）
    - registrar 登录 → 详情页可见"补正修改"与"重新提交审核"
    - 故意用旧版本号调 `/api/orders/:id/action` → 后端返回 409 版本冲突
 
 ---
 
-## 🧪 异常场景校验清单
+## 🧪 异常场景校验清单（统一接入单条 & 批量接口）
 
-所有校验均在**后端执行**（绕开前端按钮直接调接口时仍会被拦截）：
+所有校验均在**后端通过 `validateAll()` 统一执行**，单条 `/action` 和批量 `/batch-action` 输出完全一致的错误结构：
 
-| 校验项 | 错误码 | 典型返回 |
+```json
+{
+  "code": 422,
+  "error_type": "overdue_block | missing_evidence | version_conflict | role_unauthorized | status_conflict | handler_mismatch | invalid_transition | system_error",
+  "message": "错误中文说明",
+  "evidence_stage": "borrow | usage | return | null",
+  "missing_items": ["逾期说明附件","催还记录备注"],
+  "overdue_status": { "has_attachment": false, "has_reminder_note": false, "fixed": false },
+  "current_status": "pending_reviewer_review",
+  "current_version": 3,
+  "order_no": "BY2026060003"
+}
+```
+
+| 校验项 | error_type | 返回内容 |
 |--------|-------|---------|
-| 未登录 / Token 过期 | 401 | `未提供认证令牌，请先登录` |
-| 角色越权（如 auditor 调 submit 动作） | 403 | `角色越权：当前角色[auditor]无权执行动作[submit]` |
-| 处理人不匹配 | 403 | `处理人越权：当前处理角色应为[registrar]，当前角色[auditor]无权办理` |
-| 单据不存在 | 404 | `借用单[xxx]不存在` |
-| 状态冲突（如在 pending_auditor_verify 状态下再调 submit） | 409 | `状态冲突：当前状态[pending_auditor_verify]下无法执行动作[submit]` |
-| 版本冲突（重复提交 / 旧版本提交） | 409 | `版本冲突：客户端版本v1，服务端最新版本v2，请刷新后重试` |
-| 缺少必要证据（缺附件） | 422 | `缺少必要证据：动作[submit_return]需要上传[归还验收凭证]附件` |
-| 逾期批量推进 | - | 逐条返回：`逾期拦截：该单据已逾期，请先到详情页补正...` |
-| 删除他人上传附件 | 403 | `仅上传者可删除附件` |
-| 归档单据删除附件 | 409 | `单据已完成，附件不可删除` |
+| 未登录 / Token 过期 | - | 401，前端自动跳登录页 |
+| 角色越权 | `role_unauthorized` | 403 `角色越权：当前角色[auditor]无权执行动作[submit]` |
+| 处理人不匹配 | `handler_mismatch` | 403 `处理人越权：当前角色应为[registrar]` |
+| 单据不存在 | - | 404 `借用单[xxx]不存在` |
+| 状态冲突 | `status_conflict` | 409 + `current_status` |
+| 版本冲突 | `version_conflict` | 409 + `current_version` |
+| 缺少必要证据 | `missing_evidence` | 422 + `evidence_stage`（borrow/usage/return） |
+| **逾期未补正拦截** | `overdue_block` | 422 + `missing_items` + `overdue_status` |
+| 删除他人上传附件 | - | 403 `仅上传者可删除附件` |
+| 归档单据删除附件 | - | 409 `单据已完成，附件不可删除` |
+
+> 💡 **逾期补正放行规则**：只有当 `attachments.stage='overdue'` **有记录** **AND** `audit_notes.tag='overdue_reminder'` **有记录** 时，`borrow_orders.overdue_fixed` 才会被置为 1，validateOverdue 返回 ok=true，允许推进动作。
 
 ---
 
@@ -114,10 +142,35 @@ npm start          # 启动后自动打开 http://localhost:31010
 | 表名 | 用途 | 关键字段 |
 |------|-----|---------|
 | `users` | 演示账号 | id, username, password, **role**(registrar/auditor/reviewer) |
-| `borrow_orders` | 借用单主表 | id, order_no, **status**, **version**, **current_handler_role**, **warning_level**, is_overdue |
-| `attachments` | 三阶段附件 | order_id, **stage**(borrow/usage/return), file_url, uploaded_by |
-| `processing_records` | 处理时间线 | order_id, from_status, to_status, **action**, actor_role, **exception_reason**, version_after |
-| `audit_notes` | 审计备注 | order_id, note, created_by, created_at |
+| `borrow_orders` | 借用单主表 | id, order_no, **status**, **version**, **current_handler_role**, **warning_level**, is_overdue, **overdue_fixed**, overdue_reason |
+| `attachments` | 四阶段附件 | order_id, **stage**(borrow/usage/return/**overdue**), file_url, uploaded_by, note |
+| `processing_records` | 处理时间线 | order_id, from_status, to_status, **action**, actor_role, **evidence_stage**, **exception_reason**, version_after |
+| `audit_notes` | 审计备注 | order_id, note, **tag**(overdue_reminder/correction_note/general), **exception_reason**, created_by, created_at |
+
+### 逾期补正判定逻辑（SQLite）
+
+```sql
+-- 是否有逾期说明附件
+SELECT COUNT(*) FROM attachments WHERE order_id = ? AND stage = 'overdue';
+-- 是否有催还记录
+SELECT COUNT(*) FROM audit_notes WHERE order_id = ? AND tag = 'overdue_reminder';
+-- 两者都存在 → overdue_fixed = 1
+```
+
+---
+
+## 🔌 API 端口统一说明
+
+所有组件均已对齐到以下端口（避免 TCP 端口越界报错）：
+
+| 组件 | 端口 | 配置位置 |
+|------|------|---------|
+| **后端 API** | `51010` | `backend/src/server.js` / `package.json` start |
+| **前端 Vite** | `31010` | `frontend/vite.config.ts` port/strictPort |
+| **前端代理** | `/api → :51010` | `frontend/vite.config.ts` server.proxy |
+| **CORS 白名单** | `http://localhost:31010` | `backend/src/server.js` app.use(cors({origin:['http://localhost:31010']})) |
+| **前端请求基址** | `/api` | `frontend/src/api.ts` `API_BASE_URL` |
+| **文档说明** | 见上方 | `README.md` 快速启动章节 |
 
 刷新页面后：列表筛选、详情状态、统计卡片、操作时间线、审计备注完全一致。
 

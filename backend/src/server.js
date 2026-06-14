@@ -424,6 +424,10 @@ app.post('/api/orders/:id/action', authMiddleware, (req, res) => {
       error_type: va.error_type || null,
       evidence_stage: va.evidence_stage || null,
     };
+    if (va.error_type === 'overdue_block') {
+      payload.missing_items = va.missing_items || null;
+      payload.overdue_status = va.overdue_status || null;
+    }
     if (va.order) {
       payload.current_status = va.order.status;
       payload.current_version = va.order.version;
@@ -508,6 +512,10 @@ app.post('/api/orders/batch-action', authMiddleware, (req, res) => {
           error_type: va.error_type || null,
           evidence_stage: va.evidence_stage || null,
         };
+        if (va.error_type === 'overdue_block') {
+          failItem.missing_items = va.missing_items || null;
+          failItem.overdue_status = va.overdue_status || null;
+        }
         if (va.order) {
           failItem.current_status = va.order.status;
           failItem.current_version = va.order.version;

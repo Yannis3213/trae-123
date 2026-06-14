@@ -48,12 +48,13 @@ export interface BorrowOrder {
   warning_level: 'normal' | 'warning' | 'overdue';
   warning_name: string;
   overdue_reason: string | null;
+  overdue_fixed: 0 | 1;
 }
 
 export interface Attachment {
   id: string;
   order_id: string;
-  stage: 'borrow' | 'usage' | 'return';
+  stage: 'borrow' | 'usage' | 'return' | 'overdue';
   file_name: string;
   file_type: string;
   file_url: string;
@@ -62,33 +63,22 @@ export interface Attachment {
   note: string | null;
 }
 
-export interface ProcessingRecord {
-  id: string;
-  order_id: string;
-  from_status: string | null;
-  to_status: string;
-  action: string;
-  action_name: string;
-  actor_id: string;
-  actor_name: string;
-  actor_role: string;
-  actor_role_name: string;
-  comment: string | null;
-  evidence_stage: string | null;
-  exception_reason: string | null;
-  created_at: string;
-  version_after: number;
-  actor_department?: string;
-}
-
 export interface AuditNote {
   id: string;
   order_id: string;
   note: string;
+  tag: string | null;
+  exception_reason: string | null;
   created_by: string;
   created_at: string;
   created_name?: string;
   created_role?: string;
+}
+
+export interface OverdueStatus {
+  has_attachment: boolean;
+  has_reminder_note: boolean;
+  fixed: boolean;
 }
 
 export interface OrderDetail {
@@ -99,6 +89,7 @@ export interface OrderDetail {
   creator?: UserInfo;
   can_actions: { action: string; label: string }[];
   view_role: string;
+  overdue_status: OverdueStatus;
 }
 
 export interface OrderListResponse {
@@ -217,6 +208,9 @@ export const api = {
     request(`/orders/${id}/attachments`, { method: 'POST', body: JSON.stringify(data) }),
   deleteAttachment: (id: string) =>
     request(`/attachments/${id}`, { method: 'DELETE' }),
-  addNote: (id: string, note: string) =>
-    request(`/orders/${id}/notes`, { method: 'POST', body: JSON.stringify({ note }) }),
+  addNote: (id: string, note: string, tag?: string, exception_reason?: string) =>
+    request(`/orders/${id}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ note, tag: tag || null, exception_reason: exception_reason || null }),
+    }),
 };

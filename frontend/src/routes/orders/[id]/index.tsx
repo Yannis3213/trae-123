@@ -1,6 +1,6 @@
 import { component$, useContext, useSignal, useStore, $, useTask$, useVisibleTask$ } from '@builder.io/qwik';
 import { useNavigate, useLocation, type DocumentHead } from '@builder.io/qwik-city';
-import { api, clearAuth, getToken, type OrderDetail, type Attachment } from '~/api';
+import { api, clearAuth, getToken, type OrderDetail, type Attachment, type OverdueStatus } from '~/api';
 import { AppContext } from '../layout';
 import AppShell from '~/components/AppShell';
 import dayjs from 'dayjs';
@@ -9,11 +9,13 @@ const STAGE_LABELS: Record<string, string> = {
   borrow: '借用申请阶段',
   usage: '使用登记阶段',
   return: '归还验收阶段',
+  overdue: '逾期补正阶段',
 };
 const STAGE_REQ: Record<string, string> = {
   borrow: '借用申请单',
   usage: '使用登记记录',
   return: '归还验收凭证',
+  overdue: '逾期说明附件',
 };
 
 export default component$(() => {
@@ -27,11 +29,14 @@ export default component$(() => {
   const actionComment = useSignal('');
   const actionException = useSignal('');
   const actionSubmitting = useSignal(false);
-  const showUpload = useSignal<'' | 'borrow' | 'usage' | ''>('');
-  const uploadStage = useSignal<'borrow' | 'usage' | 'return'>('borrow');
+  const showUpload = useSignal<'' | 'borrow' | 'usage' | 'return' | 'overdue'>('');
+  const uploadStage = useSignal<'borrow' | 'usage' | 'return' | 'overdue'>('borrow');
   const uploadFileName = useSignal('');
   const uploadNote = useSignal('');
   const noteText = useSignal('');
+  const noteTag = useSignal<string>('');
+  const pendingActionFromFail = useSignal<string>('');
+  const lastOverdueFixed = useSignal(false);
 
   const loadDetail = $(async () => {
     if (!id) return;
@@ -39,7 +44,16 @@ export default component$(() => {
     try {
       const r = await api.getOrder(id);
       if (r.code === 0) {
+        const prevFixed = detail.value?.overdue_status?.fixed || false;
         detail.value = r.data;
+        const nowFixed = r.data.overdue_status?.fixed || false;
+        if (!prevFixed && nowFixed && pendingActionFromFail.value) {
+          app.showToast('✅ 逾期补正已完成，正在继续办理动作', 'success');
+          const act = pendingActionFromFail.value;
+          pendingActionFromFail.value = '';
+          setTimeout(() => openAction(act), 300);
+        }
+        lastOverdueFixed.value = nowFixed;
       } else if (r.code === 401) {
         clearAuth();
         nav('/');
@@ -65,6 +79,9 @@ export default component$(() => {
         try {
           const info = JSON.parse(raw);
           batchFailHint.value = info;
+          if (info.error_type === 'overdue_block' && info.batchAction) {
+            pendingActionFromFail.value = info.batchAction;
+          }
         } catch {}
         sessionStorage.removeItem(key);
       }
@@ -84,13 +101,13 @@ export default component$(() => {
     submit: 'borrow',
     resubmit: 'borrow',
     correct: null,
-    verify_pass: null,
+    verify_pass: 'borrow',
     verify_fail: null,
-    review_pass: null,
+    review_pass: 'borrow',
     review_fail: null,
     submit_usage: 'usage',
     submit_return: 'return',
-    archive: null,
+    archive: 'return',
     reject_archive: null,
   };
 
@@ -98,6 +115,7 @@ export default component$(() => {
     borrow: '借用申请',
     usage: '使用登记',
     return: '归还验收',
+    overdue: '逾期说明',
   };
 
   const openAction = $((action: string) => {
@@ -137,16 +155,29 @@ export default component$(() => {
         app.refreshList();
         return;
       } else {
-        if ((r as any).error_type === 'missing_evidence' && (r as any).evidence_stage) {
-          const stage = (r as any).evidence_stage as any;
+        const err = r as any;
+        if (err.error_type === 'missing_evidence' && err.evidence_stage) {
+          const stage = err.evidence_stage as any;
           actionModal.value = '';
           app.showToast(`${r.message}，已自动跳转上传`, 'error');
           openUpload(stage);
           actionAfterUpload.value = payload.action;
+        } else if (err.error_type === 'overdue_block') {
+          actionModal.value = '';
+          const missing: string[] = err.missing_items || [];
+          const hasAttach = !missing.includes('逾期说明附件');
+          const hasNote = !missing.includes('催还记录备注');
+          pendingActionFromFail.value = payload.action;
+          app.showToast(r.message || '逾期拦截，请先补正', 'error');
+          if (!hasAttach) {
+            setTimeout(() => openUpload('overdue'), 200);
+          } else if (!hasNote) {
+            app.showToast('请到【审计备注】区域添加一条「催还记录」', 'info');
+          }
         } else {
           let msg = r.message || '处理失败';
-          if ((r as any).current_version && detail.value.order.version !== (r as any).current_version) {
-            msg += `（当前最新版本v${(r as any).current_version}）`;
+          if (err.current_version && detail.value.order.version !== err.current_version) {
+            msg += `（当前最新版本v${err.current_version}）`;
           }
           app.showToast(msg, 'error');
         }
@@ -157,9 +188,13 @@ export default component$(() => {
     actionSubmitting.value = false;
   });
 
-  const openUpload = $((stage: 'borrow' | 'usage' | 'return') => {
+  const openUpload = $((stage: 'borrow' | 'usage' | 'return' | 'overdue') => {
     uploadStage.value = stage;
-    uploadFileName.value = `补录-${STAGE_NAMES[stage]}证据-${dayjs().format('MMDDHHmm')}.pdf`;
+    if (stage === 'overdue') {
+      uploadFileName.value = `逾期说明-${o?.order_no || 'demo'}-${dayjs().format('MMDDHHmm')}.pdf`;
+    } else {
+      uploadFileName.value = `补录-${STAGE_NAMES[stage]}证据-${dayjs().format('MMDDHHmm')}.pdf`;
+    }
     uploadNote.value = '';
     showUpload.value = stage;
   });
@@ -217,10 +252,12 @@ export default component$(() => {
   const addNote = $(async () => {
     if (!noteText.value.trim()) { app.showToast('请输入备注内容', 'error'); return; }
     try {
-      const r = await api.addNote(id, noteText.value.trim());
+      const tag = noteTag.value || null;
+      const r = await api.addNote(id, noteText.value.trim(), tag || undefined);
       if (r.code === 0) {
-        app.showToast('备注已添加', 'success');
+        app.showToast(tag === 'overdue_reminder' ? '催还记录已添加，逾期补正进度已更新' : '备注已添加', 'success');
         noteText.value = '';
+        noteTag.value = '';
         loadDetail();
       } else {
         app.showToast(r.message || '添加失败', 'error');
@@ -301,6 +338,78 @@ export default component$(() => {
         </div>
       )}
 
+      {o.warning_level === 'overdue' && detail.value && (
+        <div class="card" style={{
+          borderLeft: `4px solid ${detail.value.overdue_status?.fixed ? '#16a34a' : '#dc2626'}`,
+          background: detail.value.overdue_status?.fixed ? '#f0fdf4' : '#fff5f5',
+          marginBottom: '16px',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 260 }}>
+              <h3 style={{ margin: '0 0 10px', fontSize: '15px', color: detail.value.overdue_status?.fixed ? '#166534' : '#991b1b' }}>
+                {detail.value.overdue_status?.fixed ? '🟢 逾期补正完成，可正常办理' : '🔴 逾期办理提醒（需补正后才能推进）'}
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginBottom: '12px' }}>
+                <div style={{
+                  padding: '8px 10px',
+                  borderRadius: '6px',
+                  background: detail.value.overdue_status?.has_attachment ? '#dcfce7' : '#fee2e2',
+                  fontSize: '12px',
+                  color: detail.value.overdue_status?.has_attachment ? '#166534' : '#991b1b',
+                }}>
+                  {detail.value.overdue_status?.has_attachment ? '✅' : '❌'} 逾期说明附件
+                </div>
+                <div style={{
+                  padding: '8px 10px',
+                  borderRadius: '6px',
+                  background: detail.value.overdue_status?.has_reminder_note ? '#dcfce7' : '#fee2e2',
+                  fontSize: '12px',
+                  color: detail.value.overdue_status?.has_reminder_note ? '#166534' : '#991b1b',
+                }}>
+                  {detail.value.overdue_status?.has_reminder_note ? '✅' : '❌'} 催还记录备注
+                </div>
+              </div>
+              {pendingActionFromFail.value && (
+                <div style={{ fontSize: '12px', color: '#78350f', background: '#fef3c7', padding: '6px 10px', borderRadius: '6px', marginBottom: '10px' }}>
+                  🔗 待继续动作：<strong>{pendingActionFromFail.value}</strong>，补正完成后将自动弹出办理确认框
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {!detail.value.overdue_status?.has_attachment && (
+                <button class="sm danger" onClick$={() => openUpload('overdue')}>
+                  📄 上传逾期说明
+                </button>
+              )}
+              {!detail.value.overdue_status?.has_reminder_note && (
+                <button class="sm warning" onClick$={() => {
+                  noteTag.value = 'overdue_reminder';
+                  noteText.value = '已电话/当面联系申请人催还，承诺X月X日前归还并补充说明';
+                  app.showToast('已填入催还模板，请修改后提交', 'info');
+                  document.querySelector('#note-input')?.focus();
+                }}>
+                  📌 快捷加催还记录
+                </button>
+              )}
+              {pendingActionFromFail.value && detail.value.overdue_status?.fixed && (
+                <button class="sm success" onClick$={() => {
+                  const act = pendingActionFromFail.value;
+                  pendingActionFromFail.value = '';
+                  openAction(act);
+                }}>
+                  ▶️ 继续办理 {pendingActionFromFail.value}
+                </button>
+              )}
+              {pendingActionFromFail.value && !detail.value.overdue_status?.fixed && (
+                <button class="sm primary ghost" onClick$={() => { pendingActionFromFail.value = ''; }}>
+                  取消待办动作
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {detail.value && o && (
         <div class="grid-2">
           <div>
@@ -344,8 +453,8 @@ export default component$(() => {
             </div>
 
             <div class="card">
-              <h3 class="card-title">🔗 三阶段证据链</h3>
-              {(['borrow', 'usage', 'return'] as const).map(stage => (
+              <h3 class="card-title">🔗 四阶段证据链</h3>
+              {(['borrow', 'usage', 'return', 'overdue'] as const).map(stage => (
                 <div key={stage} class={`evidence-block ${stage}`}>
                   <div class="title">
                     <div>
@@ -354,13 +463,15 @@ export default component$(() => {
                         {hasEvidence(stage) ? (
                           <span style={{ color: '#16a34a' }}>✅ 已上传</span>
                         ) : (
-                          <span style={{ color: '#dc2626' }}>❌ 缺少证据</span>
+                          <span style={{ color: stage === 'overdue' && o?.warning_level !== 'overdue' ? '#94a3b8' : '#dc2626' }}>
+                            {stage === 'overdue' && o?.warning_level !== 'overdue' ? '⚠️ 非逾期单无需上传' : '❌ 缺少证据'}
+                          </span>
                         )}
                       </span>
                     </div>
-                    {!isArchived && (
+                    {!isArchived && !(stage === 'overdue' && o?.warning_level !== 'overdue') && (
                       <button class="sm" onClick$={() => openUpload(stage)}>
-                        上传{stage === 'borrow' ? '借用申请' : stage === 'usage' ? '使用登记' : '归还验收'}
+                        上传{stage === 'borrow' ? '借用申请' : stage === 'usage' ? '使用登记' : stage === 'return' ? '归还验收' : '逾期说明'}
                       </button>
                     )}
                   </div>
@@ -368,6 +479,7 @@ export default component$(() => {
                     {getAttachs(stage).length === 0 && (
                       <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#94a3b8' }}>
                         暂无{STAGE_REQ[stage]}
+                        {stage === 'overdue' && <span>（仅逾期单据需要）</span>}
                       </div>
                     )}
                     {getAttachs(stage).map((a: Attachment) => (
@@ -465,14 +577,42 @@ export default component$(() => {
 
             <div class="card">
               <h3 class="card-title">📌 审计备注</h3>
-              <div style={{ marginBottom: '12px', display: 'flex', gap: '8px' }}>
-                <input
-                  style={{ flex: 1 }}
-                  placeholder="添加审计备注/补充说明"
-                  bind:value={noteText}
-                  onKeyDown$={(e: any) => e.key === 'Enter' && addNote()}
-                />
-                <button class="primary" onClick$={addNote}>添加</button>
+              <div style={{ marginBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label style={{ fontSize: '12px', color: '#64748b' }}>
+                    标签：
+                    <select bind:value={noteTag} style={{
+                      marginLeft: '4px',
+                      padding: '4px 8px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '6px',
+                      fontSize: '12px',
+                      background: 'white',
+                    }}>
+                      <option value="">无标签</option>
+                      <option value="overdue_reminder">催还记录</option>
+                      <option value="correction_note">补正说明</option>
+                      <option value="general">一般备注</option>
+                    </select>
+                  </label>
+                  {noteTag.value === 'overdue_reminder' && (
+                    <button class="sm ghost" onClick$={() => {
+                      noteText.value = '已电话/当面联系申请人催还，承诺X月X日前归还并补充说明';
+                    }}>填入催还模板</button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    id="note-input"
+                    style={{ flex: 1 }}
+                    placeholder={noteTag.value === 'overdue_reminder' ? '添加催还记录（如：已电话联系张老师，承诺2026-06-15前归还）' : '添加审计备注/补充说明'}
+                    bind:value={noteText}
+                    onKeyDown$={(e: any) => e.key === 'Enter' && addNote()}
+                  />
+                  <button class="primary" onClick$={addNote}>
+                    {noteTag.value === 'overdue_reminder' ? '添加催还记录' : '添加备注'}
+                  </button>
+                </div>
               </div>
               <div>
                 {detail.value.notes.length === 0 && (
@@ -483,10 +623,37 @@ export default component$(() => {
                 {detail.value.notes.map(n => (
                   <div key={n.id} class="note-item">
                     <div class="note-meta">
-                      <span>{n.created_name || n.created_by} · {n.created_role || ''}</span>
+                      <span>
+                        {n.created_name || n.created_by} · {n.created_role || ''}
+                        {n.tag === 'overdue_reminder' && (
+                          <span style={{
+                            marginLeft: '6px',
+                            background: '#fef3c7',
+                            color: '#92400e',
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            fontSize: '11px',
+                          }}>催还记录</span>
+                        )}
+                        {n.tag && n.tag !== 'overdue_reminder' && (
+                          <span style={{
+                            marginLeft: '6px',
+                            background: '#e0e7ff',
+                            color: '#3730a3',
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            fontSize: '11px',
+                          }}>{n.tag}</span>
+                        )}
+                      </span>
                       <span>{dayjs(n.created_at).format('MM-DD HH:mm')}</span>
                     </div>
                     <div>{n.note}</div>
+                    {n.exception_reason && (
+                      <div style={{ fontSize: '12px', color: '#dc2626', marginTop: '4px' }}>
+                        ⛔ 异常原因：{n.exception_reason}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
