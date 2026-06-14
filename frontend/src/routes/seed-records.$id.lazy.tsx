@@ -40,17 +40,17 @@ function SeedRecordDetail() {
   const { data: record, isLoading, refetch } = useQuery({
     queryKey: ["seed-record", id],
     queryFn: async () => {
-      const res = await apiClient.get<SeedRecord>(`/api/seed-records/${id}`);
+      const res = await apiClient.get<SeedRecord>(`/seed-records/${id}`);
       return res.data;
     },
     enabled: isAuthenticated && !!id,
   });
 
-  const createMutation = (endpoint: string) =>
+  const makeMutation = (endpoint: string) =>
     useMutation({
       mutationFn: async (req: ProcessRequest | RejectRequest) => {
         const res = await apiClient.post<SeedRecord>(
-          `/api/seed-records/${id}/${endpoint}`,
+          `/seed-records/${id}/${endpoint}`,
           req
         );
         return res.data;
@@ -65,15 +65,21 @@ function SeedRecordDetail() {
         setRejectComment("");
       },
       onError: (err: any) => {
-        setError(err.response?.data?.message || "操作失败");
+        const errData = err.response?.data;
+        if (errData?.error === "status_conflict" || errData?.error === "version_conflict") {
+          setError(`${errData.message}（请刷新页面获取最新数据）`);
+          refetch();
+        } else {
+          setError(errData?.message || "操作失败");
+        }
       },
     });
 
-  const submitMutation = createMutation("submit");
-  const approveMutation = createMutation("approve");
-  const rejectMutation = createMutation("reject");
-  const reviewMutation = createMutation("review");
-  const archiveMutation = createMutation("archive");
+  const submitMutation = makeMutation("submit");
+  const approveMutation = makeMutation("approve");
+  const rejectMutation = makeMutation("reject");
+  const reviewMutation = makeMutation("review");
+  const archiveMutation = makeMutation("archive");
 
   const uploadAttachmentMutation = useMutation({
     mutationFn: async (file: File) => {
@@ -83,7 +89,7 @@ function SeedRecordDetail() {
       formData.append("file", file);
 
       const res = await apiClient.post(
-        `/api/attachments/upload?seed_record_id=${id}&evidence_type=${uploadType}`,
+        `/attachments/upload?seed_record_id=${id}&evidence_type=${uploadType}`,
         formData,
         {
           headers: {
@@ -142,6 +148,20 @@ function SeedRecordDetail() {
     const file = e.target.files?.[0];
     if (file) {
       uploadAttachmentMutation.mutate(file);
+    }
+  };
+
+  const getAllowedEvidenceTypes = (): EvidenceType[] => {
+    if (!user) return [];
+    switch (user.role) {
+      case "POND_ADMIN":
+        return ["SEED_INPUT"];
+      case "WATER_ENGINEER":
+        return ["SURVIVAL_OBSERVATION"];
+      case "REGISTER":
+        return ["SEED_INPUT", "SURVIVAL_OBSERVATION", "BATCH_ARCHIVE"];
+      default:
+        return [];
     }
   };
 
@@ -258,7 +278,7 @@ function SeedRecordDetail() {
                       <div className="absolute right-0 mt-2 bg-white rounded-lg shadow-lg border border-gray-200 p-3 z-10 min-w-48">
                         <p className="text-sm font-medium text-gray-700 mb-2">选择证据类型</p>
                         <div className="space-y-1">
-                          {(["SEED_INPUT", "SURVIVAL_OBSERVATION", "BATCH_ARCHIVE"] as EvidenceType[]).map((type) => (
+                          {getAllowedEvidenceTypes().map((type) => (
                             <label
                               key={type}
                               className={`flex items-center gap-2 p-2 rounded cursor-pointer hover:bg-gray-50 ${

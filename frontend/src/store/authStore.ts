@@ -21,7 +21,7 @@ export const useAuthStore = create<AuthState>()(
 
       login: async (req: LoginRequest) => {
         const response = await apiClient.post<LoginResponse>(
-          "/api/auth/login",
+          "/auth/login",
           req
         );
         const { token, user } = response.data;

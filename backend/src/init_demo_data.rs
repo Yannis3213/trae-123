@@ -233,7 +233,13 @@ fn main() -> anyhow::Result<()> {
         *register_id, "PENDING_REVIEW", true, true, false,
         Some(*pond_admin_id), Some(*water_engineer_id), Some(*audit_id),
     )?;
-    println!("  ⏳ 记录4: 待复核状态 - 鲤鱼苗 B02塘 10000尾 (已审核通过，缺批次归档证据)");
+    conn.execute(
+        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role)
+         SELECT id, 'MISSING_EVIDENCE', '缺少批次归档证据', '请苗种登记员上传批次归档证据后才能归档', 'REGISTER'
+         FROM seed_records WHERE record_no = ?1",
+        params!["MZ202406150004"],
+    )?;
+    println!("  ⏳ 记录4: 待复核状态 - 鲤鱼苗 B02塘 10000尾 (缺批次归档证据，无法归档)");
 
     create_demo_record(
         &conn, &upload_dir,
@@ -244,6 +250,21 @@ fn main() -> anyhow::Result<()> {
     conn.execute(
         "UPDATE seed_records SET reviewed_by = ?1, archived_by = ?2, archived_at = ?3, auditor_comment = '资料齐全，审核通过', review_comment = '复核通过，准予归档' WHERE record_no = ?4",
         params![*review_id, *review_id, Utc::now(), "MZ202406150005"],
+    )?;
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         SELECT id, 'REVIEW', 'PENDING_REVIEW', 'PENDING_REVIEW', ?1, 'REVIEW', '复核通过' FROM seed_records WHERE record_no = ?2",
+        params![*review_id, "MZ202406150005"],
+    )?;
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         SELECT id, 'ARCHIVE', 'PENDING_REVIEW', 'ARCHIVED', ?1, 'REVIEW', '归档完成' FROM seed_records WHERE record_no = ?2",
+        params![*review_id, "MZ202406150005"],
+    )?;
+    conn.execute(
+        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value)
+         SELECT ?1, 'REVIEW', 'ARCHIVE_SEED_RECORD', 'seed_record', id, 'PENDING_REVIEW', 'ARCHIVED' FROM seed_records WHERE record_no = ?2",
+        params![*review_id, "MZ202406150005"],
     )?;
     println!("  ✅ 记录5: 已归档状态 - 鲫鱼苗 C01塘 7500尾 (完整闭环)");
 
@@ -277,7 +298,12 @@ fn main() -> anyhow::Result<()> {
         *register2_id, "PENDING_REVIEW", true, true, false,
         Some(*pond_admin_id), Some(*water_engineer_id), Some(*audit_id),
     )?;
-    println!("  ⏳ 记录7: 待复核状态 - 罗非鱼苗 D01塘 12000尾 (水质工程师已处理)");
+    conn.execute(
+        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value)
+         SELECT ?1, 'AUDIT', 'APPROVE_SEED_RECORD', 'seed_record', id, 'PENDING_AUDIT', 'PENDING_REVIEW' FROM seed_records WHERE record_no = ?2",
+        params![*audit_id, "MZ202406150007"],
+    )?;
+    println!("  ⏳ 记录7: 待复核状态 - 罗非鱼苗 D01塘 12000尾 (水质工程师已处理，可复核)");
 
     println!("\n=== 创建批量导入演示数据 ===");
 
@@ -327,6 +353,12 @@ fn main() -> anyhow::Result<()> {
         )?;
     }
 
+    conn.execute(
+        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value)
+         VALUES (?1, ?2, 'BATCH_IMPORT', 'import_batch', ?3, NULL, ?4)",
+        params![*register_id, "REGISTER", batch_id, format!("{}: 成功2 失败2", batch_no)],
+    )?;
+
     println!("\n=== 演示数据初始化完成 ===");
     println!("\n账号列表:");
     for (username, name, role, _) in &users {
@@ -334,8 +366,9 @@ fn main() -> anyhow::Result<()> {
     }
     println!("\n测试场景:");
     println!("  ✅ 正常流转: 记录5 (已完整归档)");
-    println!("  ⚠️  缺材料: 记录6 (缺成活观察证据)");
-    println!("  ⏳ 超时待办: 记录6 (水质工程师未处理)");
+    println!("  ⚠️  缺材料: 记录6 (缺成活观察证据+水质工程师未处理)");
+    println!("  ⚠️  缺批次归档证据: 记录4 (缺批次归档证据，无法归档)");
+    println!("  ⏳ 超时待办: 记录4、7 (基地负责人待复核)");
     println!("  ❌ 退回补正: 记录3 (审核退回)");
     println!("  🔄 状态冲突: 记录6 (EXCEPTION状态不可直接提交)");
 

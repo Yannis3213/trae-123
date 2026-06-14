@@ -20,8 +20,11 @@ pub async fn upload(
         return Err(AppError::Validation("Invalid evidence type".to_string()).into());
     }
 
-    if !matches!(user.user.role.as_str(), "REGISTER" | "POND_ADMIN" | "WATER_ENGINEER") {
-        return Err(AppError::Permission("Only REGISTER, POND_ADMIN, or WATER_ENGINEER can upload attachments".to_string()).into());
+    match (user.user.role.as_str(), evidence_type.as_str()) {
+        ("REGISTER", "SEED_INPUT" | "SURVIVAL_OBSERVATION" | "BATCH_ARCHIVE") => {},
+        ("POND_ADMIN", "SEED_INPUT") => {},
+        ("WATER_ENGINEER", "SURVIVAL_OBSERVATION") => {},
+        _ => return Err(AppError::Permission(format!("角色 {} 无权上传 {} 类型证据", user.user.role, evidence_type)).into()),
     }
 
     let conn = get_conn();

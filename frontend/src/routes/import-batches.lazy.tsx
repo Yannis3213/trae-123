@@ -38,7 +38,7 @@ function ImportBatches() {
     queryKey: ["import-batches"],
     queryFn: async () => {
       const res = await apiClient.get<{ items: ImportBatch[]; total: number }>(
-        "/api/seed-records/import-batches"
+        "/seed-records/import-batches"
       );
       return res.data;
     },
@@ -48,7 +48,7 @@ function ImportBatches() {
   const importMutation = useMutation({
     mutationFn: async (req: BatchImportRequest) => {
       const res = await apiClient.post<BatchImportResponse>(
-        "/api/seed-records/batch-import",
+        "/seed-records/batch-import",
         req
       );
       return res.data;
@@ -66,7 +66,7 @@ function ImportBatches() {
   const retryMutation = useMutation({
     mutationFn: async (req: BatchRetryRequest) => {
       const res = await apiClient.post<BatchImportResponse>(
-        "/api/seed-records/batch-retry",
+        "/seed-records/batch-retry",
         req
       );
       return res.data;

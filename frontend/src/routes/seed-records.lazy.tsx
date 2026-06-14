@@ -1,6 +1,6 @@
 import { createLazyFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import apiClient from "../api/client";
 import {
   SeedRecord,
@@ -48,7 +48,7 @@ function SeedRecordsList() {
       params.append("page_size", "50");
 
       const res = await apiClient.get<{ items: SeedRecord[]; total: number }>(
-        `/api/seed-records?${params.toString()}`
+        `/seed-records?${params.toString()}`
       );
       return res.data;
     },
@@ -58,7 +58,7 @@ function SeedRecordsList() {
   const batchProcessMutation = useMutation({
     mutationFn: async (req: BatchProcessRequest) => {
       const res = await apiClient.post<BatchProcessResponse>(
-        "/api/seed-records/batch-process",
+        "/seed-records/batch-process",
         req
       );
       return res.data;
@@ -74,7 +74,7 @@ function SeedRecordsList() {
 
   const groupedRecords = useMemo(() => {
     if (!groupByStatus || !records?.items) {
-      return [{ status: "all", items: records?.items || [] };
+      return [{ status: "all", items: records?.items || [] }];
     }
 
     const groups: Record<string, SeedRecord[]> = {};
@@ -419,5 +419,3 @@ function SeedRecordsList() {
     </div>
   );
 }
-
-import { useEffect } from "react";

@@ -23,7 +23,7 @@ function Index() {
   const { data: stats } = useQuery({
     queryKey: ["stats"],
     queryFn: async () => {
-      const res = await apiClient.get<StatsSummary>("/api/stats/summary");
+      const res = await apiClient.get<StatsSummary>("/stats/summary");
       return res.data;
     },
     enabled: isAuthenticated,
@@ -33,7 +33,7 @@ function Index() {
     queryKey: ["seed-records"],
     queryFn: async () => {
       const res = await apiClient.get<{ items: SeedRecord[]; total: number }>(
-        "/api/seed-records?page_size=10"
+        "/seed-records?page_size=10"
       );
       return res.data;
     },

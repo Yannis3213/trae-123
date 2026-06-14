@@ -298,7 +298,11 @@ pub fn list(
         "REVIEW" => {
             query.push_str(" AND status IN ('PENDING_REVIEW', 'REJECTED_REVIEW', 'ARCHIVED', 'EXCEPTION')");
         }
-        _ => {}
+        "POND_ADMIN" | "WATER_ENGINEER" => {
+        }
+        _ => {
+            query.push_str(" AND 1=0");
+        }
     }
 
     if let Some(s) = &status {
@@ -379,7 +383,11 @@ pub fn list(
         "REVIEW" => {
             count_query.push_str(" AND status IN ('PENDING_REVIEW', 'REJECTED_REVIEW', 'ARCHIVED', 'EXCEPTION')");
         }
-        _ => {}
+        "POND_ADMIN" | "WATER_ENGINEER" => {
+        }
+        _ => {
+            count_query.push_str(" AND 1=0");
+        }
     }
 
     if let Some(s) = &status {
@@ -664,10 +672,18 @@ pub fn reject(
     let conn = conn.lock().unwrap();
     let record = get_seed_record(&conn, id)?;
 
-    let (from_status, to_status, field) = match (user.user.role.as_str(), record.status.as_str()) {
-        ("AUDIT", "PENDING_AUDIT") => ("PENDING_AUDIT", "REJECTED_AUDIT", "auditor_comment"),
-        ("REVIEW", "PENDING_REVIEW") => ("PENDING_REVIEW", "REJECTED_REVIEW", "review_comment"),
-        _ => return Err(AppError::StatusConflict(format!("Cannot reject record in status {}", record.status)).into()),
+    let (from_status, to_status) = match (user.user.role.as_str(), record.status.as_str()) {
+        ("AUDIT", "PENDING_AUDIT") => ("PENDING_AUDIT", "REJECTED_AUDIT"),
+        ("REVIEW", "PENDING_REVIEW") => ("PENDING_REVIEW", "REJECTED_REVIEW"),
+        _ => return Err(AppError::StatusConflict(format!("当前角色 {} 无法在状态 {} 下退回，状态冲突保留原值，需 {} 补正",
+            user.user.role, record.status,
+            match record.status.as_str() {
+                "PENDING_AUDIT" => "苗种审核主管",
+                "PENDING_REVIEW" => "基地复核负责人",
+                "DRAFT" | "REJECTED_AUDIT" => "苗种登记员提交后才能退回",
+                _ => "对应处理人"
+            }
+        )).into()),
     };
 
     if record.version != req.version {
@@ -677,8 +693,21 @@ pub fn reject(
     let tx = conn.unchecked_transaction()?;
     let new_version = record.version + 1;
 
-    let sql = format!("UPDATE seed_records SET status = '{}', version = ?, {} = ?, updated_by = ?, updated_at = ? WHERE id = ?", to_status, field);
-    tx.execute(&sql, params![new_version, req.comment, user.user.id, Utc::now(), id])?;
+    match to_status {
+        "REJECTED_AUDIT" => {
+            tx.execute(
+                "UPDATE seed_records SET status = 'REJECTED_AUDIT', version = ?, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+                params![new_version, req.comment, user.user.id, Utc::now(), id],
+            )?;
+        }
+        "REJECTED_REVIEW" => {
+            tx.execute(
+                "UPDATE seed_records SET status = 'REJECTED_REVIEW', version = ?, review_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+                params![new_version, req.comment, user.user.id, Utc::now(), id],
+            )?;
+        }
+        _ => unreachable!(),
+    }
 
     record_exception(&tx, id, "REJECTED", &format!("退回补正: {}", req.comment), Some("请根据审核意见修改后重新提交"), Some("REGISTER"))?;
     record_processing(&tx, id, "REJECT", Some(from_status), Some(to_status), user.user.id, &user.user.role, Some(&req.comment))?;
@@ -717,7 +746,7 @@ pub fn review(
 
     let water_processed = check_water_engineer_processed(&conn, id)?;
     if !water_processed {
-        return Err(AppError::Permission("水质工程师尚未处理该记录，暂不能复核".to_string()).into());
+        return Err(AppError::Permission("水质工程师尚未处理该记录，暂不能复核。需水质工程师先上传成活观察证据并确认".to_string()).into());
     }
 
     let missing_evidence = check_required_evidence(&conn, id, false)?;
@@ -739,6 +768,7 @@ pub fn review(
             ],
         )?;
         record_processing(&tx, id, "REVIEW_FAILED", Some(&record.status), Some("EXCEPTION"), user.user.id, &user.user.role, Some(&format!("复核失败: {}", missing_evidence.join("; "))))?;
+        record_audit(&tx, user.user.id, &user.user.role, "REVIEW_FAILED", Some("seed_record"), Some(id), Some(&record.status), Some("EXCEPTION"))?;
         tx.commit()?;
 
         return Err(AppError::MissingEvidence(format!("复核发现缺证据: {}", missing_evidence.join("; "))).into());
@@ -748,12 +778,12 @@ pub fn review(
     let new_version = record.version + 1;
 
     tx.execute(
-        "UPDATE seed_records SET reviewed_by = ?, review_comment = ?, updated_by = ?, updated_at = ?, version = ? WHERE id = ?",
-        params![user.user.id, req.comment, user.user.id, Utc::now(), new_version, id],
+        "UPDATE seed_records SET reviewed_by = ?, review_comment = ?, status = 'PENDING_REVIEW', version = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+        params![user.user.id, req.comment, new_version, user.user.id, Utc::now(), id],
     )?;
 
-    record_processing(&tx, id, "REVIEW", Some(&record.status), Some(&record.status), user.user.id, &user.user.role, req.comment.as_deref())?;
-    record_audit(&tx, user.user.id, &user.user.role, "REVIEW_SEED_RECORD", Some("seed_record"), Some(id), Some(&record.status), Some(&record.status))?;
+    record_processing(&tx, id, "REVIEW", Some(&record.status), Some("PENDING_REVIEW"), user.user.id, &user.user.role, req.comment.as_deref())?;
+    record_audit(&tx, user.user.id, &user.user.role, "REVIEW_SEED_RECORD", Some("seed_record"), Some(id), Some(&record.status), Some("PENDING_REVIEW"))?;
 
     tx.commit()?;
 
@@ -996,6 +1026,12 @@ pub fn batch_process(
         }
     }
 
+    {
+        let tx = conn.unchecked_transaction()?;
+        record_audit(&tx, user.user.id, &user.user.role, "BATCH_PROCESS", Some("seed_record"), None, None, Some(&format!("批量{}: 成功{} 失败{}", req.action, success_count, failed_count)))?;
+        tx.commit()?;
+    }
+
     Ok(Json(BatchProcessResponse {
         total_count: req.record_ids.len() as i64,
         success_count,
@@ -1016,72 +1052,83 @@ fn process_single_record(
     match action {
         "APPROVE" => {
             if !matches!(user.role.as_str(), "AUDIT") {
-                return Err(AppError::Permission("Only AUDIT can approve".to_string()));
+                return Err(AppError::Permission("仅苗种审核主管可审核".to_string()));
             }
             if !matches!(record.status.as_str(), "PENDING_AUDIT") {
-                return Err(AppError::StatusConflict(format!("Cannot approve {}", record.status)).into());
+                return Err(AppError::StatusConflict(format!("记录 {} 状态为 {}，无法审核，状态冲突保留原值", record.record_no, record.status)).into());
             }
 
             let tx = conn.unchecked_transaction()?;
             let new_version = record.version + 1;
-            tx.execute(
-                "UPDATE seed_records SET status = 'PENDING_REVIEW', version = ?, auditor_id = ?, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-                params![new_version, user.id, comment, user.id, Utc::now(), id],
+            let updated = tx.execute(
+                "UPDATE seed_records SET status = 'PENDING_REVIEW', version = ?, auditor_id = ?, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+                params![new_version, user.id, comment, user.id, Utc::now(), id, record.version],
             )?;
+            if updated == 0 {
+                return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", record.record_no)).into());
+            }
             record_processing(&tx, id, "BATCH_APPROVE", Some(&record.status), Some("PENDING_REVIEW"), user.id, &user.role, comment)?;
             record_audit(&tx, user.id, &user.role, "BATCH_APPROVE", Some("seed_record"), Some(id), Some(&record.status), Some("PENDING_REVIEW"))?;
             tx.commit()?;
         }
         "SUBMIT" => {
             if !matches!(user.role.as_str(), "REGISTER") || record.created_by != user.id {
-                return Err(AppError::Permission("Only creator can submit".to_string()));
+                return Err(AppError::Permission("仅创建人可提交".to_string()));
             }
             if !matches!(record.status.as_str(), "DRAFT" | "REJECTED_AUDIT") {
-                return Err(AppError::StatusConflict(format!("Cannot submit {}", record.status)).into());
+                return Err(AppError::StatusConflict(format!("记录 {} 状态为 {}，无法提交，状态冲突保留原值", record.record_no, record.status)).into());
             }
 
             let missing = check_required_evidence(conn, id, false)?;
             if !missing.is_empty() {
-                return Err(AppError::MissingEvidence(missing.join("; ")).into());
+                return Err(AppError::MissingEvidence(format!("记录 {} 缺证据: {}", record.record_no, missing.join("; "))).into());
             }
 
             let tx = conn.unchecked_transaction()?;
             let new_version = record.version + 1;
-            tx.execute(
-                "UPDATE seed_records SET status = 'PENDING_AUDIT', version = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-                params![new_version, user.id, Utc::now(), id],
+            let updated = tx.execute(
+                "UPDATE seed_records SET status = 'PENDING_AUDIT', version = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+                params![new_version, user.id, Utc::now(), id, record.version],
             )?;
+            if updated == 0 {
+                return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", record.record_no)).into());
+            }
             record_processing(&tx, id, "BATCH_SUBMIT", Some(&record.status), Some("PENDING_AUDIT"), user.id, &user.role, comment)?;
+            record_audit(&tx, user.id, &user.role, "BATCH_SUBMIT", Some("seed_record"), Some(id), Some(&record.status), Some("PENDING_AUDIT"))?;
             tx.commit()?;
         }
         "ARCHIVE" => {
             if !matches!(user.role.as_str(), "REVIEW") {
-                return Err(AppError::Permission("Only REVIEW can archive".to_string()));
+                return Err(AppError::Permission("仅基地复核负责人可归档".to_string()));
             }
             if !matches!(record.status.as_str(), "PENDING_REVIEW") {
-                return Err(AppError::StatusConflict(format!("Cannot archive {}", record.status)).into());
+                return Err(AppError::StatusConflict(format!("记录 {} 状态为 {}，无法归档，状态冲突保留原值", record.record_no, record.status)).into());
             }
             if record.reviewed_by.is_none() {
-                return Err(AppError::StatusConflict("Must be reviewed first".to_string()).into());
+                return Err(AppError::StatusConflict(format!("记录 {} 尚未复核，无法归档", record.record_no)).into());
             }
 
             let missing = check_required_evidence(conn, id, true)?;
             if !missing.is_empty() {
-                return Err(AppError::MissingEvidence(missing.join("; ")).into());
+                return Err(AppError::MissingEvidence(format!("记录 {} 归档缺证据: {}", record.record_no, missing.join("; "))).into());
             }
 
             let tx = conn.unchecked_transaction()?;
             let new_version = record.version + 1;
-            tx.execute(
-                "UPDATE seed_records SET status = 'ARCHIVED', version = ?, archived_by = ?, archived_at = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-                params![new_version, user.id, Utc::now(), user.id, Utc::now(), id],
+            let updated = tx.execute(
+                "UPDATE seed_records SET status = 'ARCHIVED', version = ?, archived_by = ?, archived_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+                params![new_version, user.id, Utc::now(), user.id, Utc::now(), id, record.version],
             )?;
+            if updated == 0 {
+                return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", record.record_no)).into());
+            }
             tx.execute("UPDATE exception_reasons SET resolved = 1, resolved_by = ?, resolved_at = ? WHERE seed_record_id = ?",
                 params![user.id, Utc::now(), id])?;
             record_processing(&tx, id, "BATCH_ARCHIVE", Some(&record.status), Some("ARCHIVED"), user.id, &user.role, comment)?;
+            record_audit(&tx, user.id, &user.role, "BATCH_ARCHIVE", Some("seed_record"), Some(id), Some(&record.status), Some("ARCHIVED"))?;
             tx.commit()?;
         }
-        _ => return Err(AppError::Validation(format!("Unknown action: {}", action)).into()),
+        _ => return Err(AppError::Validation(format!("未知操作: {}", action)).into()),
     }
 
     get_seed_record(conn, id)
@@ -1223,8 +1270,8 @@ pub fn batch_retry(
     }
 
     tx.execute(
-        "UPDATE import_batches SET success_count = success_count + ?1, failed_count = failed_count - ?2 WHERE id = ?3",
-        params![success_count, success_count, batch_id],
+        "UPDATE import_batches SET success_count = success_count + ?1, failed_count = failed_count - ?1 + ?2 WHERE id = ?3",
+        params![success_count, failed_count, batch_id],
     )?;
 
     record_audit(&tx, user.user.id, &user.user.role, "BATCH_RETRY", Some("import_batch"), Some(batch_id), None, Some(&format!("{}: 重试成功{}", req.batch_no, success_count)))?;
