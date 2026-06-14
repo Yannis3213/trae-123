@@ -113,6 +113,14 @@ export class CkRecordList extends LitElement {
     return map[s] || s
   }
 
+  private batchActionLabel(a: string) {
+    const map: Record<string, string> = {
+      submit: '批量提交', return: '批量退回', archive: '批量归档',
+      qc_approve: '批量品控通过', forward_manager: '批量转交经理',
+    }
+    return map[a] || a
+  }
+
   render() {
     const totalPages = Math.ceil(this.total / this.pageSize)
 
@@ -173,19 +181,25 @@ export class CkRecordList extends LitElement {
             <div class="alert ${this.batchResult.error ? 'alert-error' : 'alert-success'}">
               ${this.batchResult.error
                 ? this.batchResult.error
-                : `批量操作完成：成功 ${this.batchResult.successCount} 条，失败 ${this.batchResult.failCount} 条，共 ${this.batchResult.total} 条`}
+                : html`
+                    <span class="tag" style="margin-right:8px;">${this.batchActionLabel(this.batchAction)}</span>
+                    批量操作完成：成功 ${this.batchResult.successCount} 条，失败 ${this.batchResult.failCount} 条，共 ${this.batchResult.total} 条
+                    ${this.batchResult.batchAuditId ? html`<span style="margin-left:12px;font-size:12px;color:var(--text-secondary);">审计号: ${this.batchResult.batchAuditId.slice(0, 8)}...</span>` : ''}
+                  `}
             </div>
             ${this.batchResult.results ? html`
               <table>
-                <thead><tr><th>记录ID</th><th>结果</th><th>原因</th></tr></thead>
+                <thead><tr><th>批次号</th><th>结果</th><th>原因</th></tr></thead>
                 <tbody>
-                  ${this.batchResult.results.map((r: any) => html`
+                  ${this.batchResult.results.map((r: any) => {
+                    const rec = this.records.find((x: any) => x.id === r.id)
+                    return html`
                     <tr>
-                      <td style="font-family:monospace;font-size:12px;">${r.id.slice(0, 8)}...</td>
+                      <td style="font-weight:500;">${rec?.batchNo || r.id?.slice(0, 8) + '...'}</td>
                       <td>${r.success ? html`<span class="tag tag-archived">成功</span>` : html`<span class="tag tag-draft">失败</span>`}</td>
-                      <td>${r.error || '-'}</td>
+                      <td style="color:${!r.success ? 'var(--error)' : 'inherit'};">${r.error || '-'}</td>
                     </tr>
-                  `)}
+                  `})}
                 </tbody>
               </table>
             ` : ''}

@@ -58,6 +58,19 @@ npm run dev
 
 数据库文件位于 `backend/data/central_kitchen.db`，已被 `.gitignore` 排除。如需重置演示数据，删除该文件后重新运行 `npm run seed` 即可。
 
+### 本地库升级说明（旧库无痛迁移）
+
+后端启动时 `getDb()` 会自动执行 `migrateSchema()` 做增量升级，不需要手动迁移：
+
+| 升级项 | 机制 | 说明 |
+|--------|------|------|
+| sample_records 加列 | `PRAGMA table_info` + `ALTER TABLE ADD COLUMN` | processing_stage / sla_deadline / is_overdue / returned_count |
+| process_logs 加列 | `PRAGMA table_info` + `ALTER TABLE ADD COLUMN` | from_stage / to_stage / version |
+| anomaly_reasons / attachments | `CREATE TABLE IF NOT EXISTS` | 新表不存在则创建 |
+| **batch_audit_records CHECK 约束** | **检测旧约束 → 事务内重建表 → 迁移数据 → 重命名** | SQLite 不支持 ALTER 修改 CHECK，自动重建迁移，旧值 `forward` → `forward_manager`，remark 追加 `[migrated: forward → forward_manager]` 标记；`batch_audit_details` 外键关联保留 |
+
+迁移过程是事务原子的，任何异常自动回滚，不会出现半迁移状态。
+
 ## 演示账号
 
 | 角色 | 用户名 | 密码 | 职责 |

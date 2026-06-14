@@ -295,13 +295,50 @@ function seed() {
       )
     }
 
-    // 附件
+  // 附件
     for (const a of d.attachments) {
       insertAttach.run(
         uuid(), id, a.name, a.type, a.size, a.evidence, userIdMap[a.by], nowStr(),
       )
     }
+
+    recordIdMap[d.batch_no] = id
   }
+
+  // ===== 批量审计演示数据 =====
+  const insBatchAudit = db.prepare(`
+    INSERT INTO batch_audit_records
+      (id, operation_type, total_count, success_count, fail_count, operator_id, operator_role, remark, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const insBatchAuditDtl = db.prepare(`
+    INSERT INTO batch_audit_details
+      (id, audit_id, record_id, action_result, error_message)
+    VALUES (?, ?, ?, ?, ?)
+  `)
+
+  // 批次A：品控批量品控通过（qc_approve），成功1条失败1条
+  const batchA = uuid()
+  insBatchAudit.run(batchA, 'qc_approve', 2, 1, 1, qcId, 'qc_supervisor',
+    '演示：批量品控通过', nowStr(pastTime))
+  insBatchAuditDtl.run(uuid(), batchA, recordIdMap['LS-2026-001'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchA, recordIdMap['LS-2026-002'], 'failed',
+    '状态 draft 不可品控审核')
+
+  // 批次B：文员批量提交（submit），全部成功
+  const batchB = uuid()
+  insBatchAudit.run(batchB, 'submit', 2, 2, 0, clerkId, 'production_clerk',
+    '演示：批量提交复核', nowStr(pastTime))
+  insBatchAuditDtl.run(uuid(), batchB, recordIdMap['LS-2026-001'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchB, recordIdMap['LS-2026-006'], 'success', null)
+
+  // 批次C：经理批量退回（return），1条成功
+  const batchC = uuid()
+  insBatchAudit.run(batchC, 'return', 1, 1, 0, mgrId, 'production_manager',
+    '演示：经理批量退回补正', nowStr(pastTime))
+  insBatchAuditDtl.run(uuid(), batchC, recordIdMap['LS-2026-004'], 'success', null)
+
+  console.log(`已创建 3 条批量审计演示记录（qc_approve/submit/return 三种动作）`)
 
   console.log(`已创建 ${demos.length} 条穿透测试单据（5类场景+对照归档）`)
   console.log('  LS-2026-001 正常流转(品控审核中)')

@@ -297,6 +297,68 @@ function migrateSchema(db: Database.Database) {
       FOREIGN KEY (record_id) REFERENCES sample_records(id) ON DELETE CASCADE
     );
   `)
+
+  // 升级 batch_audit_records CHECK 约束：旧库可能只有 submit/return/archive/forward 四种
+  // SQLite 不支持 ALTER TABLE 修改 CHECK，需要重建表并迁移数据
+  const barRows = db.pragma("table_info(batch_audit_records)") as any[]
+  if (barRows.length > 0) {
+    const masterRow = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='batch_audit_records'").get() as any
+    const oldSql = masterRow?.sql || ''
+    const NEEDLE = "'qc_approve'"
+    if (!oldSql.includes(NEEDLE)) {
+      const fkEnabled = db.pragma('foreign_keys') as any[]
+      const fkOn = fkEnabled?.[0]?.foreign_keys === 1
+      if (fkOn) db.exec('PRAGMA foreign_keys = OFF')
+
+      const txn = db.transaction(() => {
+        db.exec(`
+          CREATE TABLE batch_audit_records_new (
+            id TEXT PRIMARY KEY,
+            operation_type TEXT NOT NULL CHECK(operation_type IN ('submit', 'return', 'archive', 'qc_approve', 'forward_manager')),
+            total_count INTEGER NOT NULL DEFAULT 0,
+            success_count INTEGER NOT NULL DEFAULT 0,
+            fail_count INTEGER NOT NULL DEFAULT 0,
+            operator_id TEXT NOT NULL,
+            operator_role TEXT NOT NULL,
+            remark TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (operator_id) REFERENCES users(id)
+          );
+        `)
+
+        // 旧 operation_type 映射到新枚举：forward → forward_manager，未知值 → submit
+        const oldRecords = db.prepare('SELECT * FROM batch_audit_records').all() as any[]
+        const insertNew = db.prepare(`
+          INSERT INTO batch_audit_records_new
+            (id, operation_type, total_count, success_count, fail_count, operator_id, operator_role, remark, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        const OP_MAP: Record<string, string> = {
+          submit: 'submit',
+          return: 'return',
+          archive: 'archive',
+          forward: 'forward_manager',
+          qc_approve: 'qc_approve',
+          forward_manager: 'forward_manager',
+        }
+        for (const r of oldRecords) {
+          const newType = OP_MAP[r.operation_type] || 'submit'
+          const oldRemark = r.remark || ''
+          const migratedRemark = newType !== r.operation_type
+            ? (oldRemark ? `${oldRemark} [migrated: ${r.operation_type} → ${newType}]` : `[migrated: ${r.operation_type} → ${newType}]`)
+            : oldRemark
+          insertNew.run(r.id, newType, r.total_count, r.success_count, r.fail_count,
+            r.operator_id, r.operator_role, migratedRemark, r.created_at)
+        }
+
+        db.exec('DROP TABLE batch_audit_records')
+        db.exec('ALTER TABLE batch_audit_records_new RENAME TO batch_audit_records')
+      })
+
+      txn()
+      if (fkOn) db.exec('PRAGMA foreign_keys = ON')
+    }
+  }
 }
 
 export function closeDb() {
