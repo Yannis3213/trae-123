@@ -214,6 +214,8 @@ class OrderListItem(BaseModel):
     updated_at: datetime.datetime
     created_by: UserBrief
     current_handler: Optional[UserBrief] = None
+    can_handle: bool = False
+    available_actions: List[str] = []
 
     class Config:
         from_attributes = True
@@ -282,6 +284,7 @@ class BatchProcessResult(BaseModel):
     order_no: str = ""
     success: bool
     message: str
+    error_code: Optional[str] = None
 
 
 # ========== Warning Queue ==========

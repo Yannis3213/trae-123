@@ -14,6 +14,54 @@ from .schemas import (
 from .auth import AuthUser
 
 
+ROLE_STATUS_ACTION_MAP = {
+    RoleEnum.RECRUITER: {
+        OrderStatus.RETURNED: ["resubmit"],
+        OrderStatus.DRAFT: ["cancel"],
+        OrderStatus.PENDING_ACCEPT: ["cancel"],
+    },
+    RoleEnum.ACADEMIC_DIRECTOR: {
+        OrderStatus.PENDING_ACCEPT: ["accept", "return_rectify", "reject"],
+        OrderStatus.ACCEPTED: ["confirm_use"],
+        OrderStatus.IN_USE: ["register_return"],
+        OrderStatus.RETURNED: [],
+    },
+    RoleEnum.SCHOOL_LEADER: {
+        OrderStatus.PENDING_ACCEPTANCE: ["acceptance_pass", "acceptance_return"],
+    },
+}
+
+ACTION_LABEL_MAP = {
+    "accept": "接单通过",
+    "return_rectify": "退回补正",
+    "reject": "拒绝申请",
+    "confirm_use": "确认取用",
+    "register_return": "归还登记",
+    "acceptance_pass": "验收通过",
+    "acceptance_return": "验收退回",
+    "resubmit": "补正重提",
+    "cancel": "撤销申请",
+}
+
+
+def compute_order_permissions(order: EquipmentBorrowOrder, user: AuthUser) -> Tuple[bool, List[str]]:
+    role = user.role
+    is_owner = (order.created_by_id == user.id)
+    is_handler = (order.current_handler_id == user.id)
+
+    can_handle = False
+    if role == RoleEnum.ACADEMIC_DIRECTOR or role == RoleEnum.SCHOOL_LEADER:
+        can_handle = is_handler
+    elif role == RoleEnum.RECRUITER:
+        can_handle = is_owner
+
+    available_actions: List[str] = []
+    if can_handle:
+        status_map = ROLE_STATUS_ACTION_MAP.get(role, {})
+        available_actions = status_map.get(order.status, [])
+    return can_handle, available_actions
+
+
 def calc_warning_level(end_dt: datetime.datetime, now: datetime.datetime) -> WarningLevel:
     delta = end_dt - now
     days = delta.total_seconds() / 86400
@@ -482,13 +530,17 @@ def process_order(db: Session, order_id: int, data: OrderProcessReq, user: AuthU
 
 
 def batch_process(db: Session, data: BatchProcessReq, user: AuthUser) -> List[BatchProcessResult]:
-    results = []
+    results: List[BatchProcessResult] = []
     for oid in data.order_ids:
+        order: Optional[EquipmentBorrowOrder] = None
         try:
             version = data.version_map.get(oid, 1)
             order = db.query(EquipmentBorrowOrder).filter(EquipmentBorrowOrder.id == oid).first()
             if not order:
-                results.append(BatchProcessResult(order_id=oid, success=False, message="借用单不存在"))
+                results.append(BatchProcessResult(
+                    order_id=oid, success=False,
+                    message="借用单不存在", error_code="NOT_FOUND",
+                ))
                 continue
 
             req = OrderProcessReq(
@@ -499,27 +551,37 @@ def batch_process(db: Session, data: BatchProcessReq, user: AuthUser) -> List[Ba
             new_order = process_order(db, oid, req, user)
             results.append(BatchProcessResult(
                 order_id=oid, order_no=new_order.order_no,
-                success=True, message=f"处理成功，当前状态：{new_order.status.value}",
+                success=True,
+                message=f"处理成功，当前状态：{new_order.status.value}",
             ))
         except ProcessError as e:
             if order:
-                add_audit(db, oid, "批量处理失败", e.message,
-                          {"action": data.action, "code": e.code},
+                results.append(BatchProcessResult(
+                    order_id=oid, order_no=order.order_no,
+                    success=False, message=e.message, error_code=e.code,
+                ))
+            else:
+                results.append(BatchProcessResult(
+                    order_id=oid, success=False, message=e.message, error_code=e.code,
+                ))
+        except Exception as e:
+            db.rollback()
+            err_code = "SYSTEM_ERROR"
+            msg = f"系统异常：{str(e)}"
+            if order:
+                add_audit(db, oid, "批量处理异常", msg,
+                          {"action": data.action, "code": err_code,
+                           "batch_context": True, "exception_type": type(e).__name__},
                           created_by=user.full_name)
                 db.commit()
                 results.append(BatchProcessResult(
                     order_id=oid, order_no=order.order_no,
-                    success=False, message=e.message,
+                    success=False, message=msg, error_code=err_code,
                 ))
             else:
                 results.append(BatchProcessResult(
-                    order_id=oid, success=False, message=e.message,
+                    order_id=oid, success=False, message=msg, error_code=err_code,
                 ))
-        except Exception as e:
-            db.rollback()
-            results.append(BatchProcessResult(
-                order_id=oid, success=False, message=f"系统异常：{str(e)}",
-            ))
     return results
 
 

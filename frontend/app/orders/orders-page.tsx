@@ -92,24 +92,19 @@ export default function OrdersPage() {
 
   useEffect(() => {
     setSelected(new Set());
+    setBatchResults([]);
   }, [user?.id]);
 
   useEffect(() => {
-    if (!user) return;
     setSelected((prev) => {
       const next = new Set<number>();
       prev.forEach((id) => {
         const o = orders.find((x) => x.id === id);
-        if (!o) return;
-        if (user.role === '教务主管' || user.role === '校务负责人') {
-          if (o.current_handler?.id === user.id) next.add(id);
-        } else if (user.role === '招生顾问') {
-          if (o.created_by?.id === user.id) next.add(id);
-        }
+        if (o && o.can_handle && o.available_actions.length > 0) next.add(id);
       });
       return next;
     });
-  }, [orders, user]);
+  }, [orders]);
 
   const versionMap = useMemo(() => {
     const m: Record<number, number> = {};
@@ -119,33 +114,19 @@ export default function OrdersPage() {
     return m;
   }, [selected, orders]);
 
+  const handlableOrders = useMemo(
+    () => orders.filter((o) => o.can_handle && o.available_actions.length > 0),
+    [orders],
+  );
+
   const availableBatchActions = useMemo(() => {
     if (!user || selected.size === 0) return [];
     const map = roleActionMap[user.role] || {};
-    // 教务主管/校务负责人：必须全部都是当前处理人
-    if (user.role === '教务主管' || user.role === '校务负责人') {
-      const allMine = Array.from(selected).every((oid) => {
-        const o = orders.find((x) => x.id === oid);
-        return o && o.current_handler?.id === user.id;
-      });
-      if (!allMine) return [];
-    }
-    // 招生顾问：必须全部都是自己发起的
-    if (user.role === '招生顾问') {
-      const allMine = Array.from(selected).every((oid) => {
-        const o = orders.find((x) => x.id === oid);
-        return o && o.created_by?.id === user.id;
-      });
-      if (!allMine) return [];
-    }
-    const common = new Set<string>();
-    Array.from(selected).forEach((oid) => {
+    const allHandlable = Array.from(selected).every((oid) => {
       const o = orders.find((x) => x.id === oid);
-      if (!o) return;
-      const list = map[o.status] || [];
-      list.forEach((a) => common.add(a.action));
+      return o && o.can_handle && o.available_actions.length > 0;
     });
-    // 返回交集
+    if (!allHandlable) return [];
     const counts: Record<string, number> = {};
     Array.from(selected).forEach((oid) => {
       const o = orders.find((x) => x.id === oid);
@@ -170,8 +151,14 @@ export default function OrdersPage() {
   };
 
   const toggleAll = () => {
-    if (selected.size === orders.length) setSelected(new Set());
-    else setSelected(new Set(orders.map((o) => o.id)));
+    const allSelected =
+      handlableOrders.length > 0 &&
+      handlableOrders.every((o) => selected.has(o.id));
+    if (allSelected) {
+      setSelected(new Set());
+    } else {
+      setSelected(new Set(handlableOrders.map((o) => o.id)));
+    }
   };
 
   const runBatch = async (action: string) => {
@@ -202,18 +189,9 @@ export default function OrdersPage() {
   if (!user) return null;
 
   const selectedActionMap = roleActionMap[user.role] || {};
-  const canHandle = (o: OrderListItem) => {
-    if (user.role === '教务主管' || user.role === '校务负责人') {
-      return o.current_handler?.id === user.id;
-    }
-    if (user.role === '招生顾问') {
-      return o.created_by?.id === user.id;
-    }
-    return false;
-  };
-  const isTodo = (o: OrderListItem) => {
-    return canHandle(o) && (selectedActionMap[o.status]?.length || 0) > 0;
-  };
+  const canHandle = (o: OrderListItem) => !!o.can_handle;
+  const isTodo = (o: OrderListItem) =>
+    canHandle(o) && o.available_actions.length > 0;
 
   return (
     <div className="space-y-6">
@@ -406,7 +384,10 @@ export default function OrdersPage() {
                 <th className="w-10">
                   <input
                     type="checkbox"
-                    checked={orders.length > 0 && selected.size === orders.length}
+                    checked={
+                      handlableOrders.length > 0 &&
+                      handlableOrders.every((o) => selected.has(o.id))
+                    }
                     onChange={toggleAll}
                   />
                 </th>

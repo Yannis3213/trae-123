@@ -17,7 +17,7 @@ from ..auth import AuthUser, verify_password, create_token
 from ..services import (
     build_order_query, create_order, process_order, ProcessError,
     batch_process, get_warning_queue, push_overdue, get_stats,
-    refresh_warning_levels
+    refresh_warning_levels, compute_order_permissions
 )
 
 
@@ -87,11 +87,20 @@ async def list_orders(
     total = q.count()
     items = q.offset((page - 1) * page_size).limit(page_size).all()
     refresh_warning_levels(db)
+
+    enriched_items: List[OrderListItem] = []
+    for o in items:
+        item = OrderListItem.model_validate(o)
+        can_handle, available_actions = compute_order_permissions(o, user)
+        item.can_handle = can_handle
+        item.available_actions = available_actions
+        enriched_items.append(item)
+
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [OrderListItem.model_validate(o) for o in items],
+        "items": enriched_items,
     }
 
 
@@ -108,7 +117,11 @@ async def get_order_detail(order_id: int, request: Request, db: Session = Provid
 
     refresh_warning_levels(db)
     db.refresh(o)
-    return OrderDetail.model_validate(o)
+    detail = OrderDetail.model_validate(o)
+    can_handle, available_actions = compute_order_permissions(o, user)
+    detail.can_handle = can_handle
+    detail.available_actions = available_actions
+    return detail
 
 
 @post("/orders")

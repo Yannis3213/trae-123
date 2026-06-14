@@ -546,4 +546,69 @@ def seed_data(db: Session):
             created_at=base_t - datetime.timedelta(minutes=30 - i * 7),
         ))
 
+    # ========== 批量混选拦截演示：jw02 一次批量 accept，包含不同状态和不同处理人 ==========
+    batch_demo = [
+        # created_orders[6] 待接单，但 handler=jw01 → NOT_CURRENT_HANDLER
+        (created_orders[6], jw02, "PERMISSION_DENIED",
+         f"越权操作：当前单据的处理人为 王教务(ID:{jw01.id})，您不是当前处理人，无权办理此步",
+         {"reason": "NOT_CURRENT_HANDLER",
+          "current_handler_id": jw01.id, "current_handler_name": jw01.full_name,
+          "same_role_different_handler": True, "batch_context": True,
+          "batch_action": "accept", "batch_selected_index": 0}),
+        # created_orders[1] 使用中 handler=jw01 → NOT_CURRENT_HANDLER
+        (created_orders[1], jw02, "PERMISSION_DENIED",
+         f"越权操作：当前单据的处理人为 王教务(ID:{jw01.id})，您不是当前处理人，无权办理此步",
+         {"reason": "NOT_CURRENT_HANDLER",
+          "current_handler_id": jw01.id, "current_handler_name": jw01.full_name,
+          "same_role_different_handler": True, "batch_context": True,
+          "batch_action": "accept", "batch_selected_index": 1}),
+        # created_orders[8] 待接单 handler=jw02，但尝试用 acceptance_pass 动作 → STATUS_CONFLICT
+        (created_orders[8], jw02, "STATUS_CONFLICT",
+         "状态冲突：当前单据为【待接单】，acceptance_pass 要求从【待验收】开始流转",
+         {"expected_from_status": "待验收", "actual_status": "待接单",
+          "batch_context": True, "batch_action": "acceptance_pass", "batch_selected_index": 0}),
+        # created_orders[2] 待验收 handler=xw02 → 校务的单，jw02 批量尝试 → ROLE_MISMATCH
+        (created_orders[2], jw02, "ROLE_MISMATCH",
+         f"角色不匹配：acceptance_pass 需要 校务负责人 角色，当前为 教务主管",
+         {"required_role": "校务负责人", "actual_role": "教务主管",
+          "batch_context": True, "batch_action": "acceptance_pass", "batch_selected_index": 1}),
+        # xw02 批量验收：created_orders[9] 是自己的待验收 → 尝试用 accept 动作 → ROLE_MISMATCH
+        (created_orders[9], xw02, "ROLE_MISMATCH",
+         f"角色不匹配：accept 需要 教务主管 角色，当前为 校务负责人",
+         {"required_role": "教务主管", "actual_role": "校务负责人",
+          "batch_context": True, "batch_action": "accept", "batch_selected_index": 0}),
+    ]
+    base_t2 = datetime.datetime.now() - datetime.timedelta(minutes=18)
+    for i, (o, usr, code, msg, extra) in enumerate(batch_demo):
+        note_type_map = {
+            "VERSION_CONFLICT": "批量拦截-版本冲突",
+            "PERMISSION_DENIED": "批量拦截-越权操作",
+            "ROLE_MISMATCH": "批量拦截-角色不匹配",
+            "STATUS_CONFLICT": "批量拦截-状态冲突",
+            "MISSING_EVIDENCE": "批量拦截-缺证据/缺原因",
+            "UNKNOWN_ACTION": "批量拦截-未知动作",
+            "MISSING_REASON": "批量拦截-退回缺原因",
+        }
+        detail = {
+            "error_code": code,
+            "error_message": msg,
+            "operator": {"id": usr.id, "username": usr.username,
+                         "full_name": usr.full_name, "role": usr.role.value},
+            "request_action": extra.get("batch_action", "batch_process"),
+            "request_version": extra.get("request_version", 1),
+            "current_version": o.version,
+            "current_status": o.status.value,
+            "order_no": o.order_no,
+            "timestamp": (base_t2 + datetime.timedelta(seconds=i * 3)).isoformat(),
+        }
+        detail.update(extra)
+        db.add(AuditNote(
+            order_id=o.id,
+            note_type=note_type_map.get(code, f"批量拦截-{code}"),
+            content=msg,
+            detail=detail,
+            created_by=f"{usr.full_name}(批量拦截)",
+            created_at=base_t2 + datetime.timedelta(seconds=i * 3),
+        ))
+
     db.commit()

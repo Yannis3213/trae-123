@@ -118,6 +118,8 @@ export interface OrderListItem {
   updated_at: string;
   created_by: UserBrief;
   current_handler?: UserBrief;
+  can_handle: boolean;
+  available_actions: string[];
 }
 
 export interface OrderDetail extends OrderListItem {
@@ -196,6 +198,7 @@ export interface BatchProcessResult {
   order_no?: string;
   success: boolean;
   message: string;
+  error_code?: string;
 }
 
 export interface WarningQueueItem {

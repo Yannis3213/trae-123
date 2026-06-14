@@ -98,14 +98,10 @@ export default function OrderDetailPage({ id }: { id: string }) {
   }, [orderId]);
 
   const availableActions = useMemo(() => {
-    if (!order || !user) return [];
-    if (user.role === '教务主管' || user.role === '校务负责人') {
-      if (order.current_handler?.id !== user.id) return [];
-    }
-    if (user.role === '招生顾问') {
-      if (order.created_by?.id !== user.id) return [];
-    }
-    return roleActionMap[user.role]?.[order.status] || [];
+    if (!order || !user || !order.can_handle) return [];
+    const map = roleActionMap[user.role]?.[order.status] || [];
+    const actionSet = new Set(order.available_actions);
+    return map.filter((a) => actionSet.has(a.action));
   }, [order, user]);
 
   const needRectify = action === 'return_rectify' || action === 'acceptance_return';
