@@ -28,7 +28,7 @@ const ROLES = [
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const setUser = useStore((s) => s.setUser);
+  const { setUser, refreshAll } = useStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +38,7 @@ export default function LoginPage() {
     try {
       const user = await login(username);
       setUser({ id: user.id, username: user.username, displayName: user.displayName, role: ROLE_MAP[user.username] || user.role });
+      await refreshAll();
       navigate('/records');
     } catch (e: any) {
       setError(e.message || '登录失败');

@@ -70,14 +70,13 @@ function formatRemainingHours(remainingHours?: number, group?: WarningGroup) {
 export default function RecordsPage() {
   const {
     records,
-    myRecords,
+    myRecordsCount,
     filters,
     selectedIds,
     stats,
     loading,
     user,
-    fetchRecords,
-    fetchStats,
+    refreshAll,
     toggleSelectId,
     clearSelectedIds,
     setFilters,
@@ -90,16 +89,10 @@ export default function RecordsPage() {
 
   const [keyword, setKeyword] = useState(filters.keyword || '');
   const [moduleFilter, setModuleFilter] = useState(filters.module || '');
-  const [queue, setQueue] = useState(filters.queue || 'all');
+  const queue = filters.queue || 'all';
 
   useEffect(() => {
-    fetchRecords();
-    fetchStats();
-  }, []);
-
-  useEffect(() => {
-    fetchRecords();
-    fetchStats();
+    refreshAll();
   }, [filters]);
 
   const handleStatusTab = (status: string) => {
@@ -116,7 +109,6 @@ export default function RecordsPage() {
   };
 
   const handleQueueChange = (q: string) => {
-    setQueue(q);
     setFilters({ ...filters, queue: q });
   };
 
@@ -138,6 +130,14 @@ export default function RecordsPage() {
     });
     return counts;
   }, [records]);
+
+  const statusCountsForStats = useMemo(() => {
+    if (!stats) return {};
+    if (queue === 'mine' && stats.myByStatus) {
+      return stats.myByStatus;
+    }
+    return stats.byStatus || stats;
+  }, [stats, queue]);
 
   const selectedStatuses = useMemo(() => {
     const s = new Set<string>();
@@ -225,7 +225,7 @@ export default function RecordsPage() {
                 : 'text-gray-600 hover:bg-gray-100'
             }`}
           >
-            我待办 ({myRecords.length})
+            我待办 ({myRecordsCount})
           </button>
         </div>
         {STATUS_TABS.map((tab) => (
@@ -253,12 +253,14 @@ export default function RecordsPage() {
             <div className="text-sm text-gray-500 mt-1">我待办数</div>
           </div>
           <div className="bg-white rounded-lg border border-gray-200 p-4">
-            <div className="text-3xl font-bold text-red-600">{stats.overdueCount || 0}</div>
-            <div className="text-sm text-gray-500 mt-1">逾期数</div>
+            <div className="text-3xl font-bold text-red-600">
+              {queue === 'mine' ? (stats.myOverdue || 0) : (stats.overdueCount || 0)}
+            </div>
+            <div className="text-sm text-gray-500 mt-1">{queue === 'mine' ? '我的逾期' : '逾期数'}</div>
           </div>
           <div className="bg-white rounded-lg border border-gray-200 p-4">
             <div className="text-3xl font-bold text-primary-700">{records.length}</div>
-            <div className="text-sm text-gray-500 mt-1">总数</div>
+            <div className="text-sm text-gray-500 mt-1">{queue === 'mine' ? '我的总数' : '总数'}</div>
           </div>
         </div>
       )}
@@ -267,7 +269,7 @@ export default function RecordsPage() {
         <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
           {STATUS_TABS.filter((t) => t.value).map((tab) => (
             <div key={tab.value} className="bg-white rounded-lg border border-gray-200 p-3 text-center">
-              <div className="text-2xl font-bold text-primary-700">{stats[tab.value] || 0}</div>
+              <div className="text-2xl font-bold text-primary-700">{statusCountsForStats[tab.value] || 0}</div>
               <div className="text-xs text-gray-500 mt-1">{tab.label}</div>
             </div>
           ))}

@@ -675,7 +675,7 @@ export function getAuditTrail(recordId: string): ProcessingRecord[] {
   return processingRepo.findByRecordId(recordId);
 }
 
-export function getWarnings(user: User): { normal: WarningItem[]; nearExpiry: WarningItem[]; overdue: WarningItem[] } {
+export function getWarnings(user: User, scope: 'all' | 'mine' = 'all'): { normal: WarningItem[]; nearExpiry: WarningItem[]; overdue: WarningItem[] } {
   const all = recordRepo.findAll({});
   const now = new Date();
 
@@ -685,6 +685,7 @@ export function getWarnings(user: User): { normal: WarningItem[]; nearExpiry: Wa
 
   for (const record of all) {
     if (record.status === '已归档') continue;
+    if (scope === 'mine' && record.currentHandler !== user.displayName) continue;
 
     const deadline = new Date(record.deadline);
     const diffMs = deadline.getTime() - now.getTime();
@@ -720,31 +721,57 @@ export function getWarnings(user: User): { normal: WarningItem[]; nearExpiry: Wa
   return { normal, nearExpiry, overdue };
 }
 
-export function getStats(user: User): { total: number; byStatus: Record<string, number>; byModule: Record<string, number>; myPending: number; overdueCount: number } {
-  const records = recordRepo.findAll({});
-  const byStatus = recordRepo.countByStatus();
+export function getStats(user: User, scope: 'all' | 'mine' = 'all'): {
+  total: number;
+  byStatus: Record<string, number>;
+  byModule: Record<string, number>;
+  myPending: number;
+  overdueCount: number;
+  myByStatus?: Record<string, number>;
+  myOverdue?: number;
+} {
+  const allRecords = recordRepo.findAll({});
+  const targetRecords = scope === 'mine'
+    ? allRecords.filter(r => r.currentHandler === user.displayName && r.status !== '已归档')
+    : allRecords;
+
+  const byStatus: Record<string, number> = {};
+  for (const record of allRecords) {
+    byStatus[record.status] = (byStatus[record.status] || 0) + 1;
+  }
 
   const byModule: Record<string, number> = {};
+  for (const record of targetRecords) {
+    byModule[record.businessModule] = (byModule[record.businessModule] || 0) + 1;
+  }
+
   let myPending = 0;
   let overdueCount = 0;
+  let myByStatus: Record<string, number> = {};
+  let myOverdue = 0;
 
-  for (const record of records) {
-    byModule[record.businessModule] = (byModule[record.businessModule] || 0) + 1;
+  for (const record of allRecords) {
     if (record.currentHandler === user.displayName && record.status !== '已归档') {
       myPending++;
+      myByStatus[record.status] = (myByStatus[record.status] || 0) + 1;
     }
     const remaining = getRemainingHours(record.deadline);
     if (remaining < 0 && record.status !== '已归档') {
       overdueCount++;
+      if (record.currentHandler === user.displayName) {
+        myOverdue++;
+      }
     }
   }
 
   return {
-    total: records.length,
+    total: targetRecords.length,
     byStatus,
     byModule,
     myPending,
     overdueCount,
+    myByStatus,
+    myOverdue,
   };
 }
 

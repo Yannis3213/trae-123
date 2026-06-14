@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, AlertTriangle, AlertCircle, ArrowRight } from 'lucide-react';
 import useStore from '../store/useStore';
@@ -67,37 +67,64 @@ function WarningColumn({
 }
 
 export default function WarningPage() {
-  const { warnings, fetchWarnings, loading } = useStore();
+  const { warnings, myWarnings, refreshAll, loading } = useStore();
+  const [warningQueue, setWarningQueue] = useState<'all' | 'mine'>('all');
 
   useEffect(() => {
-    fetchWarnings();
+    refreshAll();
   }, []);
+
+  const currentWarnings = warningQueue === 'mine' ? myWarnings : warnings;
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-bold text-gray-800">到期预警</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-gray-800">到期预警</h2>
+        <div className="inline-flex bg-white rounded-lg border border-gray-200 overflow-hidden">
+          <button
+            onClick={() => setWarningQueue('all')}
+            className={`px-4 py-2 text-sm transition-colors ${
+              warningQueue === 'all'
+                ? 'bg-primary-600 text-white'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+          >
+            全部预警
+          </button>
+          <button
+            onClick={() => setWarningQueue('mine')}
+            className={`px-4 py-2 text-sm transition-colors border-l border-gray-200 ${
+              warningQueue === 'mine'
+                ? 'bg-primary-600 text-white'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+          >
+            我的预警
+          </button>
+        </div>
+      </div>
 
-      {loading && !warnings ? (
+      {loading && !currentWarnings ? (
         <div className="flex items-center justify-center py-20 text-gray-400">加载中...</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <WarningColumn
             title="正常"
-            items={warnings?.normal || []}
+            items={currentWarnings?.normal || []}
             headerBg="bg-green-50"
             headerText="text-green-700"
             icon={Clock}
           />
           <WarningColumn
             title="临期"
-            items={warnings?.nearExpiry || []}
+            items={currentWarnings?.nearExpiry || []}
             headerBg="bg-amber-50"
             headerText="text-amber-700"
             icon={AlertTriangle}
           />
           <WarningColumn
             title="逾期"
-            items={warnings?.overdue || []}
+            items={currentWarnings?.overdue || []}
             headerBg="bg-red-50"
             headerText="text-red-700"
             icon={AlertCircle}

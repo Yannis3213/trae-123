@@ -41,12 +41,14 @@ export async function getRecords(filters?: {
   module?: string;
   keyword?: string;
   group?: string;
+  queue?: string;
 }): Promise<LossRecord[]> {
   const params = new URLSearchParams();
   if (filters?.status) params.set('status', filters.status);
   if (filters?.module) params.set('module', filters.module);
   if (filters?.keyword) params.set('keyword', filters.keyword);
   if (filters?.group) params.set('group', filters.group);
+  if (filters?.queue && filters.queue !== 'all') params.set('queue', filters.queue);
   const qs = params.toString();
   return request<LossRecord[]>(`/api/records${qs ? `?${qs}` : ''}`);
 }
@@ -141,18 +143,24 @@ export async function getAuditTrail(
   );
 }
 
-export async function getWarnings(): Promise<{
+export async function getWarnings(scope: 'all' | 'mine' = 'all'): Promise<{
   normal: WarningItem[];
   nearExpiry: WarningItem[];
   overdue: WarningItem[];
 }> {
+  const params = new URLSearchParams();
+  if (scope === 'mine') params.set('scope', 'mine');
+  const qs = params.toString();
   return request<{
     normal: WarningItem[];
     nearExpiry: WarningItem[];
     overdue: WarningItem[];
-  }>('/api/warnings');
+  }>(`/api/warnings${qs ? `?${qs}` : ''}`);
 }
 
-export async function getStats(): Promise<Record<string, number>> {
-  return request<Record<string, number>>('/api/stats');
+export async function getStats(scope: 'all' | 'mine' = 'all'): Promise<any> {
+  const params = new URLSearchParams();
+  if (scope === 'mine') params.set('scope', 'mine');
+  const qs = params.toString();
+  return request<any>(`/api/stats${qs ? `?${qs}` : ''}`);
 }

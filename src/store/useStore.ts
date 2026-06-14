@@ -5,18 +5,21 @@ import type { LossRecord, LossRecordDetail, WarningItem, BatchResult } from '../
 interface StoreState {
   user: { id: string; username: string; displayName: string; role: string } | null;
   records: LossRecord[];
-  myRecords: LossRecord[];
+  myRecordsCount: number;
   currentRecord: LossRecordDetail | null;
   warnings: { normal: WarningItem[]; nearExpiry: WarningItem[]; overdue: WarningItem[] } | null;
+  myWarnings: { normal: WarningItem[]; nearExpiry: WarningItem[]; overdue: WarningItem[] } | null;
   stats: any;
   selectedIds: string[];
   filters: { status?: string; module?: string; keyword?: string; group?: string; queue?: string };
   batchResults: BatchResult[] | null;
   showBatchModal: boolean;
   errorMsg: string | null;
+  loading: boolean;
   setUser: (user: any) => void;
   clearUser: () => void;
   setFilters: (f: any) => void;
+  refreshAll: () => Promise<void>;
   fetchRecords: () => Promise<void>;
   fetchRecord: (id: string) => Promise<void>;
   fetchWarnings: () => Promise<void>;
@@ -38,37 +41,66 @@ interface StoreState {
 export const useStore = create<StoreState>((set, get) => ({
   user: null,
   records: [],
-  myRecords: [],
+  myRecordsCount: 0,
   currentRecord: null,
   warnings: null,
+  myWarnings: null,
   stats: null,
   selectedIds: [],
   filters: { queue: 'all' },
   batchResults: null,
   showBatchModal: false,
   errorMsg: null,
+  loading: false,
 
   setUser: (user) => set({ user }),
-  clearUser: () => set({ user: null, records: [], myRecords: [], currentRecord: null }),
-  setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
+  clearUser: () => set({ user: null, records: [], myRecordsCount: 0, currentRecord: null, warnings: null, myWarnings: null, stats: null }),
+  setFilters: (f) => {
+    const newFilters = { ...get().filters, ...f };
+    if (newFilters.queue !== get().filters.queue) {
+      set({ selectedIds: [] });
+    }
+    set({ filters: newFilters });
+  },
   setError: (msg) => set({ errorMsg: msg }),
   clearSelectedIds: () => set({ selectedIds: [] }),
   setBatchResults: (results, show) => set({ batchResults: results, showBatchModal: show }),
 
-  fetchRecords: async () => {
-    const { filters } = get();
-    const query = new URLSearchParams();
-    Object.entries(filters).forEach(([k, v]) => {
-      if (v && v !== 'all') query.append(k, String(v));
-    });
+  refreshAll: async () => {
+    set({ loading: true });
     try {
-      const records = await api.getRecords(filters);
-      const myQuery = new URLSearchParams(query);
-      myQuery.set('queue', 'mine');
-      const myRecords = await api.getRecords({ ...filters, queue: 'mine' });
-      set({ records, myRecords });
+      const { filters } = get();
+      const [records, myRecords, stats, warnings, myWarnings] = await Promise.all([
+        api.getRecords(filters),
+        api.getRecords({ ...filters, queue: 'mine' }),
+        api.getStats(filters.queue === 'mine' ? 'mine' : 'all'),
+        api.getWarnings('all'),
+        api.getWarnings('mine'),
+      ]);
+      set({
+        records,
+        myRecordsCount: myRecords.length,
+        stats,
+        warnings,
+        myWarnings,
+        loading: false,
+      });
     } catch (e: any) {
-      set({ errorMsg: e.message || '加载列表失败' });
+      set({ loading: false, errorMsg: e.message || '刷新失败' });
+    }
+  },
+
+  fetchRecords: async () => {
+    set({ loading: true });
+    try {
+      const { filters } = get();
+      const [records, myRecords] = await Promise.all([
+        api.getRecords(filters),
+        api.getRecords({ ...filters, queue: 'mine' }),
+      ]);
+      set({ records, myRecordsCount: myRecords.length, loading: false });
+    } catch (e: any) {
+      set({ loading: false, errorMsg: e.message || '加载列表失败' });
     }
   },
 
@@ -83,8 +115,11 @@ export const useStore = create<StoreState>((set, get) => ({
 
   fetchWarnings: async () => {
     try {
-      const w = await api.getWarnings();
-      set({ warnings: w });
+      const [warnings, myWarnings] = await Promise.all([
+        api.getWarnings('all'),
+        api.getWarnings('mine'),
+      ]);
+      set({ warnings, myWarnings });
     } catch (e: any) {
       set({ errorMsg: e.message || '加载预警失败' });
     }
@@ -92,7 +127,8 @@ export const useStore = create<StoreState>((set, get) => ({
 
   fetchStats: async () => {
     try {
-      const raw = await api.getStats();
+      const { filters } = get();
+      const raw = await api.getStats(filters.queue === 'mine' ? 'mine' : 'all');
       set({ stats: raw });
     } catch {}
   },
@@ -117,9 +153,10 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       await api.submitRecord(id, version);
       set({ errorMsg: null });
-      await get().fetchRecord(id);
-      await get().fetchRecords();
-      await get().fetchStats();
+      await Promise.all([
+        get().fetchRecord(id),
+        get().refreshAll(),
+      ]);
       return true;
     } catch (e: any) {
       set({ errorMsg: e.message || '提交失败' });
@@ -132,9 +169,10 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       await api.approveRecord(id, version, opinion, auditNote);
       set({ errorMsg: null });
-      await get().fetchRecord(id);
-      await get().fetchRecords();
-      await get().fetchStats();
+      await Promise.all([
+        get().fetchRecord(id),
+        get().refreshAll(),
+      ]);
       return true;
     } catch (e: any) {
       set({ errorMsg: e.message || '审核失败' });
@@ -147,9 +185,10 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       await api.rejectRecord(id, version, opinion, auditNote);
       set({ errorMsg: null });
-      await get().fetchRecord(id);
-      await get().fetchRecords();
-      await get().fetchStats();
+      await Promise.all([
+        get().fetchRecord(id),
+        get().refreshAll(),
+      ]);
       return true;
     } catch (e: any) {
       set({ errorMsg: e.message || '退回失败' });
@@ -162,9 +201,10 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       await api.resubmitRecord(id, version);
       set({ errorMsg: null });
-      await get().fetchRecord(id);
-      await get().fetchRecords();
-      await get().fetchStats();
+      await Promise.all([
+        get().fetchRecord(id),
+        get().refreshAll(),
+      ]);
       return true;
     } catch (e: any) {
       set({ errorMsg: e.message || '重新提交失败' });
@@ -177,9 +217,10 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       await api.archiveRecord(id, version, opinion, auditNote);
       set({ errorMsg: null });
-      await get().fetchRecord(id);
-      await get().fetchRecords();
-      await get().fetchStats();
+      await Promise.all([
+        get().fetchRecord(id),
+        get().refreshAll(),
+      ]);
       return true;
     } catch (e: any) {
       set({ errorMsg: e.message || '归档失败' });
@@ -192,8 +233,10 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       await api.supplementRecord(id, fileName, fileUrl);
       set({ errorMsg: null });
-      await get().fetchRecord(id);
-      await get().fetchRecords();
+      await Promise.all([
+        get().fetchRecord(id),
+        get().refreshAll(),
+      ]);
       return true;
     } catch (e: any) {
       set({ errorMsg: e.message || '补正失败' });
@@ -211,8 +254,7 @@ export const useStore = create<StoreState>((set, get) => ({
     try {
       const results = await api.batchProcess(selectedIds, action);
       set({ batchResults: results, showBatchModal: true, selectedIds: [], errorMsg: null });
-      await get().fetchRecords();
-      await get().fetchStats();
+      await get().refreshAll();
     } catch (e: any) {
       set({ errorMsg: e.message || '批量处理失败' });
     }

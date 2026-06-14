@@ -153,12 +153,16 @@ export const recordsRoutes: FastifyPluginCallback = (fastify: FastifyInstance, _
   });
 
   fastify.get('/api/warnings', async (request, reply) => {
-    const warnings = service.getWarnings(request.currentUser);
+    const { scope = 'all' } = request.query as any;
+    const validScope = scope === 'mine' ? 'mine' : 'all';
+    const warnings = service.getWarnings(request.currentUser, validScope);
     return warnings;
   });
 
   fastify.get('/api/stats', async (request, reply) => {
-    const stats = service.getStats(request.currentUser);
+    const { scope = 'all' } = request.query as any;
+    const validScope = scope === 'mine' ? 'mine' : 'all';
+    const stats = service.getStats(request.currentUser, validScope);
     return stats;
   });
 
