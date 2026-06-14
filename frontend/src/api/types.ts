@@ -173,6 +173,7 @@ export interface BatchProcessResult {
   record_id: number;
   record_no: string;
   success: boolean;
+  error_code?: string;
   error_message?: string;
 }
 
@@ -271,8 +272,13 @@ export interface BatchImportRecord {
   seed_date: string;
 }
 
+export interface BatchProcessItem {
+  id: number;
+  version: number;
+}
+
 export interface BatchProcessRequest {
-  record_ids: number[];
+  items: BatchProcessItem[];
   action: string;
   comment?: string;
 }

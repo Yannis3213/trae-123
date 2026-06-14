@@ -109,10 +109,18 @@ function SeedRecordsList() {
   };
 
   const handleBatchProcess = () => {
-    if (!batchAction || selectedRecords.length === 0) return;
+    if (!batchAction || selectedRecords.length === 0 || !records?.items) return;
+
+    const items = selectedRecords
+      .map((id) => {
+        const record = records.items.find((r) => r.id === id);
+        if (!record) return null;
+        return { id: record.id, version: record.version };
+      })
+      .filter(Boolean) as BatchProcessItem[];
 
     batchProcessMutation.mutate({
-      record_ids: selectedRecords,
+      items,
       action: batchAction,
       comment: batchComment || undefined,
     });

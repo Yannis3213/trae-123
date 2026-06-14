@@ -2,6 +2,7 @@ use crate::auth::AuthenticatedUser;
 use crate::db::get_conn;
 use crate::error::AppError;
 use crate::models::*;
+use crate::utils::*;
 use chrono::Utc;
 use rocket::response::status;
 use rocket::serde::json::Json;
@@ -15,251 +16,6 @@ fn generate_record_no() -> String {
 
 fn generate_batch_no() -> String {
     format!("IMP{}", chrono::Local::now().format("%Y%m%d%H%M%S"))
-}
-
-fn get_user_name(conn: &rusqlite::Connection, user_id: i64) -> Option<String> {
-    conn.query_row("SELECT name FROM users WHERE id = ?1", [user_id], |row| row.get::<_, String>(0))
-        .ok()
-}
-
-fn check_required_evidence(conn: &rusqlite::Connection, seed_record_id: i64, for_archive: bool) -> Result<Vec<String>, AppError> {
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT evidence_type FROM attachments WHERE seed_record_id = ?1"
-    )?;
-    
-    let types: Vec<String> = stmt.query_map([seed_record_id], |row| row.get(0))?
-        .filter_map(|r| r.ok())
-        .collect();
-    
-    let mut missing = Vec::new();
-    
-    if !types.contains(&"SEED_INPUT".to_string()) {
-        missing.push("缺少苗种入塘证据".to_string());
-    }
-    
-    if !types.contains(&"SURVIVAL_OBSERVATION".to_string()) {
-        missing.push("缺少成活观察证据".to_string());
-    }
-    
-    if for_archive && !types.contains(&"BATCH_ARCHIVE".to_string()) {
-        missing.push("缺少批次归档证据".to_string());
-    }
-    
-    Ok(missing)
-}
-
-fn check_water_engineer_processed(conn: &rusqlite::Connection, seed_record_id: i64) -> Result<bool, AppError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM processing_records WHERE seed_record_id = ?1 AND operator_role = 'WATER_ENGINEER'",
-        [seed_record_id],
-        |row| row.get(0)
-    )?;
-    Ok(count > 0)
-}
-
-fn record_processing(
-    tx: &Transaction,
-    seed_record_id: i64,
-    action: &str,
-    from_status: Option<&str>,
-    to_status: Option<&str>,
-    operator_id: i64,
-    operator_role: &str,
-    comment: Option<&str>,
-) -> Result<(), AppError> {
-    tx.execute(
-        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment) 
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            seed_record_id,
-            action,
-            from_status,
-            to_status,
-            operator_id,
-            operator_role,
-            comment
-        ],
-    )?;
-    Ok(())
-}
-
-fn record_audit(
-    tx: &Transaction,
-    user_id: i64,
-    user_role: &str,
-    action: &str,
-    resource_type: Option<&str>,
-    resource_id: Option<i64>,
-    old_value: Option<&str>,
-    new_value: Option<&str>,
-) -> Result<(), AppError> {
-    tx.execute(
-        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value) 
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            user_id,
-            user_role,
-            action,
-            resource_type,
-            resource_id,
-            old_value,
-            new_value
-        ],
-    )?;
-    Ok(())
-}
-
-fn record_exception(
-    tx: &Transaction,
-    seed_record_id: i64,
-    reason_type: &str,
-    description: &str,
-    required_action: Option<&str>,
-    responsible_role: Option<&str>,
-) -> Result<(), AppError> {
-    tx.execute(
-        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role) 
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            seed_record_id,
-            reason_type,
-            description,
-            required_action,
-            responsible_role
-        ],
-    )?;
-    Ok(())
-}
-
-fn get_seed_record(conn: &rusqlite::Connection, id: i64) -> Result<SeedRecord, AppError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, record_no, pond_no, species, quantity, unit, seed_date, status, version,
-                created_by, created_at, updated_by, updated_at, auditor_id, auditor_comment,
-                reviewed_by, review_comment, archived_by, archived_at, exception_reason
-         FROM seed_records WHERE id = ?1"
-    )?;
-
-    let record = stmt.query_row([id], |row| {
-        Ok(SeedRecord {
-            id: row.get(0)?,
-            record_no: row.get(1)?,
-            pond_no: row.get(2)?,
-            species: row.get(3)?,
-            quantity: row.get(4)?,
-            unit: row.get(5)?,
-            seed_date: row.get(6)?,
-            status: row.get(7)?,
-            version: row.get(8)?,
-            created_by: row.get(9)?,
-            created_by_name: None,
-            created_at: row.get(10)?,
-            updated_by: row.get(11)?,
-            updated_at: row.get(12)?,
-            auditor_id: row.get(13)?,
-            auditor_name: None,
-            auditor_comment: row.get(14)?,
-            reviewed_by: row.get(15)?,
-            reviewer_name: None,
-            review_comment: row.get(16)?,
-            archived_by: row.get(17)?,
-            archived_by_name: None,
-            archived_at: row.get(18)?,
-            exception_reason: row.get(19)?,
-            attachments: None,
-            processing_records: None,
-            exception_reasons: None,
-        })
-    });
-
-    match record {
-        Ok(mut r) => {
-            r.created_by_name = get_user_name(conn, r.created_by);
-            if let Some(aid) = r.auditor_id {
-                r.auditor_name = get_user_name(conn, aid);
-            }
-            if let Some(rid) = r.reviewed_by {
-                r.reviewer_name = get_user_name(conn, rid);
-            }
-            if let Some(aid) = r.archived_by {
-                r.archived_by_name = get_user_name(conn, aid);
-            }
-            
-            let mut att_stmt = conn.prepare(
-                "SELECT id, seed_record_id, evidence_type, file_name, file_path, file_size, uploaded_by, uploaded_at 
-                 FROM attachments WHERE seed_record_id = ?1 ORDER BY uploaded_at DESC"
-            )?;
-            
-            let attachments: Vec<Attachment> = att_stmt.query_map([id], |row| {
-                let mut att = Attachment {
-                    id: row.get(0)?,
-                    seed_record_id: row.get(1)?,
-                    evidence_type: row.get(2)?,
-                    file_name: row.get(3)?,
-                    file_path: row.get(4)?,
-                    file_size: row.get(5)?,
-                    uploaded_by: row.get(6)?,
-                    uploaded_by_name: None,
-                    uploaded_at: row.get(7)?,
-                };
-                att.uploaded_by_name = get_user_name(conn, att.uploaded_by);
-                Ok(att)
-            })?.filter_map(|r| r.ok()).collect();
-            
-            r.attachments = Some(attachments);
-            
-            let mut pr_stmt = conn.prepare(
-                "SELECT id, seed_record_id, action, from_status, to_status, operator_id, operator_role, comment, created_at 
-                 FROM processing_records WHERE seed_record_id = ?1 ORDER BY created_at DESC"
-            )?;
-            
-            let processing_records: Vec<ProcessingRecord> = pr_stmt.query_map([id], |row| {
-                let mut pr = ProcessingRecord {
-                    id: row.get(0)?,
-                    seed_record_id: row.get(1)?,
-                    action: row.get(2)?,
-                    from_status: row.get(3)?,
-                    to_status: row.get(4)?,
-                    operator_id: row.get(5)?,
-                    operator_name: None,
-                    operator_role: row.get(6)?,
-                    comment: row.get(7)?,
-                    created_at: row.get(8)?,
-                };
-                pr.operator_name = get_user_name(conn, pr.operator_id);
-                Ok(pr)
-            })?.filter_map(|r| r.ok()).collect();
-            
-            r.processing_records = Some(processing_records);
-            
-            let mut er_stmt = conn.prepare(
-                "SELECT id, seed_record_id, reason_type, description, required_action, responsible_role, resolved, resolved_by, resolved_at, created_at 
-                 FROM exception_reasons WHERE seed_record_id = ?1 ORDER BY created_at DESC"
-            )?;
-            
-            let exception_reasons: Vec<ExceptionReason> = er_stmt.query_map([id], |row| {
-                Ok(ExceptionReason {
-                    id: row.get(0)?,
-                    seed_record_id: row.get(1)?,
-                    reason_type: row.get(2)?,
-                    description: row.get(3)?,
-                    required_action: row.get(4)?,
-                    responsible_role: row.get(5)?,
-                    resolved: row.get(6)?,
-                    resolved_by: row.get(7)?,
-                    resolved_at: row.get(8)?,
-                    created_at: row.get(9)?,
-                })
-            })?.filter_map(|r| r.ok()).collect();
-            
-            r.exception_reasons = Some(exception_reasons);
-            
-            Ok(r)
-        }
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
-            Err(AppError::NotFound(format!("Seed record {} not found", id)))
-        }
-        Err(e) => Err(AppError::Database(e)),
-    }
 }
 
 #[get("/?<status>&<pond_no>&<species>&<page>&<page_size>")]
@@ -416,7 +172,7 @@ pub fn get(
     let conn = get_conn();
     let conn = conn.lock().unwrap();
 
-    let record = get_seed_record(&conn, id)?;
+    let mut record = get_seed_record(&conn, id)?;
 
     match user.user.role.as_str() {
         "REGISTER" if record.created_by != user.user.id => {
@@ -424,6 +180,100 @@ pub fn get(
         }
         _ => {}
     }
+
+    record.created_by_name = get_user_name(&conn, record.created_by);
+    if let Some(aid) = record.auditor_id {
+        record.auditor_name = get_user_name(&conn, aid);
+    }
+    if let Some(rid) = record.reviewed_by {
+        record.reviewer_name = get_user_name(&conn, rid);
+    }
+    if let Some(aid) = record.archived_by {
+        record.archived_by_name = get_user_name(&conn, aid);
+    }
+
+    let mut att_stmt = conn.prepare(
+        "SELECT id, seed_record_id, evidence_type, file_name, file_path, file_size, uploaded_by, uploaded_at 
+         FROM attachments WHERE seed_record_id = ?1 ORDER BY uploaded_at DESC"
+    )?;
+
+    let attachments: Vec<Attachment> = att_stmt.query_map([id], |row| {
+        let mut att = Attachment {
+            id: row.get(0)?,
+            seed_record_id: row.get(1)?,
+            evidence_type: row.get(2)?,
+            file_name: row.get(3)?,
+            file_path: row.get(4)?,
+            file_size: row.get(5)?,
+            uploaded_by: row.get(6)?,
+            uploaded_by_name: None,
+            uploaded_at: row.get(7)?,
+        };
+        att.uploaded_by_name = get_user_name(&conn, att.uploaded_by);
+        Ok(att)
+    })?.filter_map(|r| r.ok()).collect();
+
+    record.attachments = Some(attachments);
+
+    let mut pr_stmt = conn.prepare(
+        "SELECT id, seed_record_id, action, from_status, to_status, operator_id, operator_role, comment, created_at 
+         FROM processing_records WHERE seed_record_id = ?1 ORDER BY created_at DESC"
+    )?;
+
+    let processing_records: Vec<ProcessingRecord> = pr_stmt.query_map([id], |row| {
+        let mut pr = ProcessingRecord {
+            id: row.get(0)?,
+            seed_record_id: row.get(1)?,
+            action: row.get(2)?,
+            from_status: row.get(3)?,
+            to_status: row.get(4)?,
+            operator_id: row.get(5)?,
+            operator_name: None,
+            operator_role: row.get(6)?,
+            comment: row.get(7)?,
+            created_at: row.get(8)?,
+        };
+        pr.operator_name = get_user_name(&conn, pr.operator_id);
+        Ok(pr)
+    })?.filter_map(|r| r.ok()).collect();
+
+    record.processing_records = Some(processing_records);
+
+    let mut er_stmt = conn.prepare(
+        "SELECT id, seed_record_id, reason_type, description, required_action, responsible_role, resolved, resolved_by, resolved_at, created_at 
+         FROM exception_reasons WHERE seed_record_id = ?1 ORDER BY created_at DESC"
+    )?;
+
+    let exception_reasons: Vec<ExceptionReason> = er_stmt.query_map([id], |row| {
+        Ok(ExceptionReason {
+            id: row.get(0)?,
+            seed_record_id: row.get(1)?,
+            reason_type: row.get(2)?,
+            description: row.get(3)?,
+            required_action: row.get(4)?,
+            responsible_role: row.get(5)?,
+            resolved: row.get(6)?,
+            resolved_by: row.get(7)?,
+            resolved_at: row.get(8)?,
+            created_at: row.get(9)?,
+        })
+    })?.filter_map(|r| r.ok()).collect();
+
+    record.exception_reasons = Some(exception_reasons);
+
+    let mut ev_stmt = conn.prepare(
+        "SELECT evidence_type, COUNT(*) as cnt FROM attachments WHERE seed_record_id = ?1 GROUP BY evidence_type"
+    )?;
+
+    let mut evidence_summary = std::collections::HashMap::new();
+    for row in ev_stmt.query_map([id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })? {
+        if let Ok((k, v)) = row {
+            evidence_summary.insert(k, v > 0);
+        }
+    }
+    record.evidence_summary = Some(evidence_summary);
 
     Ok(Json(record))
 }
@@ -996,27 +846,36 @@ pub fn batch_process(
     let mut success_count = 0;
     let mut failed_count = 0;
 
-    for &record_id in &req.record_ids {
-        let result = process_single_record(&conn, record_id, &req.action, req.comment.as_deref(), &user.user);
-        let (record_no, success, error) = match result {
-            Ok(r) => (r.record_no.clone(), true, None),
+    for item in &req.items {
+        let result = process_single_record(&conn, item.id, item.version as i64, &req.action, req.comment.as_deref(), &user.user);
+        let (record_no, success, error_code, error_message) = match result {
+            Ok(r) => (r.record_no.clone(), true, None, None),
             Err(e) => {
+                let error_code = match &e {
+                    AppError::Permission(_) => Some("permission_denied".to_string()),
+                    AppError::StatusConflict(_) => Some("status_conflict".to_string()),
+                    AppError::VersionConflict(_) => Some("version_conflict".to_string()),
+                    AppError::MissingEvidence(_) => Some("missing_evidence".to_string()),
+                    AppError::NotFound(_) => Some("not_found".to_string()),
+                    _ => Some("unknown_error".to_string()),
+                };
                 let conn2 = get_conn();
                 let conn2 = conn2.lock().unwrap();
                 let record_no = conn2.query_row(
                     "SELECT record_no FROM seed_records WHERE id = ?1",
-                    [record_id],
+                    [item.id],
                     |row| row.get::<_, String>(0)
-                ).unwrap_or_else(|_| format!("Unknown-{}", record_id));
-                (record_no, false, Some(e.to_string()))
+                ).unwrap_or_else(|_| format!("Unknown-{}", item.id));
+                (record_no, false, error_code, Some(e.to_string()))
             }
         };
 
         results.push(BatchProcessResult {
-            record_id,
+            record_id: item.id,
             record_no,
             success,
-            error_message: error,
+            error_code,
+            error_message,
         });
 
         if success {
@@ -1028,12 +887,18 @@ pub fn batch_process(
 
     {
         let tx = conn.unchecked_transaction()?;
-        record_audit(&tx, user.user.id, &user.user.role, "BATCH_PROCESS", Some("seed_record"), None, None, Some(&format!("批量{}: 成功{} 失败{}", req.action, success_count, failed_count)))?;
+        let mut audit_details = String::new();
+        for r in &results {
+            if !r.success {
+                audit_details.push_str(&format!("\n- {}: {} - {}", r.record_no, r.error_code.as_deref().unwrap_or("unknown"), r.error_message.as_deref().unwrap_or("")));
+            }
+        }
+        record_audit(&tx, user.user.id, &user.user.role, "BATCH_PROCESS", Some("seed_record"), None, None, Some(&format!("批量{}: 成功{} 失败{}，失败详情:{}", req.action, success_count, failed_count, audit_details)))?;
         tx.commit()?;
     }
 
     Ok(Json(BatchProcessResponse {
-        total_count: req.record_ids.len() as i64,
+        total_count: req.items.len() as i64,
         success_count,
         failed_count,
         results,
@@ -1043,11 +908,16 @@ pub fn batch_process(
 fn process_single_record(
     conn: &rusqlite::Connection,
     id: i64,
+    request_version: i64,
     action: &str,
     comment: Option<&str>,
     user: &crate::models::User,
 ) -> Result<SeedRecord, AppError> {
     let record = get_seed_record(conn, id)?;
+
+    if record.version != request_version {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突：前端版本 {}, 后端最新版本 {}, 请刷新后重试", record.record_no, request_version, record.version)).into());
+    }
 
     match action {
         "APPROVE" => {
@@ -1274,7 +1144,32 @@ pub fn batch_retry(
         params![success_count, failed_count, batch_id],
     )?;
 
-    record_audit(&tx, user.user.id, &user.user.role, "BATCH_RETRY", Some("import_batch"), Some(batch_id), None, Some(&format!("{}: 重试成功{}", req.batch_no, success_count)))?;
+    let mut retry_details: Vec<String> = results.iter()
+        .filter(|r| !r.success)
+        .map(|r| format!("\n- 行{} {}: {} - {}",
+            r.line_number.unwrap_or(0),
+            r.record_no,
+            r.conflict_type.as_deref().unwrap_or("unknown"),
+            r.error_message.as_deref().unwrap_or("")
+        ))
+        .collect();
+
+    record_audit(
+        &tx,
+        user.user.id,
+        &user.user.role,
+        "BATCH_RETRY",
+        Some("import_batch"),
+        Some(batch_id),
+        None,
+        Some(&format!(
+            "{}: 重试成功{} 失败{}，失败详情:{}",
+            req.batch_no,
+            success_count,
+            failed_count,
+            retry_details.join("")
+        )),
+    )?;
 
     tx.commit()?;
 

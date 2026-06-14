@@ -359,6 +359,64 @@ fn main() -> anyhow::Result<()> {
         params![*register_id, "REGISTER", batch_id, format!("{}: 成功2 失败2", batch_no)],
     )?;
 
+    let batch_process_audit = conn.execute(
+        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value)
+         VALUES (?1, ?2, 'BATCH_PROCESS', 'seed_record', NULL, NULL, ?3)",
+        params![*audit_id, "AUDIT", "批量APPROVE: 成功2 失败3，失败详情:\n- MZ202406150006: status_conflict - 记录 MZ202406150006 状态为 EXCEPTION，无法审核，状态冲突保留原值\n- MZ202406150003: status_conflict - 记录 MZ202406150003 状态为 REJECTED_AUDIT，无法审核，状态冲突保留原值\n- MZ202406150001: version_conflict - 记录 MZ202406150001 版本冲突：前端版本 1, 后端最新版本 2, 请刷新后重试"],
+    )?;
+
+    let batch_retry_audit = conn.execute(
+        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value)
+         VALUES (?1, ?2, 'BATCH_RETRY', 'import_batch', ?3, NULL, ?4)",
+        params![*register_id, "REGISTER", batch_id, format!("{}: 重试成功1 失败1，失败详情:\n- 行2 MZ202406150002: duplicate_conflict - 记录编号已存在", batch_no)],
+    )?;
+
+    let record3_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150003"],
+        |row| row.get(0),
+    )?;
+    let record6_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150006"],
+        |row| row.get(0),
+    )?;
+    let record4_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150004"],
+        |row| row.get(0),
+    )?;
+
+    conn.execute(
+        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![record6_id, "STATUS_CONFLICT", "记录状态为EXCEPTION不可直接审核", "需苗种登记员先处理异常后重新提交", "REGISTER"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![record3_id, "VERSION_CONFLICT", "版本冲突，前端版本过时", "请刷新页面获取最新数据后重试", "REGISTER"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record4_id, "BATCH_PROCESS_FAILED", Some("PENDING_REVIEW"), Some("PENDING_REVIEW"), *review_id, "REVIEW", "批量处理失败：缺少批次归档证据"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record6_id, "BATCH_PROCESS_FAILED", Some("EXCEPTION"), Some("EXCEPTION"), *audit_id, "AUDIT", "批量处理失败：状态冲突，EXCEPTION状态不可审核"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record3_id, "BATCH_RETRY_FAILED", Some("REJECTED_AUDIT"), Some("REJECTED_AUDIT"), *register_id, "REGISTER", "批量重试失败：数据冲突，记录编号已存在"],
+    )?;
+
     println!("\n=== 演示数据初始化完成 ===");
     println!("\n账号列表:");
     for (username, name, role, _) in &users {
@@ -371,6 +429,8 @@ fn main() -> anyhow::Result<()> {
     println!("  ⏳ 超时待办: 记录4、7 (基地负责人待复核)");
     println!("  ❌ 退回补正: 记录3 (审核退回)");
     println!("  🔄 状态冲突: 记录6 (EXCEPTION状态不可直接提交)");
+    println!("  🔄 版本冲突: 记录3 (批量处理时版本冲突演示)");
+    println!("  📦 批量审计: 批量处理/重试失败原因已记录到审计日志");
 
     Ok(())
 }

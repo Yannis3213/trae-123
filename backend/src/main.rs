@@ -7,6 +7,7 @@ mod error;
 mod models;
 mod routes;
 mod schema;
+mod utils;
 
 use rocket_cors::{AllowedOrigins, CorsOptions};
 use std::env;

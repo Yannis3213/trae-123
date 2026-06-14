@@ -164,8 +164,14 @@ pub struct BatchImportResult {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct BatchProcessItem {
+    pub id: i64,
+    pub version: i32,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct BatchProcessRequest {
-    pub record_ids: Vec<i64>,
+    pub items: Vec<BatchProcessItem>,
     pub action: String,
     pub comment: Option<String>,
 }
@@ -183,6 +189,7 @@ pub struct BatchProcessResult {
     pub record_id: i64,
     pub record_no: String,
     pub success: bool,
+    pub error_code: Option<String>,
     pub error_message: Option<String>,
 }
 

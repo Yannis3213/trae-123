@@ -2,10 +2,12 @@ use crate::auth::AuthenticatedUser;
 use crate::db::get_conn;
 use crate::error::AppError;
 use crate::models::{Attachment, ListResponse};
+use crate::utils::*;
 use chrono::Utc;
 use rocket::data::{Data, ToByteUnit};
 use rocket::response::status;
 use rocket::serde::json::Json;
+use rusqlite::params;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -77,12 +79,12 @@ pub async fn upload(
         params![user.user.id, Utc::now(), seed_record_id],
     )?;
 
-    crate::routes::seed_records::record_processing(
+    record_processing(
         &tx, seed_record_id, "UPLOAD_ATTACHMENT", None, None,
         user.user.id, &user.user.role, Some(&format!("上传{}证据", evidence_type))
     )?;
 
-    crate::routes::seed_records::record_audit(
+    record_audit(
         &tx, user.user.id, &user.user.role, "UPLOAD_ATTACHMENT",
         Some("attachment"), Some(id), None, Some(&format!("{}:{}", evidence_type, file_name))
     )?;
@@ -111,7 +113,7 @@ pub async fn upload(
         })
     })?;
 
-    attachment.uploaded_by_name = crate::routes::seed_records::get_user_name(&conn, attachment.uploaded_by);
+    attachment.uploaded_by_name = get_user_name(&conn, attachment.uploaded_by);
 
     Ok(Json(attachment))
 }
@@ -146,7 +148,7 @@ pub fn get(
         _ => AppError::Database(e),
     })?;
 
-    attachment.uploaded_by_name = crate::routes::seed_records::get_user_name(&conn, attachment.uploaded_by);
+    attachment.uploaded_by_name = get_user_name(&conn, attachment.uploaded_by);
 
     Ok(Json(attachment))
 }
