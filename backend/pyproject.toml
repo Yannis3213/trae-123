@@ -1,0 +1,24 @@
+[tool.poetry]
+name = "visitor-appointment-backend"
+version = "1.0.0"
+description = "行政后勤中心访客预约系统后端"
+authors = ["Admin <admin@example.com>"]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+litestar = "^2.9.0"
+uvicorn = "^0.27.0"
+sqlalchemy = "^2.0.25"
+aiosqlite = "^0.20.0"
+pydantic = "^2.5.0"
+pydantic-settings = "^2.1.0"
+python-multipart = "^0.0.6"
+python-jose = {extras = ["cryptography"], version = "^3.3.0"}
+passlib = {extras = ["bcrypt"], version = "^1.7.4"}
+pandas = "^2.1.0"
+openpyxl = "^3.1.2"
+python-dateutil = "^2.8.2"
+
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"
