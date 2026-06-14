@@ -2,7 +2,10 @@ import { LitElement, html } from 'lit'
 import { customElement, property, state } from 'lit/decorators.js'
 import { theme } from '../styles/theme.js'
 import { api } from '../api-client.js'
-import type { Role, RecordStatus, RecordStep, RecordDetail, FoodSampleData, TemperatureData, AnomalyData } from '../types.js'
+import type {
+  Role, RecordStatus, RecordStep, RecordDetail, FoodSampleData, TemperatureData,
+  AnomalyData, ProcessingStage, SeverityLevel, EvidenceType
+} from '../types.js'
 
 @customElement('ck-record-detail')
 export class CkRecordDetail extends LitElement {
@@ -14,11 +17,18 @@ export class CkRecordDetail extends LitElement {
 
   @state() private record: RecordDetail | null = null
   @state() private loading = false
-  @state() private activeTab: 'food' | 'temp' | 'anomaly' | 'log' = 'food'
+  @state() private activeTab: 'food' | 'temp' | 'anomaly' | 'reasons' | 'attachments' | 'log' = 'food'
   @state() private error = ''
   @state() private successMsg = ''
   @state() private noteText = ''
   @state() private submitRemark = ''
+
+  @state() private newReasonCode = ''
+  @state() private newReasonText = ''
+  @state() private newReasonSeverity: SeverityLevel = 'medium'
+
+  @state() private newAttachName = ''
+  @state() private newAttachType: EvidenceType = 'audit'
 
   private foodForm: Partial<FoodSampleData> = {}
   private tempForm: Partial<TemperatureData> = {}
@@ -63,16 +73,58 @@ export class CkRecordDetail extends LitElement {
     return this.record.status === 'draft' && this.record.assignedTo === this.userId
   }
 
-  private canSubmit(): boolean {
-    if (!this.record || !this.role) return false
-    if (this.record.status === 'draft' && this.role === 'production_clerk' && this.record.assignedTo === this.userId) return true
-    if (this.record.status === 'pending_review' && this.role === 'production_manager') return true
-    return false
+  private isMine(): boolean {
+    if (!this.record || !this.userId) return false
+    return this.record.assignedTo === this.userId ||
+      (this.record.assignedRole === this.role && !this.record.assignedTo)
   }
 
-  private canReturn(): boolean {
+  private canClerkSubmit(): boolean {
     if (!this.record || !this.role) return false
-    return this.record.status === 'pending_review' && (this.role === 'qc_supervisor' || this.role === 'production_manager')
+    return this.record.status === 'draft' && this.role === 'production_clerk' && this.record.assignedTo === this.userId
+  }
+
+  private canQcApprove(): boolean {
+    if (!this.record || !this.role) return false
+    return this.record.status === 'pending_review' &&
+      this.record.processingStage === 'qc_review' &&
+      this.role === 'qc_supervisor' &&
+      (!this.record.assignedTo || this.record.assignedTo === this.userId)
+  }
+
+  private canQcForward(): boolean {
+    return this.canQcApprove()
+  }
+
+  private canQcReturn(): boolean {
+    if (!this.record || !this.role) return false
+    return this.record.status === 'pending_review' &&
+      this.record.processingStage === 'qc_review' &&
+      this.role === 'qc_supervisor'
+  }
+
+  private canManagerArchive(): boolean {
+    if (!this.record || !this.role) return false
+    return this.record.status === 'pending_review' &&
+      this.record.processingStage === 'manager_approval' &&
+      this.role === 'production_manager'
+  }
+
+  private canManagerReturn(): boolean {
+    if (!this.record || !this.role) return false
+    return this.record.status === 'pending_review' &&
+      (this.record.processingStage === 'manager_approval' || this.record.processingStage === 'qc_review') &&
+      this.role === 'production_manager'
+  }
+
+  private canAddReason(): boolean {
+    if (!this.record || !this.role) return false
+    return this.record.status === 'pending_review' &&
+      (this.role === 'qc_supervisor' || this.role === 'production_manager')
+  }
+
+  private canUploadAttach(): boolean {
+    return !!this.record && !!this.role
   }
 
   private async saveFoodSample() {
@@ -90,7 +142,7 @@ export class CkRecordDetail extends LitElement {
         storageLocation: this.foodForm.storageLocation || '',
       })
       this.successMsg = '食品留样已保存'
-      this.loadRecord()
+      await this.loadRecord()
     } catch (err: any) {
       this.error = err.message
     }
@@ -111,7 +163,7 @@ export class CkRecordDetail extends LitElement {
         isNormal: this.tempForm.isNormal !== false,
       })
       this.successMsg = '温度记录已保存'
-      this.loadRecord()
+      await this.loadRecord()
     } catch (err: any) {
       this.error = err.message
     }
@@ -133,7 +185,7 @@ export class CkRecordDetail extends LitElement {
         handledAt: this.anomalyForm.handledAt || '',
       })
       this.successMsg = '异常处置已保存'
-      this.loadRecord()
+      await this.loadRecord()
     } catch (err: any) {
       this.error = err.message
     }
@@ -148,9 +200,48 @@ export class CkRecordDetail extends LitElement {
         version: this.record.version,
         remark: this.submitRemark || undefined,
       })
-      this.successMsg = '提交成功'
+      this.successMsg = this.record.status === 'draft' ? '提交成功，已进入品控复核' : '归档成功'
       this.submitRemark = ''
-      this.loadRecord()
+      await this.loadRecord()
+      this.dispatchEvent(new CustomEvent('refresh-list', { bubbles: true, composed: true }))
+    } catch (err: any) {
+      this.error = err.message
+    }
+  }
+
+  private async handleQcApprove() {
+    if (!this.record) return
+    this.error = ''
+    this.successMsg = ''
+    try {
+      const attachReasons = this.collectReasons()
+      await api.records.qcApprove(this.record.id, {
+        version: this.record.version,
+        remark: this.submitRemark || undefined,
+        attachReasons: attachReasons.length ? attachReasons : undefined,
+      })
+      this.successMsg = '品控审核通过，已转交生产经理'
+      this.submitRemark = ''
+      this.clearReasonForm()
+      await this.loadRecord()
+      this.dispatchEvent(new CustomEvent('refresh-list', { bubbles: true, composed: true }))
+    } catch (err: any) {
+      this.error = err.message
+    }
+  }
+
+  private async handleForwardManager() {
+    if (!this.record) return
+    this.error = ''
+    this.successMsg = ''
+    try {
+      await api.records.forwardManager(this.record.id, {
+        version: this.record.version,
+        remark: this.submitRemark || undefined,
+      })
+      this.successMsg = '已转交生产经理审批'
+      this.submitRemark = ''
+      await this.loadRecord()
       this.dispatchEvent(new CustomEvent('refresh-list', { bubbles: true, composed: true }))
     } catch (err: any) {
       this.error = err.message
@@ -162,14 +253,80 @@ export class CkRecordDetail extends LitElement {
     this.error = ''
     this.successMsg = ''
     try {
+      const attachReasons = this.collectReasons()
       await api.records.return_(this.record.id, {
         version: this.record.version,
         remark: this.submitRemark || undefined,
+        attachReasons: attachReasons.length ? attachReasons : undefined,
       })
-      this.successMsg = '已退回'
+      this.successMsg = '已退回补正'
       this.submitRemark = ''
-      this.loadRecord()
+      this.clearReasonForm()
+      await this.loadRecord()
       this.dispatchEvent(new CustomEvent('refresh-list', { bubbles: true, composed: true }))
+    } catch (err: any) {
+      this.error = err.message
+    }
+  }
+
+  private collectReasons() {
+    const reasons: { reason_code: string; reason_text: string; severity: SeverityLevel }[] = []
+    if (this.newReasonCode && this.newReasonText) {
+      reasons.push({
+        reason_code: this.newReasonCode, reason_text: this.newReasonText, severity: this.newReasonSeverity })
+    }
+    return reasons
+  }
+
+  private clearReasonForm() {
+    this.newReasonCode = ''
+    this.newReasonText = ''
+    this.newReasonSeverity = 'medium'
+  }
+
+  private async addAnomalyReason() {
+    if (!this.record || !this.newReasonCode || !this.newReasonText) return
+    this.error = ''
+    this.successMsg = ''
+    try {
+      await api.records.addAnomalyReason(this.record.id, {
+        version: this.record.version,
+        reason_code: this.newReasonCode,
+        reason_text: this.newReasonText,
+        severity: this.newReasonSeverity,
+      })
+      this.successMsg = '异常原因已登记'
+      this.clearReasonForm()
+      await this.loadRecord()
+    } catch (err: any) {
+      this.error = err.message
+    }
+  }
+
+  private async uploadAttachment() {
+    if (!this.record || !this.newAttachName) return
+    this.error = ''
+    this.successMsg = ''
+    try {
+      await api.records.uploadAttachment(this.record.id, {
+        file_name: this.newAttachName,
+        evidence_type: this.newAttachType,
+        file_type: 'text/plain',
+        file_size: 0,
+      })
+      this.successMsg = '附件已上传'
+      this.newAttachName = ''
+      await this.loadRecord()
+    } catch (err: any) {
+      this.error = err.message
+    }
+  }
+
+  private async deleteAttachment(aid: string) {
+    if (!this.record) return
+    try {
+      await api.records.deleteAttachment(this.record.id, aid)
+      await this.loadRecord()
     } catch (err: any) {
       this.error = err.message
     }
@@ -180,7 +337,7 @@ export class CkRecordDetail extends LitElement {
     try {
       await api.audit.addNote(this.record.id, this.noteText)
       this.noteText = ''
-      this.loadRecord()
+      await this.loadRecord()
     } catch (err: any) {
       this.error = err.message
     }
@@ -188,6 +345,11 @@ export class CkRecordDetail extends LitElement {
 
   private statusLabel(s: RecordStatus) {
     const map: Record<string, string> = { draft: '草稿', pending_review: '待复核', archived: '已归档' }
+    return map[s] || s
+  }
+
+  private stageLabel(s: ProcessingStage) {
+    const map: Record<string, string> = { clerk: '文员办理', qc_review: '品控审核', manager_approval: '经理审批', completed: '已完成' }
     return map[s] || s
   }
 
@@ -202,8 +364,32 @@ export class CkRecordDetail extends LitElement {
   }
 
   private actionLabel(a: string) {
-    const map: Record<string, string> = { create: '创建', submit: '提交', return: '退回', archive: '归档', import_create: '导入创建', import_retry: '导入重试' }
+    const map: Record<string, string> = {
+      create: '创建', submit: '提交', return: '退回', archive: '归档',
+      qc_approve: '品控通过', forward_manager: '转交经理',
+      import_create: '导入创建', import_retry: '导入重试'
+    }
     return map[a] || a
+  }
+
+  private severityLabel(s: SeverityLevel) {
+    const map: Record<string, string> = { low: '低', medium: '中', high: '高', critical: '严重' }
+    return map[s] || s
+  }
+
+  private severityColor(s: SeverityLevel) {
+    const map: Record<string, string> = { low: 'success', medium: 'warning', high: 'error', critical: 'error' }
+    return map[s] || 'warning'
+  }
+
+  private evidenceLabel(e: EvidenceType) {
+    const map: Record<string, string> = { food_sample: '食品留样', temperature: '温度记录', anomaly: '异常处置', signature: '签字', audit: '审计', other: '其他' }
+    return map[e] || e
+  }
+
+  private formatDeadline(d: string | null) {
+    if (d) return d.replace('T', ' ').slice(0, 16)
+    return '-'
   }
 
   render() {
@@ -216,34 +402,39 @@ export class CkRecordDetail extends LitElement {
 
     const r = this.record
     const edit = this.canEdit()
+    const showRemark =
+      this.canClerkSubmit() || this.canQcApprove() || this.canQcForward() || this.canQcReturn() ||
+      this.canManagerArchive() || this.canManagerReturn()
 
     return html`
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div class="card">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-            <div style="display:flex;align-items:center;gap:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <button class="btn btn-sm" @click=${() => this.dispatchEvent(new CustomEvent('go-back', { bubbles: true, composed: true }))}>&larr; 返回列表</button>
               <h3 style="margin:0;">${r.batchNo}</h3>
               <span class="tag tag-${r.status}">${this.statusLabel(r.status)}</span>
+              <span class="tag tag-warning">${this.stageLabel(r.processingStage)}</span>
               <span style="font-size:12px;color:var(--text-secondary);">v${r.version}</span>
-              <span style="font-size:12px;color:var(--text-secondary);">当前步骤: ${this.stepLabel(r.currentStep)}</span>
+              ${r.isOverdue ? html`<span class="tag tag-error">逾期</span>` : ''}
+              ${r.returnedCount > 0 ? html`<span class="tag tag-warning">退回 ${r.returnedCount}次</span>` : ''}
+              <span style="font-size:12px;color:var(--text-secondary);">证据步骤: ${this.stepLabel(r.currentStep)}</span>
+              ${r.slaDeadline ? html`<span style="font-size:12px;color:${r.isOverdue ? 'var(--error)' : 'var(--text-secondary)'};">SLA截止: ${this.formatDeadline(r.slaDeadline)}</span>` : ''}
             </div>
-            <div style="display:flex;gap:8px;">
-              ${this.canSubmit() ? html`
-                <button class="btn btn-primary btn-sm" @click=${this.handleSubmit}>
-                  ${r.status === 'draft' ? '提交复核' : '归档'}
-                </button>
-              ` : ''}
-              ${this.canReturn() ? html`
-                <button class="btn btn-danger btn-sm" @click=${this.handleReturn}>退回补正</button>
-              ` : ''}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${this.canClerkSubmit() ? html`<button class="btn btn-primary btn-sm" @click=${this.handleSubmit}>提交复核</button>` : ''}
+              ${this.canQcApprove() ? html`<button class="btn btn-success btn-sm" @click=${this.handleQcApprove}>品控审核通过</button>` : ''}
+              ${this.canQcForward() ? html`<button class="btn btn-primary btn-sm" @click=${this.handleForwardManager}>转交经理</button>` : ''}
+              ${this.canManagerArchive() ? html`<button class="btn btn-primary btn-sm" @click=${this.handleSubmit}>归档</button>` : ''}
+              ${(this.canQcReturn() || this.canManagerReturn()) ? html`<button class="btn btn-danger btn-sm" @click=${this.handleReturn}>退回补正</button>` : ''}
             </div>
           </div>
 
+          ${r.isOverdue ? html`<div class="alert alert-error" style="margin-bottom:12px;">⚠️ 此单据已超过SLA处理时限，请注意加急处理</div>` : ''}
           ${this.error ? html`<div class="alert alert-error" style="margin-bottom:12px;">${this.error}</div>` : ''}
           ${this.successMsg ? html`<div class="alert alert-success" style="margin-bottom:12px;">${this.successMsg}</div>` : ''}
 
-          ${(this.canSubmit() || this.canReturn()) ? html`
+          ${showRemark ? html`
             <div class="form-group" style="margin-bottom:12px;">
               <label>处理备注</label>
               <div style="display:flex;gap:8px;">
@@ -253,31 +444,53 @@ export class CkRecordDetail extends LitElement {
             </div>
           ` : ''}
 
-          <div style="display:flex;gap:4px;border-bottom:1px solid var(--border-light);margin-bottom:16px;">
-            <button class="btn btn-sm" style="border:none;border-bottom:2px solid ${this.activeTab === 'food' ? 'var(--primary)' : 'transparent'};border-radius:0;color:${this.activeTab === 'food' ? 'var(--primary)' : 'var(--text-secondary)'};"
-              @click=${() => this.activeTab = 'food'}>
-              1. 食品留样 ${r.foodSample?.sampleName ? '✓' : ''}
-            </button>
-            <button class="btn btn-sm" style="border:none;border-bottom:2px solid ${this.activeTab === 'temp' ? 'var(--primary)' : 'transparent'};border-radius:0;color:${this.activeTab === 'temp' ? 'var(--primary)' : 'var(--text-secondary)'};"
-              @click=${() => this.activeTab = 'temp'}>
-              2. 温度记录 ${r.temperature ? '✓' : ''}
-            </button>
-            <button class="btn btn-sm" style="border:none;border-bottom:2px solid ${this.activeTab === 'anomaly' ? 'var(--primary)' : 'transparent'};border-radius:0;color:${this.activeTab === 'anomaly' ? 'var(--primary)' : 'var(--text-secondary)'};"
-              @click=${() => this.activeTab = 'anomaly'}>
-              3. 异常处置
-            </button>
-            <button class="btn btn-sm" style="border:none;border-bottom:2px solid ${this.activeTab === 'log' ? 'var(--primary)' : 'transparent'};border-radius:0;color:${this.activeTab === 'log' ? 'var(--primary)' : 'var(--text-secondary)'};"
-              @click=${() => this.activeTab = 'log'}>
-              操作记录
-            </button>
+          ${this.canAddReason() ? html`
+            <div style="padding:12px;background:#f7fafc;border:1px solid var(--border-light);border-radius:var(--radius);margin-bottom:12px;">
+              <div style="font-weight:500;margin-bottom:8px;">附带退回/异常原因(品控/经理登记，随操作一并提交或单独登记)</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <input type="text" .value=${this.newReasonCode} @input=${(e: any) => this.newReasonCode = e.target.value}
+                  placeholder="原因编码(如:QC-T01)" style="flex:0 0 180px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);" />
+                <input type="text" .value=${this.newReasonText} @input=${(e: any) => this.newReasonText = e.target.value}
+                  placeholder="原因说明" style="flex:1;min-width:200px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);" />
+                <select .value=${this.newReasonSeverity} @change=${(e: any) => this.newReasonSeverity = e.target.value}
+                  style="padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);">
+                  <option value="low">低风险</option>
+                  <option value="medium">中风险</option>
+                  <option value="high">高风险</option>
+                  <option value="critical">严重</option>
+                </select>
+                <button class="btn btn-sm btn-primary" ?disabled=${!this.newReasonCode || !this.newReasonText} @click=${this.addAnomalyReason}>登记原因</button>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">提交品控通过/退回操作时，若已填写的原因会一并附加到本次处理</div>
+            </div>
+          ` : ''}
+
+          <div style="display:flex;gap:4px;border-bottom:1px solid var(--border-light);margin-bottom:16px;flex-wrap:wrap;">
+            ${this.makeTabBtn('food', '1. 食品留样 ' + (r.foodSample?.sampleName ? '✓' : '')}
+            ${this.makeTabBtn('temp', '2. 温度记录 ' + (r.temperature ? '✓' : '')}
+            ${this.makeTabBtn('anomaly', '3. 异常处置')}
+            ${this.makeTabBtn('reasons', `异常原因 (${r.anomalyReasons?.length || 0})`)}
+            ${this.makeTabBtn('attachments', `附件 (${r.attachments?.length || 0})`)}
+            ${this.makeTabBtn('log', '操作记录')}
           </div>
 
           ${this.activeTab === 'food' ? this.renderFoodSample(edit) : ''}
           ${this.activeTab === 'temp' ? this.renderTemperature(edit) : ''}
           ${this.activeTab === 'anomaly' ? this.renderAnomaly(edit) : ''}
+          ${this.activeTab === 'reasons' ? this.renderReasons() : ''}
+          ${this.activeTab === 'attachments' ? this.renderAttachments() : ''}
           ${this.activeTab === 'log' ? this.renderLog() : ''}
         </div>
       </div>
+    `
+  }
+
+  private makeTabBtn(key: string, label: string) {
+    return html`
+      <button class="btn btn-sm" style="border:none;border-bottom:2px solid ${this.activeTab === key ? 'var(--primary)' : 'transparent'};border-radius:0;color:${this.activeTab === key ? 'var(--primary)' : 'var(--text-secondary)'};"
+        @click=${() => this.activeTab = key as any}>
+        ${label}
+      </button>
     `
   }
 
@@ -463,6 +676,80 @@ export class CkRecordDetail extends LitElement {
     `
   }
 
+  private renderReasons() {
+    if (!this.record) return html`<div class="empty">暂无记录</div>`
+    const reasons = this.record.anomalyReasons || []
+    return html`
+      <div>
+        <h4 style="margin-bottom:12px;">异常原因登记</h4>
+        ${reasons.length === 0 ? html`<div class="empty">暂无异常原因登记</div>` : html`
+          <table>
+            <thead><tr><th>编码</th><th>原因说明</th><th>严重程度</th><th>登记人</th><th>时间</th></tr></thead>
+            <tbody>
+              ${reasons.map(r => html`
+                <tr>
+                  <td><code>${r.reasonCode}</code></td>
+                  <td>${r.reasonText}</td>
+                  <td><span class="tag tag-${this.severityColor(r.severity)}">${this.severityLabel(r.severity)}</span></td>
+                  <td>${r.creatorName || r.createdBy}</td>
+                  <td style="font-size:12px;">${r.createdAt?.slice(0, 16)}</td>
+                </tr>
+              `)}
+            </tbody>
+          </table>
+        `}
+      </div>
+    `
+  }
+
+  private renderAttachments() {
+    if (!this.record) return html`<div class="empty">暂无记录</div>`
+    const attachments = this.record.attachments || []
+
+    return html`
+      <div>
+        <h4 style="margin-bottom:12px;">证据附件</h4>
+
+        ${this.canUploadAttach() ? html`
+          <div style="padding:12px;background:#f7fafc;border:1px solid var(--border-light);border-radius:var(--radius);margin-bottom:12px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="text" .value=${this.newAttachName} @input=${(e: any) => this.newAttachName = e.target.value}
+                placeholder="附件名称" style="flex:1;min-width:200px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);" />
+              <select .value=${this.newAttachType} @change=${(e: any) => this.newAttachType = e.target.value}
+                style="padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);">
+                <option value="food_sample">食品留样</option>
+                <option value="temperature">温度记录</option>
+                <option value="anomaly">异常处置</option>
+                <option value="signature">签字</option>
+                <option value="audit">审计</option>
+                <option value="other">其他</option>
+              </select>
+              <button class="btn btn-sm btn-primary" ?disabled=${!this.newAttachName} @click=${this.uploadAttachment}>上传</button>
+            </div>
+          </div>
+        ` : ''}
+
+        ${attachments.length === 0 ? html`<div class="empty">暂无附件</div>` : html`
+          <table>
+            <thead><tr><th>文件名</th><th>类型</th><th>证据分类</th><th>上传人</th><th>上传时间</th><th>操作</th></tr></thead>
+            <tbody>
+              ${attachments.map(a => html`
+                <tr>
+                  <td>${a.fileName}</td>
+                  <td>${a.fileType || '-'}</td>
+                  <td><span class="tag">${this.evidenceLabel(a.evidenceType)}</span></td>
+                  <td>${a.uploaderName || a.uploadedBy}</td>
+                  <td style="font-size:12px;">${a.uploadedAt?.slice(0, 16)}</td>
+                  <td>${a.uploadedBy === this.userId ? html`<button class="btn btn-sm btn-danger" @click=${() => this.deleteAttachment(a.id)}>删除</button>` : '-'}</td>
+                </tr>
+              `)}
+            </tbody>
+          </table>
+        `}
+      </div>
+    `
+  }
+
   private renderLog() {
     if (!this.record) return html``
     return html`
@@ -470,12 +757,16 @@ export class CkRecordDetail extends LitElement {
         <h4 style="margin-bottom:12px;">操作记录</h4>
         ${this.record.processLogs.length === 0 ? html`<div class="empty">暂无记录</div>` : html`
           <table>
-            <thead><tr><th>操作</th><th>状态变更</th><th>操作人</th><th>角色</th><th>备注</th><th>时间</th></tr></thead>
+            <thead><tr><th>操作</th><th>状态/阶段变更</th><th>版本</th><th>操作人</th><th>角色</th><th>备注</th><th>时间</th></tr></thead>
             <tbody>
               ${this.record.processLogs.map(l => html`
                 <tr>
                   <td>${this.actionLabel(l.action)}</td>
-                  <td>${l.fromStatus ? this.statusLabel(l.fromStatus) : '-'} → ${l.toStatus ? this.statusLabel(l.toStatus) : '-'}</td>
+                  <td style="font-size:12px;">
+                    ${l.fromStatus ? this.statusLabel(l.fromStatus) : '-'} → ${l.toStatus ? this.statusLabel(l.toStatus) : '-'}<br/>
+                    <span style="color:var(--text-secondary)">${l.fromStage ? this.stageLabel(l.fromStage) : '-'} → ${l.toStage ? this.stageLabel(l.toStage) : '-'}</span>
+                  </td>
+                  <td>v${l.version ?? '-'}</td>
                   <td>${l.operatorName}</td>
                   <td>${this.roleLabel(l.operatorRole)}</td>
                   <td>${l.remark}</td>
@@ -492,7 +783,7 @@ export class CkRecordDetail extends LitElement {
             placeholder="添加审计备注" style="flex:1;padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);" />
           <button class="btn btn-primary btn-sm" ?disabled=${!this.noteText} @click=${this.addNote}>添加</button>
         </div>
-        ${this.record.auditNotes.length === 0 ? html`<div class="empty">暂无备注</div>` : html`
+        ${(this.record.auditNotes.length === 0 ? html`<div class="empty">暂无备注</div>` : html`
           <div style="display:flex;flex-direction:column;gap:8px;">
             ${this.record.auditNotes.map(n => html`
               <div style="padding:8px 12px;background:#fafafa;border-radius:var(--radius);border:1px solid var(--border-light);">

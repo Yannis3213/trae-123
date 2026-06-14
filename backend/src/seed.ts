@@ -7,7 +7,7 @@ function seed() {
 
   const userCount = (db.prepare('SELECT COUNT(*) as cnt FROM users').get() as any).cnt
   if (userCount > 0) {
-    console.log('数据库已有数据，跳过种子')
+    console.log('数据库已有数据，跳过种子。如需重置请删除 backend/data/central_kitchen.db 后重跑 npm run seed')
     closeDb()
     return
   }
@@ -31,8 +31,11 @@ function seed() {
   console.log('已创建演示用户:', users.map(u => `${u.username}/${u.password} (${u.display_name})`).join(', '))
 
   const insertRecord = db.prepare(`
-    INSERT INTO sample_records (id, batch_no, source, status, version, current_step, assigned_to, assigned_role, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO sample_records
+      (id, batch_no, source, status, version, current_step, processing_stage,
+       assigned_to, assigned_role, created_by, created_at, updated_at,
+       sla_deadline, is_overdue, returned_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const insertFoodSample = db.prepare(`
     INSERT INTO food_samples (id, record_id, sample_name, sample_amount, sample_time, sample_method, keeper, storage_location)
@@ -47,75 +50,266 @@ function seed() {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const insertLog = db.prepare(`
-    INSERT INTO process_logs (id, record_id, action, from_status, to_status, operator_id, operator_role, remark)
+    INSERT INTO process_logs
+      (id, record_id, action, from_status, to_status, from_stage, to_stage,
+       operator_id, operator_role, remark, version, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+  const insertReason = db.prepare(`
+    INSERT INTO anomaly_reasons (id, record_id, reason_code, reason_text, severity, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `)
+  const insertAttach = db.prepare(`
+    INSERT INTO attachments (id, record_id, file_name, file_type, file_size, evidence_type, uploaded_by, uploaded_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
+  const nowStr = (d = new Date()) => d.toISOString().slice(0, 19).replace('T', ' ')
+  const addHours = (d: Date, h: number) => new Date(d.getTime() + h * 3600 * 1000)
+
   type DemoRecord = {
-    id: string
     batch_no: string
     source: string
     status: 'draft' | 'pending_review' | 'archived'
     version: number
     current_step: 'food_sample' | 'temperature' | 'anomaly'
-    assigned_to: string | null
+    processing_stage: 'clerk' | 'qc_review' | 'manager_approval' | 'completed'
     assigned_role: 'production_clerk' | 'qc_supervisor' | 'production_manager' | null
-    food: { name: string; amount: string; time: string; method: string; keeper: string; location: string }
-    temp: { value: number; unit: string; at: string; recorder: string; equip: string; normal: boolean } | null
-    anomaly: { has: boolean; type: string; desc: string; method: string; result: string; handler: string; at: string } | null
+    assigned_to_role?: string
+    createdAt?: Date
+    slaHours: number
+    is_overdue: 0 | 1
+    returned_count: number
+    // food: null 表示缺该条
+    food: { name: string; amount?: string; time?: string; method?: string; keeper?: string; location?: string } | null
+    temp: { value: number; unit: string; at?: string; recorder?: string; equip: string; normal: boolean } | null
+    anomaly: { has: boolean; type?: string; desc?: string; method?: string; result?: string; handler?: string; at?: string } | null
+    reasons: { code: string; text: string; severity: 'low' | 'medium' | 'high' | 'critical'; by: string }[]
+    attachments: { name: string; type: string; size: number; evidence: any; by: string }[]
   }
 
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+  const baseTime = new Date()
+  const pastTime = new Date(baseTime.getTime() - 3 * 24 * 3600 * 1000) // 3天前创建，构造逾期
+  const t = nowStr(baseTime)
+
   const demos: DemoRecord[] = [
+    // ---------- 1. 正常流转：证据齐全，qc_review阶段待品控 ----------
     {
-      id: uuid(), batch_no: 'LS-2026-001', source: 'manual', status: 'draft', version: 1,
-      current_step: 'food_sample', assigned_to: userIdMap['production_clerk'], assigned_role: 'production_clerk',
-      food: { name: '红烧肉', amount: '200g', time: now, method: '密封留样', keeper: '张三', location: 'A区冷藏柜' },
-      temp: null, anomaly: null,
+      batch_no: 'LS-2026-001', source: 'manual',
+      status: 'pending_review', version: 2, current_step: 'anomaly',
+      processing_stage: 'qc_review', assigned_role: 'qc_supervisor',
+      slaHours: 12, is_overdue: 0, returned_count: 0,
+      createdAt: baseTime,
+      food: { name: '红烧肉', amount: '200g', time: t, method: '密封留样', keeper: '张三', location: 'A区冷藏柜' },
+      temp: { value: 3.5, unit: '°C', at: t, recorder: '张三', equip: '温度计-A01', normal: true },
+      anomaly: { has: false, method: '', result: '无异常', handler: '张三', at: t },
+      reasons: [],
+      attachments: [
+        { name: '留样照片-红烧肉.jpg', type: 'image/jpeg', size: 45231, evidence: 'food_sample', by: 'production_clerk' },
+        { name: '测温记录截图.png', type: 'image/png', size: 32109, evidence: 'temperature', by: 'production_clerk' },
+      ],
     },
+    // ---------- 2. 缺材料：草稿态，缺温度记录 + 食品留样缺留样量 ----------
     {
-      id: uuid(), batch_no: 'LS-2026-002', source: 'manual', status: 'pending_review', version: 1,
-      current_step: 'anomaly', assigned_to: userIdMap['qc_supervisor'], assigned_role: 'qc_supervisor',
-      food: { name: '清蒸鱼', amount: '150g', time: now, method: '密封留样', keeper: '张三', location: 'B区冷藏柜' },
-      temp: { value: 3.5, unit: '°C', at: now, recorder: '李四', equip: '温度计-A01', normal: true },
-      anomaly: null,
+      batch_no: 'LS-2026-002', source: 'manual',
+      status: 'draft', version: 1, current_step: 'food_sample',
+      processing_stage: 'clerk', assigned_role: 'production_clerk', assigned_to_role: 'production_clerk',
+      slaHours: 24, is_overdue: 0, returned_count: 0,
+      createdAt: baseTime,
+      food: { name: '清蒸鱼', amount: '', time: t, method: '密封留样', keeper: '张三', location: '' }, // 缺amount/location
+      temp: null,
+      anomaly: { has: false },
+      reasons: [],
+      attachments: [
+        { name: '清蒸鱼采购单.pdf', type: 'application/pdf', size: 128000, evidence: 'other', by: 'production_clerk' },
+      ],
     },
+    // ---------- 3. 超时逾期：qc_review阶段，sla_deadline已过2天 ----------
     {
-      id: uuid(), batch_no: 'LS-2026-003', source: 'manual', status: 'pending_review', version: 2,
-      current_step: 'anomaly', assigned_to: userIdMap['qc_supervisor'], assigned_role: 'qc_supervisor',
-      food: { name: '番茄炒蛋', amount: '180g', time: now, method: '密封留样', keeper: '张三', location: 'A区冷藏柜' },
-      temp: { value: 8.2, unit: '°C', at: now, recorder: '李四', equip: '温度计-A01', normal: false },
-      anomaly: null,
+      batch_no: 'LS-2026-003', source: 'manual',
+      status: 'pending_review', version: 2, current_step: 'anomaly',
+      processing_stage: 'qc_review', assigned_role: 'qc_supervisor',
+      slaHours: 12, is_overdue: 1, returned_count: 0,
+      createdAt: pastTime,
+      food: { name: '番茄炒蛋', amount: '180g', time: nowStr(pastTime), method: '密封留样', keeper: '张三', location: 'A区冷藏柜' },
+      temp: { value: 8.2, unit: '°C', at: nowStr(pastTime), recorder: '张三', equip: '温度计-A01', normal: false },
+      anomaly: { has: true, type: 'temp_abnormal', desc: '冷藏温度超标至8.2°C，超出规范范围(0-4°C)', method: 'correct', result: '调整冷藏柜后重新测温 3.8°C', handler: '张三', at: nowStr(pastTime) },
+      reasons: [
+        { code: 'QC-T03', text: '温度超标未及时处理', severity: 'high', by: 'qc_supervisor' },
+      ],
+      attachments: [
+        { name: '温度异常报警截图.png', type: 'image/png', size: 28765, evidence: 'anomaly', by: 'production_clerk' },
+      ],
     },
+    // ---------- 4. 退回补正：已退回1次，现在clerk重新办 ----------
     {
-      id: uuid(), batch_no: 'LS-2026-004', source: 'manual', status: 'archived', version: 1,
-      current_step: 'anomaly', assigned_to: null, assigned_role: null,
-      food: { name: '宫保鸡丁', amount: '200g', time: now, method: '密封留样', keeper: '张三', location: 'C区冷藏柜' },
-      temp: { value: 4.0, unit: '°C', at: now, recorder: '李四', equip: '温度计-B02', normal: true },
-      anomaly: { has: false, type: '', desc: '', method: '', result: '正常归档', handler: '王五', at: now },
+      batch_no: 'LS-2026-004', source: 'manual',
+      status: 'draft', version: 3, current_step: 'temperature',
+      processing_stage: 'clerk', assigned_role: 'production_clerk', assigned_to_role: 'production_clerk',
+      slaHours: 24, is_overdue: 0, returned_count: 1,
+      createdAt: pastTime,
+      food: { name: '宫保鸡丁', amount: '200g', time: nowStr(pastTime), method: '密封留样', keeper: '张三', location: 'C区冷藏柜' },
+      temp: { value: 4.5, unit: '°C', at: nowStr(pastTime), recorder: '张三', equip: '温度计-B02', normal: true },
+      anomaly: { has: false },
+      reasons: [
+        { code: 'QC-R01', text: '留样量记录不一致，原始台账为250g', severity: 'medium', by: 'qc_supervisor' },
+        { code: 'QC-R02', text: '缺少存放位置照片', severity: 'low', by: 'qc_supervisor' },
+      ],
+      attachments: [
+        { name: '宫保鸡丁-原始台账扫描件.jpg', type: 'image/jpeg', size: 102938, evidence: 'audit', by: 'qc_supervisor' },
+      ],
+    },
+    // ---------- 5. 状态冲突：manager_approval阶段，品控想归档会被拒 ----------
+    {
+      batch_no: 'LS-2026-005', source: 'manual',
+      status: 'pending_review', version: 3, current_step: 'anomaly',
+      processing_stage: 'manager_approval', assigned_role: 'production_manager',
+      slaHours: 8, is_overdue: 0, returned_count: 0,
+      createdAt: baseTime,
+      food: { name: '麻辣豆腐', amount: '150g', time: t, method: '密封留样', keeper: '张三', location: 'B区冷藏柜' },
+      temp: { value: 3.2, unit: '°C', at: t, recorder: '张三', equip: '温度计-A01', normal: true },
+      anomaly: { has: true, type: 'other', desc: '台账与实际批次号略有出入', method: 'correct', result: '已核对来源并更新台账', handler: '张三', at: t },
+      reasons: [
+        { code: 'QC-M01', text: '批次号与采购台账尾号不一致，已核实', severity: 'low', by: 'qc_supervisor' },
+      ],
+      attachments: [
+        { name: '品控签字确认单.png', type: 'image/png', size: 54321, evidence: 'signature', by: 'qc_supervisor' },
+      ],
+    },
+    // ---------- 6. 对照：已归档完整单据 ----------
+    {
+      batch_no: 'LS-2026-006', source: 'manual',
+      status: 'archived', version: 4, current_step: 'anomaly',
+      processing_stage: 'completed', assigned_role: null,
+      slaHours: 0, is_overdue: 0, returned_count: 0,
+      createdAt: pastTime,
+      food: { name: '清炒时蔬', amount: '180g', time: nowStr(pastTime), method: '密封留样', keeper: '张三', location: 'B区冷藏柜' },
+      temp: { value: 4.0, unit: '°C', at: nowStr(pastTime), recorder: '张三', equip: '温度计-B02', normal: true },
+      anomaly: { has: false, result: '正常归档', handler: '王五', at: nowStr(pastTime) },
+      reasons: [],
+      attachments: [
+        { name: '归档确认单.pdf', type: 'application/pdf', size: 67890, evidence: 'audit', by: 'production_manager' },
+      ],
     },
   ]
 
+  // 给每条 demo 指定谁处理
   for (const d of demos) {
-    insertRecord.run(d.id, d.batch_no, d.source, d.status, d.version, d.current_step, d.assigned_to, d.assigned_role, userIdMap['production_clerk'])
-    insertFoodSample.run(uuid(), d.id, d.food.name, d.food.amount, d.food.time, d.food.method, d.food.keeper, d.food.location)
+    const id = uuid()
+    const createdBy = userIdMap['production_clerk']
+    let assignedTo: string | null = null
+    if (d.assigned_to_role) {
+      assignedTo = userIdMap[d.assigned_to_role] || null
+    } else if (d.assigned_role === 'production_clerk') {
+      assignedTo = userIdMap['production_clerk']
+    }
+
+    // 构造sla_deadline
+    const createTime = d.createdAt || baseTime
+    const slaDeadline = d.is_overdue
+      ? nowStr(new Date(createTime.getTime() - 2 * 24 * 3600 * 1000)) // 过去时间 => 逾期
+      : (d.slaHours > 0 ? nowStr(addHours(createTime, d.slaHours)) : null)
+
+    const createdAt = nowStr(createTime)
+    const updatedAt = nowStr()
+
+    insertRecord.run(
+      id, d.batch_no, d.source, d.status, d.version, d.current_step, d.processing_stage,
+      assignedTo, d.assigned_role, createdBy, createdAt, updatedAt,
+      slaDeadline, d.is_overdue, d.returned_count,
+    )
+    console.log(`  创建单据 ${d.batch_no}  status=${d.status} stage=${d.processing_stage} overdue=${d.is_overdue} returned=${d.returned_count}`)
+
+    // food_sample
+    if (d.food) {
+      insertFoodSample.run(
+        uuid(), id,
+        d.food.name || '', d.food.amount || '', d.food.time || '',
+        d.food.method || '', d.food.keeper || '', d.food.location || '',
+      )
+    } else {
+      insertFoodSample.run(uuid(), id, '', '', '', '', '', '')
+    }
+    // temperature
     if (d.temp) {
-      insertTemp.run(uuid(), d.id, d.temp.value, d.temp.unit, d.temp.at, d.temp.recorder, d.temp.equip, d.temp.normal ? 1 : 0)
+      insertTemp.run(
+        uuid(), id, d.temp.value, d.temp.unit, d.temp.at || '',
+        d.temp.recorder || '', d.temp.equip, d.temp.normal ? 1 : 0,
+      )
     }
+    // anomaly
     if (d.anomaly) {
-      insertAnomaly.run(uuid(), d.id, d.anomaly.has ? 1 : 0, d.anomaly.type, d.anomaly.desc, d.anomaly.method, d.anomaly.result, d.anomaly.handler, d.anomaly.at)
+      insertAnomaly.run(
+        uuid(), id, d.anomaly.has ? 1 : 0, d.anomaly.type || '', d.anomaly.desc || '',
+        d.anomaly.method || '', d.anomaly.result || '', d.anomaly.handler || '', d.anomaly.at || '',
+      )
+    } else {
+      insertAnomaly.run(uuid(), id, 0, '', '', '', '', '', '')
     }
-    insertLog.run(uuid(), d.id, 'create', null, 'draft', userIdMap['production_clerk'], 'production_clerk', '创建留样记录')
-    if (d.status === 'pending_review') {
-      insertLog.run(uuid(), d.id, 'submit', 'draft', 'pending_review', userIdMap['production_clerk'], 'production_clerk', '提交复核')
+
+    // 操作日志
+    const clerkId = userIdMap['production_clerk']
+    const qcId = userIdMap['qc_supervisor']
+    const mgrId = userIdMap['production_manager']
+    let logVersion = 1
+
+    insertLog.run(
+      uuid(), id, 'create', null, 'draft', null, 'clerk',
+      clerkId, 'production_clerk', '创建留样记录', logVersion++, createdAt,
+    )
+
+    if (d.status === 'pending_review' || d.status === 'archived' || d.returned_count > 0) {
+      // 文员提交
+      insertLog.run(
+        uuid(), id, 'submit', 'draft', 'pending_review', 'clerk', 'qc_review',
+        clerkId, 'production_clerk', '文员提交复核', logVersion++, createdAt,
+      )
     }
-    if (d.status === 'archived') {
-      insertLog.run(uuid(), d.id, 'submit', 'draft', 'pending_review', userIdMap['production_clerk'], 'production_clerk', '提交复核')
-      insertLog.run(uuid(), d.id, 'archive', 'pending_review', 'archived', userIdMap['production_manager'], 'production_manager', '归档')
+
+    if (d.processing_stage === 'manager_approval' || d.processing_stage === 'completed') {
+      insertLog.run(
+        uuid(), id, 'qc_approve', 'pending_review', 'pending_review', 'qc_review', 'manager_approval',
+        qcId, 'qc_supervisor', '品控审核通过，转交经理', logVersion++, nowStr(),
+      )
+    }
+
+    if (d.returned_count > 0) {
+      // 退回操作日志
+      insertLog.run(
+        uuid(), id, 'return', 'pending_review', 'draft', 'qc_review', 'clerk',
+        qcId, 'qc_supervisor', '品控退回补正：请核对留样量及补充照片', logVersion++, nowStr(),
+      )
+    }
+
+    if (d.processing_stage === 'completed') {
+      insertLog.run(
+        uuid(), id, 'archive', 'pending_review', 'archived', 'manager_approval', 'completed',
+        mgrId, 'production_manager', '生产经理最终归档', d.version, nowStr(),
+      )
+    }
+
+    // 异常原因
+    for (const r of d.reasons) {
+      insertReason.run(
+        uuid(), id, r.code, r.text, r.severity, userIdMap[r.by], nowStr(),
+      )
+    }
+
+    // 附件
+    for (const a of d.attachments) {
+      insertAttach.run(
+        uuid(), id, a.name, a.type, a.size, a.evidence, userIdMap[a.by], nowStr(),
+      )
     }
   }
 
-  console.log('已创建4条演示留样记录')
+  console.log(`已创建 ${demos.length} 条穿透测试单据（5类场景+对照归档）`)
+  console.log('  LS-2026-001 正常流转(品控审核中)')
+  console.log('  LS-2026-002 缺材料(草稿，缺温度记录+留样量)')
+  console.log('  LS-2026-003 超时逾期(qc_review + is_overdue=1)')
+  console.log('  LS-2026-004 退回补正(returned_count=1，文员重新办理)')
+  console.log('  LS-2026-005 状态冲突(manager_approval，用于品控越权测试)')
+  console.log('  LS-2026-006 对照归档(completed)')
   closeDb()
 }
 

@@ -42,65 +42,110 @@ npm run dev
 首次运行 `npm run seed` 时自动完成：
 
 1. 创建 `backend/data/` 目录
-2. 初始化数据库表结构 (users, sample_records, food_samples, temperature_records, anomaly_disposals, process_logs, audit_notes, batch_imports, batch_import_details, sessions)
-3. 插入演示用户和演示数据
+2. 初始化数据库表结构：
+   - users(用户表)
+   - sessions(会话表)
+   - sample_records(留样主表，含processing_stage/sla_deadline/is_overdue/returned_count 新字段)
+   - food_samples(食品留样)
+   - temperature_records(温度记录)
+   - anomaly_disposals(异常处置)
+   - anomaly_reasons(异常原因分级)
+   - attachments(证据附件)
+   - process_logs(处理日志，含from_stage/to_stage/version)
+   - audit_notes(审计备注)
+   - batch_imports / batch_import_details(批量导入)
+   - batch_audit_records / batch_audit_details(批量操作审计)
 
-数据库文件位于 `backend/data/central_kitchen.db`，已被 `.gitignore` 排除。
+数据库文件位于 `backend/data/central_kitchen.db`，已被 `.gitignore` 排除。如需重置演示数据，删除该文件后重新运行 `npm run seed` 即可。
 
 ## 演示账号
 
 | 角色 | 用户名 | 密码 | 职责 |
 |------|--------|------|------|
 | 排产文员 | clerk1 | 123456 | 创建记录、填写食品留样/温度/异常、提交复核 |
-| 品控主管 | qc1 | 123456 | 复核待审记录、退回补正、添加审计备注 |
-| 生产经理 | mgr1 | 123456 | 最终归档、退回补正 |
+| 品控主管 | qc1 | 123456 | 品控审核、登记异常原因、退回补正、转交经理、批量品控通过/退回 |
+| 生产经理 | mgr1 | 123456 | 最终归档、退回补正、批量归档/退回 |
 
-## 四类演示单据
+## 六类穿透测试单据
 
-| 批次号 | 状态 | 说明 |
-|--------|------|------|
-| LS-2026-001 | 草稿 | 初始队列，缺温度记录和异常处置 |
-| LS-2026-002 | 待复核 | 食品留样+温度记录已填，待异常处置复核 |
-| LS-2026-003 | 待复核 | 温度异常(8.2°C)，异常待处置 |
-| LS-2026-004 | 已归档 | 完整流程已完成归档 |
+| 批次号 | 状态 | 阶段 | 说明 | 对应场景 |
+|--------|------|------|------|----------|
+| LS-2026-001 | 待复核 | qc_review(品控审核) | 三证据齐全，无异常 | 【正常流转】 qc1品控审核通过→转交经理 |
+| LS-2026-002 | 草稿 | clerk(文员办理) | 缺温度记录、食品留样缺量/位置 | 【缺材料】 clerk1提交时被后端拦截 |
+| LS-2026-003 | 待复核 | qc_review(品控审核) | sla_deadline已过2天，温度异常+高风险原因 | 【超时逾期】 列表顶栏红色告警 |
+| LS-2026-004 | 草稿 | clerk(文员办理) | returned_count=1，含2条退回原因 | 【退回补正】 clerk1重新修改再提交 |
+| LS-2026-005 | 待复核 | manager_approval(经理审批) | 已转经理审批中 | 【状态冲突】 qc1对它会被400拒绝(必须先由经理审批) |
+| LS-2026-006 | 已归档 | completed | 全流程完成对照 | 对照基线 |
+
+单据按需携带附件和异常原因记录。
+
+## 处理阶段与 SLA 链路
+
+```
+┌───────── clerk(文员办理，SLA=24h ─────────┐
+│ 证据：食品留样/温度记录/异常处置三步连续办理，异常处置必须填补正/退回 │
+└──────────── (排产文员「提交复核」 ──────────────┘
+                      ↓
+┌──────── qc_review(品控审核，SLA=12h) ────────┐
+│ 品控主管：品控审核通过/退回/转交经理，可登记分级异常原因 │
+│ 六维校验：角色/处理人/状态/版本/必填证据/异常限制 │
+└─────────┬──────────────────┬──────────────────┘
+         │ 品控退回      │ 品控通过/转交
+         ↓              ↓
+   ┌─ clerk重新办理 ─┐  ┌ manager_approval(经理审批，SLA=8h) ─┐
+   │ SLA重置24h     │  │ 生产经理：最终归档/退回          │
+   └───────────────┘  └──────────────────────────────┘
+                           ↓
+                    ┌ completed(已归档) ─┐
+                    │ SLA清零，完成   │
+                    └───────────────┘
+```
+
+页面顶部标签仅显示 **草稿 / 待复核 / 已归档（符合需求，processing_stage 在列表/详情做内部流转。
 
 ## 异常入口
 
 - **温度异常**: 温度记录标记"异常"时自动进入异常处置流程
 - **手动标记**: 异常处置步骤可选择"有异常"
 - **异常限制**: 异常只允许**补正**或**退回**，不能悄悄推进状态
-- **退回补正**: 品控主管/生产经理可退回记录到草稿状态
+- **退回补正**: 品控主管/生产经理可退回记录到草稿状态，并附带分级异常原因
+- **异常原因**: 异常原因分级：low(低)/medium(中)/high(高)/critical(严重)，品控/经理登记
+- **附件证据分类**: 食品留样、温度记录、异常处置、签字、审计、其他
 
-## 核心流程
+## 批量操作 & 审计
+
+### 批量操作支持：
+
+- **文员**: 批量提交（写 batch_audit_records + batch_audit_details 逐条审计记录成功/失败原因，支持部分成功。
+- **品控**: 批量品控通过 / 批量转交经理 / 批量退回。
+- **经理**: 批量归档 / 批量退回。
+
+### 批量导入：Tab 分隔文本，重复批次号拒绝覆盖，逐条返回成功/失败明细，失败可按detail_id 单条或批量重试。
+
+## 权限校验维度（后端六维防护）
+
+| 维度 | 说明 | 错误码 |
+|------|------|--------|
+| 角色校验 | 只有生产文员不能越权处理 | 403 越权 400 阶段/400 阶段/角色不匹配 状态冲突 400 必须先转经理  |
+| 处理人校验 | assigned_to 或 assigned_role 必须匹配当前用户 | 403 |
+
+## 后端新接口
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/records/:id/qc-approve | 品控审核通过→manager_approval，可附异常原因 |
+| POST | `/records/:id/forward-manager | 品控转交经理→manager_approval |
+| POST | `/records/:id/return 品控/qc_review 阶段退回/经理在qc_review/manager_approval退回，returned_count+1 |
+| POST | `/records/:id/anomaly-reason | 品控/经理登记分级异常原因(severity分级) |
+| POST/DELETE | `/records/:id/attachment[/:aid] | 附件上传删除，仅上传人本人删除 |
+| POST | `/records/batch-action | 5种动作submit/qc_approve/forward_manager/return/archive，批量审计 |
+
+## 核心流程标签仅三个页面入口：
 
 ```
-草稿 ──(排产文员提交)──→ 待复核 ──(生产经理归档)──→ 已归档
-  ↑                        │
-  └──(品控主管/生产经理退回)─┘
+列表筛选(列表页：记录列表 | 批量导入
+详情页：食品留样→温度记录→异常处置（三步连续办理）
+待复核下qc_review →品控审核通过/转交经理/退回
+待复核下manager_approval → 经理归档/退回
+操作记录：操作日志+审计备注+异常原因+证据附件
 ```
-
-记录详情页支持 **食品留样 → 温度记录 → 异常处置** 三步连续办理，每步保存后自动推进到下一步。
-
-## 批量导入
-
-支持离线台账批量导入，Tab 分隔格式，首行为表头：
-
-```
-batch_no	sample_name	sample_amount	sample_time	sample_method	keeper	storage_location	temp_value	temp_unit	recorded_at	recorder	equipment	is_normal	has_anomaly	anomaly_type	anomaly_desc	disposal_method
-```
-
-- 必填字段: `batch_no`, `sample_name`
-- 重复批次号会被拒绝，不可覆盖
-- 批量结果逐条给出成功/失败原因
-- 失败项支持重试
-
-## 权限校验
-
-后端在提交处理结果时校验：
-
-- **角色校验**: 当前角色是否有权执行此操作
-- **处理人校验**: 当前用户是否为记录处理人
-- **状态校验**: 当前状态是否允许此操作
-- **版本校验**: 提交版本号必须匹配当前版本（防并发冲突）
-- **必填证据**: 提交/归档时必须完成食品留样、温度记录、异常处置
-- **异常约束**: 有异常时必须填写处置方式（补正或退回）

@@ -15,6 +15,12 @@ export type RecordStatus = 'draft' | 'pending_review' | 'archived'
 
 export type RecordStep = 'food_sample' | 'temperature' | 'anomaly'
 
+export type ProcessingStage = 'clerk' | 'qc_review' | 'manager_approval' | 'completed'
+
+export type EvidenceType = 'food_sample' | 'temperature' | 'anomaly' | 'signature' | 'audit' | 'other'
+
+export type SeverityLevel = 'low' | 'medium' | 'high' | 'critical'
+
 export interface User {
   id: string
   username: string
@@ -31,11 +37,15 @@ export interface SampleRecord {
   status: RecordStatus
   version: number
   current_step: RecordStep
+  processing_stage: ProcessingStage
   assigned_to: string | null
   assigned_role: Role | null
   created_by: string
   created_at: string
   updated_at: string
+  sla_deadline: string | null
+  is_overdue: boolean
+  returned_count: number
 }
 
 export interface FoodSample {
@@ -78,15 +88,41 @@ export interface AnomalyDisposal {
   updated_at: string
 }
 
+export interface AnomalyReason {
+  id: string
+  record_id: string
+  reason_code: string
+  reason_text: string
+  severity: SeverityLevel
+  created_by: string
+  created_at: string
+}
+
+export interface Attachment {
+  id: string
+  record_id: string
+  file_name: string
+  file_type: string
+  file_size: number
+  file_url: string
+  stored_path: string
+  evidence_type: EvidenceType
+  uploaded_by: string
+  uploaded_at: string
+}
+
 export interface ProcessLog {
   id: string
   record_id: string
   action: string
   from_status: RecordStatus | null
   to_status: RecordStatus | null
+  from_stage: ProcessingStage | null
+  to_stage: ProcessingStage | null
   operator_id: string
   operator_role: Role
   remark: string
+  version: number | null
   created_at: string
 }
 
@@ -118,6 +154,26 @@ export interface BatchImportDetail {
   status: 'success' | 'failed' | 'pending'
   error_message: string | null
   record_id: string | null
+}
+
+export interface BatchAuditRecord {
+  id: string
+  operation_type: 'submit' | 'return' | 'archive' | 'forward'
+  total_count: number
+  success_count: number
+  fail_count: number
+  operator_id: string
+  operator_role: Role
+  remark: string
+  created_at: string
+}
+
+export interface BatchAuditDetail {
+  id: string
+  audit_id: string
+  record_id: string
+  action_result: 'success' | 'failed'
+  error_message: string | null
 }
 
 export interface SessionData {

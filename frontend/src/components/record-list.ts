@@ -19,7 +19,7 @@ export class CkRecordList extends LitElement {
   @state() private filterMine = false
   @state() private loading = false
   @state() private selectedIds: Set<string> = new Set()
-  @state() private batchAction: 'submit' | 'return' | 'archive' | '' = ''
+  @state() private batchAction: 'submit' | 'return' | 'archive' | 'qc_approve' | 'forward_manager' | '' = ''
   @state() private batchRemark = ''
   @state() private batchResult: any = null
   @state() private batchLoading = false
@@ -35,7 +35,7 @@ export class CkRecordList extends LitElement {
       const result = await api.records.list({
         status: this.filterStatus || undefined,
         batch_no: this.filterBatchNo || undefined,
-        role: this.filterMine ? 'mine' : undefined,
+        mine: this.filterMine ? '1' : undefined,
         page: this.page,
         pageSize: this.pageSize,
       })
@@ -108,6 +108,11 @@ export class CkRecordList extends LitElement {
     return map[s] || s
   }
 
+  private stageLabel(s: string) {
+    const map: Record<string, string> = { clerk: '文员', qc_review: '品控', manager_approval: '经理', completed: '完成' }
+    return map[s] || s
+  }
+
   render() {
     const totalPages = Math.ceil(this.total / this.pageSize)
 
@@ -146,6 +151,10 @@ export class CkRecordList extends LitElement {
               style="padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius);">
               <option value="">选择操作</option>
               ${this.role === 'production_clerk' ? html`<option value="submit">批量提交</option>` : ''}
+              ${this.role === 'qc_supervisor' ? html`
+                <option value="qc_approve">批量品控通过</option>
+                <option value="forward_manager">批量转交经理</option>
+              ` : ''}
               ${this.role === 'qc_supervisor' || this.role === 'production_manager' ? html`<option value="return">批量退回</option>` : ''}
               ${this.role === 'production_manager' ? html`<option value="archive">批量归档</option>` : ''}
             </select>
@@ -196,11 +205,11 @@ export class CkRecordList extends LitElement {
                   </th>
                   <th>批次号</th>
                   <th>状态</th>
+                  <th>阶段</th>
                   <th>当前步骤</th>
                   <th>食品留样</th>
                   <th>温度</th>
                   <th>异常</th>
-                  <th>来源</th>
                   <th>创建人</th>
                   <th>更新时间</th>
                   <th>操作</th>
@@ -210,15 +219,19 @@ export class CkRecordList extends LitElement {
                 ${this.records.map(r => html`
                   <tr>
                     <td><input type="checkbox" ?checked=${this.selectedIds.has(r.id)} @change=${() => this.handleSelect(r.id)} /></td>
-                    <td style="font-weight:500;">${r.batchNo}</td>
+                    <td style="font-weight:500;">
+                      ${r.batchNo}
+                      ${r.isOverdue ? html`<span class="tag tag-error" style="margin-left:4px;">逾期</span>` : ''}
+                      ${r.returnedCount > 0 ? html`<span class="tag tag-warning" style="margin-left:4px;">退${r.returnedCount}</span>` : ''}
+                    </td>
                     <td><span class="tag tag-${r.status}">${this.statusLabel(r.status)}</span></td>
+                    <td><span class="tag" style="background:#eef2ff;color:#4f46e5;">${this.stageLabel(r.processingStage)}</span></td>
                     <td>${this.stepLabel(r.currentStep)}</td>
                     <td>${r.foodSample?.sampleName || '-'}</td>
                     <td>${r.temperature ? `${r.temperature.tempValue}${r.temperature.unit}` : '-'}
                       ${r.temperature && !r.temperature.isNormal ? html`<span style="color:var(--error);font-size:12px;">异常</span>` : ''}
                     </td>
                     <td>${r.hasAnomaly ? html`<span style="color:var(--error);">是</span>` : '否'}</td>
-                    <td style="font-size:12px;">${r.source === 'import' ? '导入' : '手动'}</td>
                     <td>${r.creatorName}</td>
                     <td style="font-size:12px;">${r.updatedAt?.slice(0, 16)}</td>
                     <td>
