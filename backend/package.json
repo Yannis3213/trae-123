@@ -1,0 +1,14 @@
+{
+  "name": "gas-meter-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "init-db": "node src/db/init.js"
+  },
+  "dependencies": {
+    "hono": "^4.6.3",
+    "sql.js": "^1.11.0"
+  }
+}

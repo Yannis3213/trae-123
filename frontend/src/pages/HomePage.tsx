@@ -1,0 +1,426 @@
+import { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth, ROLE_LABELS } from '../auth';
+import { api } from '../api';
+import type { ApplicationSummary, Status, Role, User } from '../types';
+
+const STATUS_OPTIONS: { value: Status | ''; label: string }[] = [
+  { value: '', label: '全部状态' },
+  { value: 'pending_dispatch', label: '待派发' },
+  { value: 'material_missing', label: '缺材料' },
+  { value: 'processing', label: '处理中' },
+  { value: 'returned_correction', label: '退回补正' },
+  { value: 'timeout_overdue', label: '超时逾期' },
+  { value: 'closed', label: '已关闭' },
+];
+
+const ROLE_OPTIONS: { value: Role; label: string }[] = [
+  { value: 'customer_service', label: '客服坐席' },
+  { value: 'safety_supervisor', label: '安检主管' },
+  { value: 'operations_manager', label: '运营负责人' },
+];
+
+const EVIDENCE_DISPLAY = [
+  { key: 'meter_replacement', label: '气表更换', icon: '🔧' },
+  { key: 'construction_dispatch', label: '施工派单', icon: '📋' },
+  { key: 'acceptance_confirmation', label: '验收确认', icon: '✅' },
+];
+
+const EV_LABELS: Record<string, string> = {
+  customer_application: '客户申请单',
+  identity_verification: '身份核验',
+  site_survey: '现场勘查',
+  meter_replacement: '气表更换',
+  construction_dispatch: '施工派单',
+  acceptance_confirmation: '验收确认',
+  pressure_test: '试压检测',
+  other: '其他附件',
+};
+
+export default function HomePage() {
+  const { currentUser, impersonatedRole, switchRole, logout } = useAuth();
+  const navigate = useNavigate();
+  const [apps, setApps] = useState<ApplicationSummary[]>([]);
+  const [stats, setStats] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState<string>('');
+  const [keyword, setKeyword] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [users, setUsers] = useState<User[]>([]);
+  const [selectedApp, setSelectedApp] = useState<ApplicationSummary | null>(null);
+  const [detailFull, setDetailFull] = useState<any>(null);
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchAction, setBatchAction] = useState<string>('dispatch');
+  const [batchTargetStatus, setBatchTargetStatus] = useState<string>('processing');
+  const [batchRemark, setBatchRemark] = useState('');
+  const [batchAssignee, setBatchAssignee] = useState('');
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchResults, setBatchResults] = useState<any[] | null>(null);
+  const [toast, setToast] = useState<{ msg: string; type: string } | null>(null);
+
+  const loadData = async () => {
+    setLoading(true);
+    const params: Record<string, string> = {};
+    if (status) params.status = status;
+    if (keyword) params.keyword = keyword;
+    const res = await api.getApplications(params);
+    if (res.success) {
+      setApps(res.data.data || []);
+      setStats(res.data.stats?.byStatus || {});
+    }
+    setLoading(false);
+  };
+
+  const loadUsers = async () => {
+    const res = await api.getUsers();
+    if (res.success) setUsers(res.data || []);
+  };
+
+  useEffect(() => { loadData(); loadUsers(); }, []);
+  useEffect(() => {
+    const t = setTimeout(() => loadData(), 300);
+    return () => clearTimeout(t);
+  }, [status, keyword]);
+
+  useEffect(() => {
+    if (!selectedApp) return;
+    const loader = async () => {
+      const res = await api.getApplication(selectedApp.id);
+      if (res.success) setDetailFull(res.data);
+    };
+    loader();
+  }, [selectedApp?.id]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const total = apps.length;
+  const pending = stats.pending_dispatch || 0;
+  const processing = (stats.processing || 0) + (stats.material_missing || 0) + (stats.returned_correction || 0);
+  const closed = stats.closed || 0;
+  const timeout = stats.timeout_overdue || 0;
+
+  const toggleSelect = (id: string) => {
+    const ns = new Set(selectedIds);
+    if (ns.has(id)) ns.delete(id); else ns.add(id);
+    setSelectedIds(ns);
+  };
+  const toggleAll = () => {
+    if (selectedIds.size === apps.length) setSelectedIds(new Set());
+    else setSelectedIds(new Set(apps.map(a => a.id)));
+  };
+  const selectedApps = apps.filter(a => selectedIds.has(a.id));
+
+  const canBatchDispatch = currentUser?.role === 'customer_service';
+  const canBatchAccept = currentUser?.role === 'operations_manager';
+
+  const runBatch = async () => {
+    if (selectedIds.size === 0) return;
+    setBatchRunning(true);
+    const role = currentUser!.role;
+    let action = batchAction;
+    let toStatus = batchTargetStatus;
+    if (action === 'batch_dispatch') { toStatus = 'processing'; action = 'dispatch'; }
+    else if (action === 'batch_acceptance') { toStatus = 'closed'; action = 'confirm_acceptance'; }
+    const res = await api.batchAction({
+      ids: Array.from(selectedIds),
+      action,
+      toStatus,
+      fromStatus: batchAction === 'batch_acceptance' ? 'processing' : undefined,
+      remark: batchRemark || `批量${action==='dispatch'?'派发':action==='confirm_acceptance'?'验收':'操作'}`,
+    });
+    setBatchRunning(false);
+    if (res.success) {
+      setBatchResults(res.data.results);
+      await loadData();
+      setSelectedIds(new Set());
+    } else {
+      setToast({ msg: res.error || '批量操作失败', type: 'error' });
+    }
+  };
+
+  const activeRole: Role = currentUser?.role || 'customer_service';
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <div className="topbar-title">
+          🔥 燃气服务公司 · 批量导入后校验换表申请系统
+        </div>
+        <div className="topbar-actions">
+          <div style={{fontSize:12, opacity:0.9}}>模拟角色切换：</div>
+          <select className="role-select" value={activeRole} onChange={e => switchRole(e.target.value as Role)}>
+            {ROLE_OPTIONS.map(o => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+          {impersonatedRole && (
+            <span style={{fontSize:11, background:'rgba(251,191,36,0.2)', padding:'3px 8px', borderRadius:4}}>
+              演示：模拟{ROLE_LABELS[impersonatedRole]}
+            </span>
+          )}
+          <div className="user-info">
+            <div className="user-badge">{currentUser?.realName?.[0] || 'U'}</div>
+            <div>
+              <div style={{fontWeight:600}}>{currentUser?.realName}</div>
+              <div style={{fontSize:11, opacity:0.85}}>@{currentUser?.username} · {currentUser?.roleLabel}</div>
+            </div>
+          </div>
+          <button className="logout-btn" onClick={logout}>退出</button>
+        </div>
+      </div>
+
+      <div className="main">
+        <div className="left-panel">
+          <div className="stats-grid">
+            <div className="stat-item"><div className="stat-value">{total}</div><div className="stat-label">全部单据</div></div>
+            <div className="stat-item pending"><div className="stat-value">{pending + timeout}</div><div className="stat-label">待派发 / 逾期</div></div>
+            <div className="stat-item processing"><div className="stat-value">{processing}</div><div className="stat-label">处理中</div></div>
+            <div className="stat-item closed"><div className="stat-value">{closed}</div><div className="stat-label">已关闭</div></div>
+          </div>
+
+          <div className="card" style={{padding: 0, overflow:'hidden', flex:1}}>
+            <div className="toolbar">
+              <input placeholder="🔍 搜索申请号 / 客户姓名 / 旧表号 / 地址" value={keyword} onChange={e => setKeyword(e.target.value)} />
+              <select value={status} onChange={e => setStatus(e.target.value)}>
+                {STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <button className="btn btn-default" onClick={loadData}>🔄 刷新</button>
+              {canBatchDispatch && (
+                <button className="btn btn-primary" disabled={selectedIds.size === 0} onClick={() => { setBatchAction('batch_dispatch'); setBatchTargetStatus('processing'); setBatchResults(null); setShowBatchModal(true); }}>
+                  📤 批量派发 ({selectedIds.size})
+                </button>
+              )}
+              {canBatchAccept && (
+                <button className="btn btn-success" disabled={selectedIds.size === 0} onClick={() => { setBatchAction('batch_acceptance'); setBatchTargetStatus('closed'); setBatchResults(null); setShowBatchModal(true); }}>
+                  ✅ 批量验收 ({selectedIds.size})
+                </button>
+              )}
+            </div>
+
+            <div className="table-wrap" style={{border:'none', borderRadius:0}}>
+              {loading ? <div className="empty-state">加载中...</div> : apps.length === 0 ? (
+                <div className="empty-state">暂无符合条件的换表申请</div>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th style={{width:40}}><input type="checkbox" className="checkbox" checked={selectedIds.size === apps.length && apps.length > 0} onChange={toggleAll} /></th>
+                      <th>申请单号</th>
+                      <th>客户姓名</th>
+                      <th>地址</th>
+                      <th>旧表号</th>
+                      <th>新表号</th>
+                      <th>截止日期</th>
+                      <th>当前状态</th>
+                      <th>当前处理人</th>
+                      <th>下一步动作</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {apps.map(a => (
+                      <tr key={a.id} className={selectedApp?.id === a.id ? 'selected' : ''} onClick={() => { setSelectedApp(a); }}>
+                        <td onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" className="checkbox" checked={selectedIds.has(a.id)} onChange={() => toggleSelect(a.id)} />
+                        </td>
+                        <td style={{fontWeight:600, color:'#1d4ed8'}}>{a.applicationNo}</td>
+                        <td>{a.customerName}</td>
+                        <td style={{maxWidth:220, overflow:'hidden', textOverflow:'ellipsis'}} title={a.customerAddress}>{a.customerAddress}</td>
+                        <td style={{fontFamily:'monospace'}}>{a.oldMeterNo}</td>
+                        <td style={{fontFamily:'monospace'}}>{a.newMeterNo || <span style={{color:'#9ca3af'}}>—</span>}</td>
+                        <td>{a.deadlineDate || '—'}</td>
+                        <td><span className={`status-tag ${a.currentStatus}`}>{a.currentStatusLabel}</span></td>
+                        <td>{a.handlerName || <span style={{color:'#9ca3af'}}>待分配</span>}</td>
+                        <td style={{maxWidth:160, fontSize:12, color:'#6b7280'}}>{a.nextAction || '—'}</td>
+                        <td onClick={e => { e.stopPropagation(); navigate(`/application/${a.id}`); }}>
+                          <span className="link-btn">办理 ›</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="right-panel">
+          <div className="right-section">
+            <div className="right-section-title">
+              <span>📎 证据摘要</span>
+              {selectedApp && <span className={`status-tag ${selectedApp.currentStatus}`}>{selectedApp.currentStatusLabel}</span>}
+            </div>
+            {!selectedApp ? (
+              <div className="empty-state">请在左侧选择一条换表申请查看证据详情</div>
+            ) : (
+              <div style={{overflow:'auto'}}>
+                <div style={{marginBottom:14}}>
+                  <div style={{fontWeight:600, fontSize:15, marginBottom:4}}>{selectedApp.applicationNo}</div>
+                  <div style={{fontSize:13, color:'#374151'}}>{selectedApp.customerName} · {selectedApp.customerAddress.slice(0,25)}{selectedApp.customerAddress.length>25?'...':''}</div>
+                  {selectedApp.exceptionReason && (
+                    <div style={{marginTop:8, padding:8, background:'#fef2f2', color:'#991b1b', fontSize:12, borderRadius:6, border:'1px solid #fecaca'}}>
+                      ⚠️ 异常：{selectedApp.exceptionReason}
+                    </div>
+                  )}
+                </div>
+                {EVIDENCE_DISPLAY.map(ev => {
+                  const list = detailFull?.evidenceSummary?.[ev.key] || [];
+                  const has = list.length > 0;
+                  return (
+                    <div key={ev.key} className={`evidence-item ${has ? 'has' : 'empty'}`}>
+                      <div className="evidence-header">
+                        <span>{ev.icon} {ev.label}</span>
+                        <span className={`evidence-status ${has ? 'ready' : 'missing'}`}>{has ? `已上传 ${list.length}` : '缺失'}</span>
+                      </div>
+                      {has ? (
+                        <div className="evidence-files">
+                          {list.map((f: any) => (
+                            <div key={f.id} className="evidence-file-row">📄 {f.fileName} <span style={{color:'#9ca3af'}}>({f.uploaderName}, {f.uploadedAt.slice(0,16)})</span></div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div style={{fontSize:11, opacity:0.85}}>尚未上传{ev.label}凭证</div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div style={{marginTop:12, padding:10, background:'#f8fafc', borderRadius:6, fontSize:12}}>
+                  <div style={{fontWeight:600, marginBottom:6, color:'#475569'}}>📋 完整证据清单</div>
+                  {Object.entries(detailFull?.evidenceSummary || {}).map(([k, v]: any) => (
+                    <div key={k} style={{display:'flex', justifyContent:'space-between', padding:'3px 0', color: v.length > 0 ? '#15803d' : '#b91c1c'}}>
+                      <span>{EV_LABELS[k] || k}</span>
+                      <span>{v.length} 份</span>
+                    </div>
+                  ))}
+                </div>
+
+                <button className="btn btn-primary" style={{width:'100%', marginTop:14, justifyContent:'center'}} onClick={() => navigate(`/application/${selectedApp.id}`)}>
+                  进入详情办理 →
+                </button>
+              </div>
+            )}
+          </div>
+
+          {selectedApp && detailFull?.records?.length > 0 && (
+            <div className="right-section" style={{flex:1, minHeight:200}}>
+              <div className="right-section-title">🕒 处理记录</div>
+              <div className="timeline" style={{overflow:'auto'}}>
+                {detailFull.records.slice(0, 8).map((r: any) => (
+                  <div key={r.id} className="timeline-item">
+                    <div className="timeline-title">
+                      {r.fromStatus && <span className="status-tag" style={{marginRight:6, padding:'1px 6px', fontSize:11}}>{r.fromStatus}</span>}
+                      {r.fromStatus && r.toStatus && <span style={{marginRight:6, color:'#9ca3af'}}>→</span>}
+                      {r.toStatus && <span className="status-tag" style={{marginRight:6, padding:'1px 6px', fontSize:11}}>{r.toStatus}</span>}
+                      {!r.fromStatus && !r.toStatus && <span className="role-tag" style={{marginRight:6}}>{r.actionType}</span>}
+                    </div>
+                    <div className="timeline-meta">{r.operatorName} · {r.operationAt?.slice(0, 16)}</div>
+                    {r.remark && <div className="timeline-remark">{r.remark}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showBatchModal && (
+        <div className="modal-mask" onClick={() => !batchRunning && setShowBatchModal(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="modal-title">{batchAction === 'batch_dispatch' ? '📤 批量派发' : '✅ 批量验收确认'}</div>
+              <span className="modal-close" onClick={() => !batchRunning && setShowBatchModal(false)}>×</span>
+            </div>
+            <div className="modal-body">
+              <div style={{padding:'10px 12px', background:'#eff6ff', borderRadius:6, marginBottom:16, fontSize:13}}>
+                本次共 <b style={{color:'#1d4ed8'}}>{selectedIds.size}</b> 条单据
+              </div>
+
+              {!batchResults ? (
+                <div className="grid-2">
+                  <div className="form-field">
+                    <label>目标状态</label>
+                    <select value={batchTargetStatus} onChange={e => setBatchTargetStatus(e.target.value)} disabled={batchRunning}>
+                      {batchAction === 'batch_dispatch' ? (
+                        <>
+                          <option value="processing">派发为「处理中」</option>
+                          <option value="material_missing">标记为「缺材料」</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="closed">验收通过，标记「已关闭」</option>
+                          <option value="returned_correction">退回补正</option>
+                          <option value="timeout_overdue">标记逾期</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+                  {batchAction === 'batch_dispatch' && (
+                    <div className="form-field">
+                      <label>派发至（处理人）</label>
+                      <select value={batchAssignee} onChange={e => setBatchAssignee(e.target.value)} disabled={batchRunning}>
+                        <option value="">不指定</option>
+                        {users.filter(u => u.role === 'safety_supervisor').map(u => (
+                          <option key={u.id} value={u.id}>{u.realName}（{u.roleLabel}）</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="form-field" style={{gridColumn:'span 2'}}>
+                    <label>操作备注</label>
+                    <textarea value={batchRemark} onChange={e => setBatchRemark(e.target.value)} placeholder="可添加办理备注" disabled={batchRunning} />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div style={{marginBottom:12, display:'flex', gap:12}}>
+                    <span className="status-tag closed" style={{padding:'6px 14px', fontSize:13}}>成功 {batchResults.filter(r=>r.success).length} 条</span>
+                    <span className="status-tag timeout_overdue" style={{padding:'6px 14px', fontSize:13}}>失败 {batchResults.filter(r=>!r.success).length} 条</span>
+                  </div>
+                  <div style={{maxHeight:320, overflow:'auto'}}>
+                    {batchResults.map(r => (
+                      <div key={r.id} className={`batch-result-item ${r.success ? 'success' : 'fail'}`}>
+                        <span>📝 {r.applicationNo || r.id}</span>
+                        <span>{r.success ? '✓ 成功' : `✗ ${r.error}`}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div style={{marginTop:16, fontSize:12, color:'#6b7280', background:'#fef3c7', padding:8, borderRadius:4}}>
+                ⚠️ 后端将逐单校验：当前角色权限、单据状态、版本号、必填证据。即使前端绕过，越权/冲突/缺证据也会被直接拦截并记录异常。
+              </div>
+            </div>
+            <div className="modal-footer">
+              {!batchResults ? (
+                <>
+                  <button className="btn btn-default" onClick={() => setShowBatchModal(false)} disabled={batchRunning}>取消</button>
+                  <button className="btn btn-primary" onClick={runBatch} disabled={batchRunning}>
+                    {batchRunning ? '处理中...' : `执行批量${batchAction==='batch_dispatch'?'派发':'验收'}`}
+                  </button>
+                </>
+              ) : (
+                <button className="btn btn-primary" onClick={() => { setShowBatchModal(false); setBatchResults(null); }}>完成</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div style={{
+          position:'fixed', top:80, left:'50%', transform:'translateX(-50%)',
+          padding:'10px 20px', borderRadius:8, background:toast.type==='error'?'#dc2626':'#16a34a',
+          color:'white', zIndex:2000, boxShadow:'0 10px 25px rgba(0,0,0,0.2)'
+        }}>
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}
