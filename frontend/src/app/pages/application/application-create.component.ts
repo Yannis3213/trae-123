@@ -5,18 +5,28 @@ import { NzUploadChangeParam, NzUploadFile } from 'ng-zorro-antd/upload';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
-import { ApplicationService } from '../../../services/application.service';
+import { ReleaseApplicationService as ApplicationService } from '../../../services/release-application.service';
 import {
   ReleaseApplication,
-  AttachmentType,
-  PriorityLevel,
-  ATTACHMENT_TYPE_LABELS,
-  PRIORITY_LABELS,
-  STATUS_LABELS,
-  STATUS_COLORS,
-  ApplicationStatus,
-  Attachment
-} from '../../../models/application.model';
+  Priority,
+  PriorityDisplayNames,
+  Status,
+  StatusDisplayNames,
+  Attachment,
+  StatusColors
+} from '../../../models/release-application.model';
+
+const ATTACHMENT_TYPE_LABELS: Record<string, string> = {
+  '测试报告': '测试报告',
+  '审批单': '审批单',
+  '上线清单': '上线清单',
+  '回滚预案': '回滚预案',
+  '变更申请': '变更申请'
+};
+
+const PRIORITY_LABELS: Record<string, string> = PriorityDisplayNames;
+const STATUS_LABELS: Record<string, string> = StatusDisplayNames;
+const STATUS_COLORS: Record<string, string> = StatusColors;
 
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
   projectName: '项目名称',
@@ -54,34 +64,34 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
   needCorrectionFields: string[] = [];
 
   attachmentTypeOptions = Object.entries(ATTACHMENT_TYPE_LABELS).map(([value, label]) => ({
-    value: value as AttachmentType,
+    value: value as string,
     label
   }));
   priorityOptions = Object.entries(PRIORITY_LABELS).map(([value, label]) => ({
-    value: value as PriorityLevel,
+    value: value as Priority,
     label
   }));
 
-  attachmentTypeList: AttachmentType[] = [
-    'test_report',
-    'approval_form',
-    'launch_checklist',
-    'rollback_plan',
-    'change_request'
+  attachmentTypeList: string[] = [
+    '测试报告',
+    '审批单',
+    '上线清单',
+    '回滚预案',
+    '变更申请'
   ];
-  fileListMap: Record<AttachmentType, NzUploadFile[]> = {
-    test_report: [],
-    approval_form: [],
-    launch_checklist: [],
-    rollback_plan: [],
-    change_request: []
+  fileListMap: Record<string, NzUploadFile[]> = {
+    '测试报告': [],
+    '审批单': [],
+    '上线清单': [],
+    '回滚预案': [],
+    '变更申请': []
   };
-  uploadingMap: Record<AttachmentType, boolean> = {
-    test_report: false,
-    approval_form: false,
-    launch_checklist: false,
-    rollback_plan: false,
-    change_request: false
+  uploadingMap: Record<string, boolean> = {
+    '测试报告': false,
+    '审批单': false,
+    '上线清单': false,
+    '回滚预案': false,
+    '变更申请': false
   };
 
   constructor(
@@ -119,9 +129,9 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
       outsourcingCompany: ['', [Validators.required]],
       versionNo: ['', [Validators.required]],
       plannedLaunchTime: ['', [Validators.required]],
-      priority: ['medium' as PriorityLevel, [Validators.required]],
+      priority: [Priority.NORMAL as Priority, [Validators.required]],
       deadline: ['', [Validators.required]],
-      requiredAttachments: [[] as AttachmentType[], [Validators.required]],
+      requiredAttachments: [[] as string[], [Validators.required]],
       changeContent: ['', [Validators.required]],
       testReportDescription: ['', [Validators.required]],
       riskAssessment: ['', [Validators.required]],
@@ -134,58 +144,88 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
     });
   }
 
-  private async generateApplicationNo(): Promise<void> {
-    this.loading = true;
-    const no = await this.applicationService.generateApplicationNo();
-    this.form.get('applicationNo')?.setValue(no || '');
-    this.loading = false;
+  private generateApplicationNo(): void {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    const rand = String(Math.floor(Math.random() * 9000) + 1000);
+    const no = `RA${y}${m}${d}${rand}`;
+    this.form.get('applicationNo')?.setValue(no);
   }
 
   private async loadApplication(): Promise<void> {
     if (!this.applicationId) return;
     this.loading = true;
-    const app = await this.applicationService.getById(this.applicationId);
-    if (app) {
-      this.currentApplication = app;
-      this.patchFormValue(app);
-      this.needCorrectionFields = app.needCorrectionFields || [];
-      this.initFileList(app.attachments || []);
-      if (app.status !== 'completed') {
-        this.form.get('encounteredProblems')?.disable();
-        this.form.get('solutions')?.disable();
-        this.form.get('improvementMeasures')?.disable();
+    try {
+      const app = await this.applicationService.getById(this.applicationId);
+      if (app) {
+        (app as any).applicationNo = app.applyNo;
+        (app as any).outsourcingCompany = app.contractor;
+        (app as any).plannedLaunchTime = app.planReleaseTime;
+        (app as any).isOverdue = app.isTimeout;
+        (app as any).changeContent = app.versionRelease?.changeContent;
+        (app as any).testReportDescription = app.versionRelease?.testReport;
+        (app as any).riskAssessment = app.versionRelease?.riskAssessment;
+        (app as any).rollbackSteps = app.rollbackPlan?.rollbackSteps;
+        (app as any).rollbackOwner = app.rollbackPlan?.rollbackOwner;
+        (app as any).rollbackVerifyMethod = app.rollbackPlan?.rollbackVerify;
+        (app as any).encounteredProblems = app.reviewSummary?.problemEncountered;
+        (app as any).solutions = app.reviewSummary?.solution;
+        (app as any).improvementMeasures = app.reviewSummary?.improvement;
+        (app as any).needCorrectionFields = [];
+
+        const attachments = await this.applicationService.getAttachments(this.applicationId);
+        const mappedAttachments = attachments.map((att: any) => ({
+          ...att,
+          type: att.attachmentType,
+          name: att.fileName,
+          url: att.fileUrl || att.filePath
+        }));
+        (app as any).attachments = mappedAttachments;
+
+        this.currentApplication = app;
+        this.patchFormValue(app as any);
+        this.needCorrectionFields = (app as any).needCorrectionFields || [];
+        this.initFileList(mappedAttachments || []);
+        if (app.status !== Status.COMPLETED) {
+          this.form.get('encounteredProblems')?.disable();
+          this.form.get('solutions')?.disable();
+          this.form.get('improvementMeasures')?.disable();
+        }
       }
+    } finally {
+      this.loading = false;
     }
-    this.loading = false;
   }
 
-  private patchFormValue(app: ReleaseApplication): void {
+  private patchFormValue(app: ReleaseApplication & any): void {
     this.form.patchValue({
-      applicationNo: app.applicationNo,
+      applicationNo: app.applicationNo || app.applyNo,
       projectName: app.projectName,
-      outsourcingCompany: app.outsourcingCompany,
+      outsourcingCompany: app.outsourcingCompany || app.contractor,
       versionNo: app.versionNo,
-      plannedLaunchTime: app.plannedLaunchTime,
+      plannedLaunchTime: app.plannedLaunchTime || app.planReleaseTime,
       priority: app.priority,
       deadline: app.deadline,
       requiredAttachments: app.requiredAttachments || [],
-      changeContent: app.changeContent,
-      testReportDescription: app.testReportDescription,
-      riskAssessment: app.riskAssessment,
-      rollbackSteps: app.rollbackSteps,
-      rollbackOwner: app.rollbackOwner,
-      rollbackVerifyMethod: app.rollbackVerifyMethod,
-      encounteredProblems: app.encounteredProblems || '',
-      solutions: app.solutions || '',
-      improvementMeasures: app.improvementMeasures || ''
+      changeContent: app.changeContent || app.versionRelease?.changeContent,
+      testReportDescription: app.testReportDescription || app.versionRelease?.testReport,
+      riskAssessment: app.riskAssessment || app.versionRelease?.riskAssessment,
+      rollbackSteps: app.rollbackSteps || app.rollbackPlan?.rollbackSteps,
+      rollbackOwner: app.rollbackOwner || app.rollbackPlan?.rollbackOwner,
+      rollbackVerifyMethod: app.rollbackVerifyMethod || app.rollbackPlan?.rollbackVerify,
+      encounteredProblems: app.encounteredProblems || app.reviewSummary?.problemEncountered || '',
+      solutions: app.solutions || app.reviewSummary?.solution || '',
+      improvementMeasures: app.improvementMeasures || app.reviewSummary?.improvement || ''
     });
   }
 
-  private initFileList(attachments: Attachment[]): void {
+  private initFileList(attachments: any[]): void {
     this.attachmentTypeList.forEach(type => {
       this.fileListMap[type] = attachments
-        .filter(a => a.type === type)
-        .map(a => ({
+        .filter((a: any) => a.type === type)
+        .map((a: any) => ({
           uid: String(a.id || a.name),
           name: a.name,
           url: a.url,
@@ -204,14 +244,14 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
   }
 
   isCompletedStatus(): boolean {
-    return this.currentApplication?.status === 'completed';
+    return this.currentApplication?.status === Status.COMPLETED;
   }
 
   showReviewSection(): boolean {
     return this.mode !== 'create' && this.isCompletedStatus();
   }
 
-  beforeUpload = (file: NzUploadFile, type: AttachmentType): boolean => {
+  beforeUpload = (file: NzUploadFile, type: string): boolean => {
     if (!this.applicationId) {
       this.message.warning('请先保存申请后再上传附件');
       return false;
@@ -223,14 +263,20 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
       type
     ).then(att => {
       if (att) {
+        const mappedAtt: any = {
+          ...att,
+          type: att.attachmentType,
+          name: att.fileName,
+          url: att.fileUrl || att.filePath
+        };
         this.fileListMap[type] = [
           ...this.fileListMap[type],
           {
             uid: String(att.id || file.name),
             name: file.name,
             status: 'done',
-            url: att.url,
-            response: att
+            url: mappedAtt.url,
+            response: mappedAtt
           }
         ];
         this.message.success('上传成功');
@@ -240,7 +286,7 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
     return false;
   };
 
-  handleRemove(file: NzUploadFile, type: AttachmentType): void {
+  handleRemove(file: NzUploadFile, type: string): void {
     const att = file.response as Attachment;
     if (att?.id && this.applicationId) {
       this.applicationService.deleteAttachment(this.applicationId, att.id).then(success => {
@@ -264,6 +310,33 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
     return '提交申请';
   }
 
+  private buildCreatePayload(formValue: any): any {
+    return {
+      projectName: formValue.projectName,
+      contractor: formValue.outsourcingCompany,
+      versionNo: formValue.versionNo,
+      planReleaseTime: formValue.plannedLaunchTime,
+      priority: formValue.priority,
+      deadline: formValue.deadline,
+      requiredAttachments: formValue.requiredAttachments,
+      versionRelease: {
+        changeContent: formValue.changeContent,
+        testReport: formValue.testReportDescription,
+        riskAssessment: formValue.riskAssessment
+      },
+      rollbackPlan: {
+        rollbackSteps: formValue.rollbackSteps,
+        rollbackOwner: formValue.rollbackOwner,
+        rollbackVerify: formValue.rollbackVerifyMethod
+      },
+      reviewSummary: {
+        problemEncountered: formValue.encounteredProblems,
+        solution: formValue.solutions,
+        improvement: formValue.improvementMeasures
+      }
+    };
+  }
+
   async onSubmit(): Promise<void> {
     if (this.form.invalid) {
       Object.values(this.form.controls).forEach(control => {
@@ -284,27 +357,25 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
     try {
       let success = false;
       if (this.mode === 'create') {
-        const created = await this.applicationService.create(formValue);
+        const payload = this.buildCreatePayload(formValue);
+        const created = await this.applicationService.create(payload);
         if (created) {
           success = true;
           this.message.success('创建成功，请上传附件后提交');
           this.router.navigate(['/application', created.id, 'edit']);
         }
       } else if (this.mode === 'correction') {
-        success = await this.applicationService.correct(this.applicationId!, formValue);
+        const payload = this.buildCreatePayload(formValue);
+        success = await this.applicationService.correct(this.applicationId!, payload);
         if (success) {
-          const submitted = await this.applicationService.submit(this.applicationId!);
-          if (submitted) {
-            this.router.navigate(['/application', this.applicationId]);
-          }
+          this.router.navigate(['/application', this.applicationId]);
         }
       } else {
-        success = await this.applicationService.update(this.applicationId!, formValue) !== null;
+        const payload = this.buildCreatePayload(formValue);
+        const updated = await this.applicationService.update(this.applicationId!, payload);
+        success = !!updated;
         if (success) {
-          const submitted = await this.applicationService.submit(this.applicationId!);
-          if (submitted) {
-            this.router.navigate(['/application', this.applicationId]);
-          }
+          this.router.navigate(['/application', this.applicationId]);
         }
       }
     } finally {
@@ -322,6 +393,7 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
       return;
     }
     const formValue = this.form.getRawValue();
-    this.applicationService.update(this.applicationId!, formValue);
+    const payload = this.buildCreatePayload(formValue);
+    this.applicationService.update(this.applicationId!, payload);
   }
 }

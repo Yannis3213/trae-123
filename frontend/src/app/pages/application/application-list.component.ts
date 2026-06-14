@@ -7,20 +7,30 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { Subject } from 'rxjs';
 import {
   ReleaseApplication,
-  ApplicationListParams,
-  ApplicationStatus,
-  PriorityLevel,
-  UserRole,
-  STATUS_LABELS,
-  STATUS_COLORS,
-  PRIORITY_LABELS,
-  PRIORITY_COLORS,
-  ROLE_LABELS,
-  ATTACHMENT_TYPE_LABELS,
-  RejectType
-} from '../../../models/application.model';
-import { ApplicationService } from '../../../services/application.service';
-import { UserService } from '../../../services/user.service';
+  ReleaseApplicationListParams,
+  Status,
+  Priority,
+  Role,
+  StatusDisplayNames,
+  StatusColors,
+  PriorityDisplayNames
+} from '../../../models/release-application.model';
+import { ReleaseApplicationService as ApplicationService } from '../../../services/release-application.service';
+import { AuthService } from '../../../services/auth.service';
+
+const ATTACHMENT_TYPE_LABELS: Record<string, string> = {
+  test_report: '测试报告',
+  approval_form: '审批单',
+  launch_checklist: '上线清单',
+  rollback_plan: '回滚预案',
+  change_request: '变更申请'
+};
+
+const PRIORITY_COLORS: Record<Priority, string> = {
+  [Priority.NORMAL]: 'blue',
+  [Priority.URGENT]: 'orange',
+  [Priority.EXTRA_URGENT]: 'red'
+};
 
 interface QueueTab {
   key: string;
@@ -43,7 +53,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   pageIndex = 1;
   pageSize = 10;
 
-  currentRole: UserRole = 'registrar';
+  currentRole: Role = Role.REGISTRAR;
   currentTabKey = 'all';
   queueTabs: QueueTab[] = [];
 
@@ -53,16 +63,15 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
 
   statusOptions = [
     { value: 'all', label: '全部' },
-    { value: 'pending_correction' as ApplicationStatus, label: STATUS_LABELS.pending_correction },
-    { value: 'reviewing' as ApplicationStatus, label: STATUS_LABELS.reviewing },
-    { value: 'completed' as ApplicationStatus, label: STATUS_LABELS.completed }
+    { value: Status.PENDING_CORRECTION as Status, label: StatusDisplayNames[Status.PENDING_CORRECTION] },
+    { value: Status.REVIEWING as Status, label: StatusDisplayNames[Status.REVIEWING] },
+    { value: Status.COMPLETED as Status, label: StatusDisplayNames[Status.COMPLETED] }
   ];
   priorityOptions = [
     { value: '' as any, label: '全部' },
-    { value: 'low' as PriorityLevel, label: PRIORITY_LABELS.low },
-    { value: 'medium' as PriorityLevel, label: PRIORITY_LABELS.medium },
-    { value: 'high' as PriorityLevel, label: PRIORITY_LABELS.high },
-    { value: 'urgent' as PriorityLevel, label: PRIORITY_LABELS.urgent }
+    { value: Priority.NORMAL as Priority, label: PriorityDisplayNames[Priority.NORMAL] },
+    { value: Priority.URGENT as Priority, label: PriorityDisplayNames[Priority.URGENT] },
+    { value: Priority.EXTRA_URGENT as Priority, label: PriorityDisplayNames[Priority.EXTRA_URGENT] }
   ];
   attachmentTypeLabels = ATTACHMENT_TYPE_LABELS;
 
@@ -76,31 +85,31 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   approveLoading = false;
   batchApproveIds: number[] = [];
 
-  roleQueueMap: Record<UserRole, QueueTab[]> = {
-    registrar: [
+  roleQueueMap: Record<Role, QueueTab[]> = {
+    [Role.REGISTRAR]: [
       { key: 'all', label: '全部' },
       { key: 'mine', label: '我发起的' },
       { key: 'my_correction', label: '待我补正' }
     ],
-    auditor: [
+    [Role.AUDITOR]: [
       { key: 'my_pending', label: '待我处理' },
       { key: 'my_done', label: '我已办理' },
       { key: 'all', label: '全部' }
     ],
-    reviewer: [
+    [Role.REVIEWER]: [
       { key: 'my_pending', label: '待我处理' },
       { key: 'my_done', label: '我已办理' },
       { key: 'all', label: '全部' }
     ],
-    project_assistant: [
+    [Role.PM_ASSISTANT]: [
       { key: 'my_projects', label: '我的项目' },
       { key: 'my_correction', label: '待补正' }
     ],
-    dev_lead: [
+    [Role.DEV_LEAD]: [
       { key: 'my_projects', label: '我的项目' },
       { key: 'reviewing', label: '复核中' }
     ],
-    delivery_manager: [
+    [Role.DELIVERY_MGR]: [
       { key: 'my_projects', label: '我的项目' },
       { key: 'all', label: '全部' }
     ]
@@ -110,7 +119,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
     private fb: FormBuilder,
     private router: Router,
     private applicationService: ApplicationService,
-    private userService: UserService,
+    private authService: AuthService,
     private modal: NzModalService,
     private message: NzMessageService
   ) {}
@@ -142,36 +151,35 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
 
   private initRejectForm(): void {
     this.rejectForm = this.fb.group({
-      reason: ['', []],
-      rejectType: ['return_correction' as RejectType]
+      reason: ['', []]
     });
   }
 
   private initCurrentRole(): void {
-    const user = this.userService.getCurrentUser();
+    const user = this.authService.getCurrentUser();
     if (user?.role) {
-      this.currentRole = user.role as UserRole;
+      this.currentRole = user.role as Role;
     }
-    this.queueTabs = this.roleQueueMap[this.currentRole] || this.roleQueueMap.registrar;
+    this.queueTabs = this.roleQueueMap[this.currentRole] || this.roleQueueMap[Role.REGISTRAR];
     if (this.queueTabs.length > 0) {
       this.currentTabKey = this.queueTabs[0].key;
     }
   }
 
-  getStatusLabel(status: ApplicationStatus): string {
-    return STATUS_LABELS[status];
+  getStatusLabel(status: Status): string {
+    return StatusDisplayNames[status];
   }
 
-  getStatusColor(status: ApplicationStatus, isOverdue: boolean): string {
-    if (isOverdue && status !== 'completed') return 'red';
-    return STATUS_COLORS[status];
+  getStatusColor(status: Status, isOverdue: boolean): string {
+    if (isOverdue && status !== Status.COMPLETED) return 'red';
+    return StatusColors[status];
   }
 
-  getPriorityLabel(priority: PriorityLevel): string {
-    return PRIORITY_LABELS[priority];
+  getPriorityLabel(priority: Priority): string {
+    return PriorityDisplayNames[priority];
   }
 
-  getPriorityColor(priority: PriorityLevel): string {
+  getPriorityColor(priority: Priority): string {
     return PRIORITY_COLORS[priority];
   }
 
@@ -191,23 +199,34 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   async loadData(): Promise<void> {
     this.loading = true;
     const formValue = this.searchForm.getRawValue();
-    const params: ApplicationListParams = {
+    const keywordParts: string[] = [];
+    if (formValue.applicationNo) keywordParts.push(formValue.applicationNo);
+    if (formValue.projectName) keywordParts.push(formValue.projectName);
+    if (formValue.outsourcingCompany) keywordParts.push(formValue.outsourcingCompany);
+
+    const params: ReleaseApplicationListParams = {
       page: this.pageIndex,
-      pageSize: this.pageSize,
-      applicationNo: formValue.applicationNo || undefined,
-      projectName: formValue.projectName || undefined,
-      outsourcingCompany: formValue.outsourcingCompany || undefined,
-      status: formValue.status || undefined,
+      page_size: this.pageSize,
+      keyword: keywordParts.length > 0 ? keywordParts.join(' ') : undefined,
+      status: formValue.status && formValue.status !== 'all' ? formValue.status : undefined,
       priority: formValue.priority || undefined,
-      isOverdue: formValue.isOverdue || undefined,
-      createdFrom: this.dateRange && this.dateRange[0] ? this.dateRange[0].toISOString() : undefined,
-      createdTo: this.dateRange && this.dateRange[1] ? this.dateRange[1].toISOString() : undefined,
-      queueType: this.currentTabKey
+      is_timeout: formValue.isOverdue || undefined,
+      apply_date_from: this.dateRange && this.dateRange[0] ? this.dateRange[0].toISOString() : undefined,
+      apply_date_to: this.dateRange && this.dateRange[1] ? this.dateRange[1].toISOString() : undefined,
+      myQueue: this.currentTabKey === 'my_pending' || this.currentTabKey === 'mine' ? true : undefined
     };
 
     const res = await this.applicationService.getList(params);
     if (res) {
-      this.dataSet = res.list;
+      const items = res.list || res.items || [];
+      this.dataSet = items.map(app => {
+        const mapped = app as any;
+        mapped.applicationNo = app.applyNo;
+        mapped.outsourcingCompany = app.contractor;
+        mapped.plannedLaunchTime = app.planReleaseTime;
+        mapped.isOverdue = app.isTimeout;
+        return app;
+      });
       this.total = res.total;
     }
     this.loading = false;
@@ -255,8 +274,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   onReject(id: number): void {
     this.batchRejectIds = [id];
     this.rejectForm.reset({
-      reason: '',
-      rejectType: 'return_correction'
+      reason: ''
     });
     this.rejectModalVisible = true;
   }
@@ -266,13 +284,13 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   }
 
   canShowCorrection(data: ReleaseApplication): boolean {
-    if (data.status !== 'pending_correction') return false;
-    return this.currentRole === 'registrar' || this.currentRole === 'project_assistant';
+    if (data.status !== Status.PENDING_CORRECTION) return false;
+    return this.currentRole === Role.REGISTRAR || this.currentRole === Role.PM_ASSISTANT;
   }
 
   canShowApprove(data: ReleaseApplication): boolean {
-    if (data.status !== 'reviewing') return false;
-    return this.currentRole === 'auditor' || this.currentRole === 'reviewer';
+    if (data.status !== Status.REVIEWING) return false;
+    return this.currentRole === Role.AUDITOR || this.currentRole === Role.REVIEWER;
   }
 
   canShowReject(data: ReleaseApplication): boolean {
@@ -322,8 +340,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
     }
     this.batchRejectIds = Array.from(this.checkedIds);
     this.rejectForm.reset({
-      reason: '',
-      rejectType: 'return_correction'
+      reason: ''
     });
     this.rejectModalVisible = true;
   }
@@ -331,18 +348,20 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   async onBatchExport(): Promise<void> {
     const ids = this.checkedIds.size > 0 ? Array.from(this.checkedIds) : undefined;
     const formValue = this.searchForm.getRawValue();
-    const params: ApplicationListParams = {
+    const keywordParts: string[] = [];
+    if (formValue.applicationNo) keywordParts.push(formValue.applicationNo);
+    if (formValue.projectName) keywordParts.push(formValue.projectName);
+    if (formValue.outsourcingCompany) keywordParts.push(formValue.outsourcingCompany);
+
+    const params: ReleaseApplicationListParams = {
       page: this.pageIndex,
-      pageSize: this.pageSize,
-      applicationNo: formValue.applicationNo || undefined,
-      projectName: formValue.projectName || undefined,
-      outsourcingCompany: formValue.outsourcingCompany || undefined,
-      status: formValue.status || undefined,
+      page_size: this.pageSize,
+      keyword: keywordParts.length > 0 ? keywordParts.join(' ') : undefined,
+      status: formValue.status && formValue.status !== 'all' ? formValue.status : undefined,
       priority: formValue.priority || undefined,
-      isOverdue: formValue.isOverdue || undefined,
-      createdFrom: this.dateRange && this.dateRange[0] ? this.dateRange[0].toISOString() : undefined,
-      createdTo: this.dateRange && this.dateRange[1] ? this.dateRange[1].toISOString() : undefined,
-      queueType: this.currentTabKey
+      is_timeout: formValue.isOverdue || undefined,
+      apply_date_from: this.dateRange && this.dateRange[0] ? this.dateRange[0].toISOString() : undefined,
+      apply_date_to: this.dateRange && this.dateRange[1] ? this.dateRange[1].toISOString() : undefined
     };
 
     this.loading = true;
@@ -399,7 +418,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
       });
       return;
     }
-    const { reason, rejectType } = this.rejectForm.getRawValue();
+    const { reason } = this.rejectForm.getRawValue();
     if (!reason?.trim()) {
       this.message.error('请输入退回原因');
       return;
@@ -409,13 +428,13 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
     this.rejectLoading = true;
     try {
       if (this.batchRejectIds.length === 1) {
-        const success = await this.applicationService.reject(this.batchRejectIds[0], reason, rejectType);
+        const success = await this.applicationService.reject(this.batchRejectIds[0], reason);
         if (success) {
           this.rejectModalVisible = false;
           this.loadData();
         }
       } else {
-        const res = await this.applicationService.batchReject(this.batchRejectIds, reason, rejectType);
+        const res = await this.applicationService.batchReject(this.batchRejectIds, reason);
         if (res) {
           this.message.success(`批量退回完成：成功 ${res.successCount} 条，失败 ${res.failCount} 条`);
           this.rejectModalVisible = false;
@@ -437,7 +456,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   }
 
   getDeadlineClass(data: ReleaseApplication): string {
-    if (data.isOverdue && data.status !== 'completed') return 'overdue-text';
+    if ((data as any).isOverdue && data.status !== Status.COMPLETED) return 'overdue-text';
     return '';
   }
 }

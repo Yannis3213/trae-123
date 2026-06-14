@@ -319,4 +319,146 @@ export class ReleaseApplicationService {
       this.handleError(e);
     }
   }
+
+  async approve(id: number, remark?: string): Promise<boolean> {
+    try {
+      await this.changeStatus(id, { to_status: Status.COMPLETED, remark });
+      return true;
+    } catch (e: any) {
+      return false;
+    }
+  }
+
+  async reject(id: number, reason: string): Promise<boolean> {
+    try {
+      await this.changeStatus(id, { to_status: Status.PENDING_CORRECTION, remark: reason });
+      return true;
+    } catch (e: any) {
+      return false;
+    }
+  }
+
+  async batchApprove(ids: number[], remark?: string): Promise<{ successCount: number; failCount: number }> {
+    let successCount = 0;
+    let failCount = 0;
+    for (const id of ids) {
+      const ok = await this.approve(id, remark);
+      if (ok) {
+        successCount++;
+      } else {
+        failCount++;
+      }
+    }
+    return { successCount, failCount };
+  }
+
+  async batchReject(ids: number[], reason: string): Promise<{ successCount: number; failCount: number }> {
+    let successCount = 0;
+    let failCount = 0;
+    for (const id of ids) {
+      const ok = await this.reject(id, reason);
+      if (ok) {
+        successCount++;
+      } else {
+        failCount++;
+      }
+    }
+    return { successCount, failCount };
+  }
+
+  async export(ids?: number[], params?: ReleaseApplicationListParams): Promise<Blob | null> {
+    try {
+      const payload: any = { ...(params || {}) };
+      if (ids && ids.length > 0) {
+        payload.ids = ids;
+      }
+      const token = this.authService.getToken();
+      const response = await fetch('/api/export/release-applications', {
+        method: 'POST',
+        headers: {
+          Authorization: token ? `Bearer ${token}` : '',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) throw new Error('导出失败');
+      return await response.blob();
+    } catch (e: any) {
+      this.message.error('导出失败');
+      return null;
+    }
+  }
+
+  async correct(id: number, data: any): Promise<boolean> {
+    try {
+      await this.update(id, data as ReleaseApplicationUpdate);
+      await this.changeStatus(id, { to_status: Status.REVIEWING, remark: '补正后重新提交' });
+      return true;
+    } catch (e: any) {
+      this.handleError(e);
+    }
+  }
+
+  async complete(id: number, data?: any): Promise<boolean> {
+    try {
+      if (data) {
+        await this.update(id, data as ReleaseApplicationUpdate);
+      }
+      await this.changeStatus(id, { to_status: Status.COMPLETED, remark: data ? undefined : undefined });
+      return true;
+    } catch (e: any) {
+      this.handleError(e);
+    }
+  }
+
+  async getByApplyNos(applyNos: string[]): Promise<{ items: ReleaseApplication[]; notFoundNos: string[] }> {
+    try {
+      const result = await this.http.post<ApiResponse<any>>(`${this.baseUrl}/by-apply-nos`, { apply_nos: applyNos });
+      if (result.code !== 0) {
+        throw new Error(result.message);
+      }
+      return transformKeys(result.data, snakeToCamel);
+    } catch (e: any) {
+      this.handleError(e);
+    }
+  }
+
+  async deleteAttachment(applicationId: number, attachmentId: number): Promise<boolean> {
+    try {
+      const result = await this.http.delete<ApiResponse<any>>(`/api/attachments/${attachmentId}`);
+      if (result.code !== 0) {
+        throw new Error(result.message);
+      }
+      this.message.success('删除成功');
+      return true;
+    } catch (e: any) {
+      this.message.error(extractErrorMessage(e));
+      return false;
+    }
+  }
+
+  checkRequiredAttachments(
+    required: string[],
+    uploaded: { type: string; attachmentType?: string }[]
+  ): { type: string; uploaded: boolean }[] {
+    const uploadedTypes = new Set(uploaded.map(a => a.type || a.attachmentType));
+    return required.map(type => ({
+      type,
+      uploaded: uploadedTypes.has(type)
+    }));
+  }
+
+  async getAllAuditLogs(params?: any): Promise<AuditLog[]> {
+    try {
+      const result = await this.http.get<ApiResponse<any[]>>(`/api/audit-logs?page=1&page_size=500`);
+      if (result.code !== 0) {
+        throw new Error(result.message);
+      }
+      return (result.data || []).map(item => transformAuditLogFromApi(item));
+    } catch (e: any) {
+      this.handleError(e);
+    }
+  }
 }
+
+export { ReleaseApplicationService as ApplicationService };

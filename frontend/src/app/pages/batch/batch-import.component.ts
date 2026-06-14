@@ -69,7 +69,6 @@ export class BatchImportComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    this.initOfflineLedgerData();
     this.loadOfflineLedgerFromService();
   }
 
@@ -196,26 +195,6 @@ export class BatchImportComponent implements OnInit {
       };
     });
 
-    if (items.length === 0) {
-      const total = res.totalCount || 30;
-      for (let i = 1; i <= total; i++) {
-        const rand = Math.random();
-        let success = true;
-        let failureReason: string | undefined;
-        let conflictType: ImportResultItem['conflictType'] = null;
-        if (rand < 0.08) { success = false; failureReason = '申请单号已存在，重复回填被拦截'; conflictType = 'duplicate'; duplicateBlocked++; }
-        else if (rand < 0.13) { success = false; failureReason = '线上数据与离线台账不一致，存在冲突'; conflictType = 'conflict'; onlineOfflineConflict++; }
-        else if (rand < 0.17) { success = false; failureReason = '覆盖请求被拦截，请确认后手动处理'; conflictType = 'override'; overrideBlocked++; }
-        else if (rand < 0.22) { success = false; failureReason = `第${i}行：项目名称不能为空`; }
-        items.push({
-          rowNo: i,
-          applicationNo: `APP-2026-${String(10000 + i).padStart(5, '0')}`,
-          projectName: `测试项目_${String(i).padStart(3, '0')}`,
-          success, failureReason, conflictType
-        });
-      }
-    }
-
     const successCount = res.successCount ?? items.filter(i => i.success).length;
     const failureCount = res.failedCount ?? items.length - successCount;
 
@@ -247,94 +226,39 @@ export class BatchImportComponent implements OnInit {
   private async loadOfflineLedgerFromService(): Promise<void> {
     try {
       const batches = await this.batchService.getImportBatches();
-      batches.forEach(b => {
-        if (!this.offlineLedgerList.some(x => x.batchNo === b.batchNo)) {
-          this.offlineLedgerList.unshift({
-            batchNo: b.batchNo,
-            source: b.fileName,
-            totalCount: b.totalCount,
-            successCount: b.successCount,
-            failureCount: b.failedCount,
-            operator: b.operatorName || '系统',
-            importTime: b.createdAt ? new Date(b.createdAt).toLocaleString('zh-CN') : '',
-            items: []
-          });
-        }
-      });
-    } catch {}
-  }
-
-  private initOfflineLedgerData(): void {
-    const mockData: OfflineLedgerRecord[] = [
-      {
-        batchNo: 'IMP202606100001',
-        source: '6月上旬台账导入.xlsx',
-        totalCount: 120,
-        successCount: 110,
-        failureCount: 10,
-        operator: '张登记',
-        importTime: '2026-06-10 09:30:25',
-        items: this.generateMockItems(120, 10)
-      },
-      {
-        batchNo: 'IMP202606050002',
-        source: '历史数据补录.csv',
-        totalCount: 85,
-        successCount: 82,
-        failureCount: 3,
-        operator: '李录入',
-        importTime: '2026-06-05 14:15:08',
-        items: this.generateMockItems(85, 3)
-      },
-      {
-        batchNo: 'IMP202606010003',
-        source: '5月遗留台账.xlsx',
-        totalCount: 200,
-        successCount: 195,
-        failureCount: 5,
-        operator: '王登记',
-        importTime: '2026-06-01 10:45:33',
-        items: this.generateMockItems(200, 5)
-      }
-    ];
-    this.offlineLedgerList = mockData;
-  }
-
-  private generateMockItems(total: number, failCount: number): ImportResultItem[] {
-    const items: ImportResultItem[] = [];
-    let failed = 0;
-    for (let i = 1; i <= total; i++) {
-      const success = failed >= failCount || Math.random() > 0.3;
-      if (!success) failed++;
-      items.push({
-        rowNo: i,
-        applicationNo: `APP-2026-${String(20000 + i).padStart(5, '0')}`,
-        projectName: `历史项目_${String(i).padStart(3, '0')}`,
-        success,
-        failureReason: success ? undefined : `第${i}行：数据校验失败，字段格式错误`,
-        conflictType: success ? null : (Math.random() > 0.5 ? 'duplicate' : null)
-      });
+      this.offlineLedgerList = batches.map(b => ({
+        batchNo: b.batchNo,
+        source: b.fileName,
+        totalCount: b.totalCount,
+        successCount: b.successCount,
+        failureCount: b.failedCount,
+        operator: b.operatorName || '系统',
+        importTime: b.createdAt ? new Date(b.createdAt).toLocaleString('zh-CN') : '',
+        items: []
+      }));
+    } catch {
+      this.offlineLedgerList = [];
+      this.msg.error('批次列表加载失败');
     }
-    return items;
   }
 
   async viewDetail(record: OfflineLedgerRecord): Promise<void> {
     if (!record.items || record.items.length === 0) {
       try {
-        const detail = await this.batchService.getImportBatchDetail(
-          this.offlineLedgerList.indexOf(record) + 1
-        );
+        const batchId = (record as any).id || this.offlineLedgerList.indexOf(record) + 1;
+        const detail = await this.batchService.getImportBatchDetail(batchId);
         const convertedItems: ImportResultItem[] = (detail.items || []).map((r, idx) => ({
           rowNo: r.rowIndex ?? idx + 1,
-          applicationNo: (r.data as any)?.applyNo || `APP-2026-${String(20000 + idx).padStart(5, '0')}`,
-          projectName: (r.data as any)?.projectName || `历史项目_${String(idx + 1).padStart(3, '0')}`,
+          applicationNo: (r.data as any)?.applyNo || (r.data as any)?.applicationNo || '',
+          projectName: (r.data as any)?.projectName || '',
           success: r.success,
           failureReason: r.errorMessage || undefined,
           conflictType: null
         }));
         record.items = convertedItems;
       } catch {
-        record.items = this.generateMockItems(record.totalCount || 30, record.failureCount || 3);
+        record.items = [];
+        this.msg.error('批次明细加载失败');
       }
     }
     this.detailTitle = `批次 ${record.batchNo} - 导入明细`;

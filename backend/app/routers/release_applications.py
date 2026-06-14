@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
 from sqlalchemy import and_, or_, func
 from sqlalchemy.orm import Session
 
@@ -125,6 +126,33 @@ def build_queue_filter(query, current_user: User, db: Session):
     return query
 
 
+def format_app_item(app: ReleaseApplication) -> dict:
+    return {
+        "id": app.id,
+        "apply_no": app.apply_no,
+        "project_code": app.project_code,
+        "project_name": app.project_name,
+        "contractor": app.contractor,
+        "project_manager": app.project_manager,
+        "status": app.status.value if app.status else None,
+        "priority": app.priority.value if app.priority else None,
+        "version_no": app.version_no,
+        "plan_release_time": app.plan_release_time.strftime("%Y-%m-%d %H:%M:%S") if app.plan_release_time else None,
+        "deadline": app.deadline.strftime("%Y-%m-%d %H:%M:%S") if app.deadline else None,
+        "is_timeout": app.is_timeout,
+        "current_handler_id": app.current_handler_id,
+        "current_handler_name": app.current_handler.full_name if app.current_handler else None,
+        "creator_id": app.creator_id,
+        "creator_name": app.creator.full_name if app.creator else None,
+        "import_version": app.import_version,
+        "required_attachments": app.required_attachments,
+        "apply_date": app.apply_date.strftime("%Y-%m-%d %H:%M:%S") if app.apply_date else None,
+        "created_at": app.created_at.strftime("%Y-%m-%d %H:%M:%S") if app.created_at else None,
+        "updated_at": app.updated_at.strftime("%Y-%m-%d %H:%M:%S") if app.updated_at else None,
+        "attachments_count": len(app.attachments) if app.attachments else 0,
+    }
+
+
 def get_status_stats(db: Session) -> dict:
     stats = {}
     for s in [Status.PENDING_CORRECTION, Status.REVIEWING, Status.COMPLETED]:
@@ -221,11 +249,7 @@ def list_applications(
         .limit(page_size)
         .all()
     )
-    response_items = []
-    for app in items:
-        resp = ReleaseApplicationResponse.model_validate(app)
-        resp.attachments_count = len(app.attachments) if app.attachments else 0
-        response_items.append(resp.model_dump())
+    response_items = [format_app_item(app) for app in items]
     stats = get_status_stats(db)
     return success(data={
         "items": response_items,
@@ -254,9 +278,7 @@ def get_application(
         allowed = build_queue_filter(base_q, current_user, db).first()
         if not allowed:
             return fail("无权查看此申请", 403)
-    resp = ReleaseApplicationResponse.model_validate(app)
-    resp.attachments_count = len(app.attachments) if app.attachments else 0
-    return success(data=resp.model_dump())
+    return success(data=format_app_item(app))
 
 
 @router.put("/{application_id}")
@@ -711,6 +733,33 @@ def statistics_dashboard_alias(
         "pmAssistantQueue": pm_assistant_queue,
         "devLeadQueue": dev_lead_queue,
         "deliveryMgrQueue": delivery_mgr_queue
+    })
+
+
+class ApplyNosRequest(BaseModel):
+    apply_nos: List[str]
+
+
+@router.post("/by-apply-nos")
+def get_applications_by_apply_nos(
+    data: ApplyNosRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    apply_nos = data.apply_nos or []
+    if not apply_nos:
+        return success(data={"items": [], "not_found_nos": []})
+    query = db.query(ReleaseApplication).filter(
+        ReleaseApplication.apply_no.in_(apply_nos)
+    )
+    query = build_queue_filter(query, current_user, db)
+    items = query.all()
+    found_nos = {app.apply_no for app in items}
+    not_found_nos = [no for no in apply_nos if no not in found_nos]
+    response_items = [format_app_item(app) for app in items]
+    return success(data={
+        "items": response_items,
+        "not_found_nos": not_found_nos
     })
 
 

@@ -93,47 +93,10 @@ export class AuthService {
       this.message.success('登录成功');
       return user;
     } catch (error: any) {
-      if (error.response) {
-        const msg = error.response?.data?.message || error.message;
-        this.message.error(msg);
-        throw new Error(msg);
-      }
-      return this.mockLogin(username, password);
+      const msg = error.response?.data?.message || error.message || '登录失败';
+      this.message.error(msg);
+      throw new Error(msg);
     }
-  }
-
-  private mockLogin(username: string, password: string): User {
-    const acctIdx = DEMO_ACCOUNTS.findIndex(a => a.username === username);
-    const account = acctIdx >= 0 ? DEMO_ACCOUNTS[acctIdx] : null;
-    if (!account) {
-      this.message.error('用户不存在');
-      throw new Error('用户不存在');
-    }
-    if (account.password !== password) {
-      this.message.error('密码错误');
-      throw new Error('密码错误');
-    }
-
-    const mockUser: User = {
-      id: acctIdx + 1,
-      username: account.username,
-      name: account.name,
-      email: `${account.username}@example.com`,
-      role: account.role,
-      roles: [account.role],
-      roleInfo: {
-        id: acctIdx + 1,
-        code: account.role,
-        name: RoleDisplayNames[account.role]
-      },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-
-    const mockToken = 'mock_token_' + Date.now();
-    this.saveAuth(mockToken, mockUser);
-    this.message.success('登录成功（演示模式）');
-    return mockUser;
   }
 
   private saveAuth(token: string, user: User): void {

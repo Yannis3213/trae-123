@@ -5,25 +5,52 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzUploadFile } from 'ng-zorro-antd/upload';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
-import { ApplicationService } from '../../../services/application.service';
-import { UserService } from '../../../services/user.service';
+import { ReleaseApplicationService as ApplicationService } from '../../../services/release-application.service';
+import { AuthService } from '../../../services/auth.service';
 import {
   ReleaseApplication,
-  ApplicationStatus,
-  PriorityLevel,
-  AttachmentType,
-  UserRole,
-  ActionType,
-  RejectType,
-  Attachment,
-  STATUS_LABELS,
-  STATUS_COLORS,
-  PRIORITY_LABELS,
-  PRIORITY_COLORS,
-  ACTION_LABELS,
-  ACTION_COLORS,
-  ATTACHMENT_TYPE_LABELS
-} from '../../../models/application.model';
+  Status,
+  Priority,
+  Role,
+  StatusDisplayNames,
+  PriorityDisplayNames,
+  ProcessAction,
+  ProcessActionDisplayNames,
+  Attachment
+} from '../../../models/release-application.model';
+
+const ATTACHMENT_TYPE_LABELS: Record<string, string> = {
+  '测试报告': '测试报告',
+  '审批单': '审批单',
+  '上线清单': '上线清单',
+  '回滚预案': '回滚预案',
+  '变更申请': '变更申请'
+};
+
+const STATUS_LABELS: Record<string, string> = StatusDisplayNames;
+const PRIORITY_LABELS: Record<string, string> = PriorityDisplayNames;
+const ACTION_LABELS: Record<string, string> = ProcessActionDisplayNames;
+
+const STATUS_COLORS: Record<string, string> = {
+  'pending_correction': 'orange',
+  'reviewing': 'blue',
+  'completed': 'green'
+};
+
+const PRIORITY_COLORS: Record<string, string> = {
+  'normal': 'default',
+  'urgent': 'orange',
+  'extra_urgent': 'red'
+};
+
+const ACTION_COLORS: Record<string, string> = {
+  'initiate': 'blue',
+  'correct': 'cyan',
+  'handle': 'geekblue',
+  'review': 'purple',
+  'reject': 'red',
+  'complete': 'green'
+};
 
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
   projectName: '项目名称',
@@ -55,13 +82,13 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
   applicationId: number | null = null;
   loading = false;
   currentApplication: ReleaseApplication | null = null;
-  currentRole: UserRole = 'registrar';
+  currentRole: Role = Role.REGISTRAR;
   currentTabIndex = 0;
 
   approveModalVisible = false;
   approveForm!: FormGroup;
   approveLoading = false;
-  attachmentCheckList: { type: AttachmentType; label: string; uploaded: boolean }[] = [];
+  attachmentCheckList: { type: string; label: string; uploaded: boolean }[] = [];
 
   rejectModalVisible = false;
   rejectForm!: FormGroup;
@@ -71,19 +98,19 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
   correctionForm!: FormGroup;
   correctionLoading = false;
   needCorrectionFields: string[] = [];
-  correctionAttachmentTypeList: AttachmentType[] = [];
-  correctionFileListMap: Record<AttachmentType, NzUploadFile[]> = {
-    test_report: [],
-    approval_form: [],
-    launch_checklist: [],
-    rollback_plan: [],
-    change_request: []
+  correctionAttachmentTypeList: string[] = [];
+  correctionFileListMap: Record<string, NzUploadFile[]> = {
+    '测试报告': [],
+    '审批单': [],
+    '上线清单': [],
+    '回滚预案': [],
+    '变更申请': []
   };
 
-  attachmentFilterType: AttachmentType | 'all' = 'all';
+  attachmentFilterType: string | 'all' = 'all';
   attachmentTypeOptions = [
     { value: 'all' as const, label: '全部类型' },
-    ...Object.entries(ATTACHMENT_TYPE_LABELS).map(([v, l]) => ({ value: v as AttachmentType, label: l }))
+    ...Object.entries(ATTACHMENT_TYPE_LABELS).map(([v, l]) => ({ value: v as string, label: l }))
   ];
 
   readonly STATUS_COLORS = STATUS_COLORS;
@@ -93,7 +120,7 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     private route: ActivatedRoute,
     public router: Router,
     private applicationService: ApplicationService,
-    private userService: UserService,
+    private authService: AuthService,
     private message: NzMessageService
   ) {}
 
@@ -119,89 +146,125 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     });
 
     this.rejectForm = this.fb.group({
-      reason: ['', [Validators.required]],
-      rejectType: ['return_correction' as RejectType, [Validators.required]]
+      reason: ['', [Validators.required]]
     });
 
     this.correctionForm = this.fb.group({});
   }
 
   private initCurrentRole(): void {
-    const user = this.userService.getCurrentUser();
+    const user = this.authService.getCurrentUser();
     if (user?.role) {
-      this.currentRole = user.role as UserRole;
+      this.currentRole = user.role as Role;
     }
   }
 
   async loadDetail(): Promise<void> {
     if (!this.applicationId) return;
     this.loading = true;
-    const app = await this.applicationService.getById(this.applicationId);
-    if (app) {
-      this.currentApplication = app;
+    try {
+      const app = await this.applicationService.getById(this.applicationId);
+      if (app) {
+        (app as any).applicationNo = app.applyNo;
+        (app as any).outsourcingCompany = app.contractor;
+        (app as any).plannedLaunchTime = app.planReleaseTime;
+        (app as any).isOverdue = app.isTimeout;
+        (app as any).changeContent = app.versionRelease?.changeContent;
+        (app as any).testReportDescription = app.versionRelease?.testReport;
+        (app as any).riskAssessment = app.versionRelease?.riskAssessment;
+        (app as any).rollbackSteps = app.rollbackPlan?.rollbackSteps;
+        (app as any).rollbackOwner = app.rollbackPlan?.rollbackOwner;
+        (app as any).rollbackVerifyMethod = app.rollbackPlan?.rollbackVerify;
+        (app as any).encounteredProblems = app.reviewSummary?.problemEncountered;
+        (app as any).solutions = app.reviewSummary?.solution;
+        (app as any).improvementMeasures = app.reviewSummary?.improvement;
+        (app as any).needCorrectionFields = [];
+
+        const [attachments, processRecords, auditLogs] = await Promise.all([
+          this.applicationService.getAttachments(this.applicationId),
+          this.applicationService.getProcessRecords(this.applicationId),
+          this.applicationService.getAuditLogs(this.applicationId)
+        ]);
+
+        const mappedAttachments = attachments.map((att: any) => ({
+          ...att,
+          type: att.attachmentType,
+          name: att.fileName,
+          url: att.fileUrl || att.filePath
+        }));
+
+        (app as any).attachments = mappedAttachments;
+        (app as any).processRecords = processRecords;
+        (app as any).auditLogs = auditLogs;
+        (app as any).batchImport = null;
+        (app as any).batchProcesses = [];
+
+        this.currentApplication = app;
+      }
+    } finally {
+      this.loading = false;
     }
-    this.loading = false;
   }
 
-  getStatusLabel(status: ApplicationStatus): string {
-    return STATUS_LABELS[status];
+  getStatusLabel(status: Status): string {
+    return STATUS_LABELS[status] || status;
   }
 
-  getStatusColor(status: ApplicationStatus, isOverdue: boolean): string {
-    if (isOverdue && status !== 'completed') return 'red';
-    return STATUS_COLORS[status];
+  getStatusColor(status: Status, isOverdue: boolean): string {
+    if (isOverdue && status !== Status.COMPLETED) return 'red';
+    return STATUS_COLORS[status] || 'default';
   }
 
-  getPriorityLabel(priority: PriorityLevel): string {
-    return PRIORITY_LABELS[priority];
+  getPriorityLabel(priority: Priority): string {
+    return PRIORITY_LABELS[priority] || priority;
   }
 
-  getPriorityColor(priority: PriorityLevel): string {
-    return PRIORITY_COLORS[priority];
+  getPriorityColor(priority: Priority): string {
+    return PRIORITY_COLORS[priority] || 'default';
   }
 
-  getActionLabel(action: ActionType): string {
-    return ACTION_LABELS[action];
+  getActionLabel(action: ProcessAction | string): string {
+    return ACTION_LABELS[action] || String(action);
   }
 
-  getActionColor(action: ActionType): string {
-    return ACTION_COLORS[action];
+  getActionColor(action: ProcessAction | string): string {
+    return ACTION_COLORS[action] || 'default';
   }
 
-  getAttachmentTypeLabel(type: AttachmentType): string {
-    return ATTACHMENT_TYPE_LABELS[type];
+  getAttachmentTypeLabel(type: string): string {
+    return ATTACHMENT_TYPE_LABELS[type] || type;
   }
 
-  isRequiredAttachment(type: AttachmentType): boolean {
+  isRequiredAttachment(type: string): boolean {
     return this.currentApplication?.requiredAttachments?.includes(type) || false;
   }
 
-  isAttachmentUploaded(type: AttachmentType): boolean {
-    return this.currentApplication?.attachments?.some(a => a.type === type) || false;
+  isAttachmentUploaded(type: string): boolean {
+    return (this.currentApplication as any)?.attachments?.some((a: any) => a.type === type) || false;
   }
 
-  isMissingRequiredAttachment(type: AttachmentType): boolean {
+  isMissingRequiredAttachment(type: string): boolean {
     return this.isRequiredAttachment(type) && !this.isAttachmentUploaded(type);
   }
 
   getFilteredAttachments(): Attachment[] {
-    if (!this.currentApplication?.attachments) return [];
-    if (this.attachmentFilterType === 'all') return this.currentApplication.attachments;
-    return this.currentApplication.attachments.filter(a => a.type === this.attachmentFilterType);
+    if (!(this.currentApplication as any)?.attachments) return [];
+    if (this.attachmentFilterType === 'all') return (this.currentApplication as any).attachments;
+    return (this.currentApplication as any).attachments.filter((a: any) => a.type === this.attachmentFilterType);
   }
 
   onAttachmentFilterChange(): void {}
 
   canShowCorrection(): boolean {
     if (!this.currentApplication) return false;
-    if (this.currentApplication.status !== 'pending_correction') return false;
-    return this.currentRole === 'registrar' || this.currentRole === 'project_assistant';
+    if (this.currentApplication.status !== Status.PENDING_CORRECTION) return false;
+    return this.currentRole === Role.REGISTRAR || this.currentRole === Role.PM_ASSISTANT;
   }
 
   canShowApprove(): boolean {
     if (!this.currentApplication) return false;
-    if (this.currentApplication.status !== 'reviewing') return false;
-    return this.currentRole === 'auditor' || this.currentRole === 'reviewer';
+    if (this.currentApplication.status !== Status.REVIEWING) return false;
+    return this.currentRole === Role.AUDITOR || this.currentRole === Role.REVIEWER;
   }
 
   canShowReject(): boolean {
@@ -210,7 +273,7 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
 
   canShowComplete(): boolean {
     if (!this.currentApplication) return false;
-    return this.currentApplication.status === 'reviewing' && this.currentRole === 'auditor';
+    return this.currentApplication.status === Status.REVIEWING && this.currentRole === Role.AUDITOR;
   }
 
   openApproveModal(): void {
@@ -218,11 +281,11 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     this.approveForm.reset({ remark: '' });
     const checkList = this.applicationService.checkRequiredAttachments(
       this.currentApplication.requiredAttachments,
-      this.currentApplication.attachments
+      (this.currentApplication as any).attachments || []
     );
     this.attachmentCheckList = checkList.map(item => ({
       ...item,
-      label: ATTACHMENT_TYPE_LABELS[item.type]
+      label: ATTACHMENT_TYPE_LABELS[item.type] || item.type
     }));
     this.approveModalVisible = true;
   }
@@ -255,8 +318,7 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
 
   openRejectModal(): void {
     this.rejectForm.reset({
-      reason: '',
-      rejectType: 'return_correction'
+      reason: ''
     });
     this.rejectModalVisible = true;
   }
@@ -272,10 +334,10 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
       return;
     }
     if (!this.applicationId) return;
-    const { reason, rejectType } = this.rejectForm.getRawValue();
+    const { reason } = this.rejectForm.getRawValue();
     this.rejectLoading = true;
     try {
-      const success = await this.applicationService.reject(this.applicationId, reason, rejectType);
+      const success = await this.applicationService.reject(this.applicationId, reason);
       if (success) {
         this.rejectModalVisible = false;
         this.loadDetail();
@@ -291,7 +353,7 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
 
   openCorrectionModal(): void {
     if (!this.currentApplication) return;
-    this.needCorrectionFields = this.currentApplication.needCorrectionFields || [];
+    this.needCorrectionFields = (this.currentApplication as any).needCorrectionFields || [];
 
     this.correctionForm = this.fb.group({});
     const allFields = [
@@ -317,9 +379,9 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
           this.currentApplication?.requiredAttachments?.includes(type)) {
         this.correctionAttachmentTypeList.push(type);
       }
-      this.correctionFileListMap[type] = (this.currentApplication?.attachments || [])
-        .filter(a => a.type === type)
-        .map(a => ({
+      this.correctionFileListMap[type] = ((this.currentApplication as any)?.attachments || [])
+        .filter((a: any) => a.type === type)
+        .map((a: any) => ({
           uid: String(a.id || a.name),
           name: a.name,
           url: a.url,
@@ -335,15 +397,15 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     this.correctionModalVisible = true;
   }
 
-  attachmentTypeList: AttachmentType[] = [
-    'test_report', 'approval_form', 'launch_checklist', 'rollback_plan', 'change_request'
+  attachmentTypeList: string[] = [
+    '测试报告', '审批单', '上线清单', '回滚预案', '变更申请'
   ];
 
   getCorrectionFieldLabel(field: string): string {
     return CORRECTION_FIELD_LABELS[field] || field;
   }
 
-  beforeCorrectionUpload = (file: NzUploadFile, type: AttachmentType): boolean => {
+  beforeCorrectionUpload = (file: NzUploadFile, type: string): boolean => {
     if (!this.applicationId) return false;
     this.applicationService.uploadAttachment(
       this.applicationId!,
@@ -351,14 +413,20 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
       type
     ).then(att => {
       if (att) {
+        const mappedAtt: any = {
+          ...att,
+          type: att.attachmentType,
+          name: att.fileName,
+          url: att.fileUrl || att.filePath
+        };
         this.correctionFileListMap[type] = [
           ...this.correctionFileListMap[type],
           {
             uid: String(att.id || file.name),
             name: file.name,
             status: 'done',
-            url: att.url,
-            response: att
+            url: mappedAtt.url,
+            response: mappedAtt
           }
         ];
         this.message.success('上传成功');
@@ -367,7 +435,7 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     return false;
   };
 
-  handleCorrectionRemove(file: NzUploadFile, type: AttachmentType): void {
+  handleCorrectionRemove(file: NzUploadFile, type: string): void {
     const att = file.response as Attachment;
     if (att?.id && this.applicationId) {
       this.applicationService.deleteAttachment(this.applicationId, att.id).then(success => {
@@ -396,17 +464,43 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     this.correctionLoading = true;
     try {
       const formValue = this.correctionForm.getRawValue();
-      const success = await this.applicationService.correct(this.applicationId, formValue);
+      const payload = this.buildUpdatePayload(formValue);
+      const success = await this.applicationService.correct(this.applicationId, payload);
       if (success) {
-        const submitted = await this.applicationService.submit(this.applicationId);
-        if (submitted) {
-          this.correctionModalVisible = false;
-          this.loadDetail();
-        }
+        this.correctionModalVisible = false;
+        this.loadDetail();
       }
     } finally {
       this.correctionLoading = false;
     }
+  }
+
+  private buildUpdatePayload(formValue: any): any {
+    const payload: any = {};
+    if (formValue.projectName !== undefined) payload.projectName = formValue.projectName;
+    if (formValue.outsourcingCompany !== undefined) payload.contractor = formValue.outsourcingCompany;
+    if (formValue.versionNo !== undefined) payload.versionNo = formValue.versionNo;
+    if (formValue.plannedLaunchTime !== undefined) payload.planReleaseTime = formValue.plannedLaunchTime;
+    if (formValue.priority !== undefined) payload.priority = formValue.priority;
+    if (formValue.deadline !== undefined) payload.deadline = formValue.deadline;
+    if (formValue.requiredAttachments !== undefined) payload.requiredAttachments = formValue.requiredAttachments;
+
+    payload.versionRelease = {};
+    if (formValue.changeContent !== undefined) payload.versionRelease.changeContent = formValue.changeContent;
+    if (formValue.testReportDescription !== undefined) payload.versionRelease.testReport = formValue.testReportDescription;
+    if (formValue.riskAssessment !== undefined) payload.versionRelease.riskAssessment = formValue.riskAssessment;
+
+    payload.rollbackPlan = {};
+    if (formValue.rollbackSteps !== undefined) payload.rollbackPlan.rollbackSteps = formValue.rollbackSteps;
+    if (formValue.rollbackOwner !== undefined) payload.rollbackPlan.rollbackOwner = formValue.rollbackOwner;
+    if (formValue.rollbackVerifyMethod !== undefined) payload.rollbackPlan.rollbackVerify = formValue.rollbackVerifyMethod;
+
+    payload.reviewSummary = {};
+    if (formValue.encounteredProblems !== undefined) payload.reviewSummary.problemEncountered = formValue.encounteredProblems;
+    if (formValue.solutions !== undefined) payload.reviewSummary.solution = formValue.solutions;
+    if (formValue.improvementMeasures !== undefined) payload.reviewSummary.improvement = formValue.improvementMeasures;
+
+    return payload;
   }
 
   handleCorrectionCancel(): void {
@@ -423,22 +517,23 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
   }
 
   downloadAttachment(att: Attachment): void {
-    if (att.url) {
-      window.open(att.url, '_blank');
+    const url = (att as any).fileUrl || (att as any).url;
+    if (url) {
+      window.open(url, '_blank');
     }
   }
 
   get hasBatchInfo(): boolean {
-    return !!(this.currentApplication?.batchImport || (this.currentApplication?.batchProcesses?.length || 0) > 0);
+    return !!(this.currentApplication as any)?.batchImport || ((this.currentApplication as any)?.batchProcesses?.length || 0) > 0;
   }
 
   getBatchProcessCount(): number {
-    return this.currentApplication?.batchProcesses?.length || 0;
+    return (this.currentApplication as any)?.batchProcesses?.length || 0;
   }
 
   getIsOverdue(): boolean {
     if (!this.currentApplication) return false;
-    return this.currentApplication.isOverdue && this.currentApplication.status !== 'completed';
+    return this.currentApplication.isTimeout && this.currentApplication.status !== Status.COMPLETED;
   }
 
   getDeadlineClass(): string {
