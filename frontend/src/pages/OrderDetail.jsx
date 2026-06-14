@@ -117,11 +117,28 @@ export default function OrderDetail({ currentUser }) {
 
   const handleCuttingReceiptSubmit = async () => {
     setError('')
+    const missingFields = []
+    if (!cuttingReceiptForm.receipt_no?.trim()) missingFields.push('裁剪领用单号')
+    if (!cuttingReceiptForm.cutting_quantity || parseInt(cuttingReceiptForm.cutting_quantity) <= 0) missingFields.push('领用数量')
+    if (!cuttingReceiptForm.received_by?.trim()) missingFields.push('领用人')
+    if (!cuttingReceiptForm.warehouse_keeper?.trim()) missingFields.push('仓库管理员')
+    
+    if (missingFields.length > 0) {
+      setError(`请填写必填字段：${missingFields.join('、')}`)
+      return
+    }
+    
     setLoading(true)
     try {
       const data = {
-        ...cuttingReceiptForm,
+        receipt_no: cuttingReceiptForm.receipt_no.trim(),
         cutting_quantity: parseInt(cuttingReceiptForm.cutting_quantity) || 0,
+        cutting_unit: cuttingReceiptForm.cutting_unit || '米',
+        received_by: cuttingReceiptForm.received_by.trim(),
+        received_by_name: cuttingReceiptForm.received_by.trim(),
+        warehouse_keeper: cuttingReceiptForm.warehouse_keeper.trim(),
+        pattern_room_remark: cuttingReceiptForm.pattern_room_remark?.trim() || undefined,
+        remark: cuttingReceiptForm.remark?.trim() || undefined,
         version: order.version
       }
       const result = await createCuttingReceipt(id, data)
@@ -743,7 +760,7 @@ export default function OrderDetail({ currentUser }) {
                 当前版本：v{order?.version || '-'} · 状态：{statusLabels[order?.status] || '-'}
               </div>
               <div className="form-group">
-                <label>裁剪领用单号</label>
+                <label>裁剪领用单号 <span style={{ color: '#ff4d4f' }}>*</span></label>
                 <input
                   type="text"
                   value={cuttingReceiptForm.receipt_no}
@@ -752,16 +769,17 @@ export default function OrderDetail({ currentUser }) {
                 />
               </div>
               <div className="form-group">
-                <label>领用数量 *</label>
+                <label>领用数量 <span style={{ color: '#ff4d4f' }}>*</span></label>
                 <input
                   type="number"
                   value={cuttingReceiptForm.cutting_quantity}
                   onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, cutting_quantity: e.target.value })}
-                  placeholder="请输入领用数量"
+                  placeholder="请输入领用数量（大于0）"
+                  min="1"
                 />
               </div>
               <div className="form-group">
-                <label>领用人</label>
+                <label>领用人 <span style={{ color: '#ff4d4f' }}>*</span></label>
                 <input
                   type="text"
                   value={cuttingReceiptForm.received_by}
@@ -770,7 +788,7 @@ export default function OrderDetail({ currentUser }) {
                 />
               </div>
               <div className="form-group">
-                <label>仓库管理员</label>
+                <label>仓库管理员 <span style={{ color: '#ff4d4f' }}>*</span></label>
                 <input
                   type="text"
                   value={cuttingReceiptForm.warehouse_keeper}
