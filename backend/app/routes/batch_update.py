@@ -5,7 +5,7 @@ from app.utils import (
     login_required, role_required, validate_status_transition,
     validate_required_evidence, validate_version, write_process_log,
     write_audit_note, get_next_handler, paginate_query,
-    error_response, success_response
+    error_response, success_response, compute_allowed_actions
 )
 
 batch_update_bp = Blueprint('batch_update', __name__)
@@ -48,7 +48,9 @@ def batch_update():
                 'success': False,
                 'error': '缺少记录ID',
                 'from_status': None,
-                'to_status': None
+                'to_status': None,
+                'allowed_actions': [],
+                'disallowed_actions': []
             })
             continue
 
@@ -67,11 +69,15 @@ def batch_update():
                     'success': False,
                     'error': '记录不存在',
                     'from_status': None,
-                    'to_status': None
+                    'to_status': None,
+                    'allowed_actions': [],
+                    'disallowed_actions': []
                 })
                 continue
 
             current_status = record.status
+
+            allowed_actions, disallowed_actions = compute_allowed_actions(record, user)
 
             ok, err = validate_version(record.version, submitted_version)
             if not ok:
@@ -81,7 +87,9 @@ def batch_update():
                     'success': False,
                     'error': err,
                     'from_status': current_status,
-                    'to_status': None
+                    'to_status': None,
+                    'allowed_actions': allowed_actions,
+                    'disallowed_actions': disallowed_actions
                 })
                 continue
 
@@ -96,7 +104,9 @@ def batch_update():
                     'success': False,
                     'error': err,
                     'from_status': current_status,
-                    'to_status': None
+                    'to_status': None,
+                    'allowed_actions': allowed_actions,
+                    'disallowed_actions': disallowed_actions
                 })
                 continue
 
@@ -108,7 +118,9 @@ def batch_update():
                     'success': False,
                     'error': err,
                     'from_status': current_status,
-                    'to_status': None
+                    'to_status': None,
+                    'allowed_actions': allowed_actions,
+                    'disallowed_actions': disallowed_actions
                 })
                 continue
 
@@ -135,7 +147,9 @@ def batch_update():
                         'success': False,
                         'error': '版本冲突：数据已被他人修改',
                         'from_status': current_status,
-                        'to_status': None
+                        'to_status': None,
+                        'allowed_actions': allowed_actions,
+                        'disallowed_actions': disallowed_actions
                     })
                     continue
 
@@ -155,12 +169,16 @@ def batch_update():
 
                 db.session.commit()
                 success_count += 1
+                refreshed = ImmuneRecord.query.filter_by(id=rid).first()
+                final_allowed, final_disallowed = compute_allowed_actions(refreshed, user) if refreshed else (allowed_actions, disallowed_actions)
                 results.append({
                     'id': rid,
                     'success': True,
                     'error': None,
                     'from_status': current_status,
-                    'to_status': intermediate_status
+                    'to_status': intermediate_status,
+                    'allowed_actions': final_allowed,
+                    'disallowed_actions': final_disallowed
                 })
 
             else:
@@ -193,7 +211,9 @@ def batch_update():
                         'success': False,
                         'error': '版本冲突：数据已被他人修改',
                         'from_status': current_status,
-                        'to_status': None
+                        'to_status': None,
+                        'allowed_actions': allowed_actions,
+                        'disallowed_actions': disallowed_actions
                     })
                     continue
 
@@ -220,12 +240,16 @@ def batch_update():
 
                 db.session.commit()
                 success_count += 1
+                refreshed = ImmuneRecord.query.filter_by(id=rid).first()
+                final_allowed, final_disallowed = compute_allowed_actions(refreshed, user) if refreshed else (allowed_actions, disallowed_actions)
                 results.append({
                     'id': rid,
                     'success': True,
                     'error': None,
                     'from_status': current_status,
-                    'to_status': target_status
+                    'to_status': target_status,
+                    'allowed_actions': final_allowed,
+                    'disallowed_actions': final_disallowed
                 })
 
         except Exception as e:
@@ -236,7 +260,9 @@ def batch_update():
                 'success': False,
                 'error': f'操作失败: {str(e)}',
                 'from_status': current_status if 'current_status' in locals() else None,
-                'to_status': None
+                'to_status': None,
+                'allowed_actions': allowed_actions if 'allowed_actions' in locals() else [],
+                'disallowed_actions': disallowed_actions if 'disallowed_actions' in locals() else []
             })
 
     return success_response({

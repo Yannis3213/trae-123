@@ -5,7 +5,7 @@ from datetime import datetime
 from io import StringIO
 from flask import Blueprint, request, current_app
 from app import db
-from app.models import ImmuneRecord, ImmunePlan, ImportBatch, ImportRecord, User
+from app.models import ImmuneRecord, ImmunePlan, ImportBatch, ImportRecord, User, ProcessLog
 from app.utils import (
     login_required, role_required, generate_batch_no,
     generate_record_no, get_next_handler, write_process_log,
@@ -200,6 +200,12 @@ def batch_import():
                             existing.plan_id = plan.id
                     existing.version += 1
                     created_id = existing.id
+
+                    write_process_log(
+                        created_id, 'batch_import_override', existing.status, existing.status,
+                        user.id, user.role, existing.current_handler,
+                        f'批量导入覆盖，批次号: {batch_no}'
+                    )
             else:
                 breeder = User.query.filter_by(role='breeder').first()
                 handler_id = breeder.id if breeder else user.id

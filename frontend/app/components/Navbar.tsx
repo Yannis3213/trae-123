@@ -5,7 +5,7 @@ import { ROLE_LABEL, ROLE_ORDER } from "~/utils/auth";
 import type { Role } from "~/utils/types";
 
 export default function Navbar() {
-  const { user, currentRole, setCurrentRole, logout } = useApp();
+  const { user, currentRole, setCurrentRole, logout, triggerRefresh } = useApp();
   const location = useLocation();
   const [roleDropdownOpen, setRoleDropdownOpen] = useState(false);
   const roleRef = useRef<HTMLDivElement>(null);
@@ -22,6 +22,7 @@ export default function Navbar() {
 
   const handleRoleChange = (role: Role) => {
     setCurrentRole(role);
+    triggerRefresh();
     setRoleDropdownOpen(false);
   };
 

@@ -5,13 +5,13 @@ import StatusBadge from "~/components/StatusBadge";
 import BatchResultModal from "~/components/BatchResultModal";
 import { api, formatDate, copyToClipboard, showToast } from "~/utils/api";
 import { useApp } from "~/root";
-import { STATUS_LABEL, RecordStatus, ImmuneRecord, BatchUpdateResultItem, ProcessLog } from "~/utils/types";
-import { getStatusActions, ROLE_LABEL } from "~/utils/auth";
+import { STATUS_LABEL, RecordStatus, ImmuneRecord, BatchUpdateResultItem, ProcessLog, AllowedAction } from "~/utils/types";
+import { ROLE_LABEL } from "~/utils/auth";
 
 export default function BatchUpdatePage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { currentRole, triggerRefresh } = useApp();
+  const { currentRole, triggerRefresh, refreshKey } = useApp();
   const state = location.state as { selectedIds?: (number | string)[] } | null;
   const initialSelectedIds = state?.selectedIds || [];
 
@@ -31,12 +31,12 @@ export default function BatchUpdatePage() {
   useEffect(() => {
     fetchRecords();
     fetchAudits();
-  }, []);
+  }, [currentRole, refreshKey]);
 
   const fetchRecords = async () => {
     setLoading(true);
     try {
-      const res = await api.getRecords({ page_size: 100 });
+      const res = await api.getRecords({ page_size: 100, role_view: currentRole });
       let list = res.items || [];
       if (initialSelectedIds.length > 0) {
         const idsStr = initialSelectedIds.map(String);
@@ -70,15 +70,24 @@ export default function BatchUpdatePage() {
   };
 
   const availableStatuses = useMemo(() => {
-    const allStatuses = new Set<RecordStatus>();
+    const statusSet = new Set<RecordStatus>();
+    const supportCount: Record<string, number> = {};
     records
       .filter((r) => selectedIds.includes(r.id))
       .forEach((r) => {
-        const actions = getStatusActions(r.status, currentRole);
-        actions.forEach((a) => allStatuses.add(a.target));
+        const actions = r.allowedActions || [];
+        actions.forEach((a) => {
+          const ts = a.targetStatus as RecordStatus;
+          statusSet.add(ts);
+          supportCount[ts] = (supportCount[ts] || 0) + 1;
+        });
       });
-    return Array.from(allStatuses);
-  }, [records, selectedIds, currentRole]);
+    return {
+      statuses: Array.from(statusSet),
+      supportCount,
+      totalSelected: selectedIds.length,
+    };
+  }, [records, selectedIds]);
 
   const selectedRecords = records.filter((r) => selectedIds.includes(r.id));
 
@@ -100,7 +109,17 @@ export default function BatchUpdatePage() {
   };
 
   const canChangeRecord = (record: ImmuneRecord) => {
-    return getStatusActions(record.status, currentRole).length > 0;
+    return (record.allowedActions?.length || 0) > 0;
+  };
+
+  const getDisallowedReasons = (record: ImmuneRecord): string[] => {
+    const reasons: string[] = [];
+    (record.disallowedActions || []).forEach((a) => {
+      if (a.reasons && a.reasons.length > 0) {
+        reasons.push(...a.reasons);
+      }
+    });
+    return Array.from(new Set(reasons));
   };
 
   const applyCommonComment = () => {
@@ -225,7 +244,19 @@ export default function BatchUpdatePage() {
                 </span>
               </div>
               <div className="text-xs text-gray-500">
-                可变更状态: {availableStatuses.length > 0 ? availableStatuses.map((s) => STATUS_LABEL[s]).join("、") : "无（请确认选择记录的当前状态）"}
+                可变更状态:{" "}
+                {availableStatuses.statuses.length > 0 ? (
+                  availableStatuses.statuses.map((s) => (
+                    <span key={s} className="inline-flex items-center mr-3">
+                      {STATUS_LABEL[s]}
+                      <span className="ml-1 text-blue-600 font-medium">
+                        {availableStatuses.supportCount[s] || 0}/{availableStatuses.totalSelected}
+                      </span>
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-red-500">无（请确认选择记录的当前状态及权限）</span>
+                )}
               </div>
             </div>
 
@@ -256,6 +287,7 @@ export default function BatchUpdatePage() {
                     {records.map((record) => {
                       const isSelected = selectedIds.includes(record.id);
                       const canChange = canChangeRecord(record);
+                      const disallowedReasons = getDisallowedReasons(record);
                       return (
                         <tr
                           key={record.id}
@@ -265,15 +297,25 @@ export default function BatchUpdatePage() {
                             isSelected && "bg-blue-50/30"
                           )}
                         >
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 relative group">
                             <input
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => handleSelectOne(record.id)}
                               disabled={!canChange}
                               className="checkbox-custom"
-                              title={!canChange ? "该状态无可变更目标" : ""}
+                              title={!canChange ? disallowedReasons.join("；") || "该状态无可变更目标" : ""}
                             />
+                            {!canChange && disallowedReasons.length > 0 && (
+                              <div className="absolute left-0 -top-2 z-20 hidden group-hover:block -translate-y-full">
+                                <div className="bg-gray-900 text-white text-xs rounded-lg px-3 py-2 max-w-xs shadow-xl whitespace-pre-line border border-gray-700">
+                                  <div className="font-medium text-red-300 mb-1">❌ 不可提交原因：</div>
+                                  {disallowedReasons.map((r, i) => (
+                                    <div key={i}>• {r}</div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <button
@@ -345,6 +387,13 @@ export default function BatchUpdatePage() {
                     {selectedRecords.filter((r) => canChangeRecord(r)).length}
                   </span>
                 </div>
+                {selectedRecords.some((r) => !canChangeRecord(r)) && (
+                  <div className="mt-2 pt-2 border-t border-gray-200">
+                    <p className="text-xs text-orange-600">
+                      ⚠️ {selectedRecords.filter((r) => !canChangeRecord(r)).length} 条记录无可用操作，悬停复选框查看原因
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -353,17 +402,27 @@ export default function BatchUpdatePage() {
                   value={targetStatus}
                   onChange={(e) => setTargetStatus(e.target.value as RecordStatus | "")}
                   className="select-field"
-                  disabled={availableStatuses.length === 0}
+                  disabled={availableStatuses.statuses.length === 0}
                 >
                   <option value="">请选择目标状态</option>
-                  {availableStatuses.map((s) => (
-                    <option key={s} value={s}>
-                      {STATUS_LABEL[s]}
-                    </option>
-                  ))}
+                  {availableStatuses.statuses.map((s) => {
+                    const count = availableStatuses.supportCount[s] || 0;
+                    const total = availableStatuses.totalSelected;
+                    const partial = count < total;
+                    return (
+                      <option key={s} value={s}>
+                        {STATUS_LABEL[s]} {partial ? `(仅 ${count}/${total} 条支持)` : `(${count}/${total})`}
+                      </option>
+                    );
+                  })}
                 </select>
-                {availableStatuses.length === 0 && (
+                {availableStatuses.statuses.length === 0 && (
                   <p className="text-xs text-red-500 mt-1">当前选中的记录无可变更状态</p>
+                )}
+                {targetStatus && (availableStatuses.supportCount[targetStatus] || 0) < availableStatuses.totalSelected && (
+                  <p className="text-xs text-orange-600 mt-1">
+                    注意：仅 {(availableStatuses.supportCount[targetStatus] || 0)}/{availableStatuses.totalSelected} 条记录支持此目标状态，其余将失败
+                  </p>
                 )}
               </div>
 

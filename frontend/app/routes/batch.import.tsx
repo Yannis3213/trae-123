@@ -6,6 +6,20 @@ import RoleGate from "~/components/RoleGate";
 import { api, formatDate, showToast } from "~/utils/api";
 import type { BatchImportResultItem, ImportBatch } from "~/utils/types";
 
+const parseRemark = (remark?: string) => {
+  const result = { source: "-", duplicate: 0, conflict: 0, override: 0 };
+  if (!remark) return result;
+  const pairs = remark.split("|");
+  pairs.forEach((p) => {
+    const [k, v] = p.split(":");
+    if (k === "来源") result.source = v || "-";
+    if (k === "重复") result.duplicate = parseInt(v || "0", 10) || 0;
+    if (k === "冲突") result.conflict = parseInt(v || "0", 10) || 0;
+    if (k === "覆盖") result.override = parseInt(v || "0", 10) || 0;
+  });
+  return result;
+};
+
 export default function BatchImportPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -256,31 +270,60 @@ export default function BatchImportPage() {
             <table className="w-full">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">批次号</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">来源</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">文件名</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">总数</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">成功</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">失败</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">时间</th>
-                  <th className="px-5 py-3 text-left text-xs font-semibold text-gray-600 uppercase">操作</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">批次号</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">来源</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">文件名</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">总数</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">成功</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">失败</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">重复</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">冲突</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase text-center">覆盖</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">时间</th>
                 </tr>
               </thead>
               <tbody>
-                {history.map((h) => (
-                  <tr key={h.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
-                    <td className="px-5 py-3 text-sm font-mono text-gray-700">{h.batchNo}</td>
-                    <td className="px-5 py-3 text-sm text-gray-700">{h.source || "-"}</td>
-                    <td className="px-5 py-3 text-sm text-gray-700">{h.fileName || "-"}</td>
-                    <td className="px-5 py-3 text-sm text-gray-700 text-center font-medium">{h.totalCount ?? "-"}</td>
-                    <td className="px-5 py-3 text-sm text-green-600 text-center font-medium">{h.successCount ?? "-"}</td>
-                    <td className="px-5 py-3 text-sm text-red-600 text-center font-medium">{h.failCount ?? "-"}</td>
-                    <td className="px-5 py-3 text-sm text-gray-500">{formatDate(h.importedAt)}</td>
-                    <td className="px-5 py-3">
-                      <span className="text-xs text-gray-400">查看详情</span>
-                    </td>
-                  </tr>
-                ))}
+                {history.map((h) => {
+                  const diff = parseRemark(h.remark);
+                  return (
+                    <tr key={h.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
+                      <td className="px-4 py-3 text-sm font-mono text-gray-700">{h.batchNo}</td>
+                      <td className="px-4 py-3 text-sm text-gray-700">{diff.source !== "-" ? diff.source : h.source || "-"}</td>
+                      <td className="px-4 py-3 text-sm text-gray-700">{h.fileName || "-"}</td>
+                      <td className="px-4 py-3 text-sm text-gray-700 text-center font-medium">{h.totalCount ?? "-"}</td>
+                      <td className="px-4 py-3 text-sm text-green-600 text-center font-medium">{h.successCount ?? "-"}</td>
+                      <td className="px-4 py-3 text-sm text-red-600 text-center font-medium">{h.failCount ?? "-"}</td>
+                      <td className="px-4 py-3 text-sm text-center font-medium">
+                        {diff.duplicate > 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-700">
+                            {diff.duplicate}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">0</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-center font-medium">
+                        {diff.conflict > 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                            {diff.conflict}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">0</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-center font-medium">
+                        {diff.override > 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">
+                            {diff.override}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">0</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-500">{formatDate(h.importedAt)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

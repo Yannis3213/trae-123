@@ -198,6 +198,8 @@ export type BatchUpdateResultItem = {
   error?: string;
   fromStatus?: RecordStatus | null;
   toStatus?: RecordStatus | null;
+  allowedActions?: AllowedAction[];
+  disallowedActions?: AllowedAction[];
 };
 
 export type BatchUpdateResult = {
