@@ -409,41 +409,6 @@ pub async fn add_attachment(
     let id = path.into_inner();
     let mut db = db.lock().await;
 
-    let inspection = match db.get_inspection_by_id(id) {
-        Ok(Some(i)) => i,
-        Ok(None) => {
-            return HttpResponse::NotFound().json(ApiResponse::<()> {
-                success: false,
-                data: None,
-                message: "材料报验单不存在".to_string(),
-            });
-        }
-        Err(e) => {
-            return HttpResponse::InternalServerError().json(ApiResponse::<()> {
-                success: false,
-                data: None,
-                message: format!("查询失败: {}", e),
-            });
-        }
-    };
-
-    let can_add = match user.role {
-        Role::Registrar => {
-            inspection.status == InspectionStatus::Draft
-                || inspection.status == InspectionStatus::ReturnedForCorrection
-        }
-        Role::Supervisor => inspection.status == InspectionStatus::PendingSupervisor,
-        Role::Reviewer => false,
-    };
-
-    if !can_add {
-        return HttpResponse::Forbidden().json(ApiResponse::<()> {
-            success: false,
-            data: None,
-            message: "当前状态下不能添加附件".to_string(),
-        });
-    }
-
     match db.add_attachment(id, &req, &user) {
         Ok(attachment) => HttpResponse::Ok().json(ApiResponse {
             success: true,

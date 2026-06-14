@@ -214,6 +214,9 @@ fn seed_inspections(
 
         if no == "MI-2026-0005" {
             seed_returned_exception(conn, id, supervisor_id, supervisor_name)?;
+            seed_returned_audit_note(conn, id, supervisor_id, supervisor_name)?;
+            seed_supervisor_attachments(conn, id, supervisor_id, supervisor_name)?;
+            seed_correction_attachments(conn, id, registrar_id, registrar_name)?;
         }
         if no == "MI-2026-0006" || no == "MI-2026-0008" {
             seed_overdue_exception(conn, id, reviewer_id, reviewer_name)?;
@@ -221,10 +224,6 @@ fn seed_inspections(
 
         if no != "MI-2026-0001" && no != "MI-2026-0005" {
             seed_attachments(conn, id, registrar_id, registrar_name, &no)?;
-        }
-
-        if no == "MI-2026-0005" {
-            seed_partial_attachments(conn, id, registrar_id, registrar_name)?;
         }
     }
 
@@ -585,6 +584,108 @@ fn seed_partial_attachments(
             Some("delivery_note".to_string())
         ],
     )?;
+
+    Ok(())
+}
+
+fn seed_returned_audit_note(
+    conn: &Connection,
+    inspection_id: Uuid,
+    operator_id: Uuid,
+    operator_name: &str,
+) -> anyhow::Result<()> {
+    let id = Uuid::new_v4();
+    conn.execute(
+        r#"INSERT INTO audit_notes
+           (id, inspection_id, note_type, content,
+            operator_id, operator_name, operator_role)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+        params![
+            id.to_string(),
+            inspection_id.to_string(),
+            "exception",
+            "缺少出厂质量合格证明文件，无法确认材料质量符合要求",
+            operator_id.to_string(),
+            operator_name,
+            Role::Supervisor.as_str()
+        ],
+    )?;
+    Ok(())
+}
+
+fn seed_supervisor_attachments(
+    conn: &Connection,
+    inspection_id: Uuid,
+    uploader_id: Uuid,
+    uploader_name: &str,
+) -> anyhow::Result<()> {
+    let now = Utc::now() - Duration::hours(2);
+
+    let id = Uuid::new_v4();
+    conn.execute(
+        r#"INSERT INTO attachments
+           (id, inspection_id, file_name, file_type, file_size,
+            uploaded_by, uploaded_by_name, uploaded_at, evidence_type)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+        params![
+            id.to_string(),
+            inspection_id.to_string(),
+            "MI-2026-0005_补正要求说明.pdf",
+            "application/pdf",
+            128000_i64,
+            uploader_id.to_string(),
+            uploader_name,
+            now.to_rfc3339(),
+            Some("other".to_string())
+        ],
+    )?;
+
+    Ok(())
+}
+
+fn seed_correction_attachments(
+    conn: &Connection,
+    inspection_id: Uuid,
+    uploader_id: Uuid,
+    uploader_name: &str,
+) -> anyhow::Result<()> {
+    let now = Utc::now() - Duration::minutes(30);
+
+    let attachments = vec![
+        (
+            "MI-2026-0005_送货单.pdf",
+            "application/pdf",
+            25600_i64,
+            Some("delivery_note".to_string()),
+        ),
+        (
+            "MI-2026-0005_质量检验报告_补正.pdf",
+            "application/pdf",
+            2048000_i64,
+            Some("quality_report".to_string()),
+        ),
+    ];
+
+    for (file_name, file_type, file_size, evidence_type) in attachments {
+        let id = Uuid::new_v4();
+        conn.execute(
+            r#"INSERT INTO attachments
+               (id, inspection_id, file_name, file_type, file_size,
+                uploaded_by, uploaded_by_name, uploaded_at, evidence_type)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+            params![
+                id.to_string(),
+                inspection_id.to_string(),
+                file_name,
+                file_type,
+                file_size,
+                uploader_id.to_string(),
+                uploader_name,
+                now.to_rfc3339(),
+                evidence_type
+            ],
+        )?;
+    }
 
     Ok(())
 }

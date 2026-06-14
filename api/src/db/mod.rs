@@ -1030,25 +1030,22 @@ impl Database {
         let last_attachments: Vec<Attachment> = if let Some(record) = last_record {
             attachments
                 .iter()
-                .filter(|att| {
-                    att.uploaded_by == record.handler_id
-                        && att.uploaded_at >= record.created_at
-                })
+                .filter(|att| att.uploaded_by == record.handler_id)
                 .cloned()
                 .collect()
         } else {
             Vec::new()
         };
 
-        let last_audit_note = audit_notes
-            .iter()
-            .find(|n| {
-                last_record
-                    .as_ref()
-                    .map(|r| n.operator_id == r.handler_id)
-                    .unwrap_or(false)
-            })
-            .map(|n| n.content.clone());
+        let last_audit_note = if let Some(record) = last_record {
+            audit_notes
+                .iter()
+                .filter(|n| n.operator_id == record.handler_id)
+                .last()
+                .map(|n| n.content.clone())
+        } else {
+            None
+        };
 
         Ok(Some(InspectionDetail {
             inspection,
@@ -1300,8 +1297,41 @@ impl Database {
         req: &AddAttachmentRequest,
         user: &User,
     ) -> anyhow::Result<Attachment> {
+        let inspection = self
+            .get_inspection_by_id(inspection_id)?
+            .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
+
+        let can_upload = match inspection.status {
+            InspectionStatus::Draft | InspectionStatus::ReturnedForCorrection => {
+                user.role == Role::Registrar
+                    && (inspection.created_by == user.id
+                        || inspection.current_handler_id == Some(user.id))
+            }
+            InspectionStatus::PendingSupervisor => {
+                user.role == Role::Supervisor
+                    && inspection.current_handler_id == Some(user.id)
+            }
+            _ => false,
+        };
+
+        if !can_upload {
+            let _ = self.add_exception_with_audit(
+                inspection_id,
+                "permission_denied",
+                &format!(
+                    "越权上传附件被拦截：用户 {} 在状态 {} 下不能上传附件",
+                    user.name,
+                    inspection.status.display_name()
+                ),
+                "attachments",
+                user,
+            );
+            return Err(anyhow::anyhow!("权限不足：当前状态下您不能上传附件"));
+        }
+
         let id = Uuid::new_v4();
         let now = Utc::now();
+        let is_correction = inspection.status == InspectionStatus::ReturnedForCorrection;
 
         self.conn.execute(
             r#"INSERT INTO attachments
@@ -1321,13 +1351,13 @@ impl Database {
             ],
         )?;
 
-        self.add_audit_note(
-            inspection_id,
-            "attachment",
-            &format!("上传附件：{}", req.file_name),
-            user,
-            None,
-        )?;
+        let att_type = if is_correction { "correction_attachment" } else { "attachment" };
+        let att_content = if is_correction {
+            format!("补正上传附件：{}（退回补正中）", req.file_name)
+        } else {
+            format!("上传附件：{}", req.file_name)
+        };
+        self.add_audit_note(inspection_id, att_type, &att_content, user, None)?;
 
         let attachment = Attachment {
             id,
@@ -1400,6 +1430,16 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
+            let _ = self.add_exception_with_audit(
+                id,
+                "version_conflict",
+                &format!(
+                    "编辑版本冲突被拦截：当前版本 {}，提交版本 {}",
+                    inspection.version, req.version
+                ),
+                "version",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "版本冲突：当前版本为 {}，您的版本为 {}，请刷新后重试",
                 inspection.version,
@@ -1410,6 +1450,16 @@ impl Database {
         if inspection.status != InspectionStatus::Draft
             && inspection.status != InspectionStatus::ReturnedForCorrection
         {
+            let _ = self.add_exception_with_audit(
+                id,
+                "status_conflict",
+                &format!(
+                    "编辑状态冲突被拦截：当前状态 {}，不能编辑",
+                    inspection.status.display_name()
+                ),
+                "status",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "状态冲突：只有草稿或退回补正状态才能编辑，当前状态为 {}",
                 inspection.status.display_name()
@@ -1417,17 +1467,32 @@ impl Database {
         }
 
         if user.role != Role::Registrar {
+            let _ = self.add_exception_with_audit(
+                id,
+                "permission_denied",
+                &format!("越权编辑被拦截：用户 {} 不是材料报验登记员", user.name),
+                "role",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：只有材料报验登记员可以编辑"));
         }
 
         if inspection.created_by != user.id
             && inspection.current_handler_id != Some(user.id)
         {
+            let _ = self.add_exception_with_audit(
+                id,
+                "permission_denied",
+                &format!("越权编辑被拦截：用户 {} 不是创建人或当前处理人", user.name),
+                "handler",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：您不是该报验单的创建人或当前处理人"));
         }
 
         let new_version = inspection.version + 1;
         let now = Utc::now();
+        let is_correction = inspection.status == InspectionStatus::ReturnedForCorrection;
 
         self.conn.execute(
             r#"UPDATE material_inspections
@@ -1456,7 +1521,13 @@ impl Database {
             ],
         )?;
 
-        self.add_audit_note(id, "edit", "编辑材料报验单信息", user, None)?;
+        let edit_type = if is_correction { "correction" } else { "edit" };
+        let edit_content = if is_correction {
+            "补正编辑材料报验单信息（退回补正中）"
+        } else {
+            "编辑材料报验单信息"
+        };
+        self.add_audit_note(id, edit_type, edit_content, user, None)?;
 
         let updated = self.get_inspection_by_id(id)?.unwrap();
         Ok(updated)

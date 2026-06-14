@@ -401,6 +401,16 @@
             </div>
           </div>
 
+          {#if detail.exceptions.filter(e => !e.resolved).length > 0}
+            <div class="exception-alert">
+              <span class="ex-alert-icon">⚠️</span>
+              <div class="ex-alert-content">
+                <strong>未解决异常 ({detail.exceptions.filter(e => !e.resolved).length})</strong>
+                <p>{detail.exceptions.filter(e => !e.resolved)[0].description}</p>
+              </div>
+            </div>
+          {/if}
+
           {#if showEditForm && canEdit()}
             <div class="edit-form">
               <div class="form-row">
@@ -821,6 +831,38 @@
   .warning-badge.approaching {
     background: #fef3c7;
     color: #d97706;
+  }
+
+  .exception-alert {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+  }
+
+  .ex-alert-icon {
+    font-size: 20px;
+    line-height: 1.4;
+  }
+
+  .ex-alert-content {
+    flex: 1;
+  }
+
+  .ex-alert-content strong {
+    color: #dc2626;
+    font-size: 14px;
+  }
+
+  .ex-alert-content p {
+    margin: 4px 0 0 0;
+    font-size: 13px;
+    color: #991b1b;
+    line-height: 1.5;
   }
 
   .loading,
