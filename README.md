@@ -4,11 +4,22 @@
 
 ## 技术栈
 
-- **前端**：SvelteKit (端口 3101)
-- **后端**：Python + Litestar (端口 8101)
+- **前端**：SvelteKit（契约端口 31010）
+- **后端**：Python + Litestar（契约端口 81010）
 - **数据库**：SQLite（项目内本地文件 `backend/rent_bill.db`）
 
-> 注意：TCP 端口最大为 65535，因此后端端口使用 8101（而非 81010），前端端口使用 3101（而非 31010）。
+## 端口契约
+
+由于 TCP 协议端口上限为 65535（16 位端口字段），契约端口 81010/31010 超出范围，启动时自动映射：
+
+| 组件 | 契约端口 | 实际监听端口 | 映射规则 |
+|------|---------|------------|---------|
+| 后端 Litestar | 81010 | 8101 | `run.py` 中 `map_port()` 取前 4 位 |
+| 前端 Vite Dev | 31010 | 3101 | `vite.config.ts` 中 `mapPort()` 取前 4 位 |
+| Vite 代理 → 后端 | 81010 | 8101 | 代理 target 自动使用映射后端口 |
+| CORS 白名单 | 31010 | 3101 + 31010 | `app.py` 同时允许两个来源 |
+
+启动时后端和前端均会打印映射日志，确认契约端口与实际端口的对应关系。
 
 ## 快速启动
 
@@ -22,7 +33,9 @@ pip install -r requirements.txt
 python run.py
 ```
 
-后端启动后监听 `http://127.0.0.1:8101`，首次启动自动初始化 SQLite 数据库并填充演示数据。
+后端启动后监听 `http://0.0.0.0:8101`（契约端口 81010），首次启动自动初始化 SQLite 数据库并填充演示数据。
+
+可通过环境变量覆盖契约端口：`BACKEND_PORT=81010 python run.py`
 
 ### 2. 启动前端
 
@@ -32,7 +45,7 @@ npm install
 npm run dev
 ```
 
-前端启动后访问 `http://localhost:3101`，API 请求通过 Vite 代理转发到后端 8101 端口。
+前端启动后访问 `http://localhost:3101`（契约端口 31010），API 请求通过 Vite 代理转发到后端 8101 端口（契约端口 81010）。
 
 ## SQLite 初始化
 
@@ -85,6 +98,21 @@ npm run dev
   └──────────────────────[退回]─────────────────────────────────────────┘
 ```
 
+## 证据链闭环
+
+每次操作自动回写到 SQLite 审计记录：
+- **登记创建**：写入 ProcessingRecord（action=create）+ AuditNote（含单号和金额）
+- **提交处理/核验/归档**：写入 ProcessingRecord（含状态流转）+ AuditNote（含流转摘要和备注）
+- **上传附件**：自动更新证据链布尔字段 + 写入 Attachment + AuditNote（含文件名和证据类型）
+- **逾期推进**：写入 ProcessingRecord + AuditNote（含超时原因）
+- **批量处理**：成功项逐条写入 ProcessingRecord + AuditNote，失败项逐条返回原因
+- **审计备注**：直接写入 AuditNote，更新 updated_at
+
+列表、详情、批量结果三个维度互相回写同步：
+- 处理操作后前端 detailBill 直接用返回的完整 RentBillOut 更新
+- updateBillInList() 同步更新列表中的状态、版本、异常原因
+- 批量处理结果中成功的项，若正在详情中则自动刷新详情
+
 ## API 接口
 
 | 方法 | 路径 | 说明 |
@@ -94,11 +122,11 @@ npm run dev
 | GET | /api/bills | 账单列表（支持 status/due_status/role_queue/keyword 筛选） |
 | GET | /api/bills/stats | 统计数据 |
 | GET | /api/bills/{id} | 账单详情（含附件、处理记录、审计备注） |
-| POST | /api/bills | 新增账单（仅租务专员） |
-| POST | /api/bills/{id}/process | 单条处理（含版本校验、角色校验、证据校验） |
-| POST | /api/bills/batch-process | 批量处理（逐条返回成功/失败原因） |
-| POST | /api/bills/{id}/attachments | 添加附件/证据 |
+| POST | /api/bills | 新增账单（仅租务专员，自动记录处理记录和审计备注） |
+| POST | /api/bills/{id}/process | 单条处理（含版本校验、角色校验、证据校验、处理人校验） |
+| POST | /api/bills/batch-process | 批量处理（逐条返回成功/失败原因，成功项自动记录审计备注） |
+| POST | /api/bills/{id}/attachments | 添加附件/证据（自动更新证据链字段，记录审计备注） |
 | POST | /api/bills/{id}/audit-notes | 添加审计备注 |
-| PUT | /api/bills/{id}/overdue-push | 逾期强制推进 |
+| PUT | /api/bills/{id}/overdue-push | 逾期强制推进（记录处理记录和审计备注） |
 
 所有接口（除 login）需要在请求头中携带 `X-Current-User` 和 `X-Current-Role`。
