@@ -4,6 +4,7 @@ import {
   listInspections,
   processInspection,
   batchProcess,
+  getInspection,
   formatDate,
   deadlineDiff,
   getStoredUser,
@@ -97,8 +98,13 @@ export default component$(() => {
     selected.value = next;
   });
 
-  const openProcess = $((insp: FirstInspection, action: string) => {
-    processItem.value = insp;
+  const openProcess = $(async (insp: FirstInspection, action: string) => {
+    const detail = await getInspection(insp.id);
+    if (detail.code !== 200 || !detail.data) {
+      showToast('error', '加载详情失败');
+      return;
+    }
+    processItem.value = detail.data;
     processAction.value = action;
     processOpinion.value = '';
     processRemark.value = '';
@@ -152,15 +158,25 @@ export default component$(() => {
 
   const submitBatch = $(async () => {
     if (!batchOpinion.value.trim()) { showToast('error', '处理意见必填'); return; }
-    const items = selectedItems.value
-      .filter((i) => i.status === 'pending_verify')
-      .map((i) => ({
-        inspection_id: i.id,
-        action: batchAction.value,
-        process_opinion: batchOpinion.value,
-        version: i.version,
-        evidence_ids: (i.attachments || []).slice(0, 1).map((a) => a.id),
-      }));
+    const targets = selectedItems.value.filter((i) => i.status === 'pending_verify');
+    if (targets.length === 0) { showToast('warn', '没有可处理的记录'); return; }
+
+    const items: ProcessRequest[] = [];
+    for (const insp of targets) {
+      const detail = await getInspection(insp.id);
+      if (detail.code === 200 && detail.data) {
+        const d = detail.data;
+        items.push({
+          inspection_id: d.id,
+          action: batchAction.value,
+          process_opinion: batchOpinion.value,
+          version: d.version,
+          evidence_ids: (d.attachments || []).slice(0, 2).map((a) => a.id),
+        });
+      }
+    }
+    if (items.length === 0) { showToast('error', '加载记录详情失败'); return; }
+
     const res = await batchProcess({ items, action: batchAction.value, common_opinion: batchOpinion.value });
     if (res.code === 200 && res.data) {
       batchResult.value = res.data;

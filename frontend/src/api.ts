@@ -91,6 +91,7 @@ export interface ListQuery {
   production_line?: string;
   start_date?: string;
   end_date?: string;
+  scope?: string;
   page?: number;
   size?: number;
 }
