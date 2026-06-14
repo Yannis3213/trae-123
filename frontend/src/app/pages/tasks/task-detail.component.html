@@ -1,0 +1,183 @@
+<div class="task-detail-container" *ngIf="!loading && task">
+  <div class="breadcrumb-bar">
+    <span class="breadcrumb-item" (click)="backToList()">任务列表</span>
+    <span class="breadcrumb-separator">/</span>
+    <span class="breadcrumb-item active">任务详情 #{{ task.task_no }}</span>
+    <button class="back-btn" (click)="backToList()">← 返回列表</button>
+  </div>
+
+  <div class="detail-layout">
+    <div class="main-area">
+      <div class="section-card tab-header">
+        <div class="tab-list">
+          <div
+            class="tab-item"
+            [class.active]="activeTab === 'register'"
+            (click)="activeTab = 'register'"
+          >
+            续保任务登记
+          </div>
+          <div
+            class="tab-item"
+            [class.active]="activeTab === 'verify'"
+            (click)="activeTab = 'verify'"
+          >
+            过程核验
+          </div>
+          <div
+            class="tab-item"
+            [class.active]="activeTab === 'archive'"
+            (click)="activeTab = 'archive'"
+          >
+            复核归档
+          </div>
+        </div>
+        <div class="version-info">版本 v{{ version }}</div>
+      </div>
+
+      <div class="tab-content" [hidden]="activeTab !== 'register'">
+        <app-task-register
+          [task]="task"
+          [readonly]="!isRegisterEditable"
+          (submitted)="onRegisterSubmitted($event)"
+        ></app-task-register>
+      </div>
+
+      <div class="tab-content" [hidden]="activeTab !== 'verify'">
+        <app-task-verify
+          [task]="task"
+          (submitted)="onVerifySubmitted($event)"
+        ></app-task-verify>
+      </div>
+
+      <div class="tab-content" [hidden]="activeTab !== 'archive'">
+        <app-task-archive
+          [task]="task"
+          (submitted)="onArchiveSubmitted($event)"
+        ></app-task-archive>
+      </div>
+    </div>
+
+    <div class="trace-area">
+      <div class="section-card">
+        <div class="section-title">基础信息</div>
+        <div class="info-grid">
+          <div class="info-item">
+            <label>任务号</label>
+            <div class="info-value">{{ task.task_no }}</div>
+          </div>
+          <div class="info-item">
+            <label>客户</label>
+            <div class="info-value">{{ task.customer_name }}</div>
+          </div>
+          <div class="info-item">
+            <label>险种</label>
+            <div class="info-value">{{ task.product_name }}</div>
+          </div>
+          <div class="info-item">
+            <label>保险公司</label>
+            <div class="info-value">{{ task.insurance_company || '-' }}</div>
+          </div>
+          <div class="info-item">
+            <label>保单号</label>
+            <div class="info-value">{{ task.policy_no }}</div>
+          </div>
+          <div class="info-item">
+            <label>续保截止</label>
+            <div class="info-value">{{ formatDate(task.renewal_deadline) }}</div>
+          </div>
+          <div class="info-item">
+            <label>优先级</label>
+            <div class="info-value priority-{{ task.priority }}">
+              {{ priorityLabels[task.priority] }}
+            </div>
+          </div>
+          <div class="info-item">
+            <label>状态</label>
+            <div class="info-value status-{{ task.status }}">
+              {{ statusLabels[task.status] }}
+            </div>
+          </div>
+          <div class="info-item full-width">
+            <label>责任人</label>
+            <div class="info-value">{{ task.assignee?.fullname || '未分配' }}</div>
+          </div>
+          <div class="info-item full-width">
+            <label>身份证号</label>
+            <div class="info-value">{{ task.id_card || '-' }}</div>
+          </div>
+          <div class="info-item full-width">
+            <label>联系电话</label>
+            <div class="info-value">{{ task.phone || '-' }}</div>
+          </div>
+          <div class="info-item full-width">
+            <label>原始到期日</label>
+            <div class="info-value">{{ formatDate(task.original_expire_date) }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">状态变更时间轴</div>
+        <app-audit-log [records]="sortedRecords"></app-audit-log>
+      </div>
+
+      <div class="section-card" *ngIf="sortedAuditNotes.length > 0">
+        <div class="section-title">审计备注</div>
+        <div class="note-list">
+          <div class="note-item" *ngFor="let note of sortedAuditNotes">
+            <div class="note-header">
+              <span class="note-author">{{ note.user?.fullname || '-' }}</span>
+              <span class="note-time">{{ note.created_at }}</span>
+            </div>
+            <div class="note-content">{{ note.note }}</div>
+            <div class="note-snapshot" *ngIf="note.status_snapshot">
+              状态快照：{{ note.status_snapshot }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card" *ngIf="sortedExceptionLogs.length > 0">
+        <div class="section-title">异常原因</div>
+        <div class="exception-list">
+          <div class="exception-item" *ngFor="let log of sortedExceptionLogs">
+            <div class="exception-header">
+              <span class="exception-type">[{{ log.exception_type }}]</span>
+              <span class="exception-resolved" [class.resolved]="log.handled">
+                {{ log.handled ? '已处理' : '未处理' }}
+              </span>
+            </div>
+            <div class="exception-reason">{{ log.exception_reason }}</div>
+            <div class="exception-evidence" *ngIf="log.evidence">
+              证据：{{ log.evidence }}
+            </div>
+            <div class="exception-footer">
+              <span>操作人：{{ log.user?.fullname || '-' }}</span>
+              <span>{{ log.created_at }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card" *ngIf="attachments.length > 0">
+        <div class="section-title">附件列表 ({{ attachments.length }})</div>
+        <div class="attachment-list">
+          <div class="attachment-item" *ngFor="let att of attachments">
+            <span class="att-icon">📎</span>
+            <span class="att-name">{{ att.file_name }}</span>
+            <span class="att-category" *ngIf="att.evidence_category">
+              {{ att.evidence_category }}
+            </span>
+            <span class="att-time">{{ att.uploaded_at }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="loading-container" *ngIf="loading">
+  <div class="loading-spinner"></div>
+  <span>加载中...</span>
+</div>

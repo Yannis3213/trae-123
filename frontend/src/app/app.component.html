@@ -1,0 +1,18 @@
+<header class="app-header">
+  <div class="header-left">
+    <h1 class="system-title">{{ title }}</h1>
+  </div>
+  <div class="header-right" *ngIf="currentUser">
+    <span class="user-info">
+      <span class="user-name">{{ currentUser.fullname }}</span>
+      <span class="user-role">{{ getRoleLabel(currentUser.role) }}</span>
+    </span>
+    <button class="logout-btn" (click)="logout()" type="button">
+      退出登录
+    </button>
+  </div>
+</header>
+
+<main class="app-main">
+  <router-outlet></router-outlet>
+</main>

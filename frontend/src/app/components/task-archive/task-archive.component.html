@@ -1,0 +1,224 @@
+<div class="archive-container">
+  <form [formGroup]="archiveForm" (ngSubmit)="onSubmit()" *ngIf="archiveForm">
+    <div class="section-card reference-card">
+      <div class="section-title">
+        📋 登记信息参考（只读）
+      </div>
+
+      <div class="reference-section">
+        <div class="reference-title">1. 续保提醒</div>
+        <div class="reference-grid">
+          <div class="ref-item">
+            <label>提醒日期</label>
+            <div class="ref-value">{{ registrationData.reminder_date || '-' }}</div>
+          </div>
+          <div class="ref-item">
+            <label>提醒渠道</label>
+            <div class="ref-value">{{ registrationData.reminder_channel || '-' }}</div>
+          </div>
+          <div class="ref-item full-width">
+            <label>提醒内容</label>
+            <div class="ref-value">{{ registrationData.reminder_content || '-' }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="reference-section">
+        <div class="reference-title">2. 报价确认</div>
+        <div class="reference-grid">
+          <div class="ref-item">
+            <label>报价金额</label>
+            <div class="ref-value">¥ {{ quoteData.quote_amount || '-' }}</div>
+          </div>
+          <div class="ref-item">
+            <label>报价日期</label>
+            <div class="ref-value">{{ quoteData.quote_date || '-' }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="reference-section">
+        <div class="reference-title">3. 保单回写</div>
+        <div class="reference-grid">
+          <div class="ref-item">
+            <label>新保单号</label>
+            <div class="ref-value">{{ writebackData.policy_no || '-' }}</div>
+          </div>
+          <div class="ref-item">
+            <label>回写日期</label>
+            <div class="ref-value">{{ writebackData.writeback_date || '-' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        1. 复核归档证据
+        <span class="required-mark" *ngIf="isEditable">
+          （<span class="required">*</span> 必填）
+        </span>
+      </div>
+      <div class="evidence-list" formArrayName="evidences">
+        <div
+          class="evidence-item"
+          *ngFor="let ev of evidenceArray.controls; let i = index"
+          [formGroupName]="i"
+        >
+          <div class="evidence-header">
+            <span class="evidence-index">归档证据 #{{ i + 1 }}</span>
+            <button
+              *ngIf="isEditable && evidenceArray.length > 1"
+              type="button"
+              class="remove-btn"
+              (click)="removeEvidence(i)"
+            >
+              删除
+            </button>
+          </div>
+          <div class="form-grid">
+            <div class="form-item">
+              <label>类别</label>
+              <select *ngIf="isEditable" formControlName="category">
+                <option value="archive">归档凭证</option>
+                <option value="audit">复核补充材料</option>
+              </select>
+              <div *ngIf="!isEditable" class="readonly-field">
+                {{ ev.get('category')?.value || '-' }}
+              </div>
+            </div>
+            <div class="form-item">
+              <label>
+                文件名
+                <span class="required" *ngIf="isEditable">*</span>
+              </label>
+              <div class="upload-area" *ngIf="isEditable">
+                <input
+                  type="text"
+                  formControlName="file_name"
+                  readonly
+                  placeholder="点击右侧按钮模拟上传"
+                  class="upload-input"
+                />
+                <button type="button" class="upload-btn" (click)="simulateUpload(i)">
+                  📤 模拟上传
+                </button>
+              </div>
+              <div *ngIf="!isEditable" class="readonly-field">
+                {{ ev.get('file_name')?.value || '-' }}
+              </div>
+            </div>
+            <div class="form-item full-width">
+              <label>证据备注</label>
+              <input
+                *ngIf="isEditable"
+                type="text"
+                formControlName="remark"
+                placeholder="证据说明（可选）"
+              />
+              <div *ngIf="!isEditable" class="readonly-field">
+                {{ ev.get('remark')?.value || '-' }}
+              </div>
+            </div>
+          </div>
+        </div>
+        <button
+          *ngIf="isEditable"
+          type="button"
+          class="add-evidence-btn"
+          (click)="addEvidence()"
+        >
+          + 添加归档证据
+        </button>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        2. 复核决策
+        <span class="required-mark" *ngIf="isEditable">
+          （<span class="required">*</span> 必填）
+        </span>
+      </div>
+      <div class="decision-radio" *ngIf="isEditable">
+        <label class="radio-label radio-pass">
+          <input
+            type="radio"
+            formControlName="decision"
+            value="approve"
+          />
+          <span class="radio-custom"></span>
+          <span class="radio-text">
+            <strong>✅ 通过归档</strong>
+            <small>全部流程无误，完成任务归档</small>
+          </span>
+        </label>
+        <label class="radio-label radio-reject">
+          <input
+            type="radio"
+            formControlName="decision"
+            value="reject"
+          />
+          <span class="radio-custom"></span>
+          <span class="radio-text">
+            <strong>❌ 退回补正</strong>
+            <small>仍有问题，返回客户经理补正</small>
+          </span>
+        </label>
+      </div>
+      <div class="readonly-field decision-readonly" *ngIf="!isEditable">
+        <ng-container [ngSwitch]="archiveForm.get('decision')?.value">
+          <span *ngSwitchCase="'approve'" class="decision-tag pass">✅ 通过归档</span>
+          <span *ngSwitchCase="'reject'" class="decision-tag reject">❌ 退回补正</span>
+          <span *ngSwitchDefault>-</span>
+        </ng-container>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        3. 复核意见
+        <span class="required-mark" *ngIf="isEditable">
+          （<span class="required">*</span> 必填）
+        </span>
+      </div>
+      <div class="form-item">
+        <label>复核说明</label>
+        <textarea
+          *ngIf="isEditable"
+          formControlName="audit_note"
+          rows="4"
+          placeholder="请填写审核意见：确认资料完整、保单准确、证据充分，同意归档/驳回原因详细说明..."
+        ></textarea>
+        <div *ngIf="!isEditable" class="readonly-field readonly-textarea">
+          {{ archiveForm.get('audit_note')?.value || '-' }}
+        </div>
+        <div class="error-tip" *ngIf="isEditable && archiveForm.get('audit_note')?.touched && archiveForm.get('audit_note')?.invalid">
+          请填写复核意见
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">4. 备注</div>
+      <div class="form-item">
+        <label>其他说明</label>
+        <textarea
+          *ngIf="isEditable"
+          formControlName="remark"
+          rows="2"
+          placeholder="其他说明（可选）..."
+        ></textarea>
+        <div *ngIf="!isEditable" class="readonly-field readonly-textarea">
+          {{ archiveForm.get('remark')?.value || '-' }}
+        </div>
+      </div>
+    </div>
+
+    <div class="form-actions" *ngIf="isEditable">
+      <button type="submit" class="btn-primary">
+        提交复核
+      </button>
+    </div>
+  </form>
+</div>

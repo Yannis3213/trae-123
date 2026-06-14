@@ -1,0 +1,47 @@
+<div class="login-container">
+  <div class="login-card">
+    <h1 class="login-title">保险代理公司续保任务系统 - 登录</h1>
+
+    <form [formGroup]="loginForm" (ngSubmit)="onSubmit()" class="login-form">
+      <div class="form-group">
+        <label class="form-label" for="username">用户名</label>
+        <input
+          id="username"
+          type="text"
+          formControlName="username"
+          class="form-input"
+          placeholder="请输入用户名"
+          autocomplete="username"
+        />
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="password">密码</label>
+        <input
+          id="password"
+          type="password"
+          formControlName="password"
+          class="form-input"
+          placeholder="请输入密码"
+          autocomplete="current-password"
+        />
+      </div>
+
+      <div *ngIf="errorMessage" class="error-message">
+        {{ errorMessage }}
+      </div>
+
+      <button type="submit" class="login-btn" [disabled]="loading">
+        <span *ngIf="!loading">登 录</span>
+        <span *ngIf="loading">登录中...</span>
+      </button>
+    </form>
+
+    <div class="demo-hint">
+      <p class="hint-title">演示账号：</p>
+      <p>客户经理（张经理）：manager01 / 123456</p>
+      <p>核保专员（李核保）：underwriter01 / 123456</p>
+      <p>业务负责人（王复核）：auditor01 / 123456</p>
+    </div>
+  </div>
+</div>

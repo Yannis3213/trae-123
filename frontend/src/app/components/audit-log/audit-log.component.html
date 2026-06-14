@@ -1,0 +1,76 @@
+<div class="audit-log-container" *ngIf="records && records.length > 0">
+  <div class="timeline">
+    <div
+      class="timeline-item"
+      *ngFor="let record of records; let first = first"
+      [ngClass]="{ 'first-item': first }"
+    >
+      <div class="timeline-left">
+        <div class="timeline-dot" [ngClass]="getActionClass(record.action)">
+          <span class="dot-icon">
+              <span [ngSwitch]="getActionClass(record.action)">
+                <span *ngSwitchCase="'pass'">✓</span>
+                <span *ngSwitchCase="'reject'">✗</span>
+                <span *ngSwitchCase="'submit'">↑</span>
+                <span *ngSwitchDefault>●</span>
+              </span>
+            </span>
+        </div>
+        <div class="timeline-line" *ngIf="!first"></div>
+      </div>
+
+      <div class="timeline-content">
+        <div class="record-header">
+          <span class="action-badge" [ngClass]="getActionClass(record.action)">
+            {{ getActionLabel(record.action) }}
+          </span>
+          <span class="record-time">
+            {{ formatDateTime(record.created_at) }}
+          </span>
+        </div>
+
+        <div class="record-user">
+          <ng-container *ngIf="record.user; else userIdOnly">
+            <span class="user-name">{{ record.user.fullname }}</span>
+            <span class="user-role" [ngClass]="record.user.role">
+              {{ getRoleLabel(record.user.role) }}
+            </span>
+          </ng-container>
+          <ng-template #userIdOnly>
+            <span class="user-name">用户 #{{ record.user_id }}</span>
+          </ng-template>
+        </div>
+
+        <div class="record-status" *ngIf="record.previous_status || record.new_status">
+          <ng-container *ngIf="record.previous_status">
+            <span class="status-tag old">{{ getStatusLabel(record.previous_status) }}</span>
+            <span class="status-arrow">→</span>
+          </ng-container>
+          <span class="status-tag new">{{ getStatusLabel(record.new_status) }}</span>
+        </div>
+
+        <div class="record-detail" *ngIf="record.remark">
+          <label>备注：</label>
+          <span>{{ record.remark }}</span>
+        </div>
+
+        <div class="record-meta">
+          <span *ngIf="record.version_check" class="meta-item">
+            版本 v{{ record.version_check }}
+          </span>
+          <span *ngIf="record.ip_address" class="meta-item">
+            IP: {{ record.ip_address }}
+          </span>
+          <span *ngIf="record.user_agent" class="meta-item truncate">
+            设备: {{ record.user_agent }}
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="empty-state" *ngIf="!records || records.length === 0">
+  <div class="empty-icon">�</div>
+  <div class="empty-text">暂无操作记录</div>
+</div>

@@ -1,0 +1,253 @@
+<div class="task-list-container">
+  <div class="header-section">
+    <h2 class="section-title">保险代理公司-批量导入后校验续保任务系统（第一屏）</h2>
+  </div>
+
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">待提交</div>
+      <div class="stat-value">{{ stats?.status_counts?.['draft'] || 0 }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">待核验</div>
+      <div class="stat-value">{{ (stats?.status_counts?.['pending_verify'] || 0) + (stats?.status_counts?.['verifying'] || 0) }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">待补正</div>
+      <div class="stat-value">{{ stats?.status_counts?.['to_correct'] || 0 }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">待归档</div>
+      <div class="stat-value">{{ stats?.status_counts?.['pending_archive'] || 0 }}</div>
+    </div>
+    <div class="stat-card stat-highlight">
+      <div class="stat-label">我的待办</div>
+      <div class="stat-value">{{ stats?.my_pending || 0 }}</div>
+    </div>
+  </div>
+
+  <div class="rules-section">
+    <h3 class="rules-title">处理依据</h3>
+    <div class="rules-list">
+      <p class="rule-item" *ngIf="stats?.rules?.registration"><strong>登记规则：</strong>{{ stats?.rules?.registration }}</p>
+      <p class="rule-item" *ngIf="stats?.rules?.verification"><strong>核验规则：</strong>{{ stats?.rules?.verification }}</p>
+      <p class="rule-item" *ngIf="stats?.rules?.archive"><strong>归档规则：</strong>{{ stats?.rules?.archive }}</p>
+      <ng-container *ngIf="!stats?.rules?.registration && !stats?.rules?.verification && !stats?.rules?.archive">
+        <p class="rule-item">1. 续保任务登记：客户经理填写必填字段并提交</p>
+        <p class="rule-item">2. 过程核验：核保专员核验证据、异常记录原因</p>
+        <p class="rule-item">3. 复核归档：业务负责人确认归档/驳回</p>
+      </ng-container>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <form [formGroup]="filterForm" class="filter-form" (ngSubmit)="onSearch()">
+      <div class="filter-item">
+        <label class="filter-label">责任人ID</label>
+        <input type="text" formControlName="assigned_to" class="filter-input" placeholder="责任人ID" />
+      </div>
+      <div class="filter-item">
+        <label class="filter-label">优先级</label>
+        <select formControlName="priority" class="filter-select">
+          <option value="">全部</option>
+          <option value="high">高</option>
+          <option value="medium">中</option>
+          <option value="low">低</option>
+        </select>
+      </div>
+      <div class="filter-item">
+        <label class="filter-label">状态</label>
+        <select formControlName="status" class="filter-select">
+          <option value="">全部</option>
+          <option value="draft">待提交</option>
+          <option value="pending_verify">待核验</option>
+          <option value="verifying">核验中</option>
+          <option value="to_correct">待补正</option>
+          <option value="pending_archive">待复核归档</option>
+          <option value="archived">已办结</option>
+          <option value="rejected">已驳回</option>
+        </select>
+      </div>
+      <div class="filter-item">
+        <label class="filter-label">截止时间起</label>
+        <input type="date" formControlName="deadline_after" class="filter-input" />
+      </div>
+      <div class="filter-item">
+        <label class="filter-label">截止时间止</label>
+        <input type="date" formControlName="deadline_before" class="filter-input" />
+      </div>
+      <div class="filter-item">
+        <label class="filter-label">关键字</label>
+        <input type="text" formControlName="keyword" class="filter-input" placeholder="任务号/客户/保单号" />
+      </div>
+      <div class="filter-actions">
+        <button type="submit" class="btn btn-primary">搜索</button>
+        <button type="button" class="btn btn-default" (click)="resetFilters()">重置</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="batch-actions-bar" *ngIf="selectedTasks.size > 0">
+    <span class="selected-count">已选 {{ selectedTasks.size }} 项</span>
+
+    <ng-container *ngIf="isManager">
+      <button class="btn btn-primary" (click)="openBatchModal('submit')">批量提交</button>
+      <button class="btn btn-warning" (click)="openBatchModal('resubmit')">批量重提交</button>
+    </ng-container>
+
+    <ng-container *ngIf="isUnderwriter">
+      <button class="btn btn-success" (click)="openBatchModal('verify_pass')">批量核验通过</button>
+      <button class="btn btn-danger" (click)="openBatchModal('verify_reject')">批量退回补正</button>
+    </ng-container>
+
+    <ng-container *ngIf="isAuditor">
+      <button class="btn btn-success" (click)="openBatchModal('archive_approve')">批量办结</button>
+      <button class="btn btn-danger" (click)="openBatchModal('archive_reject')">批量驳回</button>
+    </ng-container>
+  </div>
+
+  <div class="table-container">
+    <table class="task-table">
+      <thead>
+        <tr>
+          <th class="col-checkbox">
+            <input
+              type="checkbox"
+              [checked]="isAllSelected"
+              (change)="toggleSelectAll()"
+            />
+          </th>
+          <th>任务号</th>
+          <th>客户</th>
+          <th>险种</th>
+          <th>保险公司</th>
+          <th>保单号</th>
+          <th>续保截止</th>
+          <th>责任人</th>
+          <th>优先级</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <ng-container *ngIf="tasks.length > 0; else emptyState">
+          <tr
+            *ngFor="let task of tasks"
+            [ngClass]="{ 'row-overdue': isOverdue(task) }"
+          >
+            <td class="col-checkbox">
+              <input
+                type="checkbox"
+                [checked]="selectedTasks.has(task.id)"
+                (change)="toggleSelect(task.id)"
+              />
+            </td>
+            <td class="task-no">{{ task.task_no }}</td>
+            <td>{{ task.customer_name }}</td>
+            <td>{{ task.product_name }}</td>
+            <td>{{ task.insurance_company || '-' }}</td>
+            <td>{{ task.policy_no }}</td>
+            <td [ngClass]="{ 'text-danger': isOverdue(task) }">
+              {{ formatDate(task.renewal_deadline) }}
+            </td>
+            <td>{{ task.assignee?.fullname || '-' }}</td>
+            <td>
+              <span class="badge" [ngClass]="getPriorityClass(task.priority)">
+                {{ priorityLabels[task.priority] }}
+              </span>
+            </td>
+            <td>
+              <span class="badge" [ngClass]="getStatusClass(task.status)">
+                {{ statusLabels[task.status] }}
+              </span>
+            </td>
+            <td>
+              <button class="btn-link" (click)="viewDetail(task.id)">查看详情</button>
+            </td>
+          </tr>
+        </ng-container>
+        <ng-template #emptyState>
+          <tr>
+            <td colspan="11" class="empty-state">暂无数据</td>
+          </tr>
+        </ng-template>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination" *ngIf="total > 0">
+    <span class="total-info">共 {{ total }} 条</span>
+    <button
+      class="page-btn"
+      [disabled]="page === 1"
+      (click)="onPageChange(page - 1)"
+    >上一页</button>
+    <button
+      *ngFor="let p of pages"
+      class="page-btn"
+      [ngClass]="{ active: p === page }"
+      (click)="onPageChange(p)"
+    >{{ p }}</button>
+    <button
+      class="page-btn"
+      [disabled]="page === totalPages"
+      (click)="onPageChange(page + 1)"
+    >下一页</button>
+  </div>
+</div>
+
+<div class="modal-overlay" *ngIf="batchModal" (click)="closeBatchModal()">
+  <div class="modal-content" (click)="$event.stopPropagation()">
+    <div class="modal-header">
+      <h3>{{ batchActionLabels[batchAction] }}</h3>
+      <button class="modal-close" (click)="closeBatchModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <p>将对选中的 <strong>{{ selectedTasks.size }}</strong> 项任务执行「{{ batchActionLabels[batchAction] }}」操作</p>
+      <div class="form-group">
+        <label class="form-label">备注（可选）</label>
+        <textarea
+          [(ngModel)]="batchRemark"
+          class="form-textarea"
+          rows="3"
+          placeholder="请输入处理备注"
+        ></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-default" (click)="closeBatchModal()" [disabled]="batchProcessing">取消</button>
+      <button class="btn btn-primary" (click)="batchProcess()" [disabled]="batchProcessing">
+        <span *ngIf="!batchProcessing">确认执行</span>
+        <span *ngIf="batchProcessing">处理中...</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" *ngIf="batchResultModal" (click)="closeBatchResultModal()">
+  <div class="modal-content modal-lg" (click)="$event.stopPropagation()">
+    <div class="modal-header">
+      <h3>批量处理结果</h3>
+      <button class="modal-close" (click)="closeBatchResultModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="result-summary">
+        共 {{ batchResult.length }} 项，
+        成功 <span class="result-success">{{ batchSuccessCount }}</span>，
+        失败 <span class="result-fail">{{ batchFailCount }}</span>
+      </div>
+      <ul class="result-list">
+        <li *ngFor="let item of batchResult" class="result-item">
+          <span class="result-taskno">{{ item.task_no }}</span>
+          <span class="result-status" [ngClass]="item.success ? 'result-success' : 'result-fail'">
+            {{ item.success ? '成功' : '失败' }}
+          </span>
+          <span class="result-msg">{{ item.message }}</span>
+        </li>
+      </ul>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" (click)="closeBatchResultModal()">确定</button>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,373 @@
+<div class="register-container">
+  <div class="section-card exception-hint" *ngIf="isToCorrect() && previousExceptions.length > 0">
+    <div class="section-title" style="color: #dc2626; border-color: #fecaca;">
+      ⚠️ 补正提示 - 请根据以下异常原因修正后重新提交
+    </div>
+    <div class="exception-list-inline">
+      <div class="exception-inline-item" *ngFor="let ex of previousExceptions; let i = index">
+        <span class="ex-no">{{ i + 1 }}.</span>
+        <span class="ex-type">[{{ ex.exception_type }}]</span>
+        <span class="ex-msg">{{ ex.exception_reason }}</span>
+      </div>
+    </div>
+  </div>
+
+  <form [formGroup]="registerForm" (ngSubmit)="onSubmit()" *ngIf="registerForm">
+    <div class="section-card">
+      <div class="section-title">1. 续保提醒</div>
+      <div class="form-grid" formGroupName="registration_reminder">
+        <div class="form-item">
+          <label>
+            提醒日期
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="date"
+            formControlName="reminder_date"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('registration_reminder.reminder_date')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('registration_reminder.reminder_date')?.touched && registerForm.get('registration_reminder.reminder_date')?.invalid">
+            请选择提醒日期
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>
+            提醒渠道
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <select
+            *ngIf="!readonly"
+            formControlName="reminder_channel"
+          >
+            <option value="">请选择</option>
+            <option value="phone">电话</option>
+            <option value="sms">短信</option>
+            <option value="wechat">微信</option>
+            <option value="email">邮件</option>
+            <option value="visit">上门</option>
+          </select>
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('registration_reminder.reminder_channel')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('registration_reminder.reminder_channel')?.touched && registerForm.get('registration_reminder.reminder_channel')?.invalid">
+            请选择提醒渠道
+          </div>
+        </div>
+
+        <div class="form-item full-width">
+          <label>
+            提醒内容
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <textarea
+            *ngIf="!readonly"
+            formControlName="reminder_content"
+            rows="3"
+            placeholder="请输入与客户沟通的续保提醒内容..."
+          ></textarea>
+          <div *ngIf="readonly" class="readonly-field readonly-textarea">
+            {{ registerForm.get('registration_reminder.reminder_content')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('registration_reminder.reminder_content')?.touched && registerForm.get('registration_reminder.reminder_content')?.invalid">
+            请输入提醒内容
+          </div>
+        </div>
+
+        <div class="form-item full-width">
+          <label>备注</label>
+          <textarea
+            *ngIf="!readonly"
+            formControlName="reminder_note"
+            rows="2"
+            placeholder="其他说明..."
+          ></textarea>
+          <div *ngIf="readonly" class="readonly-field readonly-textarea">
+            {{ registerForm.get('registration_reminder.reminder_note')?.value || '-' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">2. 报价确认</div>
+      <div class="form-grid" formGroupName="quote_confirm">
+        <div class="form-item">
+          <label>
+            报价金额（元）
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="number"
+            step="0.01"
+            min="0"
+            formControlName="quote_amount"
+            placeholder="0.00"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            ¥ {{ registerForm.get('quote_confirm.quote_amount')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('quote_confirm.quote_amount')?.touched && registerForm.get('quote_confirm.quote_amount')?.invalid">
+            请输入报价金额
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>
+            报价日期
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="date"
+            formControlName="quote_date"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('quote_confirm.quote_date')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('quote_confirm.quote_date')?.touched && registerForm.get('quote_confirm.quote_date')?.invalid">
+            请选择报价日期
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>
+            报价凭证号
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="text"
+            formControlName="quote_document_id"
+            placeholder="请输入报价单号/凭证号"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('quote_confirm.quote_document_id')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('quote_confirm.quote_document_id')?.touched && registerForm.get('quote_confirm.quote_document_id')?.invalid">
+            请输入报价凭证号
+          </div>
+        </div>
+
+        <div class="form-item full-width">
+          <label>备注</label>
+          <textarea
+            *ngIf="!readonly"
+            formControlName="quote_note"
+            rows="2"
+            placeholder="报价相关说明..."
+          ></textarea>
+          <div *ngIf="readonly" class="readonly-field readonly-textarea">
+            {{ registerForm.get('quote_confirm.quote_note')?.value || '-' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">3. 保单回写</div>
+      <div class="form-grid" formGroupName="policy_writeback">
+        <div class="form-item">
+          <label>
+            新保单号
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="text"
+            formControlName="policy_no"
+            placeholder="请输入新保单号"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('policy_writeback.policy_no')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('policy_writeback.policy_no')?.touched && registerForm.get('policy_writeback.policy_no')?.invalid">
+            请输入新保单号
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>
+            回写日期
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="date"
+            formControlName="writeback_date"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('policy_writeback.writeback_date')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('policy_writeback.writeback_date')?.touched && registerForm.get('policy_writeback.writeback_date')?.invalid">
+            请选择回写日期
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>
+            保费金额（元）
+            <span class="required" *ngIf="!readonly">*</span>
+          </label>
+          <input
+            *ngIf="!readonly"
+            type="number"
+            step="0.01"
+            min="0"
+            formControlName="premium_amount"
+            placeholder="0.00"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            ¥ {{ registerForm.get('policy_writeback.premium_amount')?.value || '-' }}
+          </div>
+          <div class="error-tip" *ngIf="!readonly && registerForm.get('policy_writeback.premium_amount')?.touched && registerForm.get('policy_writeback.premium_amount')?.invalid">
+            请输入保费金额
+          </div>
+        </div>
+
+        <div class="form-item full-width">
+          <label>备注</label>
+          <textarea
+            *ngIf="!readonly"
+            formControlName="writeback_note"
+            rows="2"
+            placeholder="保单回写相关说明..."
+          ></textarea>
+          <div *ngIf="readonly" class="readonly-field readonly-textarea">
+            {{ registerForm.get('policy_writeback.writeback_note')?.value || '-' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card" *ngIf="task.status === 'draft'">
+      <div class="section-title">4. 分配责任人</div>
+      <div class="form-grid">
+        <div class="form-item">
+          <label>责任人ID</label>
+          <input
+            *ngIf="!readonly"
+            type="number"
+            formControlName="assigned_to"
+            placeholder="请输入责任人ID，或留空自动分配"
+          />
+          <div *ngIf="readonly" class="readonly-field">
+            {{ registerForm.get('assigned_to')?.value || task.assignee?.fullname || '-' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">
+        {{ task.status === 'draft' ? '5' : '4' }}. 证据上传
+        <span class="required-mark" *ngIf="!readonly">
+          （<span class="required">*</span> 必填类别标红）
+        </span>
+      </div>
+      <div class="evidence-list" formArrayName="evidences">
+        <div
+          class="evidence-item"
+          *ngFor="let ev of evidenceArray.controls; let i = index"
+          [formGroupName]="i"
+        >
+          <div class="evidence-header">
+            <span class="evidence-index">证据 #{{ i + 1 }}</span>
+            <button
+              *ngIf="!readonly && evidenceArray.length > 1"
+              type="button"
+              class="remove-btn"
+              (click)="removeEvidence(i)"
+            >
+              删除
+            </button>
+          </div>
+          <div class="form-grid">
+            <div class="form-item">
+              <label>
+                类别
+                <span
+                  class="required"
+                  *ngIf="!readonly && isRequiredCategory(ev.get('category')?.value)"
+                  style="color: #dc2626;"
+                >*</span>
+              </label>
+              <select *ngIf="!readonly" formControlName="category">
+                <option value="submit">首次提交</option>
+                <option value="correct">补正材料</option>
+                <option value="resubmit">重新提交</option>
+              </select>
+              <div *ngIf="readonly" class="readonly-field">
+                {{ ev.get('category')?.value || '-' }}
+              </div>
+            </div>
+            <div class="form-item">
+              <label>文件名</label>
+              <div class="upload-area" *ngIf="!readonly">
+                <input
+                  type="text"
+                  formControlName="file_name"
+                  readonly
+                  placeholder="点击右侧按钮模拟上传"
+                  class="upload-input"
+                />
+                <button type="button" class="upload-btn" (click)="simulateUpload(i)">
+                  📤 模拟上传
+                </button>
+              </div>
+              <div *ngIf="readonly" class="readonly-field">
+                {{ ev.get('file_name')?.value || '-' }}
+              </div>
+            </div>
+            <div class="form-item full-width">
+              <label>备注</label>
+              <input
+                *ngIf="!readonly"
+                type="text"
+                formControlName="remark"
+                placeholder="证据说明（可选）"
+              />
+              <div *ngIf="readonly" class="readonly-field">
+                {{ ev.get('remark')?.value || '-' }}
+              </div>
+            </div>
+          </div>
+        </div>
+        <button
+          *ngIf="!readonly"
+          type="button"
+          class="add-evidence-btn"
+          (click)="addEvidence()"
+        >
+          + 添加证据
+        </button>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-title">{{ task.status === 'draft' ? '6' : '5' }}. 备注</div>
+      <div class="form-item">
+        <label>整体备注说明</label>
+        <textarea
+          *ngIf="!readonly"
+          formControlName="remark"
+          rows="3"
+          placeholder="整体任务的其他说明..."
+        ></textarea>
+        <div *ngIf="readonly" class="readonly-field readonly-textarea">
+          {{ registerForm.get('remark')?.value || '-' }}
+        </div>
+      </div>
+    </div>
+
+    <div class="form-actions" *ngIf="!readonly">
+      <button type="submit" class="btn-primary">
+        {{ getButtonText() }}
+      </button>
+    </div>
+  </form>
+</div>
