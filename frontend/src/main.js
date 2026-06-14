@@ -136,6 +136,16 @@ class AppRoot extends LitElement {
     this.selectedTransfer = e.detail;
   }
 
+  async handleSelectTransferById(e) {
+    const id = e.detail?.id || e.detail;
+    if (!id) return;
+    try {
+      this.selectedTransfer = await api.getTransfer(id);
+    } catch (error) {
+      console.error('加载异动详情失败:', error);
+    }
+  }
+
   handleCloseDetail() {
     this.selectedTransfer = null;
   }
@@ -160,6 +170,38 @@ class AppRoot extends LitElement {
 
   handleProcessSuccess() {
     this.handleRefresh();
+  }
+
+  async handleBatchProcess(e) {
+    const ids = e.detail?.ids || [];
+    if (ids.length === 0) return;
+
+    const role = this.currentUser?.role;
+    let budgetCheckResult = '';
+    let salaryAdjustmentRemark = '';
+
+    if (role === 'compensation') {
+      budgetCheckResult = prompt('请输入预算校验结果（预算内/预算外-已审批/预算外-待审批）：', '预算内');
+      if (!budgetCheckResult) return;
+      salaryAdjustmentRemark = prompt('请输入薪酬调整说明：', '按标准薪酬体系调整');
+      if (!salaryAdjustmentRemark) return;
+    }
+
+    const remark = prompt(`请输入批量处理备注（共 ${ids.length} 条）：`, '批量处理');
+    if (remark === null) return;
+
+    try {
+      const result = await api.batchProcess({
+        transferIDs: ids,
+        budgetCheckResult,
+        salaryAdjustmentRemark,
+        remark,
+      });
+      alert(`批量处理完成！成功：${result.successCount} 条，失败：${result.failCount} 条`);
+      this.handleRefresh();
+    } catch (error) {
+      alert('批量处理失败：' + (error.message || '未知错误'));
+    }
   }
 
   render() {
@@ -217,6 +259,7 @@ class AppRoot extends LitElement {
                     .currentUser=${this.currentUser}
                     .selectedId=${this.selectedTransfer?.id}
                     @select=${this.handleSelectTransfer}
+                    @batch-process=${this.handleBatchProcess}
                     @refresh=${this.handleRefresh}
                     key="list-${this.refreshKey}"
                   ></transfer-list>
@@ -240,6 +283,7 @@ class AppRoot extends LitElement {
                     .currentUser=${this.currentUser}
                     .initialBatchId=${this._lastBatchId}
                     @refresh=${this.handleRefresh}
+                    @select-transfer=${this.handleSelectTransferById}
                   ></batch-results>
                 `
               : ''}

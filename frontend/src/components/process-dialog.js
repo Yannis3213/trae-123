@@ -208,6 +208,10 @@ export class ProcessDialog extends LitElement {
         this.errorMessage = '请填写预算校验结果';
         return;
       }
+      if (!this.formData.salaryAdjustmentRemark) {
+        this.errorMessage = '请填写薪酬调整说明';
+        return;
+      }
     }
 
     this.submitting = true;
@@ -286,6 +290,9 @@ export class ProcessDialog extends LitElement {
 
           ${status === 'approved' && role === 'compensation'
             ? html`
+                <div style="background:#e6f4ff;border:1px solid #91caff;padding:8px 12px;border-radius:4px;margin-bottom:16px;color:#0958d9;font-size:13px;">
+                  ℹ️ 提交后状态仍为「审核通过」，薪酬校验结果会记录到审计中，最终同步由 HRBP 负责人完成。
+                </div>
                 <div class="form-group">
                   <label class="form-label required">预算校验结果</label>
                   <select
@@ -301,7 +308,7 @@ export class ProcessDialog extends LitElement {
                   </select>
                 </div>
                 <div class="form-group">
-                  <label class="form-label">薪酬调整说明</label>
+                  <label class="form-label required">薪酬调整说明</label>
                   <textarea
                     class="form-textarea"
                     name="salaryAdjustmentRemark"
@@ -315,6 +322,12 @@ export class ProcessDialog extends LitElement {
 
           ${status === 'approved' && role === 'hrbp'
             ? html`
+                <div style="background:#f6ffed;border:1px solid #b7eb8f;padding:8px 12px;border-radius:4px;margin-bottom:16px;color:#389e0d;font-size:13px;">
+                  ✅ 确认后将完成最终同步，异动状态变更为「已同步」。
+                  ${this.transfer?.budgetCheckResult
+                    ? html`<div style="margin-top:4px;">预算校验结果：<b>${this.transfer.budgetCheckResult}</b></div>`
+                    : ''}
+                </div>
                 <div class="form-group">
                   <label class="form-label">生效确认备注</label>
                   <textarea

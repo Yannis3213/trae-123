@@ -100,12 +100,20 @@ func getNextStatus(role string, currentStatus string) string {
 	case models.RolePersonnel:
 		return models.StatusApproved
 	case models.RoleCompensation:
-		return models.StatusSynced
+		return models.StatusApproved
 	case models.RoleHRBP:
 		return models.StatusSynced
 	default:
 		return currentStatus
 	}
+}
+
+func isBudgetCheckStep(role string, currentStatus string) bool {
+	return role == models.RoleCompensation && currentStatus == models.StatusApproved
+}
+
+func isFinalSyncStep(role string, currentStatus string) bool {
+	return role == models.RoleHRBP && currentStatus == models.StatusApproved
 }
 
 func getStatusDisplayName(status string) string {

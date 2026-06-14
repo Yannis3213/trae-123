@@ -47,15 +47,19 @@ func BatchImport(c echo.Context) error {
 
 	ledgerDiffs := []map[string]interface{}{}
 	var existingLedger string
+	var duplicateBatchBlocked bool
 
 	if req.LedgerBatchNo != "" {
 		err = tx.QueryRow("SELECT ledger_batch_no FROM transfers WHERE ledger_batch_no = ? LIMIT 1",
 			req.LedgerBatchNo).Scan(&existingLedger)
 		if err == nil {
+			duplicateBatchBlocked = true
 			ledgerDiffs = append(ledgerDiffs, map[string]interface{}{
-				"type":    "duplicate_ledger",
-				"message": "离线台账批次号已存在，防止重复回填",
-				"batchNo": req.LedgerBatchNo,
+				"type":         "duplicate_ledger",
+				"severity":     "error",
+				"message":      "离线台账批次号已存在，已拦截全部条目，防止重复回填",
+				"batchNo":      req.LedgerBatchNo,
+				"conflictType": "duplicate_batch",
 			})
 		}
 	}
@@ -89,27 +93,39 @@ func BatchImport(c echo.Context) error {
 		var successReason string
 		itemStatus := "pending"
 
-		if employeeID == "" || employeeName == "" || department == "" ||
+		if duplicateBatchBlocked {
+			errorReason = "台账批次冲突：离线台账批次号[" + req.LedgerBatchNo + "]已存在，已拦截"
+			itemStatus = "failed"
+			failCount++
+		} else if employeeID == "" || employeeName == "" || department == "" ||
 			transferType == "" || effectiveDate == "" {
 			errorReason = "必填字段缺失：员工ID、姓名、部门、异动类型、生效日期"
 			itemStatus = "failed"
 			failCount++
 		} else {
 			var existingTransfer string
-			err = tx.QueryRow(`SELECT id FROM transfers WHERE employee_id = ? AND status != 'synced'
-				AND transfer_type = ? AND effective_date = ? LIMIT 1`,
-				employeeID, transferType, effectiveDate).Scan(&existingTransfer)
+			var existingEmployeeName, existingStatus string
+			err = tx.QueryRow(`SELECT t.id, t.employee_name, t.status FROM transfers t
+				WHERE t.employee_id = ? AND t.status != 'synced'
+				AND t.transfer_type = ? AND t.effective_date = ? LIMIT 1`,
+				employeeID, transferType, effectiveDate).Scan(&existingTransfer, &existingEmployeeName, &existingStatus)
 			if err == nil {
-				errorReason = "线上线下冲突：该员工存在相同类型和生效日期的未完成异动"
+				errorReason = "线上线下冲突：员工[" + employeeName + "/" + employeeID + "]存在同类型[" + transferType + "]同生效日期[" + effectiveDate + "]的未完成异动(状态:" + getStatusDisplayName(existingStatus) + ")"
 				itemStatus = "failed"
 				failCount++
 				ledgerDiffs = append(ledgerDiffs, map[string]interface{}{
-					"type":        "online_offline_conflict",
-					"rowIndex":    idx,
-					"employeeId":  employeeID,
-					"employeeName": employeeName,
-					"message":     errorReason,
-					"existingId":  existingTransfer,
+					"type":             "online_offline_conflict",
+					"severity":         "error",
+					"rowIndex":         idx,
+					"employeeId":       employeeID,
+					"employeeName":     employeeName,
+					"transferType":     transferType,
+					"effectiveDate":    effectiveDate,
+					"message":          errorReason,
+					"existingId":       existingTransfer,
+					"existingStatus":   existingStatus,
+					"existingStatusText": getStatusDisplayName(existingStatus),
+					"conflictType":     "online_offline",
 				})
 			}
 		}
@@ -255,11 +271,13 @@ func BatchProcess(c echo.Context) error {
 
 		var currentVersion int
 		var currentStatus string
+		var currentHandler string
 		var hasAttachments bool
+		var budgetCheckDone string
 
-		err := db.QueryRow(`SELECT t.version, t.status,
+		err := db.QueryRow(`SELECT t.version, t.status, t.current_handler, t.budget_check_result,
 			CASE WHEN EXISTS (SELECT 1 FROM attachments a WHERE a.transfer_id = t.id) THEN 1 ELSE 0 END
-			FROM transfers t WHERE t.id = ?`, transferID).Scan(&currentVersion, &currentStatus, &hasAttachments)
+			FROM transfers t WHERE t.id = ?`, transferID).Scan(&currentVersion, &currentStatus, &currentHandler, &budgetCheckDone, &hasAttachments)
 		if err == sql.ErrNoRows {
 			result["errorReason"] = "异动申请不存在"
 			failCount++
@@ -282,7 +300,14 @@ func BatchProcess(c echo.Context) error {
 			continue
 		}
 
-		if currentStatus == models.StatusApproved && role == models.RoleCompensation {
+		if currentHandler != "" && currentHandler != userName {
+			result["errorReason"] = fmt.Sprintf("当前处理人为[%s]，您无权办理", currentHandler)
+			failCount++
+			results = append(results, result)
+			continue
+		}
+
+		if isBudgetCheckStep(role, currentStatus) {
 			if !hasAttachments {
 				result["errorReason"] = "缺少必填证据：薪酬调整审批单、预算校验表"
 				failCount++
@@ -291,6 +316,21 @@ func BatchProcess(c echo.Context) error {
 			}
 			if req.BudgetCheckResult == "" {
 				result["errorReason"] = "预算校验结果为必填项"
+				failCount++
+				results = append(results, result)
+				continue
+			}
+			if req.SalaryAdjustmentRemark == "" {
+				result["errorReason"] = "薪酬调整说明为必填项"
+				failCount++
+				results = append(results, result)
+				continue
+			}
+		}
+
+		if isFinalSyncStep(role, currentStatus) {
+			if budgetCheckDone == "" {
+				result["errorReason"] = "薪酬主管尚未完成预算校验，无法最终同步"
 				failCount++
 				results = append(results, result)
 				continue
@@ -339,7 +379,13 @@ func BatchProcess(c echo.Context) error {
 
 		resultRemark := req.Result
 		if resultRemark == "" {
-			resultRemark = "批量处理通过"
+			if isBudgetCheckStep(role, currentStatus) {
+				resultRemark = "预算校验通过"
+			} else if nextStatus == models.StatusSynced {
+				resultRemark = "最终确认同步"
+			} else {
+				resultRemark = "批量处理通过"
+			}
 		}
 		remark := req.Remark
 		if req.BudgetCheckResult != "" {
@@ -349,8 +395,22 @@ func BatchProcess(c echo.Context) error {
 				remark = "预算校验: " + req.BudgetCheckResult
 			}
 		}
+		if req.SalaryAdjustmentRemark != "" {
+			if remark != "" {
+				remark += " | 薪酬调整: " + req.SalaryAdjustmentRemark
+			} else {
+				remark = "薪酬调整: " + req.SalaryAdjustmentRemark
+			}
+		}
 
-		_, err = tx.Exec(recordSQL, newUUID(), transferID, "batch_process",
+		action := "batch_process"
+		if isBudgetCheckStep(role, currentStatus) {
+			action = "batch_budget_check"
+		} else if nextStatus == models.StatusSynced {
+			action = "batch_sync"
+		}
+
+		_, err = tx.Exec(recordSQL, newUUID(), transferID, action,
 			currentStatus, nextStatus, userID, userName, role, resultRemark, remark,
 			now.Format(time.RFC3339), newVersion)
 		if err != nil {
@@ -361,11 +421,25 @@ func BatchProcess(c echo.Context) error {
 			continue
 		}
 
-		if nextStatus == models.StatusApproved {
+		if nextStatus == models.StatusApproved && role == models.RolePersonnel {
 			auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
 				VALUES (?, ?, ?, ?, ?, ?)`
 			noteContent := "批量审核通过，已提交薪酬主管进行预算校验和薪酬调整确认"
 			_, err = tx.Exec(auditSQL, newUUID(), transferID, "批量审核备注", noteContent, userName, now.Format(time.RFC3339))
+			if err != nil {
+				tx.Rollback()
+				result["errorReason"] = "创建审计备注失败: " + err.Error()
+				failCount++
+				results = append(results, result)
+				continue
+			}
+		}
+
+		if isBudgetCheckStep(role, currentStatus) {
+			auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+				VALUES (?, ?, ?, ?, ?, ?)`
+			noteContent := "批量预算校验通过：" + req.BudgetCheckResult + "；薪酬调整：" + req.SalaryAdjustmentRemark + "，已提交HRBP负责人最终确认同步"
+			_, err = tx.Exec(auditSQL, newUUID(), transferID, "批量预算校验备注", noteContent, userName, now.Format(time.RFC3339))
 			if err != nil {
 				tx.Rollback()
 				result["errorReason"] = "创建审计备注失败: " + err.Error()
@@ -532,6 +606,12 @@ func BatchRetry(c echo.Context) error {
 		return errorResponse(c, http.StatusBadRequest, "批次ID为必填项")
 	}
 
+	var existingBatch string
+	err := db.QueryRow("SELECT id FROM batch_imports WHERE id = ?", req.BatchID).Scan(&existingBatch)
+	if err == sql.ErrNoRows {
+		return errorResponse(c, http.StatusNotFound, "批次不存在")
+	}
+
 	now := time.Now()
 	results := make([]map[string]interface{}, 0)
 	successCount := 0
@@ -685,6 +765,27 @@ func BatchRetry(c echo.Context) error {
 		result["retryCount"] = retryCount
 		successCount++
 		results = append(results, result)
+	}
+
+	if successCount > 0 || failCount > 0 {
+		var currentSuccessCount, currentFailCount int
+		db.QueryRow("SELECT success_count, fail_count FROM batch_imports WHERE id = ?",
+			req.BatchID).Scan(&currentSuccessCount, &currentFailCount)
+
+		newSuccessCount := currentSuccessCount + successCount
+		newFailCount := currentFailCount - successCount + failCount
+		if newFailCount < 0 {
+			newFailCount = 0
+		}
+
+		batchAuditContent := fmt.Sprintf("批次重试结果：成功 %d 条，失败 %d 条，操作人: %s",
+			successCount, failCount, userName)
+		_, _ = db.Exec(`INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+			VALUES (?, ?, '批量重试备注', ?, ?, ?)`,
+			newUUID(), req.BatchID, batchAuditContent, userName, now.Format(time.RFC3339))
+
+		_, _ = db.Exec("UPDATE batch_imports SET success_count = ?, fail_count = ? WHERE id = ?",
+			newSuccessCount, newFailCount, req.BatchID)
 	}
 
 	return successResponse(c, map[string]interface{}{

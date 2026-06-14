@@ -328,8 +328,24 @@ export class TransferDetail extends LitElement {
         ${t.status === 'approved' && this.currentUser?.role === 'compensation'
           ? html`
               <div class="alert-box alert-budget">
-                请进行预算校验和薪酬调整确认，确认后状态将流转为「已同步」
+                请进行<b>预算校验</b>和<b>薪酬调整确认</b>，提交后状态仍保持「审核通过」，交由 HRBP 负责人最终同步
               </div>
+            `
+          : ''}
+
+        ${t.status === 'approved' && this.currentUser?.role === 'hrbp'
+          ? html`
+              ${!t.budgetCheckResult
+                ? html`
+                    <div class="alert-box alert-warning">
+                      ⚠️ 薪酬主管尚未完成预算校验，请先由薪酬主管校验后再最终同步
+                    </div>
+                  `
+                : html`
+                    <div class="alert-box alert-hrbp">
+                      已完成预算校验：<b>${t.budgetCheckResult}</b>，请确认无误后<b>最终同步</b>
+                    </div>
+                  `}
             `
           : ''}
 

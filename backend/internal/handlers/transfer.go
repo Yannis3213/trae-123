@@ -406,10 +406,11 @@ func ProcessTransfer(c echo.Context) error {
 	var currentStatus string
 	var currentHandler string
 	var hasAttachments bool
+	var budgetCheckDone string
 
-	err := db.QueryRow(`SELECT t.version, t.status, t.current_handler,
+	err := db.QueryRow(`SELECT t.version, t.status, t.current_handler, t.budget_check_result,
 		CASE WHEN EXISTS (SELECT 1 FROM attachments a WHERE a.transfer_id = t.id) THEN 1 ELSE 0 END
-		FROM transfers t WHERE t.id = ?`, id).Scan(&currentVersion, &currentStatus, &currentHandler, &hasAttachments)
+		FROM transfers t WHERE t.id = ?`, id).Scan(&currentVersion, &currentStatus, &currentHandler, &budgetCheckDone, &hasAttachments)
 	if err == sql.ErrNoRows {
 		return errorResponse(c, http.StatusNotFound, "异动申请不存在")
 	}
@@ -426,12 +427,26 @@ func ProcessTransfer(c echo.Context) error {
 			"当前角色["+getRoleHandler(role)+"]无权处理状态为["+getStatusDisplayName(currentStatus)+"]的申请")
 	}
 
-	if currentStatus == models.StatusApproved && role == models.RoleCompensation {
+	if currentHandler != "" && currentHandler != userName {
+		return errorResponse(c, http.StatusForbidden,
+			"当前处理人为["+currentHandler+"]，您无权办理此申请")
+	}
+
+	if isBudgetCheckStep(role, currentStatus) {
 		if !hasAttachments {
 			return errorResponse(c, http.StatusBadRequest, "缺少必填证据：薪酬调整审批单、预算校验表")
 		}
 		if req.BudgetCheckResult == "" {
 			return errorResponse(c, http.StatusBadRequest, "预算校验结果为必填项")
+		}
+		if req.SalaryAdjustmentRemark == "" {
+			return errorResponse(c, http.StatusBadRequest, "薪酬调整说明为必填项")
+		}
+	}
+
+	if isFinalSyncStep(role, currentStatus) {
+		if budgetCheckDone == "" {
+			return errorResponse(c, http.StatusBadRequest, "薪酬主管尚未完成预算校验，无法最终同步")
 		}
 	}
 
@@ -468,8 +483,12 @@ func ProcessTransfer(c echo.Context) error {
 	}
 
 	action := "process"
-	if nextStatus == models.StatusSynced {
+	if isBudgetCheckStep(role, currentStatus) {
+		action = "budget_check"
+	} else if nextStatus == models.StatusSynced {
 		action = "sync"
+	} else if currentStatus == models.StatusReturned {
+		action = "resubmit"
 	}
 
 	recordSQL := `INSERT INTO processing_records (
@@ -479,7 +498,13 @@ func ProcessTransfer(c echo.Context) error {
 
 	resultRemark := req.Result
 	if resultRemark == "" {
-		resultRemark = "处理通过"
+		if isBudgetCheckStep(role, currentStatus) {
+			resultRemark = "预算校验通过"
+		} else if nextStatus == models.StatusSynced {
+			resultRemark = "最终确认同步"
+		} else {
+			resultRemark = "处理通过"
+		}
 	}
 	remark := req.Remark
 	if req.BudgetCheckResult != "" {
@@ -487,6 +512,13 @@ func ProcessTransfer(c echo.Context) error {
 			remark += " | 预算校验: " + req.BudgetCheckResult
 		} else {
 			remark = "预算校验: " + req.BudgetCheckResult
+		}
+	}
+	if req.SalaryAdjustmentRemark != "" {
+		if remark != "" {
+			remark += " | 薪酬调整: " + req.SalaryAdjustmentRemark
+		} else {
+			remark = "薪酬调整: " + req.SalaryAdjustmentRemark
 		}
 	}
 
@@ -497,11 +529,21 @@ func ProcessTransfer(c echo.Context) error {
 		return errorResponse(c, http.StatusInternalServerError, "创建处理记录失败: "+err.Error())
 	}
 
-	if nextStatus == models.StatusApproved {
+	if nextStatus == models.StatusApproved && role == models.RolePersonnel {
 		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
 			VALUES (?, ?, ?, ?, ?, ?)`
 		noteContent := "人事专员审核通过，已提交薪酬主管进行预算校验和薪酬调整确认"
 		_, err = tx.Exec(auditSQL, newUUID(), id, "审核备注", noteContent, userName, now.Format(time.RFC3339))
+		if err != nil {
+			return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
+		}
+	}
+
+	if isBudgetCheckStep(role, currentStatus) {
+		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`
+		noteContent := "薪酬主管预算校验通过：" + req.BudgetCheckResult + "；薪酬调整：" + req.SalaryAdjustmentRemark + "，已提交HRBP负责人最终确认同步"
+		_, err = tx.Exec(auditSQL, newUUID(), id, "预算校验备注", noteContent, userName, now.Format(time.RFC3339))
 		if err != nil {
 			return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
 		}
@@ -513,6 +555,16 @@ func ProcessTransfer(c echo.Context) error {
 		roleName := getRoleHandler(role)
 		noteContent := roleName + "最终确认通过，异动已同步生效"
 		_, err = tx.Exec(auditSQL, newUUID(), id, "同步备注", noteContent, userName, now.Format(time.RFC3339))
+		if err != nil {
+			return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
+		}
+	}
+
+	if currentStatus == models.StatusReturned && nextStatus == models.StatusPending {
+		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`
+		noteContent := "人事专员补正后重新提交：" + req.CorrectionReason
+		_, err = tx.Exec(auditSQL, newUUID(), id, "补正备注", noteContent, userName, now.Format(time.RFC3339))
 		if err != nil {
 			return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
 		}
