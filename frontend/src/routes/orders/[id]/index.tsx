@@ -1,21 +1,27 @@
-import { component$, useContext, useSignal, useStore, $, useTask$, useVisibleTask$ } from '@builder.io/qwik';
+import { component$, useContext, useSignal, $, useVisibleTask$ } from '@builder.io/qwik';
 import { useNavigate, useLocation, type DocumentHead } from '@builder.io/qwik-city';
-import { api, clearAuth, getToken, type OrderDetail, type Attachment, type OverdueStatus } from '~/api';
-import { AppContext } from '../layout';
+import { api, clearAuth, getToken, type OrderDetail, type Attachment, type OverdueStatus, type EvidenceStage, STAGE_VALUES } from '~/api';
+import { AppContext } from '../../layout';
 import AppShell from '~/components/AppShell';
 import dayjs from 'dayjs';
 
-const STAGE_LABELS: Record<string, string> = {
+const STAGE_LABELS: Record<EvidenceStage, string> = {
   borrow: '借用申请阶段',
   usage: '使用登记阶段',
   return: '归还验收阶段',
   overdue: '逾期补正阶段',
 };
-const STAGE_REQ: Record<string, string> = {
+const STAGE_REQ: Record<EvidenceStage, string> = {
   borrow: '借用申请单',
   usage: '使用登记记录',
   return: '归还验收凭证',
   overdue: '逾期说明附件',
+};
+const STAGE_NAMES: Record<EvidenceStage, string> = {
+  borrow: '借用申请',
+  usage: '使用登记',
+  return: '归还验收',
+  overdue: '逾期说明',
 };
 
 export default component$(() => {
@@ -29,14 +35,13 @@ export default component$(() => {
   const actionComment = useSignal('');
   const actionException = useSignal('');
   const actionSubmitting = useSignal(false);
-  const showUpload = useSignal<'' | 'borrow' | 'usage' | 'return' | 'overdue'>('');
-  const uploadStage = useSignal<'borrow' | 'usage' | 'return' | 'overdue'>('borrow');
+  const showUpload = useSignal<EvidenceStage | ''>('');
+  const uploadStage = useSignal<EvidenceStage>('borrow');
   const uploadFileName = useSignal('');
   const uploadNote = useSignal('');
   const noteText = useSignal('');
   const noteTag = useSignal<string>('');
   const pendingActionFromFail = useSignal<string>('');
-  const lastOverdueFixed = useSignal(false);
 
   const loadDetail = $(async () => {
     if (!id) return;
@@ -53,7 +58,6 @@ export default component$(() => {
           pendingActionFromFail.value = '';
           setTimeout(() => openAction(act), 300);
         }
-        lastOverdueFixed.value = nowFixed;
       } else if (r.code === 401) {
         clearAuth();
         nav('/');
@@ -91,13 +95,16 @@ export default component$(() => {
   const batchFailHint = useSignal<any>(null);
   const dismissFailHint = $(() => { batchFailHint.value = null; });
 
-  const getAttachs = (stage: 'borrow' | 'usage' | 'return') => {
+  const getAttachs = (stage: EvidenceStage) => {
     return (detail.value?.attachments || []).filter(a => a.stage === stage);
   };
 
-  const hasEvidence = (stage: 'borrow' | 'usage' | 'return') => getAttachs(stage).length > 0;
+  const hasEvidence = (stage: EvidenceStage | null | undefined) => {
+    if (!stage) return true;
+    return getAttachs(stage).length > 0;
+  };
 
-  const ACTION_EVIDENCE_STAGE: Record<string, 'borrow' | 'usage' | 'return' | null> = {
+  const ACTION_EVIDENCE_STAGE: Record<string, EvidenceStage | null> = {
     submit: 'borrow',
     resubmit: 'borrow',
     correct: null,
@@ -109,13 +116,6 @@ export default component$(() => {
     submit_return: 'return',
     archive: 'return',
     reject_archive: null,
-  };
-
-  const STAGE_NAMES: Record<string, string> = {
-    borrow: '借用申请',
-    usage: '使用登记',
-    return: '归还验收',
-    overdue: '逾期说明',
   };
 
   const openAction = $((action: string) => {
@@ -188,10 +188,10 @@ export default component$(() => {
     actionSubmitting.value = false;
   });
 
-  const openUpload = $((stage: 'borrow' | 'usage' | 'return' | 'overdue') => {
+  const openUpload = $((stage: EvidenceStage) => {
     uploadStage.value = stage;
     if (stage === 'overdue') {
-      uploadFileName.value = `逾期说明-${o?.order_no || 'demo'}-${dayjs().format('MMDDHHmm')}.pdf`;
+      uploadFileName.value = `逾期说明-${detail.value?.order?.order_no || 'demo'}-${dayjs().format('MMDDHHmm')}.pdf`;
     } else {
       uploadFileName.value = `补录-${STAGE_NAMES[stage]}证据-${dayjs().format('MMDDHHmm')}.pdf`;
     }
@@ -325,7 +325,7 @@ export default component$(() => {
                 )}
                 {batchFailHint.value.error_type === 'missing_evidence' && batchFailHint.value.evidence_stage && (
                   <button class="sm warning" onClick$={() => openUpload(batchFailHint.value.evidence_stage)}>
-                    ⬆️ 去补录【{STAGE_NAMES[batchFailHint.value.evidence_stage]}】证据
+                    ⬆️ 去补录【{STAGE_NAMES[batchFailHint.value.evidence_stage as EvidenceStage]}】证据
                   </button>
                 )}
                 {(batchFailHint.value.error_type === 'version_conflict' || batchFailHint.value.current_version) && (
@@ -338,7 +338,7 @@ export default component$(() => {
         </div>
       )}
 
-      {o.warning_level === 'overdue' && detail.value && (
+      {o && o.warning_level === 'overdue' && detail.value && (
         <div class="card" style={{
           borderLeft: `4px solid ${detail.value.overdue_status?.fixed ? '#16a34a' : '#dc2626'}`,
           background: detail.value.overdue_status?.fixed ? '#f0fdf4' : '#fff5f5',
@@ -386,7 +386,8 @@ export default component$(() => {
                   noteTag.value = 'overdue_reminder';
                   noteText.value = '已电话/当面联系申请人催还，承诺X月X日前归还并补充说明';
                   app.showToast('已填入催还模板，请修改后提交', 'info');
-                  document.querySelector('#note-input')?.focus();
+                  const el = document.querySelector('#note-input') as HTMLInputElement | null;
+                  el?.focus();
                 }}>
                   📌 快捷加催还记录
                 </button>
@@ -454,7 +455,7 @@ export default component$(() => {
 
             <div class="card">
               <h3 class="card-title">🔗 四阶段证据链</h3>
-              {(['borrow', 'usage', 'return', 'overdue'] as const).map(stage => (
+              {(STAGE_VALUES as EvidenceStage[]).map(stage => (
                 <div key={stage} class={`evidence-block ${stage}`}>
                   <div class="title">
                     <div>
@@ -463,15 +464,15 @@ export default component$(() => {
                         {hasEvidence(stage) ? (
                           <span style={{ color: '#16a34a' }}>✅ 已上传</span>
                         ) : (
-                          <span style={{ color: stage === 'overdue' && o?.warning_level !== 'overdue' ? '#94a3b8' : '#dc2626' }}>
-                            {stage === 'overdue' && o?.warning_level !== 'overdue' ? '⚠️ 非逾期单无需上传' : '❌ 缺少证据'}
+                          <span style={{ color: stage === 'overdue' && (!detail.value || detail.value.order.warning_level !== 'overdue') ? '#94a3b8' : '#dc2626' }}>
+                            {stage === 'overdue' && (!detail.value || detail.value.order.warning_level !== 'overdue') ? '⚠️ 非逾期单无需上传' : '❌ 缺少证据'}
                           </span>
                         )}
                       </span>
                     </div>
-                    {!isArchived && !(stage === 'overdue' && o?.warning_level !== 'overdue') && (
+                    {!isArchived && !(stage === 'overdue' && (!detail.value || detail.value.order.warning_level !== 'overdue')) && (
                       <button class="sm" onClick$={() => openUpload(stage)}>
-                        上传{stage === 'borrow' ? '借用申请' : stage === 'usage' ? '使用登记' : stage === 'return' ? '归还验收' : '逾期说明'}
+                        上传{STAGE_NAMES[stage]}
                       </button>
                     )}
                   </div>

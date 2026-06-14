@@ -320,9 +320,48 @@ app.get('/api/orders/:id', authMiddleware, (req, res) => {
       message: `越权访问：当前角色无权查看状态为[${full.order.status_name}]的单据`,
     });
   }
-  full.can_actions = computeAllowedActions(full.order, req.user);
-  full.view_role = userRole;
-  res.json({ code: 0, data: full });
+  const safeData = {
+    order: full.order,
+    attachments: full.attachments || [],
+    records: (full.records || []).map(r => ({
+      id: r.id,
+      order_id: r.order_id,
+      from_status: r.from_status || null,
+      to_status: r.to_status,
+      action: r.action,
+      action_name: r.action_name || ACTION_NAMES[r.action] || r.action,
+      actor_id: r.actor_id,
+      actor_name: r.actor_name,
+      actor_role: r.actor_role,
+      actor_role_name: r.actor_role_name || ROLE_NAMES[r.actor_role] || r.actor_role,
+      comment: r.comment || null,
+      evidence_stage: r.evidence_stage || null,
+      exception_reason: r.exception_reason || null,
+      created_at: r.created_at,
+      version_after: Number(r.version_after || 0),
+      actor_department: r.actor_department || undefined,
+    })),
+    notes: (full.notes || []).map(n => ({
+      id: n.id,
+      order_id: n.order_id,
+      note: n.note,
+      tag: n.tag || null,
+      exception_reason: n.exception_reason || null,
+      created_by: n.created_by,
+      created_at: n.created_at,
+      created_name: n.created_name || undefined,
+      created_role: n.created_role || undefined,
+    })),
+    creator: full.creator || undefined,
+    can_actions: computeAllowedActions(full.order, req.user),
+    view_role: userRole,
+    overdue_status: {
+      has_attachment: !!(full.overdue_status && full.overdue_status.has_attachment),
+      has_reminder_note: !!(full.overdue_status && full.overdue_status.has_reminder_note),
+      fixed: !!(full.overdue_status && full.overdue_status.fixed),
+    },
+  };
+  res.json({ code: 0, data: safeData });
 });
 
 function computeAllowedActions(order, user) {
@@ -482,10 +521,53 @@ app.post('/api/orders/:id/action', authMiddleware, (req, res) => {
   });
   tx();
 
+  const full = getFullOrder(id);
+  const finalData = {
+    order: full.order,
+    attachments: full.attachments || [],
+    records: (full.records || []).map(r => ({
+      id: r.id,
+      order_id: r.order_id,
+      from_status: r.from_status || null,
+      to_status: r.to_status,
+      action: r.action,
+      action_name: r.action_name || ACTION_NAMES[r.action] || r.action,
+      actor_id: r.actor_id,
+      actor_name: r.actor_name,
+      actor_role: r.actor_role,
+      actor_role_name: r.actor_role_name || ROLE_NAMES[r.actor_role] || r.actor_role,
+      comment: r.comment || null,
+      evidence_stage: r.evidence_stage || null,
+      exception_reason: r.exception_reason || null,
+      created_at: r.created_at,
+      version_after: Number(r.version_after || 0),
+      actor_department: r.actor_department || undefined,
+    })),
+    notes: (full.notes || []).map(n => ({
+      id: n.id,
+      order_id: n.order_id,
+      note: n.note,
+      tag: n.tag || null,
+      exception_reason: n.exception_reason || null,
+      created_by: n.created_by,
+      created_at: n.created_at,
+      created_name: n.created_name || undefined,
+      created_role: n.created_role || undefined,
+    })),
+    creator: full.creator || undefined,
+    can_actions: computeAllowedActions(full.order, req.user),
+    view_role: req.user.role,
+    overdue_status: {
+      has_attachment: !!(full.overdue_status && full.overdue_status.has_attachment),
+      has_reminder_note: !!(full.overdue_status && full.overdue_status.has_reminder_note),
+      fixed: !!(full.overdue_status && full.overdue_status.fixed),
+    },
+  };
+
   res.json({
     code: 0,
     message: `动作[${ACTION_NAMES[action] || action}]执行成功`,
-    data: getFullOrder(id),
+    data: finalData,
   });
 });
 

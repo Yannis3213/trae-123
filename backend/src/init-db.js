@@ -145,7 +145,7 @@ function seed() {
       o.id, o.order_no, o.applicant, o.department, o.instrument_name, o.instrument_model,
       o.serial_no, o.quantity, o.purpose, o.borrow_date, o.expected_return_date,
       o.status, o.current_handler_role, o.current_handler_id, o.created_by,
-      now, now, o.version, o.is_overdue || 0, o.warning_level, o.overdue_reason || null, 0
+      now, now, o.version, o.is_overdue || 0, o.warning_level, o.overdue_reason || null, o.overdue_fixed || 0
     );
   }
   console.log('✅ 仪器借用单初始化完成');

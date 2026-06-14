@@ -51,10 +51,33 @@ export interface BorrowOrder {
   overdue_fixed: 0 | 1;
 }
 
+export type EvidenceStage = 'borrow' | 'usage' | 'return' | 'overdue';
+
+export const STAGE_VALUES: EvidenceStage[] = ['borrow', 'usage', 'return', 'overdue'];
+
+export interface ProcessingRecord {
+  id: string;
+  order_id: string;
+  from_status: string | null;
+  to_status: string;
+  action: string;
+  action_name: string;
+  actor_id: string;
+  actor_name: string;
+  actor_role: string;
+  actor_role_name: string;
+  comment: string | null;
+  evidence_stage: EvidenceStage | null;
+  exception_reason: string | null;
+  created_at: string;
+  version_after: number;
+  actor_department?: string;
+}
+
 export interface Attachment {
   id: string;
   order_id: string;
-  stage: 'borrow' | 'usage' | 'return' | 'overdue';
+  stage: EvidenceStage;
   file_name: string;
   file_type: string;
   file_url: string;
@@ -111,12 +134,22 @@ export interface BatchResult {
   total: number;
   success: number;
   failed: number;
-  results: {
+  action?: string;
+  results: Array<{
     id: string;
     order_no?: string;
     success: boolean;
     reason: string;
-  }[];
+    error_type?: string | null;
+    evidence_stage?: EvidenceStage | null;
+    missing_items?: string[] | null;
+    overdue_status?: OverdueStatus | null;
+    current_status?: string | null;
+    current_version?: number | null;
+    current_warning?: string | null;
+    new_status?: string | null;
+    new_version?: number | null;
+  }>;
 }
 
 const TOKEN_KEY = 'lab_borrow_token';

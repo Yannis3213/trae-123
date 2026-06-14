@@ -188,7 +188,9 @@ SELECT COUNT(*) FROM audit_notes WHERE order_id = ? AND tag = 'overdue_reminder'
 
 ## 🔌 主要 API 清单
 
-基础路径：`http://localhost:81010/api`，请求头需携带 `Authorization: Bearer <token>`
+基础路径：`/api`（通过 Vite 代理转发到 `http://localhost:51010/api`，实际服务端口 `51010`）
+
+请求头需携带：`Authorization: Bearer <token>`
 
 | Method | Path | 说明 |
 |--------|------|-----|
@@ -196,25 +198,28 @@ SELECT COUNT(*) FROM audit_notes WHERE order_id = ? AND tag = 'overdue_reminder'
 | GET | `/auth/me` | 获取当前用户 |
 | GET | `/orders` | 借用单列表（按角色过滤，支持 keyword/status/warning_level/department/handler 筛选） |
 | GET | `/orders/dashboard` | 统计卡片数据（按预警等级、按状态、按处理角色） |
-| GET | `/orders/:id` | 借用单详情（含附件、处理记录、允许的动作列表） |
+| GET | `/orders/:id` | 借用单详情（含附件/处理记录/审计备注/允许的动作列表/逾期补正状态） |
 | POST | `/orders` | 登记员创建借用单 |
 | **POST** | **`/orders/:id/action`** | **核心：状态流转动作**，body 需传 `{ action, comment, version, exception_reason? }` |
 | **POST** | **`/orders/batch-action`** | **批量处理**，body `{ ids: [{id,version}], action, comment }`，逐条校验并返回成功/失败明细 |
-| POST | `/orders/:id/attachments` | 上传附件（按 stage 校验所属角色权限） |
+| POST | `/orders/:id/attachments` | 上传附件（`stage ∈ {borrow, usage, return, overdue}`，按 stage 校验所属角色权限） |
 | DELETE | `/attachments/:id` | 删除附件（仅本人上传+未归档） |
-| POST | `/orders/:id/notes` | 添加审计备注 |
+| POST | `/orders/:id/notes` | 添加审计备注（支持 `tag ∈ {overdue_reminder, correction_note, general}` 和 `exception_reason`） |
 
 ---
 
-## 🔗 三阶段证据链联动
+## 🔗 四阶段证据链联动
 
-状态机强制证据与动作联动：
+状态机强制证据与动作联动，`attachments.stage` / `processing_records.evidence_stage` ∈ `{borrow, usage, return, overdue}`：
 
 | 证据阶段 | 负责角色 | 对应动作 | 缺少时 |
 |---------|---------|---------|-------|
-| **借用申请** `stage=borrow` | 仪器借用登记员 | submit / resubmit | 后端 422 拦截 |
-| **使用登记** `stage=usage` | 仪器借用登记员 | submit_usage | 后端 422 拦截 |
-| **归还验收** `stage=return` | 仪器借用审核主管 | submit_return / archive 前 | 后端 422 拦截 |
+| **借用申请** `stage=borrow` | 仪器借用登记员 | submit / resubmit / verify_pass / review_pass | 后端 422 `missing_evidence` 拦截 |
+| **使用登记** `stage=usage` | 仪器借用登记员 | submit_usage | 后端 422 `missing_evidence` 拦截 |
+| **归还验收** `stage=return` | 仪器借用审核主管 | submit_return / archive 前 | 后端 422 `missing_evidence` 拦截 |
+| **逾期补正** `stage=overdue` + 催还备注 `tag=overdue_reminder` | 审核主管 / 复核负责人 | 任何逾期单据的推进动作前 | 后端 422 `overdue_block` 拦截 + 返回 `missing_items` 和 `overdue_status` |
+
+> 💡 逾期补正判定 = **存在 `stage=overdue` 的附件** **AND** **存在 `tag=overdue_reminder` 的审计备注**。满足后 `borrow_orders.overdue_fixed=1`，动作正常放行。
 
 ---
 
@@ -252,7 +257,7 @@ trae-123-10/
 │   ├── src/
 │   │   ├── server.js          # Express 主服务，监听 51010
 │   │   ├── db.js              # SQLite 初始化 (better-sqlite3)
-│   │   ├── init-db.js         # 种子数据（4类演示单据 + 3个用户 + 附件 + 时间线）
+│   │   ├── init-db.js         # 种子数据（5类演示单据 + 3个用户 + 四阶段附件 + 时间线 + 审计备注）
 │   │   ├── constants.js       # 角色/状态/动作/状态机
 │   │   └── middleware.js      # JWT 鉴权 + 权限/状态/版本/证据校验
 │   └── data/lab-borrow.db     # 首次 init-db 后生成
