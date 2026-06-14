@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onMount } from "solid-js";
+import { createSignal, For, Show, onMount, onCleanup } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import Layout from "~/components/Layout";
 import { apiRequest, useAuth, onRefresh } from "~/api";
@@ -29,14 +29,20 @@ export default function Batches() {
     }
     load();
 
-    onRefresh("batches", () => {
+    const offRefresh = onRefresh("batches", () => {
       load();
     });
 
-    document.addEventListener("visibilitychange", () => {
+    const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         load();
       }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    onCleanup(() => {
+      offRefresh();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     });
   });
 

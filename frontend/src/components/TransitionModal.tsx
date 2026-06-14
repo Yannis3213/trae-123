@@ -239,7 +239,10 @@ export function TransitionModal(props: TransitionModalProps) {
               onClick={() => {
                 const failed = bulkResults()
                   .filter((r) => !r.success)
-                  .map((r) => ({ id: r.id, record_no: r.record_no, version: (r as any).version || 1 }));
+                  .map((r) => {
+                    const v = (r as any).version;
+                    return { id: r.id, record_no: r.record_no, version: typeof v === "number" ? v : 1 };
+                  });
                 setDone(false);
                 setError("");
                 setBulkResults([]);

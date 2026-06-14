@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onMount } from "solid-js";
+import { createSignal, For, Show, onMount, onCleanup } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import Layout from "~/components/Layout";
 import { apiRequest, apiFormRequest, useAuth, emitRefresh, onRefresh } from "~/api";
@@ -78,14 +78,20 @@ export default function RecordDetail() {
     }
     loadRecord();
 
-    onRefresh("records", () => {
+    const offRefresh = onRefresh("records", () => {
       loadRecord();
     });
 
-    document.addEventListener("visibilitychange", () => {
+    const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         loadRecord();
       }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    onCleanup(() => {
+      offRefresh();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     });
   });
 

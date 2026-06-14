@@ -611,8 +611,8 @@ async def import_batch(request: Request):
         ).fetchone()["cnt"] if is_append else 0
 
         for idx_in_req, data in enumerate(records_data):
-            absolute_row_idx = import_offset + idx_in_req
-            record_no = data.get("record_no") or f"FJ{datetime.now().strftime('%Y%m%d%H%M%S')}{absolute_row_idx:03d}"
+            absolute_row_idx = import_offset + idx_in_req + 1
+            record_no = data.get("record_no") or f"FJ{datetime.now().strftime('%Y%m%d%H%M%S')}{(absolute_row_idx - 1):03d}"
             sample_code = data.get("sample_code", "")
             sample_name = data.get("sample_name", "")
 
@@ -647,29 +647,46 @@ async def import_batch(request: Request):
                 continue
 
             existing_by_no = conn.execute(
-                "SELECT id, record_no, batch_no, status FROM review_records WHERE record_no = ?", (record_no,)
+                "SELECT * FROM review_records WHERE record_no = ?", (record_no,)
             ).fetchone()
 
             if existing_by_no:
                 if data.get("overwrite") is True:
+                    old_batch = existing_by_no["batch_no"]
+                    old_materials_complete = existing_by_no["materials_complete"]
+                    new_materials_complete = int(data.get("materials_complete", 1))
+                    if new_materials_complete == 0:
+                        new_missing = "复检申请表、原始检测报告、样品留样记录、检测标准依据"
+                    else:
+                        new_missing = None
                     conn.execute(
                         """UPDATE review_records
                            SET sample_name=?, sample_code=?, applicant=?, inspection_type=?, original_result=?,
+                               batch_no=?, source=?, materials_complete=?, missing_materials=?,
                                version=version+1, updated_at=CURRENT_TIMESTAMP, remark=COALESCE(remark, '') || ?
                            WHERE id=?""",
                         (data["sample_name"], data["sample_code"], data.get("applicant", ""),
                          data["inspection_type"], data["original_result"],
+                         batch_no, source, new_materials_complete, new_missing,
                          f" | 批次 {batch_no} 覆盖更新（{datetime.now().strftime('%Y-%m-%d %H:%M')}）",
                          existing_by_no["id"]),
                     )
                     log_action(conn, existing_by_no["id"], "批量导入-覆盖更新",
                                existing_by_no["status"], existing_by_no["status"], user, "success",
-                               note=f"批次: {batch_no}, 覆盖记录: {record_no}")
-                    insert_batch_item("success", f"覆盖已有记录（原批次: {existing_by_no['batch_no']}）",
-                                      existing_by_no["id"], {"action": "overwrite", "old_batch": existing_by_no["batch_no"]})
+                               note=f"批次: {batch_no}, 覆盖记录: {record_no}, 原批次: {old_batch}")
+                    conn.execute(
+                        "INSERT INTO audit_notes (record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)",
+                        (existing_by_no["id"],
+                         f"[批量导入覆盖] 批次 {batch_no} 覆盖原批次 {old_batch} 的数据；"
+                         f"batch_no: {old_batch}→{batch_no}, source→{source}, "
+                         f"materials_complete: {old_materials_complete}→{new_materials_complete}",
+                         user["username"], user["role"]),
+                    )
+                    insert_batch_item("success", f"覆盖已有记录（原批次: {old_batch}）",
+                                      existing_by_no["id"], {"action": "overwrite", "old_batch": old_batch})
                     results.append({"row": absolute_row_idx, "success": True, "record_no": record_no,
                                     "sample_code": sample_code, "id": existing_by_no["id"],
-                                    "note": f"覆盖已存在记录（原批次: {existing_by_no['batch_no']}）",
+                                    "note": f"覆盖已存在记录（原批次: {old_batch}）",
                                     "action": "overwrite"})
                     continue
                 else:
