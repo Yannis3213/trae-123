@@ -181,9 +181,10 @@ def write_process_log(record_id, action, from_status, to_status, operator_id, op
             ip=request.remote_addr if request else None
         )
         db.session.add(log)
-        return True
+        db.session.flush()
+        return log.id
     except Exception:
-        return False
+        return None
 
 
 def write_audit_note(record_id, auditor_id, auditor_role, audit_status, comment='', evidence_checked=0):
@@ -197,9 +198,10 @@ def write_audit_note(record_id, auditor_id, auditor_role, audit_status, comment=
             evidence_checked=evidence_checked
         )
         db.session.add(note)
-        return True
+        db.session.flush()
+        return note.id
     except Exception:
-        return False
+        return None
 
 
 def get_next_handler(target_status):
@@ -231,9 +233,9 @@ def allowed_file(filename, allowed_extensions):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in allowed_extensions
 
 
-def compute_allowed_actions(record, user):
+def compute_allowed_actions(record, user, role_view=None):
     current_status = record.status
-    user_role = user.role
+    user_role = role_view if role_view in ['breeder', 'vet', 'manager'] else user.role
     user_id = user.id
     allowed = []
     disallowed = []
@@ -249,10 +251,10 @@ def compute_allowed_actions(record, user):
             if target == 'abnormal' and user_role == 'manager':
                 pass
             else:
-                reasons.append(f'需要角色 {required_role} 处理，当前角色为 {user_role}')
+                reasons.append(f'需要角色 {required_role} 处理，当前视角角色为 {user_role}')
         if record.current_handler and record.current_handler != user_id:
             if target != 'abnormal' or user_role != 'manager':
-                reasons.append('您不是当前处理人')
+                reasons.append(f'您（ID:{user_id}）不是当前处理人（ID:{record.current_handler}）')
         ok_ev, ev_err = validate_required_evidence(record.id, target)
         if not ok_ev:
             reasons.append(ev_err)

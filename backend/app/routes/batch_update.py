@@ -30,6 +30,7 @@ def batch_update():
         return error_response('400', '缺少 target_status 字段')
 
     user = request.current_user
+    role_view = data.get('role_view') if data else None
 
     if not items:
         items = [{'id': rid} for rid in ids]
@@ -77,7 +78,7 @@ def batch_update():
 
             current_status = record.status
 
-            allowed_actions, disallowed_actions = compute_allowed_actions(record, user)
+            allowed_actions, disallowed_actions = compute_allowed_actions(record, user, role_view)
 
             ok, err = validate_version(record.version, submitted_version)
             if not ok:

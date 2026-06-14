@@ -227,6 +227,8 @@ class ImportRecord(db.Model):
     conflict_flag = db.Column(db.Integer, default=0)
     duplicate_flag = db.Column(db.Integer, default=0)
     override_flag = db.Column(db.Integer, default=0)
+    process_log_id = db.Column(db.Integer)
+    audit_note_id = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     def to_dict(self):
@@ -240,5 +242,7 @@ class ImportRecord(db.Model):
             'conflict_flag': self.conflict_flag,
             'duplicate_flag': self.duplicate_flag,
             'override_flag': self.override_flag,
+            'process_log_id': self.process_log_id,
+            'audit_note_id': self.audit_note_id,
             'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S') if self.created_at else None
         }

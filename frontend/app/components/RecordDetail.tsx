@@ -79,12 +79,12 @@ export default function RecordDetail({ recordId }: RecordDetailProps) {
 
   useEffect(() => {
     fetchData();
-  }, [recordId]);
+  }, [recordId, currentRole]);
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      const data = await api.getRecord(recordId);
+      const data = await api.getRecord(recordId, { role_view: currentRole });
       setRecord(data as any);
     } catch (e: any) {
       showToast(e.message || "加载失败", "error");

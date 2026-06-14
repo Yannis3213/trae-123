@@ -56,7 +56,7 @@ def list_records():
     items_data = []
     for r in items:
         rd = r.to_dict()
-        allowed, disallowed = compute_allowed_actions(r, user)
+        allowed, disallowed = compute_allowed_actions(r, user, role_view)
         rd['allowed_actions'] = allowed
         rd['disallowed_actions'] = disallowed
         items_data.append(rd)
@@ -159,7 +159,7 @@ def get_record(record_id):
     result['audit_notes'] = [n.to_dict() for n in audit_notes]
     result['plan'] = plan.to_dict() if plan else None
 
-    allowed, disallowed = compute_allowed_actions(record, user)
+    allowed, disallowed = compute_allowed_actions(record, user, request.args.get('role_view'))
     result['allowed_actions'] = allowed
     result['disallowed_actions'] = disallowed
 

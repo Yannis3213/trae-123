@@ -31,6 +31,28 @@ export default function BatchImportPage() {
   const [showResult, setShowResult] = useState(false);
   const [history, setHistory] = useState<ImportBatch[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [expandedBatchId, setExpandedBatchId] = useState<number | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailRecords, setDetailRecords] = useState<any[]>([]);
+
+  const toggleExpand = async (batchId: number) => {
+    if (expandedBatchId === batchId) {
+      setExpandedBatchId(null);
+      setDetailRecords([]);
+      return;
+    }
+    setExpandedBatchId(batchId);
+    setDetailLoading(true);
+    try {
+      const res = await api.getImportBatch(batchId);
+      setDetailRecords(res.records || []);
+    } catch (e: any) {
+      showToast(e.message || "加载明细失败", "error");
+      setDetailRecords([]);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchHistory();
@@ -270,6 +292,7 @@ export default function BatchImportPage() {
             <table className="w-full">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
+                  <th className="w-10 px-3 py-3"></th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">批次号</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">来源</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">文件名</th>
@@ -285,43 +308,167 @@ export default function BatchImportPage() {
               <tbody>
                 {history.map((h) => {
                   const diff = parseRemark(h.remark);
+                  const isExpanded = expandedBatchId === h.id;
                   return (
-                    <tr key={h.id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
-                      <td className="px-4 py-3 text-sm font-mono text-gray-700">{h.batchNo}</td>
-                      <td className="px-4 py-3 text-sm text-gray-700">{diff.source !== "-" ? diff.source : h.source || "-"}</td>
-                      <td className="px-4 py-3 text-sm text-gray-700">{h.fileName || "-"}</td>
-                      <td className="px-4 py-3 text-sm text-gray-700 text-center font-medium">{h.totalCount ?? "-"}</td>
-                      <td className="px-4 py-3 text-sm text-green-600 text-center font-medium">{h.successCount ?? "-"}</td>
-                      <td className="px-4 py-3 text-sm text-red-600 text-center font-medium">{h.failCount ?? "-"}</td>
-                      <td className="px-4 py-3 text-sm text-center font-medium">
-                        {diff.duplicate > 0 ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-700">
-                            {diff.duplicate}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400">0</span>
+                    <>
+                      <tr
+                        key={h.id}
+                        className={clsx(
+                          "border-b border-gray-100 last:border-0 hover:bg-gray-50 cursor-pointer transition-colors",
+                          isExpanded && "bg-blue-50/40"
                         )}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-center font-medium">
-                        {diff.conflict > 0 ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
-                            {diff.conflict}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400">0</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-center font-medium">
-                        {diff.override > 0 ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">
-                            {diff.override}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400">0</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-gray-500">{formatDate(h.importedAt)}</td>
-                    </tr>
+                        onClick={() => toggleExpand(h.id)}
+                      >
+                        <td className="px-3 py-3 w-10">
+                          <svg
+                            className={clsx(
+                              "w-4 h-4 text-gray-400 transition-transform",
+                              isExpanded && "rotate-90 text-blue-500"
+                            )}
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                          >
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                          </svg>
+                        </td>
+                        <td className="px-4 py-3 text-sm font-mono text-gray-700">{h.batchNo}</td>
+                        <td className="px-4 py-3 text-sm text-gray-700">{diff.source !== "-" ? diff.source : h.source || "-"}</td>
+                        <td className="px-4 py-3 text-sm text-gray-700">{h.fileName || "-"}</td>
+                        <td className="px-4 py-3 text-sm text-gray-700 text-center font-medium">{h.totalCount ?? "-"}</td>
+                        <td className="px-4 py-3 text-sm text-green-600 text-center font-medium">{h.successCount ?? "-"}</td>
+                        <td className="px-4 py-3 text-sm text-red-600 text-center font-medium">{h.failCount ?? "-"}</td>
+                        <td className="px-4 py-3 text-sm text-center font-medium">
+                          {diff.duplicate > 0 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-700">
+                              {diff.duplicate}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-center font-medium">
+                          {diff.conflict > 0 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                              {diff.conflict}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-center font-medium">
+                          {diff.override > 0 ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">
+                              {diff.override}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-500">{formatDate(h.importedAt)}</td>
+                      </tr>
+                      {isExpanded && (
+                        <tr key={`detail-${h.id}`} className="border-b border-gray-100 bg-gray-50/50">
+                          <td colSpan={11} className="px-6 py-4">
+                            <div className="mb-3 flex items-center justify-between">
+                              <p className="text-sm font-medium text-gray-700">批次明细记录</p>
+                              {detailLoading && <span className="text-xs text-gray-400">加载中...</span>}
+                            </div>
+                            {!detailLoading && detailRecords.length === 0 && (
+                              <p className="text-sm text-gray-400 text-center py-4">暂无明细</p>
+                            )}
+                            {!detailLoading && detailRecords.length > 0 && (
+                              <div className="border border-gray-200 rounded-lg overflow-hidden">
+                                <table className="w-full text-sm">
+                                  <thead className="bg-gray-100/80 border-b border-gray-200">
+                                    <tr>
+                                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 w-16">#</th>
+                                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600">记录编号</th>
+                                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 w-20">状态</th>
+                                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 w-32">差异标记</th>
+                                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600 w-36">留痕编号</th>
+                                      <th className="px-3 py-2 text-left text-xs font-semibold text-gray-600">失败原因 / 消息</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {detailRecords.map((r, i) => (
+                                      <tr
+                                        key={r.id || i}
+                                        className={clsx(
+                                          "border-b border-gray-100 last:border-0 align-top",
+                                          r.status !== "success" && "bg-red-50/30"
+                                        )}
+                                      >
+                                        <td className="px-3 py-2 text-gray-500">{i + 1}</td>
+                                        <td className="px-3 py-2 font-mono text-xs text-gray-700">{r.recordNo || r.record_no || "-"}</td>
+                                        <td className="px-3 py-2">
+                                          {r.status === "success" ? (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-green-100 text-green-700 border border-green-200">
+                                              成功
+                                            </span>
+                                          ) : (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-red-100 text-red-700 border border-red-200">
+                                              失败
+                                            </span>
+                                          )}
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          <div className="flex flex-wrap gap-1 min-h-[24px] items-center">
+                                            {r.duplicateFlag || r.duplicate_flag ? (
+                                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border bg-orange-100 text-orange-700 border-orange-200">
+                                                重复
+                                              </span>
+                                            ) : null}
+                                            {r.conflictFlag || r.conflict_flag ? (
+                                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border bg-red-100 text-red-700 border-red-200">
+                                                冲突
+                                              </span>
+                                            ) : null}
+                                            {r.overrideFlag || r.override_flag ? (
+                                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border bg-purple-100 text-purple-700 border-purple-200">
+                                                覆盖
+                                              </span>
+                                            ) : null}
+                                            {!(r.duplicateFlag || r.duplicate_flag) && !(r.conflictFlag || r.conflict_flag) && !(r.overrideFlag || r.override_flag) && (
+                                              <span className="text-xs text-gray-400">-</span>
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          <div className="space-y-0.5">
+                                            {r.processLogId || r.process_log_id ? (
+                                              <p className="font-mono text-[11px] text-gray-700">
+                                                <span className="text-gray-400">LOG#</span>{r.processLogId || r.process_log_id}
+                                              </p>
+                                            ) : (
+                                              <p className="text-[11px] text-gray-400">LOG#-</p>
+                                            )}
+                                            {r.auditNoteId || r.audit_note_id ? (
+                                              <p className="font-mono text-[11px] text-gray-700">
+                                                <span className="text-gray-400">AUD#</span>{r.auditNoteId || r.audit_note_id}
+                                              </p>
+                                            ) : null}
+                                          </div>
+                                        </td>
+                                        <td className="px-3 py-2">
+                                          {r.errorMsg || r.error_msg ? (
+                                            <p className="text-red-600 break-all whitespace-pre-line text-xs leading-relaxed">
+                                              {r.errorMsg || r.error_msg}
+                                            </p>
+                                          ) : (
+                                            <p className="text-green-700 text-xs">导入成功</p>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   );
                 })}
               </tbody>

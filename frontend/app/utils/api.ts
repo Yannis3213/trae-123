@@ -100,8 +100,14 @@ export const api = {
       body: JSON.stringify(record),
     }),
 
-  getRecord: (id: string | number) =>
-    request<ImmuneRecord & { attachments: Evidence[]; process_logs: ProcessLog[]; audit_notes: AuditNote[]; plan: ImmunePlan | null }>(`/records/${id}`),
+  getRecord: (id: string | number, params: { role_view?: string } = {}) => {
+    const searchParams = new URLSearchParams();
+    if (params.role_view) searchParams.set("role_view", params.role_view);
+    const qs = searchParams.toString();
+    return request<ImmuneRecord & { attachments: Evidence[]; process_logs: ProcessLog[]; audit_notes: AuditNote[]; plan: ImmunePlan | null }>(
+      `/records/${id}${qs ? `?${qs}` : ""}`
+    );
+  },
 
   updateRecord: (id: string | number, record: Partial<ImmuneRecord>) =>
     request<ImmuneRecord>(`/records/${id}`, {

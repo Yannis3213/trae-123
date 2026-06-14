@@ -5,11 +5,11 @@ from datetime import datetime
 from io import StringIO
 from flask import Blueprint, request, current_app
 from app import db
-from app.models import ImmuneRecord, ImmunePlan, ImportBatch, ImportRecord, User, ProcessLog
+from app.models import ImmuneRecord, ImmunePlan, ImportBatch, ImportRecord, User, ProcessLog, AuditNote
 from app.utils import (
     login_required, role_required, generate_batch_no,
     generate_record_no, get_next_handler, write_process_log,
-    paginate_query, error_response, success_response,
+    write_audit_note, paginate_query, error_response, success_response,
     compute_allowed_actions
 )
 
@@ -60,11 +60,17 @@ def batch_import():
 
     for idx, row in enumerate(rows):
         record_no = row.get('record_no', '').strip()
-        error_msg = None
         duplicate_flag = 0
         conflict_flag = 0
         override_flag = 0
         raw_data = json.dumps(row, ensure_ascii=False)
+        existing = None
+        conflict_record = None
+        record_to_update = None
+        update_reason = None
+        inoculate_date = None
+        log_id = None
+        note_id = None
 
         if not record_no:
             record_no = generate_record_no()
@@ -73,9 +79,21 @@ def batch_import():
             if existing:
                 duplicate_flag = 1
                 if not override:
-                    override_flag = 0
                     error_msg = f'记录编号 {record_no} 已存在，未启用覆盖模式'
                     fail_count += 1
+                    try:
+                        log_id = write_process_log(
+                            existing.id, 'batch_import_dup_blocked',
+                            existing.status, existing.status,
+                            user.id, user.role, existing.current_handler,
+                            f'批量导入重复被拦截|记录:{record_no}|批次:{batch_no}'
+                        )
+                        note_id = write_audit_note(
+                            existing.id, user.id, user.role, 'check_failed',
+                            f'重复被拦截|原因:{error_msg}|批次:{batch_no}', 0
+                        )
+                    except Exception:
+                        pass
                     import_record = ImportRecord(
                         batch_id=batch.id,
                         record_no=record_no,
@@ -84,7 +102,9 @@ def batch_import():
                         error_msg=error_msg,
                         duplicate_flag=duplicate_flag,
                         conflict_flag=conflict_flag,
-                        override_flag=override_flag
+                        override_flag=override_flag,
+                        process_log_id=log_id,
+                        audit_note_id=note_id
                     )
                     db.session.add(import_record)
                     results.append({
@@ -93,14 +113,18 @@ def batch_import():
                         'success': False,
                         'error': error_msg,
                         'flags': {
-                            'duplicate': duplicate_flag == 1,
-                            'conflict': conflict_flag == 1,
-                            'override': override_flag == 1
-                        }
+                            'duplicate': True,
+                            'conflict': False,
+                            'override': False
+                        },
+                        'process_log_id': log_id,
+                        'audit_note_id': note_id
                     })
                     continue
                 else:
                     override_flag = 1
+                    record_to_update = existing
+                    update_reason = 'dup_override'
 
         ear_tag = row.get('ear_tag', '').strip()
         vaccine_name = row.get('vaccine_name', '').strip()
@@ -109,18 +133,32 @@ def batch_import():
         if ear_tag and vaccine_name and inoculate_date_str:
             try:
                 inoculate_date = datetime.strptime(inoculate_date_str, '%Y-%m-%d').date()
-                conflict = ImmuneRecord.query.filter(
+                exclude_id = existing.id if existing else 0
+                conflict_record = ImmuneRecord.query.filter(
                     ImmuneRecord.ear_tag == ear_tag,
                     ImmuneRecord.vaccine_name == vaccine_name,
                     ImmuneRecord.inoculate_date == inoculate_date,
                     ImmuneRecord.is_deleted == 0,
-                    ImmuneRecord.record_no != record_no if duplicate_flag else True
+                    ImmuneRecord.id != exclude_id
                 ).first()
-                if conflict:
+                if conflict_record:
                     conflict_flag = 1
                     if not override:
                         error_msg = f'耳标 {ear_tag} + 疫苗 {vaccine_name} + 接种日期 {inoculate_date_str} 冲突'
                         fail_count += 1
+                        try:
+                            log_id = write_process_log(
+                                conflict_record.id, 'batch_import_conflict_blocked',
+                                conflict_record.status, conflict_record.status,
+                                user.id, user.role, conflict_record.current_handler,
+                                f'批量导入冲突被拦截|记录:{record_no}|批次:{batch_no}'
+                            )
+                            note_id = write_audit_note(
+                                conflict_record.id, user.id, user.role, 'check_failed',
+                                f'冲突被拦截|原因:{error_msg}|批次:{batch_no}', 0
+                            )
+                        except Exception:
+                            pass
                         import_record = ImportRecord(
                             batch_id=batch.id,
                             record_no=record_no,
@@ -129,7 +167,9 @@ def batch_import():
                             error_msg=error_msg,
                             duplicate_flag=duplicate_flag,
                             conflict_flag=conflict_flag,
-                            override_flag=override_flag
+                            override_flag=override_flag,
+                            process_log_id=log_id,
+                            audit_note_id=note_id
                         )
                         db.session.add(import_record)
                         results.append({
@@ -139,11 +179,17 @@ def batch_import():
                             'error': error_msg,
                             'flags': {
                                 'duplicate': duplicate_flag == 1,
-                                'conflict': conflict_flag == 1,
+                                'conflict': True,
                                 'override': override_flag == 1
-                            }
+                            },
+                            'process_log_id': log_id,
+                            'audit_note_id': note_id
                         })
                         continue
+                    elif not record_to_update:
+                        override_flag = 1
+                        record_to_update = conflict_record
+                        update_reason = 'conflict_override'
             except ValueError:
                 pass
 
@@ -151,6 +197,23 @@ def batch_import():
         if not animal_type or not ear_tag or not vaccine_name:
             error_msg = '缺少必填字段: animal_type, ear_tag, vaccine_name'
             fail_count += 1
+            try:
+                affected_id = existing.id if existing else (conflict_record.id if conflict_record else 0)
+                affected_status = existing.status if existing else (conflict_record.status if conflict_record else None)
+                affected_handler = existing.current_handler if existing else (conflict_record.current_handler if conflict_record else None)
+                if affected_id:
+                    log_id = write_process_log(
+                        affected_id, 'batch_import_invalid',
+                        affected_status, affected_status,
+                        user.id, user.role, affected_handler,
+                        f'批量导入校验失败|记录:{record_no}|批次:{batch_no}'
+                    )
+                    note_id = write_audit_note(
+                        affected_id, user.id, user.role, 'check_failed',
+                        f'校验失败|原因:{error_msg}|批次:{batch_no}', 0
+                    )
+            except Exception:
+                pass
             import_record = ImportRecord(
                 batch_id=batch.id,
                 record_no=record_no,
@@ -159,7 +222,9 @@ def batch_import():
                 error_msg=error_msg,
                 duplicate_flag=duplicate_flag,
                 conflict_flag=conflict_flag,
-                override_flag=override_flag
+                override_flag=override_flag,
+                process_log_id=log_id,
+                audit_note_id=note_id
             )
             db.session.add(import_record)
             results.append({
@@ -171,41 +236,53 @@ def batch_import():
                     'duplicate': duplicate_flag == 1,
                     'conflict': conflict_flag == 1,
                     'override': override_flag == 1
-                }
+                },
+                'process_log_id': log_id,
+                'audit_note_id': note_id
             })
             continue
 
         try:
-            if override and duplicate_flag:
-                existing = ImmuneRecord.query.filter_by(record_no=record_no, is_deleted=0).first()
-                if existing:
-                    existing.animal_type = animal_type
-                    existing.ear_tag = ear_tag
-                    existing.vaccine_name = vaccine_name
-                    existing.inoculator = row.get('inoculator', '').strip() or None
-                    existing.batch_no = row.get('batch_no', '').strip() or None
-                    if row.get('inoculate_date', '').strip():
-                        try:
-                            existing.inoculate_date = datetime.strptime(row['inoculate_date'].strip(), '%Y-%m-%d').date()
-                        except ValueError:
-                            pass
-                    if row.get('next_date', '').strip():
-                        try:
-                            existing.next_date = datetime.strptime(row['next_date'].strip(), '%Y-%m-%d').date()
-                        except ValueError:
-                            pass
-                    if row.get('plan_no', '').strip():
-                        plan = ImmunePlan.query.filter_by(plan_no=row['plan_no'].strip()).first()
-                        if plan:
-                            existing.plan_id = plan.id
-                    existing.version += 1
-                    created_id = existing.id
+            inoculator = row.get('inoculator', '').strip() or None
+            vaccine_batch_no = row.get('batch_no', '').strip() or None
+            next_date_str = row.get('next_date', '').strip()
+            plan_no = row.get('plan_no', '').strip()
 
-                    write_process_log(
-                        created_id, 'batch_import_override', existing.status, existing.status,
-                        user.id, user.role, existing.current_handler,
-                        f'批量导入覆盖，批次号: {batch_no}'
-                    )
+            if record_to_update:
+                target = record_to_update
+                target.animal_type = animal_type
+                target.ear_tag = ear_tag
+                target.vaccine_name = vaccine_name
+                target.inoculator = inoculator
+                target.batch_no = vaccine_batch_no
+                if inoculate_date:
+                    target.inoculate_date = inoculate_date
+                if next_date_str:
+                    try:
+                        target.next_date = datetime.strptime(next_date_str, '%Y-%m-%d').date()
+                    except ValueError:
+                        pass
+                if plan_no:
+                    plan = ImmunePlan.query.filter_by(plan_no=plan_no).first()
+                    if plan:
+                        target.plan_id = plan.id
+                target.version += 1
+                created_id = target.id
+
+                action_label = '编号重复覆盖' if update_reason == 'dup_override' else '线上线下冲突覆盖'
+                log_action = 'batch_import_override' if update_reason == 'dup_override' else 'batch_import_conflict_override'
+                from_s = target.status
+                to_s = target.status
+
+                log_id = write_process_log(
+                    created_id, log_action, from_s, to_s,
+                    user.id, user.role, target.current_handler,
+                    f'批量导入覆盖（{action_label}）|记录:{record_no}|批次:{batch_no}'
+                )
+                note_id = write_audit_note(
+                    created_id, user.id, user.role, 'check_completed',
+                    f'批量导入覆盖|方式:{action_label}|记录:{record_no}|批次:{batch_no}', 1
+                )
             else:
                 breeder = User.query.filter_by(role='breeder').first()
                 handler_id = breeder.id if breeder else user.id
@@ -214,36 +291,37 @@ def batch_import():
                     animal_type=animal_type,
                     ear_tag=ear_tag,
                     vaccine_name=vaccine_name,
-                    inoculator=row.get('inoculator', '').strip() or None,
-                    batch_no=row.get('batch_no', '').strip() or None,
+                    inoculator=inoculator,
+                    batch_no=vaccine_batch_no,
                     status='pending_submit',
                     current_handler=handler_id,
                     created_by=handler_id,
                     version=1,
                     overdue_flag=0
                 )
-                if row.get('inoculate_date', '').strip():
+                if inoculate_date:
+                    new_record.inoculate_date = inoculate_date
+                if next_date_str:
                     try:
-                        new_record.inoculate_date = datetime.strptime(row['inoculate_date'].strip(), '%Y-%m-%d').date()
+                        new_record.next_date = datetime.strptime(next_date_str, '%Y-%m-%d').date()
                     except ValueError:
                         pass
-                if row.get('next_date', '').strip():
-                    try:
-                        new_record.next_date = datetime.strptime(row['next_date'].strip(), '%Y-%m-%d').date()
-                    except ValueError:
-                        pass
-                if row.get('plan_no', '').strip():
-                    plan = ImmunePlan.query.filter_by(plan_no=row['plan_no'].strip()).first()
+                if plan_no:
+                    plan = ImmunePlan.query.filter_by(plan_no=plan_no).first()
                     if plan:
                         new_record.plan_id = plan.id
                 db.session.add(new_record)
                 db.session.flush()
                 created_id = new_record.id
 
-                write_process_log(
+                log_id = write_process_log(
                     created_id, 'batch_import', None, 'pending_submit',
                     user.id, user.role, handler_id,
-                    f'批量导入，批次号: {batch_no}'
+                    f'批量导入新增|记录:{record_no}|批次:{batch_no}'
+                )
+                note_id = write_audit_note(
+                    created_id, user.id, user.role, 'pending_check',
+                    f'批量导入新增|记录:{record_no}|批次:{batch_no}', 0
                 )
 
             success_count += 1
@@ -254,7 +332,9 @@ def batch_import():
                 status='success',
                 duplicate_flag=duplicate_flag,
                 conflict_flag=conflict_flag,
-                override_flag=override_flag
+                override_flag=override_flag,
+                process_log_id=log_id,
+                audit_note_id=note_id
             )
             db.session.add(import_record)
             results.append({
@@ -266,12 +346,29 @@ def batch_import():
                     'duplicate': duplicate_flag == 1,
                     'conflict': conflict_flag == 1,
                     'override': override_flag == 1
-                }
+                },
+                'process_log_id': log_id,
+                'audit_note_id': note_id
             })
 
         except Exception as e:
             fail_count += 1
             error_msg = f'导入失败: {str(e)}'
+            try:
+                affected_id = record_to_update.id if record_to_update else (existing.id if existing else (conflict_record.id if conflict_record else 0))
+                affected_handler = record_to_update.current_handler if record_to_update else (existing.current_handler if existing else (conflict_record.current_handler if conflict_record else None))
+                if affected_id:
+                    log_id = write_process_log(
+                        affected_id, 'batch_import_error', None, None,
+                        user.id, user.role, affected_handler,
+                        f'批量导入异常|记录:{record_no}|错误:{str(e)}|批次:{batch_no}'
+                    )
+                    note_id = write_audit_note(
+                        affected_id, user.id, user.role, 'check_failed',
+                        f'批量导入异常|记录:{record_no}|错误:{str(e)}|批次:{batch_no}', 0
+                    )
+            except Exception:
+                pass
             import_record = ImportRecord(
                 batch_id=batch.id,
                 record_no=record_no,
@@ -280,7 +377,9 @@ def batch_import():
                 error_msg=error_msg,
                 duplicate_flag=duplicate_flag,
                 conflict_flag=conflict_flag,
-                override_flag=override_flag
+                override_flag=override_flag,
+                process_log_id=log_id,
+                audit_note_id=note_id
             )
             db.session.add(import_record)
             results.append({
@@ -292,7 +391,9 @@ def batch_import():
                     'duplicate': duplicate_flag == 1,
                     'conflict': conflict_flag == 1,
                     'override': override_flag == 1
-                }
+                },
+                'process_log_id': log_id,
+                'audit_note_id': note_id
             })
 
     batch.success_count = success_count

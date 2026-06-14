@@ -165,6 +165,8 @@ export type BatchImportResultItem = {
     conflict: boolean;
     override: boolean;
   };
+  processLogId?: number | null;
+  auditNoteId?: number | null;
 };
 
 export type BatchImportResult = {
@@ -190,6 +192,18 @@ export type ImportBatch = {
   importedAt?: string;
   status?: string;
   remark?: string;
+  records?: Array<{
+    id: number;
+    recordNo?: string;
+    status: string;
+    errorMsg?: string;
+    duplicateFlag: number;
+    conflictFlag: number;
+    overrideFlag: number;
+    processLogId?: number;
+    auditNoteId?: number;
+    createdAt?: string;
+  }>;
 };
 
 export type BatchUpdateResultItem = {
@@ -200,6 +214,13 @@ export type BatchUpdateResultItem = {
   toStatus?: RecordStatus | null;
   allowedActions?: AllowedAction[];
   disallowedActions?: AllowedAction[];
+  processLogId?: number | null;
+  auditNoteId?: number | null;
+  flags?: {
+    duplicate?: boolean;
+    conflict?: boolean;
+    override?: boolean;
+  };
 };
 
 export type BatchUpdateResult = {

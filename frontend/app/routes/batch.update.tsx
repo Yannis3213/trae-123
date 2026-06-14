@@ -165,6 +165,7 @@ export default function BatchUpdatePage() {
         target_status: targetStatus,
         common_comment: commonComment || undefined,
         items,
+        role_view: currentRole,
       };
       const res = await api.batchUpdate(payload);
       const results = res.results || [];
