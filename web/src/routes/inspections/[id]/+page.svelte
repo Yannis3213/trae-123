@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { userStore } from '$lib/stores';
   import {
     getInspectionDetail,
@@ -55,6 +55,7 @@
 
   let opinionInput = '';
   let processing = false;
+  let refreshTimer: number | null = null;
 
   $: id = $page.params.id;
 
@@ -346,6 +347,16 @@
       return;
     }
     await loadDetail();
+
+    refreshTimer = window.setInterval(() => {
+      loadDetail();
+    }, 30000);
+  });
+
+  onDestroy(() => {
+    if (refreshTimer) {
+      clearInterval(refreshTimer);
+    }
   });
 </script>
 

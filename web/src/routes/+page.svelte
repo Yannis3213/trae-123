@@ -340,6 +340,7 @@
               <th>供应商</th>
               <th>项目</th>
               <th>状态</th>
+              <th>版本</th>
               <th>当前处理人</th>
               <th>截止日期</th>
               <th>预警</th>
@@ -370,6 +371,7 @@
                     {statusDisplayNames[item.status]}
                   </span>
                 </td>
+                <td>v{item.version}</td>
                 <td>{item.current_handler_name || '-'}</td>
                 <td>{item.deadline ? formatDate(item.deadline) : '-'}</td>
                 <td>
@@ -392,7 +394,7 @@
             {/each}
             {#if inspections.length === 0}
               <tr>
-                <td colspan="12" class="empty-row">暂无数据</td>
+                <td colspan="13" class="empty-row">暂无数据</td>
               </tr>
             {/if}
           </tbody>

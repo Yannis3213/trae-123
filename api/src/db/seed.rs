@@ -218,6 +218,14 @@ fn seed_inspections(
         if no == "MI-2026-0006" || no == "MI-2026-0008" {
             seed_overdue_exception(conn, id, reviewer_id, reviewer_name)?;
         }
+
+        if no != "MI-2026-0001" && no != "MI-2026-0005" {
+            seed_attachments(conn, id, registrar_id, registrar_name, &no)?;
+        }
+
+        if no == "MI-2026-0005" {
+            seed_partial_attachments(conn, id, registrar_id, registrar_name)?;
+        }
     }
 
     Ok(())
@@ -494,5 +502,89 @@ fn seed_overdue_exception(
             reporter_name
         ],
     )?;
+    Ok(())
+}
+
+fn seed_attachments(
+    conn: &Connection,
+    inspection_id: Uuid,
+    uploader_id: Uuid,
+    uploader_name: &str,
+    inspection_no: &str,
+) -> anyhow::Result<()> {
+    let now = Utc::now();
+
+    let attachments = vec![
+        (
+            format!("{}_出厂合格证.pdf", inspection_no),
+            "application/pdf",
+            1024000_i64,
+            Some("certificate".to_string()),
+        ),
+        (
+            format!("{}_质量检验报告.pdf", inspection_no),
+            "application/pdf",
+            2048000_i64,
+            Some("quality_report".to_string()),
+        ),
+        (
+            format!("{}_进场验收单.xlsx", inspection_no),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            51200_i64,
+            Some("inspection_report".to_string()),
+        ),
+    ];
+
+    for (file_name, file_type, file_size, evidence_type) in attachments {
+        let id = Uuid::new_v4();
+        conn.execute(
+            r#"INSERT INTO attachments
+               (id, inspection_id, file_name, file_type, file_size,
+                uploaded_by, uploaded_by_name, uploaded_at, evidence_type)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+            params![
+                id.to_string(),
+                inspection_id.to_string(),
+                file_name,
+                file_type,
+                file_size,
+                uploader_id.to_string(),
+                uploader_name,
+                now.to_rfc3339(),
+                evidence_type
+            ],
+        )?;
+    }
+
+    Ok(())
+}
+
+fn seed_partial_attachments(
+    conn: &Connection,
+    inspection_id: Uuid,
+    uploader_id: Uuid,
+    uploader_name: &str,
+) -> anyhow::Result<()> {
+    let now = Utc::now();
+
+    let id = Uuid::new_v4();
+    conn.execute(
+        r#"INSERT INTO attachments
+           (id, inspection_id, file_name, file_type, file_size,
+            uploaded_by, uploaded_by_name, uploaded_at, evidence_type)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+        params![
+            id.to_string(),
+            inspection_id.to_string(),
+            "MI-2026-0005_送货单.pdf",
+            "application/pdf",
+            25600_i64,
+            uploader_id.to_string(),
+            uploader_name,
+            now.to_rfc3339(),
+            Some("delivery_note".to_string())
+        ],
+    )?;
+
     Ok(())
 }

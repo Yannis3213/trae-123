@@ -336,6 +336,16 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
+            let _ = self.add_exception_reason(
+                id,
+                "version_conflict",
+                &format!(
+                    "版本冲突提交被拦截：当前版本 {}，提交版本 {}",
+                    inspection.version, req.version
+                ),
+                "version",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "版本冲突：当前版本为 {}，您的版本为 {}，请刷新后重试",
                 inspection.version,
@@ -346,6 +356,16 @@ impl Database {
         if inspection.status != InspectionStatus::Draft
             && inspection.status != InspectionStatus::ReturnedForCorrection
         {
+            let _ = self.add_exception_reason(
+                id,
+                "status_conflict",
+                &format!(
+                    "状态冲突提交被拦截：当前状态 {}，不能提交审核",
+                    inspection.status.display_name()
+                ),
+                "status",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "状态冲突：只有草稿或退回补正状态才能提交审核，当前状态为 {}",
                 inspection.status.display_name()
@@ -359,7 +379,38 @@ impl Database {
         if inspection.created_by != user.id
             && inspection.current_handler_id != Some(user.id)
         {
+            let _ = self.add_exception_reason(
+                id,
+                "permission_denied",
+                &format!("越权提交被拦截：用户 {} 不是创建人或当前处理人", user.name),
+                "handler",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：您不是该报验单的创建人或当前处理人"));
+        }
+
+        if self.is_overdue(&inspection) {
+            let _ = self.add_exception_reason(
+                id,
+                "overdue_submit",
+                "逾期报验单提交被拦截，需先处理逾期异常",
+                "deadline",
+                user,
+            );
+            return Err(anyhow::anyhow!(
+                "逾期拦截：该报验单已逾期，不能直接提交，请先处理逾期问题"
+            ));
+        }
+
+        if !self.has_required_evidence(id) {
+            return Err(anyhow::anyhow!(
+                "缺证据：提交审核前请上传出厂质量合格证明文件等必填证据"
+            ));
+        }
+
+        let is_correction = inspection.status == InspectionStatus::ReturnedForCorrection;
+        if is_correction {
+            self.clear_returned_exceptions(id)?;
         }
 
         let supervisor = self
@@ -451,6 +502,16 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
+            let _ = self.add_exception_reason(
+                id,
+                "version_conflict",
+                &format!(
+                    "审核版本冲突被拦截：当前版本 {}，提交版本 {}",
+                    inspection.version, req.version
+                ),
+                "version",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "版本冲突：当前版本为 {}，您的版本为 {}，请刷新后重试",
                 inspection.version,
@@ -459,6 +520,16 @@ impl Database {
         }
 
         if inspection.status != InspectionStatus::PendingSupervisor {
+            let _ = self.add_exception_reason(
+                id,
+                "status_conflict",
+                &format!(
+                    "审核状态冲突被拦截：当前状态 {}，不能审核",
+                    inspection.status.display_name()
+                ),
+                "status",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "状态冲突：只有待审核状态才能审核，当前状态为 {}",
                 inspection.status.display_name()
@@ -470,8 +541,21 @@ impl Database {
         }
 
         if inspection.current_handler_id != Some(user.id) {
+            let _ = self.add_exception_reason(
+                id,
+                "permission_denied",
+                &format!("越权审核被拦截：用户 {} 不是当前处理人", user.name),
+                "handler",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：您不是该报验单的当前处理人"));
         }
+
+        if req.opinion.trim().is_empty() {
+            return Err(anyhow::anyhow!("请填写审核意见"));
+        }
+
+        let is_overdue = self.is_overdue(&inspection);
 
         let new_version = inspection.version + 1;
         let now = Utc::now();
@@ -579,6 +663,16 @@ impl Database {
             )?;
         }
 
+        if is_overdue {
+            self.add_audit_note(
+                id,
+                "overdue_processed",
+                &format!("逾期报验单已{}，已记录逾期处理痕迹", action),
+                user,
+                None,
+            )?;
+        }
+
         let updated = self.get_inspection_by_id(id)?.unwrap();
         Ok(updated)
     }
@@ -594,6 +688,16 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
+            let _ = self.add_exception_reason(
+                id,
+                "version_conflict",
+                &format!(
+                    "归档版本冲突被拦截：当前版本 {}，提交版本 {}",
+                    inspection.version, req.version
+                ),
+                "version",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "版本冲突：当前版本为 {}，您的版本为 {}，请刷新后重试",
                 inspection.version,
@@ -602,6 +706,16 @@ impl Database {
         }
 
         if inspection.status != InspectionStatus::PendingReview {
+            let _ = self.add_exception_reason(
+                id,
+                "status_conflict",
+                &format!(
+                    "归档状态冲突被拦截：当前状态 {}，不能直接归档",
+                    inspection.status.display_name()
+                ),
+                "status",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "状态冲突：只有待复核状态才能复核归档，当前状态为 {}",
                 inspection.status.display_name()
@@ -613,11 +727,32 @@ impl Database {
         }
 
         if inspection.current_handler_id != Some(user.id) {
+            let _ = self.add_exception_reason(
+                id,
+                "permission_denied",
+                &format!("越权归档被拦截：用户 {} 不是当前处理人", user.name),
+                "handler",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：您不是该报验单的当前处理人"));
         }
 
         if !req.approved {
             return Err(anyhow::anyhow!("复核不通过需退回审核，不能直接不通过归档"));
+        }
+
+        if req.opinion.trim().is_empty() {
+            return Err(anyhow::anyhow!("请填写复核意见"));
+        }
+
+        if self.is_overdue(&inspection) {
+            let _ = self.add_exception_reason(
+                id,
+                "overdue_archive",
+                "逾期报验单归档，已记录逾期异常",
+                "deadline",
+                user,
+            );
         }
 
         let new_version = inspection.version + 1;
@@ -971,6 +1106,63 @@ impl Database {
                 user.role.as_str(),
                 related_record_id.map(|r| r.to_string())
             ],
+        )?;
+        Ok(())
+    }
+
+    fn is_overdue(&self, inspection: &MaterialInspection) -> bool {
+        match &inspection.deadline {
+            Some(deadline) => deadline < &Utc::now(),
+            None => false,
+        }
+    }
+
+    fn has_required_evidence(&self, inspection_id: Uuid) -> bool {
+        match self.conn.query_row(
+            r#"SELECT COUNT(*) FROM attachments 
+               WHERE inspection_id = ?1 AND evidence_type IN ('certificate', 'quality_report', 'inspection_report')"#,
+            params![inspection_id.to_string()],
+            |row| row.get::<_, i64>(0),
+        ) {
+            Ok(count) => count > 0,
+            Err(_) => false,
+        }
+    }
+
+    fn add_exception_reason(
+        &self,
+        inspection_id: Uuid,
+        exception_type: &str,
+        description: &str,
+        related_field: &str,
+        user: &User,
+    ) -> anyhow::Result<()> {
+        let id = Uuid::new_v4();
+        self.conn.execute(
+            r#"INSERT INTO exception_reasons
+               (id, inspection_id, exception_type, description, related_field,
+                reported_by, reported_by_name)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+            params![
+                id.to_string(),
+                inspection_id.to_string(),
+                exception_type,
+                description,
+                Some(related_field),
+                user.id.to_string(),
+                user.name
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn clear_returned_exceptions(&self, inspection_id: Uuid) -> anyhow::Result<()> {
+        let now = Utc::now();
+        self.conn.execute(
+            r#"UPDATE exception_reasons 
+               SET resolved = 1, resolved_at = ?1 
+               WHERE inspection_id = ?2 AND exception_type IN ('returned', 'missing_evidence') AND resolved = 0"#,
+            params![now.to_rfc3339(), inspection_id.to_string()],
         )?;
         Ok(())
     }
