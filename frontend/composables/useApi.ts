@@ -72,7 +72,21 @@ export const useApi = () => {
 
     calcRepayment: (data: any) => request('/applications/repayment-calc', { method: 'POST', body: data }),
 
+    queueSummary: () => request('/applications/queues/summary'),
+
+    precheckWorkflow: (id: number, action: string, version: number) =>
+      request(`/applications/${id}/check?action=${encodeURIComponent(action)}&version=${version}`, { method: 'POST' }),
+
+    listConflicts: (appId: number) => request(`/applications/${appId}/conflicts`),
+
+    listLedgerDiffs: (appId: number) => request(`/applications/${appId}/ledger-diffs`),
+
     batchProcess: (data: any) => request('/batch/process', { method: 'POST', body: data }),
+
+    batchPrecheck: (data: any) => request('/batch/precheck', { method: 'POST', body: data }),
+
+    retryBatchResult: (batchResultId: number) =>
+      request(`/batch/${batchResultId}/retry`, { method: 'POST' }),
     
     listBatchResults: (params: any = {}) => {
       const qs = Object.entries(params).filter(([_, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')

@@ -1,5 +1,5 @@
-from datetime import date, datetime
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Optional, Any
 from ninja import Schema
 from .models import Role, AppStatus, ExceptionType
 
@@ -27,6 +27,12 @@ class ErrorOut(Schema):
     error_type: str = ""
 
 
+class CheckErrorItem(Schema):
+    check_key: str = ""
+    detail: str = ""
+    field: str = ""
+
+
 class UserOut(Schema):
     id: int
     username: str
@@ -46,6 +52,7 @@ class ApplicationCreateIn(Schema):
     repayment_plan: str = ""
     offline_ledger_ref: str = ""
     import_batch_id: Optional[int] = None
+    offline_ledger_snapshot: dict = {}
 
 
 class ApplicationUpdateIn(Schema):
@@ -82,10 +89,20 @@ class ApplicationOut(Schema):
     import_batch_id: Optional[int] = None
     import_batch_no: str = ""
     offline_ledger_ref: str
+    deadline_correction: Optional[datetime] = None
+    deadline_review: Optional[datetime] = None
+    deadline_approval: Optional[datetime] = None
+    is_overdue: bool = False
+    overdue_days: int = 0
     created_at: datetime
     updated_at: datetime
+    completed_at: Optional[datetime] = None
     attachment_count: int = 0
     evidence_count: int = 0
+    unresolved_exceptions: int = 0
+    has_conflict: bool = False
+    duty_queue_type: str = ""
+    available_actions: list = []
 
 
 class ApplicationListOut(Schema):
@@ -93,6 +110,14 @@ class ApplicationListOut(Schema):
     total: int
     page: int
     page_size: int
+    queue_summary: dict = {}
+
+
+class QueueSummary(Schema):
+    my_todo: int = 0
+    my_done: int = 0
+    role_todo: int = 0
+    overdue: int = 0
 
 
 class ApplicationFilterIn(Schema):
@@ -102,6 +127,7 @@ class ApplicationFilterIn(Schema):
     loan_contract_no: Optional[str] = None
     created_by: Optional[int] = None
     current_handler: Optional[int] = None
+    queue: Optional[str] = None
     page: int = 1
     page_size: int = 20
 
@@ -112,6 +138,36 @@ class WorkflowActionIn(Schema):
     remark: str = ""
 
 
+class CheckResultOut(Schema):
+    handler: bool = True
+    handler_detail: str = ""
+    status: bool = True
+    status_detail: str = ""
+    version: bool = True
+    version_detail: str = ""
+    evidence: bool = True
+    evidence_detail: str = ""
+    time_limit: bool = True
+    time_limit_detail: str = ""
+    ledger: bool = True
+    ledger_detail: str = ""
+
+
+class WorkflowErrorOut(Schema):
+    detail: str
+    error_type: str = ""
+    check: CheckResultOut = None
+    material_errors: list[CheckErrorItem] = []
+    permission_errors: list[CheckErrorItem] = []
+    time_limit_errors: list[CheckErrorItem] = []
+    status_errors: list[CheckErrorItem] = []
+
+
+class WorkflowResultOut(Schema):
+    application: ApplicationOut
+    check_result: CheckResultOut
+
+
 class AttachmentOut(Schema):
     id: int
     file_name: str
@@ -120,7 +176,9 @@ class AttachmentOut(Schema):
     uploaded_by_name: str = ""
     uploaded_at: datetime
     is_evidence: bool
+    evidence_type: str = ""
     description: str
+    content_hash: str = ""
 
 
 class AttachmentCreateIn(Schema):
@@ -128,7 +186,9 @@ class AttachmentCreateIn(Schema):
     file_type: str = ""
     file_size: int = 0
     is_evidence: bool = False
+    evidence_type: str = ""
     description: str = ""
+    content_hash: str = ""
 
 
 class ProcessingRecordOut(Schema):
@@ -138,7 +198,14 @@ class ProcessingRecordOut(Schema):
     to_status: str
     operator_name: str = ""
     operator_role: str
+    previous_handler_name: str = ""
+    next_handler_name: str = ""
+    version_before: int = 0
+    version_after: int = 0
     remark: str
+    diff_snapshot: dict = {}
+    check_items_passed: dict = {}
+    check_items_failed: dict = {}
     created_at: datetime
 
 
@@ -147,6 +214,7 @@ class AuditNoteOut(Schema):
     note_type: str
     content: str
     author_name: str = ""
+    version_tag: int = 0
     created_at: datetime
 
 
@@ -160,6 +228,8 @@ class ExceptionReasonOut(Schema):
     exception_type: str
     exception_type_display: str
     detail: str
+    field_name: str = ""
+    check_value: dict = {}
     is_resolved: bool
     resolved_by_name: str = ""
     resolved_at: Optional[datetime] = None
@@ -169,12 +239,42 @@ class ExceptionReasonOut(Schema):
 class ExceptionReasonCreateIn(Schema):
     exception_type: str
     detail: str = ""
+    field_name: str = ""
 
 
 class BatchProcessIn(Schema):
     application_ids: list[int]
     action: str
     remark: str = ""
+
+
+class BatchCheckIn(Schema):
+    application_ids: list[int]
+    action: str
+
+
+class BatchCheckItemOut(Schema):
+    application_id: int
+    application_no: str = ""
+    borrower_name: str = ""
+    can_process: bool = False
+    handler: bool = True
+    status: bool = True
+    version: bool = True
+    evidence: bool = True
+    time_limit: bool = True
+    ledger: bool = True
+    material_errors: list = []
+    permission_errors: list = []
+    time_limit_errors: list = []
+    status_errors: list = []
+
+
+class BatchCheckOut(Schema):
+    items: list[BatchCheckItemOut]
+    total: int = 0
+    can_process_count: int = 0
+    cannot_process_count: int = 0
 
 
 class BatchResultOut(Schema):
@@ -184,7 +284,14 @@ class BatchResultOut(Schema):
     success: bool
     error_type: str
     error_detail: str
+    material_errors: list = []
+    permission_errors: list = []
+    time_limit_errors: list = []
+    status_errors: list = []
+    version_before: int = 0
+    version_after: int = 0
     created_at: datetime
+    retry_of_id: Optional[int] = None
 
 
 class BatchResultListOut(Schema):
@@ -230,3 +337,29 @@ class RepaymentCalcOut(Schema):
     extension_months: int
     estimated_interest: float
     total_repayment: float
+
+
+class ConflictOut(Schema):
+    id: int
+    application_id: Optional[int] = None
+    application_no: str = ""
+    conflict_type: str
+    conflict_type_display: str
+    offline_ledger_ref: str
+    import_batch_no: str
+    diff_fields: list = []
+    resolved: bool
+    created_at: datetime
+
+
+class LedgerDiffOut(Schema):
+    id: int
+    application_id: Optional[int] = None
+    application_no: str = ""
+    offline_ledger_ref: str
+    field_name: str
+    offline_value: str
+    online_value: str
+    severity: str
+    resolved: bool
+    created_at: datetime

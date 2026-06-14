@@ -21,6 +21,13 @@ class ExceptionType(models.TextChoices):
     STATUS = "status", "状态问题"
 
 
+class ConflictType(models.TextChoices):
+    OFFLINE_ONLINE = "offline_online", "线上线下冲突"
+    DUPLICATE_LEDGER = "duplicate_ledger", "重复回填"
+    OVERWRITE = "overwrite", "覆盖请求"
+    VERSION = "version", "版本冲突"
+
+
 class User(AbstractUser):
     role = models.CharField(max_length=30, choices=Role.choices, default=Role.CREDIT_OFFICER)
     display_name = models.CharField(max_length=50, blank=True, default="")
@@ -65,12 +72,21 @@ class ExtensionApplication(models.Model):
 
     current_handler = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="handling_applications")
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name="created_applications")
+    last_approved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="approved_applications")
 
     import_batch = models.ForeignKey(ImportBatch, on_delete=models.SET_NULL, null=True, blank=True, related_name="applications")
     offline_ledger_ref = models.CharField(max_length=100, blank=True, default="")
+    offline_ledger_snapshot = models.JSONField(default=dict, blank=True)
+
+    deadline_correction = models.DateTimeField(null=True, blank=True)
+    deadline_review = models.DateTimeField(null=True, blank=True)
+    deadline_approval = models.DateTimeField(null=True, blank=True)
+    is_overdue = models.BooleanField(default=False)
+    overdue_days = models.IntegerField(default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "apps_extensionapplication"
@@ -88,7 +104,9 @@ class Attachment(models.Model):
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     is_evidence = models.BooleanField(default=False)
+    evidence_type = models.CharField(max_length=50, blank=True, default="")
     description = models.CharField(max_length=200, blank=True, default="")
+    content_hash = models.CharField(max_length=100, blank=True, default="")
 
     class Meta:
         db_table = "apps_attachment"
@@ -102,7 +120,14 @@ class ProcessingRecord(models.Model):
     to_status = models.CharField(max_length=30, blank=True, default="")
     operator = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     operator_role = models.CharField(max_length=30, default="")
+    previous_handler_id = models.IntegerField(null=True, blank=True)
+    next_handler_id = models.IntegerField(null=True, blank=True)
+    version_before = models.IntegerField(default=0)
+    version_after = models.IntegerField(default=0)
     remark = models.TextField(blank=True, default="")
+    diff_snapshot = models.JSONField(default=dict, blank=True)
+    check_items_passed = models.JSONField(default=dict, blank=True)
+    check_items_failed = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -115,6 +140,7 @@ class AuditNote(models.Model):
     note_type = models.CharField(max_length=30, default="info")
     content = models.TextField()
     author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    version_tag = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -126,6 +152,8 @@ class ExceptionReason(models.Model):
     application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, related_name="exception_reasons")
     exception_type = models.CharField(max_length=30, choices=ExceptionType.choices)
     detail = models.TextField(default="")
+    field_name = models.CharField(max_length=50, blank=True, default="")
+    check_value = models.JSONField(default=dict, blank=True)
     is_resolved = models.BooleanField(default=False)
     resolved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="resolved_exceptions")
     resolved_at = models.DateTimeField(null=True, blank=True)
@@ -143,9 +171,77 @@ class BatchResult(models.Model):
     success = models.BooleanField(default=False)
     error_type = models.CharField(max_length=30, blank=True, default="")
     error_detail = models.TextField(blank=True, default="")
+    material_errors = models.JSONField(default=list, blank=True)
+    permission_errors = models.JSONField(default=list, blank=True)
+    time_limit_errors = models.JSONField(default=list, blank=True)
+    status_errors = models.JSONField(default=list, blank=True)
+    version_before = models.IntegerField(default=0)
+    version_after = models.IntegerField(default=0)
     operator = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    retry_of = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True)
 
     class Meta:
         db_table = "apps_batchresult"
         ordering = ["-created_at"]
+
+
+class VersionSnapshot(models.Model):
+    application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, related_name="version_snapshots")
+    version = models.IntegerField(default=1)
+    snapshot = models.JSONField(default=dict)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "apps_versionsnapshot"
+        ordering = ["-version"]
+        unique_together = ("application", "version")
+
+
+class OfflineOnlineConflict(models.Model):
+    application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, related_name="conflicts", null=True, blank=True)
+    conflict_type = models.CharField(max_length=30, choices=ConflictType.choices)
+    offline_ledger_ref = models.CharField(max_length=100, blank=True, default="")
+    import_batch_no = models.CharField(max_length=50, blank=True, default="")
+    offline_snapshot = models.JSONField(default=dict, blank=True)
+    online_snapshot = models.JSONField(default=dict, blank=True)
+    diff_fields = models.JSONField(default=list, blank=True)
+    resolved = models.BooleanField(default=False)
+    resolved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "apps_offlineonlineconflict"
+        ordering = ["-created_at"]
+
+
+class LedgerDifference(models.Model):
+    application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, related_name="ledger_diffs", null=True, blank=True)
+    offline_ledger_ref = models.CharField(max_length=100, blank=True, default="")
+    field_name = models.CharField(max_length=50)
+    offline_value = models.TextField(blank=True, default="")
+    online_value = models.TextField(blank=True, default="")
+    severity = models.CharField(max_length=20, default="warning")
+    resolved = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "apps_ledgerdifference"
+        ordering = ["-created_at"]
+
+
+class DutyQueue(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="duty_queues")
+    application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, related_name="duty_entries")
+    queue_type = models.CharField(max_length=30)
+    status_at_queue = models.CharField(max_length=30, default="")
+    role_at_queue = models.CharField(max_length=30, default="")
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    is_read = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "apps_dutyqueue"
+        ordering = ["-assigned_at"]
