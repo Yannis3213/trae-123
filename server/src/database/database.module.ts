@@ -132,28 +132,64 @@ function seedData(db: Database.Database) {
   insertDecl.run(decl7Id, 'DJ-2026-007', '3月归档申报', '结算调整', 'archived', 'normal', fmt(addDays(now, -10)), cm1Id, ts1Id, 1, JSON.stringify(['结算附件']));
   insertDecl.run(decl8Id, 'DJ-2026-008', '5月退回补正申报', '售电', 'returned', 'overdue', fmt(addDays(now, -2)), cm1Id, null, 1, JSON.stringify(['合同附件', '曲线附件']));
 
+  const insertAttachment = db.prepare(
+    `INSERT INTO attachments (id, declaration_id, file_name, file_type, file_size, category, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  insertAttachment.run(uuidv4(), decl3Id, '结算表-5月.pdf', 'application/pdf', 1024000, '结算附件', ts1Id, fmt(addDays(now, -1)));
+
+  insertAttachment.run(uuidv4(), decl4Id, '曲线数据.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 512000, '曲线附件', ts1Id, fmt(addDays(now, -2)));
+
+  insertAttachment.run(uuidv4(), decl6Id, '购电合同.pdf', 'application/pdf', 2048000, '合同附件', ts1Id, fmt(addDays(now, -5)));
+  insertAttachment.run(uuidv4(), decl6Id, '6月曲线.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 768000, '曲线附件', ts1Id, fmt(addDays(now, -4)));
+  insertAttachment.run(uuidv4(), decl6Id, '校验报告.pdf', 'application/pdf', 1536000, '校验报告', ts1Id, fmt(addDays(now, -3)));
+
+  insertAttachment.run(uuidv4(), decl7Id, '结算确认书.pdf', 'application/pdf', 896000, '结算附件', ts1Id, fmt(addDays(now, -14)));
+
+  insertAttachment.run(uuidv4(), decl8Id, '售电合同.pdf', 'application/pdf', 1792000, '合同附件', ts1Id, fmt(addDays(now, -6)));
+  insertAttachment.run(uuidv4(), decl8Id, '曲线数据.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 640000, '曲线附件', ts1Id, fmt(addDays(now, -5)));
+
   const insertException = db.prepare(
     `INSERT INTO exception_reasons (id, declaration_id, reason, category, recorded_by, recorded_at) VALUES (?, ?, ?, ?, ?, ?)`
   );
-  insertException.run(uuidv4(), decl8Id, '曲线校验不通过', 'curve_check_failed', rm1Id, fmt(now));
+
+  insertException.run(uuidv4(), decl5Id, '已逾期3天，交易专员仍未处理', 'timeout', rm1Id, fmt(addDays(now, -2)));
+  insertException.run(uuidv4(), decl5Id, '缺少合同附件和曲线附件，无法提交审核', 'missing_attachment', ts1Id, fmt(addDays(now, -1)));
+
+  insertException.run(uuidv4(), decl8Id, '曲线校验不通过', 'curve_check_failed', rm1Id, fmt(addDays(now, -1)));
 
   const insertProcess = db.prepare(
     `INSERT INTO process_records (id, declaration_id, from_status, to_status, operator_id, action, remark, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
-  insertProcess.run(uuidv4(), decl3Id, 'pending', 'transferred', ts1Id, '认领申报单', '', fmt(addDays(now, -2)));
+  insertProcess.run(uuidv4(), decl3Id, 'pending', 'transferred', ts1Id, '认领申报单', '分配给交易专员李四处理', fmt(addDays(now, -2)));
+
   insertProcess.run(uuidv4(), decl4Id, 'pending', 'transferred', ts1Id, '认领申报单', '', fmt(addDays(now, -3)));
-  insertProcess.run(uuidv4(), decl4Id, 'transferred', 'processing', ts1Id, '开始处理', '', fmt(addDays(now, -2)));
+  insertProcess.run(uuidv4(), decl4Id, 'transferred', 'processing', ts1Id, '开始处理', '开始曲线核验，等待补充校验报告', fmt(addDays(now, -2)));
+
   insertProcess.run(uuidv4(), decl5Id, 'pending', 'transferred', ts1Id, '认领申报单', '', fmt(addDays(now, -5)));
   insertProcess.run(uuidv4(), decl5Id, 'transferred', 'processing', ts1Id, '开始处理', '', fmt(addDays(now, -4)));
+  insertProcess.run(uuidv4(), decl5Id, 'processing', 'processing', rm1Id, '逾期标记', '已逾期3天，系统自动标记为逾期状态', fmt(addDays(now, -2)));
+
   insertProcess.run(uuidv4(), decl6Id, 'pending', 'transferred', ts1Id, '认领申报单', '', fmt(addDays(now, -6)));
   insertProcess.run(uuidv4(), decl6Id, 'transferred', 'processing', ts1Id, '开始处理', '', fmt(addDays(now, -5)));
-  insertProcess.run(uuidv4(), decl6Id, 'processing', 'reviewed', ts1Id, '提交审核', '', fmt(addDays(now, -3)));
+  insertProcess.run(uuidv4(), decl6Id, 'processing', 'reviewed', ts1Id, '提交审核', '曲线校验通过，材料齐全，提交复核', fmt(addDays(now, -3)));
+
   insertProcess.run(uuidv4(), decl7Id, 'pending', 'transferred', ts1Id, '认领申报单', '', fmt(addDays(now, -15)));
   insertProcess.run(uuidv4(), decl7Id, 'transferred', 'processing', ts1Id, '开始处理', '', fmt(addDays(now, -14)));
   insertProcess.run(uuidv4(), decl7Id, 'processing', 'reviewed', ts1Id, '提交审核', '', fmt(addDays(now, -13)));
-  insertProcess.run(uuidv4(), decl7Id, 'reviewed', 'archived', rm1Id, '归档', '', fmt(addDays(now, -12)));
+  insertProcess.run(uuidv4(), decl7Id, 'reviewed', 'archived', rm1Id, '归档', '审核通过，已归档', fmt(addDays(now, -12)));
+
   insertProcess.run(uuidv4(), decl8Id, 'processing', 'returned', rm1Id, '退回补正', '曲线校验不通过', fmt(addDays(now, -1)));
+
+  const insertAuditNote = db.prepare(
+    `INSERT INTO audit_notes (id, declaration_id, content, author_id, created_at) VALUES (?, ?, ?, ?, ?)`
+  );
+
+  insertAuditNote.run(uuidv4(), decl3Id, '请尽快处理此结算调整申报单，客户催办中', rm1Id, fmt(addDays(now, -1)));
+  insertAuditNote.run(uuidv4(), decl5Id, '此申报单已逾期，请重点关注并跟进', rm1Id, fmt(addDays(now, -1)));
+  insertAuditNote.run(uuidv4(), decl6Id, '材料齐全，曲线校验通过，建议通过复核', ts1Id, fmt(addDays(now, -3)));
+  insertAuditNote.run(uuidv4(), decl8Id, '请补充曲线校验报告后重新提交', rm1Id, fmt(addDays(now, -1)));
 }
 
 let dbInstance: Database.Database | null = null;

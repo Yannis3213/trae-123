@@ -6,7 +6,7 @@ interface AuthState {
   token: string | null;
   isAuthenticated: boolean;
   loading: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<User>;
   logout: () => void;
   checkAuth: () => Promise<void>;
 }
@@ -24,6 +24,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       localStorage.setItem('token', res.token);
       localStorage.setItem('user', JSON.stringify(res.user));
       set({ user: res.user, token: res.token, isAuthenticated: true, loading: false });
+      return res.user;
     } catch (e) {
       set({ loading: false });
       throw e;

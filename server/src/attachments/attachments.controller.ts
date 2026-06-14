@@ -22,11 +22,15 @@ export class AttachmentsController {
     return this.attachmentsService.create({
       ...body,
       uploaded_by: req.user.id,
+      user: { id: req.user.id, role: req.user.role },
     });
   }
 
   @Delete(':id')
   remove(@Param('id') id: string, @Req() req: any) {
-    return this.attachmentsService.remove(id, req.user.id);
+    return this.attachmentsService.remove(id, {
+      id: req.user.id,
+      role: req.user.role,
+    });
   }
 }

@@ -51,6 +51,7 @@ export interface Declaration {
   assignee_name: string | null;
   version: number;
   required_attachments: string[];
+  has_all_attachments: boolean;
   created_at: string;
   updated_at: string;
   attachments?: Attachment[];
@@ -137,12 +138,13 @@ export const authApi = {
 };
 
 export const declarationApi = {
-  list: (params?: { status?: string; overdue?: string; keyword?: string; role?: string }) => {
+  list: (params?: { status?: string; overdue?: string; keyword?: string; role?: string; scope?: string }) => {
     const sp = new URLSearchParams();
     if (params?.status) sp.set('status', params.status);
     if (params?.overdue) sp.set('overdue', params.overdue);
     if (params?.keyword) sp.set('keyword', params.keyword);
     if (params?.role) sp.set('role', params.role);
+    if (params?.scope) sp.set('scope', params.scope);
     const qs = sp.toString();
     return request<Declaration[]>(`/declarations${qs ? `?${qs}` : ''}`);
   },
@@ -159,6 +161,11 @@ export const declarationApi = {
     }),
   batch: (items: BatchItem[]) =>
     request<BatchResult[]>('/declarations/batch', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+  batchOverdue: (items: { declarationId: number; version: number }[]) =>
+    request<BatchResult[]>('/declarations/batch-overdue', {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),

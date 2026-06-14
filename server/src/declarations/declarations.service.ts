@@ -20,12 +20,34 @@ export class DeclarationsService {
     this.db = getDatabase();
   }
 
+  canViewDeclaration(user: { id: string; role: string }, decl: any): boolean {
+    if (user.role === 'risk_manager') {
+      return true;
+    }
+    if (user.role === 'customer_manager') {
+      return decl.creator_id === user.id;
+    }
+    if (user.role === 'transaction_specialist') {
+      return decl.assignee_id === user.id || decl.status === 'pending';
+    }
+    return false;
+  }
+
+  hasAllAttachments(declId: string, requiredAttachments: string[]): boolean {
+    if (!requiredAttachments || requiredAttachments.length === 0) return true;
+    const existing = this.db.prepare(
+      'SELECT DISTINCT category FROM attachments WHERE declaration_id = ?'
+    ).all(declId) as any[];
+    const existingCategories = new Set(existing.map((e) => e.category));
+    return requiredAttachments.every((r) => existingCategories.has(r));
+  }
+
   findAll(query: {
     status?: string;
     overdue?: string;
     keyword?: string;
-    role?: string;
-    userId?: string;
+    scope?: string;
+    user: { id: string; role: string };
   }) {
     let sql = `SELECT d.*, u.display_name as creator_name, a.display_name as assignee_name
                FROM declarations d
@@ -33,6 +55,26 @@ export class DeclarationsService {
                LEFT JOIN users a ON d.assignee_id = a.id
                WHERE 1=1`;
     const params: any[] = [];
+
+    const scope = query.scope || 'my';
+
+    if (query.user.role === 'customer_manager') {
+      sql += ' AND d.creator_id = ?';
+      params.push(query.user.id);
+    } else if (query.user.role === 'transaction_specialist') {
+      if (scope === 'all') {
+        sql += ' AND (d.assignee_id = ? OR d.status = ?)';
+        params.push(query.user.id, 'pending');
+      } else {
+        sql += ' AND d.assignee_id = ?';
+        params.push(query.user.id);
+      }
+    } else if (query.user.role === 'risk_manager') {
+      if (scope !== 'all') {
+        sql += ' AND (d.status IN (?, ?, ?, ?) OR d.assignee_id IS NULL)';
+        params.push('processing', 'reviewed', 'returned', 'archived');
+      }
+    }
 
     if (query.status) {
       sql += ' AND d.status = ?';
@@ -46,15 +88,6 @@ export class DeclarationsService {
       sql += ' AND (d.title LIKE ? OR d.serial_no LIKE ?)';
       params.push(`%${query.keyword}%`, `%${query.keyword}%`);
     }
-    if (query.role && query.userId) {
-      if (query.role === 'customer_manager') {
-        sql += ' AND d.creator_id = ?';
-        params.push(query.userId);
-      } else if (query.role === 'transaction_specialist') {
-        sql += ' AND d.assignee_id = ?';
-        params.push(query.userId);
-      }
-    }
 
     sql += ' ORDER BY d.created_at DESC';
 
@@ -65,7 +98,7 @@ export class DeclarationsService {
     }));
   }
 
-  findOne(id: string) {
+  findOne(id: string, user: { id: string; role: string }) {
     const decl = this.db.prepare(
       `SELECT d.*, u.display_name as creator_name, a.display_name as assignee_name
        FROM declarations d
@@ -78,6 +111,11 @@ export class DeclarationsService {
       throw new NotFoundException('申报单不存在');
     }
 
+    if (!this.canViewDeclaration(user, decl)) {
+      throw new ForbiddenException('您无权查看此申报单');
+    }
+
+    const requiredAttachments = JSON.parse(decl.required_attachments || '[]');
     const attachments = this.db.prepare('SELECT * FROM attachments WHERE declaration_id = ?').all(id);
     const processRecords = this.db.prepare('SELECT p.*, u.display_name as operator_name FROM process_records p LEFT JOIN users u ON p.operator_id = u.id WHERE p.declaration_id = ? ORDER BY p.created_at ASC').all(id);
     const auditNotes = this.db.prepare('SELECT n.*, u.display_name as author_name FROM audit_notes n LEFT JOIN users u ON n.author_id = u.id WHERE n.declaration_id = ? ORDER BY n.created_at ASC').all(id);
@@ -85,7 +123,8 @@ export class DeclarationsService {
 
     return {
       ...decl,
-      required_attachments: JSON.parse(decl.required_attachments || '[]'),
+      required_attachments: requiredAttachments,
+      has_all_attachments: this.hasAllAttachments(id, requiredAttachments),
       attachments,
       process_records: processRecords,
       audit_notes: auditNotes,
@@ -100,6 +139,7 @@ export class DeclarationsService {
     deadline: string;
     required_attachments?: string[];
     creator_id: string;
+    user: { id: string; role: string };
   }) {
     const id = uuidv4();
     const requiredAttachments = JSON.stringify(data.required_attachments || []);
@@ -109,7 +149,7 @@ export class DeclarationsService {
        VALUES (?, ?, ?, ?, 'pending', 'normal', ?, ?, NULL, 1, ?)`
     ).run(id, data.serial_no, data.title, data.type, data.deadline, data.creator_id, requiredAttachments);
 
-    return this.findOne(id);
+    return this.findOne(id, data.user);
   }
 
   changeStatus(input: StatusChangeInput) {
@@ -127,6 +167,9 @@ export class DeclarationsService {
     const fromStatus = decl.status;
     this.validateStatusTransition(fromStatus, toStatus, user, decl, reason);
 
+    const isForwardAdvancement = this.isForwardAdvancement(fromStatus, toStatus);
+    const isOverdue = decl.overdue_level === 'overdue';
+
     const updateFields: any = {
       status: toStatus,
       updated_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
@@ -135,6 +178,10 @@ export class DeclarationsService {
 
     if (toStatus === 'transferred' && fromStatus === 'pending') {
       updateFields.assignee_id = user.id;
+    }
+
+    if ((toStatus === 'pending' && fromStatus !== 'pending') || toStatus === 'returned') {
+      updateFields.assignee_id = null;
     }
 
     const setClauses = Object.keys(updateFields)
@@ -183,7 +230,28 @@ export class DeclarationsService {
       );
     }
 
-    return this.findOne(declarationId);
+    if (isOverdue && isForwardAdvancement) {
+      this.db.prepare(
+        `INSERT INTO exception_reasons (id, declaration_id, reason, category, recorded_by, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(
+        uuidv4(),
+        declarationId,
+        '逾期申报单状态推进',
+        'timeout',
+        user.id,
+        new Date().toISOString().slice(0, 19).replace('T', ' ')
+      );
+    }
+
+    return this.findOne(declarationId, user);
+  }
+
+  private isForwardAdvancement(fromStatus: string, toStatus: string): boolean {
+    const order = ['pending', 'transferred', 'processing', 'reviewed', 'archived'];
+    const fromIndex = order.indexOf(fromStatus);
+    const toIndex = order.indexOf(toStatus);
+    return fromIndex !== -1 && toIndex !== -1 && toIndex > fromIndex;
   }
 
   private validateStatusTransition(
@@ -282,6 +350,89 @@ export class DeclarationsService {
           reason: item.reason,
           user,
         });
+        return { declarationId: item.declarationId, success: true, data: result };
+      } catch (err: any) {
+        return {
+          declarationId: item.declarationId,
+          success: false,
+          reason: err.message,
+        };
+      }
+    });
+
+    return results;
+  }
+
+  batchOverdue(
+    items: Array<{
+      declarationId: string;
+      toStatus: string;
+      version: number;
+      remark?: string;
+    }>,
+    user: { id: string; role: string }
+  ) {
+    if (user.role !== 'risk_manager') {
+      throw new ForbiddenException('只有风控经理可以执行逾期批量处理');
+    }
+
+    const results = items.map((item) => {
+      try {
+        const decl = this.db.prepare('SELECT * FROM declarations WHERE id = ?').get(item.declarationId) as any;
+        if (!decl) {
+          return { declarationId: item.declarationId, success: false, reason: '申报单不存在' };
+        }
+
+        if (decl.overdue_level !== 'overdue') {
+          return { declarationId: item.declarationId, success: false, reason: '申报单未逾期' };
+        }
+
+        const requiredAttachments = JSON.parse(decl.required_attachments || '[]');
+        const hasAllAttachments = this.hasAllAttachments(decl.id, requiredAttachments);
+
+        if (!hasAllAttachments) {
+          this.db.prepare(
+            `INSERT INTO exception_reasons (id, declaration_id, reason, category, recorded_by, recorded_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          ).run(
+            uuidv4(),
+            decl.id,
+            '逾期补正：附件不齐全',
+            'missing_attachment',
+            user.id,
+            new Date().toISOString().slice(0, 19).replace('T', ' ')
+          );
+
+          this.db.prepare(
+            `INSERT INTO process_records (id, declaration_id, from_status, to_status, operator_id, action, remark, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            uuidv4(),
+            decl.id,
+            decl.status,
+            decl.status,
+            user.id,
+            '逾期批量推进',
+            '逾期批量推进-被拦截：附件不齐全',
+            new Date().toISOString().slice(0, 19).replace('T', ' ')
+          );
+
+          return {
+            declarationId: item.declarationId,
+            success: false,
+            reason: '逾期补正：附件不齐全',
+            blocked: true,
+          };
+        }
+
+        const result = this.changeStatus({
+          declarationId: item.declarationId,
+          toStatus: item.toStatus,
+          version: item.version,
+          remark: item.remark || '逾期批量推进-已通过',
+          user,
+        });
+
         return { declarationId: item.declarationId, success: true, data: result };
       } catch (err: any) {
         return {

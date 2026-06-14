@@ -12,21 +12,24 @@ export class DeclarationsController {
     @Query('status') status?: string,
     @Query('overdue') overdue?: string,
     @Query('keyword') keyword?: string,
-    @Query('role') role?: string,
+    @Query('scope') scope?: string,
     @Req() req?: any
   ) {
     return this.declarationsService.findAll({
       status,
       overdue,
       keyword,
-      role,
-      userId: req.user.id,
+      scope,
+      user: { id: req.user.id, role: req.user.role },
     });
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.declarationsService.findOne(id);
+  findOne(@Param('id') id: string, @Req() req: any) {
+    return this.declarationsService.findOne(id, {
+      id: req.user.id,
+      role: req.user.role,
+    });
   }
 
   @Post()
@@ -47,6 +50,7 @@ export class DeclarationsController {
     return this.declarationsService.create({
       ...body,
       creator_id: req.user.id,
+      user: { id: req.user.id, role: req.user.role },
     });
   }
 
@@ -81,6 +85,25 @@ export class DeclarationsController {
     @Req() req: any
   ) {
     return this.declarationsService.batchProcess(body.items, {
+      id: req.user.id,
+      role: req.user.role,
+    });
+  }
+
+  @Post('batch-overdue')
+  batchOverdue(
+    @Body()
+    body: {
+      items: Array<{
+        declarationId: string;
+        toStatus: string;
+        version: number;
+        remark?: string;
+      }>;
+    },
+    @Req() req: any
+  ) {
+    return this.declarationsService.batchOverdue(body.items, {
       id: req.user.id,
       role: req.user.role,
     });

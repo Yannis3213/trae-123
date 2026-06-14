@@ -18,11 +18,14 @@ interface Toast {
   message: string;
 }
 
+type Scope = 'my' | 'all';
+
 interface DeclarationState {
   list: Declaration[];
   currentDetail: Declaration | null;
   auditData: AuditData | null;
   stats: Stats | null;
+  scope: Scope;
   filters: {
     status: string;
     overdue: string;
@@ -33,12 +36,14 @@ interface DeclarationState {
   toasts: Toast[];
   addToast: (type: 'success' | 'error', message: string) => void;
   removeToast: (id: number) => void;
+  setScope: (scope: Scope) => void;
   setFilters: (filters: Partial<DeclarationState['filters']>) => void;
   fetchList: () => Promise<void>;
   fetchDetail: (id: number) => Promise<void>;
   createDeclaration: (data: { serial_no: string; title: string; type: string; deadline: string; required_attachments?: string }) => Promise<Declaration>;
   changeStatus: (id: number, data: { toStatus: string; version: number; remark?: string; reason?: string }) => Promise<void>;
   batchProcess: (items: BatchItem[]) => Promise<BatchResult[]>;
+  batchOverdue: (items: { declarationId: number; version: number }[]) => Promise<BatchResult[]>;
   addAttachment: (data: { declaration_id: number; file_name: string; file_type: string; file_size: number; category: string }) => Promise<void>;
   deleteAttachment: (id: number) => Promise<void>;
   fetchAudit: (declarationId: number) => Promise<void>;
@@ -53,6 +58,7 @@ export const useDeclarationStore = create<DeclarationState>((set, get) => ({
   currentDetail: null,
   auditData: null,
   stats: null,
+  scope: 'my',
   filters: { status: '', overdue: '', keyword: '' },
   loading: false,
   detailLoading: false,
@@ -68,6 +74,10 @@ export const useDeclarationStore = create<DeclarationState>((set, get) => ({
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 
+  setScope: (scope) => {
+    set({ scope });
+  },
+
   setFilters: (filters) => {
     set((s) => ({ filters: { ...s.filters, ...filters } }));
   },
@@ -75,11 +85,12 @@ export const useDeclarationStore = create<DeclarationState>((set, get) => ({
   fetchList: async () => {
     set({ loading: true });
     try {
-      const { filters } = get();
+      const { filters, scope } = get();
       const list = await declarationApi.list({
         status: filters.status || undefined,
         overdue: filters.overdue || undefined,
         keyword: filters.keyword || undefined,
+        scope: scope,
       });
       set({ list, loading: false });
     } catch {
@@ -113,6 +124,11 @@ export const useDeclarationStore = create<DeclarationState>((set, get) => ({
 
   batchProcess: async (items) => {
     const results = await declarationApi.batch(items as any);
+    return results;
+  },
+
+  batchOverdue: async (items) => {
+    const results = await declarationApi.batchOverdue(items);
     return results;
   },
 

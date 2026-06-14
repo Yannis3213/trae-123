@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Search, Plus, Clock, User as UserIcon, Eye } from 'lucide-react';
+import { useEffect, useState, useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Search, Clock, User as UserIcon, Eye, CheckCircle, XCircle, Plus } from 'lucide-react';
 import { useDeclarationStore } from '@/store/declarationStore';
 import { useAuthStore } from '@/store/authStore';
 import {
-  STATUS_LIST,
-  OVERDUE_LIST,
   STATUS_MAP,
   OVERDUE_MAP,
   getStatusColor,
@@ -15,59 +13,107 @@ import {
 } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 
+const tabConfig: Record<string, { label: string; statuses: string[] }> = {
+  registration: { label: '交易申报单登记', statuses: ['pending', 'returned'] },
+  processing: { label: '过程核验', statuses: ['transferred', 'processing'] },
+  review: { label: '复核归档', statuses: ['reviewed'] },
+  archived: { label: '已归档', statuses: ['archived'] },
+};
+
+const roleDefaultTab: Record<string, string> = {
+  customer_manager: 'registration',
+  transaction_specialist: 'processing',
+  risk_manager: 'review',
+};
+
 export default function DeclarationList() {
-  const { list, filters, loading, setFilters, fetchList } = useDeclarationStore();
+  const { list, filters, loading, setFilters, fetchList, scope, setScope } = useDeclarationStore();
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
-  const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    serial_no: '',
-    title: '',
-    type: '',
-    deadline: '',
-    required_attachments: '',
-  });
-  const createDeclaration = useDeclarationStore((s) => s.createDeclaration);
-  const addToast = useDeclarationStore((s) => s.addToast);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [keyword, setKeyword] = useState('');
+
+  const tab = searchParams.get('tab') || roleDefaultTab[user?.role || ''] || 'registration';
+
+  useEffect(() => {
+    if (!searchParams.get('tab')) {
+      const defaultTab = roleDefaultTab[user?.role || ''] || 'registration';
+      setSearchParams({ tab: defaultTab });
+    }
+  }, [user, searchParams, setSearchParams]);
+
+  const currentConfig = tabConfig[tab] || tabConfig.registration;
+
+  useEffect(() => {
+    if (currentConfig.statuses.length > 0) {
+      setFilters({ status: currentConfig.statuses.join(',') });
+    }
+  }, [tab, currentConfig.statuses, setFilters]);
 
   useEffect(() => {
     fetchList();
-  }, [filters.status, filters.overdue]);
+  }, [filters.status, filters.overdue, scope]);
+
+  const showScopeToggle = useMemo(() => {
+    if (!user) return false;
+    if (tab === 'archived') return false;
+    if (user.role === 'customer_manager') {
+      return tab === 'registration';
+    }
+    if (user.role === 'transaction_specialist') {
+      return tab === 'processing';
+    }
+    if (user.role === 'risk_manager') {
+      return tab === 'review' || tab === 'processing';
+    }
+    return false;
+  }, [user, tab]);
 
   const handleSearch = () => {
+    setFilters({ keyword });
     fetchList();
   };
 
-  const handleCreate = async () => {
-    if (!createForm.serial_no || !createForm.title || !createForm.type || !createForm.deadline) {
-      addToast('error', '请填写完整信息');
-      return;
+  const getCardActions = (d: any) => {
+    if (!user) return null;
+    const { role } = user;
+    const actions: { label: string; onClick: () => void; variant: string }[] = [];
+
+    if (role === 'transaction_specialist' && d.status === 'pending') {
+      actions.push({ label: '认领', onClick: () => {}, variant: 'primary' });
     }
-    try {
-      const data: any = {
-        serial_no: createForm.serial_no,
-        title: createForm.title,
-        type: createForm.type,
-        deadline: createForm.deadline + ' 23:59:59',
-      };
-      if (createForm.required_attachments) {
-        data.required_attachments = JSON.stringify(createForm.required_attachments.split(',').map((s: string) => s.trim()).filter(Boolean));
-      }
-      await createDeclaration(data);
-      setShowCreate(false);
-      setCreateForm({ serial_no: '', title: '', type: '', deadline: '', required_attachments: '' });
-      fetchList();
-    } catch (e: any) {
-      addToast('error', e.message || '创建失败');
+    if (role === 'transaction_specialist' && d.status === 'transferred') {
+      actions.push({ label: '开始处理', onClick: () => {}, variant: 'primary' });
     }
+    if (role === 'risk_manager' && d.status === 'reviewed') {
+      actions.push({ label: '归档', onClick: () => {}, variant: 'primary' });
+      actions.push({ label: '退回', onClick: () => {}, variant: 'danger' });
+    }
+
+    return actions;
   };
 
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-primary">申报单列表</h2>
-        {user?.role === 'customer_manager' && (
-          <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2">
+        <div>
+          <h2 className="text-2xl font-bold text-primary">{currentConfig.label}</h2>
+          <p className="text-sm text-gray-500 mt-1">
+            {tab === 'registration' && user?.role === 'customer_manager' && '管理您创建的申报单'}
+            {tab === 'registration' && user?.role === 'transaction_specialist' && '查看待认领的申报单'}
+            {tab === 'processing' && '处理中的申报单队列'}
+            {tab === 'review' && '等待复核的申报单'}
+            {tab === 'archived' && '已完成归档的申报单'}
+          </p>
+        </div>
+        {user?.role === 'customer_manager' && tab === 'registration' && (
+          <button
+            onClick={() => {
+              const event = new CustomEvent('openCreateModal');
+              window.dispatchEvent(event);
+            }}
+            className="btn-primary flex items-center gap-2"
+          >
             <Plus className="w-4 h-4" />
             新建申报单
           </button>
@@ -75,51 +121,47 @@ export default function DeclarationList() {
       </div>
 
       <div className="card mb-4">
-        <div className="flex flex-wrap gap-2 mb-3">
-          {STATUS_LIST.map((s) => (
-            <button
-              key={s.key}
-              onClick={() => setFilters({ status: s.key })}
-              className={cn(
-                'px-3 py-1.5 rounded-full text-sm transition-colors',
-                filters.status === s.key
-                  ? 'bg-primary text-white'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              )}
-            >
-              {s.label}
+        <div className="flex flex-wrap gap-4 items-center">
+          {showScopeToggle && (
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-gray-500">范围:</span>
+              <div className="flex rounded-lg border border-gray-200 overflow-hidden">
+                <button
+                  onClick={() => setScope('my')}
+                  className={cn(
+                    'px-3 py-1.5 text-sm transition-colors',
+                    scope === 'my' ? 'bg-primary text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+                  )}
+                >
+                  我的
+                </button>
+                <button
+                  onClick={() => setScope('all')}
+                  className={cn(
+                    'px-3 py-1.5 text-sm transition-colors',
+                    scope === 'all' ? 'bg-primary text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+                  )}
+                >
+                  全部
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex-1" />
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              placeholder="搜索编号、标题..."
+              className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-primary w-64"
+            />
+            <button onClick={handleSearch} className="btn-primary flex items-center gap-2">
+              <Search className="w-4 h-4" />
+              搜索
             </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2 mb-3">
-          {OVERDUE_LIST.map((o) => (
-            <button
-              key={o.key}
-              onClick={() => setFilters({ overdue: o.key })}
-              className={cn(
-                'px-3 py-1.5 rounded-full text-sm transition-colors',
-                filters.overdue === o.key
-                  ? 'bg-gold text-white'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              )}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={filters.keyword}
-            onChange={(e) => setFilters({ keyword: e.target.value })}
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-            placeholder="搜索编号、标题..."
-            className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-primary"
-          />
-          <button onClick={handleSearch} className="btn-primary flex items-center gap-2">
-            <Search className="w-4 h-4" />
-            搜索
-          </button>
+          </div>
         </div>
       </div>
 
@@ -136,97 +178,80 @@ export default function DeclarationList() {
         </div>
       ) : (
         <div className="space-y-3">
-          {list.map((d) => (
-            <div
-              key={d.id}
-              className={cn('card border-l-4 cursor-pointer hover:shadow-md transition-shadow', getStatusBorderColor(d.status))}
-              onClick={() => navigate(`/declarations/${d.id}`)}
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex-1">
-                  <div className="flex items-center gap-3 mb-2">
-                    <span className="text-sm text-gray-500 font-mono">{d.serial_no}</span>
-                    <span className={cn('badge', getStatusColor(d.status))}>
-                      {STATUS_MAP[d.status] || d.status}
-                    </span>
-                    <span className={cn('badge', getOverdueColor(d.overdue_level))}>
-                      {OVERDUE_MAP[d.overdue_level] || d.overdue_level}
-                    </span>
-                    <span className="badge bg-blue-50 text-blue-600">{d.type}</span>
-                  </div>
-                  <h3 className="font-medium text-gray-900 mb-2">{d.title}</h3>
-                  <div className="flex items-center gap-4 text-sm text-gray-500">
-                    <span className="flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" />
-                      {getDeadlineText(d.deadline, d.overdue_level)}
-                    </span>
-                    {d.assignee_name && (
-                      <span className="flex items-center gap-1">
-                        <UserIcon className="w-3.5 h-3.5" />
-                        {d.assignee_name}
+          {list.map((d) => {
+            const actions = getCardActions(d);
+            return (
+              <div
+                key={d.id}
+                className={cn('card border-l-4 cursor-pointer hover:shadow-md transition-shadow', getStatusBorderColor(d.status))}
+                onClick={() => navigate(`/declarations/${d.id}`)}
+              >
+                <div className="flex items-start justify-between">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-2">
+                      <span className="text-sm text-gray-500 font-mono">{d.serial_no}</span>
+                      <span className={cn('badge', getStatusColor(d.status))}>
+                        {STATUS_MAP[d.status] || d.status}
                       </span>
+                      <span className={cn('badge', getOverdueColor(d.overdue_level))}>
+                        {OVERDUE_MAP[d.overdue_level] || d.overdue_level}
+                      </span>
+                      <span className="badge bg-blue-50 text-blue-600">{d.type}</span>
+                      {d.has_all_attachments ? (
+                        <span className="badge bg-green-50 text-green-600 flex items-center gap-1">
+                          <CheckCircle className="w-3 h-3" />
+                          附件齐全
+                        </span>
+                      ) : (
+                        <span className="badge bg-red-50 text-red-600 flex items-center gap-1">
+                          <XCircle className="w-3 h-3" />
+                          附件缺失
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-medium text-gray-900 mb-2">{d.title}</h3>
+                    <div className="flex items-center gap-4 text-sm text-gray-500">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        {getDeadlineText(d.deadline, d.overdue_level)}
+                      </span>
+                      {d.assignee_name && (
+                        <span className="flex items-center gap-1">
+                          <UserIcon className="w-3.5 h-3.5" />
+                          {d.assignee_name}
+                        </span>
+                      )}
+                      <span>v{d.version}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 ml-4">
+                    {actions && actions.length > 0 && (
+                      <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                        {actions.map((action, i) => (
+                          <button
+                            key={i}
+                            className={cn(
+                              'px-3 py-1.5 rounded-lg text-sm font-medium transition-colors',
+                              action.variant === 'primary' ? 'bg-primary text-white hover:bg-primary-light' : 'bg-status-returned text-white hover:bg-red-600'
+                            )}
+                            onClick={action.onClick}
+                          >
+                            {action.label}
+                          </button>
+                        ))}
+                      </div>
                     )}
-                    <span>v{d.version}</span>
+                    <button
+                      className="p-2 text-gray-400 hover:text-primary"
+                      onClick={(e) => { e.stopPropagation(); navigate(`/declarations/${d.id}`); }}
+                    >
+                      <Eye className="w-5 h-5" />
+                    </button>
                   </div>
                 </div>
-                <button
-                  className="p-2 text-gray-400 hover:text-primary"
-                  onClick={(e) => { e.stopPropagation(); navigate(`/declarations/${d.id}`); }}
-                >
-                  <Eye className="w-5 h-5" />
-                </button>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {showCreate && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 w-full max-w-lg">
-            <h3 className="text-lg font-bold mb-4">新建申报单</h3>
-            <div className="space-y-3">
-              <input
-                placeholder="编号"
-                value={createForm.serial_no}
-                onChange={(e) => setCreateForm({ ...createForm, serial_no: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-primary"
-              />
-              <input
-                placeholder="标题"
-                value={createForm.title}
-                onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-primary"
-              />
-              <select
-                value={createForm.type}
-                onChange={(e) => setCreateForm({ ...createForm, type: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-primary"
-              >
-                <option value="">选择类型</option>
-                <option value="购电">购电</option>
-                <option value="售电">售电</option>
-                <option value="结算调整">结算调整</option>
-                <option value="曲线校验">曲线校验</option>
-              </select>
-              <input
-                type="date"
-                value={createForm.deadline}
-                onChange={(e) => setCreateForm({ ...createForm, deadline: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-primary"
-              />
-              <input
-                placeholder="必要附件（逗号分隔，可选）"
-                value={createForm.required_attachments}
-                onChange={(e) => setCreateForm({ ...createForm, required_attachments: e.target.value })}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-primary"
-              />
-            </div>
-            <div className="flex justify-end gap-3 mt-6">
-              <button onClick={() => setShowCreate(false)} className="btn-outline">取消</button>
-              <button onClick={handleCreate} className="btn-primary">创建</button>
-            </div>
-          </div>
+            );
+          })}
         </div>
       )}
     </div>

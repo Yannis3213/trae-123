@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import { getDatabase } from '../database/database.module';
@@ -11,6 +11,16 @@ export class AttachmentsService {
     this.db = getDatabase();
   }
 
+  canModifyAttachments(decl: any, user: { id: string; role: string }): boolean {
+    if (user.role === 'transaction_specialist') {
+      return decl.assignee_id === user.id;
+    }
+    if (user.role === 'customer_manager') {
+      return decl.creator_id === user.id && decl.status === 'pending';
+    }
+    return false;
+  }
+
   create(data: {
     declaration_id: string;
     file_name: string;
@@ -18,10 +28,15 @@ export class AttachmentsService {
     file_size: number;
     category: string;
     uploaded_by: string;
+    user: { id: string; role: string };
   }) {
-    const decl = this.db.prepare('SELECT id FROM declarations WHERE id = ?').get(data.declaration_id);
+    const decl = this.db.prepare('SELECT * FROM declarations WHERE id = ?').get(data.declaration_id) as any;
     if (!decl) {
       throw new NotFoundException('申报单不存在');
+    }
+
+    if (!this.canModifyAttachments(decl, data.user)) {
+      throw new ForbiddenException('您无权上传此申报单的附件');
     }
 
     const id = uuidv4();
@@ -33,10 +48,15 @@ export class AttachmentsService {
     return this.db.prepare('SELECT * FROM attachments WHERE id = ?').get(id);
   }
 
-  remove(id: string, userId: string) {
+  remove(id: string, user: { id: string; role: string }) {
     const attachment = this.db.prepare('SELECT * FROM attachments WHERE id = ?').get(id) as any;
     if (!attachment) {
       throw new NotFoundException('附件不存在');
+    }
+
+    const decl = this.db.prepare('SELECT * FROM declarations WHERE id = ?').get(attachment.declaration_id) as any;
+    if (!this.canModifyAttachments(decl, user)) {
+      throw new ForbiddenException('您无权删除此附件');
     }
 
     this.db.prepare('DELETE FROM attachments WHERE id = ?').run(id);

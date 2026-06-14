@@ -8,8 +8,11 @@ export class AuditController {
   constructor(private readonly auditService: AuditService) {}
 
   @Get(':declarationId')
-  getAuditRecords(@Param('declarationId') declarationId: string) {
-    return this.auditService.getAuditRecords(declarationId);
+  getAuditRecords(@Param('declarationId') declarationId: string, @Req() req: any) {
+    return this.auditService.getAuditRecords(declarationId, {
+      id: req.user.id,
+      role: req.user.role,
+    });
   }
 
   @Post(':declarationId/notes')
@@ -18,6 +21,9 @@ export class AuditController {
     @Body() body: { content: string },
     @Req() req: any
   ) {
-    return this.auditService.addNote(declarationId, body.content, req.user.id);
+    return this.auditService.addNote(declarationId, body.content, req.user.id, {
+      id: req.user.id,
+      role: req.user.role,
+    });
   }
 }

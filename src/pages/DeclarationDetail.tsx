@@ -3,7 +3,6 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Clock,
-  User,
   Tag,
   FileText,
   Paperclip,
@@ -12,6 +11,7 @@ import {
   Plus,
   Trash2,
   MessageSquare,
+  AlertTriangle,
 } from 'lucide-react';
 import { useDeclarationStore } from '@/store/declarationStore';
 import { useAuthStore } from '@/store/authStore';
@@ -125,7 +125,7 @@ export default function DeclarationDetail() {
       );
     }
     if (role === 'transaction_specialist' && d.status === 'processing') {
-      const disabled = missingAttachments.length > 0;
+      const disabled = !d.has_all_attachments;
       return (
         <div className="flex gap-3">
           <button
@@ -165,21 +165,46 @@ export default function DeclarationDetail() {
     return null;
   };
 
+  const actions = renderActions();
+
   return (
-    <div className="p-6 pb-24">
+    <div className={cn('p-6', actions ? 'pb-24' : '')}>
       <button
-        onClick={() => navigate('/declarations')}
+        onClick={() => navigate(-1)}
         className="flex items-center gap-1 text-gray-500 hover:text-primary mb-4"
       >
         <ArrowLeft className="w-4 h-4" />
         返回列表
       </button>
 
-      <div className="flex items-center gap-3 mb-6">
+      <div className="flex items-center gap-3 mb-6 flex-wrap">
         <h2 className="text-2xl font-bold text-primary">{d.serial_no}</h2>
         <span className={cn('badge', getStatusColor(d.status))}>{STATUS_MAP[d.status]}</span>
         <span className={cn('badge', getOverdueColor(d.overdue_level))}>{OVERDUE_MAP[d.overdue_level]}</span>
+        {d.has_all_attachments ? (
+          <span className="badge bg-green-50 text-green-600 flex items-center gap-1">
+            <CheckCircle className="w-3 h-3" />
+            附件齐全
+          </span>
+        ) : (
+          <span className="badge bg-red-50 text-red-600 flex items-center gap-1">
+            <XCircle className="w-3 h-3" />
+            附件缺失
+          </span>
+        )}
       </div>
+
+      {d.overdue_level === 'overdue' && d.assignee_name && (
+        <div className="card mb-6 border-l-4 border-l-red-500 bg-red-50">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="w-5 h-5 text-red-500" />
+            <div>
+              <p className="font-medium text-red-800">逾期提醒</p>
+              <p className="text-sm text-red-600">到期责任人: <span className="font-medium">{d.assignee_name}</span></p>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-6">
         <div className="space-y-4">
@@ -379,9 +404,9 @@ export default function DeclarationDetail() {
         </div>
       </div>
 
-      {renderActions() && (
+      {actions && (
         <div className="fixed bottom-0 left-60 right-0 bg-white border-t shadow-lg px-6 py-4 flex items-center gap-4 z-40">
-          {renderActions()}
+          {actions}
           <span className="text-sm text-gray-400">当前版本: v{d.version}</span>
         </div>
       )}
@@ -408,7 +433,7 @@ export default function DeclarationDetail() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-6 w-full max-w-md">
             <h3 className="text-lg font-bold mb-4">提交复核</h3>
-            {missingAttachments.length > 0 ? (
+            {!d.has_all_attachments ? (
               <div className="mb-4 p-3 bg-red-50 border border-red-100 rounded-lg text-sm text-red-700">
                 <p className="font-medium">缺少必要附件:</p>
                 <ul className="mt-1 list-disc list-inside">
@@ -423,7 +448,7 @@ export default function DeclarationDetail() {
               <button
                 onClick={() => { handleChangeStatus('reviewed'); setShowSubmitModal(false); }}
                 className="btn-primary"
-                disabled={missingAttachments.length > 0}
+                disabled={!d.has_all_attachments}
               >
                 确认提交
               </button>

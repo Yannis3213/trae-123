@@ -45,8 +45,11 @@ export default function Login() {
     e.preventDefault();
     setError('');
     try {
-      await login(username, password);
-      navigate('/declarations');
+      const user = await login(username, password);
+      let defaultTab = 'registration';
+      if (user.role === 'transaction_specialist') defaultTab = 'processing';
+      else if (user.role === 'risk_manager') defaultTab = 'review';
+      navigate(`/declarations?tab=${defaultTab}`);
     } catch (err: any) {
       setError(err.message || '登录失败');
     }

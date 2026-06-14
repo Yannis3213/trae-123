@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import { getDatabase } from '../database/database.module';
@@ -11,7 +11,28 @@ export class AuditService {
     this.db = getDatabase();
   }
 
-  getAuditRecords(declarationId: string) {
+  canViewDeclaration(user: { id: string; role: string }, decl: any): boolean {
+    if (user.role === 'risk_manager') {
+      return true;
+    }
+    if (user.role === 'customer_manager') {
+      return decl.creator_id === user.id;
+    }
+    if (user.role === 'transaction_specialist') {
+      return decl.assignee_id === user.id || decl.status === 'pending';
+    }
+    return false;
+  }
+
+  getAuditRecords(declarationId: string, user: { id: string; role: string }) {
+    const decl = this.db.prepare('SELECT * FROM declarations WHERE id = ?').get(declarationId);
+    if (!decl) {
+      throw new NotFoundException('申报单不存在');
+    }
+    if (!this.canViewDeclaration(user, decl)) {
+      throw new ForbiddenException('您无权查看此申报单的审核记录');
+    }
+
     const processRecords = this.db.prepare(
       `SELECT p.*, u.display_name as operator_name FROM process_records p LEFT JOIN users u ON p.operator_id = u.id WHERE p.declaration_id = ? ORDER BY p.created_at ASC`
     ).all(declarationId);
@@ -31,7 +52,15 @@ export class AuditService {
     };
   }
 
-  addNote(declarationId: string, content: string, authorId: string) {
+  addNote(declarationId: string, content: string, authorId: string, user: { id: string; role: string }) {
+    const decl = this.db.prepare('SELECT * FROM declarations WHERE id = ?').get(declarationId);
+    if (!decl) {
+      throw new NotFoundException('申报单不存在');
+    }
+    if (!this.canViewDeclaration(user, decl)) {
+      throw new ForbiddenException('您无权为此申报单添加审核备注');
+    }
+
     const id = uuidv4();
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     this.db.prepare(
