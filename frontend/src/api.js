@@ -128,28 +128,4 @@ export const createCuttingReceipt = async (orderId, data) => {
   return res.json()
 }
 
-export const confirmFollowerCuttingReceipt = async (receiptId, data) => {
-  const res = await fetch(`${API_BASE}/cutting-receipts/${receiptId}/follower-confirm`, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify(data)
-  })
-  if (!res.ok) {
-    const err = await res.json()
-    throw new Error(err.detail || '确认失败')
-  }
-  return res.json()
-}
 
-export const confirmPatternCuttingReceipt = async (receiptId, data) => {
-  const res = await fetch(`${API_BASE}/cutting-receipts/${receiptId}/pattern-confirm`, {
-    method: 'POST',
-    headers: getHeaders(),
-    body: JSON.stringify(data)
-  })
-  if (!res.ok) {
-    const err = await res.json()
-    throw new Error(err.detail || '确认失败')
-  }
-  return res.json()
-}

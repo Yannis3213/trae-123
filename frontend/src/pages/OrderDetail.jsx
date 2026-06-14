@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'preact/hooks'
 import { useParams, useNavigate } from 'react-router-dom'
-import { getOrder, updateOrderStatus, supplementOrder, createCuttingReceipt, confirmFollowerCuttingReceipt, confirmPatternCuttingReceipt } from '../api.js'
+import { getOrder, updateOrderStatus, supplementOrder, createCuttingReceipt } from '../api.js'
 import { roleLabels, statusLabels, archiveStatusLabels } from '../App.jsx'
 
 const warningLabels = {
@@ -135,35 +135,7 @@ export default function OrderDetail({ currentUser }) {
     }
   }
 
-  const handleFollowerConfirm = async (receiptId) => {
-    if (!confirm('确认裁剪领用证据无误？')) return
-    try {
-      const result = await confirmFollowerCuttingReceipt(receiptId, {
-        version: order.version,
-        opinion: '确认无误'
-      })
-      setOrder(result)
-      setSuccess('跟单员确认成功')
-      setTimeout(() => setSuccess(''), 3000)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
 
-  const handlePatternConfirm = async (receiptId) => {
-    if (!confirm('确认裁剪领用证据无误？')) return
-    try {
-      const result = await confirmPatternCuttingReceipt(receiptId, {
-        version: order.version,
-        opinion: '确认无误'
-      })
-      setOrder(result)
-      setSuccess('版房主管确认成功')
-      setTimeout(() => setSuccess(''), 3000)
-    } catch (e) {
-      setError(e.message)
-    }
-  }
 
   const getAvailableActions = () => {
     if (!order || !currentUser) return []
@@ -547,24 +519,12 @@ export default function OrderDetail({ currentUser }) {
                     {receipt.follower_confirmed_by && ` · 跟单确认：${receipt.follower_confirmed_by} (${new Date(receipt.follower_confirmed_at).toLocaleDateString('zh-CN')})`}
                     {receipt.pattern_confirmed_by && ` · 版房确认：${receipt.pattern_confirmed_by} (${new Date(receipt.pattern_confirmed_at).toLocaleDateString('zh-CN')})`}
                   </div>
-                  <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>
-                    {currentUser?.role === 'order_follower' && order.status === 'pending_follower_confirm' && !receipt.confirmed_by_follower && (
-                      <button
-                        className="btn btn-sm btn-success"
-                        onClick={() => handleFollowerConfirm(receipt.id)}
-                      >
-                        跟单员确认
-                      </button>
-                    )}
-                    {currentUser?.role === 'pattern_supervisor' && order.status === 'pending_pattern_confirm' && !receipt.confirmed_by_pattern && (
-                      <button
-                        className="btn btn-sm btn-success"
-                        onClick={() => handlePatternConfirm(receipt.id)}
-                      >
-                        版房主管确认
-                      </button>
-                    )}
-                  </div>
+                  {((currentUser?.role === 'order_follower' && order.status === 'pending_follower_confirm' && !receipt.confirmed_by_follower) ||
+                    (currentUser?.role === 'pattern_supervisor' && order.status === 'pending_pattern_confirm' && !receipt.confirmed_by_pattern)) && (
+                    <div style={{ marginTop: '8px', padding: '8px 12px', background: '#e6f7ff', borderRadius: '4px', fontSize: '12px', color: '#1890ff' }}>
+                      请使用页面顶部的「{currentUser?.role === 'order_follower' ? '跟单确认通过' : '版房确认通过'}」按钮进行确认操作
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

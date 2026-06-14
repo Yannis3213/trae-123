@@ -120,10 +120,29 @@ def validate_required_evidence(order: models.FabricPurchaseOrder) -> List[str]:
     return missing
 
 
-def validate_cutting_evidence(order: models.FabricPurchaseOrder) -> List[str]:
+def validate_cutting_evidence(order: models.FabricPurchaseOrder, action: str = None) -> List[str]:
     missing = []
-    if not order.cutting_receipt_data and len(order.cutting_receipts) == 0:
+    has_receipt = order.cutting_receipt_data or len(order.cutting_receipts) > 0
+    
+    if not has_receipt:
         missing.append("裁剪领用证据缺失")
+        return missing
+    
+    if action in ["follower_confirm_pass", "pattern_confirm_pass", "final_archive"]:
+        latest_receipt = max(order.cutting_receipts, key=lambda r: r.created_at) if order.cutting_receipts else None
+        
+        if not latest_receipt:
+            missing.append("裁剪领用证据缺失")
+            return missing
+        
+        if action in ["pattern_confirm_pass", "final_archive"]:
+            if not latest_receipt.confirmed_by_follower:
+                missing.append("跟单员尚未确认")
+        
+        if action == "final_archive":
+            if not latest_receipt.confirmed_by_pattern:
+                missing.append("版房主管尚未确认")
+    
     return missing
 
 
@@ -416,8 +435,8 @@ def update_order_status(
             db.commit()
             raise HTTPException(status_code=400, detail=f"资料不完整: {', '.join(missing)}")
 
-    if request.action == "final_archive":
-        missing_cutting = validate_cutting_evidence(order)
+    if request.action == "submit_cutting_receipt":
+        missing_cutting = validate_cutting_evidence(order, request.action)
         if missing_cutting:
             add_exception_reason(
                 db, order.id, "裁剪证据缺失",
@@ -425,6 +444,46 @@ def update_order_status(
             )
             db.commit()
             raise HTTPException(status_code=400, detail=f"裁剪领用证据不完整: {', '.join(missing_cutting)}")
+
+    if request.action == "follower_confirm_pass":
+        missing_cutting = validate_cutting_evidence(order, request.action)
+        if missing_cutting:
+            add_exception_reason(
+                db, order.id, "跟单确认失败",
+                "、".join(missing_cutting), "裁剪领用", x_username
+            )
+            db.commit()
+            raise HTTPException(status_code=400, detail=f"跟单确认失败: {', '.join(missing_cutting)}")
+        latest_receipt = max(order.cutting_receipts, key=lambda r: r.created_at)
+        latest_receipt.confirmed_by_follower = 1
+        latest_receipt.follower_confirmed_at = datetime.utcnow()
+        latest_receipt.follower_confirmed_by = x_username
+        add_audit_remark(db, order.id, f"{user.name} (跟单员) 确认了裁剪领用证据", x_username)
+
+    if request.action == "pattern_confirm_pass":
+        missing_cutting = validate_cutting_evidence(order, request.action)
+        if missing_cutting:
+            add_exception_reason(
+                db, order.id, "版房确认失败",
+                "、".join(missing_cutting), "裁剪领用", x_username
+            )
+            db.commit()
+            raise HTTPException(status_code=400, detail=f"版房确认失败: {', '.join(missing_cutting)}")
+        latest_receipt = max(order.cutting_receipts, key=lambda r: r.created_at)
+        latest_receipt.confirmed_by_pattern = 1
+        latest_receipt.pattern_confirmed_at = datetime.utcnow()
+        latest_receipt.pattern_confirmed_by = x_username
+        add_audit_remark(db, order.id, f"{user.name} (版房主管) 确认了裁剪领用证据", x_username)
+
+    if request.action == "final_archive":
+        missing_cutting = validate_cutting_evidence(order, request.action)
+        if missing_cutting:
+            add_exception_reason(
+                db, order.id, "归档失败",
+                "、".join(missing_cutting), "裁剪领用", x_username
+            )
+            db.commit()
+            raise HTTPException(status_code=400, detail=f"归档失败: {', '.join(missing_cutting)}")
 
     check_warning_level(order)
     if order.warning_level == WarningLevelEnum.OVERDUE:
@@ -599,92 +658,6 @@ def create_cutting_receipt(
     return schemas.FabricPurchaseOrderResponse.model_validate(order)
 
 
-@app.post("/api/cutting-receipts/{receipt_id}/follower-confirm")
-def follower_confirm_cutting_receipt(
-    receipt_id: int,
-    request: schemas.CuttingReceiptConfirmRequest,
-    x_role: str = Header(...),
-    x_username: str = Header(...),
-    db: Session = Depends(get_db)
-):
-    user = get_user_from_header(x_role, x_username, db)
-
-    if user.role != RoleEnum.ORDER_FOLLOWER:
-        raise HTTPException(status_code=403, detail="只有跟单员可以确认裁剪领用证据")
-
-    receipt = db.query(models.CuttingReceipt).filter(
-        models.CuttingReceipt.id == receipt_id
-    ).first()
-    if not receipt:
-        raise HTTPException(status_code=404, detail="裁剪领用记录不存在")
-
-    order = receipt.order
-    if order.version != request.version:
-        raise HTTPException(status_code=409, detail="版本冲突，请刷新后重试")
-
-    if order.status != OrderStatusEnum.PENDING_FOLLOWER_CONFIRM:
-        raise HTTPException(status_code=400, detail="当前状态不允许跟单员确认")
-
-    receipt.confirmed_by_follower = 1
-    receipt.follower_confirmed_at = datetime.utcnow()
-    receipt.follower_confirmed_by = x_username
-    order.version += 1
-
-    add_audit_remark(
-        db, order.id,
-        f"{user.name} (跟单员) 确认了裁剪领用证据",
-        x_username
-    )
-
-    db.commit()
-    db.refresh(order)
-
-    return schemas.FabricPurchaseOrderResponse.model_validate(order)
-
-
-@app.post("/api/cutting-receipts/{receipt_id}/pattern-confirm")
-def pattern_confirm_cutting_receipt(
-    receipt_id: int,
-    request: schemas.CuttingReceiptConfirmRequest,
-    x_role: str = Header(...),
-    x_username: str = Header(...),
-    db: Session = Depends(get_db)
-):
-    user = get_user_from_header(x_role, x_username, db)
-
-    if user.role != RoleEnum.PATTERN_SUPERVISOR:
-        raise HTTPException(status_code=403, detail="只有版房主管可以确认裁剪领用证据")
-
-    receipt = db.query(models.CuttingReceipt).filter(
-        models.CuttingReceipt.id == receipt_id
-    ).first()
-    if not receipt:
-        raise HTTPException(status_code=404, detail="裁剪领用记录不存在")
-
-    order = receipt.order
-    if order.version != request.version:
-        raise HTTPException(status_code=409, detail="版本冲突，请刷新后重试")
-
-    if order.status != OrderStatusEnum.PENDING_PATTERN_CONFIRM:
-        raise HTTPException(status_code=400, detail="当前状态不允许版房主管确认")
-
-    receipt.confirmed_by_pattern = 1
-    receipt.pattern_confirmed_at = datetime.utcnow()
-    receipt.pattern_confirmed_by = x_username
-    order.version += 1
-
-    add_audit_remark(
-        db, order.id,
-        f"{user.name} (版房主管) 确认了裁剪领用证据",
-        x_username
-    )
-
-    db.commit()
-    db.refresh(order)
-
-    return schemas.FabricPurchaseOrderResponse.model_validate(order)
-
-
 @app.post("/api/batch/process")
 def batch_process(
     request: schemas.BatchProcessRequest,
@@ -712,13 +685,32 @@ def batch_process(
             failed_count += 1
             continue
 
-        if order.version != item.version:
-            results.append(schemas.BatchResultItem(
-                id=item.id, order_no=order.order_no, success=False, message="版本冲突",
+        from_status = order.status.value
+
+        def add_failure_record(reason_type, message, module):
+            add_exception_reason(db, order.id, reason_type, message, module, x_username)
+            add_processing_record(
+                db, order.id, f"批量{transition['action_name'] if 'transition' in locals() else request.action}", 
+                x_username, user.role.value,
+                from_status, from_status, f"失败: {message}", "批量处理"
+            )
+            add_audit_remark(
+                db, order.id,
+                f"{user.name} 批量处理失败: {message}",
+                x_username
+            )
+
+        def make_failure_result(message):
+            return schemas.BatchResultItem(
+                id=item.id, order_no=order.order_no, success=False, message=message,
                 status=order.status.value, current_handler=order.current_handler,
                 current_handler_name=order.current_handler_name,
                 responsible_post=order.responsible_post.value if order.responsible_post else None
-            ))
+            )
+
+        if order.version != item.version:
+            add_failure_record("版本冲突", "版本冲突", "批量处理")
+            results.append(make_failure_result("版本冲突"))
             failed_count += 1
             continue
 
@@ -727,36 +719,76 @@ def batch_process(
         transition = transitions.get(request.action)
 
         if not transition:
-            results.append(schemas.BatchResultItem(id=item.id, success=False, message=f"当前状态不支持操作"))
+            add_failure_record("状态不支持", f"当前状态不支持操作", "批量处理")
+            results.append(make_failure_result("当前状态不支持操作"))
             failed_count += 1
             continue
 
         if user.role not in transition["allowed_roles"]:
-            results.append(schemas.BatchResultItem(id=item.id, success=False, message="无权执行此操作"))
+            add_failure_record("无权操作", "无权执行此操作", "批量处理")
+            results.append(make_failure_result("无权执行此操作"))
             failed_count += 1
             continue
 
         missing = validate_required_evidence(order)
         if request.action in ["verify_pass", "final_review_pass"] and missing:
-            results.append(schemas.BatchResultItem(id=item.id, success=False, message=f"资料不完整: {', '.join(missing)}"))
-            add_exception_reason(db, order.id, "批量处理资料缺失", "、".join(missing), "批量处理", x_username)
+            msg = f"资料不完整: {', '.join(missing)}"
+            add_failure_record("批量处理资料缺失", "、".join(missing), "批量处理")
+            results.append(make_failure_result(msg))
             failed_count += 1
             continue
 
-        if request.action == "final_archive":
-            missing_cutting = validate_cutting_evidence(order)
+        if request.action == "submit_cutting_receipt":
+            missing_cutting = validate_cutting_evidence(order, request.action)
             if missing_cutting:
-                results.append(schemas.BatchResultItem(id=item.id, success=False, message=f"裁剪证据不完整"))
+                msg = f"裁剪证据不完整: {', '.join(missing_cutting)}"
+                add_failure_record("裁剪证据缺失", "、".join(missing_cutting), "批量处理")
+                results.append(make_failure_result(msg))
+                failed_count += 1
+                continue
+
+        if request.action == "follower_confirm_pass":
+            missing_cutting = validate_cutting_evidence(order, request.action)
+            if missing_cutting:
+                msg = f"跟单确认失败: {', '.join(missing_cutting)}"
+                add_failure_record("跟单确认失败", "、".join(missing_cutting), "批量处理")
+                results.append(make_failure_result(msg))
+                failed_count += 1
+                continue
+            latest_receipt = max(order.cutting_receipts, key=lambda r: r.created_at)
+            latest_receipt.confirmed_by_follower = 1
+            latest_receipt.follower_confirmed_at = datetime.utcnow()
+            latest_receipt.follower_confirmed_by = x_username
+
+        if request.action == "pattern_confirm_pass":
+            missing_cutting = validate_cutting_evidence(order, request.action)
+            if missing_cutting:
+                msg = f"版房确认失败: {', '.join(missing_cutting)}"
+                add_failure_record("版房确认失败", "、".join(missing_cutting), "批量处理")
+                results.append(make_failure_result(msg))
+                failed_count += 1
+                continue
+            latest_receipt = max(order.cutting_receipts, key=lambda r: r.created_at)
+            latest_receipt.confirmed_by_pattern = 1
+            latest_receipt.pattern_confirmed_at = datetime.utcnow()
+            latest_receipt.pattern_confirmed_by = x_username
+
+        if request.action == "final_archive":
+            missing_cutting = validate_cutting_evidence(order, request.action)
+            if missing_cutting:
+                msg = f"归档失败: {', '.join(missing_cutting)}"
+                add_failure_record("归档失败", "、".join(missing_cutting), "批量处理")
+                results.append(make_failure_result(msg))
                 failed_count += 1
                 continue
 
         check_warning_level(order)
-        if order.warning_level == WarningLevelEnum.OVERDUE and request.action not in ["supplement"]:
-            results.append(schemas.BatchResultItem(id=item.id, success=False, message="已超期，不允许批量推进"))
+        if order.warning_level == WarningLevelEnum.OVERDUE and request.action not in ["supplement", "submit_supplement", "submit_cutting_receipt"]:
+            add_failure_record("超期未处理", "已超期，不允许批量推进", "批量处理")
+            results.append(make_failure_result("已超期，不允许批量推进"))
             failed_count += 1
             continue
 
-        from_status = order.status.value
         to_status = transition["target"].value
         target_enum = transition["target"]
         order.status = target_enum
