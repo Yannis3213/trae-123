@@ -23,6 +23,7 @@ from app.schemas import (
     BatchResultItem, BatchActionRequest,
     RecordListQuery, PaginatedResponse, StatisticsData,
     AttachmentSchema, ProcessingRecordSchema, AuditNoteSchema, ExceptionReasonSchema,
+    RecordActionsResponse, ActionOption,
 )
 
 
@@ -782,3 +783,155 @@ def get_attachments(request, record_id: int, x_user_username: str = Header(None)
     except ScheduleRecord.DoesNotExist:
         raise HttpError(404, '记录不存在')
     return list(record.attachments.all())
+
+
+def compute_missing_fields(record) -> List[str]:
+    missing = []
+    if record.shift_count <= 0:
+        missing.append('班次排班数量')
+    if not record.shift_evidence:
+        missing.append('班次排班证据')
+    if record.attendance_count <= 0:
+        missing.append('考勤确认数量')
+    if not record.attendance_evidence:
+        missing.append('考勤确认证据')
+    return missing
+
+
+def compute_available_actions(user: User, record: ScheduleRecord) -> List[dict]:
+    actions = []
+    is_handler = not record.current_handler or record.current_handler == user.username
+    status = record.status
+    role = user.role
+
+    can_edit = False
+    if status in [RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM] and is_handler:
+        if role in [Role.REGISTRAR, Role.STORE_MANAGER]:
+            can_edit = True
+
+    if status == RecordStatus.DRAFT and is_handler and role in [Role.REGISTRAR, Role.STORE_MANAGER]:
+        actions.append({
+            'action': 'submit',
+            'action_name': '提交',
+            'action_type': 'primary',
+            'description': '提交排班记录进入待确认',
+            'require_opinion': False,
+            'require_reason_type': False,
+            'is_primary': True,
+        })
+    elif status == RecordStatus.EXCEPTION and is_handler and role in [Role.REGISTRAR]:
+        actions.append({
+            'action': 'submit',
+            'action_name': '重新提交',
+            'action_type': 'primary',
+            'description': '补正后重新提交审核',
+            'require_opinion': False,
+            'require_reason_type': False,
+            'is_primary': True,
+        })
+    elif status == RecordStatus.PENDING_CONFIRM and is_handler and role in [Role.SUPERVISOR]:
+        actions.append({
+            'action': 'submit',
+            'action_name': '审核通过',
+            'action_type': 'primary',
+            'description': '主管审核通过进入待复核',
+            'require_opinion': False,
+            'require_reason_type': False,
+            'is_primary': True,
+        })
+    elif status == RecordStatus.RECHECKED and is_handler and role in [Role.HEADQUARTERS_OPS, Role.REVIEWER]:
+        actions.append({
+            'action': 'submit',
+            'action_name': '复核通过',
+            'action_type': 'primary',
+            'description': '总部复核通过归档',
+            'require_opinion': False,
+            'require_reason_type': False,
+            'is_primary': True,
+        })
+
+    if status == RecordStatus.PENDING_CONFIRM and is_handler and role in [Role.SUPERVISOR]:
+        actions.append({
+            'action': 'return',
+            'action_name': '退回',
+            'action_type': 'danger',
+            'description': '审核不通过退回补正',
+            'require_opinion': True,
+            'require_reason_type': True,
+            'is_primary': False,
+        })
+    elif status == RecordStatus.PENDING_REVIEW and is_handler and role in [Role.SUPERVISOR, Role.REVIEWER]:
+        actions.append({
+            'action': 'return',
+            'action_name': '退回',
+            'action_type': 'danger',
+            'description': '复核不通过退回补正',
+            'require_opinion': True,
+            'require_reason_type': True,
+            'is_primary': False,
+        })
+    elif status == RecordStatus.RECHECKED and is_handler and role in [Role.HEADQUARTERS_OPS, Role.REVIEWER]:
+        actions.append({
+            'action': 'return',
+            'action_name': '退回',
+            'action_type': 'danger',
+            'description': '归档前复核不通过退回补正',
+            'require_opinion': True,
+            'require_reason_type': True,
+            'is_primary': False,
+        })
+
+    if status == RecordStatus.EXCEPTION and is_handler and role in [Role.OPERATIONS_SUPERVISOR, Role.REGISTRAR]:
+        actions.append({
+            'action': 'recheck',
+            'action_name': '复查',
+            'action_type': 'warning',
+            'description': '营运督导复查异常记录',
+            'require_opinion': False,
+            'require_reason_type': False,
+            'is_primary': True,
+        })
+
+    if status in [RecordStatus.RECHECKED, RecordStatus.PENDING_REVIEW] and is_handler and role in [Role.REVIEWER, Role.HEADQUARTERS_OPS]:
+        actions.append({
+            'action': 'archive',
+            'action_name': '归档',
+            'action_type': 'success',
+            'description': '复核完成归档',
+            'require_opinion': False,
+            'require_reason_type': False,
+            'is_primary': False,
+        })
+
+    return actions
+
+
+@api.get('/records/{record_id}/actions', response=RecordActionsResponse, tags=['排班记录'])
+def get_record_actions(request, record_id: int, x_user_username: str = Header(None)):
+    user = get_current_user(x_user_username)
+    try:
+        record = ScheduleRecord.objects.get(id=record_id)
+    except ScheduleRecord.DoesNotExist:
+        raise HttpError(404, '记录不存在')
+
+    actions = compute_available_actions(user, record)
+    missing = compute_missing_fields(record)
+    is_handler = not record.current_handler or record.current_handler == user.username
+    can_edit = (
+        record.status in [RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM]
+        and is_handler
+        and user.role in [Role.REGISTRAR, Role.STORE_MANAGER]
+    )
+
+    return RecordActionsResponse(
+        record_id=record.id,
+        status=record.status,
+        status_name=STATUS_NAMES.get(record.status, record.status),
+        current_handler=record.current_handler,
+        current_handler_name=record.current_handler_name,
+        version=record.version,
+        is_overdue=record.is_overdue,
+        can_edit=can_edit,
+        available_actions=[ActionOption(**a) for a in actions],
+        missing_fields=missing,
+    )

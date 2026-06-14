@@ -11,6 +11,7 @@ import {
   AuditNote,
   ExceptionReason,
   Attachment,
+  RecordActionsResponse,
 } from './types';
 
 const API_BASE = '/api';
@@ -165,4 +166,7 @@ export const api = {
 
   getAttachments: (id: number) =>
     request<Attachment[]>(`/records/${id}/attachments`),
+
+  getRecordActions: (id: number) =>
+    request<RecordActionsResponse>(`/records/${id}/actions`),
 };

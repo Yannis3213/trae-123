@@ -110,6 +110,29 @@ export interface BatchResultItem {
   message: string;
 }
 
+export interface ActionOption {
+  action: string;
+  action_name: string;
+  action_type: string;
+  description: string;
+  require_opinion: boolean;
+  require_reason_type: boolean;
+  is_primary: boolean;
+}
+
+export interface RecordActionsResponse {
+  record_id: number;
+  status: string;
+  status_name: string;
+  current_handler: string;
+  current_handler_name: string;
+  version: number;
+  is_overdue: boolean;
+  can_edit: boolean;
+  available_actions: ActionOption[];
+  missing_fields: string[];
+}
+
 export type RecordStatus = 'draft' | 'pending_confirm' | 'pending_review' | 'exception' | 'rechecked' | 'archived';
 
 export type UrgencyLevel = 'normal' | 'warning' | 'overdue';

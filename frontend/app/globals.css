@@ -650,3 +650,71 @@ tr:hover {
 .mt-md { margin-top: 16px; }
 .mb-sm { margin-bottom: 8px; }
 .mb-md { margin-bottom: 16px; }
+
+.check-list {
+  background: #fafafa;
+  border-radius: 6px;
+  padding: 12px;
+  margin: 12px 0;
+}
+
+.check-list-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #595959;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.check-item {
+  display: grid;
+  grid-template-columns: 20px 100px 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
+.check-item:last-child {
+  margin-bottom: 0;
+}
+
+.check-success {
+  background: #f6ffed;
+}
+
+.check-success .check-icon {
+  color: #52c41a;
+}
+
+.check-warning {
+  background: #fffbe6;
+}
+
+.check-warning .check-icon {
+  color: #faad14;
+}
+
+.check-error {
+  background: #fff2f0;
+}
+
+.check-error .check-icon {
+  color: #ff4d4f;
+}
+
+.check-icon {
+  font-weight: bold;
+  text-align: center;
+}
+
+.check-label {
+  color: #595959;
+}
+
+.check-message {
+  color: #262626;
+}

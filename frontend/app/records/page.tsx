@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
-import { ScheduleRecord, STATUS_LABELS, URGENCY_LABELS, URGENCY_COLORS, STATUS_COLORS } from '@/lib/types';
+import { ScheduleRecord, STATUS_LABELS, URGENCY_LABELS, URGENCY_COLORS } from '@/lib/types';
 import { useUser } from '../UserContext';
 
 const STATUS_OPTIONS = [
@@ -22,6 +22,14 @@ const URGENCY_OPTIONS = [
   { value: 'normal', label: '正常' },
   { value: 'warning', label: '临期' },
   { value: 'overdue', label: '逾期' },
+];
+
+type BusinessModule = 'shift' | 'attendance' | 'register';
+
+const MODULES: { key: BusinessModule; label: string; desc: string }[] = [
+  { key: 'shift', label: '班次排班', desc: '月度班次排班登记管理' },
+  { key: 'attendance', label: '考勤确认', desc: '月度考勤数据确认管理' },
+  { key: 'register', label: '排班记录登记', desc: '排班记录登记补正归档' },
 ];
 
 function formatDate(dateStr: string | null) {
@@ -48,10 +56,24 @@ function getStatusTagClass(status: string) {
   return map[status] || 'tag-gray';
 }
 
+function getModuleFilter(module: BusinessModule): Record<string, string> {
+  switch (module) {
+    case 'shift':
+      return { shift_evidence: 'shift_missing' };
+    case 'attendance':
+      return { attendance_evidence: 'attendance_missing' };
+    case 'register':
+    default:
+      return {};
+  }
+}
+
 export default function RecordsListPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { currentUser } = useUser();
+
+  const activeModule = (searchParams.get('module') as BusinessModule) || 'register';
 
   const [records, setRecords] = useState<ScheduleRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -62,6 +84,9 @@ export default function RecordsListPage() {
   const [showBatchModal, setShowBatchModal] = useState<string | null>(null);
   const [batchOpinion, setBatchOpinion] = useState('');
   const [batchLoading, setBatchLoading] = useState(false);
+  const [moduleStats, setModuleStats] = useState<Record<BusinessModule, number>>({
+    shift: 0, attendance: 0, register: 0,
+  });
 
   const [filters, setFilters] = useState({
     status: searchParams.get('status') || '',
@@ -85,11 +110,25 @@ export default function RecordsListPage() {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, activeModule, currentUser]);
+
+  const loadModuleStats = useCallback(async () => {
+    try {
+      const stats = await api.getStatistics();
+      setModuleStats({
+        shift: stats.pending_confirm + stats.exception,
+        attendance: stats.pending_review + stats.exception,
+        register: stats.total,
+      });
+    } catch {
+      // ignore
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     loadRecords();
-  }, [loadRecords, currentUser]);
+    loadModuleStats();
+  }, [loadRecords, loadModuleStats]);
 
   const updateFilters = (updates: Partial<typeof filters>) => {
     const newFilters = { ...filters, ...updates, page: 1 };
@@ -100,6 +139,14 @@ export default function RecordsListPage() {
         params.set(k, String(v));
       }
     });
+    params.set('module', activeModule);
+    router.push(`/records?${params.toString()}`);
+  };
+
+  const switchModule = (module: BusinessModule) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('module', module);
+    params.delete('page');
     router.push(`/records?${params.toString()}`);
   };
 
@@ -121,7 +168,7 @@ export default function RecordsListPage() {
     }
   };
 
-  const handleBatchAction = async (action: string) => {
+  const handleBatchAction = (action: string) => {
     setShowBatchModal(action);
     setBatchOpinion('');
   };
@@ -146,7 +193,6 @@ export default function RecordsListPage() {
   };
 
   const totalPages = Math.ceil(total / filters.page_size);
-
   const canCreate = currentUser?.role === 'store_manager' || currentUser?.role === 'registrar';
 
   return (
@@ -159,6 +205,31 @@ export default function RecordsListPage() {
               + 新建记录
             </button>
           )}
+        </div>
+      </div>
+
+      <div className="card" style={{ padding: '0', marginBottom: '16px' }}>
+        <div className="tabs" style={{ padding: '0 20px', margin: 0 }}>
+          {MODULES.map(m => (
+            <div
+              key={m.key}
+              className={`tab ${activeModule === m.key ? 'active' : ''}`}
+              onClick={() => switchModule(m.key)}
+            >
+              {m.label}
+              <span className="text-muted" style={{ marginLeft: '6px', fontSize: '12px' }}>
+                ({m.key === 'shift' ? moduleStats.shift : m.key === 'attendance' ? moduleStats.attendance : moduleStats.register})
+              </span>
+            </div>
+          ))}
+        </div>
+        <div style={{ padding: '16px 20px', background: '#fafafa', borderBottom: '1px solid #f0f0f0' }}>
+          <div className="text-muted" style={{ fontSize: '13px' }}>
+            {MODULES.find(m => m.key === activeModule)?.desc}
+            {activeModule === 'shift' && ' — 重点关注排班登记'}
+            {activeModule === 'attendance' && ' — 重点关注考勤确认'}
+            {activeModule === 'register' && ' — 全流程排班记录管理'}
+          </div>
         </div>
       </div>
 
@@ -210,7 +281,7 @@ export default function RecordsListPage() {
           </div>
           <button className="btn btn-sm" onClick={() => {
             setFilters({ status: '', urgency: '', store_name: '', schedule_month: '', page: 1, page_size: 10 });
-            router.push('/records');
+            router.push(`/records?module=${activeModule}`);
           }}>
             重置
           </button>
@@ -292,14 +363,26 @@ export default function RecordsListPage() {
                       />
                     </td>
                     <td>
-                      <Link href={`/records/${record.id}`}>
+                      <Link href={`/records/${record.id}?module=${activeModule}`}>
                         {record.record_no}
                       </Link>
                     </td>
                     <td>{record.store_name}</td>
                     <td>{record.schedule_month}</td>
-                    <td>{record.shift_count}</td>
-                    <td>{record.attendance_count}</td>
+                    <td>
+                      {activeModule === 'shift' && !record.shift_count ? (
+                        <span className="text-danger">⚠️ {record.shift_count}</span>
+                      ) : (
+                        record.shift_count
+                      )}
+                    </td>
+                    <td>
+                      {activeModule === 'attendance' && !record.attendance_count ? (
+                        <span className="text-danger">⚠️ {record.attendance_count}</span>
+                      ) : (
+                        record.attendance_count
+                      )}
+                    </td>
                     <td>
                       <span className={`tag ${getStatusTagClass(record.status)}`}>
                         {STATUS_LABELS[record.status] || record.status}
@@ -314,7 +397,7 @@ export default function RecordsListPage() {
                     <td>{formatDate(record.deadline)}</td>
                     <td>{record.created_by_name}</td>
                     <td>
-                      <Link href={`/records/${record.id}`}>查看详情</Link>
+                      <Link href={`/records/${record.id}?module=${activeModule}`}>查看详情</Link>
                     </td>
                   </tr>
                 ))
@@ -361,20 +444,20 @@ export default function RecordsListPage() {
         <CreateRecordModal
           onClose={() => setShowCreateModal(false)}
           onSuccess={() => {
-          setShowCreateModal(false);
-          loadRecords();
-        }}
+            setShowCreateModal(false);
+            loadRecords();
+          }}
         />
       )}
 
       {showBatchModal && (
-        <div className="modal-overlay" onClick={() => !batchLoading ? null : setShowBatchModal(null)}>
+        <div className="modal-overlay" onClick={() => !batchLoading && setShowBatchModal(null)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <div className="modal-title">
                 批量{showBatchModal === 'submit' ? '提交' : showBatchModal === 'return' ? '退回' : showBatchModal === 'archive' ? '归档' : '处理'}
               </div>
-              <button className="modal-close" onClick={() => setShowBatchModal(null)} disabled={batchLoading ? undefined : () => setShowBatchModal(null)}>×</button>
+              <button className="modal-close" onClick={() => !batchLoading && setShowBatchModal(null)} disabled={batchLoading ? undefined : () => setShowBatchModal(null)}>×</button>
             </div>
             <div className="modal-body">
               <p>确定要对选中的 {selectedIds.size} 条记录执行批量操作吗？</p>
@@ -413,9 +496,46 @@ function CreateRecordModal({ onClose, onSuccess }: { onClose: () => void; onSucc
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [formResults, setFormResults] = useState<{ field: string; status: 'success' | 'warning' | 'error'; message: string }[]>([]);
+
+  const validateForm = () => {
+    const results: typeof formResults = [];
+    if (!formData.store_name) {
+      results.push({ field: '门店名称', status: 'error', message: '必填项缺失' });
+    } else {
+      results.push({ field: '门店名称', status: 'success', message: '已填写' });
+    }
+    if (!formData.schedule_month) {
+      results.push({ field: '排班月份', status: 'error', message: '必填项缺失' });
+    } else {
+      results.push({ field: '排班月份', status: 'success', message: '已填写' });
+    }
+    if (!formData.shift_count) {
+      results.push({ field: '班次数量', status: 'warning', message: '建议填写' });
+    } else {
+      results.push({ field: '班次数量', status: 'success', message: `已填: ${formData.shift_count}` });
+    }
+    if (!formData.shift_evidence) {
+      results.push({ field: '排班证据', status: 'warning', message: '建议上传' });
+    } else {
+      results.push({ field: '排班证据', status: 'success', message: '已提供' });
+    }
+    if (!formData.attendance_count) {
+      results.push({ field: '考勤数量', status: 'warning', message: '建议填写' });
+    } else {
+      results.push({ field: '考勤数量', status: 'success', message: `已填: ${formData.attendance_count}` });
+    }
+    if (!formData.attendance_evidence) {
+      results.push({ field: '考勤证据', status: 'warning', message: '建议上传' });
+    } else {
+      results.push({ field: '考勤证据', status: 'success', message: '已提供' });
+    }
+    setFormResults(results);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    validateForm();
     if (!formData.store_name || !formData.schedule_month) {
       setError('请填写门店名称和排班月份');
       return;
@@ -504,8 +624,24 @@ function CreateRecordModal({ onClose, onSuccess }: { onClose: () => void; onSucc
                 placeholder="考勤确认单文件名等"
               />
             </div>
+            {formResults.length > 0 && (
+              <div style={{ marginTop: '16px', padding: '12px', background: '#fafafa', borderRadius: '4px' }}>
+                <div className="text-muted" style={{ fontSize: '13px', marginBottom: '8px' }}>逐项检查结果：</div>
+                {formResults.map((r, i) => (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', padding: '4px 0' }}>
+                    <span>{r.field}</span>
+                    <span className={r.status === 'error' ? 'text-danger' : r.status === 'warning' ? 'text-warning' : 'text-success'}>
+                      {r.status === 'error' ? '❌' : r.status === 'warning' ? '⚠️' : '✅'} {r.message}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <div className="modal-footer">
+            <button type="button" className="btn" onClick={() => { validateForm(); }}>
+              预检查
+            </button>
             <button type="button" className="btn" onClick={onClose} disabled={loading}>取消</button>
             <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? '创建中...' : '创建'}
