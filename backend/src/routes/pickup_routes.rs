@@ -689,6 +689,124 @@ fn submit_record(user: CurrentUser, pool: &State<DbPool>, id: String, req: Json<
     Ok(raw_msg("提交审核成功"))
 }
 
+#[post("/pickup-records/batch-submit", format = "application/json", data = "<req>")]
+fn batch_submit_records(user: CurrentUser, pool: &State<DbPool>, req: Json<BatchSubmitRequest>) -> Result<RawJson<String>, AppError> {
+    require_role(&user, &[ROLE_REGISTRAR], "批量提交补正")?;
+    let conn = pool.get()?;
+    let record_ids = req.record_ids.clone().unwrap_or_default();
+    if record_ids.is_empty() {
+        return Err(AppError::ValidationError("请选择要提交的记录".to_string()));
+    }
+
+    let batch_no = generate_record_no("BS");
+    let batch_id = new_id();
+    let total = record_ids.len() as i32;
+    let mut success_count = 0;
+    let mut fail_count = 0;
+    let mut results: Vec<serde_json::Value> = vec![];
+
+    conn.execute(
+        "INSERT INTO batch_operations (id, batch_no, operation_type, total_count, operator_id, operator_role) VALUES (?1,?2,'batch_submit',?3,?4,?5)",
+        rusqlite::params![batch_id, batch_no, total, user.id, user.role],
+    )?;
+
+    for rid in record_ids {
+        let (record_no, cur_status, cur_ver): (String, String, i32) = match conn.query_row(
+            "SELECT record_no, status, version FROM pickup_records WHERE id = ?1",
+            [&rid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ) {
+            Ok(v) => v,
+            Err(_) => {
+                fail_count += 1;
+                let reason = "[NOT_FOUND] 记录不存在".to_string();
+                conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                    rusqlite::params![new_id(), batch_id, rid, "(未知)", reason])?;
+                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": reason}));
+                continue;
+            }
+        };
+
+        let submitted_ver = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied().unwrap_or(1);
+        if submitted_ver != cur_ver {
+            fail_count += 1;
+            let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", cur_ver, submitted_ver);
+            insert_failed_processing_remark(&conn, &rid, "批量提交补正", &user, "VERSION_CONFLICT", &reason);
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "批量提交补正") {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "批量提交补正", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_handler_matches(&conn, &rid, &user, "批量提交补正") {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "批量提交补正", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if cur_status != "returned_for_correction" {
+            fail_count += 1;
+            let reason = format!("[STATUS_CONFLICT] 状态冲突：当前状态[{}]不允许提交，仅允许[退回补正]", status_name(&cur_status));
+            insert_failed_processing_remark(&conn, &rid, "批量提交补正", &user, "STATUS_CONFLICT", &reason);
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_deadline(&conn, &rid) {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "批量提交补正", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        let new_ver = cur_ver + 1;
+        let deadline = calculate_deadline(48);
+        conn.execute(
+            "UPDATE pickup_records SET status='pending_review', version=?1, current_handler_role='auditor_supervisor', current_handler_id=NULL, deadline=?2, updated_at=datetime('now') WHERE id=?3",
+            rusqlite::params![new_ver, deadline, rid],
+        )?;
+        add_processing_record(&conn, &rid, "batch_submit", Some(&cur_status), "pending_review", &user,
+            &req.opinion, None, None, Some(cur_ver), new_ver)?;
+        add_audit_remark(&conn, &rid, &format!("登记员批量补正提交：{}", req.opinion), "manual", Some(&user.id))?;
+
+        success_count += 1;
+        let success_reason = format!("补正提交成功，版本{}→{}，待审核主管审核", cur_ver, new_ver);
+        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,?5)",
+            rusqlite::params![new_id(), batch_id, rid, record_no, success_reason])?;
+        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": success_reason}));
+    }
+
+    conn.execute("UPDATE batch_operations SET success_count=?1, fail_count=?2 WHERE id=?3",
+        rusqlite::params![success_count, fail_count, batch_id])?;
+
+    Ok(raw_ok(serde_json::json!({
+        "batch_no": batch_no,
+        "total": total,
+        "success": success_count,
+        "fail": fail_count,
+        "results": results,
+    })))
+}
+
 #[post("/pickup-records/review", format = "application/json", data = "<req>")]
 fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecordRequest>) -> Result<RawJson<String>, AppError> {
     require_role(&user, &[ROLE_AUDITOR_SUPERVISOR], "审核接送记录")?;
@@ -841,11 +959,16 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
         }
 
         success_count += 1;
+        let success_reason = if req.pass {
+            format!("审核通过，版本{}→{}，待园长复核同步", cur_ver, cur_ver + 1)
+        } else {
+            format!("退回补正，版本{}→{}，待登记员补正", cur_ver, cur_ver + 1)
+        };
         conn.execute(
-            "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success) VALUES (?1,?2,?3,?4,1)",
-            rusqlite::params![new_id(), batch_id, rid, record_no],
+            "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,1,?5)",
+            rusqlite::params![new_id(), batch_id, rid, record_no, success_reason],
         )?;
-        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": null}));
+        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": success_reason}));
     }
 
     conn.execute(
@@ -1099,9 +1222,10 @@ fn sync_records(user: CurrentUser, pool: &State<DbPool>, req: Json<SyncRecordsRe
         add_audit_remark(&conn, &rid, &format!("园长复核同步：{}", req.opinion), "manual", Some(&user.id))?;
 
         success_count += 1;
-        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,NULL)",
-            rusqlite::params![new_id(), batch_id, rid, record_no])?;
-        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": null}));
+        let success_reason = format!("同步成功，版本{}→{}，待归档", cur_ver, new_ver);
+        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,?5)",
+            rusqlite::params![new_id(), batch_id, rid, record_no, success_reason])?;
+        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": success_reason}));
     }
 
     conn.execute("UPDATE batch_operations SET success_count=?1, fail_count=?2 WHERE id=?3",
@@ -1195,9 +1319,10 @@ fn archive_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ArchiveRec
         add_audit_remark(&conn, &rid, &format!("园长归档：{}", req.opinion), "manual", Some(&user.id))?;
 
         success_count += 1;
-        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,NULL)",
-            rusqlite::params![new_id(), batch_id, rid, record_no])?;
-        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": null}));
+        let success_reason = format!("归档成功，版本{}→{}，流程结束", cur_ver, new_ver);
+        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,?5)",
+            rusqlite::params![new_id(), batch_id, rid, record_no, success_reason])?;
+        results.push(serde_json::json!({"record_no": record_no, "success": true, "reason": success_reason}));
     }
 
     conn.execute("UPDATE batch_operations SET success_count=?1, fail_count=?2 WHERE id=?3",
@@ -1218,14 +1343,34 @@ fn overdue_push(user: CurrentUser, pool: &State<DbPool>, req: Json<OverduePushRe
     let conn = pool.get()?;
     let now_str = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
-    let mut stmt = conn.prepare(
-        "SELECT id, record_no, status, current_handler_role, current_handler_id, deadline, version FROM pickup_records
-         WHERE deadline IS NOT NULL AND deadline <= ?1 AND status NOT IN ('synced','archived','overdue')",
-    )?;
-    let overdue_list: Vec<(String, String, String, Option<String>, Option<String>, Option<String>, i32)> =
-        stmt.query_map([&now_str], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+    let record_ids = req.record_ids.clone().unwrap_or_default();
+    let overdue_list: Vec<(String, String, String, Option<String>, Option<String>, i32)> = if record_ids.is_empty() {
+        let mut stmt = conn.prepare(
+            "SELECT id, record_no, status, current_handler_role, current_handler_id, version FROM pickup_records
+             WHERE deadline IS NOT NULL AND deadline <= ?1 AND status NOT IN ('synced','archived','overdue')",
+        )?;
+        let rows: Vec<_> = stmt.query_map([&now_str], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         })?.filter_map(|r| r.ok()).collect();
+        rows
+    } else {
+        let placeholders: Vec<String> = record_ids.iter().map(|_| "?".to_string()).collect();
+        let sql = format!(
+            "SELECT id, record_no, status, current_handler_role, current_handler_id, version FROM pickup_records
+             WHERE deadline IS NOT NULL AND deadline <= ?1 AND status NOT IN ('synced','archived','overdue') AND id IN ({})",
+            placeholders.join(",")
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(now_str.clone())];
+        for rid in &record_ids {
+            params.push(Box::new(rid.clone()));
+        }
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let rows: Vec<_> = stmt.query_map(param_refs.as_slice(), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })?.filter_map(|r| r.ok()).collect();
+        rows
+    };
 
     let batch_no = generate_record_no("PO");
     let batch_id = new_id();
@@ -1239,23 +1384,33 @@ fn overdue_push(user: CurrentUser, pool: &State<DbPool>, req: Json<OverduePushRe
         rusqlite::params![batch_id, batch_no, total, user.id, user.role],
     )?;
 
-    for (rid, rno, cur_status, _cur_role, _cur_handler, dl, ver) in overdue_list {
-        let deadline = dl.unwrap_or_default();
-        let overdue_hours = match NaiveDateTime::parse_from_str(&deadline, "%Y-%m-%d %H:%M:%S") {
+    for (rid, rno, cur_status, _cur_role, _cur_handler, ver) in overdue_list {
+        let deadline: Option<String> = conn.query_row("SELECT deadline FROM pickup_records WHERE id=?1", [&rid], |r| r.get(0)).unwrap_or(None);
+        let dl = deadline.clone().unwrap_or_default();
+        let overdue_hours = match NaiveDateTime::parse_from_str(&dl, "%Y-%m-%d %H:%M:%S") {
             Ok(dt) => ((Utc::now().naive_utc() - dt).num_minutes() as f64 / 60.0).round(),
             Err(_) => 0.0,
         };
 
-        if let Some(submitted_ver) = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied() {
-            if submitted_ver != ver {
+        let submitted_ver = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied();
+        if let Some(sv) = submitted_ver {
+            if sv != ver {
                 fail_count += 1;
-                let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", ver, submitted_ver);
+                let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", ver, sv);
                 insert_failed_processing_remark(&conn, &rid, "逾期推进", &user, "VERSION_CONFLICT", &reason);
                 conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
                     rusqlite::params![new_id(), batch_id, rid, rno, reason])?;
                 results.push(serde_json::json!({"record_no": rno, "success": false, "reason": reason}));
                 continue;
             }
+        } else if !req.version_map.as_ref().map_or(false, |m| m.is_empty()) && req.version_map.is_some() {
+            fail_count += 1;
+            let reason = format!("[VERSION_CONFLICT] 版本冲突：未提供记录版本，当前版本={}，请刷新页面重试", ver);
+            insert_failed_processing_remark(&conn, &rid, "逾期推进", &user, "VERSION_CONFLICT", &reason);
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, rno, reason])?;
+            results.push(serde_json::json!({"record_no": rno, "success": false, "reason": reason}));
+            continue;
         }
 
         if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "逾期推进") {
@@ -1284,16 +1439,17 @@ fn overdue_push(user: CurrentUser, pool: &State<DbPool>, req: Json<OverduePushRe
             rusqlite::params![new_ver, rid],
         )?;
         add_processing_record(&conn, &rid, "overdue_push", Some(&cur_status), "overdue", &user,
-            &format!("系统自动标记逾期，截止时间{}，逾期约{}小时；{}", deadline, overdue_hours, req.opinion),
+            &format!("系统自动标记逾期，截止时间{}，逾期约{}小时；{}", dl, overdue_hours, req.opinion),
             None, None, Some(ver), new_ver)?;
         add_audit_remark(&conn, &rid,
-            &format!("系统逾期推进：截止{}已过约{}小时，请相关责任人立即处理", deadline, overdue_hours),
+            &format!("系统逾期推进：截止{}已过约{}小时，请相关责任人立即处理", dl, overdue_hours),
             "system", None)?;
 
         success_count += 1;
-        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,NULL)",
-            rusqlite::params![new_id(), batch_id, rid, rno])?;
-        results.push(serde_json::json!({"record_no": rno, "success": true, "reason": null, "overdue_hours": overdue_hours}));
+        let success_reason = format!("逾期推进成功，版本{}→{}，逾期约{}小时", ver, new_ver, overdue_hours);
+        conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,1,?5)",
+            rusqlite::params![new_id(), batch_id, rid, rno, success_reason])?;
+        results.push(serde_json::json!({"record_no": rno, "success": true, "reason": success_reason, "overdue_hours": overdue_hours}));
     }
 
     conn.execute("UPDATE batch_operations SET success_count=?1, fail_count=?2 WHERE id=?3",
@@ -1444,6 +1600,7 @@ pub fn routes() -> Vec<Route> {
         get_record_detail,
         create_record,
         submit_record,
+        batch_submit_records,
         review_records,
         confirm_departure,
         abnormal_trace,

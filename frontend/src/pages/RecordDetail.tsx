@@ -515,20 +515,48 @@ export default function RecordDetail() {
           return;
       }
 
-      await post(url, payload);
-      showToast(`${actionLabel(key)}成功`, 'success');
-      closeModal();
+      const isBatchEndpoint = ['review-pass', 'review-return', 'sync', 'archive'].includes(key);
 
-      if (['confirm-departure', 'review-pass', 'sync'].includes(key)) {
-        const nxt = nextRecord();
-        if (nxt) {
-          navigate(`/records/${nxt.id}`);
-          loadPendingList();
+      if (isBatchEndpoint) {
+        const resp = await post<{ batch_no?: string; total?: number; success?: number; fail?: number; results?: Array<{ record_no: string; success: boolean; reason?: string | null }> }>(url, payload);
+        const batchResults = resp?.data?.results || resp?.data || [];
+        const items = Array.isArray(batchResults) ? batchResults : [];
+        const failed = items.filter((r: { success: boolean }) => !r.success);
+        if (failed.length > 0) {
+          const reasons = failed.map((r: { record_no?: string; reason?: string | null }) => r.reason || '未知原因').join('\n');
+          showToast(`${actionLabel(key)}失败：${reasons}`, 'error');
+          await loadDetail();
         } else {
-          navigate('/records');
+          showToast(`${actionLabel(key)}成功`, 'success');
+          closeModal();
+          if (['confirm-departure', 'review-pass', 'sync'].includes(key)) {
+            const nxt = nextRecord();
+            if (nxt) {
+              navigate(`/records/${nxt.id}`);
+              loadPendingList();
+            } else {
+              navigate('/records');
+            }
+          } else {
+            await loadDetail();
+          }
         }
       } else {
-        await loadDetail();
+        await post(url, payload);
+        showToast(`${actionLabel(key)}成功`, 'success');
+        closeModal();
+
+        if (['confirm-departure', 'review-pass', 'sync'].includes(key)) {
+          const nxt = nextRecord();
+          if (nxt) {
+            navigate(`/records/${nxt.id}`);
+            loadPendingList();
+          } else {
+            navigate('/records');
+          }
+        } else {
+          await loadDetail();
+        }
       }
     } catch (err: unknown) {
       const e = err as { code?: string; message?: string };

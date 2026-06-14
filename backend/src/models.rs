@@ -288,8 +288,16 @@ pub struct SyncRecordsRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct OverduePushRequest {
+    pub record_ids: Option<Vec<String>>,
     pub opinion: String,
     pub version_map: Option<std::collections::HashMap<String, i32>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchSubmitRequest {
+    pub record_ids: Option<Vec<String>>,
+    pub version_map: Option<std::collections::HashMap<String, i32>>,
+    pub opinion: String,
 }
 
 #[derive(Debug, Deserialize)]

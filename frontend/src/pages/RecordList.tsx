@@ -388,6 +388,7 @@ export default function RecordList() {
       case 'overdue-push':
         url = '/api/pickup-records/overdue-push';
         payload = {
+          record_ids: ids,
           version_map,
           opinion: opinion().trim() || '批量逾期推进',
         };
