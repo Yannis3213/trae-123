@@ -75,16 +75,17 @@ type BillingChange struct {
 }
 
 type Attachment struct {
-	ID               string    `json:"id"`
-	BillingChangeID  string    `json:"billing_change_id"`
-	FileName         string    `json:"file_name"`
-	FileType         string    `json:"file_type"`
-	FileSize         int64     `json:"file_size"`
-	EvidenceType     string    `json:"evidence_type"`
-	UploadedBy       string    `json:"uploaded_by"`
-	UploadedByName   string    `json:"uploaded_by_name,omitempty"`
-	UploadedAt       time.Time `json:"uploaded_at"`
-	Description      string    `json:"description"`
+	ID                  string    `json:"id"`
+	BillingChangeID     string    `json:"billing_change_id"`
+	FileName            string    `json:"file_name"`
+	FileType            string    `json:"file_type"`
+	FileSize            int64     `json:"file_size"`
+	EvidenceType        string    `json:"evidence_type"`
+	EvidenceTypeDisplay string    `json:"evidence_type_display,omitempty"`
+	UploadedBy          string    `json:"uploaded_by"`
+	UploadedByName      string    `json:"uploaded_by_name,omitempty"`
+	UploadedAt          time.Time `json:"uploaded_at"`
+	Description         string    `json:"description"`
 }
 
 type ProcessingRecord struct {

@@ -248,7 +248,7 @@
                   <div>
                     <p class="font-medium text-sm">{{ att.file_name }}</p>
                     <p class="text-xs text-gray-500">
-                      <span class="badge text-xs bg-blue-100 text-blue-800">{{ att.evidence_type }}</span>
+                      <span class="badge text-xs bg-blue-100 text-blue-800">{{ att.evidence_type_display || getEvidenceDisplayName(att.evidence_type) }}</span>
                       <span class="ml-2">{{ formatFileSize(att.file_size) }}</span>
                       <span class="ml-2">{{ att.uploaded_by_name }}</span>
                     </p>
@@ -588,7 +588,7 @@
 </template>
 
 <script setup lang="ts">
-import { StatusMap, RoleMap, ChangeTypeMap, type BillingChange, type Attachment, type ProcessingRecord, type AuditTrail, type ExceptionReason } from '~/types'
+import { StatusMap, RoleMap, ChangeTypeMap, getEvidenceDisplayName, type BillingChange, type Attachment, type ProcessingRecord, type AuditTrail, type ExceptionReason } from '~/types'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -659,9 +659,21 @@ const isReviewOverdue = computed(() => {
 
 const missingEvidenceTypes = computed(() => {
   if (!currentItem.value) return []
-  const requiredTypes = ['申请单', '运行日志', '官方文件']
+  const requiredKeys = ['application_form', 'operation_log', 'official_document']
+  const requiredLabels = ['申请单', '运行日志', '官方文件']
   const existingTypes = attachments.value.map(a => a.evidence_type)
-  return requiredTypes.filter(t => !existingTypes.includes(t))
+  const missing: string[] = []
+  const aliasMap: Record<string, string[]> = {
+    application_form: ['application_form', '申请单', '调价申请单'],
+    operation_log: ['operation_log', '运行日志', '设备运行日志'],
+    official_document: ['official_document', '官方文件', '官方调价文件']
+  }
+  for (let i = 0; i < requiredKeys.length; i++) {
+    const aliases = aliasMap[requiredKeys[i]] || [requiredKeys[i]]
+    const found = aliases.some(a => existingTypes.includes(a))
+    if (!found) missing.push(requiredLabels[i])
+  }
+  return missing
 })
 
 function formatDate(dateStr: string): string {

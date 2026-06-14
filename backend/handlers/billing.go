@@ -55,9 +55,10 @@ type ReturnRequest struct {
 }
 
 type BatchRequest struct {
-	IDs      []string `json:"ids"`
-	Pass     bool     `json:"pass"`
-	Comments string   `json:"comments"`
+	IDs        []string        `json:"ids"`
+	Pass       bool            `json:"pass"`
+	Comments   string          `json:"comments"`
+	VersionMap map[string]int  `json:"version_map,omitempty"`
 }
 
 func getUserName(userID string) string {
@@ -315,6 +316,7 @@ func CreateBillingChange(w http.ResponseWriter, r *http.Request) {
 			_ = attachRows.Scan(&a.ID, &a.BillingChangeID, &a.FileName, &a.FileType,
 				&a.FileSize, &a.EvidenceType, &a.UploadedBy, &a.UploadedAt, &a.Description)
 			a.UploadedByName = getUserName(a.UploadedBy)
+			a.EvidenceTypeDisplay = getEvidenceDisplayName(a.EvidenceType)
 			attachments = append(attachments, a)
 		}
 		attachRows.Close()
@@ -376,6 +378,7 @@ func GetBillingChange(w http.ResponseWriter, r *http.Request) {
 		var a models.Attachment
 		attachRows.Scan(&a.ID, &a.FileName, &a.FileType, &a.FileSize, &a.EvidenceType, &a.UploadedBy, &a.UploadedAt, &a.Description)
 		a.UploadedByName = getUserName(a.UploadedBy)
+		a.EvidenceTypeDisplay = getEvidenceDisplayName(a.EvidenceType)
 		attachments = append(attachments, a)
 	}
 	attachRows.Close()

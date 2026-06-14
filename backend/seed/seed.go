@@ -329,6 +329,26 @@ func seedBillingChanges(db *sql.DB) error {
 			exceptionReason:   "复核不通过：调整幅度超过5%需提供详细成本分析报告",
 			exceptionCode:     "REVIEW_REJECTED",
 		},
+		{
+			id:                uuid.NewString(),
+			orderNo:           "BC-2026-0011",
+			stationName:       "朝阳公园充电站",
+			chargerNo:         "C-007",
+			changeType:        "peak_rate_adjust",
+			oldRate:           1.0,
+			newRate:           1.3,
+			effectiveDate:     "2026-06-20",
+			reason:            "尖峰电价调整（版本冲突演示）",
+			status:            "to_verify",
+			currentHandler:    maintenanceID,
+			currentHandlerRole: "maintenance_engineer",
+			createdBy:         stationID,
+			verifyDeadline:    now.AddDate(0, 0, 3),
+			reviewDeadline:    now.AddDate(0, 0, 7),
+			version:           3,
+			exceptionReason:   "核验失败后已被站点值班员重新提交，版本已变更",
+			exceptionCode:     "VERSION_CONFLICT_DEMO",
+		},
 	}
 
 	for _, bc := range billingChanges {
@@ -349,11 +369,11 @@ func seedBillingChanges(db *sql.DB) error {
 			return fmt.Errorf("failed to insert billing change %s: %w", bc.orderNo, err)
 		}
 
-		if err := seedAuditTrails(db, bc.id, bc.orderNo, bc.status, bc.createdBy); err != nil {
+		if err := seedAuditTrails(db, bc.id, bc.orderNo, bc.status, bc.createdBy, bc.version); err != nil {
 			return err
 		}
 
-		if err := seedProcessingRecords(db, bc.id, bc.status, bc.createdBy, maintenanceID, managerID); err != nil {
+		if err := seedProcessingRecords(db, bc.id, bc.status, bc.createdBy, maintenanceID, managerID, bc.version); err != nil {
 			return err
 		}
 
@@ -371,7 +391,7 @@ func seedBillingChanges(db *sql.DB) error {
 	return nil
 }
 
-func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
+func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string, version int) error {
 	now := time.Now()
 	actions := []struct {
 		action   string
@@ -496,6 +516,34 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
 		})
 	}
 
+	if status == "to_verify" && version >= 3 {
+		actions = append(actions, []struct {
+			action   string
+			status   string
+			operator string
+			role     string
+			remarks  string
+			offset   time.Duration
+		}{
+			{
+				action:   "verify_fail",
+				status:   "verify_fail",
+				operator: createdBy,
+				role:     "maintenance_engineer",
+				remarks:  "核验失败：证据材料不完整，需补充申请单扫描件",
+				offset:   -18 * time.Hour,
+			},
+			{
+				action:   "return_correction",
+				status:   "to_verify",
+				operator: createdBy,
+				role:     "station_attendant",
+				remarks:  "退回补正：已补充缺失的申请单扫描件，重新提交核验",
+				offset:   -12 * time.Hour,
+			},
+		}...)
+	}
+
 	for _, a := range actions {
 		_, err := db.Exec(`
 			INSERT INTO audit_trails (
@@ -512,7 +560,7 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
 	return nil
 }
 
-func seedProcessingRecords(db *sql.DB, id, status, createdBy string, maintenanceID, managerID string) error {
+func seedProcessingRecords(db *sql.DB, id, status, createdBy string, maintenanceID, managerID string, version int) error {
 	if status == "pending" {
 		return nil
 	}
@@ -570,6 +618,31 @@ func seedProcessingRecords(db *sql.DB, id, status, createdBy string, maintenance
 		`, uuid.NewString(), id, "review_fail", "to_review", "review_fail",
 			managerID, "operation_manager", now.Add(-10*time.Hour),
 			"复核不通过：调价幅度7.7%超过5%阈值，需提供详细成本分析报告", 1, 5400)
+		if err != nil {
+			return err
+		}
+	}
+
+	if status == "to_verify" && version >= 3 {
+		_, err := db.Exec(`
+			INSERT INTO processing_records (
+				id, billing_change_id, action, from_status, to_status,
+				operator, operator_role, processed_at, comments, version, processing_time_seconds
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, uuid.NewString(), id, "verify_fail", "to_verify", "verify_fail",
+			maintenanceID, "maintenance_engineer", now.Add(-18*time.Hour),
+			"核验失败：证据材料不完整，需补充申请单扫描件", 1, 1800)
+		if err != nil {
+			return err
+		}
+		_, err = db.Exec(`
+			INSERT INTO processing_records (
+				id, billing_change_id, action, from_status, to_status,
+				operator, operator_role, processed_at, comments, version, processing_time_seconds
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, uuid.NewString(), id, "return_correction", "verify_fail", "to_verify",
+			createdBy, "station_attendant", now.Add(-12*time.Hour),
+			"退回补正：已补充缺失的申请单扫描件，重新提交核验", 2, 2400)
 		if err != nil {
 			return err
 		}
@@ -639,7 +712,7 @@ func seedExceptionReasons(db *sql.DB, id, exceptionReason, exceptionCode, status
 
 	var reportedBy string
 
-	if exceptionCode == "VERIFY_TIMEOUT" || exceptionCode == "MISSING_EVIDENCE" {
+	if exceptionCode == "VERIFY_TIMEOUT" || exceptionCode == "MISSING_EVIDENCE" || exceptionCode == "VERSION_CONFLICT_DEMO" {
 		reportedBy = maintenanceID
 	} else {
 		reportedBy = managerID
@@ -669,6 +742,8 @@ func getExceptionType(code string) string {
 		return "timeout"
 	case "REVIEW_REJECTED":
 		return "review"
+	case "VERSION_CONFLICT_DEMO":
+		return "version_conflict"
 	default:
 		return "other"
 	}

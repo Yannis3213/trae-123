@@ -396,7 +396,88 @@ def main():
             check(has_evidence(sr_types, ["official_document", "官方文件", "官方调价文件"]),
                   f"包含官方文件类证据?")
 
-        print_section("✅ 全部异常补正链路测试通过")
+        print_section("批量版本锁测试")
+        print_step("E1", "批量核验携带正确 version_map 成功（pass=False避免消耗单据）")
+        r = requests.get(f"{BILLING}/?status=to_verify&page_size=20", headers=headers(t_maintain))
+        verify_items = r.json()["items"]
+        if len(verify_items) >= 1:
+            sample = verify_items[0]
+            sample_id = sample["id"]
+            sample_version = sample["version"]
+            print(f"    测试单据: {sample['order_no']}, version={sample_version}")
+            r = requests.post(f"{BILLING}/batch-verify", headers=headers(t_maintain),
+                json={"ids": [sample_id], "pass": False, "comments": "版本锁测试核验失败",
+                      "version_map": {sample_id: sample_version}})
+            check(r.status_code == 200, f"批量核验HTTP {r.status_code}")
+            br = r.json()
+            print(f"    结果: total={br['total']}, success={br['success']}")
+            check(br["success"] >= 1, "批量核验成功数>=1")
+
+        print_step("E2", "批量核验携带错误 version_map 返回 VERSION_CONFLICT")
+        r = requests.get(f"{BILLING}/?status=to_verify&page_size=20", headers=headers(t_maintain))
+        verify_items2 = r.json()["items"]
+        if len(verify_items2) >= 1:
+            sample2 = verify_items2[0]
+            sid2 = sample2["id"]
+            current_version = sample2["version"]
+            wrong_version = current_version + 100
+            print(f"    测试单据: {sample2['order_no']}, 当前version={current_version}, 提交version={wrong_version}")
+            r = requests.post(f"{BILLING}/batch-verify", headers=headers(t_maintain),
+                json={"ids": [sid2], "pass": True, "comments": "版本冲突测试",
+                      "version_map": {sid2: wrong_version}})
+            check(r.status_code == 200, f"批量核验HTTP {r.status_code}")
+            br2 = r.json()
+            conflict_items = [x for x in br2["results"] if x.get("error_code") == "VERSION_CONFLICT"]
+            check(len(conflict_items) >= 1, f"VERSION_CONFLICT 数量={len(conflict_items)}")
+            if conflict_items:
+                print(f"    冲突详情: {conflict_items[0]['message']}")
+
+        print_step("E3", "批量复核携带错误 version_map 返回 VERSION_CONFLICT")
+        r = requests.get(f"{BILLING}/?status=to_review&page_size=20", headers=headers(t_ops))
+        review_items = r.json()["items"]
+        if len(review_items) >= 1:
+            sample3 = review_items[0]
+            sid3 = sample3["id"]
+            current_v3 = sample3["version"]
+            wrong_v3 = current_v3 + 100
+            print(f"    测试单据: {sample3['order_no']}, 当前version={sample3['version']}, 提交version={wrong_v3}")
+            r = requests.post(f"{BILLING}/batch-review", headers=headers(t_ops),
+                json={"ids": [sid3], "pass": True, "comments": "版本冲突测试",
+                      "version_map": {sid3: wrong_v3}})
+            check(r.status_code == 200, f"批量复核HTTP {r.status_code}")
+            br3 = r.json()
+            conflict_items3 = [x for x in br3["results"] if x.get("error_code") == "VERSION_CONFLICT"]
+            check(len(conflict_items3) >= 1, f"VERSION_CONFLICT 数量={len(conflict_items3)}")
+
+        print_step("E4", "批量不传 version_map 向后兼容（旧版本仍可处理）")
+        r = requests.get(f"{BILLING}/?status=to_verify&page_size=20", headers=headers(t_maintain))
+        verify_items3 = r.json()["items"]
+        if len(verify_items3) >= 1:
+            sample4 = verify_items3[0]
+            sid4 = sample4["id"]
+            r = requests.post(f"{BILLING}/batch-verify", headers=headers(t_maintain),
+                json={"ids": [sid4], "pass": False, "comments": "兼容测试无version_map"})
+            check(r.status_code == 200, f"无version_map批量核验HTTP {r.status_code}")
+            br4 = r.json()
+            check(br4["success"] >= 1, f"无version_map批量核验成功数={br4['success']}")
+
+        print_step("E5", "seed BC-2026-0011 版本冲突演示单据存在且审计轨迹完整")
+        r = requests.get(f"{BILLING}/?page_size=50", headers=headers(t_auditor))
+        all_items = r.json()["items"]
+        demo_item = [x for x in all_items if x["order_no"] == "BC-2026-0011"]
+        check(len(demo_item) >= 1, "BC-2026-0011 存在")
+        if demo_item:
+            di = demo_item[0]
+            check(di["version"] == 3, f"BC-2026-0011 version={di['version']}")
+            check(di["status"] == "to_verify", f"BC-2026-0011 status={di['status']}")
+            r = requests.get(f"{BILLING}/{di['id']}", headers=headers(t_auditor))
+            detail = r.json()
+            actions = [a["action"] for a in detail.get("audit_trails", [])]
+            print(f"    审计轨迹: {actions}")
+            for expected in ["create", "submit_to_verify", "verify_fail", "return_correction"]:
+                check(expected in actions, f"包含 {expected}")
+
+        print_section("✅ 全部异常补正链路 + 批量版本锁测试通过")
     finally:
         proc.terminate()
         try:

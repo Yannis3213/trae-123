@@ -56,6 +56,7 @@ export interface Attachment {
   file_type: string
   file_size: number
   evidence_type: string
+  evidence_type_display?: string
   uploaded_by: string
   uploaded_by_name?: string
   uploaded_at: string
@@ -149,4 +150,23 @@ export const UrgencyMap: Record<string, { label: string; color: string }> = {
   expired: { label: '已逾期', color: 'text-red-600 font-bold' },
   soon: { label: '临期', color: 'text-orange-600 font-medium' },
   normal: { label: '正常', color: 'text-green-600' }
+}
+
+export const EvidenceTypeMap: Record<string, string> = {
+  application_form: '申请单',
+  operation_log: '运行日志',
+  official_document: '官方文件',
+  cost_analysis: '成本分析',
+  '申请单': '申请单',
+  '运行日志': '运行日志',
+  '官方文件': '官方文件',
+  '成本分析': '成本分析',
+  '调价申请单': '申请单',
+  '设备运行日志': '运行日志',
+  '官方调价文件': '官方文件',
+  '成本分析报告': '成本分析'
+}
+
+export function getEvidenceDisplayName(type: string): string {
+  return EvidenceTypeMap[type] || type
 }

@@ -145,17 +145,21 @@ export const useBillingStore = defineStore('billing', {
       }
     },
 
-    async batchVerify(ids: string[], pass: boolean, comments: string) {
+    async batchVerify(ids: string[], pass: boolean, comments: string, versionMap?: Record<string, number>) {
       this.loading = true
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
+        const body: Record<string, any> = { ids, pass, comments }
+        if (versionMap && Object.keys(versionMap).length > 0) {
+          body.version_map = versionMap
+        }
         const response = await $fetch<any>(`${config.public.apiBase}/billing-changes/batch-verify`, {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
-          body: { ids, pass, comments }
+          body
         })
         this.batchResults = response.results
         this.refreshTrigger++
@@ -167,17 +171,21 @@ export const useBillingStore = defineStore('billing', {
       }
     },
 
-    async batchReview(ids: string[], pass: boolean, comments: string) {
+    async batchReview(ids: string[], pass: boolean, comments: string, versionMap?: Record<string, number>) {
       this.loading = true
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
+        const body: Record<string, any> = { ids, pass, comments }
+        if (versionMap && Object.keys(versionMap).length > 0) {
+          body.version_map = versionMap
+        }
         const response = await $fetch<any>(`${config.public.apiBase}/billing-changes/batch-review`, {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
-          body: { ids, pass, comments }
+          body
         })
         this.batchResults = response.results
         this.refreshTrigger++

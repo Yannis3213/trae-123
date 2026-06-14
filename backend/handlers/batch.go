@@ -4,6 +4,7 @@ import (
 	"backend/middleware"
 	"backend/models"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -42,7 +43,11 @@ func BatchVerifyBillingChanges(w http.ResponseWriter, r *http.Request) {
 	results := make([]BatchResultDetail, 0, len(req.IDs))
 
 	for _, id := range req.IDs {
-		result := processSingleVerify(id, userID, userRole, req.Pass, req.Comments, r.RemoteAddr)
+		submittedVersion := 0
+		if v, ok := req.VersionMap[id]; ok {
+			submittedVersion = v
+		}
+		result := processSingleVerify(id, userID, userRole, req.Pass, req.Comments, r.RemoteAddr, submittedVersion)
 		results = append(results, result)
 	}
 
@@ -63,7 +68,7 @@ func BatchVerifyBillingChanges(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func processSingleVerify(id, userID, userRole string, pass bool, comments, ip string) BatchResultDetail {
+func processSingleVerify(id, userID, userRole string, pass bool, comments, ip string, submittedVersion int) BatchResultDetail {
 	var bc models.BillingChange
 	err := models.DB.QueryRow(`
 		SELECT id, status, current_handler, current_handler_role, version, order_no, created_by
@@ -86,6 +91,16 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 			Success:   false,
 			Message:   "您不是当前处理人，无权操作此单据",
 			ErrorCode: "NOT_CURRENT_HANDLER",
+		}
+	}
+
+	if submittedVersion > 0 && bc.Version != submittedVersion {
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion),
+			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
 
@@ -255,7 +270,11 @@ func BatchReviewBillingChanges(w http.ResponseWriter, r *http.Request) {
 	results := make([]BatchResultDetail, 0, len(req.IDs))
 
 	for _, id := range req.IDs {
-		result := processSingleReview(id, userID, userRole, req.Pass, req.Comments, r.RemoteAddr)
+		submittedVersion := 0
+		if v, ok := req.VersionMap[id]; ok {
+			submittedVersion = v
+		}
+		result := processSingleReview(id, userID, userRole, req.Pass, req.Comments, r.RemoteAddr, submittedVersion)
 		results = append(results, result)
 	}
 
@@ -276,7 +295,7 @@ func BatchReviewBillingChanges(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func processSingleReview(id, userID, userRole string, pass bool, comments, ip string) BatchResultDetail {
+func processSingleReview(id, userID, userRole string, pass bool, comments, ip string, submittedVersion int) BatchResultDetail {
 	var bc models.BillingChange
 	err := models.DB.QueryRow(`
 		SELECT id, status, current_handler, current_handler_role, version, order_no, created_by
@@ -299,6 +318,16 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 			Success:   false,
 			Message:   "您不是当前处理人，无权操作此单据",
 			ErrorCode: "NOT_CURRENT_HANDLER",
+		}
+	}
+
+	if submittedVersion > 0 && bc.Version != submittedVersion {
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion),
+			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
 
@@ -652,7 +681,11 @@ func BatchProcessExpiration(w http.ResponseWriter, r *http.Request) {
 	results := make([]BatchResultDetail, 0, len(req.IDs))
 
 	for _, id := range req.IDs {
-		result := processSingleExpiration(id, userID, userRole, req.Comments, r.RemoteAddr)
+		submittedVersion := 0
+		if v, ok := req.VersionMap[id]; ok {
+			submittedVersion = v
+		}
+		result := processSingleExpiration(id, userID, userRole, req.Comments, r.RemoteAddr, submittedVersion)
 		results = append(results, result)
 	}
 
@@ -673,7 +706,7 @@ func BatchProcessExpiration(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func processSingleExpiration(id, userID, userRole, comments, ip string) BatchResultDetail {
+func processSingleExpiration(id, userID, userRole, comments, ip string, submittedVersion int) BatchResultDetail {
 	var bc models.BillingChange
 	err := models.DB.QueryRow(`
 		SELECT id, status, current_handler, current_handler_role, version, order_no, verify_deadline, review_deadline, created_by
@@ -717,6 +750,16 @@ func processSingleExpiration(id, userID, userRole, comments, ip string) BatchRes
 			Success:   false,
 			Message:   "您不是当前处理人，无权操作此单据",
 			ErrorCode: "NOT_CURRENT_HANDLER",
+		}
+	}
+
+	if submittedVersion > 0 && bc.Version != submittedVersion {
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion),
+			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
 

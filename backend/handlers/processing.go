@@ -61,6 +61,27 @@ func getEvidenceMapping() map[string][]string {
 	}
 }
 
+func getEvidenceDisplayName(evidenceType string) string {
+	displayMap := map[string]string{
+		"application_form":  "申请单",
+		"operation_log":     "运行日志",
+		"official_document": "官方文件",
+		"cost_analysis":     "成本分析",
+		"申请单":   "申请单",
+		"运行日志":  "运行日志",
+		"官方文件":  "官方文件",
+		"成本分析":  "成本分析",
+		"调价申请单": "申请单",
+		"设备运行日志": "运行日志",
+		"官方调价文件": "官方文件",
+		"成本分析报告": "成本分析",
+	}
+	if name, ok := displayMap[evidenceType]; ok {
+		return name
+	}
+	return evidenceType
+}
+
 func validateEvidence(bc *models.BillingChange, requiredEvidence []string) error {
 	rows, err := models.DB.Query(`
 		SELECT evidence_type FROM attachments WHERE billing_change_id = ?

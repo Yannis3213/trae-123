@@ -744,9 +744,18 @@ async function submitBatchVerify() {
 
   try {
     const pass = showBatchVerifyModal.value
-    const result = await billing.batchVerify([...selectedIds.value], pass, batchComments.value)
+    const versionMap: Record<string, number> = {}
+    for (const id of selectedIds.value) {
+      const item = items.value.find(i => i.id === id)
+      if (item) versionMap[id] = item.version
+    }
+    const result = await billing.batchVerify([...selectedIds.value], pass, batchComments.value, versionMap)
     batchSuccessCount.value = result.success
     showBatchResult.value = true
+    const conflicts = result.results?.filter((r: any) => r.error_code === 'VERSION_CONFLICT') || []
+    if (conflicts.length > 0) {
+      error.value = `${conflicts.length} 条单据版本冲突，已被他人修改，请刷新后重试`
+    }
     closeBatchModal()
     selectedIds.value = []
     selectAll.value = false
@@ -763,9 +772,18 @@ async function submitBatchReview() {
 
   try {
     const pass = showBatchReviewModal.value
-    const result = await billing.batchReview([...selectedIds.value], pass, batchComments.value)
+    const versionMap: Record<string, number> = {}
+    for (const id of selectedIds.value) {
+      const item = items.value.find(i => i.id === id)
+      if (item) versionMap[id] = item.version
+    }
+    const result = await billing.batchReview([...selectedIds.value], pass, batchComments.value, versionMap)
     batchSuccessCount.value = result.success
     showBatchResult.value = true
+    const conflicts = result.results?.filter((r: any) => r.error_code === 'VERSION_CONFLICT') || []
+    if (conflicts.length > 0) {
+      error.value = `${conflicts.length} 条单据版本冲突，已被他人修改，请刷新后重试`
+    }
     closeBatchReviewModal()
     selectedIds.value = []
     selectAll.value = false
