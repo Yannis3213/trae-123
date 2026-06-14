@@ -136,6 +136,40 @@ cargo run --release
 ### 2. API 直接调用
 
 ```bash
+# 批量处理请求体契约
+POST /api/orders/batch-process
+{
+  "actions": [
+    {
+      "order_id": 1,
+      "current_version": 1,
+      "action": "dispatch",
+      "correction_reason": "批量派发补正原因",
+      "result": "处理结果",
+      "return_reason": "退回原因",
+      "audit_remark": "审计备注",
+      "has_evidence": true,
+      "evidence_note": "异常原因说明"
+    }
+  ]
+}
+
+# 返回格式
+{
+  "total": 1,
+  "success_count": 1,
+  "failure_count": 0,
+  "results": [
+    {
+      "order_id": 1,
+      "order_no": "INSP-2026-0601",
+      "success": true,
+      "message": "处理成功",
+      "error_code": null
+    }
+  ]
+}
+
 # 越权测试 (用车间主任账号去派发)
 curl -X POST http://localhost:8007/api/orders/process \
   -H "Authorization: Bearer <foreman-token>" \
@@ -257,14 +291,20 @@ curl -X POST http://localhost:8007/api/orders/process \
           ┌──────────────────┐
           │   处理中         │  foreman 可 process / return
           └────────┬─────────┘
-                   │  process (foreman)
+                   │  process (foreman) → current_handler = manager
                    ▼
           ┌──────────────────┐
-          │   已关闭         │  manager 可 review
+          │   处理中(待复核) │  manager 可 review / return
+          └────────┬─────────┘
+                   │  review (manager)
+                   ▼
+          ┌──────────────────┐
+          │   已关闭         │
           └──────────────────┘
 
           * 退回操作可将状态从处理中/待派发改为 'returned'
           * 退回后 planner 可再次 dispatch 回到处理中
+          * foreman 处理完成后状态仍为 processing，需 manager 复核后才 closed
 ```
 
 ## 核心技术特性
@@ -277,13 +317,14 @@ curl -X POST http://localhost:8007/api/orders/process \
 - **组件化设计** - 登录页、列表页、详情页、模态框独立组件
 
 ### 后端
-- **Poem 2.0** - 高性能 Rust Web 框架
-- **poem-openapi 4.0** - 自动生成 OpenAPI 文档
+- **Poem 3.1** - 高性能 Rust Web 框架
+- **poem-openapi 5.1** - 自动生成 OpenAPI 文档
 - **SQLx 0.7** - 异步 SQL 工具，编译时校验
 - **JWT 认证** - 无状态身份验证
-- **CORS 中间件** - 跨域请求处理
+- **自定义 CORS 中间件** - 跨域请求处理
 - **乐观锁并发控制** - current_version 版本号机制
-- **事务支持** - 所有写操作使用数据库事务
+- **事务支持** - 所有写操作使用数据库事务，失败自动回滚
+- **逐条事务** - 批量处理每条单据独立事务，失败不影响其他
 
 ### 数据库
 - **SQLite** - 零配置本地数据库
@@ -339,7 +380,7 @@ A: 检查 `backend` 目录下是否有 `sql/init.sql` 文件，确保目录结�
 A: 确认后端已启动在 8007 端口，检查 Vite 代理配置是否正确。
 
 ### Q: 密码验证失败
-A: 演示账号密码是 `test123`，数据库中存储的是 bcrypt 哈希值。
+A: 演示账号密码是 `password123`，数据库中存储的是 bcrypt 哈希值。
 
 ### Q: 批量处理时提示"逾期单据不允许批量推进"
 A: 这是预期行为，逾期单据需要在详情页单独处理并填写补正原因。

@@ -425,6 +425,14 @@ async fn process_single_in_tx(
 
     let evidence_required = last_record.as_ref().map(|r| r.evidence_required).unwrap_or(0);
 
+    if req.action == "return" {
+        if let Some(last) = &last_record {
+            if last.handler_username == claims.username {
+                return Err(AppError::BusinessError("不能退回自己处理的单据".to_string()));
+            }
+        }
+    }
+
     OrderService::validate_required_fields(
         &req.action,
         &req.result,

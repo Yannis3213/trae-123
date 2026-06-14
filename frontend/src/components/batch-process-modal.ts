@@ -1,14 +1,14 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { api } from '../api';
-import type { UserInfo, OrderListItem, BatchProcessResponse, ProcessOrderRequest } from '../types';
+import type { UserInfo, SelectedOrderItem, BatchProcessResponse, ProcessOrderRequest } from '../types';
 
 @customElement('batch-process-modal')
 export class BatchProcessModal extends LitElement {
   @property({ type: Object }) user!: UserInfo;
+  @property({ type: Array }) selectedOrders: SelectedOrderItem[] = [];
 
-  @state() loading = true;
-  @state() orders: OrderListItem[] = [];
+  @state() loading = false;
   @state() selectedAction = '';
   @state() processing = false;
   @state() result: BatchProcessResponse | null = null;
@@ -18,30 +18,6 @@ export class BatchProcessModal extends LitElement {
   static styles = css`
     :host { display: block; }
   `;
-
-  async firstUpdated() {
-    await this.loadOrders();
-  }
-
-  async loadOrders() {
-    this.loading = true;
-    try {
-      const res = await api.listOrders({
-        page: 1,
-        page_size: 100,
-      });
-      this.orders = res.items.filter(o => {
-        if (o.base.status === 'closed' || o.overdue_status === 'overdue') return false;
-        const handler = o.base.current_handler;
-        if (handler !== this.user.username) return false;
-        return true;
-      });
-    } catch (err: any) {
-      this.error = err.message || '加载数据失败';
-    } finally {
-      this.loading = false;
-    }
-  }
 
   getStatusText(status: string) {
     const map: Record<string, string> = {
@@ -78,13 +54,13 @@ export class BatchProcessModal extends LitElement {
     return actions;
   }
 
-  canProcess(order: OrderListItem, action: string): boolean {
+  canProcess(order: SelectedOrderItem, action: string): boolean {
     const { role, username } = this.user;
-    const { status, current_handler } = order.base;
+    const { status, current_handler, overdue_status } = order;
 
     if (status === 'closed') return false;
     if (current_handler !== username) return false;
-    if (order.overdue_status === 'overdue') return false;
+    if (overdue_status === 'overdue') return false;
 
     if (action === 'dispatch') {
       return role === 'planner' && (status === 'pending_dispatch' || status === 'returned');
@@ -111,7 +87,7 @@ export class BatchProcessModal extends LitElement {
       return;
     }
 
-    const eligibleOrders = this.orders.filter(o => this.canProcess(o, this.selectedAction));
+    const eligibleOrders = this.selectedOrders.filter(o => this.canProcess(o, this.selectedAction));
     if (eligibleOrders.length === 0) {
       this.error = '没有可处理的单据';
       return;
@@ -123,8 +99,8 @@ export class BatchProcessModal extends LitElement {
 
     try {
       const actions: ProcessOrderRequest[] = eligibleOrders.map(o => ({
-        order_id: o.base.id,
-        current_version: o.base.current_version,
+        order_id: o.id,
+        current_version: o.current_version,
         action: this.selectedAction,
         correction_reason: this.correctionReason || undefined,
         result: actionInfo?.needsCorrection ? undefined : '批量处理完成',
@@ -187,13 +163,13 @@ export class BatchProcessModal extends LitElement {
 
   render() {
     const actions = this.getAvailableActions();
-    const eligibleCount = this.orders.filter(o => this.canProcess(o, this.selectedAction)).length;
+    const eligibleCount = this.selectedOrders.filter(o => this.canProcess(o, this.selectedAction)).length;
 
     return html`
       <div class="modal-overlay" @click=${this.handleOverlayClick}>
         <div class="modal-content">
           <div class="card-header flex justify-between items-center">
-            <span>批量处理设备点检单</span>
+            <span>批量处理设备点检单 (${this.selectedOrders.length} 条已选)</span>
             <button class="btn btn-sm btn-secondary" @click=${this.handleClose}>×</button>
           </div>
           <div class="card-body" style="max-height: 70vh; overflow-y: auto;">
@@ -240,7 +216,7 @@ export class BatchProcessModal extends LitElement {
                     ${this.selectedAction
                       ? html`
                           <div class="alert alert-info" style="margin-bottom: 16px;">
-                            选中 ${eligibleCount} 条可处理的单据（逾期单据已自动排除，需在详情页单独处理）
+                            选中 ${eligibleCount} 条可处理的单据（逾期、已关闭、非当前处理人单据已自动排除）
                           </div>
                           <div style="max-height: 300px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: var(--border-radius);">
                             <table class="table">
@@ -253,17 +229,17 @@ export class BatchProcessModal extends LitElement {
                                 </tr>
                               </thead>
                               <tbody>
-                                ${this.orders.map(order => {
+                                ${this.selectedOrders.map(order => {
                                   const canProcess = this.canProcess(order, this.selectedAction);
                                   return html`
                                     <tr>
-                                      <td class="font-medium">${order.base.order_no}</td>
-                                      <td class="truncate" style="max-width: 250px;" title=${order.base.title}>
-                                        ${order.base.title}
+                                      <td class="font-medium">${order.order_no}</td>
+                                      <td class="truncate" style="max-width: 250px;" title=${order.title}>
+                                        ${order.title}
                                       </td>
                                       <td>
-                                        <span class="badge status-${order.base.status}">
-                                          ${this.getStatusText(order.base.status)}
+                                        <span class="badge status-${order.status}">
+                                          ${this.getStatusText(order.status)}
                                         </span>
                                       </td>
                                       <td>

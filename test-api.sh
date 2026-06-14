@@ -35,9 +35,9 @@ login() {
 }
 
 # 登录三个账号
-login "planner" "test123"
-login "foreman" "test123"
-login "manager" "test123"
+login "planner" "password123"
+login "foreman" "password123"
+login "manager" "password123"
 
 echo ""
 echo "[测试 1] 获取设备点检单列表"
@@ -144,8 +144,7 @@ curl -s -X POST "$BASE_URL/api/orders/process" \
         "current_version": 2,
         "action": "process",
         "result": "设备点检完成，故障已修复，更换轴承一个",
-        "has_evidence": true,
-        "evidence_required": true
+        "has_evidence": true
     }' | python3 -m json.tool 2>/dev/null
 
 echo ""
@@ -158,7 +157,7 @@ curl -s -X POST "$BASE_URL/api/orders/process" \
     -d '{
         "order_id": 2,
         "current_version": 3,
-        "action": "process",
+        "action": "review",
         "result": "复核通过，维修质量合格",
         "audit_remark": "维修记录完整，验收通过",
         "has_evidence": false
@@ -186,9 +185,15 @@ curl -s -X POST "$BASE_URL/api/orders/batch-process" \
     -H "Authorization: Bearer ${TOKENS[planner]}" \
     -H "Content-Type: application/json" \
     -d '{
-        "order_ids": [4],
-        "action": "dispatch",
-        "correction_reason": "批量派发逾期单据"
+        "actions": [
+            {
+                "order_id": 4,
+                "current_version": 1,
+                "action": "dispatch",
+                "correction_reason": "批量派发逾期单据",
+                "has_evidence": true
+            }
+        ]
     }' | python3 -m json.tool 2>/dev/null
 
 echo ""

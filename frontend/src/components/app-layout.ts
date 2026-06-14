@@ -1,7 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { api } from '../api';
-import type { UserInfo } from '../types';
+import type { UserInfo, SelectedOrderItem } from '../types';
 import './order-list';
 import './order-detail';
 import './batch-process-modal';
@@ -13,6 +13,7 @@ export class AppLayout extends LitElement {
   @state() currentPage = 'list';
   @state() selectedOrderId: number | null = null;
   @state() showBatchModal = false;
+  @state() selectedOrders: SelectedOrderItem[] = [];
   @state() showCreateModal = false;
   @state() refreshTrigger = 0;
 
@@ -158,7 +159,10 @@ export class AppLayout extends LitElement {
         .user=${this.user}
         .refreshTrigger=${this.refreshTrigger}
         @view-detail=${this.handleViewDetail}
-        @batch-action=${() => (this.showBatchModal = true)}
+        @batch-action=${(e: CustomEvent<SelectedOrderItem[]>) => {
+          this.selectedOrders = e.detail;
+          this.showBatchModal = true;
+        }}
         @create-action=${() => (this.showCreateModal = true)}
       ></order-list>
     `;
@@ -178,6 +182,7 @@ export class AppLayout extends LitElement {
         ? html`
             <batch-process-modal
               .user=${this.user}
+              .selectedOrders=${this.selectedOrders}
               @close=${() => (this.showBatchModal = false)}
               @success=${() => {
                 this.showBatchModal = false;

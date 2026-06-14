@@ -146,3 +146,13 @@ export interface CreateOrderRequest {
   work_type: string;
   abnormal_tags?: string[];
 }
+
+export interface SelectedOrderItem {
+  id: number;
+  order_no: string;
+  title: string;
+  status: 'pending_dispatch' | 'processing' | 'closed' | 'returned';
+  current_version: number;
+  current_handler?: string;
+  overdue_status: 'normal' | 'urgent' | 'overdue';
+}

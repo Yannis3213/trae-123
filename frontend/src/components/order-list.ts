@@ -1,7 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
 import { api } from '../api';
-import type { UserInfo, OrderListItem, StatisticsSummary, ProcessOrderRequest } from '../types';
+import type { UserInfo, OrderListItem, StatisticsSummary, ProcessOrderRequest, SelectedOrderItem } from '../types';
 
 @customElement('order-list')
 export class OrderList extends LitElement {
@@ -162,8 +162,19 @@ export class OrderList extends LitElement {
       alert('请至少选择一条单据');
       return;
     }
+    const selectedOrders: SelectedOrderItem[] = this.orders
+      .filter(o => this.selectedIds.has(o.base.id))
+      .map(o => ({
+        id: o.base.id,
+        order_no: o.base.order_no,
+        title: o.base.title,
+        status: o.base.status,
+        current_version: o.base.current_version,
+        current_handler: o.base.current_handler,
+        overdue_status: o.overdue_status,
+      }));
     this.dispatchEvent(new CustomEvent('batch-action', {
-      detail: Array.from(this.selectedIds),
+      detail: selectedOrders,
       bubbles: true,
       composed: true,
     }));
