@@ -613,11 +613,83 @@ def create_cutting_receipt(
     if not order:
         raise HTTPException(status_code=404, detail="采购单不存在")
 
+    if order.version != receipt_data.version:
+        add_exception_reason(
+            db, order.id, "版本冲突",
+            f"当前版本: v{order.version}，提交版本: v{receipt_data.version}",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            f"失败: 版本冲突（当前v{order.version}，提交v{receipt_data.version}）",
+            "版本冲突"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：版本冲突（当前v{order.version}，提交v{receipt_data.version}）",
+            x_username
+        )
+        db.commit()
+        raise HTTPException(status_code=409, detail="版本冲突，请刷新后重试")
+
     if user.role not in [RoleEnum.FABRIC_REGISTRAR]:
+        add_exception_reason(
+            db, order.id, "越权操作",
+            f"角色 {user.role.value} 无权补录裁剪领用证据",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            "失败: 越权操作", "权限校验"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：越权操作",
+            x_username
+        )
+        db.commit()
         raise HTTPException(status_code=403, detail="只有面料采购登记员可以补录裁剪领用证据")
 
     if order.created_by != x_username:
+        add_exception_reason(
+            db, order.id, "越权操作",
+            f"非创建人 {x_username} 无权操作此采购单",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            "失败: 非创建人无权操作", "权限校验"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：非创建人无权操作",
+            x_username
+        )
+        db.commit()
         raise HTTPException(status_code=403, detail="无权操作此采购单")
+
+    if order.current_handler and order.current_handler != x_username:
+        handler_name = order.current_handler_name or order.current_handler
+        add_exception_reason(
+            db, order.id, "越权操作",
+            f"当前处理人为 {handler_name}，非 {x_username}",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            f"失败: 当前处理人为 {handler_name}", "权限校验"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：当前处理人为 {handler_name}",
+            x_username
+        )
+        db.commit()
+        raise HTTPException(status_code=403, detail=f"当前处理人为 {handler_name}，您无权操作")
 
     if order.status not in [
         OrderStatusEnum.PENDING_CUTTING_RECEIPT,
@@ -625,10 +697,72 @@ def create_cutting_receipt(
         OrderStatusEnum.PENDING_FOLLOWER_CONFIRM,
         OrderStatusEnum.PENDING_PATTERN_CONFIRM
     ]:
+        add_exception_reason(
+            db, order.id, "状态冲突",
+            f"状态 {order.status.value} 不允许补录裁剪领用证据",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            "失败: 状态不允许补录", "状态校验"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：状态 {order.status.value} 不允许补录",
+            x_username
+        )
+        db.commit()
         raise HTTPException(status_code=400, detail="当前状态不允许补录裁剪领用证据")
 
+    if not receipt_data.receipt_no and not receipt_data.cutting_quantity and not receipt_data.remark:
+        add_exception_reason(
+            db, order.id, "资料缺失",
+            "裁剪领用证据缺少必填字段（领用单号、数量或备注）",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            "失败: 缺少必填字段", "资料校验"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：缺少必填字段",
+            x_username
+        )
+        db.commit()
+        raise HTTPException(status_code=400, detail="请至少填写领用单号、领用数量或备注")
+
+    is_repeat = False
+    if len(order.cutting_receipts) > 0:
+        latest = max(order.cutting_receipts, key=lambda r: r.created_at)
+        if latest.receipt_no == receipt_data.receipt_no and latest.cutting_quantity == receipt_data.cutting_quantity:
+            is_repeat = True
+
+    if is_repeat and order.status in [OrderStatusEnum.PENDING_CUTTING_RECEIPT]:
+        add_exception_reason(
+            db, order.id, "重复补录",
+            f"相同内容的裁剪领用证据已存在（单号: {receipt_data.receipt_no}）",
+            "裁剪领用补录", x_username
+        )
+        add_processing_record(
+            db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+            order.status.value, order.status.value,
+            "失败: 重复补录相同内容", "重复校验"
+        )
+        add_audit_remark(
+            db, order.id,
+            f"{user.name} 补录裁剪领用证据失败：重复补录相同内容",
+            x_username
+        )
+        db.commit()
+        raise HTTPException(status_code=400, detail="相同内容的裁剪领用证据已存在，请勿重复补录")
+
+    from_status = order.status.value
+
     receipt = models.CuttingReceipt(
-        **receipt_data.model_dump(),
+        **receipt_data.model_dump(exclude={"version"}),
         order_id=order_id,
         created_by=x_username,
         created_by_name=user.name
@@ -648,8 +782,13 @@ def create_cutting_receipt(
     )
     add_processing_record(
         db, order.id, "补录裁剪领用证据", x_username, user.role.value,
-        order.status.value, order.status.value,
+        from_status, order.status.value,
         receipt_data.remark, "裁剪领用补录"
+    )
+    add_exception_reason(
+        db, order.id, "补录资料",
+        f"补录裁剪领用证据: {receipt_data.receipt_no or '未填写单号'}",
+        "裁剪领用补录", x_username
     )
 
     db.commit()

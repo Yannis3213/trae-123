@@ -214,7 +214,7 @@ class CuttingReceiptBase(BaseModel):
 
 
 class CuttingReceiptCreate(CuttingReceiptBase):
-    pass
+    version: int
 
 
 class CuttingReceiptResponse(CuttingReceiptBase):

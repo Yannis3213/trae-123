@@ -121,11 +121,21 @@ export default function OrderDetail({ currentUser }) {
     try {
       const data = {
         ...cuttingReceiptForm,
-        cutting_quantity: parseInt(cuttingReceiptForm.cutting_quantity) || 0
+        cutting_quantity: parseInt(cuttingReceiptForm.cutting_quantity) || 0,
+        version: order.version
       }
       const result = await createCuttingReceipt(id, data)
       setOrder(result)
       setShowCuttingReceiptModal(false)
+      setCuttingReceiptForm({
+        receipt_no: '',
+        cutting_quantity: '',
+        cutting_unit: '米',
+        received_by: '',
+        warehouse_keeper: '',
+        pattern_room_remark: '',
+        remark: ''
+      })
       setSuccess('裁剪领用证据补录成功')
       setTimeout(() => setSuccess(''), 3000)
     } catch (e) {
@@ -218,6 +228,7 @@ export default function OrderDetail({ currentUser }) {
     if (!order || !currentUser) return false
     if (currentUser.role !== 'fabric_registrar') return false
     if (order.created_by !== currentUser.username) return false
+    if (order.current_handler && order.current_handler !== currentUser.username) return false
     return ['pending_cutting_receipt', 'verification_failed', 'pending_follower_confirm', 'pending_pattern_confirm'].includes(order.status)
   }
 
@@ -728,6 +739,9 @@ export default function OrderDetail({ currentUser }) {
             </div>
             <div className="modal-body">
               {error && <div className="error-message">{error}</div>}
+              <div style={{ marginBottom: '12px', padding: '8px 12px', background: '#f0f5ff', borderRadius: '4px', fontSize: '13px', color: '#666' }}>
+                当前版本：v{order?.version || '-'} · 状态：{statusLabels[order?.status] || '-'}
+              </div>
               <div className="form-group">
                 <label>裁剪领用单号</label>
                 <input
