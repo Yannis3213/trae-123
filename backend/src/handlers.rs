@@ -318,11 +318,32 @@ pub async fn get_media_plan(
         .filter_map(|r| r.ok())
         .collect();
 
+    let mut audit_stmt = conn.prepare(
+        "SELECT * FROM audit_notes WHERE plan_id = ?1 ORDER BY created_at DESC"
+    )?;
+    let audit_notes: Vec<AuditNote> = audit_stmt
+        .query_map(params![id], |row| {
+            Ok(AuditNote {
+                id: row.get(0)?,
+                plan_id: row.get(1)?,
+                operator_id: row.get(2)?,
+                operator_name: row.get(3)?,
+                operator_role: row.get(4)?,
+                note_type: row.get(5)?,
+                content: row.get(6)?,
+                exception_type: row.get(7)?,
+                created_at: row.get(8)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+
     Ok(ok(
         json!({
             "plan": plan,
             "attachments": attachments,
             "processing_records": processing_records,
+            "audit_notes": audit_notes,
             "exceptions": exceptions
         }),
         "查询成功"
@@ -437,12 +458,12 @@ pub async fn process_media_plan(
     let correction_reason = req.correction_reason.clone();
     let reject_opinion = req.reject_opinion.clone();
 
-    tx.execute(
+    let update_count = tx.execute(
         "UPDATE media_plans SET
             status = ?1, version = ?2, current_handler = ?3, current_handler_role = ?4,
             auditor_id = ?5, auditor_name = ?6, reviewer_id = ?7, reviewer_name = ?8,
             correction_reason = ?9, reject_opinion = ?10, updated_at = ?11
-        WHERE id = ?12",
+        WHERE id = ?12 AND version = ?13",
         params![
             next_status.as_str(),
             new_version,
@@ -455,9 +476,16 @@ pub async fn process_media_plan(
             correction_reason.as_deref(),
             reject_opinion.as_deref(),
             now,
-            id
+            id,
+            req.version
         ],
     )?;
+    if update_count == 0 {
+        drop(tx);
+        return Err(AppError::VersionConflict(
+            format!("版本冲突，提交v{}与当前不一致，请刷新后重试", req.version)
+        ));
+    }
 
     if let Some(evidence_descs) = req.evidence_descriptions.clone() {
         for (idx, desc) in evidence_descs.iter().enumerate() {

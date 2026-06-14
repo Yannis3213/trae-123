@@ -388,9 +388,14 @@
 					<div class="result-block">
 						<div class="result-head">
 							<h4>✅ 批次结果</h4>
-							<button class="link-btn" on:click={() => { queryBatchNo = importResult.batch.batch_no; activeTab = 'result'; loadBatch(importResult.batch.batch_no); }}>
-								查看完整批次 →
-							</button>
+							<div style="display:flex;gap:8px;align-items:center;">
+								<button class="link-btn" on:click={() => { queryBatchNo = importResult.batch.batch_no; activeTab = 'result'; loadBatch(importResult.batch.batch_no); }}>
+									查看完整批次 →
+								</button>
+								<button class="mini-btn primary" on:click={() => goto('/registration')}>
+									🏠 返回登记列表
+								</button>
+							</div>
 						</div>
 						<div class="result-summary">
 							<div>批次号：<b>{importResult.batch.batch_no}</b></div>
@@ -553,6 +558,16 @@
 					<div class="result-block">
 						<div class="result-head">
 							<h4>✅ 批量处理结果</h4>
+							<button class="mini-btn primary" on:click={() => {
+								switch (user.role) {
+									case 'registrant': goto('/registration'); break;
+									case 'auditor': goto('/audit'); break;
+									case 'reviewer': goto('/review'); break;
+									default: goto('/');
+								}
+							}}>
+								🏠 返回我的队列
+							</button>
 						</div>
 						<div class="result-summary">
 							<div>批次号：<b>{processResult.batch_no}</b></div>
@@ -793,6 +808,10 @@
 		white-space: nowrap;
 	}
 	.mini-btn:hover { border-color: #2563eb; color: #2563eb; }
+	.mini-btn.primary {
+		background: #2563eb; border-color: #1d4ed8; color: #fff;
+	}
+	.mini-btn.primary:hover { background: #1d4ed8; color: #fff; }
 
 	.form-grid.small {
 		display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));

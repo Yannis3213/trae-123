@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, afterNavigate } from '$app/navigation';
 	import api from '$lib/api';
 	import PlanList from '$lib/components/PlanList.svelte';
 	import Toast from '$lib/components/Toast.svelte';
@@ -30,6 +30,7 @@
 	let toastDet = '';
 
 	onMount(load);
+	afterNavigate(() => load());
 
 	async function load() {
 		loading = true;

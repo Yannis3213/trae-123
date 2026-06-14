@@ -18,6 +18,7 @@
 	let processing_records: ProcessingRecord[] = [];
 	let attachments: Attachment[] = [];
 	let exceptions: ExceptionRecord[] = [];
+	let audit_notes: AuditNote[] = [];
 	let activeTab = 'info';
 
 	let processAction = '';
@@ -91,6 +92,7 @@
 			attachments = d.attachments || [];
 			processing_records = d.processing_records || [];
 			exceptions = d.exceptions || [];
+			audit_notes = d.audit_notes || [];
 		} else {
 			toastType = 'error'; toastMsg = '加载失败'; toastDet = res.message;
 		}
@@ -167,6 +169,17 @@
 			return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 		} catch { return iso; }
 	}
+	function getNoteType(t: string): string {
+		switch (t) {
+			case 'create': return '创建';
+			case 'import': return '导入';
+			case 'batch_import': return '批量导入';
+			case 'process': return '办理';
+			case 'batch_process': return '批量处理';
+			case 'system': return '系统';
+			default: return t || '备注';
+		}
+	}
 </script>
 
 <svelte:head><title>计划单详情 · 媒介计划单管理系统</title></svelte:head>
@@ -219,6 +232,9 @@
 			</button>
 			<button class:act={activeTab === 'trail'} on:click={() => activeTab = 'trail'}>
 				🕑 处理轨迹 ({processing_records.length})
+			</button>
+			<button class:act={activeTab === 'audit'} on:click={() => activeTab = 'audit'}>
+				📝 审计备注 ({audit_notes.length})
 			</button>
 			<button class:act={activeTab === 'exception'} on:click={() => activeTab = 'exception'}>
 				⚠️ 异常记录
@@ -510,6 +526,30 @@
 					{/if}
 				</div>
 			{/if}
+
+			{#if activeTab === 'audit'}
+				<div class="audit-panel">
+					{#if audit_notes.length === 0}
+						<div class="empty">暂无审计备注</div>
+					{:else}
+						<div class="audit-timeline">
+							{#each audit_notes as n (n.id)}
+								<div class="audit-item">
+									<div class="audit-head">
+										<span class="audit-type-tag">{getNoteType(n.note_type)}</span>
+										<span class="audit-operator">{n.operator_name}（{ROLE_MAP[n.operator_role] || n.operator_role}）</span>
+										<span class="audit-time">{formatTime(n.created_at)}</span>
+									</div>
+									<div class="audit-content">{n.content}</div>
+									{#if n.exception_type}
+										<div class="audit-extype">关联异常：<b>{EXCEPTION_TYPE_MAP[n.exception_type] || n.exception_type}</b></div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -723,4 +763,27 @@
 	}
 	.tl-note.warn { border-left-color: #f59e0b; background: #fffbeb; }
 	.tl-note.err { border-left-color: #ef4444; background: #fef2f2; }
+
+	.audit-panel { padding: 24px 28px; }
+	.audit-timeline { display: flex; flex-direction: column; gap: 14px; }
+	.audit-item {
+		border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px;
+		background: linear-gradient(180deg, #f8fafc 0%, #fff 100%);
+	}
+	.audit-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+	.audit-type-tag {
+		background: #eff6ff; color: #1d4ed8; padding: 2px 12px;
+		border-radius: 10px; font-size: 12px; font-weight: 600; border: 1px solid #bfdbfe;
+	}
+	.audit-operator { font-size: 13px; font-weight: 500; color: #1e293b; }
+	.audit-time { font-size: 12px; color: #94a3b8; margin-left: auto; }
+	.audit-content {
+		font-size: 13.5px; color: #374151; line-height: 1.65;
+		background: #fff; padding: 10px 14px; border-radius: 6px; border: 1px solid #f1f5f9;
+	}
+	.audit-extype {
+		margin-top: 8px; font-size: 12px; color: #991b1b;
+		background: #fef2f2; padding: 5px 12px; border-radius: 6px;
+		border: 1px solid #fecaca; display: inline-block;
+	}
 </style>

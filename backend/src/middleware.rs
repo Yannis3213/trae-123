@@ -236,6 +236,7 @@ pub fn get_action_display(action: &str) -> &'static str {
         "review" => "复核归档",
         "reject_to_audit" => "退回核验",
         "import" => "批量导入",
+        "import_overwrite" => "覆盖导入",
         _ => "未知操作",
     }
 }
