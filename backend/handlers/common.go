@@ -233,13 +233,16 @@ func InitSeedData(c *fiber.Ctx) error {
 
 	auditNotes := []models.AuditNote{
 		{OrderID: 1, NoteType: "general", Content: "该团长6月销售情况稳定，佣金核算按5%比例执行", OperatorID: 1, Operator: "张登记"},
+		{OrderID: 1, NoteType: "important", Content: "请重点核验618大促期间的退换货数据", OperatorID: 3, Operator: "王审核"},
+		{OrderID: 3, NoteType: "question", Content: "该单销售数据与上月波动较大，建议复核时重点关注", OperatorID: 4, Operator: "赵审核"},
 		{OrderID: 4, NoteType: "evidence", Content: "佣金确认单已联系团长补充，预计今日内上传", OperatorID: 2, Operator: "李登记"},
+		{OrderID: 7, NoteType: "general", Content: "北京区域6月结算单，请赵审核优先处理", OperatorID: 2, Operator: "李登记"},
 	}
 	utils.DB.Create(&auditNotes)
 
 	return c.JSON(fiber.Map{
 		"success": true,
-		"message": "种子数据初始化成功（含7个场景：正常/临期/逾期/退回补正/已完成/缺材料+逾期/越权测试）",
+		"message": "种子数据初始化成功（含7个场景，覆盖越权/旧版本/缺证据附件和备注场景）",
 		"data": fiber.Map{
 			"users":       len(users),
 			"leaders":     len(leaders),
@@ -249,13 +252,13 @@ func InitSeedData(c *fiber.Ctx) error {
 			"exceptions":  len(exceptions),
 			"notes":       len(auditNotes),
 			"scenarios": []fiber.Map{
-				{"id": 1, "name": "正常流程待核验", "status": "待审核", "warning": "正常"},
-				{"id": 2, "name": "临期预警", "status": "待审核", "warning": "临期"},
-				{"id": 3, "name": "逾期待复核（批量拦截）", "status": "审核通过", "warning": "逾期"},
-				{"id": 4, "name": "退回补正（缺佣金确认单）", "status": "已退回", "warning": "正常"},
-				{"id": 5, "name": "已完成归档", "status": "已同步", "warning": "正常"},
-				{"id": 6, "name": "缺材料+逾期（缺销售明细）", "status": "待审核", "warning": "逾期"},
-				{"id": 7, "name": "越权测试（当前处理人：赵审核）", "status": "待审核", "warning": "临期"},
+				{"id": 1, "name": "正常流程待核验", "node": "verification", "handler": "王审核", "version": 1, "triggers": "正常通过/退回/上传附件/添加备注"},
+				{"id": 2, "name": "临期预警", "node": "verification", "handler": "王审核", "version": 1, "triggers": "临期提醒，批量不拦截"},
+				{"id": 3, "name": "逾期待复核（批量拦截）", "node": "review", "handler": "钱复核", "version": 2, "triggers": "逾期批量拦截+复核节点越权测试（孙复核越权）"},
+				{"id": 4, "name": "退回补正（缺佣金确认单）", "node": "registration", "handler": "李登记", "version": 2, "triggers": "补正+登记节点附件/备注操作"},
+				{"id": 5, "name": "已完成归档", "node": "archive", "handler": "-", "version": 3, "triggers": "节点不匹配，禁止任何操作"},
+				{"id": 6, "name": "缺材料+逾期（缺销售明细）", "node": "verification", "handler": "王审核", "version": 1, "triggers": "证据缺失拦截（evidence_missing）"},
+				{"id": 7, "name": "越权测试（当前处理人：赵审核）", "node": "verification", "handler": "赵审核", "version": 1, "triggers": "处理人不匹配（handler_mismatch），王审核越权会被拒"},
 			},
 		},
 	})

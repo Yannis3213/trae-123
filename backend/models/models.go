@@ -110,16 +110,17 @@ type AuditNote struct {
 }
 
 type ExceptionReason struct {
-	ID         uint       `gorm:"primaryKey" json:"id"`
-	OrderID    uint       `gorm:"index" json:"orderId"`
-	ReasonType string     `gorm:"size:32" json:"reasonType"`
-	Reason     string     `gorm:"size:512" json:"reason"`
-	Node       string     `gorm:"size:32" json:"node"`
-	OperatorID uint       `json:"operatorId"`
-	Operator   string     `gorm:"size:64" json:"operator"`
-	IsResolved bool       `gorm:"default:false" json:"isResolved"`
-	ResolvedAt *time.Time `json:"resolvedAt"`
-	CreatedAt  time.Time  `json:"createdAt"`
+	ID            uint       `gorm:"primaryKey" json:"id"`
+	OrderID       uint       `gorm:"index" json:"orderId"`
+	ReasonType    string     `gorm:"size:32" json:"reasonType"`
+	Reason        string     `gorm:"size:512" json:"reason"`
+	Node          string     `gorm:"size:32" json:"node"`
+	OperatorID    uint       `json:"operatorId"`
+	Operator      string     `gorm:"size:64" json:"operator"`
+	IsResolved    bool       `gorm:"default:false" json:"isResolved"`
+	ResolvedAt    *time.Time `json:"resolvedAt"`
+	ResolveRemark string     `gorm:"size:512" json:"resolveRemark"`
+	CreatedAt     time.Time  `json:"createdAt"`
 }
 
 type User struct {

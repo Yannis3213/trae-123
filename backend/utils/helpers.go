@@ -55,6 +55,7 @@ type ValidationContext struct {
 	ExpectStatus []string
 	CheckHandler bool
 	CheckOverdue bool
+	CheckVersion bool
 }
 
 type ValidationResult struct {
@@ -79,12 +80,14 @@ func ValidateOrderAccess(ctx ValidationContext) ValidationResult {
 		return ValidationResult{Pass: false, Code: 404, Message: "结算单不存在", Type: ValidateTypePermission}
 	}
 
-	if ctx.Version > 0 && ctx.Order.Version != ctx.Version {
-		return ValidationResult{
-			Pass:    false,
-			Code:    409,
-			Message: fmt.Sprintf("版本冲突：当前版本 v%d，请求版本 v%d，数据可能已被他人修改", ctx.Order.Version, ctx.Version),
-			Type:    ValidateTypeVersion,
+	if ctx.CheckVersion || ctx.Version > 0 {
+		if ctx.Order.Version != ctx.Version {
+			return ValidationResult{
+				Pass:    false,
+				Code:    409,
+				Message: fmt.Sprintf("版本冲突：当前版本 v%d，请求版本 v%d，数据可能已被他人修改", ctx.Order.Version, ctx.Version),
+				Type:    ValidateTypeVersion,
+			}
 		}
 	}
 

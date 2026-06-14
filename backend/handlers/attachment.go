@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
 var AttachmentCategories = []fiber.Map{
@@ -26,6 +27,7 @@ type AttachmentUploadRequest struct {
 	FileURL  string `json:"fileUrl"`
 	Category string `json:"category"`
 	Remark   string `json:"remark"`
+	Version  int    `json:"version"`
 }
 
 func GetAttachmentCategories(c *fiber.Ctx) error {
@@ -89,13 +91,6 @@ func UploadAttachment(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.HandlerID != user.UserID && order.RegistrarID != user.UserID {
-		return c.Status(403).JSON(fiber.Map{
-			"success": false,
-			"message": "无权操作此结算单，非当前处理人或登记人",
-		})
-	}
-
 	var req AttachmentUploadRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数错误"})
@@ -106,9 +101,11 @@ func UploadAttachment(c *fiber.Ctx) error {
 	}
 
 	categoryValid := false
+	var catNode string
 	for _, cat := range AttachmentCategories {
 		if cat["key"].(string) == req.Category {
 			categoryValid = true
+			catNode = cat["node"].(string)
 			break
 		}
 	}
@@ -116,51 +113,114 @@ func UploadAttachment(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "无效的附件类别"})
 	}
 
-	attachment := models.Attachment{
-		OrderID:    uint(id),
-		FileName:   req.FileName,
-		FileType:   req.FileType,
-		FileSize:   req.FileSize,
-		FileURL:    req.FileURL,
-		Category:   req.Category,
-		UploaderID: user.UserID,
-		Uploader:   user.UserName,
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		CheckHandler: true,
+		CheckVersion: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
+			"success": false,
+			"message": vResult.Message,
+			"type":    vResult.Type,
+		})
 	}
 
-	tx := utils.DB.Begin()
-	if err := tx.Create(&attachment).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"success": false, "message": "上传失败"})
+	if order.Status == models.StatusSynced {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "已同步归档的结算单不能上传附件",
+			"type":    utils.ValidateTypeStatus,
+		})
 	}
 
-	record := models.ProcessRecord{
-		OrderID:      uint(id),
-		Node:         order.CurrentNode,
-		Action:       "upload_attachment",
-		FromStatus:   order.Status,
-		ToStatus:     order.Status,
-		OperatorID:   user.UserID,
-		Operator:     user.UserName,
-		OperatorRole: user.Role,
-		Remark: "上传附件：" + req.FileName + " [" + req.Category + "]" + (func() string {
-			if req.Remark != "" {
-				return " - " + req.Remark
-			}
-			return ""
-		}()),
+	if catNode != "any" && catNode != order.CurrentNode {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "当前节点不能上传此类附件（" + catNode + "类附件需在" + utils.NodeName(catNode) + "节点上传）",
+			"type":    utils.ValidateTypeNode,
+		})
 	}
-	tx.Create(&record)
 
-	tx.Model(&order).Updates(map[string]interface{}{
-		"version": order.Version + 1,
+	now := time.Now()
+	newVersion := order.Version + 1
+	var attachment models.Attachment
+
+	err = utils.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.SettlementOrder{}).
+			Where("id = ? AND version = ?", id, order.Version).
+			Updates(map[string]interface{}{
+				"version":   newVersion,
+				"updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fiber.NewError(409, "版本冲突：数据已被他人修改，请刷新后重试")
+		}
+
+		attachment = models.Attachment{
+			OrderID:    uint(id),
+			FileName:   req.FileName,
+			FileType:   req.FileType,
+			FileSize:   req.FileSize,
+			FileURL:    req.FileURL,
+			Category:   req.Category,
+			UploaderID: user.UserID,
+			Uploader:   user.UserName,
+		}
+		if err := tx.Create(&attachment).Error; err != nil {
+			return err
+		}
+
+		remark := "上传附件：" + req.FileName + " [" + req.Category + "]"
+		if req.Remark != "" {
+			remark += " - " + req.Remark
+		}
+		if err := tx.Create(&models.ProcessRecord{
+			OrderID:      uint(id),
+			Node:         order.CurrentNode,
+			Action:       "upload_attachment",
+			FromStatus:   order.Status,
+			ToStatus:     order.Status,
+			OperatorID:   user.UserID,
+			Operator:     user.UserName,
+			OperatorRole: user.Role,
+			Remark:       remark,
+		}).Error; err != nil {
+			return err
+		}
+
+		return nil
 	})
 
-	tx.Commit()
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{
+				"success": false,
+				"message": fe.Message,
+				"type":    utils.ValidateTypeVersion,
+			})
+		}
+		return c.Status(500).JSON(fiber.Map{
+			"success": false,
+			"message": "上传失败：" + err.Error(),
+			"type":    "transaction_error",
+		})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "附件上传成功",
-		"data":    attachment,
+		"data": fiber.Map{
+			"attachment": attachment,
+			"version":    newVersion,
+		},
 	})
 }
 
@@ -177,47 +237,107 @@ func DeleteAttachment(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.HandlerID != user.UserID && order.RegistrarID != user.UserID {
-		return c.Status(403).JSON(fiber.Map{
-			"success": false,
-			"message": "无权操作此结算单",
-		})
+	var req struct {
+		Version int `json:"version"`
+	}
+	if c.Body() != nil && len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			req.Version = 0
+		}
 	}
 
 	var attachment models.Attachment
 	if err := utils.DB.First(&attachment, attId).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "附件不存在"})
 	}
-
 	if attachment.OrderID != uint(id) {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "附件不属于该结算单"})
 	}
 
-	tx := utils.DB.Begin()
-	tx.Delete(&attachment)
-
-	record := models.ProcessRecord{
-		OrderID:      uint(id),
-		Node:         order.CurrentNode,
-		Action:       "delete_attachment",
-		FromStatus:   order.Status,
-		ToStatus:     order.Status,
-		OperatorID:   user.UserID,
-		Operator:     user.UserName,
-		OperatorRole: user.Role,
-		Remark:       "删除附件：" + attachment.FileName,
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		CheckHandler: true,
+		CheckVersion: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
+			"success": false,
+			"message": vResult.Message,
+			"type":    vResult.Type,
+		})
 	}
-	tx.Create(&record)
 
-	tx.Model(&order).Updates(map[string]interface{}{
-		"version": order.Version + 1,
+	if order.Status == models.StatusSynced {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "已同步归档的结算单不能删除附件",
+			"type":    utils.ValidateTypeStatus,
+		})
+	}
+
+	now := time.Now()
+	newVersion := order.Version + 1
+
+	err = utils.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.SettlementOrder{}).
+			Where("id = ? AND version = ?", id, order.Version).
+			Updates(map[string]interface{}{
+				"version":   newVersion,
+				"updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fiber.NewError(409, "版本冲突：数据已被他人修改，请刷新后重试")
+		}
+
+		if err := tx.Delete(&attachment).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Create(&models.ProcessRecord{
+			OrderID:      uint(id),
+			Node:         order.CurrentNode,
+			Action:       "delete_attachment",
+			FromStatus:   order.Status,
+			ToStatus:     order.Status,
+			OperatorID:   user.UserID,
+			Operator:     user.UserName,
+			OperatorRole: user.Role,
+			Remark:       "删除附件：" + attachment.FileName,
+		}).Error; err != nil {
+			return err
+		}
+
+		return nil
 	})
 
-	tx.Commit()
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{
+				"success": false,
+				"message": fe.Message,
+				"type":    utils.ValidateTypeVersion,
+			})
+		}
+		return c.Status(500).JSON(fiber.Map{
+			"success": false,
+			"message": "删除失败：" + err.Error(),
+			"type":    "transaction_error",
+		})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "附件已删除",
+		"data": fiber.Map{
+			"version": newVersion,
+		},
 	})
 }
 
@@ -234,20 +354,19 @@ func ResolveException(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.HandlerID != user.UserID && order.RegistrarID != user.UserID {
-		return c.Status(403).JSON(fiber.Map{
-			"success": false,
-			"message": "无权操作此结算单",
-		})
-	}
-
 	var exception models.ExceptionReason
 	if err := utils.DB.First(&exception, excId).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "异常记录不存在"})
 	}
-
 	if exception.OrderID != uint(id) {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "异常不属于该结算单"})
+	}
+	if exception.IsResolved {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "该异常已解决，无需重复操作",
+			"type":    utils.ValidateTypeStatus,
+		})
 	}
 
 	var req struct {
@@ -258,48 +377,98 @@ func ResolveException(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数错误"})
 	}
 
-	if order.Version != req.Version {
-		return c.Status(409).JSON(fiber.Map{
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		CheckHandler: true,
+		CheckVersion: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
 			"success": false,
-			"message": "版本冲突，数据已被他人修改",
+			"message": vResult.Message,
+			"type":    vResult.Type,
+		})
+	}
+
+	if order.Status == models.StatusSynced {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "已同步归档的结算单不能操作异常",
+			"type":    utils.ValidateTypeStatus,
 		})
 	}
 
 	now := time.Now()
-	tx := utils.DB.Begin()
+	newVersion := order.Version + 1
 
-	tx.Model(&exception).Updates(map[string]interface{}{
-		"is_resolved": true,
-		"resolved_at": &now,
+	err = utils.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.SettlementOrder{}).
+			Where("id = ? AND version = ?", id, order.Version).
+			Updates(map[string]interface{}{
+				"version":   newVersion,
+				"updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fiber.NewError(409, "版本冲突：数据已被他人修改，请刷新后重试")
+		}
+
+		if err := tx.Model(&exception).Updates(map[string]interface{}{
+			"is_resolved":  true,
+			"resolved_at":  &now,
+			"resolve_remark": req.ResolveRemark,
+		}).Error; err != nil {
+			return err
+		}
+
+		remark := "解决异常：" + exception.Reason
+		if req.ResolveRemark != "" {
+			remark += " - " + req.ResolveRemark
+		}
+		if err := tx.Create(&models.ProcessRecord{
+			OrderID:      uint(id),
+			Node:         order.CurrentNode,
+			Action:       "resolve_exception",
+			FromStatus:   order.Status,
+			ToStatus:     order.Status,
+			OperatorID:   user.UserID,
+			Operator:     user.UserName,
+			OperatorRole: user.Role,
+			Remark:       remark,
+		}).Error; err != nil {
+			return err
+		}
+
+		return nil
 	})
 
-	record := models.ProcessRecord{
-		OrderID:      uint(id),
-		Node:         order.CurrentNode,
-		Action:       "resolve_exception",
-		FromStatus:   order.Status,
-		ToStatus:     order.Status,
-		OperatorID:   user.UserID,
-		Operator:     user.UserName,
-		OperatorRole: user.Role,
-		Remark: "解决异常：" + exception.Reason + (func() string {
-			if req.ResolveRemark != "" {
-				return " - " + req.ResolveRemark
-			}
-			return ""
-		}()),
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{
+				"success": false,
+				"message": fe.Message,
+				"type":    utils.ValidateTypeVersion,
+			})
+		}
+		return c.Status(500).JSON(fiber.Map{
+			"success": false,
+			"message": "操作失败：" + err.Error(),
+			"type":    "transaction_error",
+		})
 	}
-	tx.Create(&record)
-
-	tx.Model(&order).Updates(map[string]interface{}{
-		"version": order.Version + 1,
-	})
-
-	tx.Commit()
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "异常已标记为解决",
+		"data": fiber.Map{
+			"version": newVersion,
+		},
 	})
 }
 
@@ -328,46 +497,98 @@ func AddAuditNote(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "备注内容不能为空"})
 	}
 
-	if order.Version != req.Version {
-		return c.Status(409).JSON(fiber.Map{
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		CheckHandler: true,
+		CheckVersion: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
 			"success": false,
-			"message": "版本冲突",
+			"message": vResult.Message,
+			"type":    vResult.Type,
 		})
 	}
 
-	tx := utils.DB.Begin()
-
-	note := models.AuditNote{
-		OrderID:    uint(id),
-		NoteType:   req.NoteType,
-		Content:    req.Content,
-		OperatorID: user.UserID,
-		Operator:   user.UserName,
+	if order.Status == models.StatusSynced {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "已同步归档的结算单不能添加备注",
+			"type":    utils.ValidateTypeStatus,
+		})
 	}
-	tx.Create(&note)
 
-	record := models.ProcessRecord{
-		OrderID:      uint(id),
-		Node:         order.CurrentNode,
-		Action:       "add_note",
-		FromStatus:   order.Status,
-		ToStatus:     order.Status,
-		OperatorID:   user.UserID,
-		Operator:     user.UserName,
-		OperatorRole: user.Role,
-		Remark:       "添加备注：" + req.Content,
-	}
-	tx.Create(&record)
+	now := time.Now()
+	newVersion := order.Version + 1
+	var note models.AuditNote
 
-	tx.Model(&order).Updates(map[string]interface{}{
-		"version": order.Version + 1,
+	err = utils.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.SettlementOrder{}).
+			Where("id = ? AND version = ?", id, order.Version).
+			Updates(map[string]interface{}{
+				"version":   newVersion,
+				"updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fiber.NewError(409, "版本冲突：数据已被他人修改，请刷新后重试")
+		}
+
+		note = models.AuditNote{
+			OrderID:    uint(id),
+			NoteType:   req.NoteType,
+			Content:    req.Content,
+			OperatorID: user.UserID,
+			Operator:   user.UserName,
+		}
+		if err := tx.Create(&note).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Create(&models.ProcessRecord{
+			OrderID:      uint(id),
+			Node:         order.CurrentNode,
+			Action:       "add_note",
+			FromStatus:   order.Status,
+			ToStatus:     order.Status,
+			OperatorID:   user.UserID,
+			Operator:     user.UserName,
+			OperatorRole: user.Role,
+			Remark:       "添加备注：" + req.Content,
+		}).Error; err != nil {
+			return err
+		}
+
+		return nil
 	})
 
-	tx.Commit()
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{
+				"success": false,
+				"message": fe.Message,
+				"type":    utils.ValidateTypeVersion,
+			})
+		}
+		return c.Status(500).JSON(fiber.Map{
+			"success": false,
+			"message": "添加失败：" + err.Error(),
+			"type":    "transaction_error",
+		})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "备注添加成功",
-		"data":    note,
+		"data": fiber.Map{
+			"note":    note,
+			"version": newVersion,
+		},
 	})
 }

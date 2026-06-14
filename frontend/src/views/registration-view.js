@@ -143,9 +143,23 @@ class RegistrationView extends LitElement {
     this.loadData()
   }
 
-  showAlert(type, message) {
-    this.alert = { type, message }
-    setTimeout(() => { this.alert = null }, 3000)
+  showAlert(type, message, errType = '') {
+    this.alert = { type, message, errType }
+    setTimeout(() => { this.alert = null }, 4500)
+  }
+
+  getErrorTypeLabel(type) {
+    const labels = {
+      version_conflict: '版本冲突',
+      handler_mismatch: '处理人不匹配',
+      node_mismatch: '节点不匹配',
+      status_mismatch: '状态不匹配',
+      overdue_blocked: '逾期被拦截',
+      evidence_missing: '缺少证据',
+      permission_denied: '权限不足',
+      transaction_error: '事务错误',
+    }
+    return labels[type] || type || '操作失败'
   }
 
   async handleSubmit(e) {
@@ -241,6 +255,7 @@ class RegistrationView extends LitElement {
       fileUrl: formData.get('fileUrl') || '#',
       category: formData.get('category'),
       remark: formData.get('remark'),
+      version: this.selectedOrder.version,
     }
 
     if (!data.fileName) {
@@ -254,13 +269,14 @@ class RegistrationView extends LitElement {
         body: JSON.stringify(data),
       })
       if (res.success) {
-        this.showAlert('success', '附件上传成功')
+        this.showAlert('success', `附件上传成功（版本 v${res.data.version}）`)
         this.showAttachmentModal = false
         this.attachmentInfo = { fileName: '', category: 'sales_report', fileType: 'application/pdf', fileSize: 102400, fileUrl: '', remark: '' }
         this.loadDetail(this.selectedOrder.id)
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', e.message, errType)
     }
   }
 
@@ -269,13 +285,16 @@ class RegistrationView extends LitElement {
     try {
       const res = await request('/orders/' + this.selectedOrder.id + '/attachments/' + attId, {
         method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: this.selectedOrder.version }),
       })
       if (res.success) {
-        this.showAlert('success', '附件已删除')
+        this.showAlert('success', `附件已删除（版本 v${res.data.version}）`)
         this.loadDetail(this.selectedOrder.id)
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', e.message, errType)
     }
   }
 
@@ -295,13 +314,14 @@ class RegistrationView extends LitElement {
         body: JSON.stringify(data),
       })
       if (res.success) {
-        this.showAlert('success', '异常已解决')
+        this.showAlert('success', `异常已解决（版本 v${res.data.version}）`)
         this.showResolveModal = false
         this.selectedException = null
         this.loadDetail(this.selectedOrder.id)
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', e.message, errType)
     }
   }
 
@@ -327,12 +347,13 @@ class RegistrationView extends LitElement {
         body: JSON.stringify(data),
       })
       if (res.success) {
-        this.showAlert('success', '备注添加成功')
+        this.showAlert('success', `备注添加成功（版本 v${res.data.version}）`)
         this.showNoteModal = false
         this.loadDetail(this.selectedOrder.id)
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', e.message, errType)
     }
   }
 
@@ -398,7 +419,10 @@ class RegistrationView extends LitElement {
     return html`
       <div>
         ${this.alert ? html`
-          <div class="alert alert-${this.alert.type}">${this.alert.message}</div>
+          <div class="alert alert-${this.alert.type}">
+            ${this.alert.errType ? html`<span style="display:inline-block;padding:2px 8px;background:#ff4d4f;color:#fff;border-radius:2px;font-size:12px;margin-right:8px;">${this.getErrorTypeLabel(this.alert.errType)}</span>` : ''}
+            ${this.alert.message}
+          </div>
         ` : ''}
 
         <div class="stats-cards">
