@@ -61,6 +61,7 @@ const init = () => {
     CREATE TABLE IF NOT EXISTS process_records (
       id TEXT PRIMARY KEY,
       ticket_id TEXT NOT NULL,
+      batch_id TEXT,
       handler_id TEXT NOT NULL,
       handler_name TEXT NOT NULL,
       handler_role TEXT NOT NULL,
@@ -73,6 +74,20 @@ const init = () => {
       version INTEGER NOT NULL,
       created_at TEXT NOT NULL,
       FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS batch_audits (
+      id TEXT PRIMARY KEY,
+      batch_no TEXT UNIQUE NOT NULL,
+      action TEXT NOT NULL,
+      opinion TEXT,
+      total_count INTEGER NOT NULL DEFAULT 0,
+      success_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      operator_id TEXT NOT NULL,
+      operator_name TEXT NOT NULL,
+      operator_role TEXT NOT NULL,
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS audit_notes (
@@ -118,9 +133,16 @@ const init = () => {
     CREATE INDEX IF NOT EXISTS idx_ticket_modules_ticket ON ticket_modules(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_attachments_ticket ON attachments(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_process_records_ticket ON process_records(ticket_id);
+    CREATE INDEX IF NOT EXISTS idx_process_records_batch ON process_records(batch_id);
+    CREATE INDEX IF NOT EXISTS idx_batch_audits_created ON batch_audits(created_at);
     CREATE INDEX IF NOT EXISTS idx_audit_notes_ticket ON audit_notes(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_import_records_batch ON import_records(batch_id);
   `)
+
+  const cols = db.prepare('PRAGMA table_info(process_records)').all().map(c => c.name)
+  if (!cols.includes('batch_id')) {
+    db.prepare('ALTER TABLE process_records ADD COLUMN batch_id TEXT').run()
+  }
 
   console.log('数据库初始化完成')
 }

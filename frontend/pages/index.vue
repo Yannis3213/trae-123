@@ -148,20 +148,53 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="batchResultDialog" title="批量处理结果" width="600px">
+    <el-dialog v-model="batchResultDialog" title="批量处理结果" width="720px">
       <div class="mb-10">
-        共 {{ batchResult.total }} 条，成功 <span class="text-green">{{ batchResult.success }}</span> 条，失败 <span class="text-red">{{ batchResult.failed }}</span> 条
+        <div>
+          批次号：<el-tag type="info">{{ batchResult.batch_no }}</el-tag>
+          共 {{ batchResult.total }} 条，
+          成功 <span class="text-green">{{ batchResult.success }}</span> 条，
+          失败 <span class="text-red">{{ batchResult.failed }}</span> 条
+        </div>
       </div>
-      <el-table :data="batchResult.results" size="small" border max-height="400">
+      <el-table :data="batchResult.results" size="small" border max-height="360">
         <el-table-column label="行号" width="60" type="index" />
-        <el-table-column label="编号" prop="code" width="200" />
+        <el-table-column label="编号" prop="code" width="200">
+          <template #default="{ row }">
+            <span v-if="row.code">{{ row.code }}</span>
+            <span v-else class="text-gray">（空单据）</span>
+          </template>
+        </el-table-column>
         <el-table-column label="结果" width="80">
           <template #default="{ row }">
             <el-tag :type="row.success ? 'success' : 'danger'">{{ row.success ? '成功' : '失败' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="原因" prop="reason" min-width="220" show-overflow-tooltip />
+        <el-table-column label="失败类型" width="130">
+          <template #default="{ row }">
+            <el-tag v-if="!row.success" size="small" :type="errorTagType(row.error_type)">
+              {{ errorTypeLabel(row.error_type) }}
+            </el-tag>
+            <span v-else class="text-gray">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="失败原因" prop="reason" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.reason" class="text-red">{{ row.reason }}</span>
+            <span v-else class="text-gray">-</span>
+          </template>
+        </el-table-column>
       </el-table>
+      <template #footer>
+        <el-button @click="batchResultDialog = false">关闭</el-button>
+        <el-button
+          v-if="batchResult.failed > 0"
+          type="warning"
+          @click="retryFailedItems"
+        >
+          只带失败项重新发起（{{ batchResult.failed }} 条）
+        </el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
@@ -189,7 +222,27 @@ const batchDialog = ref(false)
 const batchLoading = ref(false)
 const batchForm = reactive({ action: 'submit', opinion: '' })
 const batchResultDialog = ref(false)
-const batchResult = ref<any>({ total: 0, success: 0, failed: 0, results: [] })
+const batchResult = ref<any>({ batch_no: '', total: 0, success: 0, failed: 0, results: [] })
+
+const errorTypeLabel = (t: string) => ({
+  empty: '空单据',
+  permission: '越权',
+  missing_evidence: '缺证据',
+  status_conflict: '状态冲突',
+  version_conflict: '版本冲突',
+  missing_param: '缺参数',
+  exception: '系统异常'
+} as Record<string, string>)[t] || t || '异常'
+
+const errorTagType = (t: string) => ({
+  empty: 'info',
+  permission: 'danger',
+  missing_evidence: 'warning',
+  status_conflict: 'danger',
+  version_conflict: 'danger',
+  missing_param: 'warning',
+  exception: 'danger'
+} as Record<string, string>)[t] || 'danger'
 
 const statusLabel = (s: string) => ({ pending_verify: '待核验', verify_failed: '核验失败', verify_done: '核验完成' }[s] || s)
 const statusType = (s: string) => ({ pending_verify: 'warning', verify_failed: 'danger', verify_done: 'success' }[s] || 'info') as any
@@ -240,6 +293,22 @@ const doBatchAction = async () => {
   } finally {
     batchLoading.value = false
   }
+}
+
+const retryFailedItems = () => {
+  const failed = batchResult.value.results.filter((r: any) => !r.success && r.id)
+  if (failed.length === 0) {
+    ElMessage.warning('没有可重试的失败项')
+    return
+  }
+  const failedIds = failed.map((r: any) => r.id)
+  selected.value = list.value.filter((row: any) => failedIds.includes(row.id))
+  const missedEmpty = failed.filter((r: any) => !r.code)
+  if (missedEmpty.length > 0) {
+    ElMessage.warning(`有 ${missedEmpty.length} 条空单据（ID无效）无法从列表选中，已跳过`)
+  }
+  batchResultDialog.value = false
+  batchDialog.value = true
 }
 
 onMounted(loadList)

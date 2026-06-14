@@ -199,7 +199,36 @@ export default async function (fastify) {
   fastify.post('/api/tickets/batch-action', async (request) => {
     const { ids, action, opinion, next_handler } = request.body
     const user = request.user
+
+    const batchId = genId('ba_')
+    const batchNo = 'BATCH' + Date.now()
     const results = []
+    let successCount = 0
+    let failedCount = 0
+
+    db.prepare(`INSERT INTO batch_audits (id, batch_no, action, opinion, total_count, success_count, failed_count, operator_id, operator_name, operator_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      batchId, batchNo, action, opinion || null, ids.length, 0, 0,
+      user.id, user.name, user.role, now()
+    )
+
+    const classifyError = (msg) => {
+      if (!msg) return 'exception'
+      if (msg.indexOf('不存在') >= 0) return 'empty'
+      if (msg.indexOf('越权') >= 0) return 'permission'
+      if (msg.indexOf('证据') >= 0 || msg.indexOf('缺少必填模块') >= 0) return 'missing_evidence'
+      if (msg.indexOf('状态冲突') >= 0) return 'status_conflict'
+      if (msg.indexOf('版本冲突') >= 0) return 'version_conflict'
+      if (msg.indexOf('缺少必填参数') >= 0) return 'missing_param'
+      return 'exception'
+    }
+
+    const insertRecord = (ticketId, fromStatus, toStatus, isException, exceptionReason, version) => {
+      db.prepare(`INSERT INTO process_records (id, ticket_id, batch_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        genId('pr_'), ticketId, batchId, user.id, user.name, user.role,
+        fromStatus, toStatus, 'batch_' + action, opinion || null,
+        isException ? 1 : 0, exceptionReason || null, version, now()
+      )
+    }
 
     for (const id of ids) {
       let ticket = null
@@ -207,22 +236,27 @@ export default async function (fastify) {
         ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
         if (!ticket) {
           const errMsg = '需求跟踪单不存在'
-          db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-            genId('pr_'), id, user.id, user.name, user.role, 'unknown', 'unknown', 'batch_' + action,
-            opinion || null, 1, errMsg, 0, now()
-          )
-          results.push({ id, code: null, success: false, reason: errMsg })
+          insertRecord(id, 'unknown', 'unknown', 1, errMsg, 0)
+          failedCount++
+          results.push({
+            id, code: null, success: false,
+            error_type: classifyError(errMsg),
+            reason: errMsg
+          })
           continue
         }
 
         const validation = validateTicketAction(ticket, user, { action, version: ticket.version })
         if (!validation.ok) {
-          db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-            genId('pr_'), id, user.id, user.name, user.role, ticket.status, ticket.status, 'batch_' + action,
-            opinion || null, 1, validation.errors.join('；'), ticket.version, now()
-          )
-          db.prepare('UPDATE tickets SET exception_reason = ?, updated_at = ? WHERE id = ?').run(validation.errors.join('；'), now(), id)
-          results.push({ id, code: ticket.code, success: false, reason: validation.errors.join('；') })
+          const errMsg = validation.errors.join('；')
+          insertRecord(ticket.id, ticket.status, ticket.status, 1, errMsg, ticket.version)
+          db.prepare('UPDATE tickets SET exception_reason = ?, updated_at = ? WHERE id = ?').run(errMsg, now(), id)
+          failedCount++
+          results.push({
+            id, code: ticket.code, success: false,
+            error_type: classifyError(errMsg),
+            reason: errMsg
+          })
           continue
         }
 
@@ -250,29 +284,36 @@ export default async function (fastify) {
           db.prepare('UPDATE tickets SET status = ?, current_role = ?, current_handler = ?, version = ?, updated_at = ?, exception_reason = NULL WHERE id = ?').run(
             newStatus, newRole, newHandler, newVersion, now(), id
           )
-          db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-            genId('pr_'), id, user.id, user.name, user.role, ticket.status, newStatus, 'batch_' + action,
-            opinion || null, 0, null, newVersion, now()
-          )
+          insertRecord(ticket.id, ticket.status, newStatus, 0, null, newVersion)
         })
         tx()
-        results.push({ id, code: ticket.code, success: true, reason: '' })
+        successCount++
+        results.push({
+          id, code: ticket.code, success: true,
+          error_type: '', reason: ''
+        })
       } catch (e) {
         const safeTicket = ticket || { id: id, code: null, status: 'unknown', version: 0 }
-        db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-          genId('pr_'), id, user.id, user.name, user.role, safeTicket.status || 'unknown', safeTicket.status || 'unknown', 'batch_' + action,
-          opinion || null, 1, e.message, safeTicket.version || 0, now()
-        )
-        results.push({ id, code: safeTicket.code || null, success: false, reason: e.message })
+        insertRecord(safeTicket.id, safeTicket.status || 'unknown', safeTicket.status || 'unknown', 1, e.message, safeTicket.version || 0)
+        failedCount++
+        results.push({
+          id, code: safeTicket.code || null, success: false,
+          error_type: classifyError(e.message),
+          reason: e.message
+        })
       }
     }
+
+    db.prepare('UPDATE batch_audits SET success_count = ?, failed_count = ? WHERE id = ?').run(successCount, failedCount, batchId)
 
     return {
       code: 0,
       data: {
+        batch_id: batchId,
+        batch_no: batchNo,
         total: ids.length,
-        success: results.filter(r => r.success).length,
-        failed: results.filter(r => !r.success).length,
+        success: successCount,
+        failed: failedCount,
         results
       }
     }
