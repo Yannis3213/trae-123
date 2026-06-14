@@ -42,5 +42,24 @@ const ensureCols = () => {
       CREATE INDEX IF NOT EXISTS idx_batch_audits_created ON batch_audits(created_at);
     `)
   }
+  try {
+    db.prepare(`SELECT 1 FROM batch_fail_items LIMIT 1`).get()
+  } catch (_) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS batch_fail_items (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        ticket_id TEXT,
+        ticket_code TEXT,
+        error_type TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        is_valid_ticket INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (batch_id) REFERENCES batch_audits(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_batch_fail_items_batch ON batch_fail_items(batch_id);
+      CREATE INDEX IF NOT EXISTS idx_batch_fail_items_ticket ON batch_fail_items(ticket_id);
+    `)
+  }
 }
 ensureCols()

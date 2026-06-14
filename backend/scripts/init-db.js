@@ -90,6 +90,18 @@ const init = () => {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS batch_fail_items (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT NOT NULL,
+      ticket_id TEXT,
+      ticket_code TEXT,
+      error_type TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      is_valid_ticket INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (batch_id) REFERENCES batch_audits(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS audit_notes (
       id TEXT PRIMARY KEY,
       ticket_id TEXT NOT NULL,
@@ -135,6 +147,8 @@ const init = () => {
     CREATE INDEX IF NOT EXISTS idx_process_records_ticket ON process_records(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_process_records_batch ON process_records(batch_id);
     CREATE INDEX IF NOT EXISTS idx_batch_audits_created ON batch_audits(created_at);
+    CREATE INDEX IF NOT EXISTS idx_batch_fail_items_batch ON batch_fail_items(batch_id);
+    CREATE INDEX IF NOT EXISTS idx_batch_fail_items_ticket ON batch_fail_items(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_audit_notes_ticket ON audit_notes(ticket_id);
     CREATE INDEX IF NOT EXISTS idx_import_records_batch ON import_records(batch_id);
   `)

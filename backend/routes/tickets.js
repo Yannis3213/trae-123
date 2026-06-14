@@ -222,7 +222,13 @@ export default async function (fastify) {
       return 'exception'
     }
 
-    const insertRecord = (ticketId, fromStatus, toStatus, isException, exceptionReason, version) => {
+    const insertFailItem = (ticketId, ticketCode, errorType, reason, isValidTicket) => {
+      db.prepare(`INSERT INTO batch_fail_items (id, batch_id, ticket_id, ticket_code, error_type, reason, is_valid_ticket, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        genId('fi_'), batchId, ticketId, ticketCode, errorType, reason, isValidTicket ? 1 : 0, now()
+      )
+    }
+
+    const insertProcessRecord = (ticketId, fromStatus, toStatus, isException, exceptionReason, version) => {
       db.prepare(`INSERT INTO process_records (id, ticket_id, batch_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         genId('pr_'), ticketId, batchId, user.id, user.name, user.role,
         fromStatus, toStatus, 'batch_' + action, opinion || null,
@@ -234,14 +240,15 @@ export default async function (fastify) {
       let ticket = null
       try {
         ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+
         if (!ticket) {
           const errMsg = '需求跟踪单不存在'
-          insertRecord(id, 'unknown', 'unknown', 1, errMsg, 0)
+          const errorType = classifyError(errMsg)
+          insertFailItem(id, null, errorType, errMsg, false)
           failedCount++
           results.push({
             id, code: null, success: false,
-            error_type: classifyError(errMsg),
-            reason: errMsg
+            error_type: errorType, reason: errMsg, is_valid_ticket: false
           })
           continue
         }
@@ -249,13 +256,14 @@ export default async function (fastify) {
         const validation = validateTicketAction(ticket, user, { action, version: ticket.version })
         if (!validation.ok) {
           const errMsg = validation.errors.join('；')
-          insertRecord(ticket.id, ticket.status, ticket.status, 1, errMsg, ticket.version)
+          const errorType = classifyError(errMsg)
+          insertProcessRecord(ticket.id, ticket.status, ticket.status, 1, errMsg, ticket.version)
+          insertFailItem(ticket.id, ticket.code, errorType, errMsg, true)
           db.prepare('UPDATE tickets SET exception_reason = ?, updated_at = ? WHERE id = ?').run(errMsg, now(), id)
           failedCount++
           results.push({
             id, code: ticket.code, success: false,
-            error_type: classifyError(errMsg),
-            reason: errMsg
+            error_type: errorType, reason: errMsg, is_valid_ticket: true
           })
           continue
         }
@@ -284,27 +292,33 @@ export default async function (fastify) {
           db.prepare('UPDATE tickets SET status = ?, current_role = ?, current_handler = ?, version = ?, updated_at = ?, exception_reason = NULL WHERE id = ?').run(
             newStatus, newRole, newHandler, newVersion, now(), id
           )
-          insertRecord(ticket.id, ticket.status, newStatus, 0, null, newVersion)
+          insertProcessRecord(ticket.id, ticket.status, newStatus, 0, null, newVersion)
         })
         tx()
         successCount++
         results.push({
           id, code: ticket.code, success: true,
-          error_type: '', reason: ''
+          error_type: '', reason: '', is_valid_ticket: true
         })
       } catch (e) {
-        const safeTicket = ticket || { id: id, code: null, status: 'unknown', version: 0 }
-        insertRecord(safeTicket.id, safeTicket.status || 'unknown', safeTicket.status || 'unknown', 1, e.message, safeTicket.version || 0)
+        const errorType = classifyError(e.message)
+        if (ticket) {
+          insertProcessRecord(ticket.id, ticket.status || 'unknown', ticket.status || 'unknown', 1, e.message, ticket.version || 0)
+          insertFailItem(ticket.id, ticket.code, errorType, e.message, true)
+        } else {
+          insertFailItem(id, null, errorType, e.message, false)
+        }
         failedCount++
         results.push({
-          id, code: safeTicket.code || null, success: false,
-          error_type: classifyError(e.message),
-          reason: e.message
+          id, code: ticket ? ticket.code : null, success: false,
+          error_type: errorType, reason: e.message, is_valid_ticket: !!ticket
         })
       }
     }
 
     db.prepare('UPDATE batch_audits SET success_count = ?, failed_count = ? WHERE id = ?').run(successCount, failedCount, batchId)
+
+    const failItems = db.prepare('SELECT * FROM batch_fail_items WHERE batch_id = ? ORDER BY created_at').all(batchId)
 
     return {
       code: 0,
@@ -314,7 +328,24 @@ export default async function (fastify) {
         total: ids.length,
         success: successCount,
         failed: failedCount,
-        results
+        results,
+        fail_items: failItems
+      }
+    }
+  })
+
+  fastify.get('/api/batch-audits/:id/fail-items', async (request, reply) => {
+    const { id } = request.params
+    const batch = db.prepare('SELECT * FROM batch_audits WHERE id = ?').get(id)
+    if (!batch) return reply.code(404).send({ code: 404, message: '批量审计记录不存在' })
+    const failItems = db.prepare('SELECT * FROM batch_fail_items WHERE batch_id = ? ORDER BY created_at').all(id)
+    const retryableItems = failItems.filter(fi => fi.is_valid_ticket === 1 && fi.ticket_id)
+    return {
+      code: 0,
+      data: {
+        batch,
+        fail_items: failItems,
+        retryable_ids: retryableItems.map(fi => fi.ticket_id)
       }
     }
   })

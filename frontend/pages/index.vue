@@ -148,7 +148,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="batchResultDialog" title="批量处理结果" width="720px">
+    <el-dialog v-model="batchResultDialog" title="批量处理结果" width="780px">
       <div class="mb-10">
         <div>
           批次号：<el-tag type="info">{{ batchResult.batch_no }}</el-tag>
@@ -157,42 +157,75 @@
           失败 <span class="text-red">{{ batchResult.failed }}</span> 条
         </div>
       </div>
-      <el-table :data="batchResult.results" size="small" border max-height="360">
-        <el-table-column label="行号" width="60" type="index" />
-        <el-table-column label="编号" prop="code" width="200">
-          <template #default="{ row }">
-            <span v-if="row.code">{{ row.code }}</span>
-            <span v-else class="text-gray">（空单据）</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="结果" width="80">
-          <template #default="{ row }">
-            <el-tag :type="row.success ? 'success' : 'danger'">{{ row.success ? '成功' : '失败' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="失败类型" width="130">
-          <template #default="{ row }">
-            <el-tag v-if="!row.success" size="small" :type="errorTagType(row.error_type)">
-              {{ errorTypeLabel(row.error_type) }}
-            </el-tag>
-            <span v-else class="text-gray">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="失败原因" prop="reason" min-width="220" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.reason" class="text-red">{{ row.reason }}</span>
-            <span v-else class="text-gray">-</span>
-          </template>
-        </el-table-column>
-      </el-table>
+
+      <el-tabs>
+        <el-tab-pane label="逐条结果">
+          <el-table :data="batchResult.results" size="small" border max-height="320">
+            <el-table-column label="行号" width="60" type="index" />
+            <el-table-column label="编号" width="190">
+              <template #default="{ row }">
+                <span v-if="row.code">{{ row.code }}</span>
+                <span v-else class="text-gray">（无效ID）</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="结果" width="80">
+              <template #default="{ row }">
+                <el-tag :type="row.success ? 'success' : 'danger'">{{ row.success ? '成功' : '失败' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="失败类型" width="130">
+              <template #default="{ row }">
+                <el-tag v-if="!row.success" size="small" :type="errorTagType(row.error_type)">
+                  {{ errorTypeLabel(row.error_type) }}
+                </el-tag>
+                <span v-else class="text-gray">-</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="失败原因" min-width="220" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.reason" class="text-red">{{ row.reason }}</span>
+                <span v-else class="text-gray">-</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+
+        <el-tab-pane :label="`失败明细（${batchFailItems.length}）`" v-if="batchFailItems.length > 0">
+          <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px;">
+            以下失败项已持久化到 SQLite batch_fail_items 表，不依赖有效单据外键。标记"可重试"的项表示对应单据仍存在于系统中。
+          </el-alert>
+          <el-table :data="batchFailItems" size="small" border max-height="320">
+            <el-table-column label="行号" width="60" type="index" />
+            <el-table-column label="单据编号" prop="ticket_code" width="190">
+              <template #default="{ row }">
+                <span v-if="row.ticket_code">{{ row.ticket_code }}</span>
+                <span v-else class="text-gray">（无效ID）</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="失败类型" width="130">
+              <template #default="{ row }">
+                <el-tag size="small" :type="errorTagType(row.error_type)">{{ errorTypeLabel(row.error_type) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="失败原因" prop="reason" min-width="240" show-overflow-tooltip />
+            <el-table-column label="可重试" width="90">
+              <template #default="{ row }">
+                <el-tag v-if="row.is_valid_ticket" type="success" size="small">是</el-tag>
+                <el-tag v-else type="info" size="small">否</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+
       <template #footer>
         <el-button @click="batchResultDialog = false">关闭</el-button>
         <el-button
-          v-if="batchResult.failed > 0"
+          v-if="retryableIds.length > 0"
           type="warning"
           @click="retryFailedItems"
         >
-          只带失败项重新发起（{{ batchResult.failed }} 条）
+          只带可重试失败项重新发起（{{ retryableIds.length }} 条）
         </el-button>
       </template>
     </el-dialog>
@@ -200,7 +233,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 
 definePageMeta({ middleware: 'auth' })
@@ -222,7 +255,14 @@ const batchDialog = ref(false)
 const batchLoading = ref(false)
 const batchForm = reactive({ action: 'submit', opinion: '' })
 const batchResultDialog = ref(false)
-const batchResult = ref<any>({ batch_no: '', total: 0, success: 0, failed: 0, results: [] })
+const batchResult = ref<any>({ batch_no: '', total: 0, success: 0, failed: 0, results: [], fail_items: [] })
+
+const batchFailItems = computed(() => batchResult.value.fail_items || [])
+const retryableIds = computed(() => {
+  return (batchResult.value.fail_items || [])
+    .filter((fi: any) => fi.is_valid_ticket && fi.ticket_id)
+    .map((fi: any) => fi.ticket_id)
+})
 
 const errorTypeLabel = (t: string) => ({
   empty: '空单据',
@@ -295,20 +335,26 @@ const doBatchAction = async () => {
   }
 }
 
-const retryFailedItems = () => {
-  const failed = batchResult.value.results.filter((r: any) => !r.success && r.id)
-  if (failed.length === 0) {
-    ElMessage.warning('没有可重试的失败项')
+const retryFailedItems = async () => {
+  if (retryableIds.value.length === 0) {
+    ElMessage.warning('没有可重试的有效单据')
     return
   }
-  const failedIds = failed.map((r: any) => r.id)
-  selected.value = list.value.filter((row: any) => failedIds.includes(row.id))
-  const missedEmpty = failed.filter((r: any) => !r.code)
-  if (missedEmpty.length > 0) {
-    ElMessage.warning(`有 ${missedEmpty.length} 条空单据（ID无效）无法从列表选中，已跳过`)
+  batchLoading.value = true
+  try {
+    const { data } = await $api.post('/tickets/batch-action', {
+      ids: retryableIds.value,
+      action: batchForm.action,
+      opinion: batchForm.opinion
+    })
+    batchResult.value = data.data
+    batchResultDialog.value = true
+    loadList()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || '重试失败')
+  } finally {
+    batchLoading.value = false
   }
-  batchResultDialog.value = false
-  batchDialog.value = true
 }
 
 onMounted(loadList)
