@@ -592,7 +592,17 @@
                       <span class="text-muted">·</span>
                       <span class="text-muted">{record.created_at}</span>
                     </div>
-                    {#if record.remark}
+                    {#if record.handler_name}
+                      <div class="timeline-handler">
+                        补正责任人：{record.handler_name}
+                      </div>
+                    {/if}
+                    {#if record.reason}
+                      <div class="timeline-reason">
+                        退回原因：{record.reason}
+                      </div>
+                    {/if}
+                    {#if record.remark && !record.reason}
                       <div class="timeline-remark">{record.remark}</div>
                     {/if}
                     <div class="timeline-status">
@@ -1189,6 +1199,26 @@
     border-left: 3px solid #faad14;
     font-size: 13px;
     margin-bottom: 8px;
+  }
+
+  .timeline-handler {
+    padding: 4px 12px;
+    background: #fff7e6;
+    border-radius: 4px;
+    border-left: 3px solid #fa8c16;
+    font-size: 12px;
+    color: #d46b08;
+    margin-bottom: 4px;
+  }
+
+  .timeline-reason {
+    padding: 4px 12px;
+    background: #fff1f0;
+    border-radius: 4px;
+    border-left: 3px solid #ff4d4f;
+    font-size: 12px;
+    color: #cf1322;
+    margin-bottom: 4px;
   }
 
   .timeline-status {

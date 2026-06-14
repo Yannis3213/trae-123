@@ -640,6 +640,22 @@
     line-height: 1;
   }
 
+  .exception-badge {
+    font-size: 11px;
+    color: #d46b08;
+    background: #fff7e6;
+    border: 1px solid #ffe58f;
+    border-radius: 3px;
+    padding: 1px 6px;
+    margin-top: 4px;
+    display: inline-block;
+    line-height: 1.4;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .panel-title {
     font-size: 15px;
     margin-bottom: 16px;

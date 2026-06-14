@@ -209,8 +209,9 @@ export default async function orderRoutes(fastify) {
     db.prepare(`
       INSERT INTO processing_records (
         id, order_id, action, from_status, to_status,
-        operator_id, operator_name, operator_role, remark, created_at
-      ) VALUES (?, ?, ?, 'none', ?, ?, ?, ?, ?, ?)
+        operator_id, operator_name, operator_role,
+        handler_id, handler_name, reason, remark, created_at
+      ) VALUES (?, ?, ?, 'none', ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
     `).run(uuidv4(), id, 'create', STATUS.DRAFT, createdBy, user.name, ROLES.TICKET_CLERK, '创建设施巡检单', now);
 
     return {
@@ -290,8 +291,9 @@ export default async function orderRoutes(fastify) {
     db.prepare(`
       INSERT INTO processing_records (
         id, order_id, action, from_status, to_status,
-        operator_id, operator_name, operator_role, remark, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        operator_id, operator_name, operator_role,
+        handler_id, handler_name, reason, remark, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
     `).run(
       uuidv4(), orderId, 'correct_save', STATUS.DRAFT, STATUS.DRAFT,
       userId, roleCheck.user.name, ROLES.TICKET_CLERK, remark, now
@@ -357,8 +359,9 @@ export default async function orderRoutes(fastify) {
     db.prepare(`
       INSERT INTO processing_records (
         id, order_id, action, from_status, to_status,
-        operator_id, operator_name, operator_role, remark, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        operator_id, operator_name, operator_role,
+        handler_id, handler_name, reason, remark, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
     `).run(
       uuidv4(), orderId, 'submit', STATUS.DRAFT, STATUS.PENDING_REVIEW,
       userId, roleCheck.user.name, ROLES.TICKET_CLERK,
@@ -415,19 +418,21 @@ export default async function orderRoutes(fastify) {
 
       db.prepare(`
         UPDATE inspection_orders
-        SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
+        SET status = ?, current_handler = ?, current_handler_name = ?,
+            correction_count = correction_count + 1, version = version + 1, updated_at = ?
         WHERE id = ? AND version = ?
       `).run(STATUS.DRAFT, correctionHandlerId, correctionHandlerName, now, orderId, version);
 
       db.prepare(`
         INSERT INTO processing_records (
           id, order_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, remark, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          operator_id, operator_name, operator_role,
+          handler_id, handler_name, reason, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         uuidv4(), orderId, 'return', STATUS.PENDING_REVIEW, STATUS.DRAFT,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
-        returnReason, now
+        correctionHandlerId, correctionHandlerName, returnReason, returnReason, now
       );
 
       logException('return_for_correction', `退回补正：${returnReason}`, {
@@ -472,8 +477,9 @@ export default async function orderRoutes(fastify) {
       db.prepare(`
         INSERT INTO processing_records (
           id, order_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, remark, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          operator_id, operator_name, operator_role,
+          handler_id, handler_name, reason, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
       `).run(
         uuidv4(), orderId, 'review_pass', STATUS.PENDING_REVIEW, STATUS.PENDING_CONFIRM,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
@@ -548,12 +554,13 @@ export default async function orderRoutes(fastify) {
       db.prepare(`
         INSERT INTO processing_records (
           id, order_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, remark, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          operator_id, operator_name, operator_role,
+          handler_id, handler_name, reason, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         uuidv4(), orderId, 'manager_reject', STATUS.PENDING_CONFIRM, STATUS.PENDING_REVIEW,
         userId, roleCheck.user.name, ROLES.SCENIC_MANAGER,
-        rejectReason, now
+        dispatchUser.id, dispatchUser.name, rejectReason, rejectReason, now
       );
 
       logException('manager_reject', `经理退回复核：${rejectReason}`, {
@@ -596,8 +603,9 @@ export default async function orderRoutes(fastify) {
       db.prepare(`
         INSERT INTO processing_records (
           id, order_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, remark, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          operator_id, operator_name, operator_role,
+          handler_id, handler_name, reason, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
       `).run(
         uuidv4(), orderId, 'manager_confirm', STATUS.PENDING_CONFIRM, STATUS.ARCHIVED,
         userId, roleCheck.user.name, ROLES.SCENIC_MANAGER,
@@ -694,7 +702,8 @@ export default async function orderRoutes(fastify) {
         const correctionHandlerName = order.created_by_name;
         db.prepare(`
           UPDATE inspection_orders
-          SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
+          SET status = ?, current_handler = ?, current_handler_name = ?,
+              correction_count = correction_count + 1, version = version + 1, updated_at = ?
           WHERE id = ?
         `).run(STATUS.DRAFT, correctionHandlerId, correctionHandlerName, now, orderId);
 
@@ -709,15 +718,20 @@ export default async function orderRoutes(fastify) {
 
       const targetStatus = action === 'pass' ? STATUS.PENDING_CONFIRM : STATUS.DRAFT;
       const actionText = action === 'pass' ? 'batch_review_pass' : 'batch_return';
+      const recordHandlerId = action === 'pass' ? null : order.created_by;
+      const recordHandlerName = action === 'pass' ? null : order.created_by_name;
+      const recordReason = action === 'pass' ? null : '批量退回补正';
 
       db.prepare(`
         INSERT INTO processing_records (
           id, order_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, remark, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          operator_id, operator_name, operator_role,
+          handler_id, handler_name, reason, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         uuidv4(), orderId, actionText, STATUS.PENDING_REVIEW, targetStatus,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
+        recordHandlerId, recordHandlerName, recordReason,
         action === 'pass' ? '批量复核通过，待经理确认' : '批量退回补正', now
       );
 

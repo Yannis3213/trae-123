@@ -67,6 +67,9 @@ export function initDB() {
       operator_id TEXT NOT NULL,
       operator_name TEXT NOT NULL,
       operator_role TEXT NOT NULL,
+      handler_id TEXT,
+      handler_name TEXT,
+      reason TEXT,
       remark TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY (order_id) REFERENCES inspection_orders(id) ON DELETE CASCADE
@@ -197,7 +200,7 @@ function seedData() {
       inspection_evidence_count: 2,
       hazard_evidence_count: 2,
       rectification_evidence_count: 0,
-      correction_count: 1
+      correction_count: 2
     },
     {
       id: 'o5',
@@ -312,78 +315,91 @@ function seedData() {
       id: 'r1', order_id: 'o2', action: 'create',
       from_status: 'none', to_status: 'draft',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '创建摩天轮巡检单'
     },
     {
       id: 'r2', order_id: 'o2', action: 'submit',
       from_status: 'draft', to_status: 'pending_review',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '提交待复核'
     },
     {
       id: 'r3', order_id: 'o2', action: 'review_pass',
       from_status: 'pending_review', to_status: 'pending_confirm',
       operator_id: 'u2', operator_name: '李调度', operator_role: 'site_dispatcher',
+      handler_id: null, handler_name: null, reason: null,
       remark: '复核通过，待经理确认'
     },
     {
       id: 'r4', order_id: 'o3', action: 'create',
       from_status: 'none', to_status: 'draft',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '创建设施巡检单'
     },
     {
       id: 'r5', order_id: 'o3', action: 'submit',
       from_status: 'draft', to_status: 'pending_review',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '提交巡检单，申请复核'
     },
     {
       id: 'r6', order_id: 'o3', action: 'review_pass',
       from_status: 'pending_review', to_status: 'pending_confirm',
       operator_id: 'u2', operator_name: '李调度', operator_role: 'site_dispatcher',
+      handler_id: null, handler_name: null, reason: null,
       remark: '复核通过'
     },
     {
       id: 'r7', order_id: 'o3', action: 'manager_confirm',
       from_status: 'pending_confirm', to_status: 'archived',
       operator_id: 'u3', operator_name: '王经理', operator_role: 'scenic_manager',
+      handler_id: null, handler_name: null, reason: null,
       remark: '经理确认归档'
     },
     {
       id: 'r8', order_id: 'o4', action: 'create',
       from_status: 'none', to_status: 'draft',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '创建碰碰车巡检'
     },
     {
       id: 'r9', order_id: 'o4', action: 'submit',
       from_status: 'draft', to_status: 'pending_review',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '提交待复核（缺整改证据）'
     },
     {
       id: 'r10', order_id: 'o4', action: 'return',
       from_status: 'pending_review', to_status: 'draft',
       operator_id: 'u2', operator_name: '李调度', operator_role: 'site_dispatcher',
+      handler_id: 'u1', handler_name: '张票务', reason: '缺整改复查证据，请补正后重新提交',
       remark: '缺整改复查证据，请补正后重新提交'
     },
     {
       id: 'r11', order_id: 'o4', action: 'correct_save',
       from_status: 'draft', to_status: 'draft',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '补正保存：更新描述信息'
     },
     {
       id: 'r12', order_id: 'o6', action: 'create',
       from_status: 'none', to_status: 'draft',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '创建海盗船巡检'
     },
     {
       id: 'r13', order_id: 'o6', action: 'submit',
       from_status: 'draft', to_status: 'pending_review',
       operator_id: 'u1', operator_name: '张票务', operator_role: 'ticket_clerk',
+      handler_id: null, handler_name: null, reason: null,
       remark: '提交待复核'
     }
   ];
@@ -391,10 +407,10 @@ function seedData() {
   const insertRecord = db.prepare(`
     INSERT INTO processing_records (
       id, order_id, action, from_status, to_status,
-      operator_id, operator_name, operator_role, remark, created_at
+      operator_id, operator_name, operator_role, handler_id, handler_name, reason, remark, created_at
     ) VALUES (
       @id, @order_id, @action, @from_status, @to_status,
-      @operator_id, @operator_name, @operator_role, @remark, @created_at
+      @operator_id, @operator_name, @operator_role, @handler_id, @handler_name, @reason, @remark, @created_at
     )
   `);
 
@@ -423,6 +439,12 @@ function seedData() {
       reason: '存在隐患但缺少整改复查证据',
       operator_id: 'u2', operator_name: '李调度',
       timeout_handler_id: null, timeout_handler_name: null
+    },
+    {
+      id: 'e2', order_id: 'o4', type: 'return_for_correction',
+      reason: '退回补正：缺整改复查证据，请补正后重新提交',
+      operator_id: 'u2', operator_name: '李调度',
+      timeout_handler_id: 'u1', timeout_handler_name: '张票务'
     }
   ];
 
