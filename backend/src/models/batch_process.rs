@@ -27,6 +27,8 @@ pub struct BatchProcessItem {
     pub version: Option<i32>,
     pub evidence_ids: Option<String>,
     pub audit_remark: Option<String>,
+    pub retry_of_item_id: Option<String>,
+    pub retry_seq: i32,
     pub success: i32,
     pub reason: Option<String>,
     pub retry_count: i32,
@@ -44,6 +46,8 @@ pub struct BatchProcessItemInfo {
     pub version: Option<i32>,
     pub evidence_ids: Option<String>,
     pub audit_remark: Option<String>,
+    pub retry_of_item_id: Option<String>,
+    pub retry_seq: i32,
     pub success: bool,
     pub reason: Option<String>,
     pub retry_count: i32,
@@ -81,6 +85,7 @@ impl BatchProcessRecord {
 }
 
 impl BatchProcessItem {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         batch_id: String,
         doc_id: String,
@@ -90,6 +95,8 @@ impl BatchProcessItem {
         version: Option<i32>,
         evidence_ids: Option<String>,
         audit_remark: Option<String>,
+        retry_of_item_id: Option<String>,
+        retry_seq: i32,
         success: bool,
         reason: Option<String>,
         retry_count: i32,
@@ -104,6 +111,8 @@ impl BatchProcessItem {
             version,
             evidence_ids,
             audit_remark,
+            retry_of_item_id,
+            retry_seq,
             success: if success { 1 } else { 0 },
             reason,
             retry_count,

@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS batch_process_items (
     version INTEGER,
     evidence_ids TEXT,
     audit_remark TEXT,
+    retry_of_item_id TEXT,
+    retry_seq INTEGER NOT NULL DEFAULT 0,
     success INTEGER NOT NULL DEFAULT 0,
     reason TEXT,
     retry_count INTEGER NOT NULL DEFAULT 0,
@@ -120,6 +122,8 @@ ALTER TABLE batch_process_items ADD COLUMN target_status TEXT;
 ALTER TABLE batch_process_items ADD COLUMN version INTEGER;
 ALTER TABLE batch_process_items ADD COLUMN evidence_ids TEXT;
 ALTER TABLE batch_process_items ADD COLUMN audit_remark TEXT;
+ALTER TABLE batch_process_items ADD COLUMN retry_of_item_id TEXT;
+ALTER TABLE batch_process_items ADD COLUMN retry_seq INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_process_items(batch_id);
 CREATE INDEX IF NOT EXISTS idx_batch_items_doc ON batch_process_items(doc_id);

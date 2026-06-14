@@ -1,7 +1,8 @@
 import { For, createEffect, createSignal, onMount, Show } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import { get, getUser, post } from "@/lib/api";
-import type { DocDetail, ProcessDocRequest } from "@/lib/types";
+import type { ActionOption, DocDetail, ProcessDocRequest } from "@/lib/types";
+import { USER_VISIBLE_STATUSES } from "@/lib/types";
 import AppLayout from "@/components/AppLayout";
 import { StatusTag } from "@/components/StatusTag";
 
@@ -15,7 +16,7 @@ export default function DocumentDetail() {
 
   const [showProcessModal, setShowProcessModal] = createSignal(false);
   const [processAction, setProcessAction] = createSignal("");
-  const [processTargetStatus, setProcessTargetStatus] = createSignal("");
+  const [processTargetDisplayStatus, setProcessTargetDisplayStatus] = createSignal("");
   const [processExceptionReason, setProcessExceptionReason] = createSignal("");
   const [processNextAction, setProcessNextAction] = createSignal("");
   const [processMissingDocs, setProcessMissingDocs] = createSignal("");
@@ -52,7 +53,17 @@ export default function DocumentDetail() {
 
   const openProcess = (action: string) => {
     setProcessAction(action);
-    setProcessTargetStatus("");
+    setProcessTargetDisplayStatus(doc()?.display_status || "");
+    setProcessExceptionReason(doc()?.exception_reason || "");
+    setProcessNextAction(doc()?.next_action || "");
+    setProcessMissingDocs(doc()?.missing_docs || "");
+    setProcessRemark("");
+    setShowProcessModal(true);
+  };
+
+  const openProcessWithAction = (action: ActionOption) => {
+    setProcessAction(action.action);
+    setProcessTargetDisplayStatus(action.target_display_status);
     setProcessExceptionReason(doc()?.exception_reason || "");
     setProcessNextAction(doc()?.next_action || "");
     setProcessMissingDocs(doc()?.missing_docs || "");
@@ -67,7 +78,8 @@ export default function DocumentDetail() {
       const body: ProcessDocRequest = {
         doc_id: doc()!.id,
         action: processAction(),
-        target_status: processTargetStatus() || null,
+        target_display_status: processTargetDisplayStatus() || null,
+        target_status: null,
         exception_reason: processExceptionReason() || null,
         next_action: processNextAction() || null,
         missing_docs: processMissingDocs() || null,
@@ -173,35 +185,26 @@ export default function DocumentDetail() {
             </div>
             <div style="display:flex;gap:8px;align-items:center">
               <StatusTag status={doc()!.status} overdue={doc()!.overdue_flag} />
-              <Show when={isOps() && (doc()!.status === "待确认" || doc()!.status === "异常")}>
-                <button class="btn btn-primary btn-sm" onClick={() => openProcess("推进")}>
-                  推进
-                </button>
-                <button class="btn btn-danger btn-sm" onClick={() => openProcess("标记异常")}>
-                  标记异常
-                </button>
-                <button class="btn btn-warning btn-sm" onClick={() => openProcess("标记补录")}>
-                  退回补录
-                </button>
-              </Show>
-              <Show when={isBranch() && doc()!.status === "待复核"}>
-                <button class="btn btn-success btn-sm" onClick={() => openProcess("复核")}>
-                  复核通过
-                </button>
-                <button class="btn btn-danger btn-sm" onClick={() => openProcess("退回")}>
-                  退回
-                </button>
-              </Show>
-              <Show
-                when={
-                  (isManager() && doc()!.status === "待补录") ||
-                  (isOps() && doc()!.status === "待补录")
-                }
-              >
-                <button class="btn btn-success btn-sm" onClick={() => openProcess("补录")}>
-                  补录提交
-                </button>
-              </Show>
+              <For each={doc()!.allowed_actions.filter((a) => a.action !== '查看')}>
+                {(action) => {
+                  const btnClass =
+                    action.action === '复核' || action.action === '补录' || action.action === '解除异常' ? 'btn-success' :
+                    action.action === '标记异常' || action.action === '退回' ? 'btn-danger' :
+                    action.action === '标记补录' ? 'btn-warning' :
+                    'btn-primary';
+                  return (
+                    <button
+                      class={`btn ${btnClass} btn-sm`}
+                      onClick={() => openProcessWithAction(action)}
+                    >
+                      {action.label}
+                      <Show when={action.need_evidence}>
+                        <span style="font-size:10px;margin-left:4px;opacity:0.8">（需证据）</span>
+                      </Show>
+                    </button>
+                  );
+                }}
+              </For>
             </div>
           </div>
 
@@ -355,17 +358,16 @@ export default function DocumentDetail() {
               </div>
 
               <div class="form-group">
-                <label>目标状态（可选，默认根据动作推断）</label>
+                <label>目标状态（三标签口径，内部流程由系统映射）</label>
                 <select
-                  value={processTargetStatus()}
-                  onInput={(e) => setProcessTargetStatus(e.target.value)}
+                  value={processTargetDisplayStatus()}
+                  onInput={(e) => setProcessTargetDisplayStatus(e.target.value)}
                 >
-                  <option value="">自动推断</option>
-                  <option value="待确认">待确认</option>
-                  <option value="异常">异常</option>
-                  <option value="待补录">待补录</option>
-                  <option value="待复核">待复核</option>
-                  <option value="已复查">已复查</option>
+                  <For each={USER_VISIBLE_STATUSES}>
+                    {(s) => (
+                      <option value={s}>{s}</option>
+                    )}
+                  </For>
                 </select>
               </div>
               <div class="form-group">

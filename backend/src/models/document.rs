@@ -44,6 +44,7 @@ pub struct ProcessDocRequest {
     pub doc_id: String,
     pub action: String,
     pub target_status: Option<String>,
+    pub target_display_status: Option<String>,
     pub exception_reason: Option<String>,
     pub next_action: Option<String>,
     pub missing_docs: Option<String>,
@@ -89,6 +90,14 @@ pub struct DocListResponse {
 }
 
 #[derive(Debug, Serialize, Clone)]
+pub struct ActionOption {
+    pub action: String,
+    pub label: String,
+    pub target_display_status: String,
+    pub need_evidence: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
 pub struct DocDetail {
     pub id: String,
     pub doc_no: String,
@@ -97,6 +106,7 @@ pub struct DocDetail {
     pub doc_type: String,
     pub doc_year: i32,
     pub status: String,
+    pub display_status: String,
     pub current_handler: Option<String>,
     pub current_handler_name: Option<String>,
     pub created_by: String,
@@ -114,6 +124,7 @@ pub struct DocDetail {
     pub updated_at: NaiveDateTime,
     pub attachments: Vec<AttachmentInfo>,
     pub audit_logs: Vec<AuditLogInfo>,
+    pub allowed_actions: Vec<ActionOption>,
 }
 
 impl DocumentInspection {
@@ -150,5 +161,130 @@ impl DocumentInspection {
             created_at: now,
             updated_at: now,
         }
+    }
+}
+
+pub fn internal_to_display_status(internal: &str) -> String {
+    match internal {
+        "待补录" | "待复核" | "待确认" => "待确认".to_string(),
+        "异常" => "异常".to_string(),
+        "已复查" => "已复查".to_string(),
+        _ => "待确认".to_string(),
+    }
+}
+
+pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str, doc: &DocumentInspection) -> Vec<ActionOption> {
+    let mut actions: Vec<ActionOption> = Vec::new();
+    let is_creator = doc.created_by == user_id;
+    let is_current_handler = doc.current_handler.as_deref() == Some(user_id);
+
+    let d = internal_to_display_status(internal_status);
+
+    match role {
+        "客户经理" => {
+            if (is_creator && (d == "待确认" || d == "异常"))
+                || (is_current_handler && internal_status == "待补录")
+            {
+                actions.push(ActionOption {
+                    action: "补录".to_string(),
+                    label: "补录提交".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: true,
+                });
+            }
+        }
+        "运营主管" => {
+            if d == "待确认" {
+                actions.push(ActionOption {
+                    action: "推进".to_string(),
+                    label: "推进至支行行长复核".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: true,
+                });
+                actions.push(ActionOption {
+                    action: "标记补录".to_string(),
+                    label: "退回客户经理补录".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: false,
+                });
+            }
+            if d == "待确认" || d == "异常" {
+                actions.push(ActionOption {
+                    action: "标记异常".to_string(),
+                    label: "标记异常".to_string(),
+                    target_display_status: "异常".to_string(),
+                    need_evidence: false,
+                });
+            }
+            if d == "异常" {
+                actions.push(ActionOption {
+                    action: "解除异常".to_string(),
+                    label: "解除异常".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: true,
+                });
+            }
+        }
+        "支行行长" => {
+            if d == "待确认" {
+                actions.push(ActionOption {
+                    action: "复核".to_string(),
+                    label: "复核通过".to_string(),
+                    target_display_status: "已复查".to_string(),
+                    need_evidence: true,
+                });
+                actions.push(ActionOption {
+                    action: "退回".to_string(),
+                    label: "退回补录".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: false,
+                });
+            }
+        }
+        _ => {}
+    }
+
+    actions.push(ActionOption {
+        action: "查看".to_string(),
+        label: "查看详情".to_string(),
+        target_display_status: d.clone(),
+        need_evidence: false,
+    });
+    actions
+}
+
+pub fn resolve_target_internal_status(
+    action: &str,
+    current_internal: &str,
+    role: &str,
+    target_display: Option<&str>,
+    explicit_target: Option<&str>,
+) -> String {
+    if let Some(ts) = explicit_target {
+        return ts.to_string();
+    }
+    if let Some(display) = target_display {
+        match (action, current_internal, role, display) {
+            ("补录", "待补录", _, "待确认") => return "待确认".to_string(),
+            ("推进", "待确认", "运营主管", "待确认") => return "待复核".to_string(),
+            ("标记补录", _, "运营主管", "待确认") => return "待补录".to_string(),
+            ("标记异常", _, _, "异常") => return "异常".to_string(),
+            ("解除异常", "异常", _, "待确认") => return "待确认".to_string(),
+            ("复核", "待复核", "支行行长", "已复查") => return "已复查".to_string(),
+            ("退回", "待复核", "支行行长", "待确认") => return "待补录".to_string(),
+            (_, _, _, d) if d == "待确认" => return "待确认".to_string(),
+            (_, _, _, d) if d == "异常" => return "异常".to_string(),
+            (_, _, _, d) if d == "已复查" => return "已复查".to_string(),
+            _ => {}
+        }
+    }
+    match action {
+        "推进" => "待复核".to_string(),
+        "标记补录" | "退回" => "待补录".to_string(),
+        "标记异常" => "异常".to_string(),
+        "解除异常" => "待确认".to_string(),
+        "复核" => "已复查".to_string(),
+        "补录" => "待确认".to_string(),
+        _ => current_internal.to_string(),
     }
 }

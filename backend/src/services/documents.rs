@@ -137,7 +137,7 @@ pub async fn create_document(
 
     match repo.get_document(&doc_id).await {
         Ok(Some(d)) => {
-            match repo.get_doc_detail(d).await {
+            match repo.get_doc_detail(d, &role, &user_id).await {
                 Ok(detail) => HttpResponse::Ok().json(ApiResponse::success(detail)),
                 Err(e) => HttpResponse::InternalServerError().json(ApiResponse::<()>::error(500, &e.to_string())),
             }
@@ -173,8 +173,13 @@ pub async fn get_document_detail(
     };
 
     let id = path.into_inner();
+    let (user_id, _, role) = match get_user_id_from_extensions(&req) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::Unauthorized().json(ApiResponse::<()>::error(401, &e.to_string())),
+    };
+
     match repo.get_document(&id).await {
-        Ok(Some(d)) => match repo.get_doc_detail(d).await {
+        Ok(Some(d)) => match repo.get_doc_detail(d, &role, &user_id).await {
             Ok(detail) => HttpResponse::Ok().json(ApiResponse::success(detail)),
             Err(e) => HttpResponse::InternalServerError().json(ApiResponse::<()>::error(500, &e.to_string())),
         },
@@ -213,26 +218,14 @@ async fn process_single(
         }
     }
 
-    let target_status = match item.target_status.as_deref() {
-        Some(ts) => ts.to_string(),
-        None => match item.action.as_str() {
-            "推进" => {
-                if doc.status == "待确认" { "待复核".to_string() }
-                else if doc.status == "异常" { "待补录".to_string() }
-                else { doc.status.clone() }
-            }
-            "标记异常" => "异常".to_string(),
-            "标记补录" => "待补录".to_string(),
-            "补录" => "待确认".to_string(),
-            "复核" => "已复查".to_string(),
-            "复查" => "已复查".to_string(),
-            "退回" => {
-                if doc.status == "待复核" { "异常".to_string() }
-                else { "待补录".to_string() }
-            }
-            _ => doc.status.clone(),
-        },
-    };
+    use crate::models::document::resolve_target_internal_status;
+    let target_status = resolve_target_internal_status(
+        &item.action,
+        &doc.status,
+        role,
+        item.target_display_status.as_deref(),
+        item.target_status.as_deref(),
+    );
 
     validate_status_transition(&doc.status, &target_status)?;
 
@@ -313,7 +306,7 @@ pub async fn process_document(
     match process_single(&repo, &user_id, &username, &role, &body).await {
         Ok(()) => {
             match repo.get_document(&body.doc_id).await {
-                Ok(Some(d)) => match repo.get_doc_detail(d).await {
+                Ok(Some(d)) => match repo.get_doc_detail(d, &role, &user_id).await {
                     Ok(detail) => HttpResponse::Ok().json(ApiResponse::success_with_msg(detail, "操作成功")),
                     Err(e) => HttpResponse::InternalServerError().json(ApiResponse::<()>::error(500, &e.to_string())),
                 },
@@ -367,6 +360,8 @@ pub async fn batch_process_documents(
                     Some(item.version),
                     item.evidence_ids.as_ref().map(|v| v.join(",")),
                     item.remark.clone(),
+                    None,
+                    0,
                     true,
                     None,
                     0,
@@ -389,6 +384,8 @@ pub async fn batch_process_documents(
                     Some(item.version),
                     item.evidence_ids.as_ref().map(|v| v.join(",")),
                     item.remark.clone(),
+                    None,
+                    0,
                     false,
                     Some(e),
                     0,
@@ -505,67 +502,112 @@ pub async fn retry_batch_failed(
     let mut success_count = 0usize;
     let mut fail_count = 0usize;
 
-    for item in failed {
-        let doc = match repo.get_document(&item.doc_id).await {
+    for original_item in failed {
+        let doc = match repo.get_document(&original_item.doc_id).await {
             Ok(Some(d)) => d,
             _ => {
                 fail_count += 1;
+                let reason = "单据不存在".to_string();
                 retry_results.push(BatchProcessResultItem {
-                    doc_id: item.doc_id.clone(),
-                    doc_no: item.doc_no.clone(),
+                    doc_id: original_item.doc_id.clone(),
+                    doc_no: original_item.doc_no.clone(),
                     success: false,
-                    reason: Some("单据不存在".to_string()),
+                    reason: Some(reason.clone()),
                 });
+                let retry_seq = repo.get_retry_count_for_item(&original_item.id).await.unwrap_or(0) + 1;
+                let new_record = BatchProcessItem::new(
+                    original_item.batch_id.clone(),
+                    original_item.doc_id.clone(),
+                    original_item.doc_no.clone(),
+                    original_item.action.clone(),
+                    original_item.target_status.clone(),
+                    original_item.version,
+                    original_item.evidence_ids.clone(),
+                    Some(format!(
+                        "第{}次重试 · {}",
+                        retry_seq,
+                        body.remark.clone().unwrap_or_default()
+                    ).trim().to_string().into()),
+                    Some(original_item.id.clone()),
+                    retry_seq,
+                    false,
+                    Some(reason),
+                    original_item.retry_count + 1,
+                );
+                let _ = repo.create_batch_process_item(&new_record).await;
+                let _ = repo.increment_batch_item_retry(&original_item.id).await;
                 continue;
             }
         };
 
-        let saved_action = item.action.clone().unwrap_or_else(|| "推进".to_string());
-        let saved_target_status = item.target_status.clone();
-        let saved_evidence_ids = item.evidence_ids.clone()
+        let saved_action = original_item.action.clone().unwrap_or_else(|| "推进".to_string());
+        let saved_target_status = original_item.target_status.clone();
+        let saved_evidence_ids = original_item.evidence_ids.clone()
             .filter(|s| !s.is_empty())
             .map(|s| s.split(',').map(|x| x.to_string()).collect::<Vec<_>>());
-        let saved_remark = match (&item.audit_remark, &body.remark) {
-            (Some(a), Some(b)) if !b.is_empty() => Some(format!("{}\n重试备注：{}", a, b)),
+        let retry_seq = repo.get_retry_count_for_item(&original_item.id).await.unwrap_or(0) + 1;
+        let combined_remark = match (&original_item.audit_remark, &body.remark) {
+            (Some(a), Some(b)) if !b.is_empty() => Some(format!("{}\n第{}次重试备注：{}", a, retry_seq, b)),
             (Some(a), _) => Some(a.clone()),
-            (None, Some(b)) if !b.is_empty() => Some(b.clone()),
+            (None, Some(b)) if !b.is_empty() => Some(format!("第{}次重试备注：{}", retry_seq, b)),
             _ => None,
         };
 
         let req_item = ProcessDocRequest {
-            doc_id: item.doc_id.clone(),
-            action: saved_action,
+            doc_id: original_item.doc_id.clone(),
+            action: saved_action.clone(),
             target_status: saved_target_status.clone(),
+            target_display_status: None,
             exception_reason: None,
             next_action: None,
             missing_docs: None,
-            remark: saved_remark,
-            evidence_ids: saved_evidence_ids,
+            remark: combined_remark.clone(),
+            evidence_ids: saved_evidence_ids.clone(),
             version: doc.version,
         };
 
-        let _ = repo.increment_batch_item_retry(&item.id).await;
+        let _ = repo.increment_batch_item_retry(&original_item.id).await;
 
-        match process_single(&repo, &user_id, &username, &role, &req_item).await {
+        let (current_success, current_reason) = match process_single(&repo, &user_id, &username, &role, &req_item).await {
             Ok(()) => {
                 success_count += 1;
                 retry_results.push(BatchProcessResultItem {
-                    doc_id: item.doc_id.clone(),
-                    doc_no: item.doc_no.clone(),
+                    doc_id: original_item.doc_id.clone(),
+                    doc_no: original_item.doc_no.clone(),
                     success: true,
                     reason: None,
                 });
+                (true, None)
             }
             Err(e) => {
                 fail_count += 1;
+                let formatted = format!("第{}次重试：{}", retry_seq, e);
                 retry_results.push(BatchProcessResultItem {
-                    doc_id: item.doc_id.clone(),
-                    doc_no: item.doc_no.clone(),
+                    doc_id: original_item.doc_id.clone(),
+                    doc_no: original_item.doc_no.clone(),
                     success: false,
-                    reason: Some(format!("重试#{}: {}", item.retry_count + 1, e)),
+                    reason: Some(formatted.clone()),
                 });
+                (false, Some(formatted))
             }
-        }
+        };
+
+        let new_item_record = BatchProcessItem::new(
+            original_item.batch_id.clone(),
+            original_item.doc_id.clone(),
+            original_item.doc_no.clone(),
+            Some(saved_action),
+            saved_target_status,
+            Some(doc.version),
+            saved_evidence_ids.as_ref().map(|v| v.join(",")),
+            combined_remark,
+            Some(original_item.id.clone()),
+            retry_seq,
+            current_success,
+            current_reason,
+            retry_seq,
+        );
+        let _ = repo.create_batch_process_item(&new_item_record).await;
     }
 
     let resp = BatchProcessResponse {
@@ -575,7 +617,7 @@ pub async fn retry_batch_failed(
         items: retry_results,
     };
 
-    HttpResponse::Ok().json(ApiResponse::success_with_msg(resp, "重试完成"))
+    HttpResponse::Ok().json(ApiResponse::success_with_msg(resp, "重试完成，每次重试结果已持久化"))
 }
 
 pub async fn upload_attachment(

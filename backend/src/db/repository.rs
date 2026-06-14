@@ -228,14 +228,15 @@ impl Repository {
 
         let mut list = Vec::new();
         for doc in docs {
-            let detail = self.get_doc_detail(doc).await?;
+            let detail = self.get_doc_detail(doc, role, user_id).await?;
             list.push(detail);
         }
 
         Ok(DocListResponse { total, list })
     }
 
-    pub async fn get_doc_detail(&self, doc: DocumentInspection) -> Result<DocDetail> {
+    pub async fn get_doc_detail(&self, doc: DocumentInspection, role: &str, user_id: &str) -> Result<DocDetail> {
+        use crate::models::document::{compute_allowed_actions, internal_to_display_status};
         let creator = self.get_user_by_id(&doc.created_by).await?;
         let handler_name = if let Some(ref h) = doc.current_handler {
             self.get_user_by_id(h).await?.map(|u| u.real_name)
@@ -246,6 +247,9 @@ impl Repository {
         let attachments = self.get_attachments(&doc.id).await?;
         let audit_logs = self.get_audit_logs(Some(&doc.id)).await?;
 
+        let display_status = internal_to_display_status(&doc.status);
+        let allowed_actions = compute_allowed_actions(role, &doc.status, user_id, &doc);
+
         Ok(DocDetail {
             id: doc.id,
             doc_no: doc.doc_no,
@@ -254,6 +258,7 @@ impl Repository {
             doc_type: doc.doc_type,
             doc_year: doc.doc_year,
             status: doc.status,
+            display_status,
             current_handler: doc.current_handler,
             current_handler_name: handler_name,
             created_by: doc.created_by,
@@ -271,6 +276,7 @@ impl Repository {
             updated_at: doc.updated_at,
             attachments,
             audit_logs,
+            allowed_actions,
         })
     }
 
@@ -548,8 +554,9 @@ impl Repository {
         sqlx::query(
             "INSERT INTO batch_process_items (
                 id, batch_id, doc_id, doc_no, action, target_status, version,
-                evidence_ids, audit_remark, success, reason, retry_count, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                evidence_ids, audit_remark, retry_of_item_id, retry_seq,
+                success, reason, retry_count, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(&item.id)
         .bind(&item.batch_id)
@@ -560,6 +567,8 @@ impl Repository {
         .bind(item.version)
         .bind(&item.evidence_ids)
         .bind(&item.audit_remark)
+        .bind(&item.retry_of_item_id)
+        .bind(item.retry_seq)
         .bind(item.success)
         .bind(&item.reason)
         .bind(item.retry_count)
@@ -600,12 +609,22 @@ impl Repository {
 
     pub async fn list_failed_batch_items(&self, batch_id: &str) -> Result<Vec<BatchProcessItem>> {
         let items: Vec<BatchProcessItem> = sqlx::query_as(
-            "SELECT * FROM batch_process_items WHERE batch_id = ? AND success = 0"
+            "SELECT * FROM batch_process_items WHERE batch_id = ? AND success = 0 AND retry_seq = 0"
         )
         .bind(batch_id)
         .fetch_all(&self.pool)
         .await?;
         Ok(items)
+    }
+
+    pub async fn get_retry_count_for_item(&self, retry_of_item_id: &str) -> Result<i32> {
+        let cnt: Option<i64> = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM batch_process_items WHERE retry_of_item_id = ?"
+        )
+        .bind(retry_of_item_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(cnt.unwrap_or(0) as i32)
     }
 
     pub async fn increment_batch_item_retry(&self, item_id: &str) -> Result<()> {

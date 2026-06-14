@@ -38,6 +38,13 @@ export interface AuditLogInfo {
   created_at: string;
 }
 
+export interface ActionOption {
+  action: string;
+  label: string;
+  target_display_status: UserVisibleStatus;
+  need_evidence: boolean;
+}
+
 export interface DocDetail {
   id: string;
   doc_no: string;
@@ -46,6 +53,7 @@ export interface DocDetail {
   doc_type: string;
   doc_year: number;
   status: string;
+  display_status: UserVisibleStatus;
   current_handler: string | null;
   current_handler_name: string | null;
   created_by: string;
@@ -63,6 +71,7 @@ export interface DocDetail {
   updated_at: string;
   attachments: AttachmentInfo[];
   audit_logs: AuditLogInfo[];
+  allowed_actions: ActionOption[];
 }
 
 export interface DocListResponse {
@@ -98,6 +107,7 @@ export interface ProcessDocRequest {
   doc_id: string;
   action: string;
   target_status?: string | null;
+  target_display_status?: UserVisibleStatus | null;
   exception_reason?: string | null;
   next_action?: string | null;
   missing_docs?: string | null;

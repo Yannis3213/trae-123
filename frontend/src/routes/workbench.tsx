@@ -95,12 +95,23 @@ export default function Workbench() {
 
     const items: ProcessDocRequest[] = docs()
       .filter((d) => selected().has(d.id))
-      .map((d) => ({
-        doc_id: d.id,
-        action: batchAction(),
-        remark: batchRemark() || null,
-        version: d.version,
-      }));
+      .map((d) => {
+        // 批量处理的 action→用户可见目标状态映射
+        let target_display_status: string | null = null;
+        const a = batchAction();
+        if (a === "复核" || a === "复查") target_display_status = "已复查";
+        else if (a === "标记异常") target_display_status = "异常";
+        else if (a === "解除异常") target_display_status = "待确认";
+        else if (a === "补录" || a === "推进" || a === "标记补录" || a === "退回")
+          target_display_status = "待确认";
+        return {
+          doc_id: d.id,
+          action: a,
+          target_display_status,
+          remark: batchRemark() || null,
+          version: d.version,
+        };
+      });
 
     try {
       const res = await post<BatchProcessResponse>("/documents/batch-process", { items });
@@ -277,7 +288,7 @@ export default function Workbench() {
                             <button class="btn btn-sm" onClick={() => openDetail(doc.id)}>
                               详情办理
                             </button>
-                            <Show when={doc.missing_docs || doc.status === "待补录"}>
+                            <Show when={doc.missing_docs || (doc.display_status === "待确认" && doc.handler_role === "客户经理")}>
                               <button
                                 class="btn btn-warning btn-sm"
                                 onClick={() => openDetail(doc.id)}
