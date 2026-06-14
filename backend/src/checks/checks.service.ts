@@ -257,28 +257,27 @@ export class ChecksService {
     if (!requiredStatus) throw new BadRequestException('未知操作');
 
     if (check.status !== requiredStatus) {
-      const reason = `状态冲突：当前状态 ${check.status} 不允许执行 ${action} 操作`;
+      const reason = `状态冲突：当前状态 ${check.status} 不允许执行 ${action} 操作，需要状态 ${requiredStatus}`;
       this.addAbnormalReason(id, reason, 'status_conflict');
       throw new ConflictException(reason);
     }
 
     const requiredRole = ACTION_REQUIRED_ROLE[action];
-    if (requiredRole && user.role !== requiredRole) {
-      if (check.current_handler_role !== user.role) {
-        const reason = `越权操作：角色 ${user.role} 无权执行此操作，需要 ${requiredRole} 角色`;
-        this.addAbnormalReason(id, reason, 'status_conflict');
-        throw new ForbiddenException(reason);
-      }
+    const allowedRoles = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
+    if (allowedRoles.length > 0 && !allowedRoles.includes(user.role as any)) {
+      const reason = `越权操作：当前角色 ${user.role} 无权执行 ${action} 操作，需要 ${allowedRoles.join(' 或 ')} 角色`;
+      this.addAbnormalReason(id, reason, 'wrong_role');
+      throw new ForbiddenException(reason);
     }
 
     if (check.current_handler_id !== user.id) {
-      const reason = '您不是当前处理人，无权执行此操作';
-      this.addAbnormalReason(id, reason, 'status_conflict');
+      const reason = `非当前处理人：当前处理人为 ${check.current_handler_role}，您以 ${user.role} 角色无权操作`;
+      this.addAbnormalReason(id, reason, 'wrong_handler');
       throw new ForbiddenException(reason);
     }
 
     if (check.version !== version) {
-      const reason = `版本冲突：期望版本 ${version}，实际版本 ${check.version}`;
+      const reason = `版本冲突：提交版本 ${version}，当前版本 ${check.version}，数据已被他人修改`;
       this.addAbnormalReason(id, reason, 'version_conflict');
       throw new ConflictException(reason);
     }

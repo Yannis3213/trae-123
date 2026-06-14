@@ -21,6 +21,11 @@
 
 	onMount(() => { if (id) fetchDetail(); });
 
+	$effect(() => {
+		$currentRole;
+		if (id) fetchDetail();
+	});
+
 	async function fetchDetail() {
 		if (!id) return;
 		loading = true;

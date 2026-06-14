@@ -29,11 +29,11 @@ export class BatchService {
       } catch (e: any) {
         result.failed++;
         let category: AbnormalReasonCategory = 'status_conflict';
-        if (e.message?.includes('版本')) category = 'version_conflict';
+        if (e.message?.includes('版本冲突') || e.message?.includes('版本')) category = 'version_conflict';
+        else if (e.message?.includes('越权') || e.message?.includes('角色')) category = 'wrong_role';
+        else if (e.message?.includes('处理人')) category = 'wrong_handler';
         else if (e.message?.includes('材料')) category = 'missing_material';
         else if (e.message?.includes('证据')) category = 'missing_evidence';
-        else if (e.message?.includes('处理人')) category = 'status_conflict';
-        else if (e.message?.includes('角色')) category = 'status_conflict';
         result.errors.push({ check_id: item.check_id, reason: e.message, category });
       }
     }
@@ -58,11 +58,11 @@ export class BatchService {
       } catch (e: any) {
         result.failed++;
         let category: AbnormalReasonCategory = 'status_conflict';
-        if (e.message?.includes('版本')) category = 'version_conflict';
+        if (e.message?.includes('版本冲突') || e.message?.includes('版本')) category = 'version_conflict';
+        else if (e.message?.includes('越权') || e.message?.includes('角色')) category = 'wrong_role';
+        else if (e.message?.includes('处理人')) category = 'wrong_handler';
         else if (e.message?.includes('证据')) category = 'missing_evidence';
-        else if (e.message?.includes('截止')) category = 'timeout';
-        else if (e.message?.includes('处理人')) category = 'status_conflict';
-        else if (e.message?.includes('角色')) category = 'status_conflict';
+        else if (e.message?.includes('截止') || e.message?.includes('超时')) category = 'timeout';
         result.errors.push({ check_id: item.check_id, reason: e.message, category });
       }
     }
@@ -87,11 +87,11 @@ export class BatchService {
       } catch (e: any) {
         result.failed++;
         let category: AbnormalReasonCategory = 'status_conflict';
-        if (e.message?.includes('版本')) category = 'version_conflict';
+        if (e.message?.includes('版本冲突') || e.message?.includes('版本')) category = 'version_conflict';
+        else if (e.message?.includes('越权') || e.message?.includes('角色')) category = 'wrong_role';
+        else if (e.message?.includes('处理人')) category = 'wrong_handler';
         else if (e.message?.includes('证据')) category = 'missing_evidence';
-        else if (e.message?.includes('截止')) category = 'timeout';
-        else if (e.message?.includes('处理人')) category = 'status_conflict';
-        else if (e.message?.includes('角色')) category = 'status_conflict';
+        else if (e.message?.includes('截止') || e.message?.includes('超时')) category = 'timeout';
         result.errors.push({ check_id: item.check_id, reason: e.message, category });
       }
     }

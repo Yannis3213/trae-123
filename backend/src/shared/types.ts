@@ -23,7 +23,9 @@ export type AbnormalReasonCategory =
   | 'timeout'
   | 'missing_evidence'
   | 'status_conflict'
-  | 'version_conflict';
+  | 'version_conflict'
+  | 'wrong_role'
+  | 'wrong_handler';
 
 export interface UserRow {
   id: string;
@@ -134,11 +136,11 @@ export const ACTION_REQUIRED_STATUS: Record<string, CheckStatus> = {
   return: 'under_review',
 };
 
-export const ACTION_REQUIRED_ROLE: Record<string, UserRole> = {
+export const ACTION_REQUIRED_ROLE: Record<string, UserRole | UserRole[]> = {
   submit: 'advisor',
   review_pass: 'compliance',
   review_reject: 'compliance',
   confirm_pass: 'manager',
   confirm_reject: 'manager',
-  return: 'compliance',
+  return: ['compliance', 'manager'],
 };

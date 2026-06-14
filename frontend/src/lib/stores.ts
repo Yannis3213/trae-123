@@ -44,6 +44,8 @@ function createAuthStore() {
 				if (!s.user) return s;
 				return { ...s, user: { ...s.user, role } };
 			});
+			checksStore.reset();
+			batchStore.reset();
 		}
 	};
 }

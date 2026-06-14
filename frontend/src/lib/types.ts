@@ -125,7 +125,7 @@ export function toCheckDetail(raw: Check): CheckDetail {
 	};
 }
 
-export type AbnormalReasonCategory = 'missing_material' | 'timeout' | 'missing_evidence' | 'status_conflict' | 'version_conflict';
+export type AbnormalReasonCategory = 'missing_material' | 'timeout' | 'missing_evidence' | 'status_conflict' | 'version_conflict' | 'wrong_role' | 'wrong_handler';
 
 export interface BatchResultItem {
 	checkId: string;
@@ -230,5 +230,7 @@ export const ABNORMAL_CATEGORY_LABELS: Record<AbnormalReason['category'], string
 	timeout: '超时',
 	missing_evidence: '缺少证据',
 	status_conflict: '状态冲突',
-	version_conflict: '版本冲突'
+	version_conflict: '版本冲突',
+	wrong_role: '越权操作',
+	wrong_handler: '非当前处理人'
 };

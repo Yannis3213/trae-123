@@ -85,7 +85,7 @@ export class DatabaseService implements OnModuleInit {
         id TEXT PRIMARY KEY,
         check_id TEXT NOT NULL,
         reason TEXT NOT NULL,
-        category TEXT NOT NULL CHECK(category IN ('missing_material', 'timeout', 'missing_evidence', 'status_conflict', 'version_conflict')),
+        category TEXT NOT NULL CHECK(category IN ('missing_material', 'timeout', 'missing_evidence', 'status_conflict', 'version_conflict', 'wrong_role', 'wrong_handler')),
         created_at TEXT NOT NULL,
         FOREIGN KEY (check_id) REFERENCES "check"(id) ON DELETE CASCADE
       );

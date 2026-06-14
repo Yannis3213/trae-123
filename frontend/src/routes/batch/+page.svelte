@@ -20,6 +20,20 @@
 
 	onMount(fetchAvailableChecks);
 
+	$effect(() => {
+		$currentRole;
+		selectedFromList = new Set();
+		batchStore.reset();
+		fetchAvailableChecks();
+	});
+
+	$effect(() => {
+		opType;
+		selectedFromList = new Set();
+		batchStore.reset();
+		fetchAvailableChecks();
+	});
+
 	async function fetchAvailableChecks() {
 		try {
 			let status: CheckStatus | undefined;
@@ -31,13 +45,6 @@
 			// ignore
 		}
 	}
-
-	$effect(() => {
-		opType;
-		selectedFromList = new Set();
-		batchStore.reset();
-		fetchAvailableChecks();
-	});
 
 	function getSelectedChecks(): Check[] {
 		if (mode === 'select') {

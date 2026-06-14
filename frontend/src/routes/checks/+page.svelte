@@ -28,6 +28,11 @@
 		fetchData();
 	});
 
+	$effect(() => {
+		$currentRole;
+		fetchData();
+	});
+
 	async function fetchData() {
 		loading = true;
 		try {
