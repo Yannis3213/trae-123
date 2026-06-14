@@ -343,11 +343,19 @@ export default function RecordList() {
     const ids = Array.from(selectedRecords());
     if (ids.length === 0) return;
 
+    const version_map: Record<string, number> = {};
+    for (const id of ids) {
+      const rec = records().find((r) => r.id === id);
+      if (rec && typeof rec.version === 'number') {
+        version_map[id] = rec.version;
+      }
+    }
+
     const { action, pass } = reviewModalData();
     setShowReviewModal(false);
 
     let url = '';
-    let payload: Record<string, unknown> = { record_ids: ids };
+    let payload: Record<string, unknown> = { record_ids: ids, version_map };
 
     switch (action) {
       case 'review-pass':
@@ -355,6 +363,7 @@ export default function RecordList() {
         url = '/api/pickup-records/review';
         payload = {
           record_ids: ids,
+          version_map,
           pass,
           opinion: opinion().trim() || (pass ? '批量审核通过' : '批量审核'),
           return_reason: !pass ? (returnReason().trim() || '材料不完整，退回补正') : undefined,
@@ -364,6 +373,7 @@ export default function RecordList() {
         url = '/api/pickup-records/sync';
         payload = {
           record_ids: ids,
+          version_map,
           opinion: opinion().trim() || '批量同步到监管系统',
         };
         break;
@@ -371,12 +381,14 @@ export default function RecordList() {
         url = '/api/pickup-records/archive';
         payload = {
           record_ids: ids,
+          version_map,
           opinion: opinion().trim() || '月底集中归档',
         };
         break;
       case 'overdue-push':
         url = '/api/pickup-records/overdue-push';
         payload = {
+          version_map,
           opinion: opinion().trim() || '批量逾期推进',
         };
         break;
@@ -384,6 +396,7 @@ export default function RecordList() {
         url = '/api/pickup-records/batch-submit';
         payload = {
           record_ids: ids,
+          version_map,
           opinion: opinion().trim() || '批量提交补正',
         };
         break;

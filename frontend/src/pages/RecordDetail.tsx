@@ -453,6 +453,7 @@ export default function RecordDetail() {
           url = '/api/pickup-records/review';
           payload = {
             record_ids: [rec.id],
+            version_map: { [rec.id]: rec.version },
             pass: true,
             opinion: opinion().trim() || '审核通过',
           };
@@ -466,6 +467,7 @@ export default function RecordDetail() {
           url = '/api/pickup-records/review';
           payload = {
             record_ids: [rec.id],
+            version_map: { [rec.id]: rec.version },
             pass: false,
             opinion: opinion().trim() || '退回补正',
             return_reason: returnReason().trim(),
@@ -496,6 +498,7 @@ export default function RecordDetail() {
           url = '/api/pickup-records/sync';
           payload = {
             record_ids: [rec.id],
+            version_map: { [rec.id]: rec.version },
             opinion: opinion().trim() || '同步到监管系统',
           };
           break;
@@ -503,6 +506,7 @@ export default function RecordDetail() {
           url = '/api/pickup-records/archive';
           payload = {
             record_ids: [rec.id],
+            version_map: { [rec.id]: rec.version },
             opinion: opinion().trim() || '月底归档',
           };
           break;

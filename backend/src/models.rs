@@ -223,6 +223,7 @@ pub struct CreatePickupRecordRequest {
 pub struct ReviewRecordRequest {
     pub record_ids: Option<Vec<String>>,
     pub version: Option<i32>,
+    pub version_map: Option<std::collections::HashMap<String, i32>>,
     pub opinion: String,
     pub evidence: Option<String>,
     pub pass: bool,
@@ -282,11 +283,13 @@ pub struct ArchiveRecordsRequest {
 pub struct SyncRecordsRequest {
     pub record_ids: Option<Vec<String>>,
     pub opinion: String,
+    pub version_map: Option<std::collections::HashMap<String, i32>>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct OverduePushRequest {
     pub opinion: String,
+    pub version_map: Option<std::collections::HashMap<String, i32>>,
 }
 
 #[derive(Debug, Deserialize)]

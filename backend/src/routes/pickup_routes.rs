@@ -624,12 +624,12 @@ fn create_record(user: CurrentUser, pool: &State<DbPool>, req: Json<CreatePickup
         "INSERT INTO pickup_records (id, record_no, child_id, kindergarten_id, pickup_date, pickup_type,
          authorized_person_id, actual_pickup_person, actual_pickup_phone, actual_pickup_relationship,
          authorization_evidence, pickup_time, status, current_handler_role, current_handler_id, deadline, version, created_by)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'pending_review',?13,?14,?15,1,?16)",
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'pending_review',?13,NULL,?14,1,?15)",
         rusqlite::params![
             record_id, record_no, req.child_id, kindergarten_id, req.pickup_date, req.pickup_type,
             req.authorized_person_id, req.actual_pickup_person, req.actual_pickup_phone, req.actual_pickup_relationship,
             req.authorization_evidence, req.pickup_time,
-            ROLE_AUDITOR_SUPERVISOR, user.id.clone(),
+            ROLE_AUDITOR_SUPERVISOR,
             deadline, user.id,
         ],
     )?;
@@ -711,10 +711,10 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
     )?;
 
     for rid in record_ids {
-        let (record_no, cur_status, confirm_time): (String, String, Option<String>) = match conn.query_row(
-            "SELECT record_no, status, confirm_time FROM pickup_records WHERE id = ?1",
+        let (record_no, cur_status, confirm_time, cur_ver): (String, String, Option<String>, i32) = match conn.query_row(
+            "SELECT record_no, status, confirm_time, version FROM pickup_records WHERE id = ?1",
             [&rid],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         ) {
             Ok(v) => v,
             Err(_) => {
@@ -729,6 +729,18 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
         };
 
         let action_label = if req.pass { "审核通过" } else { "退回补正" };
+        let submitted_ver = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied().or(req.version).unwrap_or(1);
+        if submitted_ver != cur_ver {
+            fail_count += 1;
+            let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", cur_ver, submitted_ver);
+            insert_failed_processing_remark(&conn, &rid, action_label, &user, "VERSION_CONFLICT", &reason);
+            conn.execute(
+                "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason],
+            )?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
 
         if let Err(e) = check_kindergarten_access(&conn, &rid, &user, action_label) {
             fail_count += 1;
@@ -795,22 +807,21 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
                 continue;
             }
 
-            let new_ver = match conn.query_row("SELECT version FROM pickup_records WHERE id = ?1", [&rid], |r: &rusqlite::Row| -> rusqlite::Result<i32> { r.get(0) }) {
-                Ok(v) => v + 1, Err(_) => 1,
-            };
+            let new_ver = cur_ver + 1;
             let deadline = calculate_deadline(72);
             conn.execute(
                 "UPDATE pickup_records SET status='review_passed', version=?1, current_handler_role=?2, current_handler_id=NULL, deadline=?3, updated_at=datetime('now') WHERE id=?4",
                 rusqlite::params![new_ver, ROLE_KINDERGARTEN_PRINCIPAL, deadline, rid],
             )?;
             add_processing_record(&conn, &rid, "review_pass", Some(&cur_status), "review_passed", &user,
-                &req.opinion, Some("授权凭证、接送人身份核验"), req.evidence.as_deref(), Some(new_ver - 1), new_ver)?;
+                &req.opinion, Some("授权凭证、接送人身份核验"), req.evidence.as_deref(), Some(cur_ver), new_ver)?;
             add_audit_remark(&conn, &rid, &format!("接送审核主管审核通过：{}", req.opinion), "manual", Some(&user.id))?;
         } else {
             let reason = req.return_reason.clone().unwrap_or_else(|| req.opinion.clone());
             if reason.trim().is_empty() {
                 fail_count += 1;
-                let r = "退回补正必须填写退回原因".to_string();
+                let r = "[VALIDATION_ERROR] 退回补正必须填写退回原因".to_string();
+                insert_failed_processing_remark(&conn, &rid, action_label, &user, "VALIDATION_ERROR", &r);
                 conn.execute(
                     "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
                     rusqlite::params![new_id(), batch_id, rid, record_no, r],
@@ -818,16 +829,14 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
                 results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": r}));
                 continue;
             }
-            let new_ver = match conn.query_row("SELECT version FROM pickup_records WHERE id = ?1", [&rid], |r: &rusqlite::Row| -> rusqlite::Result<i32> { r.get(0) }) {
-                Ok(v) => v + 1, Err(_) => 1,
-            };
+            let new_ver = cur_ver + 1;
             let deadline = calculate_deadline(24);
             conn.execute(
                 "UPDATE pickup_records SET status='returned_for_correction', version=?1, current_handler_role=?2, current_handler_id=created_by, deadline=?3, updated_at=datetime('now') WHERE id=?4",
                 rusqlite::params![new_ver, ROLE_REGISTRAR, deadline, rid],
             )?;
             add_processing_record(&conn, &rid, "return_correction", Some(&cur_status), "returned_for_correction", &user,
-                &reason, Some("补正材料要求"), None, Some(new_ver - 1), new_ver)?;
+                &reason, Some("补正材料要求"), None, Some(cur_ver), new_ver)?;
             add_audit_remark(&conn, &rid, &format!("审核主管退回补正：{}", reason), "manual", Some(&user.id))?;
         }
 
@@ -986,10 +995,10 @@ fn sync_records(user: CurrentUser, pool: &State<DbPool>, req: Json<SyncRecordsRe
     )?;
 
     for rid in record_ids {
-        let (record_no, cur_status): (String, String) = match conn.query_row(
-            "SELECT record_no, status FROM pickup_records WHERE id = ?1",
+        let (record_no, cur_status, cur_ver): (String, String, i32) = match conn.query_row(
+            "SELECT record_no, status, version FROM pickup_records WHERE id = ?1",
             [&rid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ) {
             Ok(v) => v,
             Err(_) => {
@@ -1001,6 +1010,17 @@ fn sync_records(user: CurrentUser, pool: &State<DbPool>, req: Json<SyncRecordsRe
                 continue;
             }
         };
+
+        let submitted_ver = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied().unwrap_or(1);
+        if submitted_ver != cur_ver {
+            fail_count += 1;
+            let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", cur_ver, submitted_ver);
+            insert_failed_processing_remark(&conn, &rid, "同步", &user, "VERSION_CONFLICT", &reason);
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
 
         if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "同步") {
             fail_count += 1;
@@ -1069,15 +1089,13 @@ fn sync_records(user: CurrentUser, pool: &State<DbPool>, req: Json<SyncRecordsRe
             }
         }
 
-        let new_ver = match conn.query_row("SELECT version FROM pickup_records WHERE id = ?1", [&rid], |r: &rusqlite::Row| -> rusqlite::Result<i32> { r.get(0) }) {
-            Ok(v) => v + 1, Err(_) => 1,
-        };
+        let new_ver = cur_ver + 1;
         conn.execute(
             "UPDATE pickup_records SET status='synced', version=?1, current_handler_role=?2, current_handler_id=NULL, updated_at=datetime('now') WHERE id=?3",
             rusqlite::params![new_ver, ROLE_KINDERGARTEN_PRINCIPAL, rid],
         )?;
         add_processing_record(&conn, &rid, "sync", Some(&cur_status), "synced", &user,
-            &req.opinion, None, None, Some(new_ver - 1), new_ver)?;
+            &req.opinion, None, None, Some(cur_ver), new_ver)?;
         add_audit_remark(&conn, &rid, &format!("园长复核同步：{}", req.opinion), "manual", Some(&user.id))?;
 
         success_count += 1;
@@ -1120,10 +1138,10 @@ fn archive_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ArchiveRec
     )?;
 
     for rid in record_ids {
-        let (record_no, cur_status): (String, String) = match conn.query_row(
-            "SELECT record_no, status FROM pickup_records WHERE id = ?1",
+        let (record_no, cur_status, cur_ver): (String, String, i32) = match conn.query_row(
+            "SELECT record_no, status, version FROM pickup_records WHERE id = ?1",
             [&rid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ) {
             Ok(v) => v,
             Err(_) => {
@@ -1135,6 +1153,17 @@ fn archive_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ArchiveRec
                 continue;
             }
         };
+
+        let submitted_ver = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied().unwrap_or(1);
+        if submitted_ver != cur_ver {
+            fail_count += 1;
+            let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", cur_ver, submitted_ver);
+            insert_failed_processing_remark(&conn, &rid, "归档", &user, "VERSION_CONFLICT", &reason);
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
 
         if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "归档") {
             fail_count += 1;
@@ -1156,15 +1185,13 @@ fn archive_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ArchiveRec
             continue;
         }
 
-        let new_ver = match conn.query_row("SELECT version FROM pickup_records WHERE id = ?1", [&rid], |r: &rusqlite::Row| -> rusqlite::Result<i32> { r.get(0) }) {
-            Ok(v) => v + 1, Err(_) => 1,
-        };
+        let new_ver = cur_ver + 1;
         conn.execute(
             "UPDATE pickup_records SET status='archived', version=?1, current_handler_role=NULL, current_handler_id=NULL, updated_at=datetime('now') WHERE id=?2",
             rusqlite::params![new_ver, rid],
         )?;
         add_processing_record(&conn, &rid, "archive", Some(&cur_status), "archived", &user,
-            &req.opinion, None, None, Some(new_ver - 1), new_ver)?;
+            &req.opinion, None, None, Some(cur_ver), new_ver)?;
         add_audit_remark(&conn, &rid, &format!("园长归档：{}", req.opinion), "manual", Some(&user.id))?;
 
         success_count += 1;
@@ -1218,6 +1245,18 @@ fn overdue_push(user: CurrentUser, pool: &State<DbPool>, req: Json<OverduePushRe
             Ok(dt) => ((Utc::now().naive_utc() - dt).num_minutes() as f64 / 60.0).round(),
             Err(_) => 0.0,
         };
+
+        if let Some(submitted_ver) = req.version_map.as_ref().and_then(|m| m.get(&rid)).copied() {
+            if submitted_ver != ver {
+                fail_count += 1;
+                let reason = format!("[VERSION_CONFLICT] 版本冲突：当前版本={}，提交版本={}，请刷新页面重试", ver, submitted_ver);
+                insert_failed_processing_remark(&conn, &rid, "逾期推进", &user, "VERSION_CONFLICT", &reason);
+                conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                    rusqlite::params![new_id(), batch_id, rid, rno, reason])?;
+                results.push(serde_json::json!({"record_no": rno, "success": false, "reason": reason}));
+                continue;
+            }
+        }
 
         if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "逾期推进") {
             fail_count += 1;

@@ -68,7 +68,7 @@ INSERT OR IGNORE INTO pickup_records (
   'ap-004', '李大强', '13800000004', '父亲',
   '身份证核验一致', '16:30:00', '16:35:00', 'review_passed',
   'kindergarten_principal', NULL, datetime('now', '+48 hours'),
-  '赵老师：下午活动参与积极', '今日未发现异常，建议离园后注意饮食', 2, 'u-001', datetime('now'), datetime('now')
+  '赵老师：下午活动参与积极', '今日未发现异常，建议离园后注意饮食', 3, 'u-001', datetime('now'), datetime('now')
 );
 
 -- 第三类：退回补正（缺材料）
@@ -100,7 +100,7 @@ INSERT OR IGNORE INTO pickup_records (
   'kindergarten_principal', NULL, datetime('now', '+2 hours'),
   '刘老师：该人员非本班常见接送人，已电话联系家长张小军核实中',
   '离园前体温正常，情绪略显紧张，建议家长尽快确认',
-  2, 'u-002', datetime('now'), datetime('now')
+  3, 'u-002', datetime('now'), datetime('now')
 );
 
 -- 附件（演示）
@@ -115,12 +115,12 @@ INSERT OR IGNORE INTO processing_records (id, pickup_record_id, action, from_sta
 ('proc-001', 'pr-001', 'create', NULL, 'pending_review', 'u-001', 'registrar', '王小芳', datetime('now', '-5 hours'), '登记员创建6月1日明小明入园记录，资料齐全', NULL, '门禁记录、人脸识别', NULL, 1),
 ('proc-002', 'pr-002', 'create', NULL, 'pending_review', 'u-001', 'registrar', '王小芳', datetime('now', '-2 days'), '登记李小花6月1日离园记录', NULL, '身份证照片、授权书', NULL, 1),
 ('proc-003', 'pr-002', 'confirm_departure', 'pending_review', 'pending_review', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days', '+1 hour'), '离园确认签字完成，时间16:35', '离园确认时间', '签字截图', 1, 2),
-('proc-004', 'pr-002', 'review_pass', 'pending_review', 'review_passed', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days', '+2 hours'), '资料齐全，审核通过，送园长复核', '授权凭证、接送人身份核验', '身份证+授权书', 2, 2),
+('proc-004', 'pr-002', 'review_pass', 'pending_review', 'review_passed', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days', '+2 hours'), '资料齐全，审核通过，送园长复核', '授权凭证、接送人身份核验', '身份证+授权书', 2, 3),
 ('proc-005', 'pr-003', 'create', NULL, 'pending_review', 'u-001', 'registrar', '王小芳', datetime('now', '-1 day'), '王小虎6月1日离园，接送人王奶奶', NULL, '口头说明', NULL, 1),
 ('proc-006', 'pr-003', 'return_correction', 'pending_review', 'returned_for_correction', 'u-004', 'auditor_supervisor', '陈大伟', datetime('now', '-10 hours'), '缺王奶奶身份证照片及与家长的书面授权材料，请补正后重新提交', '补正：身份证照片、家长授权', NULL, 1, 2),
 ('proc-007', 'pr-004', 'create', NULL, 'pending_review', 'u-002', 'registrar', '李小梅', datetime('now', '-6 hours'), '张小月6月2日离园被陌生男子接走', NULL, '现场登记说明', NULL, 1),
 ('proc-008', 'pr-004', 'confirm_departure', 'pending_review', 'pending_review', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-5 hours'), '紧急完成离园确认流程', '离园确认签字', '班主任补签字', 1, 2),
-('proc-009', 'pr-004', 'abnormal_trace', 'pending_review', 'abnormal_leave_trace', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-4 hours'), '存在未授权人员接走重大隐患，需园长复核后再同步', '异常原因+班主任/保健老师记录', '2条异常原因', 2, 2);
+('proc-009', 'pr-004', 'abnormal_trace', 'pending_review', 'abnormal_leave_trace', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-4 hours'), '存在未授权人员接走重大隐患，需园长复核后再同步', '异常原因+班主任/保健老师记录', '2条异常原因', 2, 3);
 
 -- 审计备注
 INSERT OR IGNORE INTO audit_remarks (id, pickup_record_id, remark, remark_type, created_by, created_at) VALUES
@@ -144,9 +144,9 @@ INSERT OR IGNORE INTO pickup_records (
   head_teacher_record, health_teacher_record, version, created_by, created_at, updated_at
 ) VALUES
 ('pr-005', 'CS20260602000005', 'c-005', 'kg-001', '2026-06-02', '入园', 'ap-009', '孙大伟', '13800000009', '父亲', '人脸识别通过', '07:50:00', NULL, 'synced', NULL, NULL, NULL, '赵老师：入园表现稳定', '晨检正常', 3, 'u-002', datetime('now', '-1 day'), datetime('now', '-12 hours')),
-('pr-006', 'CS20260602000006', 'c-001', 'kg-001', '2026-06-02', '离园', 'ap-002', '美兰', '13800000002', '母亲', '身份证核验通过', '16:30:00', '16:33:00', 'archived', NULL, NULL, NULL, '刘老师：今日表现好', '无异常', 4, 'u-001', datetime('now', '-2 days'), datetime('now', '-1 day')),
+('pr-006', 'CS20260602000006', 'c-001', 'kg-001', '2026-06-02', '离园', 'ap-002', '美兰', '13800000002', '母亲', '身份证核验通过', '16:30:00', '16:33:00', 'archived', NULL, NULL, NULL, '刘老师：今日表现好', '无异常', 5, 'u-001', datetime('now', '-2 days'), datetime('now', '-1 day')),
 ('pr-007', 'CS20260603000007', 'c-003', 'kg-001', '2026-06-03', '入园', 'ap-006', '王大力', '13800000006', '父亲', '门禁匹配', '08:02:00', NULL, 'pending_review', 'auditor_supervisor', NULL, datetime('now', '-2 hours'), '陈老师：稍迟到', '晨检36.8℃', 1, 'u-002', datetime('now', '-3 hours'), datetime('now', '-3 hours')),
-('pr-008', 'CS20260531000008', 'c-002', 'kg-001', '2026-05-31', '离园', 'ap-005', '李秀英', '13800000005', '母亲', '人脸识别', '16:28:00', NULL, 'overdue', NULL, NULL, datetime('now', '-48 hours'), NULL, NULL, 1, 'u-001', datetime('now', '-3 days'), datetime('now', '-2 days'));
+('pr-008', 'CS20260531000008', 'c-002', 'kg-001', '2026-05-31', '离园', 'ap-005', '李秀英', '13800000005', '母亲', '人脸识别', '16:28:00', NULL, 'overdue', NULL, NULL, datetime('now', '-48 hours'), NULL, NULL, 2, 'u-001', datetime('now', '-3 days'), datetime('now', '-2 days'));
 
 INSERT OR IGNORE INTO processing_records (id, pickup_record_id, action, from_status, to_status, handler_id, handler_role, handler_name, processing_time, opinion, evidence_required, evidence_provided, version_before, version_after) VALUES
 ('proc-010', 'pr-005', 'create', NULL, 'pending_review', 'u-002', 'registrar', '李小梅', datetime('now', '-1 day'), '创建孙小龙入园记录', NULL, NULL, NULL, 1),
@@ -154,8 +154,8 @@ INSERT OR IGNORE INTO processing_records (id, pickup_record_id, action, from_sta
 ('proc-012', 'pr-005', 'sync', 'review_passed', 'synced', 'u-005', 'kindergarten_principal', '赵园长', datetime('now', '-12 hours'), '园长复核同步完成', NULL, NULL, 2, 3),
 ('proc-013', 'pr-006', 'create', NULL, 'pending_review', 'u-001', 'registrar', '王小芳', datetime('now', '-2 days'), '创建明小明离园', NULL, NULL, NULL, 1),
 ('proc-014', 'pr-006', 'confirm_departure', 'pending_review', 'pending_review', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days', '+1 hour'), '离园确认16:33', NULL, NULL, 1, 2),
-('proc-015', 'pr-006', 'review_pass', 'pending_review', 'review_passed', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days', '+2 hours'), '通过', NULL, NULL, 2, 2),
-('proc-016', 'pr-006', 'sync', 'review_passed', 'synced', 'u-005', 'kindergarten_principal', '赵园长', datetime('now', '-1 day', '+12 hours'), '同步', NULL, NULL, 2, 3),
-('proc-017', 'pr-006', 'archive', 'synced', 'archived', 'u-005', 'kindergarten_principal', '赵园长', datetime('now', '-1 day'), '月底归档', NULL, NULL, 3, 4),
+('proc-015', 'pr-006', 'review_pass', 'pending_review', 'review_passed', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days', '+2 hours'), '通过', NULL, NULL, 2, 3),
+('proc-016', 'pr-006', 'sync', 'review_passed', 'synced', 'u-005', 'kindergarten_principal', '赵园长', datetime('now', '-1 day', '+12 hours'), '同步', NULL, NULL, 3, 4),
+('proc-017', 'pr-006', 'archive', 'synced', 'archived', 'u-005', 'kindergarten_principal', '赵园长', datetime('now', '-1 day'), '月底归档', NULL, NULL, 4, 5),
 ('proc-018', 'pr-008', 'create', NULL, 'pending_review', 'u-001', 'registrar', '王小芳', datetime('now', '-3 days'), '5月31日李小花离园记录', NULL, NULL, NULL, 1),
-('proc-019', 'pr-008', 'overdue_push', 'pending_review', 'overdue', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days'), '逾期推进：截止时间已过约48小时，离园确认未完成', NULL, NULL, 1, 1);
+('proc-019', 'pr-008', 'overdue_push', 'pending_review', 'overdue', 'u-003', 'auditor_supervisor', '张丽华', datetime('now', '-2 days'), '逾期推进：截止时间已过约48小时，离园确认未完成', NULL, NULL, 1, 2);
