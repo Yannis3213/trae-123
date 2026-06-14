@@ -562,6 +562,11 @@ pub async fn add_note(
         params![order_id, user.name, req.content, now],
     )?;
 
+    conn.execute(
+        "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![order_id, user.name, "添加备注", Some(&order.status), Some(&order.status), Some(&req.content), now],
+    )?;
+
     let new_id = conn.last_insert_rowid();
 
     let note: AuditNote = conn.query_row(

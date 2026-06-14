@@ -173,6 +173,18 @@ fn seed_demo_data(conn: &Connection) -> Result<(), AppError> {
             true, false, false,
             Some("拉链损坏"), None, Some("严重逾期")
         ),
+        (
+            "RT20260601009", "客户I", "蓝牙音箱", 459.0, "high",
+            "pending_assign", "operations", None, now + Duration::days(3),
+            true, false, false,
+            Some("音质与描述不符"), None, Some("退回补正")
+        ),
+        (
+            "RT20260601010", "客户J", "无线鼠标", 129.0, "medium",
+            "visited", "shop_owner", Some("王美丽"), now + Duration::days(1),
+            true, true, false,
+            Some("滚轮失灵"), Some("待最终确认退款"), Some("状态冲突")
+        ),
     ];
 
     for (order_no, customer_name, product_name, amount, priority,
@@ -213,6 +225,9 @@ fn seed_demo_data(conn: &Connection) -> Result<(), AppError> {
         (7, "质检报告.pdf", "/uploads/7/inspection.pdf", "wh"),
         (7, "退款确认单.pdf", "/uploads/7/refund.pdf", "shop"),
         (8, "退货申请单.jpg", "/uploads/8/app_form.jpg", "ops"),
+        (9, "退货申请单.jpg", "/uploads/9/app_form.jpg", "ops"),
+        (10, "退货申请单.jpg", "/uploads/10/app_form.jpg", "ops"),
+        (10, "质检报告.pdf", "/uploads/10/inspection.pdf", "wh"),
     ];
     for (order_id, file_name, file_url, uploaded_by) in &attachments {
         conn.execute(
@@ -239,6 +254,13 @@ fn seed_demo_data(conn: &Connection) -> Result<(), AppError> {
         (7, "王美丽", "处理完成", Some("visited"), Some("visited"), Some("已协商补偿方案")),
         (8, "张小明", "创建退货单", None, Some("pending_assign"), Some("客户提交退货申请")),
         (8, "张小明", "分派给仓配", Some("pending_assign"), Some("assigned"), Some("转仓配主管处理")),
+        (9, "张小明", "创建退货单", None, Some("pending_assign"), Some("客户提交退货申请")),
+        (9, "张小明", "分派给仓配", Some("pending_assign"), Some("assigned"), Some("转仓配主管处理")),
+        (9, "李大海", "退回补正", Some("assigned"), Some("pending_assign"), Some("质检发现商品缺少配件，退回运营补证")),
+        (10, "张小明", "创建退货单", None, Some("pending_assign"), Some("客户提交退货申请")),
+        (10, "张小明", "分派给仓配", Some("pending_assign"), Some("assigned"), Some("转仓配主管处理")),
+        (10, "李大海", "质检完成", Some("assigned"), Some("visited"), Some("质检通过，转交店铺负责人")),
+        (10, "张小明", "运营复核", Some("visited"), Some("visited"), Some("复核发现：缺少退款确认凭证，请补充相关材料；备注：需店铺确认退款")),
     ];
     for (order_id, operator, action, from_status, to_status, remark) in &logs {
         conn.execute(
@@ -255,6 +277,10 @@ fn seed_demo_data(conn: &Connection) -> Result<(), AppError> {
         (5, "李大海", "待质检，仓库较忙可能延迟"),
         (7, "王美丽", "老客户，建议优惠处理提升满意度"),
         (8, "张小明", "严重逾期，需要尽快跟进"),
+        (9, "李大海", "质检时发现缺少配件，已退回运营补正"),
+        (9, "张小明", "已联系客户补充配件照片，等待中"),
+        (10, "张小明", "复核发现缺少退款确认凭证，已通知店铺补充"),
+        (10, "王美丽", "退款凭证正在办理中，预计明天完成"),
     ];
     for (order_id, operator, content) in &notes {
         conn.execute(
@@ -267,6 +293,9 @@ fn seed_demo_data(conn: &Connection) -> Result<(), AppError> {
         (4, "材料缺失", "客户未上传退货申请单，无法进入下一流程", "张小明"),
         (5, "流程延迟", "仓库人手不足，质检流程积压", "李大海"),
         (8, "严重逾期", "超过处理时限2天，客户已投诉", "张小明"),
+        (9, "退回补正", "质检发现商品缺少配件，退回运营补证", "李大海"),
+        (10, "状态冲突", "已回访但缺少退款确认凭证，无法完成最终处理", "张小明"),
+        (10, "复核拦截-缺材料", "复核发现：缺少退款确认凭证，请补充相关材料", "张小明"),
     ];
     for (order_id, reason_type, description, reported_by) in &exceptions {
         conn.execute(

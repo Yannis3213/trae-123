@@ -84,13 +84,12 @@ export const useOrderStore = defineStore('order', {
     },
     async getOrderDetail(id) {
       const res = await request.get(`/orders/${id}`)
-      const detail = res.data || {}
-      if (detail.order) {
-        detail.order = adaptOrder(detail.order)
-      }
-      this.currentOrderDetail = detail
-      this.currentOrder = detail.order
-      return detail
+      const raw = res.data || {}
+      const { attachments = [], logs = [], audit_notes = [], exceptions = [], ...orderFields } = raw
+      const adaptedOrder = adaptOrder(orderFields)
+      this.currentOrderDetail = { order: adaptedOrder, attachments, logs, audit_notes, exceptions }
+      this.currentOrder = adaptedOrder
+      return this.currentOrderDetail
     },
     async assignOrders(ids, handler, remark = '') {
       const operations = ids.map((id) => {
@@ -162,6 +161,7 @@ export const useOrderStore = defineStore('order', {
       if (this.currentOrderDetail && this.currentOrderDetail.order?.id === Number(id)) {
         await this.getOrderDetail(id)
       }
+      await this.fetchOrders()
       return { success: true, data: res.data }
     },
     async recordException(id, reason_type, description) {
@@ -177,6 +177,7 @@ export const useOrderStore = defineStore('order', {
     },
     async uploadAttachment(id, file_name, file_url) {
       const res = await request.post(`/orders/${id}/attachments`, { file_name, file_url })
+      await this.fetchOrders()
       if (this.currentOrderDetail && this.currentOrderDetail.order?.id === Number(id)) {
         await this.getOrderDetail(id)
       }
@@ -184,6 +185,7 @@ export const useOrderStore = defineStore('order', {
     },
     async auditOrder(id, content) {
       const res = await request.post(`/orders/${id}/audit`, { content })
+      await this.fetchOrders()
       if (this.currentOrderDetail && this.currentOrderDetail.order?.id === Number(id)) {
         await this.getOrderDetail(id)
       }
