@@ -393,6 +393,9 @@ export default async function orderRoutes(fastify) {
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
 
     if (action === 'reject' || action === 'return') {
+      const timeoutInfo = getTimeoutResponsible(order);
+      const returnReason = remark || '退回补正';
+
       db.prepare(`
         UPDATE inspection_orders
         SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
@@ -407,8 +410,16 @@ export default async function orderRoutes(fastify) {
       `).run(
         uuidv4(), orderId, 'return', STATUS.PENDING_REVIEW, STATUS.DRAFT,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
-        remark || '退回补正', now
+        returnReason, now
       );
+
+      logException('return_for_correction', `退回补正：${returnReason}`, {
+        orderId,
+        operatorId: userId,
+        operatorName: roleCheck.user.name,
+        timeoutHandlerId: timeoutInfo.handler_id,
+        timeoutHandlerName: timeoutInfo.handler_name
+      });
 
       if (remark) {
         db.prepare(`
@@ -425,6 +436,7 @@ export default async function orderRoutes(fastify) {
         const timeoutInfo = getTimeoutResponsible(order);
         logException('missing_evidence', '复核失败：存在隐患但缺少整改复查证据', {
           orderId, operatorId: userId,
+          operatorName: roleCheck.user.name,
           timeoutHandlerId: timeoutInfo.handler_id,
           timeoutHandlerName: timeoutInfo.handler_name
         });
@@ -507,6 +519,8 @@ export default async function orderRoutes(fastify) {
 
     if (action === 'reject') {
       const dispatchUser = db.prepare("SELECT * FROM users WHERE role = 'site_dispatcher' LIMIT 1").get();
+      const rejectReason = remark || '经理退回，需重新复核';
+      const timeoutInfo = getTimeoutResponsible(order);
 
       db.prepare(`
         UPDATE inspection_orders
@@ -522,8 +536,16 @@ export default async function orderRoutes(fastify) {
       `).run(
         uuidv4(), orderId, 'manager_reject', STATUS.PENDING_CONFIRM, STATUS.PENDING_REVIEW,
         userId, roleCheck.user.name, ROLES.SCENIC_MANAGER,
-        remark || '经理退回，需重新复核', now
+        rejectReason, now
       );
+
+      logException('manager_reject', `经理退回复核：${rejectReason}`, {
+        orderId,
+        operatorId: userId,
+        operatorName: roleCheck.user.name,
+        timeoutHandlerId: timeoutInfo.handler_id,
+        timeoutHandlerName: timeoutInfo.handler_name
+      });
 
       if (remark) {
         db.prepare(`
@@ -540,6 +562,7 @@ export default async function orderRoutes(fastify) {
         const timeoutInfo = getTimeoutResponsible(order);
         logException('missing_evidence', '确认归档失败：存在隐患但缺少整改复查证据', {
           orderId, operatorId: userId,
+          operatorName: roleCheck.user.name,
           timeoutHandlerId: timeoutInfo.handler_id,
           timeoutHandlerName: timeoutInfo.handler_name
         });

@@ -16,6 +16,7 @@
   let uploadType = 'inspection';
   let uploadName = '';
   let uploadUrl = '';
+  let uploadError = '';
 
   let editTitle = '';
   let editDescription = '';
@@ -78,7 +79,8 @@
       url = `/orders/${orderId}/review`;
       body = { ...body, action: 'pass' };
     } else if (actionType === 'return') {
-      url = `/orders/${orderId}/return`;
+      url = `/orders/${orderId}/review`;
+      body = { ...body, action: 'return' };
     } else if (actionType === 'confirm') {
       url = `/orders/${orderId}/manager-confirm`;
       body = { userId: user.id, version: order.version, action: 'confirm', remark: actionRemark };
@@ -113,6 +115,7 @@
 
   async function uploadAttachment() {
     if (!uploadName.trim() || !user) return;
+    uploadError = '';
 
     const res = await apiPost(`/orders/${orderId}/attachments`, {
       type: uploadType,
@@ -126,16 +129,21 @@
       uploadName = '';
       uploadUrl = '';
       loadDetail();
+    } else {
+      uploadError = res.message;
     }
   }
 
   async function deleteAttachment(att) {
     if (!confirm(`确定要删除附件「${att.name}」吗？`)) return;
+    uploadError = '';
 
     const res = await apiDelete(`/attachments/${att.id}?userId=${user.id}&orderVersion=${order.version}`);
 
     if (res.code === 0) {
       loadDetail();
+    } else {
+      uploadError = res.message;
     }
   }
 
@@ -204,6 +212,10 @@
 
   function canCorrect() {
     return user?.role === 'ticket_clerk' && order?.status === 'draft' && order?.correction_count > 0 && order?.current_handler === user.id;
+  }
+
+  function canEditEvidence() {
+    return user?.role === 'ticket_clerk' && order?.status === 'draft' && order?.current_handler === user.id;
   }
 
   function getAttachmentTypeName(type) {
@@ -433,32 +445,39 @@
 
         {#if activeTab === 'evidence'}
           <div class="card">
-            <div class="upload-form">
-              <h3>上传证据</h3>
-              <div class="form-row">
-                <div class="form-item form-item-third">
-                  <label class="form-label">证据类型</label>
-                  <select class="w-full" bind:value={uploadType}>
-                    <option value="inspection">设施巡检</option>
-                    <option value="hazard">隐患上报</option>
-                    <option value="rectification">整改复查</option>
-                  </select>
+            {#if canEditEvidence()}
+              <div class="upload-form">
+                <h3>上传证据</h3>
+                {#if uploadError}
+                  <div class="alert alert-error mb-12">
+                    <strong>操作失败：</strong>{uploadError}
+                  </div>
+                {/if}
+                <div class="form-row">
+                  <div class="form-item form-item-third">
+                    <label class="form-label">证据类型</label>
+                    <select class="w-full" bind:value={uploadType}>
+                      <option value="inspection">设施巡检</option>
+                      <option value="hazard">隐患上报</option>
+                      <option value="rectification">整改复查</option>
+                    </select>
+                  </div>
+                  <div class="form-item form-item-third">
+                    <label class="form-label">证据名称</label>
+                    <input class="w-full" type="text" bind:value={uploadName} placeholder="输入证据名称" />
+                  </div>
+                  <div class="form-item form-item-third">
+                    <label class="form-label">证据链接</label>
+                    <input class="w-full" type="text" bind:value={uploadUrl} placeholder="输入URL（可选）" />
+                  </div>
                 </div>
-                <div class="form-item form-item-third">
-                  <label class="form-label">证据名称</label>
-                  <input class="w-full" type="text" bind:value={uploadName} placeholder="输入证据名称" />
-                </div>
-                <div class="form-item form-item-third">
-                  <label class="form-label">证据链接</label>
-                  <input class="w-full" type="text" bind:value={uploadUrl} placeholder="输入URL（可选）" />
+                <div class="upload-actions">
+                  <button class="btn btn-primary btn-sm" on:click={uploadAttachment} disabled={!uploadName.trim()}>
+                    📤 上传证据
+                  </button>
                 </div>
               </div>
-              <div class="upload-actions">
-                <button class="btn btn-primary btn-sm" on:click={uploadAttachment} disabled={!uploadName.trim()}>
-                  📤 上传证据
-                </button>
-              </div>
-            </div>
+            {/if}
 
             <div class="evidence-groups">
               <div class="evidence-group">
@@ -471,8 +490,10 @@
                       <div class="attachment-item">
                         <span class="att-icon">📄</span>
                         <span class="att-name">{att.name}</span>
-                        <span class="att-time text-muted fs-12">{att.uploaded_at}</span>
-                        <button class="btn-delete" on:click={() => deleteAttachment(att)}>🗑️</button>
+                        <span class="att-time text-muted fs-12">{att.uploaded_at} · {att.uploaded_by_name || ''}</span>
+                        {#if canEditEvidence()}
+                          <button class="btn-delete" on:click={() => deleteAttachment(att)} title="删除">🗑️</button>
+                        {/if}
                       </div>
                     {/each}
                   </div>
@@ -489,8 +510,10 @@
                       <div class="attachment-item">
                         <span class="att-icon">📄</span>
                         <span class="att-name">{att.name}</span>
-                        <span class="att-time text-muted fs-12">{att.uploaded_at}</span>
-                        <button class="btn-delete" on:click={() => deleteAttachment(att)}>🗑️</button>
+                        <span class="att-time text-muted fs-12">{att.uploaded_at} · {att.uploaded_by_name || ''}</span>
+                        {#if canEditEvidence()}
+                          <button class="btn-delete" on:click={() => deleteAttachment(att)} title="删除">🗑️</button>
+                        {/if}
                       </div>
                     {/each}
                   </div>
@@ -509,8 +532,10 @@
                       <div class="attachment-item">
                         <span class="att-icon">📄</span>
                         <span class="att-name">{att.name}</span>
-                        <span class="att-time text-muted fs-12">{att.uploaded_at}</span>
-                        <button class="btn-delete" on:click={() => deleteAttachment(att)}>🗑️</button>
+                        <span class="att-time text-muted fs-12">{att.uploaded_at} · {att.uploaded_by_name || ''}</span>
+                        {#if canEditEvidence()}
+                          <button class="btn-delete" on:click={() => deleteAttachment(att)} title="删除">🗑️</button>
+                        {/if}
                       </div>
                     {/each}
                   </div>
