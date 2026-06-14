@@ -114,11 +114,13 @@ export const useOrderStore = defineStore('order', {
       return results
     },
     async reviewOrder(id, remark = '') {
+      const detailOrder = this.currentOrderDetail?.order
       const rawOrder = this.orders.find((o) => o.id === Number(id))
+      const sourceOrder = detailOrder || rawOrder
       const res = await request.put(`/orders/${id}/status`, {
         target_status: 'visited',
         remark: remark || '复核通过，已回访',
-        version: rawOrder ? rawOrder.version : 1
+        version: sourceOrder ? sourceOrder.version : 1
       })
       await this.fetchOrders()
       if (this.currentOrderDetail && this.currentOrderDetail.order?.id === Number(id)) {
@@ -127,11 +129,13 @@ export const useOrderStore = defineStore('order', {
       return { success: true, data: res.data }
     },
     async returnCorrection(id, remark = '') {
+      const detailOrder = this.currentOrderDetail?.order
       const rawOrder = this.orders.find((o) => o.id === Number(id))
+      const sourceOrder = detailOrder || rawOrder
       const res = await request.put(`/orders/${id}/status`, {
         target_status: 'pending_assign',
         remark: remark || '退回补正',
-        version: rawOrder ? rawOrder.version : 1
+        version: sourceOrder ? sourceOrder.version : 1
       })
       await this.fetchOrders()
       if (this.currentOrderDetail && this.currentOrderDetail.order?.id === Number(id)) {
@@ -141,12 +145,11 @@ export const useOrderStore = defineStore('order', {
     },
     async updateEvidence(orderId, field, value) {
       const rawOrder = this.orders.find((o) => o.id === Number(orderId))
-      const currentStatus = rawOrder ? rawOrder.status : 'pending_assign'
-      const res = await request.put(`/orders/${orderId}/status`, {
-        target_status: currentStatus,
+      const detailOrder = this.currentOrderDetail?.order
+      const sourceOrder = detailOrder || rawOrder
+      const res = await request.put(`/orders/${orderId}/evidence`, {
         [field]: value,
-        remark: `更新${field}`,
-        version: rawOrder ? rawOrder.version : 1
+        version: sourceOrder ? sourceOrder.version : 1
       })
       await this.fetchOrders()
       if (this.currentOrderDetail && this.currentOrderDetail.order?.id === Number(orderId)) {

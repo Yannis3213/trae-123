@@ -253,16 +253,16 @@
               :disabled="order?.status !== 'pending_assign'"
               @click="openTransferDialog"
             >
-              转办
+              转办（待分派→已转办）
             </el-button>
             <el-button
               type="success"
               :icon="CircleCheck"
               style="width: 100%; margin-bottom: 12px"
               :disabled="order?.status !== 'assigned'"
-              @click="handleReview"
+              @click="handleAdvanceToVisited"
             >
-              复核
+              流转到已回访（仓配→店铺）
             </el-button>
             <el-button
               type="warning"
@@ -272,6 +272,13 @@
               @click="openReturnDialog"
             >
               退回补正
+            </el-button>
+            <el-button
+              style="width: 100%; margin-bottom: 12px"
+              :icon="CircleCheck"
+              @click="handleReview"
+            >
+              复核（检查缺材料/逾期）
             </el-button>
             <el-button
               :icon="EditPen"
@@ -379,6 +386,50 @@
       <template #footer>
         <el-button @click="uploadDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="uploadLoading" @click="handleUploadAttachment">确认上传</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="auditResultVisible" title="复核结果" width="500px">
+      <el-result
+        v-if="auditResultData"
+        :icon="auditResultData.audit_passed ? 'success' : 'warning'"
+        :title="auditResultData.audit_passed ? '复核通过' : '复核未通过'"
+        :sub-title="auditResultData.audit_result"
+      >
+        <template #extra>
+          <div style="text-align: left; width: 100%">
+            <el-descriptions :column="1" border size="small">
+              <el-descriptions-item label="是否逾期">
+                <el-tag :type="auditResultData.is_overdue ? 'danger' : 'success'" size="small">
+                  {{ auditResultData.is_overdue ? '已逾期' : '未逾期' }}
+                </el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="缺失材料" v-if="auditResultData.missing_items?.length">
+                <el-tag
+                  v-for="(item, idx) in auditResultData.missing_items"
+                  :key="idx"
+                  type="danger"
+                  size="small"
+                  style="margin-right: 6px"
+                >
+                  {{ item }}
+                </el-tag>
+              </el-descriptions-item>
+            </el-descriptions>
+            <el-alert
+              v-if="!auditResultData.audit_passed"
+              type="warning"
+              :closable="false"
+              show-icon
+              style="margin-top: 12px"
+            >
+              <template #title>该单据将继续留在待处理列表，请补充材料后重新复核</template>
+            </el-alert>
+          </div>
+        </template>
+      </el-result>
+      <template #footer>
+        <el-button type="primary" @click="auditResultVisible = false">确定</el-button>
       </template>
     </el-dialog>
   </div>
@@ -565,17 +616,46 @@ const handleTransfer = async () => {
   }
 }
 
-const handleReview = async () => {
+const auditResultVisible = ref(false)
+const auditResultData = ref(null)
+
+const handleAdvanceToVisited = async () => {
   try {
-    await ElMessageBox.confirm('确认复核通过，将流转到已回访状态？', '提示', {
-      confirmButtonText: '确定',
+    await ElMessageBox.confirm('确认将该单据流转到已回访状态？需确保质检入库已完成。', '流转确认', {
+      confirmButtonText: '确认流转',
       cancelButtonText: '取消',
       type: 'warning'
     })
     const res = await orderStore.reviewOrder(orderId.value)
     if (res.success) {
-      ElMessage.success('复核成功')
+      ElMessage.success('已流转到已回访状态')
     }
+  } catch (e) {
+    if (e !== 'cancel' && e?.message) {
+      ElMessage.error(e.message)
+    }
+  }
+}
+
+const handleReview = async () => {
+  try {
+    await ElMessageBox.prompt('请输入复核备注', '复核退货处理单', {
+      confirmButtonText: '确认复核',
+      cancelButtonText: '取消',
+      inputPlaceholder: '输入复核意见',
+      inputValidator: (val) => !!val || '请输入复核备注'
+    }).then(async ({ value }) => {
+      const res = await orderStore.auditOrder(orderId.value, value)
+      if (res.success) {
+        auditResultData.value = res.data
+        auditResultVisible.value = true
+        if (res.data?.audit_passed) {
+          ElMessage.success('复核通过')
+        } else {
+          ElMessage.warning('复核未通过，请查看详情')
+        }
+      }
+    })
   } catch (e) {}
 }
 
@@ -615,7 +695,7 @@ const handleAddRemark = async () => {
   }
   remarkLoading.value = true
   try {
-    const res = await orderStore.auditOrder(orderId.value, remarkForm.remark)
+    const res = await orderStore.addRemark(orderId.value, remarkForm.remark)
     if (res.success) {
       ElMessage.success('备注已添加')
       remarkDialogVisible.value = false

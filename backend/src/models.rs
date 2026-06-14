@@ -169,6 +169,14 @@ pub struct BatchOperationItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateEvidenceRequest {
+    pub return_application: Option<bool>,
+    pub quality_inspection: Option<bool>,
+    pub refund_confirmation: Option<bool>,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchRequest {
     pub operations: Vec<BatchOperationItem>,
 }

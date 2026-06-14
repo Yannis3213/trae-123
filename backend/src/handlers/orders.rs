@@ -323,6 +323,81 @@ pub async fn update_order_status(
     Ok(HttpResponse::Ok().json(ApiResponse::success(updated_order)))
 }
 
+pub async fn update_evidence(
+    state: web::Data<AppState>,
+    auth_user: AuthUser,
+    path: web::Path<i64>,
+    req: web::Json<UpdateEvidenceRequest>,
+) -> Result<HttpResponse, AppError> {
+    let conn = state.db.lock().unwrap();
+    let user = &auth_user.0;
+    let order_id = path.into_inner();
+
+    let order = crate::db::get_order_by_id(&conn, order_id)?
+        .ok_or_else(|| AppError::NotFound("退货单不存在".to_string()))?;
+
+    if user.role != ROLE_OPERATIONS && order.current_handler != user.role {
+        return Err(AppError::Forbidden("您不是当前处理人，无权补证".to_string()));
+    }
+
+    if order.version != req.version {
+        return Err(AppError::Conflict("版本冲突，数据已被他人修改，请刷新后重试".to_string()));
+    }
+
+    let new_return_application = req.return_application.unwrap_or(order.return_application);
+    let new_quality_inspection = req.quality_inspection.unwrap_or(order.quality_inspection);
+    let new_refund_confirmation = req.refund_confirmation.unwrap_or(order.refund_confirmation);
+
+    let now = Local::now().naive_local();
+    let new_version = order.version + 1;
+
+    let mut changes: Vec<String> = Vec::new();
+    if new_return_application != order.return_application {
+        changes.push(format!("退货申请: {} → {}", order.return_application, new_return_application));
+    }
+    if new_quality_inspection != order.quality_inspection {
+        changes.push(format!("质检入库: {} → {}", order.quality_inspection, new_quality_inspection));
+    }
+    if new_refund_confirmation != order.refund_confirmation {
+        changes.push(format!("退款确认: {} → {}", order.refund_confirmation, new_refund_confirmation));
+    }
+
+    conn.execute(
+        "UPDATE return_orders SET
+            return_application = ?1,
+            quality_inspection = ?2,
+            refund_confirmation = ?3,
+            version = ?4,
+            updated_at = ?5
+        WHERE id = ?6 AND version = ?7",
+        params![
+            if new_return_application { 1 } else { 0 },
+            if new_quality_inspection { 1 } else { 0 },
+            if new_refund_confirmation { 1 } else { 0 },
+            new_version,
+            now,
+            order_id,
+            order.version,
+        ],
+    )?;
+
+    let remark = if changes.is_empty() {
+        "补证操作（无变更）".to_string()
+    } else {
+        format!("补证：{}", changes.join("；"))
+    };
+
+    conn.execute(
+        "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![order_id, user.name, "补证", Some(&order.status), Some(&order.status), Some(remark), now],
+    )?;
+
+    let updated_order = crate::db::get_order_by_id(&conn, order_id)?
+        .ok_or_else(|| AppError::InternalError("更新失败".to_string()))?;
+
+    Ok(HttpResponse::Ok().json(ApiResponse::success(updated_order)))
+}
+
 pub async fn audit_order(
     state: web::Data<AppState>,
     auth_user: AuthUser,
@@ -343,23 +418,29 @@ pub async fn audit_order(
     let now = Local::now().naive_local();
     let is_overdue_flag = is_overdue(order.due_time);
 
-    let has_missing_materials = !order.return_application
-        || (order.status == STATUS_VISITED && !order.quality_inspection)
-        || (order.status == STATUS_VISITED && order.processing_result.is_some() && !order.refund_confirmation);
-
-    let audit_result: &str;
-    let needs_further_action: bool;
-
-    if is_overdue_flag {
-        audit_result = "复核发现：单据已逾期，需要立即跟进处理";
-        needs_further_action = true;
-    } else if has_missing_materials {
-        audit_result = "复核发现：资料不完整，请补充相关材料";
-        needs_further_action = true;
-    } else {
-        audit_result = "复核通过：资料完整，流程合规";
-        needs_further_action = false;
+    let mut missing_items: Vec<String> = Vec::new();
+    if !order.return_application {
+        missing_items.push("缺少退货申请单".to_string());
     }
+    if !order.quality_inspection {
+        missing_items.push("缺少质检入库记录".to_string());
+    }
+    if !order.refund_confirmation {
+        missing_items.push("缺少退款确认凭证".to_string());
+    }
+
+    let has_missing = !missing_items.is_empty();
+    let needs_further_action = is_overdue_flag || has_missing;
+
+    let audit_result = if is_overdue_flag && has_missing {
+        format!("复核发现：单据已逾期且资料不完整（{}）", missing_items.join("；"))
+    } else if is_overdue_flag {
+        "复核发现：单据已逾期，需要立即跟进处理".to_string()
+    } else if has_missing {
+        format!("复核发现：资料不完整（{}），请补充相关材料", missing_items.join("；"))
+    } else {
+        "复核通过：资料完整，流程合规".to_string()
+    };
 
     conn.execute(
         "INSERT INTO audit_notes (order_id, operator, content, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -371,21 +452,29 @@ pub async fn audit_order(
         params![order_id, user.name, "运营复核", Some(&order.status), Some(&order.status), Some(format!("{}；{}", audit_result, req.content)), now],
     )?;
 
+    if needs_further_action {
+        let reason_type = if is_overdue_flag { "复核拦截-逾期" } else { "复核拦截-缺材料" };
+        conn.execute(
+            "INSERT INTO exception_reasons (order_id, reason_type, description, reported_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![order_id, reason_type, &audit_result, user.name, now],
+        )?;
+    }
+
     #[derive(serde::Serialize)]
     struct AuditResult {
         order_id: i64,
         audit_passed: bool,
         audit_result: String,
         is_overdue: bool,
-        missing_materials: bool,
+        missing_items: Vec<String>,
     }
 
     Ok(HttpResponse::Ok().json(ApiResponse::success(AuditResult {
         order_id,
         audit_passed: !needs_further_action,
-        audit_result: audit_result.to_string(),
+        audit_result,
         is_overdue: is_overdue_flag,
-        missing_materials: has_missing_materials,
+        missing_items,
     })))
 }
 
@@ -576,28 +665,67 @@ fn process_single_operation(
     op: &BatchOperationItem,
 ) -> BatchResultItem {
     let order_id = op.order_id;
+    let now = Local::now().naive_local();
 
     let order = match crate::db::get_order_by_id(conn, order_id) {
         Ok(Some(o)) => o,
-        Ok(None) => return BatchResultItem { order_id, success: false, message: "退货单不存在".to_string() },
-        Err(e) => return BatchResultItem { order_id, success: false, message: format!("数据库错误: {}", e) },
+        Ok(None) => {
+            let msg = "退货单不存在".to_string();
+            let _ = conn.execute(
+                "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![order_id, user.name, "批量操作失败", Option::<String>::None, Option::<String>::None, Some(&msg), now],
+            );
+            return BatchResultItem { order_id, success: false, message: msg };
+        }
+        Err(e) => {
+            let msg = format!("数据库错误: {}", e);
+            return BatchResultItem { order_id, success: false, message: msg };
+        }
     };
 
-    if order.version != op.version {
-        return BatchResultItem { order_id, success: false, message: "版本冲突，数据已被修改".to_string() };
+    if is_overdue(order.due_time) {
+        let msg = format!("单据已逾期（截止：{}），不允许批量推进", order.due_time);
+        let _ = conn.execute(
+            "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![order_id, user.name, "批量操作拦截-逾期", Some(&order.status), Some(&op.target_status), Some(&msg), now],
+        );
+        let _ = conn.execute(
+            "INSERT INTO exception_reasons (order_id, reason_type, description, reported_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![order_id, "批量拦截-逾期", &msg, user.name, now],
+        );
+        return BatchResultItem { order_id, success: false, message: msg };
     }
 
     if user.role != ROLE_OPERATIONS && order.current_handler != user.role {
-        return BatchResultItem { order_id, success: false, message: "您不是当前处理人，无权操作".to_string() };
+        let msg = format!("您不是当前处理人（当前：{}），无权操作", get_role_name(&order.current_handler));
+        let _ = conn.execute(
+            "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![order_id, user.name, "批量操作拦截-角色不匹配", Some(&order.status), Some(&op.target_status), Some(&msg), now],
+        );
+        return BatchResultItem { order_id, success: false, message: msg };
+    }
+
+    if order.version != op.version {
+        let msg = "版本冲突，数据已被修改".to_string();
+        let _ = conn.execute(
+            "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![order_id, user.name, "批量操作拦截-版本冲突", Some(&order.status), Some(&op.target_status), Some(&msg), now],
+        );
+        return BatchResultItem { order_id, success: false, message: msg };
     }
 
     let valid_transitions = get_valid_transitions(&order.status, &user.role);
     if !valid_transitions.contains(&op.target_status.as_str()) {
-        return BatchResultItem {
-            order_id,
-            success: false,
-            message: format!("无效的状态流转: {} -> {}", order.status, op.target_status),
-        };
+        let msg = format!("状态流转非法：{}（{}角色）不允许流转到{}", get_status_name(&order.status), get_role_name(&user.role), get_status_name(&op.target_status));
+        let _ = conn.execute(
+            "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![order_id, user.name, "批量操作拦截-状态冲突", Some(&order.status), Some(&op.target_status), Some(&msg), now],
+        );
+        let _ = conn.execute(
+            "INSERT INTO exception_reasons (order_id, reason_type, description, reported_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![order_id, "批量拦截-状态冲突", &msg, user.name, now],
+        );
+        return BatchResultItem { order_id, success: false, message: msg };
     }
 
     let new_return_application = op.return_application.unwrap_or(order.return_application);
@@ -611,7 +739,16 @@ fn process_single_operation(
         new_quality_inspection,
         new_refund_confirmation,
     ) {
-        return BatchResultItem { order_id, success: false, message: e.to_string() };
+        let msg = e.to_string();
+        let _ = conn.execute(
+            "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![order_id, user.name, "批量操作拦截-缺证据", Some(&order.status), Some(&op.target_status), Some(&msg), now],
+        );
+        let _ = conn.execute(
+            "INSERT INTO exception_reasons (order_id, reason_type, description, reported_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![order_id, "批量拦截-缺证据", &msg, user.name, now],
+        );
+        return BatchResultItem { order_id, success: false, message: msg };
     }
 
     let (new_current_handler, new_assignee) = match op.target_status.as_str() {
@@ -636,7 +773,6 @@ fn process_single_operation(
         _ => return BatchResultItem { order_id, success: false, message: "未知状态".to_string() },
     };
 
-    let now = Local::now().naive_local();
     let new_version = order.version + 1;
 
     match conn.execute(
@@ -672,6 +808,13 @@ fn process_single_operation(
             );
             BatchResultItem { order_id, success: true, message: "操作成功".to_string() }
         }
-        Err(e) => BatchResultItem { order_id, success: false, message: format!("更新失败: {}", e) },
+        Err(e) => {
+            let msg = format!("更新失败: {}", e);
+            let _ = conn.execute(
+                "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![order_id, user.name, "批量操作失败", Some(&order.status), Some(&op.target_status), Some(&msg), now],
+            );
+            BatchResultItem { order_id, success: false, message: msg }
+        }
     }
 }
