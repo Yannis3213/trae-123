@@ -77,8 +77,15 @@ export class DeclarationsService {
     }
 
     if (query.status) {
-      sql += ' AND d.status = ?';
-      params.push(query.status);
+      const statuses = query.status.split(',').filter(Boolean);
+      if (statuses.length > 1) {
+        const placeholders = statuses.map(() => '?').join(', ');
+        sql += ` AND d.status IN (${placeholders})`;
+        params.push(...statuses);
+      } else {
+        sql += ' AND d.status = ?';
+        params.push(query.status);
+      }
     }
     if (query.overdue) {
       sql += ' AND d.overdue_level = ?';
@@ -92,10 +99,14 @@ export class DeclarationsService {
     sql += ' ORDER BY d.created_at DESC';
 
     const rows = this.db.prepare(sql).all(...params) as any[];
-    return rows.map((row) => ({
-      ...row,
-      required_attachments: JSON.parse(row.required_attachments || '[]'),
-    }));
+    return rows.map((row) => {
+      const requiredAttachments = JSON.parse(row.required_attachments || '[]');
+      return {
+        ...row,
+        required_attachments: requiredAttachments,
+        has_all_attachments: this.hasAllAttachments(row.id, requiredAttachments),
+      };
+    });
   }
 
   findOne(id: string, user: { id: string; role: string }) {
