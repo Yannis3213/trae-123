@@ -8,6 +8,108 @@ use axum::Json;
 use chrono::Utc;
 use rusqlite::params;
 
+fn insert_audit_log(
+    conn: &rusqlite::Connection,
+    order_id: i32,
+    operator_id: i32,
+    operator_role: &str,
+    action: &str,
+    old_status: Option<&str>,
+    new_status: Option<&str>,
+    old_version: Option<i32>,
+    new_version: Option<i32>,
+    failure_reason: Option<&str>,
+    created_at: &str,
+) {
+    let _ = conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, failure_reason, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            order_id,
+            operator_id,
+            operator_role,
+            action,
+            old_status,
+            new_status,
+            old_version,
+            new_version,
+            failure_reason,
+            created_at,
+        ],
+    );
+}
+
+fn validate_dispatch_evidence(evidence: &Option<serde_json::Value>) -> Result<(), AppError> {
+    let ev = evidence
+        .as_ref()
+        .ok_or_else(|| AppError::Validation("到货验收证据不能为空".to_string()))?;
+    
+    let arrival_status = ev.get("arrival_status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let acceptance_result = ev.get("acceptance_result")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    
+    if arrival_status.is_empty() {
+        return Err(AppError::Validation("到货状态不能为空".to_string()));
+    }
+    if acceptance_result.is_empty() {
+        return Err(AppError::Validation("验收结果不能为空".to_string()));
+    }
+    
+    Ok(())
+}
+
+fn validate_process_evidence(evidence: &Option<serde_json::Value>, module: &str) -> Result<(), AppError> {
+    let ev = evidence
+        .as_ref()
+        .ok_or_else(|| AppError::Validation("处理证据不能为空".to_string()))?;
+    
+    match module {
+        "到货验收" => {
+            let picking_detail = ev.get("picking_detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if picking_detail.is_empty() {
+                return Err(AppError::Validation("领料核销明细不能为空".to_string()));
+            }
+        }
+        "备件订购" => {
+            let order_remark = ev.get("order_remark")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if order_remark.is_empty() {
+                return Err(AppError::Validation("订购备注不能为空".to_string()));
+            }
+        }
+        _ => {}
+    }
+    
+    Ok(())
+}
+
+fn validate_confirm_evidence(evidence: &Option<serde_json::Value>) -> Result<(), AppError> {
+    let ev = evidence
+        .as_ref()
+        .ok_or_else(|| AppError::Validation("领料核销证据不能为空".to_string()))?;
+    
+    let picking_status = ev.get("picking_status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let picking_detail = ev.get("picking_detail")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    
+    if picking_status.is_empty() {
+        return Err(AppError::Validation("领料状态不能为空".to_string()));
+    }
+    if picking_detail.is_empty() {
+        return Err(AppError::Validation("领用明细不能为空".to_string()));
+    }
+    
+    Ok(())
+}
+
 fn row_to_order(row: &rusqlite::Row) -> rusqlite::Result<SparePartOrder> {
     let parts_list_str: String = row.get(8)?;
     let parts_list: Vec<PartItem> = serde_json::from_str(&parts_list_str).unwrap_or_default();
@@ -309,14 +411,32 @@ pub async fn dispatch_order(
     ).map_err(|_| AppError::NotFound)?;
 
     if order.status != "待派发" {
-        return Err(AppError::Conflict(format!(
-            "状态冲突：当前状态为{}，无法执行派发操作",
-            order.status
-        )));
+        let reason = format!("状态冲突：当前状态为{}，无法执行派发操作", order.status);
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "派发",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
     }
 
     if order.version != req.version {
-        return Err(AppError::Conflict("版本冲突：数据已被他人修改".to_string()));
+        let reason = "版本冲突：数据已被他人修改".to_string();
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "派发",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
+    }
+
+    if let Err(e) = validate_dispatch_evidence(&req.evidence) {
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "派发",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&e.to_string()), &now,
+        );
+        return Err(e);
     }
 
     let new_version = order.version + 1;
@@ -331,10 +451,11 @@ pub async fn dispatch_order(
         params![id, auth.user_id, "维修技师", "派发", "待派发", "处理中", "到货验收", req.remark, req.evidence.as_ref().map(|v| v.to_string()), now],
     )?;
 
-    conn.execute(
-        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![id, auth.user_id, "维修技师", "派发", "待派发", "处理中", order.version, new_version, now],
-    )?;
+    insert_audit_log(
+        &conn, id, auth.user_id, "维修技师", "派发",
+        Some("待派发"), Some("处理中"), Some(order.version), Some(new_version),
+        None, &now,
+    );
 
     let updated = conn.query_row(
         "SELECT id, order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, after_sales_manager_id, deadline, version, remark, created_at, updated_at, closed_at FROM spare_part_orders WHERE id = ?1",
@@ -365,22 +486,47 @@ pub async fn process_order(
     ).map_err(|_| AppError::NotFound)?;
 
     if order.status != "处理中" {
-        return Err(AppError::Conflict(format!(
-            "状态冲突：当前状态为{}，无法执行处理操作",
-            order.status
-        )));
+        let reason = format!("状态冲突：当前状态为{}，无法执行处理操作", order.status);
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "处理",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
     }
 
     if order.current_handler_id != Some(auth.user_id) {
-        return Err(AppError::Forbidden("越权操作".to_string()));
+        let reason = "越权操作：您不是当前处理人".to_string();
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "处理",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Forbidden(reason));
     }
 
     if order.version != req.version {
-        return Err(AppError::Conflict("版本冲突：数据已被他人修改".to_string()));
+        let reason = "版本冲突：数据已被他人修改".to_string();
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "处理",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
+    }
+
+    let new_module = req.module.clone().unwrap_or_else(|| order.module.clone());
+    
+    if let Err(e) = validate_process_evidence(&req.evidence, &new_module) {
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "处理",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&e.to_string()), &now,
+        );
+        return Err(e);
     }
 
     let new_version = order.version + 1;
-    let new_module = req.module.clone().unwrap_or_else(|| order.module.clone());
 
     conn.execute(
         "UPDATE spare_part_orders SET module = ?1, version = ?2, updated_at = ?3, remark = COALESCE(?4, remark) WHERE id = ?5",
@@ -392,10 +538,11 @@ pub async fn process_order(
         params![id, auth.user_id, "维修技师", "处理", "处理中", "处理中", new_module, req.remark, req.evidence.as_ref().map(|v| v.to_string()), now],
     )?;
 
-    conn.execute(
-        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![id, auth.user_id, "维修技师", "处理", "处理中", "处理中", order.version, new_version, now],
-    )?;
+    insert_audit_log(
+        &conn, id, auth.user_id, "维修技师", "处理",
+        Some("处理中"), Some("处理中"), Some(order.version), Some(new_version),
+        None, &now,
+    );
 
     let updated = conn.query_row(
         "SELECT id, order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, after_sales_manager_id, deadline, version, remark, created_at, updated_at, closed_at FROM spare_part_orders WHERE id = ?1",
@@ -426,14 +573,32 @@ pub async fn confirm_order(
     ).map_err(|_| AppError::NotFound)?;
 
     if order.status != "处理中" {
-        return Err(AppError::Conflict(format!(
-            "状态冲突：当前状态为{}，无法执行确认操作",
-            order.status
-        )));
+        let reason = format!("状态冲突：当前状态为{}，无法执行确认操作", order.status);
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "确认",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
     }
 
     if order.version != req.version {
-        return Err(AppError::Conflict("版本冲突：数据已被他人修改".to_string()));
+        let reason = "版本冲突：数据已被他人修改".to_string();
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "确认",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
+    }
+
+    if let Err(e) = validate_confirm_evidence(&req.evidence) {
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "确认",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&e.to_string()), &now,
+        );
+        return Err(e);
     }
 
     let new_version = order.version + 1;
@@ -448,10 +613,11 @@ pub async fn confirm_order(
         params![id, auth.user_id, "售后经理", "确认", "处理中", "已关闭", "领料核销", req.remark, req.evidence.as_ref().map(|v| v.to_string()), now],
     )?;
 
-    conn.execute(
-        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![id, auth.user_id, "售后经理", "确认", "处理中", "已关闭", order.version, new_version, now],
-    )?;
+    insert_audit_log(
+        &conn, id, auth.user_id, "售后经理", "确认",
+        Some("处理中"), Some("已关闭"), Some(order.version), Some(new_version),
+        None, &now,
+    );
 
     let updated = conn.query_row(
         "SELECT id, order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, after_sales_manager_id, deadline, version, remark, created_at, updated_at, closed_at FROM spare_part_orders WHERE id = ?1",
@@ -489,15 +655,24 @@ pub async fn return_order(
     let (from_status, to_status) = match order.status.as_str() {
         "处理中" => ("处理中", "待派发"),
         _ => {
-            return Err(AppError::Conflict(format!(
-                "状态冲突：当前状态为{}，无法执行退回操作",
-                order.status
-            )));
+            let reason = format!("状态冲突：当前状态为{}，无法执行退回操作", order.status);
+            insert_audit_log(
+                &conn, id, auth.user_id, &auth.user_info.role, "退回",
+                Some(&order.status), None, Some(order.version), None,
+                Some(&reason), &now,
+            );
+            return Err(AppError::Conflict(reason));
         }
     };
 
     if order.version != req.version {
-        return Err(AppError::Conflict("版本冲突：数据已被他人修改".to_string()));
+        let reason = "版本冲突：数据已被他人修改".to_string();
+        insert_audit_log(
+            &conn, id, auth.user_id, &auth.user_info.role, "退回",
+            Some(&order.status), None, Some(order.version), None,
+            Some(&reason), &now,
+        );
+        return Err(AppError::Conflict(reason));
     }
 
     let new_version = order.version + 1;
@@ -512,10 +687,11 @@ pub async fn return_order(
         params![id, auth.user_id, auth.user_info.role, "退回", from_status, to_status, "备件订购", return_reason, now],
     )?;
 
-    conn.execute(
-        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, failure_reason, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![id, auth.user_id, auth.user_info.role, "退回", from_status, to_status, order.version, new_version, return_reason, now],
-    )?;
+    insert_audit_log(
+        &conn, id, auth.user_id, &auth.user_info.role, "退回",
+        Some(from_status), Some(to_status), Some(order.version), Some(new_version),
+        Some(return_reason), &now,
+    );
 
     conn.execute(
         "INSERT INTO exception_reasons (order_id, reason_type, reason_detail, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -554,6 +730,12 @@ fn process_batch_item(
     item: &BatchProcessItem,
 ) -> BatchProcessResult {
     let now = Utc::now().to_rfc3339();
+    let action_str = match item.action.as_str() {
+        "dispatch" => "派发",
+        "confirm" => "确认",
+        "return" => "退回",
+        _ => item.action.as_str(),
+    };
 
     let order = match conn.query_row(
         "SELECT id, order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, after_sales_manager_id, deadline, version, remark, created_at, updated_at, closed_at FROM spare_part_orders WHERE id = ?1",
@@ -570,30 +752,48 @@ fn process_batch_item(
         }
     };
 
+    let old_status = Some(order.status.as_str());
+    let old_version = Some(order.version);
+
     match item.action.as_str() {
         "dispatch" => {
             if auth.user_info.role != "维修技师" {
+                let reason = "当前角色无权执行此操作".to_string();
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                 return BatchProcessResult {
                     order_id: item.order_id,
                     success: false,
-                    failure_reason: Some("当前角色无权执行此操作".to_string()),
+                    failure_reason: Some(reason),
                 };
             }
             if order.status != "待派发" {
+                let reason = format!("状态冲突：当前状态为{}，无法执行派发操作", order.status);
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                 return BatchProcessResult {
                     order_id: item.order_id,
                     success: false,
-                    failure_reason: Some(format!("状态冲突：当前状态为{}，无法执行派发操作", order.status)),
+                    failure_reason: Some(reason),
                 };
             }
             if let Some(v) = item.version {
                 if order.version != v {
+                    let reason = "版本冲突：数据已被他人修改".to_string();
+                    insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                     return BatchProcessResult {
                         order_id: item.order_id,
                         success: false,
-                        failure_reason: Some("版本冲突：数据已被他人修改".to_string()),
+                        failure_reason: Some(reason),
                     };
                 }
+            }
+            if let Err(e) = validate_dispatch_evidence(&item.evidence) {
+                let reason = e.to_string();
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
+                return BatchProcessResult {
+                    order_id: item.order_id,
+                    success: false,
+                    failure_reason: Some(reason),
+                };
             }
 
             let new_version = order.version + 1;
@@ -605,10 +805,7 @@ fn process_batch_item(
                 "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, evidence, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![item.order_id, auth.user_id, "维修技师", "派发", "待派发", "处理中", "到货验收", item.remark, item.evidence.as_ref().map(|v| v.to_string()), now],
             );
-            let _ = conn.execute(
-                "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![item.order_id, auth.user_id, "维修技师", "派发", "待派发", "处理中", order.version, new_version, now],
-            );
+            insert_audit_log(conn, order.id, auth.user_id, "维修技师", "派发", Some("待派发"), Some("处理中"), old_version, Some(new_version), None, &now);
 
             BatchProcessResult {
                 order_id: item.order_id,
@@ -618,27 +815,42 @@ fn process_batch_item(
         }
         "confirm" => {
             if auth.user_info.role != "售后经理" {
+                let reason = "当前角色无权执行此操作".to_string();
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                 return BatchProcessResult {
                     order_id: item.order_id,
                     success: false,
-                    failure_reason: Some("当前角色无权执行此操作".to_string()),
+                    failure_reason: Some(reason),
                 };
             }
             if order.status != "处理中" {
+                let reason = format!("状态冲突：当前状态为{}，无法执行确认操作", order.status);
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                 return BatchProcessResult {
                     order_id: item.order_id,
                     success: false,
-                    failure_reason: Some(format!("状态冲突：当前状态为{}，无法执行确认操作", order.status)),
+                    failure_reason: Some(reason),
                 };
             }
             if let Some(v) = item.version {
                 if order.version != v {
+                    let reason = "版本冲突：数据已被他人修改".to_string();
+                    insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                     return BatchProcessResult {
                         order_id: item.order_id,
                         success: false,
-                        failure_reason: Some("版本冲突：数据已被他人修改".to_string()),
+                        failure_reason: Some(reason),
                     };
                 }
+            }
+            if let Err(e) = validate_confirm_evidence(&item.evidence) {
+                let reason = e.to_string();
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
+                return BatchProcessResult {
+                    order_id: item.order_id,
+                    success: false,
+                    failure_reason: Some(reason),
+                };
             }
 
             let new_version = order.version + 1;
@@ -650,10 +862,7 @@ fn process_batch_item(
                 "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, evidence, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![item.order_id, auth.user_id, "售后经理", "确认", "处理中", "已关闭", "领料核销", item.remark, item.evidence.as_ref().map(|v| v.to_string()), now],
             );
-            let _ = conn.execute(
-                "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![item.order_id, auth.user_id, "售后经理", "确认", "处理中", "已关闭", order.version, new_version, now],
-            );
+            insert_audit_log(conn, order.id, auth.user_id, "售后经理", "确认", Some("处理中"), Some("已关闭"), old_version, Some(new_version), None, &now);
 
             BatchProcessResult {
                 order_id: item.order_id,
@@ -663,38 +872,46 @@ fn process_batch_item(
         }
         "return" => {
             if auth.user_info.role != "维修技师" && auth.user_info.role != "售后经理" {
+                let reason = "当前角色无权执行此操作".to_string();
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                 return BatchProcessResult {
                     order_id: item.order_id,
                     success: false,
-                    failure_reason: Some("当前角色无权执行此操作".to_string()),
+                    failure_reason: Some(reason),
                 };
             }
             let return_reason = item.return_reason.as_deref().unwrap_or("");
             if return_reason.is_empty() {
+                let reason = "退回原因不能为空".to_string();
+                insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                 return BatchProcessResult {
                     order_id: item.order_id,
                     success: false,
-                    failure_reason: Some("退回原因不能为空".to_string()),
+                    failure_reason: Some(reason),
                 };
             }
 
             let (from_status, to_status) = match order.status.as_str() {
                 "处理中" => ("处理中", "待派发"),
                 _ => {
+                    let reason = format!("状态冲突：当前状态为{}，无法执行退回操作", order.status);
+                    insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                     return BatchProcessResult {
                         order_id: item.order_id,
                         success: false,
-                        failure_reason: Some(format!("状态冲突：当前状态为{}，无法执行退回操作", order.status)),
+                        failure_reason: Some(reason),
                     };
                 }
             };
 
             if let Some(v) = item.version {
                 if order.version != v {
+                    let reason = "版本冲突：数据已被他人修改".to_string();
+                    insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
                     return BatchProcessResult {
                         order_id: item.order_id,
                         success: false,
-                        failure_reason: Some("版本冲突：数据已被他人修改".to_string()),
+                        failure_reason: Some(reason),
                     };
                 }
             }
@@ -708,10 +925,7 @@ fn process_batch_item(
                 "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![item.order_id, auth.user_id, auth.user_info.role, "退回", from_status, to_status, "备件订购", return_reason, now],
             );
-            let _ = conn.execute(
-                "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, failure_reason, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![item.order_id, auth.user_id, auth.user_info.role, "退回", from_status, to_status, order.version, new_version, return_reason, now],
-            );
+            insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, "退回", Some(from_status), Some(to_status), old_version, Some(new_version), Some(return_reason), &now);
             let _ = conn.execute(
                 "INSERT INTO exception_reasons (order_id, reason_type, reason_detail, created_at) VALUES (?1, ?2, ?3, ?4)",
                 params![item.order_id, "退回", return_reason, now],

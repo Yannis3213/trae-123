@@ -1,4 +1,5 @@
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
+use serde_json::json;
 use std::fs;
 
 pub fn init_db(path: &str) -> Connection {
@@ -12,6 +13,7 @@ pub fn init_db(path: &str) -> Connection {
 
     create_tables(&conn);
     insert_demo_users(&conn);
+    insert_sample_orders(&conn);
 
     conn
 }
@@ -129,4 +131,177 @@ fn insert_demo_users(conn: &Connection) {
         &["jingli1", "123456", "售后经理", "王经理"],
     )
     .expect("Failed to insert demo user");
+}
+
+fn insert_sample_orders(conn: &Connection) {
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM spare_part_orders", [], |row| row.get(0))
+        .unwrap_or(0);
+
+    if count > 0 {
+        return;
+    }
+
+    let parts_normal = serde_json::json!([
+        {"part_name": "机油滤芯", "part_no": "BMW-OIL-001", "quantity": 2, "unit_price": 85.0, "remark": "原厂件"},
+        {"part_name": "空气滤芯", "part_no": "BMW-AIR-002", "quantity": 1, "unit_price": 120.0, "remark": "原厂件"}
+    ]).to_string();
+
+    let parts_shortage = serde_json::json!([
+        {"part_name": "变速箱油", "part_no": "AUDI-GEAR-003", "quantity": 5, "unit_price": 280.0, "remark": "需订购"},
+        {"part_name": "刹车盘", "part_no": "AUDI-BRAKE-004", "quantity": 2, "unit_price": 650.0, "remark": "缺货中"}
+    ]).to_string();
+
+    let parts_overdue = serde_json::json!([
+        {"part_name": "前保险杠", "part_no": "BENZ-BUMP-005", "quantity": 1, "unit_price": 3500.0, "remark": "需喷漆"},
+        {"part_name": "中网", "part_no": "BENZ-GRIL-006", "quantity": 1, "unit_price": 890.0, "remark": "镀铬款"}
+    ]).to_string();
+
+    let parts_return = serde_json::json!([
+        {"part_name": "火花塞", "part_no": "TOY-SPARK-007", "quantity": 4, "unit_price": 95.0, "remark": "铱金款"}
+    ]).to_string();
+
+    let now = chrono::Utc::now();
+    let future_10d = (now + chrono::Duration::days(10)).format("%Y-%m-%d").to_string();
+    let future_2d = (now + chrono::Duration::days(2)).format("%Y-%m-%d").to_string();
+    let past_3d = (now - chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
+    let past_1d = (now - chrono::Duration::days(1)).format("%Y-%m-%d %H:%M:%S").to_string();
+    let now_str = now.format("%Y-%m-%d %H:%M:%S").to_string();
+
+    conn.execute(
+        "INSERT INTO spare_part_orders (order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, deadline, version, remark, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        params![
+            "BJDD-20260610-0001", "待派发", "正常",
+            "陈先生", "宝马5系", "京B88888", "WBA5A5C55DF654321",
+            parts_normal, 290.0, "备件订购",
+            1, "服务顾问", 1, future_10d, 1,
+            "正常流转样例：月底集中订购",
+            "2026-06-10 09:00:00", "2026-06-10 09:00:00"
+        ],
+    ).expect("Failed to insert sample order 1");
+
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, created_at) VALUES (1, 1, '服务顾问', '发起', NULL, '待派发', '备件订购', '正常流转样例', '2026-06-10 09:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (1, 1, '服务顾问', '发起', NULL, '待派发', 0, 1, '2026-06-10 09:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO spare_part_orders (order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, deadline, version, remark, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        params![
+            "BJDD-20260611-0002", "处理中", "缺料",
+            "刘女士", "奥迪A6L", "京C66666", "LFV3A24G4D3012345",
+            parts_shortage, 2700.0, "到货验收",
+            2, "维修技师", 1, 2, future_2d, 2,
+            "缺料样例：变速箱油缺货，需等3天",
+            "2026-06-11 10:30:00", "2026-06-12 14:00:00"
+        ],
+    ).expect("Failed to insert sample order 2");
+
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, created_at) VALUES (2, 1, '服务顾问', '发起', NULL, '待派发', '备件订购', '缺料样例', '2026-06-11 10:30:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, evidence, created_at) VALUES (2, 2, '维修技师', '派发', '待派发', '处理中', '到货验收', '接单处理', '{\"arrival_status\":\"部分到货\",\"acceptance_result\":\"待补料\"}', '2026-06-12 14:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (2, 1, '服务顾问', '发起', NULL, '待派发', 0, 1, '2026-06-11 10:30:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (2, 2, '维修技师', '派发', '待派发', '处理中', 1, 2, '2026-06-12 14:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO exception_reasons (order_id, reason_type, reason_detail, resolved, created_at) VALUES (2, '缺料', '变速箱油型号不匹配，供应商缺货，预计3天后到货', 0, '2026-06-12 14:30:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO spare_part_orders (order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, deadline, version, remark, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        params![
+            "BJDD-20260608-0003", "处理中", "逾期",
+            "赵总", "奔驰E级", "京A99999", "LE4ZG4JB5EL123456",
+            parts_overdue, 4390.0, "到货验收",
+            2, "维修技师", 1, 2, past_3d, 2,
+            "逾期样例：前保险杠喷漆延误，已超期3天",
+            "2026-06-08 08:00:00", "2026-06-09 11:00:00"
+        ],
+    ).expect("Failed to insert sample order 3");
+
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, evidence, created_at) VALUES (3, 1, '服务顾问', '发起', NULL, '待派发', '备件订购', '逾期样例', '2026-06-08 08:00:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, evidence, created_at) VALUES (3, 2, '维修技师', '派发', '待派发', '处理中', '到货验收', '已接单', '{\"arrival_status\":\"全部到货\",\"acceptance_result\":\"合格\"}', '2026-06-09 11:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (3, 1, '服务顾问', '发起', NULL, '待派发', 0, 1, '2026-06-08 08:00:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (3, 2, '维修技师', '派发', '待派发', '处理中', 1, 2, '2026-06-09 11:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO exception_reasons (order_id, reason_type, reason_detail, resolved, created_at) VALUES (3, '逾期', '前保险杠喷漆工序延误，已超截止日期3天，责任人为李技师', 0, '2026-06-11 09:00:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO spare_part_orders (order_no, status, order_type, customer_name, vehicle_model, plate_number, vin, parts_list, total_amount, module, current_handler_id, current_handler_role, service_advisor_id, repair_tech_id, deadline, version, remark, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        params![
+            "BJDD-20260613-0004", "待派发", "退回",
+            "孙先生", "丰田凯美瑞", "京D55555", "LVGBH42K6DG987654",
+            parts_return, 380.0, "备件订购",
+            1, "服务顾问", 1, 2, future_10d, 3,
+            "退回补正样例：火花塞型号错误，已退回重新订购",
+            "2026-06-12 16:00:00", past_1d
+        ],
+    ).expect("Failed to insert sample order 4");
+
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, created_at) VALUES (4, 1, '服务顾问', '发起', NULL, '待派发', '备件订购', '退回补正样例', '2026-06-12 16:00:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, evidence, created_at) VALUES (4, 2, '维修技师', '派发', '待派发', '处理中', '到货验收', '{\"arrival_status\":\"全部到货\",\"acceptance_result\":\"合格\"}', '2026-06-13 09:00:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO order_processing_records (order_id, operator_id, operator_role, action, from_status, to_status, module, remark, created_at) VALUES (4, 2, '维修技师', '退回', '处理中', '待派发', '备件订购', '火花塞型号不对，需重新订购', '2026-06-13 15:30:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (4, 1, '服务顾问', '发起', NULL, '待派发', 0, 1, '2026-06-12 16:00:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, created_at) VALUES (4, 2, '维修技师', '派发', '待派发', '处理中', 1, 2, '2026-06-13 09:00:00')",
+        [],
+    ).ok();
+    conn.execute(
+        "INSERT INTO audit_logs (order_id, operator_id, operator_role, action, old_status, new_status, old_version, new_version, failure_reason, created_at) VALUES (4, 2, '维修技师', '退回', '处理中', '待派发', 2, 3, '火花塞型号错误，需退回补正', '2026-06-13 15:30:00')",
+        [],
+    ).ok();
+
+    conn.execute(
+        "INSERT INTO exception_reasons (order_id, reason_type, reason_detail, resolved, created_at) VALUES (4, '退回', '火花塞型号订购错误，原车为电阻型，订成铱金型，需退回补正', 0, '2026-06-13 15:30:00')",
+        [],
+    ).ok();
+
+    let _ = now_str;
 }

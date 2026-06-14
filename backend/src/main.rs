@@ -34,6 +34,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/api/auth/login", post(handlers::auth::login))
+        .route("/api/auth/switch-role", post(handlers::auth::switch_role))
         .route("/api/auth/me", get(handlers::auth::me))
         .route("/api/orders", post(handlers::orders::create_order).get(handlers::orders::list_orders))
         .route("/api/orders/export", get(handlers::orders::export_orders))

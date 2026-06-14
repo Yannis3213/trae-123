@@ -1,6 +1,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
+use std::fmt;
 
 #[derive(Debug)]
 pub enum AppError {
@@ -10,6 +11,25 @@ pub enum AppError {
     Conflict(String),
     Validation(String),
     Internal(String),
+}
+
+impl AppError {
+    pub fn message(&self) -> String {
+        match self {
+            AppError::Unauthorized => "未登录或登录已过期".to_string(),
+            AppError::Forbidden(msg) => msg.clone(),
+            AppError::NotFound => "备件订单不存在".to_string(),
+            AppError::Conflict(msg) => msg.clone(),
+            AppError::Validation(msg) => msg.clone(),
+            AppError::Internal(msg) => msg.clone(),
+        }
+    }
+}
+
+impl fmt::Display for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.message())
+    }
 }
 
 impl IntoResponse for AppError {

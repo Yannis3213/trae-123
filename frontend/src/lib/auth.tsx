@@ -15,7 +15,7 @@ interface AuthContextType {
   token: string | null
   login: (username: string, password: string) => Promise<void>
   logout: () => void
-  switchRole: (role: UserRole) => void
+  switchRole: (role: UserRole) => Promise<void>
   isAuthenticated: boolean
 }
 
@@ -76,13 +76,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('user')
   }, [])
 
-  const switchRole = useCallback((role: UserRole) => {
-    setUser((prev) => {
-      if (!prev) return prev
-      const updated = { ...prev, role }
-      localStorage.setItem('user', JSON.stringify(updated))
-      return updated
+  const switchRole = useCallback(async (role: UserRole) => {
+    const res = await fetch('http://localhost:8101/api/auth/switch-role', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
     })
+
+    if (!res.ok) {
+      let msg = '角色切换失败'
+      try {
+        const body = await res.json()
+        if (body.message) msg = body.message
+      } catch {}
+      throw new Error(msg)
+    }
+
+    const data = await res.json()
+    const u: UserInfo = {
+      id: data.user.id,
+      username: data.user.username,
+      role: data.user.role,
+      display_name: data.user.display_name,
+    }
+    const t = data.token
+    setToken(t)
+    setUser(u)
+    localStorage.setItem('token', t)
+    localStorage.setItem('user', JSON.stringify(u))
   }, [])
 
   return (

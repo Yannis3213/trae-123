@@ -131,9 +131,14 @@ export function Layout({ children }: { children: ReactNode }) {
                   {ROLES.map((role) => (
                     <button
                       key={role}
-                      onClick={() => {
-                        switchRole(role)
-                        setRoleOpen(false)
+                      onClick={async () => {
+                        try {
+                          await switchRole(role)
+                          setRoleOpen(false)
+                          window.location.reload()
+                        } catch (e) {
+                          alert(e instanceof Error ? e.message : '角色切换失败')
+                        }
                       }}
                       className={`w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center justify-between ${
                         user?.role === role
