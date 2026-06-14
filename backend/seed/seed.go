@@ -221,6 +221,21 @@ func seedKnowledgeRevisions(db *gorm.DB) error {
 			LastOperator:    "sm001",
 			LastOperateAt:   ptrTime(now.AddDate(0, 0, -5)),
 		},
+		{
+			RevisionNo:      "PI20240610006",
+			Title:           "批量导入-新品上架知识更新（已重试）",
+			Category:        "产品知识",
+			Description:     "新品上架 FAQ 模板（初次导入失败，已重试成功）",
+			Status:          models.StatusPendingDispatch,
+			Source:          models.SourceBatch,
+			BatchNo:         "BATCH20240610001",
+			CurrentHandler:  "",
+			Version:         1,
+			Priority:        "medium",
+			LastOpinion:     "重试批量导入成功",
+			LastOperator:    "qs001",
+			LastOperateAt:   ptrTime(now.AddDate(0, 0, -1)),
+		},
 	}
 
 	for i := range revisions {
@@ -620,15 +635,15 @@ func seedBatchData(db *gorm.DB) error {
 	batch := models.BatchImport{
 		BatchNo:      "BATCH20240610001",
 		Source:       "线下台账导入",
-		TotalCount:   5,
-		SuccessCount: 3,
+		TotalCount:   6,
+		SuccessCount: 4,
 		FailCount:    2,
 		Status:       models.BatchPartial,
 		ImportedBy:   "qs001",
 		ImportedAt:   &now,
 		FileName:     "知识修订单批量导入6月.xlsx",
 		Remark:       "6月份第一批批量导入",
-		DiffSummary:  "新增3条，冲突2条（重复单据号1条，状态冲突1条）",
+		DiffSummary:  "新增4条，冲突2条（重复单据号1条，状态冲突1条）；其中1条失败项已重试成功",
 	}
 	db.Create(&batch)
 
@@ -700,6 +715,22 @@ func seedBatchData(db *gorm.DB) error {
 			IsDuplicate: false,
 			IsConflict:  false,
 			Processed:   true,
+		},
+		{
+			BatchID:     batch.ID,
+			BatchNo:     batch.BatchNo,
+			LineNo:      6,
+			RevisionID:  revisionMap["PI20240610006"],
+			RevisionNo:  "PI20240610006",
+			Title:       "批量导入-新品上架知识更新（已重试）",
+			Category:    "产品知识",
+			Description: "新品上架 FAQ 模板（初次导入失败，已重试成功）",
+			Success:     true,
+			IsDuplicate: false,
+			IsConflict:  false,
+			Processed:   true,
+			Retried:     true,
+			RetryCount:  1,
 		},
 	}
 

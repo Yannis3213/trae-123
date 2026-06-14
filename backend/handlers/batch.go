@@ -351,12 +351,23 @@ func BatchUpdateStatus(c *gin.Context) {
 		}
 
 		if revision.CurrentHandler != "" && revision.CurrentHandler != username &&
-			(operationAction == models.ActionDispatch || targetStatus == models.StatusFeedbackPending || targetStatus == models.StatusRevisionPending) {
+			(operationAction == models.ActionDispatch || targetStatus == models.StatusFeedbackPending || targetStatus == models.StatusRevisionPending || targetStatus == models.StatusClosed) {
 			opItem.Success = false
 			opItem.FailReason = fmt.Sprintf("非当前处理人无权处理，当前处理人: %s", revision.CurrentHandler)
 			failCount++
 			middleware.LogException(models.ExceptionPermissionDenied, c,
 				fmt.Sprintf("批量变更非当前处理人: %s，处理人: %s vs %s", revision.RevisionNo, revision.CurrentHandler, username),
+				"批量变更拦截", &revision.ID, batchNo)
+			db.Create(&opItem)
+			continue
+		}
+
+		if middleware.CheckDuplicateSubmission(revision.ID, operationAction, username, revision.Version) {
+			opItem.Success = false
+			opItem.FailReason = fmt.Sprintf("重复提交，版本: %d", revision.Version)
+			failCount++
+			middleware.LogException(models.ExceptionDuplicateSubmit, c,
+				fmt.Sprintf("批量变更重复提交: %s，版本: %d，用户: %s", revision.RevisionNo, revision.Version, username),
 				"批量变更拦截", &revision.ID, batchNo)
 			db.Create(&opItem)
 			continue
@@ -506,6 +517,19 @@ func RetryBatchItem(c *gin.Context) {
 		"retried":     true,
 		"retry_count": batchItem.RetryCount + 1,
 	})
+
+	middleware.CreateProcessingRecord(
+		revision.ID,
+		models.ActionBatchImport,
+		"",
+		models.StatusPendingDispatch,
+		username,
+		"",
+		"重试批量导入成功",
+		"",
+		1,
+		utils.GetClientIP(c),
+	)
 
 	var batchModel models.BatchImport
 	db.Where("id = ?", batchItem.BatchID).First(&batchModel)

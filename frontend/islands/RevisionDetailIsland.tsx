@@ -142,6 +142,10 @@ export default function RevisionDetailIsland(props: { id: string }) {
       showMessage("error", "请提供修订内容");
       return;
     }
+    if (!formData.evidence) {
+      showMessage("error", "请提供证据材料");
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await submitRevision(revisionId, {
@@ -190,6 +194,10 @@ export default function RevisionDetailIsland(props: { id: string }) {
   const handleReturn = async () => {
     if (!formData.opinion) {
       showMessage("error", "请填写退回原因");
+      return;
+    }
+    if (!formData.evidence) {
+      showMessage("error", "请提供证据材料");
       return;
     }
     setSubmitting(true);
@@ -521,7 +529,7 @@ export default function RevisionDetailIsland(props: { id: string }) {
                   onInput={(e) => setFormData({ ...formData, content: (e.target as HTMLTextAreaElement).value })} placeholder="请详细描述内容修订结果" />
               </div>
               <div class="form-item">
-                <label class="form-label">证据材料</label>
+                <label class="form-label">证据材料 *</label>
                 <input type="text" class="form-input" value={formData.evidence}
                   onInput={(e) => setFormData({ ...formData, evidence: (e.target as HTMLInputElement).value })} placeholder="请提供修订依据或附件链接" />
               </div>
@@ -530,7 +538,7 @@ export default function RevisionDetailIsland(props: { id: string }) {
                 <textarea class="form-textarea" value={formData.opinion}
                   onInput={(e) => setFormData({ ...formData, opinion: (e.target as HTMLTextAreaElement).value })} />
               </div>
-              <div class="alert alert-info">当前版本 v{revision.version}，操作后版本号自动递增。</div>
+              <div class="alert alert-warning">该操作需要提供证据；当前版本 v{revision.version}。</div>
             </div>
             <div class="modal-footer">
               <button class="btn btn-default" onClick={() => setShowRevisionModal(false)}>取消</button>
@@ -574,11 +582,11 @@ export default function RevisionDetailIsland(props: { id: string }) {
                   onInput={(e) => setFormData({ ...formData, opinion: (e.target as HTMLTextAreaElement).value })} placeholder="请详细说明退回原因" />
               </div>
               <div class="form-item">
-                <label class="form-label">证据材料</label>
+                <label class="form-label">证据材料 *</label>
                 <input type="text" class="form-input" value={formData.evidence}
                   onInput={(e) => setFormData({ ...formData, evidence: (e.target as HTMLInputElement).value })} placeholder="退回依据说明" />
               </div>
-              <div class="alert alert-warning">退回后状态变为「已退回」，需对应处理人补正。当前版本 v{revision.version}。</div>
+              <div class="alert alert-warning">退回需要提供证据；退回后状态变为「已退回」，需对应处理人补正。当前版本 v{revision.version}。</div>
             </div>
             <div class="modal-footer">
               <button class="btn btn-default" onClick={() => setShowReturnModal(false)}>取消</button>

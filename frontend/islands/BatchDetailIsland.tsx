@@ -65,7 +65,7 @@ export default function BatchDetailIsland(props: { batchNo: string }) {
       <div class="card">
         <div class="card-header">
           <span class="card-title">批次详情 - {batch.batch_no}</span>
-          <button class="btn btn-sm btn-default" onClick={() => history.back()}>返回</button>
+          <button class="btn btn-sm btn-default" onClick={() => window.history.back()}>返回</button>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">

@@ -648,6 +648,14 @@ func ConfirmRevision(c *gin.Context) {
 		return
 	}
 
+	if revision.CurrentHandler != "" && revision.CurrentHandler != username {
+		middleware.LogException(models.ExceptionPermissionDenied, c,
+			fmt.Sprintf("用户 %s 不是当前处理人，无权发布确认，处理人: %s", username, revision.CurrentHandler),
+			"非当前处理人", &revision.ID, "")
+		utils.Error(c, 403, "您不是该单据的当前处理人")
+		return
+	}
+
 	oldStatus := revision.Status
 	newVersion := revision.Version + 1
 	now := time.Now()
