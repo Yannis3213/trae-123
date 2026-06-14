@@ -61,6 +61,7 @@ fn main() -> anyhow::Result<()> {
             archived_by INTEGER,
             archived_at TIMESTAMP,
             exception_reason TEXT,
+            reception_confirm_status TEXT,
             FOREIGN KEY (created_by) REFERENCES users(id),
             FOREIGN KEY (auditor_id) REFERENCES users(id),
             FOREIGN KEY (reviewed_by) REFERENCES users(id),
@@ -417,20 +418,172 @@ fn main() -> anyhow::Result<()> {
         params![record3_id, "BATCH_RETRY_FAILED", Some("REJECTED_AUDIT"), Some("REJECTED_AUDIT"), *register_id, "REGISTER", "批量重试失败：数据冲突，记录编号已存在"],
     )?;
 
+    let record8_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150008"],
+        |row| row.get(0),
+    )?;
+    let record9_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150009"],
+        |row| row.get(0),
+    )?;
+    let record5_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150005"],
+        |row| row.get(0),
+    )?;
+
+    conn.execute(
+        "UPDATE seed_records SET reception_confirm_status = 'CONFIRMED' WHERE id IN (?1, ?2, ?3)",
+        params![record5_id, record8_id, record9_id],
+    )?;
+
+    let record1_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150001"],
+        |row| row.get(0),
+    )?;
+    let record2_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150002"],
+        |row| row.get(0),
+    )?;
+    let record7_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150007"],
+        |row| row.get(0),
+    )?;
+
+    conn.execute(
+        "UPDATE seed_records SET reception_confirm_status = 'PENDING' WHERE id IN (?1, ?2, ?3, ?4)",
+        params![record1_id, record3_id, record4_id, record6_id],
+    )?;
+
+    let file_id1 = Uuid::new_v4().to_string();
+    let file_name1 = format!("{}_seed_input.jpg", file_id1);
+    let file_path1 = upload_dir.join(&file_name1);
+    std::fs::write(&file_path1, b"demo_seed_input_8_content")?;
+    conn.execute(
+        "INSERT INTO attachments (seed_record_id, evidence_type, file_name, file_path, file_size, uploaded_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![record8_id, "SEED_INPUT", file_name1, file_path1.to_string_lossy().to_string(), 102400i64, *pond_admin_id],
+    )?;
+
+    let file_id2 = Uuid::new_v4().to_string();
+    let file_name2 = format!("{}_seed_input.jpg", file_id2);
+    let file_path2 = upload_dir.join(&file_name2);
+    std::fs::write(&file_path2, b"demo_seed_input_9_content")?;
+    conn.execute(
+        "INSERT INTO attachments (seed_record_id, evidence_type, file_name, file_path, file_size, uploaded_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![record9_id, "SEED_INPUT", file_name2, file_path2.to_string_lossy().to_string(), 102400i64, *pond_admin_id],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record8_id, "BATCH_IMPORT", None, Some("DRAFT"), *register_id, "REGISTER", "批量导入创建-鲈鱼苗"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record9_id, "BATCH_IMPORT", None, Some("DRAFT"), *register_id, "REGISTER", "批量导入创建-黑鱼苗"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![record8_id, "MISSING_EVIDENCE", "缺少成活观察证据", "请水质工程师上传成活观察证据", "WATER_ENGINEER"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![record9_id, "MISSING_EVIDENCE", "缺少成活观察证据", "请水质工程师上传成活观察证据", "WATER_ENGINEER"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record8_id, "UPLOAD_ATTACHMENT", None, None, *pond_admin_id, "POND_ADMIN", "上传苗种入塘证据"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record9_id, "UPLOAD_ATTACHMENT", None, None, *pond_admin_id, "POND_ADMIN", "上传苗种入塘证据"],
+    )?;
+
+    let record1_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150001"],
+        |row| row.get(0),
+    )?;
+    let record2_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150002"],
+        |row| row.get(0),
+    )?;
+    let record7_id: i64 = conn.query_row(
+        "SELECT id FROM seed_records WHERE record_no = ?1",
+        ["MZ202406150007"],
+        |row| row.get(0),
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record1_id, "CREATE", None, Some("DRAFT"), *register_id, "REGISTER", "创建草稿-草鱼苗"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record2_id, "SUBMIT", Some("DRAFT"), Some("PENDING_AUDIT"), *register_id, "REGISTER", "提交审核-鲢鱼苗"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record7_id, "APPROVE", Some("PENDING_AUDIT"), Some("PENDING_REVIEW"), *audit_id, "AUDIT", "审核通过-罗非鱼苗"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO exception_reasons (seed_record_id, reason_type, description, required_action, responsible_role)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![record1_id, "MISSING_EVIDENCE", "缺少所有证据", "请先上传苗种入塘证据，再提交审核", "REGISTER"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO processing_records (seed_record_id, action, from_status, to_status, operator_id, operator_role, comment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![record3_id, "REJECT", Some("PENDING_AUDIT"), Some("REJECTED_AUDIT"), *audit_id, "AUDIT", "审核退回-鳙鱼苗：数量与实际不符"],
+    )?;
+
+    conn.execute(
+        "INSERT INTO audit_logs (user_id, user_role, action, resource_type, resource_id, old_value, new_value)
+         VALUES (?1, ?2, 'BATCH_APPROVE_PARTIAL', 'seed_record', NULL, NULL, ?3)",
+        params![*audit_id, "AUDIT", "批量审核部分成功：成功2条（MZ202406150002、MZ202406150007），失败3条，失败详情见处理记录。版本冲突：MZ202406150001 前端版本1与后端版本2冲突"],
+    )?;
+
     println!("\n=== 演示数据初始化完成 ===");
     println!("\n账号列表:");
     for (username, name, role, _) in &users {
         println!("  用户名: {:<12} 姓名: {:<20} 角色: {:<16} 密码: 123456", username, name, role);
     }
     println!("\n测试场景:");
-    println!("  ✅ 正常流转: 记录5 (已完整归档)");
-    println!("  ⚠️  缺材料: 记录6 (缺成活观察证据+水质工程师未处理)");
-    println!("  ⚠️  缺批次归档证据: 记录4 (缺批次归档证据，无法归档)");
+    println!("  ✅ 正常流转: 记录5 (已完整归档，接收确认: CONFIRMED)");
+    println!("  ⚠️  缺材料: 记录6 (缺成活观察证据+水质工程师未处理，接收确认: PENDING)");
+    println!("  ⚠️  缺批次归档证据: 记录4 (缺批次归档证据，无法归档，接收确认: PENDING)");
     println!("  ⏳ 超时待办: 记录4、7 (基地负责人待复核)");
-    println!("  ❌ 退回补正: 记录3 (审核退回)");
+    println!("  ❌ 退回补正: 记录3 (审核退回: 数量与实际不符，接收确认: PENDING)");
     println!("  🔄 状态冲突: 记录6 (EXCEPTION状态不可直接提交)");
-    println!("  🔄 版本冲突: 记录3 (批量处理时版本冲突演示)");
+    println!("  🔄 版本冲突: 记录1、3 (批量处理时版本冲突演示，接收确认: PENDING)");
     println!("  📦 批量审计: 批量处理/重试失败原因已记录到审计日志");
+    println!("  📋 离线台账: 记录8、9 (Excel批量导入，已传苗种入塘证据，接收确认: CONFIRMED)");
+    println!("  📋 证据摘要: 列表接口已返回三类证据 completeness 状态");
 
     Ok(())
 }

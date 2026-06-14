@@ -128,7 +128,23 @@ function SeedRecordsList() {
   };
 
   const hasEvidence = (record: SeedRecord, type: string) => {
-    return record.attachments?.some((a) => a.evidence_type === type);
+    return record.evidence_summary?.[type] ?? false;
+  };
+
+  const getMissingReasons = (record: SeedRecord) => {
+    const reasons: string[] = [];
+    if (!hasEvidence(record, "SEED_INPUT")) {
+      reasons.push("缺少苗种入塘证据");
+    }
+    if (!hasEvidence(record, "SURVIVAL_OBSERVATION")) {
+      reasons.push("缺少成活观察证据");
+    }
+    if (record.status === "PENDING_REVIEW" || record.status === "ARCHIVED") {
+      if (!hasEvidence(record, "BATCH_ARCHIVE")) {
+        reasons.push("缺少批次归档证据");
+      }
+    }
+    return reasons;
   };
 
   const getAvailableBatchActions = () => {
@@ -308,20 +324,27 @@ function SeedRecordsList() {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex gap-1">
-                            {["SEED_INPUT", "SURVIVAL_OBSERVATION", "BATCH_ARCHIVE"].map((type) => (
-                              <span
-                                key={type}
-                                className={`text-xs px-1.5 py-0.5 rounded ${
-                                  hasEvidence(record, type)
-                                    ? "bg-green-100 text-green-700"
-                                    : "bg-gray-100 text-gray-400"
-                                }`}
-                                title={EVIDENCE_LABELS[type as keyof typeof EVIDENCE_LABELS]}
-                              >
-                                {type === "SEED_INPUT" ? "入" : type === "SURVIVAL_OBSERVATION" ? "活" : "档"}
-                              </span>
-                            ))}
+                          <div className="space-y-1">
+                            <div className="flex gap-1">
+                              {["SEED_INPUT", "SURVIVAL_OBSERVATION", "BATCH_ARCHIVE"].map((type) => (
+                                <span
+                                  key={type}
+                                  className={`text-xs px-1.5 py-0.5 rounded ${
+                                    hasEvidence(record, type)
+                                      ? "bg-green-100 text-green-700"
+                                      : "bg-gray-100 text-gray-400"
+                                  }`}
+                                  title={EVIDENCE_LABELS[type as keyof typeof EVIDENCE_LABELS]}
+                                >
+                                  {type === "SEED_INPUT" ? "入" : type === "SURVIVAL_OBSERVATION" ? "活" : "档"}
+                                </span>
+                              ))}
+                            </div>
+                            {getMissingReasons(record).length > 0 && (
+                              <div className="text-xs text-red-500" title={getMissingReasons(record).join("\n")}>
+                                ⚠️ 缺{getMissingReasons(record).length}项
+                              </div>
+                            )}
                           </div>
                         </td>
                         <td className="px-4 py-3">

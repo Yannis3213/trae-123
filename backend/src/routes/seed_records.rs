@@ -167,6 +167,42 @@ pub fn list(
 
     let total: i64 = conn.query_row(&count_query, rusqlite::params_from_iter(count_params.iter()), |row| row.get(0))?;
 
+    if !items.is_empty() {
+        let record_ids: Vec<i64> = items.iter().map(|r| r.id).collect();
+        let placeholders: Vec<String> = record_ids.iter().map(|_| "?".to_string()).collect();
+        let ev_query = format!(
+            "SELECT seed_record_id, evidence_type, COUNT(*) as cnt FROM attachments 
+             WHERE seed_record_id IN ({}) GROUP BY seed_record_id, evidence_type",
+            placeholders.join(", ")
+        );
+
+        let mut ev_stmt = conn.prepare(&ev_query)?;
+        let ev_params: Vec<&dyn rusqlite::ToSql> = record_ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+        let ev_rows = ev_stmt.query_map(rusqlite::params_from_iter(ev_params.iter()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+        })?;
+
+        let mut ev_map: std::collections::HashMap<i64, std::collections::HashMap<String, bool>> = std::collections::HashMap::new();
+        for row in ev_rows {
+            if let Ok((rid, etype, cnt)) = row {
+                ev_map.entry(rid).or_insert_with(std::collections::HashMap::new).insert(etype, cnt > 0);
+            }
+        }
+
+        for r in &mut items {
+            let mut summary = std::collections::HashMap::new();
+            summary.insert("SEED_INPUT".to_string(), false);
+            summary.insert("SURVIVAL_OBSERVATION".to_string(), false);
+            summary.insert("BATCH_ARCHIVE".to_string(), false);
+            if let Some(ev) = ev_map.get(&r.id) {
+                for (k, v) in ev {
+                    summary.insert(k.clone(), *v);
+                }
+            }
+            r.evidence_summary = Some(summary);
+        }
+    }
+
     Ok(Json(ListResponse { items, total }))
 }
 
@@ -912,13 +948,38 @@ pub fn batch_process(
 
     {
         let tx = conn.unchecked_transaction()?;
-        let mut audit_details = String::new();
+        let mut success_records: Vec<String> = Vec::new();
+        let mut fail_details: Vec<String> = Vec::new();
         for r in &results {
-            if !r.success {
-                audit_details.push_str(&format!("\n- {}: {} - {}", r.record_no, r.error_code.as_deref().unwrap_or("unknown"), r.error_message.as_deref().unwrap_or("")));
+            if r.success {
+                success_records.push(r.record_no.clone());
+            } else {
+                let error_code = r.error_code.as_deref().unwrap_or("unknown_error");
+                let error_msg = r.error_message.as_deref().unwrap_or("");
+                let detail = match error_code {
+                    "version_conflict" => format!("\n- {}: version_conflict - {}", r.record_no, error_msg),
+                    "status_conflict" => format!("\n- {}: status_conflict - {}，状态冲突保留原值", r.record_no, error_msg),
+                    "permission_denied" => format!("\n- {}: permission_denied - {}", r.record_no, error_msg),
+                    "missing_evidence" => format!("\n- {}: missing_evidence - {}", r.record_no, error_msg),
+                    _ => format!("\n- {}: {} - {}", r.record_no, error_code, error_msg),
+                };
+                fail_details.push(detail);
             }
         }
-        record_audit(&tx, user.user.id, &user.user.role, "BATCH_PROCESS", Some("seed_record"), None, None, Some(&format!("批量{}: 成功{} 失败{}，失败详情:{}", req.action, success_count, failed_count, audit_details)))?;
+        let success_str = if success_records.is_empty() {
+            "无".to_string()
+        } else {
+            success_records.join("、")
+        };
+        let audit_msg = format!(
+            "批量{}: 成功{}条({}) 失败{}条，失败详情:{}",
+            req.action,
+            success_count,
+            success_str,
+            failed_count,
+            fail_details.join("")
+        );
+        record_audit(&tx, user.user.id, &user.user.role, "BATCH_PROCESS", Some("seed_record"), None, None, Some(&audit_msg))?;
         tx.commit()?;
     }
 
@@ -1169,15 +1230,28 @@ pub fn batch_retry(
         params![success_count, failed_count, batch_id],
     )?;
 
-    let mut retry_details: Vec<String> = results.iter()
-        .filter(|r| !r.success)
-        .map(|r| format!("\n- 行{} {}: {} - {}",
-            r.line_number.unwrap_or(0),
-            r.record_no,
-            r.conflict_type.as_deref().unwrap_or("unknown"),
-            r.error_message.as_deref().unwrap_or("")
-        ))
-        .collect();
+    let mut success_records: Vec<String> = Vec::new();
+    let mut retry_details: Vec<String> = Vec::new();
+    for r in &results {
+        if r.success {
+            success_records.push(r.record_no.clone());
+        } else {
+            let conflict_type = r.conflict_type.as_deref().unwrap_or("unknown");
+            let error_msg = r.error_message.as_deref().unwrap_or("");
+            let detail = match conflict_type {
+                "DUPLICATE_RECORD_NO" => format!("\n- 行{} {}: duplicate_conflict - {}", r.line_number.unwrap_or(0), r.record_no, error_msg),
+                "DATABASE_ERROR" => format!("\n- 行{} {}: database_error - {}", r.line_number.unwrap_or(0), r.record_no, error_msg),
+                _ => format!("\n- 行{} {}: {} - {}", r.line_number.unwrap_or(0), r.record_no, conflict_type, error_msg),
+            };
+            retry_details.push(detail);
+        }
+    }
+
+    let success_str = if success_records.is_empty() {
+        "无".to_string()
+    } else {
+        success_records.join("、")
+    };
 
     record_audit(
         &tx,
@@ -1188,9 +1262,10 @@ pub fn batch_retry(
         Some(batch_id),
         None,
         Some(&format!(
-            "{}: 重试成功{} 失败{}，失败详情:{}",
+            "{}: 重试成功{}条({}) 失败{}条，失败详情:{}",
             req.batch_no,
             success_count,
+            success_str,
             failed_count,
             retry_details.join("")
         )),
