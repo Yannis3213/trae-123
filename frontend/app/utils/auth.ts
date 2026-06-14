@@ -1,6 +1,7 @@
 import { post, get } from "./api";
 import { TOKEN_KEY, USER_KEY } from "./constants";
-import type { LoginRequest, LoginResponse, User, ApiResponse } from "./types";
+import type { LoginRequest, LoginResponse, User } from "./types";
+import { handleApiError } from "./api";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -42,31 +43,34 @@ export function isAuthenticated(): boolean {
   return !!getToken();
 }
 
-export async function login(data: LoginRequest): Promise<ApiResponse<LoginResponse>> {
+export async function login(data: LoginRequest): Promise<LoginResponse> {
   const response = await post<LoginResponse>("/auth/login", data);
-  if (response.code === 0 && response.data) {
-    setToken(response.data.access_token);
-    setCurrentUser(response.data.user);
+  if (response.access_token) {
+    setToken(response.access_token);
+    if (response.user) {
+      setCurrentUser(response.user);
+    }
   }
   return response;
 }
 
-export async function fetchCurrentUser(): Promise<ApiResponse<User>> {
+export async function fetchCurrentUser(): Promise<User> {
   const response = await get<User>("/auth/me");
-  if (response.code === 0 && response.data) {
-    setCurrentUser(response.data);
+  if (response && response.id) {
+    setCurrentUser(response);
   }
   return response;
 }
 
-export async function logout(): Promise<ApiResponse<null>> {
+export async function logout(): Promise<void> {
   try {
-    await post<null>("/auth/logout");
+    await post<void>("/auth/logout");
+  } catch {
+    // ignore error
   } finally {
     removeToken();
     removeCurrentUser();
   }
-  return { code: 0, message: "登出成功", data: null };
 }
 
 export function clearAuth(): void {

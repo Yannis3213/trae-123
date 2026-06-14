@@ -31,12 +31,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(cachedUser);
       }
 
-      const response = await fetchCurrentUser();
-      if (response.code === 0 && response.data) {
-        setUser(response.data);
-      } else {
-        clearAuth();
-        setUser(null);
+      try {
+        const userData = await fetchCurrentUser();
+        if (userData && userData.id) {
+          setUser(userData);
+        } else {
+          clearAuth();
+          setUser(null);
+        }
+      } catch {
+        if (cachedUser) {
+          setUser(cachedUser);
+        }
       }
     } catch {
       clearAuth();

@@ -210,6 +210,8 @@ class VisitorLedger(Base):
     visitor_phone = Column(String(20), nullable=False)
     host_department = Column(String(100))
     visit_date = Column(Date)
+    visit_start_time = Column(Time)
+    visit_end_time = Column(Time)
     visit_reason = Column(String(255))
 
     final_status = Column(String(30))

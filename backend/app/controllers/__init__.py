@@ -22,7 +22,7 @@ from app.services.visitor_service import VisitorService
 from app.services.state_service import StateService
 from app.services.batch_service import BatchImportService
 from app.services.permissions import (
-    Role, AppointmentStatus, Operation, ExceptionType,
+    Role, AppointmentStatus, Operation, ExceptionType, EvidenceType,
     can_operate, get_audit_status_labels
 )
 from app.middleware import get_current_user, require_any_role

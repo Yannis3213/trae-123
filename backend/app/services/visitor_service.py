@@ -251,16 +251,24 @@ class VisitorService:
         creator_id: int,
         creator_role: str
     ) -> VisitorAppointment:
+        from datetime import time as dt_time
         from app.services.batch_service import BatchImportService
 
         appointment_no = BatchImportService.generate_appointment_no()
+
+        data = dict(appointment_data)
+        for field in ["visit_start_time", "visit_end_time"]:
+            if field in data and data[field] and isinstance(data[field], str):
+                parts = data[field].split(":")
+                if len(parts) >= 2:
+                    data[field] = dt_time(hour=int(parts[0]), minute=int(parts[1]))
 
         appointment = VisitorAppointment(
             appointment_no=appointment_no,
             status=AppointmentStatus.DRAFT,
             version=1,
             created_by=creator_id,
-            **appointment_data
+            **data
         )
         db.add(appointment)
         await db.flush()
@@ -268,11 +276,13 @@ class VisitorService:
         ledger = VisitorLedger(
             appointment_id=appointment.id,
             appointment_no=appointment_no,
-            visitor_name=appointment_data["visitor_name"],
-            visitor_phone=appointment_data["visitor_phone"],
-            host_department=appointment_data["host_department"],
-            visit_date=appointment_data["visit_date"],
-            visit_reason=appointment_data["visit_reason"],
+            visitor_name=data.get("visitor_name", ""),
+            visitor_phone=data.get("visitor_phone", ""),
+            host_department=data.get("host_department", ""),
+            visit_date=data.get("visit_date"),
+            visit_start_time=data.get("visit_start_time"),
+            visit_end_time=data.get("visit_end_time"),
+            visit_reason=data.get("visit_reason", ""),
             final_status=AppointmentStatus.DRAFT
         )
         db.add(ledger)
@@ -289,6 +299,8 @@ class VisitorService:
         operator_id: int,
         operator_role: str
     ) -> Optional[VisitorAppointment]:
+        from datetime import time as dt_time
+
         query = select(VisitorAppointment).where(VisitorAppointment.id == appointment_id)
         result = await db.execute(query)
         appointment = result.scalar_one_or_none()
@@ -303,7 +315,14 @@ class VisitorService:
         if operator_role == Role.REGISTRAR and appointment.created_by != operator_id:
             raise ValueError("只能编辑自己创建的预约")
 
-        for key, value in update_data.items():
+        data = dict(update_data)
+        for field in ["visit_start_time", "visit_end_time"]:
+            if field in data and data[field] and isinstance(data[field], str):
+                parts = data[field].split(":")
+                if len(parts) >= 2:
+                    data[field] = dt_time(hour=int(parts[0]), minute=int(parts[1]))
+
+        for key, value in data.items():
             if hasattr(appointment, key) and key not in [
                 "id", "appointment_no", "status", "version",
                 "created_by", "created_at", "updated_at"
@@ -524,6 +543,8 @@ class VisitorService:
                 "visitor_phone": ledger.visitor_phone,
                 "host_department": ledger.host_department,
                 "visit_date": ledger.visit_date.isoformat() if ledger.visit_date else None,
+                "visit_start_time": ledger.visit_start_time.isoformat() if ledger.visit_start_time else None,
+                "visit_end_time": ledger.visit_end_time.isoformat() if ledger.visit_end_time else None,
                 "visit_reason": ledger.visit_reason,
                 "final_status": ledger.final_status,
                 "final_status_name": AppointmentStatus.get_status_name(ledger.final_status) if ledger.final_status else None,

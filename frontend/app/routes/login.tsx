@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Form } from "@remix-run/react";
+import { Form, useNavigate } from "@remix-run/react";
 import { Lock, User, Eye, EyeOff } from "lucide-react";
 import { login } from "~/utils/auth";
+import { handleApiError } from "~/utils/api";
 import type { LoginRequest } from "~/utils/types";
 
 export default function Login() {
+  const navigate = useNavigate();
   const [formData, setFormData] = useState<LoginRequest>({
     username: "",
     password: "",
@@ -20,11 +22,13 @@ export default function Login() {
 
     try {
       const response = await login(formData);
-      if (response.code !== 0) {
-        setError(response.message || "登录失败");
+      if (response.access_token) {
+        navigate("/");
+      } else {
+        setError("登录失败，请检查用户名和密码");
       }
-    } catch (err) {
-      setError("网络错误，请稍后重试");
+    } catch (err: any) {
+      setError(handleApiError(err).message || "网络错误，请稍后重试");
     } finally {
       setLoading(false);
     }

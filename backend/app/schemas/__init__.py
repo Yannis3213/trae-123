@@ -45,6 +45,8 @@ class VisitorAppointmentCreate(BaseSchema):
     host_name: str
     host_phone: Optional[str] = None
     visit_date: date
+    visit_start_time: str = Field(..., description="访问开始时间 HH:MM")
+    visit_end_time: str = Field(..., description="访问结束时间 HH:MM")
     visit_reason: str
     expected_arrival_time: Optional[str] = None
     visit_area: Optional[str] = None
@@ -64,6 +66,8 @@ class VisitorAppointmentUpdate(BaseSchema):
     host_name: Optional[str] = None
     host_phone: Optional[str] = None
     visit_date: Optional[date] = None
+    visit_start_time: Optional[str] = None
+    visit_end_time: Optional[str] = None
     visit_reason: Optional[str] = None
     expected_arrival_time: Optional[str] = None
     visit_area: Optional[str] = None

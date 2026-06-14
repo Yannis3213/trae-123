@@ -425,13 +425,23 @@ export default function AppointmentsRegistration() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">预计到达时间</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">访问开始时间 *</label>
                       <input
-                        type="text"
-                        value={formData.expected_arrival_time || ""}
-                        onChange={(e) => setFormData({ ...formData, expected_arrival_time: e.target.value })}
-                        placeholder="HH:mm"
+                        type="time"
+                        value={formData.visit_start_time || ""}
+                        onChange={(e) => setFormData({ ...formData, visit_start_time: e.target.value })}
                         className="input-field text-sm"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">访问结束时间 *</label>
+                      <input
+                        type="time"
+                        value={formData.visit_end_time || ""}
+                        onChange={(e) => setFormData({ ...formData, visit_end_time: e.target.value })}
+                        className="input-field text-sm"
+                        required
                       />
                     </div>
                     <div>

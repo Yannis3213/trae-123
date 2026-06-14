@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
-from app.models import VisitorAppointment, ProcessingRecord, Attachment
+from app.models import VisitorAppointment, ProcessingRecord, Attachment, VisitorLedger
 from app.services.permissions import (
     AppointmentStatus, can_transition, get_next_handler_role,
     calculate_deadline, check_evidence_completeness, is_overdue,
@@ -80,13 +80,20 @@ class StateService:
             AppointmentStatus.REJECTED,
             AppointmentStatus.CANCELLED
         ]:
-            missing_names = evidence_check["missing_evidence"]
-            return False, f"材料缺失：缺少 {'、'.join(missing_names)}", {
-                "error_type": ExceptionType.MISSING_MATERIALS,
-                "missing_evidence": evidence_check["missing_evidence"],
-                "required_evidence": evidence_check["required_evidence"],
-                "correction_role": Role.REGISTRAR
-            }
+            existing_evidence_types = set(
+                [att.evidence_type for att in (getattr(appointment, 'attachments', None) or []) if att.is_valid]
+            )
+            provided_set = set(evidence_types or [])
+            combined_evidence = list(provided_set | existing_evidence_types)
+            combined_check = check_evidence_completeness(combined_evidence, target_status)
+            if not combined_check["is_complete"]:
+                missing_names = combined_check["missing_evidence"]
+                return False, f"材料缺失：缺少 {'、'.join(missing_names)}，请先上传相应证据材料", {
+                    "error_type": ExceptionType.MISSING_MATERIALS,
+                    "missing_evidence": combined_check["missing_evidence"],
+                    "required_evidence": combined_check["required_evidence"],
+                    "correction_role": Role.REGISTRAR
+                }
 
         return True, None, None
 
@@ -150,6 +157,19 @@ class StateService:
             version=appointment.version
         )
         db.add(record)
+
+        ledger_query = select(VisitorLedger).where(VisitorLedger.appointment_id == appointment.id)
+        ledger_result = await db.execute(ledger_query)
+        ledger = ledger_result.scalar_one_or_none()
+        if ledger:
+            ledger.final_status = target_status
+            ledger.processing_result = AppointmentStatus.get_status_name(target_status)
+            if target_status == AppointmentStatus.RECEPTION_CONFIRMED:
+                ledger.reception_confirm_status = "CONFIRMED"
+            if target_status == AppointmentStatus.DEPARTURE_ARCHIVED:
+                ledger.departure_archive_status = "ARCHIVED"
+            if target_status in [AppointmentStatus.REJECTED, AppointmentStatus.CANCELLED, AppointmentStatus.OVERDUE]:
+                ledger.processing_result = AppointmentStatus.get_status_name(target_status)
 
         await db.flush()
         return appointment

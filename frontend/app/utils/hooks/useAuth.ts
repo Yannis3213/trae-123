@@ -1,17 +1,17 @@
-import { useAuthContext, type User, type UserRole } from "~/contexts/AuthContext";
+import { useAuth as useContextAuth, useUser, useRole } from "~/contexts/AuthContext";
 
 export function useAuth() {
-  const { user, token, isAuthenticated, currentRole, login, logout, switchRole } = useAuthContext();
+  const { user, loading, checkAuth, logout } = useContextAuth();
+  const role = useRole();
 
   return {
     user,
-    token,
-    isAuthenticated,
-    currentRole,
-    login,
+    isAuthenticated: !!user,
+    currentRole: role,
+    loading,
+    checkAuth,
     logout,
-    switchRole,
   };
 }
 
-export type { User, UserRole };
+export { useUser, useRole };
