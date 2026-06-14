@@ -1,4 +1,4 @@
-import { IsEnum, IsString, IsNotEmpty, IsOptional } from 'class-validator';
+import { IsEnum, IsString, IsNotEmpty, IsOptional, IsInt } from 'class-validator';
 import { ExceptionType } from '../../../entities';
 
 export class RejectHarvestDto {
@@ -13,4 +13,8 @@ export class RejectHarvestDto {
   @IsString()
   @IsOptional()
   remark?: string;
+
+  @IsInt()
+  @IsOptional()
+  version?: number;
 }

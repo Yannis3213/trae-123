@@ -1,4 +1,4 @@
-import { IsArray, IsString, IsOptional, IsNotEmpty } from 'class-validator';
+import { IsArray, IsString, IsOptional, IsNotEmpty, IsInt } from 'class-validator';
 
 export class PassHarvestDto {
   @IsArray()
@@ -8,4 +8,8 @@ export class PassHarvestDto {
   @IsString()
   @IsOptional()
   remark?: string;
+
+  @IsInt()
+  @IsOptional()
+  version?: number;
 }

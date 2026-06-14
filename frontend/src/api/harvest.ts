@@ -34,31 +34,33 @@ export const updateHarvest = (id: number, data: HarvestFormData & { version: num
   return request.put<HarvestRecord, HarvestRecord>(`/harvest/${id}`, data);
 };
 
-export const acceptHarvest = (id: number) => {
-  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/accept`);
+export const acceptHarvest = (id: number, version?: number) => {
+  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/accept`, { version });
 };
 
-export const passHarvest = (id: number, evidenceIds: number[], remark?: string) => {
+export const passHarvest = (id: number, evidenceIds: number[], version?: number, remark?: string) => {
   return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/pass`, {
     evidenceIds,
+    version,
     remark,
   });
 };
 
-export const rejectHarvest = (id: number, exceptionType: string, reason: string, remark?: string) => {
+export const rejectHarvest = (id: number, exceptionType: string, reason: string, version?: number, remark?: string) => {
   return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/reject`, {
     exceptionType,
     reason,
+    version,
     remark,
   });
 };
 
-export const reviewHarvest = (id: number, remark?: string) => {
-  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/review`, { remark });
+export const reviewHarvest = (id: number, version?: number, remark?: string) => {
+  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/review`, { version, remark });
 };
 
-export const resubmitHarvest = (id: number, remark?: string) => {
-  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/resubmit`, { remark });
+export const resubmitHarvest = (id: number, version?: number, remark?: string) => {
+  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/resubmit`, { version, remark });
 };
 
 export const getHarvestLogs = (id: number) => {
@@ -113,11 +115,13 @@ export const reviewRejectHarvest = (
   id: number,
   exceptionType: string,
   reason: string,
+  version?: number,
   remark?: string,
 ) => {
   return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/review-reject`, {
     exceptionType,
     reason,
+    version,
     remark,
   });
 };

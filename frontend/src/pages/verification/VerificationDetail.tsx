@@ -130,7 +130,7 @@ const VerificationDetail = () => {
       content: '确定要接取这条采收记录吗？',
       onOk: async () => {
         try {
-          await acceptHarvest(Number(id));
+          await acceptHarvest(Number(id), detail?.version);
           message.success('接单成功');
           loadDetail();
           loadLogs();
@@ -153,7 +153,7 @@ const VerificationDetail = () => {
     }
     setSubmitting(true);
     try {
-      await passHarvest(Number(id), selectedEvidenceIds, passRemark || '验收通过');
+      await passHarvest(Number(id), selectedEvidenceIds, detail?.version, passRemark || '验收通过');
       message.success('验收通过');
       setPassModalVisible(false);
       setSelectedEvidenceIds([]);
@@ -178,6 +178,7 @@ const VerificationDetail = () => {
         Number(id),
         values.exceptionType,
         values.reason,
+        detail?.version,
         values.remark
       );
       message.success('已退回补正');
@@ -209,6 +210,7 @@ const VerificationDetail = () => {
       await markAbnormal(Number(id), {
         exceptionType: abnormalType,
         reason: values.reason,
+        version: detail?.version,
         remark: values.remark,
       });
       message.success(abnormalType === 'LACK_OF_MATERIAL' ? '已标记缺料' : '已标记逾期');
@@ -281,10 +283,12 @@ const VerificationDetail = () => {
       ? HarvestStatusMap[record.fromStatus as HarvestStatus] || record.fromStatus
       : '-';
     const toStatus = HarvestStatusMap[record.toStatus as HarvestStatus] || record.toStatus;
+    const isBatchAction = record.action?.includes('批量');
 
     return (
       <div>
-        <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
+        <p style={{ fontWeight: isBatchAction ? 'bold' : 'bold', marginBottom: 4 }}>
+          {isBatchAction && <Tag color="blue" style={{ marginRight: 8 }}>批量操作</Tag>}
           {record.action}
         </p>
         <p style={{ color: '#666', marginBottom: 4 }}>
@@ -308,6 +312,34 @@ const VerificationDetail = () => {
         </p>
       </div>
     );
+  };
+
+  const renderCurrentHandler = () => {
+    const status = detail?.status;
+    const handler = detail?.currentHandler;
+
+    if (status === 'PENDING') {
+      if (!handler) {
+        return <span style={{ color: '#999' }}>待分配</span>;
+      }
+      return <span>{handler}</span>;
+    }
+    if (status === 'ACCEPTED') {
+      return <span style={{ color: '#1890ff', fontWeight: 'bold' }}>{handler}</span>;
+    }
+    if (status === 'LACK_OF_MATERIAL' || status === 'OVERDUE') {
+      return <span style={{ color: '#fa8c16' }}>{handler}</span>;
+    }
+    if (status === 'PASSED') {
+      return <span style={{ color: '#1890ff' }}>流转到合作社主任</span>;
+    }
+    if (status === 'RETURNED') {
+      return <span style={{ color: '#ff4d4f' }}>{handler}</span>;
+    }
+    if (status === 'REVIEWED' || status === 'ARCHIVED') {
+      return <span style={{ color: '#52c41a' }}>已完成</span>;
+    }
+    return <span>{handler || '-'}</span>;
   };
 
   if (!detail) return null;
@@ -376,7 +408,7 @@ const VerificationDetail = () => {
             {detail.quantity} {detail.unit}
           </Descriptions.Item>
           <Descriptions.Item label="田块位置">{detail.fieldLocation}</Descriptions.Item>
-          <Descriptions.Item label="当前处理人">{detail.currentHandler}</Descriptions.Item>
+          <Descriptions.Item label="当前处理人">{renderCurrentHandler()}</Descriptions.Item>
           <Descriptions.Item label="创建人">{detail.createdBy}</Descriptions.Item>
           <Descriptions.Item label="版本号">{detail.version}</Descriptions.Item>
           <Descriptions.Item label="备注" span={2}>

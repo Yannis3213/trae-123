@@ -10,17 +10,48 @@ import {
   Checkbox,
   Modal,
   message,
+  Descriptions,
+  List,
+  Collapse,
 } from 'antd';
-import { PlusOutlined, SearchOutlined, EyeOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, EyeOutlined, CloseCircleOutlined, CheckCircleOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
-import type { HarvestRecord, HarvestStatus } from '@/types';
+import type { HarvestRecord, HarvestStatus, BatchOperationResult } from '@/types';
 import { HarvestStatusMap, HarvestStatusColor } from '@/types';
 import { getHarvestList } from '@/api/harvest';
 import { useUserStore } from '@/store/userStore';
 
 const { Search } = Input;
 const { Option } = Select;
+
+const renderCurrentHandlerCell = (record: HarvestRecord) => {
+  const status = record.status;
+  const handler = record.currentHandler;
+
+  if (status === 'PENDING') {
+    if (!handler) {
+      return <span style={{ color: '#999' }}>待分配</span>;
+    }
+    return <span>{handler}</span>;
+  }
+  if (status === 'ACCEPTED') {
+    return <span>农技员: {handler}</span>;
+  }
+  if (status === 'LACK_OF_MATERIAL' || status === 'OVERDUE') {
+    return <span style={{ color: '#fa8c16' }}>农技员: {handler}(异常中)</span>;
+  }
+  if (status === 'PASSED') {
+    return <span style={{ color: '#1890ff' }}>待主任复核</span>;
+  }
+  if (status === 'RETURNED') {
+    return <span style={{ color: '#ff4d4f' }}>退回: {handler}</span>;
+  }
+  if (status === 'REVIEWED' || status === 'ARCHIVED') {
+    return <span style={{ color: '#52c41a' }}>已完成</span>;
+  }
+  return <span>{handler || '-'}</span>;
+};
 
 const HarvestList = () => {
   const navigate = useNavigate();
@@ -33,6 +64,8 @@ const HarvestList = () => {
   const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
   const [batchModalVisible, setBatchModalVisible] = useState(false);
   const [batchAction, setBatchAction] = useState<{ type: string; label: string }>({ type: '', label: '' });
+  const [lastBatchResult, setLastBatchResult] = useState<BatchOperationResult | null>(null);
+  const [batchResultExpanded, setBatchResultExpanded] = useState(true);
 
   useEffect(() => {
     loadData();
@@ -98,7 +131,8 @@ const HarvestList = () => {
       title: '当前处理人',
       dataIndex: 'currentHandler',
       key: 'currentHandler',
-      width: 100,
+      width: 140,
+      render: (_, record) => renderCurrentHandlerCell(record),
     },
     {
       title: '状态',
@@ -108,6 +142,13 @@ const HarvestList = () => {
       render: (val: HarvestStatus) => (
         <Tag color={HarvestStatusColor[val]}>{HarvestStatusMap[val]}</Tag>
       ),
+    },
+    {
+      title: '版本',
+      dataIndex: 'version',
+      key: 'version',
+      width: 70,
+      render: (val: number) => <Tag color="purple">V{val}</Tag>,
     },
     {
       title: '操作',
@@ -218,6 +259,75 @@ const HarvestList = () => {
               </>
             )}
           </Space>
+        </Card>
+      )}
+
+      {lastBatchResult && (
+        <Card style={{ marginBottom: 16 }} size="small"
+          title={
+            <Space>
+              <span>最近批量操作结果</span>
+              <Tag color="blue">总 {lastBatchResult.total}</Tag>
+              <Tag color="green">成功 {lastBatchResult.successCount}</Tag>
+              <Tag color="red">失败 {lastBatchResult.failCount}</Tag>
+            </Space>
+          }
+          extra={
+            <Button
+              type="text"
+              size="small"
+              icon={<DeleteOutlined />}
+              onClick={() => setLastBatchResult(null)}
+            >
+              清除
+            </Button>
+          }
+        >
+          <Collapse
+            activeKey={batchResultExpanded ? ['details'] : []}
+            onChange={(keys) => setBatchResultExpanded(Array.isArray(keys) && keys.length > 0)}
+            ghost
+          >
+            <Collapse.Panel header="查看详细结果" key="details">
+              <List
+                size="small"
+                dataSource={lastBatchResult.results}
+                renderItem={(item) => (
+                  <List.Item>
+                    <List.Item.Meta
+                      avatar={
+                        item.success ? (
+                          <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 18 }} />
+                        ) : (
+                          <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 18 }} />
+                        )
+                      }
+                      title={
+                        <Space>
+                          <span style={{ fontWeight: 'bold' }}>{item.recordNo || `#${item.recordId}`}</span>
+                          <Tag color={item.success ? 'success' : 'error'}>
+                            {item.success ? '成功' : '失败'}
+                          </Tag>
+                        </Space>
+                      }
+                      description={
+                        <Space direction="vertical" size={0}>
+                          {item.fromStatus && item.toStatus && (
+                            <span style={{ color: '#666', fontSize: 12 }}>
+                              {HarvestStatusMap[item.fromStatus as HarvestStatus] || item.fromStatus} → {HarvestStatusMap[item.toStatus as HarvestStatus] || item.toStatus}
+                            </span>
+                          )}
+                          <span style={{ color: item.success ? '#666' : '#ff4d4f', fontSize: 12 }}>
+                            {item.message}
+                          </span>
+                        </Space>
+                      }
+                    />
+                  </List.Item>
+                )}
+              />
+            </Collapse.Panel>
+          </Collapse>
         </Card>
       )}
 

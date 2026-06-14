@@ -18,6 +18,7 @@ import {
 import { CreateHarvestDto } from './dto/create-harvest.dto';
 import { UpdateHarvestDto } from './dto/update-harvest.dto';
 import { QueryHarvestDto } from './dto/query-harvest.dto';
+import { AcceptHarvestDto } from './dto/accept-harvest.dto';
 import { PassHarvestDto } from './dto/pass-harvest.dto';
 import { RejectHarvestDto } from './dto/reject-harvest.dto';
 import { ResubmitHarvestDto } from './dto/resubmit-harvest.dto';
@@ -160,7 +161,7 @@ export class HarvestService {
     return updated;
   }
 
-  async accept(id: number, user: User) {
+  async accept(id: number, dto: AcceptHarvestDto, user: User) {
     if (user.role !== UserRole.AGRONOMIST) {
       throw new ForbiddenException('只有农技员可以接单');
     }
@@ -172,6 +173,13 @@ export class HarvestService {
 
     if (record.status !== HarvestStatus.PENDING) {
       throw new BadRequestException('当前状态不允许接单');
+    }
+
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
+    }
+    if (record.status === HarvestStatus.PENDING && record.currentHandler && record.currentHandler !== '' && record.currentHandler !== user.name) {
+      throw new BadRequestException(`该记录已被「${record.currentHandler}」接单，请刷新列表后重试`);
     }
 
     const fromStatus = record.status;
@@ -202,6 +210,13 @@ export class HarvestService {
 
     if (!dto.evidenceIds || dto.evidenceIds.length === 0) {
       throw new BadRequestException('验收通过必须上传至少一个证据附件');
+    }
+
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
+    }
+    if (record.currentHandler && record.currentHandler !== user.name) {
+      throw new BadRequestException(`该记录由「${record.currentHandler}」承接，只有承接人可以验收`);
     }
 
     const evidenceAttachments = await this.attachmentRepository.findByIds(dto.evidenceIds);
@@ -245,6 +260,16 @@ export class HarvestService {
 
     if (record.status !== HarvestStatus.ACCEPTED && record.status !== HarvestStatus.PASSED) {
       throw new BadRequestException('当前状态不允许退回');
+    }
+
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
+    }
+    if (record.status === HarvestStatus.ACCEPTED && record.currentHandler && record.currentHandler !== user.name) {
+      throw new BadRequestException(`该记录由「${record.currentHandler}」承接，只有承接人可以退回`);
+    }
+    if (record.status === HarvestStatus.PASSED) {
+      throw new BadRequestException('该记录已验收通过，只有合作社主任在复核环节可退回');
     }
 
     const fromStatus = record.status;
@@ -291,6 +316,10 @@ export class HarvestService {
       throw new BadRequestException('当前状态不允许复核');
     }
 
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
+    }
+
     const fromStatus = record.status;
     record.status = HarvestStatus.REVIEWED;
     record.version += 1;
@@ -314,6 +343,10 @@ export class HarvestService {
 
     if (record.status !== HarvestStatus.PASSED) {
       throw new BadRequestException('当前状态不允许复核退回');
+    }
+
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
     }
 
     const fromStatus = record.status;
@@ -362,6 +395,10 @@ export class HarvestService {
 
     if (record.createdBy !== user.name) {
       throw new ForbiddenException('只有创建者可以重新提交');
+    }
+
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
     }
 
     const fromStatus = record.status;
@@ -572,6 +609,13 @@ export class HarvestService {
       throw new BadRequestException('当前状态不允许标记异常');
     }
 
+    if (dto.version !== undefined && record.version !== dto.version) {
+      throw new BadRequestException(`版本冲突：当前页面版本(${dto.version})已过期，最新版本(${record.version})，请刷新后重试`);
+    }
+    if (record.currentHandler && record.currentHandler !== user.name) {
+      throw new BadRequestException(`该记录由「${record.currentHandler}」承接，只有承接人可以标记异常`);
+    }
+
     const targetStatus = ExceptionTypeStatusMap[dto.exceptionType];
     if (!targetStatus) {
       throw new BadRequestException('该异常类型不能用于标记异常状态');
@@ -631,6 +675,29 @@ export class HarvestService {
         if (record.status !== HarvestStatus.PENDING) {
           failCount++;
           const failMessage = '当前状态不允许接单';
+          await this.createLog(
+            recordId,
+            '批量接单失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量接单失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量接单失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
+          continue;
+        }
+
+        if (record.currentHandler && record.currentHandler !== '' && record.currentHandler !== user.name) {
+          failCount++;
+          const failMessage = `该记录已被「${record.currentHandler}」接单`;
           await this.createLog(
             recordId,
             '批量接单失败',
@@ -729,6 +796,29 @@ export class HarvestService {
         if (record.status !== HarvestStatus.ACCEPTED) {
           failCount++;
           const failMessage = '当前状态不允许验收';
+          await this.createLog(
+            recordId,
+            '批量验收失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量验收失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量验收失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
+          continue;
+        }
+
+        if (record.currentHandler && record.currentHandler !== user.name) {
+          failCount++;
+          const failMessage = `该记录由「${record.currentHandler}」承接，只有承接人可以验收`;
           await this.createLog(
             recordId,
             '批量验收失败',
@@ -856,6 +946,52 @@ export class HarvestService {
         if (record.status !== HarvestStatus.ACCEPTED && record.status !== HarvestStatus.PASSED) {
           failCount++;
           const failMessage = '当前状态不允许退回';
+          await this.createLog(
+            recordId,
+            '批量退回失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量退回失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量退回失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
+          continue;
+        }
+
+        if (record.status === HarvestStatus.ACCEPTED && record.currentHandler && record.currentHandler !== user.name) {
+          failCount++;
+          const failMessage = `该记录由「${record.currentHandler}」承接，只有承接人可以退回`;
+          await this.createLog(
+            recordId,
+            '批量退回失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量退回失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量退回失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
+          continue;
+        }
+
+        if (record.status === HarvestStatus.PASSED) {
+          failCount++;
+          const failMessage = '该记录已验收通过，只有合作社主任在复核环节可退回';
           await this.createLog(
             recordId,
             '批量退回失败',

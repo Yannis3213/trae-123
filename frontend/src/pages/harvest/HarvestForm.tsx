@@ -71,6 +71,7 @@ const HarvestForm = () => {
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [addForm] = Form.useForm();
   const [tempFile, setTempFile] = useState<UploadFile | null>(null);
+  const [currentVersion, setCurrentVersion] = useState<number>(1);
 
   const isEdit = !!id;
 
@@ -96,6 +97,7 @@ const HarvestForm = () => {
           harvestDate: dayjs(record.harvestDate),
         });
         setSavedRecordId(Number(id));
+        setCurrentVersion(record.version || 1);
       }
     } catch (error) {
       console.error('加载详情失败:', error);
@@ -218,7 +220,7 @@ const HarvestForm = () => {
       let recordId = savedRecordId;
 
       if (isEdit) {
-        await updateHarvest(Number(id), { ...formData, version: 1 });
+        await updateHarvest(Number(id), { ...formData, version: currentVersion });
         message.success('保存成功');
         recordId = Number(id);
       } else {

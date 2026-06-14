@@ -333,6 +333,7 @@ export interface CreateAttachmentData {
 export interface MarkAbnormalData {
   exceptionType: string;
   reason: string;
+  version?: number;
   remark?: string;
 }
 

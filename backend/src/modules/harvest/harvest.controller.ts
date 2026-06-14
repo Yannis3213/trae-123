@@ -3,6 +3,7 @@ import { HarvestService } from './harvest.service';
 import { CreateHarvestDto } from './dto/create-harvest.dto';
 import { UpdateHarvestDto } from './dto/update-harvest.dto';
 import { QueryHarvestDto } from './dto/query-harvest.dto';
+import { AcceptHarvestDto } from './dto/accept-harvest.dto';
 import { PassHarvestDto } from './dto/pass-harvest.dto';
 import { RejectHarvestDto } from './dto/reject-harvest.dto';
 import { ResubmitHarvestDto } from './dto/resubmit-harvest.dto';
@@ -90,8 +91,8 @@ export class HarvestController {
 
   @Post(':id/accept')
   @Roles(UserRole.AGRONOMIST)
-  accept(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: User) {
-    return this.harvestService.accept(id, user);
+  accept(@Param('id', ParseIntPipe) id: number, @Body() dto: AcceptHarvestDto, @CurrentUser() user: User) {
+    return this.harvestService.accept(id, dto, user);
   }
 
   @Post(':id/pass')

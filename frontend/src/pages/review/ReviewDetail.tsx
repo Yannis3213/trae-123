@@ -127,7 +127,7 @@ const ReviewDetail = () => {
     try {
       const values = await passForm.validateFields();
       setSubmitting(true);
-      await reviewHarvest(Number(id), values.remark);
+      await reviewHarvest(Number(id), detail?.version, values.remark);
       message.success('复核通过');
       setPassModalVisible(false);
       loadDetail();
@@ -154,6 +154,7 @@ const ReviewDetail = () => {
         Number(id),
         values.exceptionType,
         values.reason,
+        detail?.version,
         values.remark
       );
       message.success('已退回');
@@ -226,10 +227,12 @@ const ReviewDetail = () => {
       ? HarvestStatusMap[record.fromStatus as HarvestStatus] || record.fromStatus
       : '-';
     const toStatus = HarvestStatusMap[record.toStatus as HarvestStatus] || record.toStatus;
+    const isBatchAction = record.action?.includes('批量');
 
     return (
       <div>
-        <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
+        <p style={{ fontWeight: isBatchAction ? 'bold' : 'bold', marginBottom: 4 }}>
+          {isBatchAction && <Tag color="blue" style={{ marginRight: 8 }}>批量操作</Tag>}
           {record.action}
         </p>
         <p style={{ color: '#666', marginBottom: 4 }}>
@@ -253,6 +256,34 @@ const ReviewDetail = () => {
         </p>
       </div>
     );
+  };
+
+  const renderCurrentHandler = () => {
+    const status = detail?.status;
+    const handler = detail?.currentHandler;
+
+    if (status === 'PASSED') {
+      return <span style={{ color: '#1890ff' }}>合作社主任复核中</span>;
+    }
+    if (status === 'RETURNED') {
+      return <span style={{ color: '#ff4d4f' }}>{handler}</span>;
+    }
+    if (status === 'REVIEWED' || status === 'ARCHIVED') {
+      return <span style={{ color: '#52c41a' }}>已完成</span>;
+    }
+    if (status === 'PENDING') {
+      if (!handler) {
+        return <span style={{ color: '#999' }}>待分配</span>;
+      }
+      return <span>{handler}</span>;
+    }
+    if (status === 'ACCEPTED') {
+      return <span style={{ color: '#1890ff', fontWeight: 'bold' }}>{handler}</span>;
+    }
+    if (status === 'LACK_OF_MATERIAL' || status === 'OVERDUE') {
+      return <span style={{ color: '#fa8c16' }}>{handler}</span>;
+    }
+    return <span>{handler || '-'}</span>;
   };
 
   if (!detail) return null;
@@ -307,7 +338,7 @@ const ReviewDetail = () => {
             {detail.quantity} {detail.unit}
           </Descriptions.Item>
           <Descriptions.Item label="田块位置">{detail.fieldLocation}</Descriptions.Item>
-          <Descriptions.Item label="当前处理人">{detail.currentHandler}</Descriptions.Item>
+          <Descriptions.Item label="当前处理人">{renderCurrentHandler()}</Descriptions.Item>
           <Descriptions.Item label="创建人">{detail.createdBy}</Descriptions.Item>
           <Descriptions.Item label="版本号">{detail.version}</Descriptions.Item>
           <Descriptions.Item label="备注" span={2}>
