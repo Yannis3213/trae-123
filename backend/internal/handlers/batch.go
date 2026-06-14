@@ -338,6 +338,7 @@ func BatchProcess(c echo.Context) error {
 		}
 
 		nextStatus := getNextStatus(role, currentStatus)
+		nextHandler := getNextHandler(role, currentStatus)
 		newVersion := currentVersion + 1
 
 		tx, err := db.Begin()
@@ -350,10 +351,12 @@ func BatchProcess(c echo.Context) error {
 
 		updateSQL := `UPDATE transfers SET
 			status = ?, current_handler = ?, budget_check_result = ?,
+			salary_adjustment_remark = ?, confirmation_remark = ?,
 			updated_at = ?, version = ?, return_reason = ''
 			WHERE id = ? AND version = ?`
 
-		updateResult, err := tx.Exec(updateSQL, nextStatus, userName, req.BudgetCheckResult,
+		updateResult, err := tx.Exec(updateSQL, nextStatus, nextHandler, req.BudgetCheckResult,
+			req.SalaryAdjustmentRemark, req.ConfirmationRemark,
 			now.Format(time.RFC3339), newVersion, transferID, currentVersion)
 		if err != nil {
 			tx.Rollback()
@@ -833,6 +836,9 @@ func GetBatchAudit(c echo.Context) error {
 		allNotes = append(allNotes, getAuditNotes(db, tid)...)
 		allExceptions = append(allExceptions, getExceptionReasons(db, tid)...)
 	}
+
+	batchLevelNotes := getAuditNotes(db, batchID)
+	allNotes = append(allNotes, batchLevelNotes...)
 
 	return successResponse(c, map[string]interface{}{
 		"batchId":           batchID,

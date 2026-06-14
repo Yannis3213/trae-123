@@ -460,6 +460,7 @@ func ProcessTransfer(c echo.Context) error {
 	}
 
 	nextStatus := getNextStatus(role, currentStatus)
+	nextHandler := getNextHandler(role, currentStatus)
 	now := time.Now()
 	newVersion := currentVersion + 1
 
@@ -475,7 +476,7 @@ func ProcessTransfer(c echo.Context) error {
 		correction_reason = ?, updated_at = ?, version = ?, return_reason = ''
 		WHERE id = ? AND version = ?`
 
-	_, err = tx.Exec(updateSQL, nextStatus, userName, req.PreviousHandlerResult,
+	_, err = tx.Exec(updateSQL, nextStatus, nextHandler, req.PreviousHandlerResult,
 		req.BudgetCheckResult, req.SalaryAdjustmentRemark, req.ConfirmationRemark,
 		req.CorrectionReason, now.Format(time.RFC3339), newVersion, id, currentVersion)
 	if err != nil {

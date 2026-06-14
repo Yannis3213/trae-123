@@ -543,7 +543,7 @@ export class BatchResults extends LitElement {
                     <div class="summary-label">成功</div>
                   </div>
                   <div class="summary-card failed">
-                    <div class="summary-number failed">${this.batchResults.failedCount || 0}</div>
+                    <div class="summary-number failed">${this.batchResults.failCount || 0}</div>
                     <div class="summary-label">失败</div>
                   </div>
                   <div class="summary-card pending">
@@ -637,7 +637,7 @@ export class BatchResults extends LitElement {
                         <th>异动类型</th>
                         <th>生效日期</th>
                         <th>处理状态</th>
-                        <th>异动状态</th>
+                        <th>异动ID</th>
                         <th>结果说明</th>
                       </tr>
                     </thead>

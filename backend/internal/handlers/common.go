@@ -116,6 +116,22 @@ func isFinalSyncStep(role string, currentStatus string) bool {
 	return role == models.RoleHRBP && currentStatus == models.StatusApproved
 }
 
+func getNextHandler(role string, currentStatus string) string {
+	if currentStatus == models.StatusReturned {
+		return ""
+	}
+	switch role {
+	case models.RolePersonnel:
+		return "薪酬主管"
+	case models.RoleCompensation:
+		return "HRBP负责人"
+	case models.RoleHRBP:
+		return ""
+	default:
+		return ""
+	}
+}
+
 func getStatusDisplayName(status string) string {
 	switch status {
 	case models.StatusPending:
