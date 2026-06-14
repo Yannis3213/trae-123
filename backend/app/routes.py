@@ -15,6 +15,7 @@ from .models import (
     EXCEPTION_DUPLICATE_SUBMIT, EXCEPTION_PERMISSION_DENIED,
     WARNING_NORMAL, WARNING_WARNING, WARNING_OVERDUE,
     ACTION_SUBMIT, ACTION_APPROVE, ACTION_RETURN, ACTION_REVIEW, ACTION_SYNC, ACTION_CORRECT,
+    ACTION_EXCEPTION_RESOLVE,
     ACTION_NAMES
 )
 
@@ -427,6 +428,22 @@ def approve_verification(analysis_id):
             'missing_evidence': evidence_check['missing_categories'],
         }), 422
     update_warning_status(analysis)
+    if analysis.is_overdue:
+        exception = ExceptionReason(
+            analysis_id=analysis.id,
+            exception_type=EXCEPTION_OVERDUE,
+            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_OVERDUE],
+            description='过程核验时检测到单据已逾期，已拦截，无法通过核验。',
+            user_id=user.id,
+        )
+        db.session.add(exception)
+        db.session.commit()
+        return jsonify({
+            'error': EXCEPTION_OVERDUE,
+            'error_type': EXCEPTION_OVERDUE,
+            'message': '该单据已逾期，无法核验通过。请先处理逾期问题。',
+            'exception_id': exception.id,
+        }), 422
     is_overdue_before = analysis.is_overdue
     managers = User.query.filter_by(role=ROLE_MANAGER).all()
     if not managers:
@@ -708,12 +725,28 @@ def sync_analysis(analysis_id):
             'message': '发电分析单不存在'
         }), 404
     user = g.current_user
+    data = request.get_json() or {}
+    client_version = data.get('version')
+    if client_version is not None and client_version != analysis.version:
+        return jsonify({
+            'error': EXCEPTION_VERSION_CONFLICT,
+            'error_type': EXCEPTION_VERSION_CONFLICT,
+            'message': f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}。请刷新页面后重试。',
+        }), 409
     if analysis.status != STATUS_APPROVED:
         return jsonify({
             'error': EXCEPTION_STATUS_CONFLICT,
             'error_type': EXCEPTION_STATUS_CONFLICT,
             'message': f'只有"审核通过"状态的单据才能同步归档，当前状态：{analysis.status}'
         }), 409
+    evidence_check = check_evidence_logic(analysis_id)
+    if not evidence_check['has_all_evidence']:
+        return jsonify({
+            'error': EXCEPTION_MISSING_EVIDENCE,
+            'error_type': EXCEPTION_MISSING_EVIDENCE,
+            'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法同步归档。',
+            'missing_evidence': evidence_check['missing_categories'],
+        }), 422
     if analysis.is_overdue:
         exception = ExceptionReason(
             analysis_id=analysis.id,
@@ -727,7 +760,7 @@ def sync_analysis(analysis_id):
         return jsonify({
             'error': EXCEPTION_OVERDUE,
             'error_type': EXCEPTION_OVERDUE,
-            'message': '该单据已逾期，无法同步归档。',
+            'message': '该单据已逾期，无法同步归档。请先处理逾期问题。',
             'exception_id': exception.id,
         }), 422
     old_version = analysis.version
@@ -748,7 +781,7 @@ def sync_analysis(analysis_id):
         new_handler_id=None,
         version_before=old_version,
         version_after=analysis.version,
-        comment='同步归档',
+        comment=data.get('comment', '同步归档'),
         processing_time=processing_time,
     )
     db.session.add(record)
@@ -1284,16 +1317,37 @@ def resolve_exception(analysis_id, exception_id):
                 'error_type': EXCEPTION_PERMISSION_DENIED,
                 'message': '只有当前处理人可以处理退回异常'
             }), 403
+    old_version = analysis.version
+    analysis.version = old_version + 1
     exception.resolved = True
     exception.resolved_at = datetime.utcnow()
     exception.resolved_by = user.id
     exception.resolution_note = resolution_note
+    processing_time = datetime.utcnow()
+    record = ProcessingRecord(
+        analysis_id=analysis.id,
+        node=analysis.current_node,
+        node_name=NODE_NAMES.get(analysis.current_node, analysis.current_node),
+        action=ACTION_EXCEPTION_RESOLVE,
+        action_name=ACTION_NAMES[ACTION_EXCEPTION_RESOLVE],
+        user_id=user.id,
+        previous_status=analysis.status,
+        new_status=analysis.status,
+        previous_handler_id=analysis.current_handler_id,
+        new_handler_id=analysis.current_handler_id,
+        version_before=old_version,
+        version_after=analysis.version,
+        comment=f'解决[{exception.exception_type_name}]：{resolution_note}',
+        processing_time=processing_time,
+    )
+    db.session.add(record)
+    db.session.flush()
     audit = AuditNote(
         analysis_id=analysis.id,
         user_id=user.id,
         note_type='exception_resolve',
         content=f'解决异常[{exception.exception_type_name}]：{resolution_note}',
-        reference_record_id=exception.processing_record_id,
+        reference_record_id=record.id,
     )
     db.session.add(audit)
     db.session.commit()

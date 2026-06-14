@@ -97,7 +97,7 @@ export default function AnalysisDetail() {
         setActionLoading(false);
         return;
       } else if (action === 'sync') {
-        result = await api.syncAnalysis(analysis.id);
+        result = await api.syncAnalysis(analysis.id, commonData);
       }
       if (result) {
         setAnalysis((result as any).analysis);

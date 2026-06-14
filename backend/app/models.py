@@ -40,6 +40,7 @@ ACTION_RETURN = 'return'
 ACTION_REVIEW = 'review'
 ACTION_SYNC = 'sync'
 ACTION_CORRECT = 'correct'
+ACTION_EXCEPTION_RESOLVE = 'exception_resolve'
 
 ACTION_NAMES = {
     ACTION_SUBMIT: '提交登记',
@@ -48,6 +49,7 @@ ACTION_NAMES = {
     ACTION_REVIEW: '复核通过',
     ACTION_SYNC: '同步归档',
     ACTION_CORRECT: '补正提交',
+    ACTION_EXCEPTION_RESOLVE: '异常处理',
 }
 
 class User(db.Model):

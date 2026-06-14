@@ -5,12 +5,14 @@ interface FetchOptions extends RequestInit {
 }
 
 async function fetchApi<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
-  const { requireAuth = true, headers, ...rest } = options;
+  const { requireAuth = true, headers, body, ...rest } = options;
   const requestHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
     ...(headers as Record<string, string>),
   };
-  if (requireAuth) {
+  if (!(body instanceof FormData)) {
+    requestHeaders['Content-Type'] = 'application/json';
+  }
+  if (requireAuth && !requestHeaders['X-User-Id']) {
     const userId = localStorage.getItem('userId');
     if (userId) {
       requestHeaders['X-User-Id'] = userId;
@@ -18,7 +20,8 @@ async function fetchApi<T>(endpoint: string, options: FetchOptions = {}): Promis
   }
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...rest,
-    headers: requestHeaders,
+    body,
+    headers: Object.keys(requestHeaders).length > 0 ? requestHeaders : undefined,
     credentials: 'include',
   });
   const data = await response.json().catch(() => ({}));
@@ -111,9 +114,10 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  syncAnalysis: (id: number) =>
+  syncAnalysis: (id: number, data?: { comment?: string; version?: number }) =>
     fetchApi(`/analyses/${id}/sync`, {
       method: 'POST',
+      body: JSON.stringify(data || {}),
     }),
 
   batchProcess: (data: {
@@ -130,15 +134,9 @@ export const api = {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('category', category);
-    const userId = localStorage.getItem('userId');
-    const headers: Record<string, string> = {};
-    if (userId) {
-      headers['X-User-Id'] = userId;
-    }
     return fetchApi(`/analyses/${id}/attachments`, {
       method: 'POST',
       body: formData,
-      headers: headers as any,
     });
   },
 
