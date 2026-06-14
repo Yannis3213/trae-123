@@ -274,7 +274,7 @@ const ListPage: React.FC = () => {
       title: '操作',
       key: 'actions',
       width: 100,
-      fixed: 'right',
+      fixed: 'right' as const,
       render: (_: any, record: ExceptionOrder) => (
         <Space>
           <Tooltip title="查看详情">

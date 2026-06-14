@@ -56,7 +56,7 @@ const RootContent: React.FC = () => {
           </Dropdown>
         )
       },
-      { type: 'divider' },
+      { type: 'divider' as const },
       {
         key: 'logout',
         icon: <LogoutOutlined />,

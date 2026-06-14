@@ -3,9 +3,7 @@ const dayjs = require('dayjs');
 const { getDb } = require('../db');
 const {
   authMiddleware,
-  validateStatusTransition,
-  validateRoleForAction,
-  validateEvidenceComplete
+  validateAll
 } = require('../middleware/auth');
 const {
   STATUS,
@@ -18,37 +16,10 @@ const { enrichOrder, buildOrderQuery } = require('../utils/order-utils');
 const router = new Router({ prefix: '/api/batch' });
 
 function validateSingleOrder(db, order, action, to_status, version, user, remark) {
-  const errors = [];
-
-  if (version === undefined) {
-    errors.push('缺少版本号');
-  } else if (version !== order.version) {
-    errors.push(`版本冲突：当前版本 ${order.version}，提交版本 ${version}`);
-  }
-
-  if (!validateRoleForAction(user.role, action, order.status)) {
-    errors.push(`角色 [${ROLE_NAMES[user.role]}] 无法在 [${STATUS_NAMES[order.status]}] 状态下执行此操作`);
-  }
-
-  if (to_status && to_status !== order.status) {
-    if (!validateStatusTransition(order.status, to_status)) {
-      errors.push(`无法从 [${STATUS_NAMES[order.status]}] 转换到 [${STATUS_NAMES[to_status]}]`);
-    }
-  }
-
-  if ((action === ACTIONS.CLOSE || action === ACTIONS.REVIEW) && order.status !== STATUS.CLOSED) {
-    const evidenceCheck = validateEvidenceComplete(order.id);
-    if (!evidenceCheck.complete) {
-      errors.push(`证据链不完整，缺少: ${evidenceCheck.missing.join('、')}`);
-    }
-  }
+  const errors = validateAll(db, order, action, to_status, version, user, true);
 
   if (action === ACTIONS.RETURN && (!remark || remark.length < 10)) {
     errors.push('退回原因至少需要10个字符');
-  }
-
-  if (order.status === STATUS.CLOSED) {
-    errors.push('已关闭的异常单无法再操作');
   }
 
   return errors;

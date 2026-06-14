@@ -4,9 +4,7 @@ const { getDb } = require('../db');
 const {
   authMiddleware,
   permissionMiddleware,
-  validateStatusTransition,
-  validateRoleForAction,
-  validateEvidenceComplete
+  validateAll
 } = require('../middleware/auth');
 const {
   STATUS,
@@ -343,45 +341,21 @@ router.put('/:id/action', authMiddleware, async (ctx) => {
     return;
   }
 
-  if (version === undefined || version !== order.version) {
-    ctx.status = 409;
+  const validationErrors = validateAll(db, order, action, to_status, version, user, false);
+  if (validationErrors.length > 0) {
+    const errorMsg = validationErrors.join('；');
+    if (errorMsg.includes('版本冲突') || errorMsg.includes('版本号')) {
+      ctx.status = 409;
+    } else if (errorMsg.includes('角色') || errorMsg.includes('无权') || errorMsg.includes('处理人')) {
+      ctx.status = 403;
+    } else {
+      ctx.status = 400;
+    }
     ctx.body = {
-      error: '版本冲突',
-      details: `当前版本为 ${order.version}，您提交的版本为 ${version}，请刷新页面后重试`
+      error: '操作校验失败',
+      details: errorMsg
     };
     return;
-  }
-
-  if (!validateRoleForAction(user.role, action, order.status)) {
-    ctx.status = 403;
-    ctx.body = {
-      error: '无权执行此操作',
-      details: `当前角色 [${ROLE_NAMES[user.role]}] 无法在 [${STATUS_NAMES[order.status]}] 状态下执行此操作`
-    };
-    return;
-  }
-
-  if (to_status && to_status !== order.status) {
-    if (!validateStatusTransition(order.status, to_status)) {
-      ctx.status = 400;
-      ctx.body = {
-        error: '状态转换不合法',
-        details: `无法从 [${STATUS_NAMES[order.status]}] 转换到 [${STATUS_NAMES[to_status]}]`
-      };
-      return;
-    }
-  }
-
-  if ((action === ACTIONS.CLOSE || action === ACTIONS.REVIEW) && order.status !== STATUS.CLOSED) {
-    const evidenceCheck = validateEvidenceComplete(order.id);
-    if (!evidenceCheck.complete) {
-      ctx.status = 400;
-      ctx.body = {
-        error: '证据链不完整，无法关闭',
-        details: `缺少以下证据: ${evidenceCheck.missing.join('、')}`
-      };
-      return;
-    }
   }
 
   if (action === ACTIONS.RETURN && (!remark || remark.length < 10)) {
@@ -390,12 +364,6 @@ router.put('/:id/action', authMiddleware, async (ctx) => {
       error: '退回原因不能为空',
       details: '退回原因至少需要10个字符，请详细说明需要补充的内容'
     };
-    return;
-  }
-
-  if (order.status === STATUS.CLOSED) {
-    ctx.status = 400;
-    ctx.body = { error: '已关闭的异常单无法再进行操作' };
     return;
   }
 

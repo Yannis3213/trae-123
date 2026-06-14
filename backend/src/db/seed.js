@@ -77,9 +77,11 @@ const demoOrders = [
     exception_level: EXCEPTION_LEVELS.NORMAL,
     description: '运输途中电子产品外包装破损，内物疑似受潮',
     status: STATUS.PENDING_DISPATCH,
-    due_date: dayjs().add(3, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    current_handler: null,
+    due_date: dayjs().add(5, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 1
   },
   {
     transport_order_no: generateTransportNo(2),
@@ -89,9 +91,10 @@ const demoOrders = [
     description: '生鲜食品运输延误超过48小时，存在变质风险',
     status: STATUS.PROCESSING,
     current_handler: '李审核',
-    due_date: dayjs().add(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    due_date: dayjs().add(3, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 2
   },
   {
     transport_order_no: generateTransportNo(3),
@@ -103,7 +106,8 @@ const demoOrders = [
     current_handler: '李审核',
     due_date: dayjs().subtract(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 2
   },
   {
     transport_order_no: generateTransportNo(4),
@@ -112,9 +116,11 @@ const demoOrders = [
     exception_level: EXCEPTION_LEVELS.NORMAL,
     description: '实际收货数量与运单不符，少3箱瓷砖',
     status: STATUS.RETURNED,
+    current_handler: '张登记',
     due_date: dayjs().add(5, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 3
   },
   {
     transport_order_no: generateTransportNo(5),
@@ -123,10 +129,12 @@ const demoOrders = [
     exception_level: EXCEPTION_LEVELS.URGENT,
     description: '药品冷链运输温度超标，部分药品可能失效',
     status: STATUS.CLOSED,
+    current_handler: '王复核',
     due_date: dayjs().subtract(5, 'day').format('YYYY-MM-DD HH:mm:ss'),
     actual_close_date: dayjs().subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 4
   },
   {
     transport_order_no: generateTransportNo(6),
@@ -135,9 +143,11 @@ const demoOrders = [
     exception_level: EXCEPTION_LEVELS.NORMAL,
     description: '双11期间运力紧张，配送延迟24小时',
     status: STATUS.PENDING_DISPATCH,
-    due_date: dayjs().add(7, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    current_handler: null,
+    due_date: dayjs().add(2, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 1
   },
   {
     transport_order_no: generateTransportNo(7),
@@ -149,7 +159,8 @@ const demoOrders = [
     current_handler: '李审核',
     due_date: dayjs().subtract(3, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 2
   },
   {
     transport_order_no: generateTransportNo(8),
@@ -158,13 +169,25 @@ const demoOrders = [
     exception_level: EXCEPTION_LEVELS.NORMAL,
     description: '运输车辆被交通管制扣押，需协调处理',
     status: STATUS.PENDING_DISPATCH,
-    due_date: dayjs().add(2, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    current_handler: null,
+    due_date: dayjs().add(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
-    creator_name: '张登记'
+    creator_name: '张登记',
+    version: 1
   }
 ];
 
 const seedTransaction = db.transaction(() => {
+  console.log('清空现有数据...');
+  db.prepare('DELETE FROM audit_notes').run();
+  db.prepare('DELETE FROM attachments').run();
+  db.prepare('DELETE FROM evidence_chain').run();
+  db.prepare('DELETE FROM exception_reasons').run();
+  db.prepare('DELETE FROM processing_records').run();
+  db.prepare('DELETE FROM exception_orders').run();
+  db.prepare('DELETE FROM users').run();
+  db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('users', 'exception_orders', 'exception_reasons', 'attachments', 'processing_records', 'audit_notes', 'evidence_chain')").run();
+
   console.log('开始插入用户数据...');
   const insertUser = db.prepare(`
     INSERT INTO users (username, password, real_name, role, department, phone)
@@ -189,7 +212,7 @@ const seedTransaction = db.transaction(() => {
       order_no, transport_order_no, customer_name, exception_type,
       exception_level, description, status, current_handler,
       creator_id, creator_name, due_date, actual_close_date, version
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   demoOrders.forEach((order, index) => {
@@ -206,7 +229,8 @@ const seedTransaction = db.transaction(() => {
       order.creator_id,
       order.creator_name,
       order.due_date,
-      order.actual_close_date
+      order.actual_close_date,
+      order.version || 1
     );
     console.log(`✓ 异常单 ${orderNo} 创建成功，状态: ${order.status}`);
   });
@@ -261,9 +285,14 @@ const seedTransaction = db.transaction(() => {
     ) VALUES (?, ?, ?, ?, ?)
   `);
 
-  insertReason.run(5, 'temperature', '冷链车温控设备故障', '承运商B', 2);
+  insertReason.run(1, 'package', '外包装质量不合格，运输途中挤压破损', '包装供应商A', 2);
   insertReason.run(2, 'traffic', '高速公路交通事故拥堵', '不可抗力', 2);
-  insertReason.run(3, 'theft', '途中仓库被盗', '仓储服务商C', 2);
+  insertReason.run(3, 'theft', '途中仓库被盗，监控显示内部人员作案', '仓储服务商C', 2);
+  insertReason.run(4, 'loading', '仓库出库清点错误，少装3箱', '仓储服务商D', 2);
+  insertReason.run(5, 'temperature', '冷链车温控设备故障，温度超标8小时', '承运商B', 2);
+  insertReason.run(6, 'capacity', '双11订单暴增，临时运力不足', '调度中心', 2);
+  insertReason.run(7, 'crime', '司机勾结不法分子，集装箱被调包', '司机+承运商E', 2);
+  insertReason.run(8, 'regulation', '交通管制，禁止危险品车辆通行', '政府部门', 2);
 
   console.log('\n开始插入证据链...');
   const insertEvidence = db.prepare(`
@@ -272,6 +301,30 @@ const seedTransaction = db.transaction(() => {
       is_complete, completed_at, operator_id, operator_name
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
+
+  insertEvidence.run(
+    1, EVIDENCE_STAGES.DETENTION, 'photo', '外包装破损照片2张，现场验货记录',
+    1, dayjs().subtract(1, 'hour').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
+  );
+
+  insertEvidence.run(
+    2, EVIDENCE_STAGES.DETENTION, 'photo', '到货照片显示生鲜产品外观尚可，需进一步检测',
+    1, dayjs().subtract(1, 'day').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
+  );
+  insertEvidence.run(
+    2, EVIDENCE_STAGES.LIABILITY, 'traffic_report', '交警事故认定书，非我方责任',
+    1, dayjs().format('YYYY-MM-DD HH:mm:ss'), 2, '李审核'
+  );
+
+  insertEvidence.run(
+    3, EVIDENCE_STAGES.DETENTION, 'police_report', '报警回执，已立案调查',
+    1, dayjs().subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
+  );
+
+  insertEvidence.run(
+    4, EVIDENCE_STAGES.DETENTION, 'photo', '到货现场照片，显示实收数量',
+    1, dayjs().subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
+  );
 
   insertEvidence.run(
     5, EVIDENCE_STAGES.DETENTION, 'photo', '现场照片3张，显示药品包装完好但温度记录仪超标',
@@ -287,17 +340,22 @@ const seedTransaction = db.transaction(() => {
   );
 
   insertEvidence.run(
-    2, EVIDENCE_STAGES.DETENTION, 'photo', '到货照片显示生鲜产品外观尚可，需进一步检测',
-    1, dayjs().subtract(1, 'day').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
-  );
-  insertEvidence.run(
-    2, EVIDENCE_STAGES.LIABILITY, 'traffic_report', '交警事故认定书，非我方责任',
-    1, dayjs().format('YYYY-MM-DD HH:mm:ss'), 2, '李审核'
+    6, EVIDENCE_STAGES.DETENTION, 'note', '运力紧张情况说明，调度中心确认',
+    1, dayjs().subtract(30, 'minute').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
   );
 
   insertEvidence.run(
-    3, EVIDENCE_STAGES.DETENTION, 'police_report', '报警回执，已立案调查',
-    1, dayjs().subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
+    7, EVIDENCE_STAGES.DETENTION, 'police_report', '集装箱失踪报案回执，警方已介入',
+    1, dayjs().subtract(4, 'day').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
+  );
+  insertEvidence.run(
+    7, EVIDENCE_STAGES.LIABILITY, 'report', '初步调查报告，怀疑司机监守自盗',
+    1, dayjs().subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'), 2, '李审核'
+  );
+
+  insertEvidence.run(
+    8, EVIDENCE_STAGES.DETENTION, 'traffic_notice', '交通管制通知书，扣押时间72小时',
+    1, dayjs().subtract(2, 'hour').format('YYYY-MM-DD HH:mm:ss'), 1, '张登记'
   );
 
   console.log('\n开始插入附件...');
@@ -320,8 +378,13 @@ const seedTransaction = db.transaction(() => {
     ) VALUES (?, ?, ?, ?, ?)
   `);
 
-  insertAudit.run(5, 'review_note', '客户对赔付方案满意，无后续投诉', 3, '王复核');
-  insertAudit.run(4, 'return_note', '需要补充：1）客户签字的破损确认单 2）仓库出库称重记录 3）司机现场照片', 2, '李审核');
+  insertAudit.run(5, 'review_note', '客户对赔付方案满意，无后续投诉。已完成所有证据归档，同意关闭。', 3, '王复核');
+  insertAudit.run(5, 'supplement_note', '已补充第三方质检报告，确认药品失效比例30%。', 2, '李审核');
+  insertAudit.run(4, 'return_note', '需要补充：1）客户签字的破损确认单 2）仓库出库称重记录 3）司机现场照片。请登记员尽快补正。', 2, '李审核');
+  insertAudit.run(3, 'overdue_note', '此单已逾期1天，请李审核加快处理进度，客户已催单3次。', 6, '孙经理');
+  insertAudit.run(7, 'overdue_note', '此单已逾期3天，属重大异常，已上报总经理，要求每日汇报进展。', 6, '孙经理');
+  insertAudit.run(2, 'process_note', '已联系客户解释情况，客户表示理解，同意延长处理时间2天。', 4, '赵客服');
+  insertAudit.run(6, 'dispatch_note', '此单涉及电商大促客户，建议优先派发，避免影响平台评分。', 5, '钱调度');
 });
 
 try {
