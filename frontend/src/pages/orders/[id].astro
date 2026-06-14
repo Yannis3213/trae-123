@@ -1,0 +1,75 @@
+---
+import '../../styles/globals.css';
+
+const title = '菜品上新单详情 - 餐饮连锁总部菜品上新单校验系统';
+---
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{title}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.1/dist/tailwind.min.css">
+</head>
+<body class="min-h-screen bg-gray-50">
+  <div id="root"></div>
+
+  <script>
+    const token = localStorage.getItem('auth_token');
+    if (!token) {
+      window.location.href = '/login';
+    }
+  </script>
+
+  <script client:load>
+    import React, { useEffect, useState } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import Layout from '../../components/Layout';
+    import OrderDetail from '../../components/OrderDetail';
+    import { useAuthStore } from '../../store/authStore';
+
+    function App() {
+      const { checkAuth, isLoading } = useAuthStore();
+      const [authChecked, setAuthChecked] = useState(false);
+      const [orderId, setOrderId] = useState(null);
+
+      useEffect(() => {
+        const init = async () => {
+          const isAuth = await checkAuth();
+          if (!isAuth) {
+            window.location.href = '/login';
+          }
+          
+          const pathParts = window.location.pathname.split('/');
+          const id = pathParts[pathParts.length - 1];
+          setOrderId(id);
+          
+          setAuthChecked(true);
+        };
+        init();
+      }, []);
+
+      if (!authChecked || isLoading || !orderId) {
+        return (
+          <div className="min-h-screen flex items-center justify-center">
+            <div className="text-center">
+              <div className="spinner mx-auto mb-4"></div>
+              <p className="text-gray-500">加载中...</p>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <Layout activeTab="orders">
+          <OrderDetail orderId={orderId} />
+        </Layout>
+      );
+    }
+
+    const root = createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

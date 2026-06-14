@@ -1,0 +1,270 @@
+import { OrderRepository } from '../repositories/order.repository.js';
+import { UserRepository } from '../repositories/user.repository.js';
+import { AuthService } from './auth.service.js';
+import { DishOrder, OrderStatus, Priority, BatchProcessRequest, BatchProcessResult, BatchResultItem, ExceptionType } from '../types/index.js';
+import { v4 as uuidv4 } from 'uuid';
+
+export class OrderService {
+  private orderRepository = new OrderRepository();
+  private userRepository = new UserRepository();
+  private authService = new AuthService();
+
+  private generateOrderNo(): string {
+    const date = new Date();
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+    return `DISH-${year}${month}-${random}`;
+  }
+
+  getOrders(filters?: {
+    status?: OrderStatus;
+    priority?: Priority;
+    handlerId?: string;
+    creatorId?: string;
+    deadlineFrom?: string;
+    deadlineTo?: string;
+    keyword?: string;
+  }): DishOrder[] {
+    return this.orderRepository.findAll(filters);
+  }
+
+  getOrderDetail(id: string): {
+    order: DishOrder;
+    records: any[];
+    attachments: any[];
+    exceptions: any[];
+  } | null {
+    const order = this.orderRepository.findById(id);
+    if (!order) return null;
+
+    return {
+      order,
+      records: this.orderRepository.getRecords(id),
+      attachments: this.orderRepository.getAttachments(id),
+      exceptions: this.orderRepository.getExceptions(id),
+    };
+  }
+
+  createOrder(data: Partial<DishOrder>, userId: string, userName: string): DishOrder {
+    const orderNo = this.generateOrderNo();
+    
+    return this.orderRepository.create({
+      order_no: orderNo,
+      title: data.title || `菜品上新-${orderNo}`,
+      status: 'DRAFT' as OrderStatus,
+      priority: data.priority || 'MEDIUM' as Priority,
+      creator_id: userId,
+      creator_name: userName,
+      current_handler_id: userId,
+      current_handler_name: userName,
+      deadline: data.deadline,
+      dish_name: data.dish_name,
+      dish_category: data.dish_category,
+      recipe: data.recipe,
+      dish_image: data.dish_image,
+      cost_price: data.cost_price,
+      sale_price: data.sale_price,
+      gross_margin: data.gross_margin,
+      promotion_strategy: data.promotion_strategy,
+      store_scope: data.store_scope,
+      launch_date: data.launch_date,
+      sale_period: data.sale_period,
+      import_batch_id: data.import_batch_id,
+    });
+  }
+
+  updateOrder(id: string, data: Partial<DishOrder>, userId: string): DishOrder | null {
+    const order = this.orderRepository.findById(id);
+    if (!order) return null;
+
+    if (order.status === 'ARCHIVED') {
+      this.orderRepository.addException({
+        order_id: id,
+        type: 'STATUS_CONFLICT',
+        message: '已归档单据不允许修改',
+        operator_id: userId,
+        resolved: false,
+      });
+      return null;
+    }
+
+    return this.orderRepository.update(id, data);
+  }
+
+  processAction(
+    id: string,
+    action: 'SUBMIT' | 'VERIFY' | 'REVIEW' | 'REJECT',
+    userId: string,
+    userName: string,
+    userRole: string,
+    remark?: string
+  ): { success: boolean; order?: DishOrder; message?: string; errorType?: ExceptionType } {
+    const order = this.orderRepository.findById(id);
+    if (!order) {
+      return { success: false, message: '单据不存在', errorType: 'DATA_CONFLICT' };
+    }
+
+    const nextStatus = this.authService.getNextStatus(order.status, action);
+    if (!nextStatus) {
+      this.orderRepository.addException({
+        order_id: id,
+        type: 'STATUS_CONFLICT',
+        message: `当前状态"${order.status}"不允许执行"${action}"操作`,
+        operator_id: userId,
+        resolved: false,
+      });
+      return { success: false, message: `当前状态不允许执行此操作`, errorType: 'STATUS_CONFLICT' };
+    }
+
+    const evidenceCheck = this.authService.validateEvidence(id, action, this.orderRepository);
+    if (!evidenceCheck.valid) {
+      this.orderRepository.addException({
+        order_id: id,
+        type: 'MISSING_EVIDENCE',
+        message: evidenceCheck.message || '缺少必要证据',
+        operator_id: userId,
+        resolved: false,
+      });
+      return { success: false, message: evidenceCheck.message, errorType: 'MISSING_EVIDENCE' };
+    }
+
+    const nextHandler = this.authService.getNextHandler(order.status, action);
+    let newHandlerId = order.current_handler_id;
+    let newHandlerName = order.current_handler_name;
+
+    if (nextHandler) {
+      const handlers = this.userRepository.findByRole(nextHandler.role);
+      if (handlers.length > 0) {
+        newHandlerId = handlers[0].id;
+        newHandlerName = handlers[0].name;
+      }
+    }
+
+    if (action === 'SUBMIT' && order.status === 'DRAFT') {
+      const qcUsers = this.userRepository.findByRole('QC_SPECIALIST');
+      if (qcUsers.length > 0) {
+        newHandlerId = qcUsers[0].id;
+        newHandlerName = qcUsers[0].name;
+      }
+    }
+
+    const updatedOrder = this.orderRepository.updateStatus(id, nextStatus as OrderStatus, newHandlerId, newHandlerName);
+
+    this.orderRepository.addRecord({
+      order_id: id,
+      operator_id: userId,
+      operator_name: userName,
+      operator_role: userRole as any,
+      action: this.authService.getActionLabel(action),
+      from_status: order.status,
+      to_status: nextStatus as OrderStatus,
+      remark,
+    });
+
+    return { success: true, order: updatedOrder };
+  }
+
+  batchProcess(
+    request: BatchProcessRequest,
+    userId: string,
+    userName: string,
+    userRole: string
+  ): BatchProcessResult {
+    const success: BatchResultItem[] = [];
+    const failed: BatchResultItem[] = [];
+
+    for (const id of request.ids) {
+      const order = this.orderRepository.findById(id);
+      if (!order) {
+        failed.push({
+          id,
+          orderNo: '未知',
+          success: false,
+          message: '单据不存在',
+        });
+        continue;
+      }
+
+      const result = this.processAction(id, request.action, userId, userName, userRole, request.remark);
+      
+      if (result.success && result.order) {
+        success.push({
+          id,
+          orderNo: result.order.order_no,
+          success: true,
+          message: `${this.authService.getActionLabel(request.action)}成功`,
+        });
+      } else {
+        failed.push({
+          id,
+          orderNo: order.order_no,
+          success: false,
+          message: result.message || '处理失败',
+        });
+      }
+    }
+
+    return { success, failed };
+  }
+
+  getStatistics(): { [key: string]: number } {
+    return this.orderRepository.getStatistics();
+  }
+
+  importBatch(
+    batchNo: string,
+    source: string,
+    ordersData: Partial<DishOrder>[],
+    userId: string,
+    userName: string
+  ): {
+    batch: any;
+    results: { success: BatchResultItem[]; failed: BatchResultItem[] };
+  } {
+    const existingBatch = this.orderRepository.findBatchByNo(batchNo);
+    const conflicts: string[] = [];
+
+    if (existingBatch) {
+      conflicts.push(`批次号"${batchNo}"已存在，来源: ${existingBatch.source}`);
+    }
+
+    const success: BatchResultItem[] = [];
+    const failed: BatchResultItem[] = [];
+
+    for (const orderData of ordersData) {
+      try {
+        const order = this.createOrder(orderData, userId, userName);
+        success.push({
+          id: order.id,
+          orderNo: order.order_no,
+          success: true,
+          message: '导入成功',
+        });
+      } catch (error: any) {
+        failed.push({
+          id: uuidv4(),
+          orderNo: orderData.order_no || '未知',
+          success: false,
+          message: error.message || '导入失败',
+        });
+      }
+    }
+
+    const batch = this.orderRepository.createBatch({
+      batch_no: batchNo,
+      source,
+      total_count: ordersData.length,
+      success_count: success.length,
+      fail_count: failed.length,
+      imported_by: userId,
+      conflict_details: conflicts.length > 0 ? JSON.stringify(conflicts) : undefined,
+    });
+
+    return { batch, results: { success, failed } };
+  }
+
+  getBatch(batchId: string): any {
+    return this.orderRepository.findBatchById(batchId);
+  }
+}

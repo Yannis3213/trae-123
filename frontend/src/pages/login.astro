@@ -1,0 +1,40 @@
+---
+import '../styles/globals.css';
+
+const title = '登录 - 餐饮连锁总部菜品上新单校验系统';
+---
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{title}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.1/dist/tailwind.min.css">
+</head>
+<body class="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+  <div id="root"></div>
+
+  <script>
+    const token = localStorage.getItem('auth_token');
+    if (token) {
+      fetch('/api/auth/me', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      }).then(res => {
+        if (res.ok) {
+          window.location.href = '/';
+        }
+      }).catch(() => {});
+    }
+  </script>
+
+  <script client:load>
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import LoginForm from '../components/LoginForm';
+
+    const root = createRoot(document.getElementById('root'));
+    root.render(<LoginForm />);
+  </script>
+</body>
+</html>

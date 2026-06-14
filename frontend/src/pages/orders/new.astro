@@ -1,0 +1,89 @@
+---
+import '../../styles/globals.css';
+
+const title = '新建菜品上新单 - 餐饮连锁总部菜品上新单校验系统';
+---
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{title}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.1/dist/tailwind.min.css">
+</head>
+<body class="min-h-screen bg-gray-50">
+  <div id="root"></div>
+
+  <script>
+    const token = localStorage.getItem('auth_token');
+    if (!token) {
+      window.location.href = '/login';
+    }
+  </script>
+
+  <script client:load>
+    import React, { useEffect, useState } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import Layout from '../../components/Layout';
+    import NewOrderForm from '../../components/NewOrderForm';
+    import { useAuthStore } from '../../store/authStore';
+
+    function App() {
+      const { checkAuth, isLoading, user } = useAuthStore();
+      const [authChecked, setAuthChecked] = useState(false);
+
+      useEffect(() => {
+        const init = async () => {
+          const isAuth = await checkAuth();
+          if (!isAuth) {
+            window.location.href = '/login';
+          }
+          setAuthChecked(true);
+        };
+        init();
+      }, []);
+
+      if (!authChecked || isLoading) {
+        return (
+          <div className="min-h-screen flex items-center justify-center">
+            <div className="text-center">
+              <div className="spinner mx-auto mb-4"></div>
+              <p className="text-gray-500">加载中...</p>
+            </div>
+          </div>
+        );
+      }
+
+      if (user && user.role !== 'STORE_MANAGER') {
+        return (
+          <Layout activeTab="orders">
+            <div className="max-w-2xl mx-auto p-6">
+              <div className="bg-red-50 border border-red-200 rounded-xl p-6 text-center">
+                <div className="text-red-500 text-5xl mb-4">⚠️</div>
+                <h2 className="text-xl font-semibold text-red-800 mb-2">权限不足</h2>
+                <p className="text-red-600 mb-4">只有门店店长可以新建菜品上新单</p>
+                <button
+                  onClick={() => window.location.href = '/orders'}
+                  className="px-6 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+                >
+                  返回列表
+                </button>
+              </div>
+            </div>
+          </Layout>
+        );
+      }
+
+      return (
+        <Layout activeTab="orders">
+          <NewOrderForm />
+        </Layout>
+      );
+    }
+
+    const root = createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
