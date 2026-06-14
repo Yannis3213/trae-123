@@ -107,7 +107,10 @@ class StateService:
         handler_role: str,
         handler_name: str,
         remark: str = None,
-        evidence: Dict = None
+        evidence: Dict = None,
+        batch_diff: str = None,
+        failure_reason: str = None,
+        is_batch: bool = False
     ) -> VisitorAppointment:
 
         if not can_operate(handler_role, operation):
@@ -144,6 +147,7 @@ class StateService:
         if target_status == AppointmentStatus.OVERDUE:
             appointment.is_overdue = True
 
+        evidence_dict = evidence or {}
         record = ProcessingRecord(
             appointment_id=appointment.id,
             operation=operation,
@@ -153,13 +157,13 @@ class StateService:
             handler_role=handler_role,
             handler_name=handler_name,
             remark=remark,
-            evidence=evidence or {},
+            evidence=evidence_dict,
             version=appointment.version,
-            batch_no=getattr(appointment, 'batch_no', None),
-            import_source=getattr(appointment, 'import_source', None),
-            batch_diff=getattr(appointment, 'batch_diff', None),
-            failure_reason=getattr(evidence, 'get', lambda x: None)('failure_reason') if isinstance(evidence, dict) else None,
-            is_batch=isinstance(evidence, dict) and evidence.get('is_batch', False)
+            batch_no=appointment.batch_no,
+            import_source=appointment.import_source,
+            batch_diff=batch_diff,
+            failure_reason=failure_reason,
+            is_batch=is_batch
         )
         db.add(record)
 
@@ -175,6 +179,14 @@ class StateService:
                 ledger.departure_archive_status = "ARCHIVED"
             if target_status in [AppointmentStatus.REJECTED, AppointmentStatus.CANCELLED, AppointmentStatus.OVERDUE]:
                 ledger.processing_result = AppointmentStatus.get_status_name(target_status)
+            if batch_diff:
+                ledger.batch_diff = batch_diff
+            if failure_reason:
+                ledger.failure_reason = failure_reason
+            if appointment.batch_no:
+                ledger.batch_no = appointment.batch_no
+            if appointment.import_source:
+                ledger.import_source = appointment.import_source
 
         await db.flush()
         return appointment

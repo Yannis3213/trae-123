@@ -89,6 +89,9 @@ async def create_normal_flow_demo(db: AsyncSession, creator_id: int, supervisor_
         visit_end_time=appointment.visit_end_time,
         visit_reason="技术交流与项目对接",
         final_status=AppointmentStatus.DRAFT,
+        reception_confirm_status="PENDING",
+        departure_archive_status="PENDING",
+        processing_result="草稿",
         batch_no="BATCH-NORMAL-001",
         import_source="演示数据-正常流转"
     )
@@ -162,20 +165,15 @@ async def create_normal_flow_demo(db: AsyncSession, creator_id: int, supervisor_
             t["remark"], t["evidence"]
         )
 
-        ledger.final_status = t["target"]
-        ledger.processing_result = AppointmentStatus.get_status_name(t["target"])
-        if t["target"] == AppointmentStatus.RECEPTION_CONFIRMED:
-            ledger.reception_confirm_status = "CONFIRMED"
-        if t["target"] == AppointmentStatus.DEPARTURE_ARCHIVED:
-            ledger.departure_archive_status = "ARCHIVED"
-
     audit_remark = AuditRemark(
         appointment_id=appointment.id,
         remark="该预约流程正常，材料齐全，各环节按时完成",
         status_label="审核通过",
         operator_id=reviewer_id,
         operator_name="王复核",
-        operator_role=Role.REVIEWER
+        operator_role=Role.REVIEWER,
+        batch_no=appointment.batch_no,
+        import_source=appointment.import_source
     )
     db.add(audit_remark)
 
@@ -236,6 +234,9 @@ async def create_missing_materials_demo(db: AsyncSession, creator_id: int, super
         visit_end_time=appointment.visit_end_time,
         visit_reason="商务洽谈",
         final_status=AppointmentStatus.DRAFT,
+        reception_confirm_status="PENDING",
+        departure_archive_status="PENDING",
+        processing_result="草稿-后因缺少材料被退回",
         batch_no="BATCH-MISSING-001",
         import_source="演示数据-材料缺失"
     )
@@ -250,7 +251,6 @@ async def create_missing_materials_demo(db: AsyncSession, creator_id: int, super
         "提交审核",
         {"evidence_types": [EvidenceType.ID_CARD]}
     )
-    ledger.final_status = AppointmentStatus.PENDING_REVIEW
 
     is_valid, error_msg, error_detail = await StateService.validate_transition(
         db, current_appointment,
@@ -276,9 +276,10 @@ async def create_missing_materials_demo(db: AsyncSession, creator_id: int, super
             AppointmentStatus.RETURNED_FOR_CORRECTION, Operation.RETURN,
             supervisor_id, Role.SUPERVISOR, "李审核",
             "缺少材料：访客登记表、来访审批单",
-            {"missing_evidence": [EvidenceType.VISITOR_FORM, EvidenceType.APPROVAL_LETTER]}
+            {"missing_evidence": [EvidenceType.VISITOR_FORM, EvidenceType.APPROVAL_LETTER]},
+            batch_diff="缺少访客登记表、来访审批单两项必填证据",
+            failure_reason=error_msg
         )
-        ledger.final_status = AppointmentStatus.RETURNED_FOR_CORRECTION
 
     audit_remark = AuditRemark(
         appointment_id=appointment.id,
@@ -286,7 +287,11 @@ async def create_missing_materials_demo(db: AsyncSession, creator_id: int, super
         status_label="待审核",
         operator_id=supervisor_id,
         operator_name="李审核",
-        operator_role=Role.SUPERVISOR
+        operator_role=Role.SUPERVISOR,
+        batch_no=appointment.batch_no,
+        import_source=appointment.import_source,
+        batch_diff="缺少访客登记表、来访审批单两项必填证据",
+        failure_reason="缺少证据：VISITOR_FORM（访客登记表）, APPROVAL_LETTER（来访审批单）"
     )
     db.add(audit_remark)
 
@@ -366,6 +371,8 @@ async def create_overdue_demo(db: AsyncSession, creator_id: int, supervisor_id: 
         remark="创建预约",
         evidence={},
         version=1,
+        batch_no=appointment.batch_no,
+        import_source=appointment.import_source,
         created_at=datetime.now() - timedelta(days=10)
     )
     review_record = ProcessingRecord(
@@ -379,6 +386,8 @@ async def create_overdue_demo(db: AsyncSession, creator_id: int, supervisor_id: 
         remark="提交审核",
         evidence={"evidence_types": [EvidenceType.ID_CARD, EvidenceType.VISITOR_FORM]},
         version=2,
+        batch_no=appointment.batch_no,
+        import_source=appointment.import_source,
         created_at=datetime.now() - timedelta(days=10)
     )
     db.add_all([submit_record, review_record])
@@ -394,8 +403,12 @@ async def create_overdue_demo(db: AsyncSession, creator_id: int, supervisor_id: 
         visit_end_time=appointment.visit_end_time,
         visit_reason="面试",
         final_status=AppointmentStatus.PENDING_REVIEW,
+        reception_confirm_status="PENDING",
+        departure_archive_status="PENDING",
+        processing_result="待审核-48小时内未审核已超期",
         batch_no="BATCH-OVERDUE-001",
         import_source="演示数据-超期未处理",
+        failure_reason="预约已超期48小时未处理",
         created_at=datetime.now() - timedelta(days=10)
     )
     db.add(ledger)
@@ -419,7 +432,10 @@ async def create_overdue_demo(db: AsyncSession, creator_id: int, supervisor_id: 
         status_label="待审核",
         operator_id=0,
         operator_name="系统",
-        operator_role="SYSTEM"
+        operator_role="SYSTEM",
+        batch_no=appointment.batch_no,
+        import_source=appointment.import_source,
+        failure_reason="超期48小时未审核"
     )
     db.add(audit_remark)
 
@@ -504,6 +520,9 @@ async def create_status_conflict_demo(db: AsyncSession, creator_id: int, supervi
         visit_end_time=appointment.visit_end_time,
         visit_reason="年度审计",
         final_status=AppointmentStatus.PENDING_FINAL_REVIEW,
+        reception_confirm_status="PENDING",
+        departure_archive_status="PENDING",
+        processing_result="待复核-拦截3次异常操作尝试",
         batch_no="BATCH-CONFLICT-001",
         import_source="演示数据-状态冲突"
     )
@@ -556,7 +575,9 @@ async def create_status_conflict_demo(db: AsyncSession, creator_id: int, supervi
             handler_name=t["handler_name"],
             remark=t["remark"],
             evidence=t["evidence"],
-            version=t["version"]
+            version=t["version"],
+            batch_no=appointment.batch_no,
+            import_source=appointment.import_source
         )
         db.add(record)
 
@@ -607,7 +628,10 @@ async def create_status_conflict_demo(db: AsyncSession, creator_id: int, supervi
         status_label="待审核",
         operator_id=reviewer_id,
         operator_name="王复核",
-        operator_role=Role.REVIEWER
+        operator_role=Role.REVIEWER,
+        batch_no=appointment.batch_no,
+        import_source=appointment.import_source,
+        batch_diff="拦截3次异常操作：越权1次、版本冲突1次、状态冲突1次"
     )
     db.add(audit_remark)
 

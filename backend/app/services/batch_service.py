@@ -344,9 +344,9 @@ class BatchImportService:
                         remark=remark,
                         evidence=evidence or {},
                         version=appointment.version,
-                        batch_no=getattr(appointment, 'batch_no', None),
-                        import_source=getattr(appointment, 'import_source', None),
-                        batch_diff=getattr(appointment, 'batch_diff', None),
+                        batch_no=appointment.batch_no,
+                        import_source=appointment.import_source,
+                        batch_diff=error_detail.get("batch_diff") if isinstance(error_detail, dict) else None,
                         failure_reason=error_msg,
                         is_batch=True
                     )
@@ -360,6 +360,10 @@ class BatchImportService:
                     if ledger:
                         ledger.failure_reason = error_msg
                         ledger.batch_diff = error_detail.get("batch_diff") if isinstance(error_detail, dict) else None
+                        if appointment.batch_no:
+                            ledger.batch_no = appointment.batch_no
+                        if appointment.import_source:
+                            ledger.import_source = appointment.import_source
 
                     results.append({
                         "appointment_id": apt_id,
@@ -368,8 +372,8 @@ class BatchImportService:
                         "success": False,
                         "error": error_msg,
                         "error_detail": error_detail,
-                        "batch_no": getattr(appointment, 'batch_no', None),
-                        "import_source": getattr(appointment, 'import_source', None)
+                        "batch_no": appointment.batch_no,
+                        "import_source": appointment.import_source
                     })
 
                     exception = ExceptionReason(
@@ -384,27 +388,14 @@ class BatchImportService:
                     db.add(exception)
                     continue
 
-                evidence_with_batch = dict(evidence or {})
-                evidence_with_batch['is_batch'] = True
                 appointment = await StateService.transition_state(
                     db, appointment, target_status, operation,
-                    handler_id, handler_role, handler_name, remark, evidence_with_batch
+                    handler_id, handler_role, handler_name, remark,
+                    evidence=evidence,
+                    batch_diff=None,
+                    failure_reason=None,
+                    is_batch=True
                 )
-
-                ledger_query = select(VisitorLedger).where(
-                    VisitorLedger.appointment_id == appointment.id
-                )
-                ledger_result = await db.execute(ledger_query)
-                ledger = ledger_result.scalar_one_or_none()
-                if ledger:
-                    ledger.final_status = target_status
-                    ledger.processing_result = AppointmentStatus.get_status_name(target_status)
-                    if target_status == AppointmentStatus.RECEPTION_CONFIRMED:
-                        ledger.reception_confirm_status = "CONFIRMED"
-                    if target_status == AppointmentStatus.DEPARTURE_ARCHIVED:
-                        ledger.departure_archive_status = "ARCHIVED"
-                    if target_status in [AppointmentStatus.REJECTED, AppointmentStatus.CANCELLED, AppointmentStatus.OVERDUE]:
-                        ledger.processing_result = AppointmentStatus.get_status_name(target_status)
 
                 success_count += 1
                 results.append({

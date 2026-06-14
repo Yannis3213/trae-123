@@ -283,7 +283,12 @@ class VisitorService:
             visit_start_time=data.get("visit_start_time"),
             visit_end_time=data.get("visit_end_time"),
             visit_reason=data.get("visit_reason", ""),
-            final_status=AppointmentStatus.DRAFT
+            final_status=AppointmentStatus.DRAFT,
+            reception_confirm_status="PENDING",
+            departure_archive_status="PENDING",
+            processing_result="草稿待提交",
+            batch_no=appointment.batch_no,
+            import_source=appointment.import_source
         )
         db.add(ledger)
 
@@ -349,7 +354,6 @@ class VisitorService:
         failure_reason: str = None
     ) -> AuditRemark:
         from sqlalchemy import select
-        from app.models import VisitorAppointment
 
         if status_label not in get_audit_status_labels():
             raise ValueError(f"状态标签必须是以下之一：{get_audit_status_labels()}")
@@ -365,9 +369,9 @@ class VisitorService:
             operator_id=operator_id,
             operator_name=operator_name,
             operator_role=operator_role,
-            batch_no=getattr(appointment, 'batch_no', None) if appointment else None,
-            import_source=getattr(appointment, 'import_source', None) if appointment else None,
-            batch_diff=batch_diff or (getattr(appointment, 'batch_diff', None) if appointment else None),
+            batch_no=appointment.batch_no if appointment else None,
+            import_source=appointment.import_source if appointment else None,
+            batch_diff=batch_diff,
             failure_reason=failure_reason
         )
         db.add(audit_remark)
@@ -446,7 +450,6 @@ class VisitorService:
         is_required: bool = False
     ) -> Attachment:
         from sqlalchemy import select
-        from app.models import VisitorAppointment
 
         query = select(VisitorAppointment).where(VisitorAppointment.id == appointment_id)
         result = await db.execute(query)

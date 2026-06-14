@@ -26,7 +26,7 @@ from app.services.permissions import (
     can_operate, get_audit_status_labels
 )
 from app.middleware import get_current_user, require_any_role
-from app.models import ExceptionReason, VisitorLedger
+from app.models import ExceptionReason, VisitorLedger, AuditRemark, VisitorAppointment
 
 
 auth_router = Router(path="/auth", tags=["认证"])
@@ -306,21 +306,6 @@ async def transition_state(
         evidence=evidence
     )
 
-    from sqlalchemy import select as sa_select
-
-    ledger_query = sa_select(VisitorLedger).where(
-        VisitorLedger.appointment_id == appointment.id
-    )
-    ledger_result = await db.execute(ledger_query)
-    ledger = ledger_result.scalar_one_or_none()
-    if ledger:
-        ledger.final_status = data.target_status
-        ledger.processing_result = AppointmentStatus.get_status_name(data.target_status)
-        if data.target_status == AppointmentStatus.RECEPTION_CONFIRMED:
-            ledger.reception_confirm_status = "CONFIRMED"
-        if data.target_status == AppointmentStatus.DEPARTURE_ARCHIVED:
-            ledger.departure_archive_status = "ARCHIVED"
-
     await db.commit()
 
     return {
@@ -345,7 +330,6 @@ async def add_audit_remark(
         raise BadRequestException(detail=f"状态标签必须是以下之一：{valid_labels}")
 
     from sqlalchemy import select
-    from app.models import VisitorAppointment, AuditRemark
 
     query = select(VisitorAppointment).where(VisitorAppointment.id == appointment_id)
     result = await db.execute(query)
@@ -355,7 +339,8 @@ async def add_audit_remark(
         from litestar.exceptions import NotFoundException
         raise NotFoundException("预约记录不存在")
 
-    remark = AuditRemark(
+    remark = await VisitorService.add_audit_remark(
+        db=db,
         appointment_id=appointment_id,
         remark=data.remark,
         status_label=data.status_label,
@@ -363,9 +348,6 @@ async def add_audit_remark(
         operator_name=current_user["real_name"],
         operator_role=current_user["role"]
     )
-    db.add(remark)
-    await db.commit()
-    await db.refresh(remark)
 
     return {"id": remark.id, "success": True}
 

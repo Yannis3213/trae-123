@@ -146,7 +146,7 @@ class AuditRemark(Base):
     __tablename__ = "audit_remarks"
 
     id = Column(Integer, primary_key=True, index=True)
-    appointment_id = Column(Integer, ForeignKey("visitor_appointments.id", nullable=False)
+    appointment_id = Column(Integer, ForeignKey("visitor_appointments.id"), nullable=False)
 
     remark = Column(Text, nullable=False)
     status_label = Column(String(30), nullable=False)
