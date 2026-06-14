@@ -19,6 +19,10 @@ export function BatchProcess() {
   const [batchAction, setBatchAction] = useState<BatchAction>('dispatch')
   const [remark, setRemark] = useState('')
   const [returnReason, setReturnReason] = useState('')
+  const [dispatchArrivalStatus, setDispatchArrivalStatus] = useState('全部到货')
+  const [dispatchAcceptanceResult, setDispatchAcceptanceResult] = useState('合格')
+  const [confirmPickingStatus, setConfirmPickingStatus] = useState('已领料')
+  const [confirmPickingDetail, setConfirmPickingDetail] = useState('')
   const [executing, setExecuting] = useState(false)
   const [results, setResults] = useState<BatchProcessResult[] | null>(null)
   const [statusFilter, setStatusFilter] = useState('')
@@ -45,11 +49,41 @@ export function BatchProcess() {
     else setSelected(new Set(orders.map((o) => o.id)))
   }
 
+  const getEvidence = (): any => {
+    switch (batchAction) {
+      case 'dispatch':
+        return { arrival_status: dispatchArrivalStatus, acceptance_result: dispatchAcceptanceResult }
+      case 'confirm':
+        return { picking_status: confirmPickingStatus, picking_detail: confirmPickingDetail }
+      default:
+        return undefined
+    }
+  }
+
+  const validateBatch = (): string | null => {
+    if (batchAction === 'dispatch') {
+      if (!dispatchArrivalStatus) return '到货状态不能为空'
+      if (!dispatchAcceptanceResult) return '验收结果不能为空'
+    }
+    if (batchAction === 'confirm') {
+      if (!confirmPickingStatus) return '领料状态不能为空'
+      if (!confirmPickingDetail) return '领用明细不能为空'
+    }
+    if (batchAction === 'return' && !returnReason.trim()) return '退回原因不能为空'
+    return null
+  }
+
   const handleBatchExecute = async () => {
     if (selected.size === 0) return
+    const validationError = validateBatch()
+    if (validationError) {
+      setResults([{ order_id: 0, success: false, failure_reason: validationError }])
+      return
+    }
     setExecuting(true)
     setResults(null)
     try {
+      const evidence = getEvidence()
       const items = Array.from(selected).map((id) => {
         const order = orders.find((o) => o.id === id)
         return {
@@ -57,6 +91,7 @@ export function BatchProcess() {
           action: batchAction,
           remark: remark || undefined,
           version: order?.version,
+          evidence,
           return_reason: batchAction === 'return' ? returnReason : undefined,
         }
       })
@@ -71,7 +106,7 @@ export function BatchProcess() {
 
   const availableActions: { value: BatchAction; label: string; roles: string[] }[] = [
     { value: 'dispatch', label: '派发', roles: ['维修技师'] },
-    { value: 'confirm', label: '确认', roles: ['售后经理'] },
+    { value: 'confirm', label: '确认关闭', roles: ['售后经理'] },
     { value: 'return', label: '退回', roles: ['维修技师', '售后经理'] },
   ]
 
@@ -104,9 +139,52 @@ export function BatchProcess() {
             <input type="text" value={remark} onChange={(e) => setRemark(e.target.value)}
               className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="批量处理备注..." />
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-4 mb-4 p-3 bg-gray-50 rounded-md">
+          {batchAction === 'dispatch' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">到货状态 <span className="text-red-500">*</span></label>
+                <select value={dispatchArrivalStatus} onChange={(e) => setDispatchArrivalStatus(e.target.value)}
+                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="全部到货">全部到货</option>
+                  <option value="部分到货">部分到货</option>
+                  <option value="未到货">未到货</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">验收结果 <span className="text-red-500">*</span></label>
+                <select value={dispatchAcceptanceResult} onChange={(e) => setDispatchAcceptanceResult(e.target.value)}
+                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="合格">合格</option>
+                  <option value="不合格">不合格</option>
+                  <option value="待补料">待补料</option>
+                </select>
+              </div>
+            </>
+          )}
+          {batchAction === 'confirm' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">领料状态 <span className="text-red-500">*</span></label>
+                <select value={confirmPickingStatus} onChange={(e) => setConfirmPickingStatus(e.target.value)}
+                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="已领料">已领料</option>
+                  <option value="部分领料">部分领料</option>
+                  <option value="未领料">未领料</option>
+                </select>
+              </div>
+              <div className="flex-1 min-w-[200px]">
+                <label className="block text-xs font-medium text-gray-500 mb-1">领用明细 <span className="text-red-500">*</span></label>
+                <input type="text" value={confirmPickingDetail} onChange={(e) => setConfirmPickingDetail(e.target.value)}
+                  className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="批量领用明细..." />
+              </div>
+            </>
+          )}
           {batchAction === 'return' && (
             <div className="flex-1 min-w-[200px]">
-              <label className="block text-xs font-medium text-gray-500 mb-1">退回原因</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">退回原因 <span className="text-red-500">*</span></label>
               <input type="text" value={returnReason} onChange={(e) => setReturnReason(e.target.value)}
                 className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="退回原因（必填）" />
             </div>

@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { UserInfo } from './types'
+import { BACKEND_URL } from './config'
 
 export type UserRole = '服务顾问' | '维修技师' | '售后经理'
 
@@ -40,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const login = useCallback(async (username: string, password: string) => {
-    const res = await fetch('http://localhost:8101/api/auth/login', {
+    const res = await fetch(`${BACKEND_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
@@ -77,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const switchRole = useCallback(async (role: UserRole) => {
-    const res = await fetch('http://localhost:8101/api/auth/switch-role', {
+    const res = await fetch(`${BACKEND_URL}/api/auth/switch-role`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role }),

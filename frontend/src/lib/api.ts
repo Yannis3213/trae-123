@@ -1,4 +1,6 @@
-const BASE_URL = 'http://localhost:8101'
+import { BACKEND_URL } from './config'
+
+const BASE_URL = BACKEND_URL
 
 export interface ApiError {
   message: string

@@ -4,6 +4,16 @@
 
 ## 端口配置
 
+> **端口统一管理**：前端端口和后端端口各只有一处定义，所有引用均来自同一来源。
+>
+> | 配置来源 | 文件 | 常量 |
+> |----------|------|------|
+> | 前端请求地址 | `frontend/src/lib/config.ts` | `BACKEND_PORT=8101`, `FRONTEND_PORT=31010` |
+> | 后端监听端口 | `backend/src/main.rs` | `BACKEND_PORT=8101`, `FRONTEND_PORT=31010` |
+> | CORS 白名单 | `backend/src/main.rs` | `FRONTEND_ORIGIN="http://localhost:31010"` |
+>
+> 修改端口只需改上述两处常量即可。
+
 | 服务 | 端口 |
 |------|------|
 | 前端 | 31010 |
@@ -113,6 +123,7 @@ npm run dev
 
 ### 认证
 - `POST /api/auth/login` - 登录
+- `POST /api/auth/switch-role` - 角色切换（传入 `{role:"服务顾问"|"维修技师"|"售后经理"}`，返回新 token 和用户信息）
 - `GET /api/auth/me` - 当前用户信息
 
 ### 备件订单
@@ -143,11 +154,21 @@ npm run dev
 | 校验项 | 错误码 | 错误信息 |
 |--------|--------|---------|
 | 未登录 | UNAUTHORIZED | 未登录或登录已过期 |
-| 角色越权 | FORBIDDEN | 当前角色无权执行此操作 / 越权操作 |
+| 角色越权 | FORBIDDEN | 当前角色无权执行此操作 / 越权操作：您不是当前处理人 |
 | 重复提交 | CONFLICT | 版本冲突：数据已被他人修改 |
 | 状态冲突 | CONFLICT | 状态冲突：当前状态为X，无法执行Y操作 |
-| 必填证据缺失 | VALIDATION | 退回原因不能为空 |
+| 必填证据缺失 | VALIDATION | 到货验收证据不能为空 / 领料核销证据不能为空 / 退回原因不能为空 |
+| 逾期批量拦截 | VALIDATION | 逾期拦截：备件订单已超截止日期，请到详情页补正后再处理 |
 | 订单不存在 | NOT_FOUND | 备件订单不存在 |
+
+### 状态变更必填证据规则
+
+| 操作 | 必填证据字段 | 说明 |
+|------|-------------|------|
+| 派发(dispatch) | `arrival_status`, `acceptance_result` | 到货验收证据 |
+| 处理(process) | `picking_detail`（到货验收模块）/ `order_remark`（备件订购模块） | 处理证据 |
+| 确认关闭(confirm) | `picking_status`, `picking_detail` | 领料核销证据 |
+| 退回(return) | `return_reason` | 退回原因 |
 
 ## 审计日志
 

@@ -796,6 +796,21 @@ fn process_batch_item(
                 };
             }
 
+            if let Some(ref deadline_str) = order.deadline {
+                if let Ok(dl) = chrono::NaiveDate::parse_from_str(deadline_str, "%Y-%m-%d") {
+                    let today = chrono::Utc::now().date_naive();
+                    if dl < today {
+                        let reason = format!("逾期拦截：备件订单已超截止日期({})，请到详情页补正后再处理", deadline_str);
+                        insert_audit_log(conn, order.id, auth.user_id, &auth.user_info.role, action_str, old_status, None, old_version, None, Some(&reason), &now);
+                        return BatchProcessResult {
+                            order_id: item.order_id,
+                            success: false,
+                            failure_reason: Some(reason),
+                        };
+                    }
+                }
+            }
+
             let new_version = order.version + 1;
             let _ = conn.execute(
                 "UPDATE spare_part_orders SET status = '处理中', current_handler_id = ?1, current_handler_role = '维修技师', repair_tech_id = ?1, module = '到货验收', version = ?2, updated_at = ?3 WHERE id = ?4",

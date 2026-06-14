@@ -11,6 +11,7 @@ import {
   formatDate,
   isOverdue,
 } from '../lib/types'
+import { BACKEND_URL } from '../lib/config'
 
 interface OrderDetailProps {
   orderId: string
@@ -25,12 +26,17 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
   const [actionRemark, setActionRemark] = useState('')
   const [returnReason, setReturnReason] = useState('')
   const [showReturnModal, setShowReturnModal] = useState(false)
-  const [evidence, setEvidence] = useState({
+  const [dispatchEvidence, setDispatchEvidence] = useState({
     arrival_status: '',
     acceptance_result: '',
+  })
+  const [processEvidence, setProcessEvidence] = useState({
     picking_detail: '',
   })
-  const [confirmEvidence, setConfirmEvidence] = useState('')
+  const [confirmEvidence, setConfirmEvidence] = useState({
+    picking_status: '',
+    picking_detail: '',
+  })
   const [uploading, setUploading] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
 
@@ -62,14 +68,13 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
         version: order.version,
         remark: actionRemark,
         evidence: {
-          arrival_status: evidence.arrival_status,
-          acceptance_result: evidence.acceptance_result,
-          picking_detail: evidence.picking_detail,
+          arrival_status: dispatchEvidence.arrival_status,
+          acceptance_result: dispatchEvidence.acceptance_result,
         },
       })
       await fetchOrder()
       setActionRemark('')
-      setEvidence({ arrival_status: '', acceptance_result: '', picking_detail: '' })
+      setDispatchEvidence({ arrival_status: '', acceptance_result: '' })
     } catch (err: any) {
       setError(err?.message ?? '操作失败')
     } finally {
@@ -86,14 +91,12 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
         version: order.version,
         remark: actionRemark,
         evidence: {
-          arrival_status: evidence.arrival_status,
-          acceptance_result: evidence.acceptance_result,
-          picking_detail: evidence.picking_detail,
+          picking_detail: processEvidence.picking_detail,
         },
       })
       await fetchOrder()
       setActionRemark('')
-      setEvidence({ arrival_status: '', acceptance_result: '', picking_detail: '' })
+      setProcessEvidence({ picking_detail: '' })
     } catch (err: any) {
       setError(err?.message ?? '操作失败')
     } finally {
@@ -109,11 +112,14 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
       await api.put(`/api/orders/${orderId}/confirm`, {
         version: order.version,
         remark: actionRemark,
-        evidence: confirmEvidence,
+        evidence: {
+          picking_status: confirmEvidence.picking_status,
+          picking_detail: confirmEvidence.picking_detail,
+        },
       })
       await fetchOrder()
       setActionRemark('')
-      setConfirmEvidence('')
+      setConfirmEvidence({ picking_status: '', picking_detail: '' })
     } catch (err: any) {
       setError(err?.message ?? '操作失败')
     } finally {
@@ -285,26 +291,31 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
           {role === '维修技师' && order.status === '待派发' && (
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-600 mb-1">到货情况</label>
-                <input type="text" value={evidence.arrival_status} onChange={(e) => setEvidence((p) => ({ ...p, arrival_status: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="描述到货情况..." />
+                <label className="block text-sm text-gray-600 mb-1">到货情况 <span className="text-red-500">*</span></label>
+                <select value={dispatchEvidence.arrival_status} onChange={(e) => setDispatchEvidence((p) => ({ ...p, arrival_status: e.target.value }))}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="">请选择</option>
+                  <option value="全部到货">全部到货</option>
+                  <option value="部分到货">部分到货</option>
+                  <option value="未到货">未到货</option>
+                </select>
               </div>
               <div>
-                <label className="block text-sm text-gray-600 mb-1">验收结果</label>
-                <input type="text" value={evidence.acceptance_result} onChange={(e) => setEvidence((p) => ({ ...p, acceptance_result: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="描述验收结果..." />
-              </div>
-              <div>
-                <label className="block text-sm text-gray-600 mb-1">领料明细</label>
-                <input type="text" value={evidence.picking_detail} onChange={(e) => setEvidence((p) => ({ ...p, picking_detail: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="描述领料明细..." />
+                <label className="block text-sm text-gray-600 mb-1">验收结果 <span className="text-red-500">*</span></label>
+                <select value={dispatchEvidence.acceptance_result} onChange={(e) => setDispatchEvidence((p) => ({ ...p, acceptance_result: e.target.value }))}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="">请选择</option>
+                  <option value="合格">合格</option>
+                  <option value="不合格">不合格</option>
+                  <option value="待补料">待补料</option>
+                </select>
               </div>
               <div>
                 <label className="block text-sm text-gray-600 mb-1">备注</label>
                 <textarea value={actionRemark} onChange={(e) => setActionRemark(e.target.value)} rows={2}
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
-              <button onClick={handleDispatch} disabled={actionLoading}
+              <button onClick={handleDispatch} disabled={actionLoading || !dispatchEvidence.arrival_status || !dispatchEvidence.acceptance_result}
                 className="px-4 py-2 bg-amber-500 text-white rounded-md text-sm hover:bg-amber-600 disabled:opacity-50">接单派发</button>
             </div>
           )}
@@ -312,19 +323,9 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
           {role === '维修技师' && order.status === '处理中' && isHandler && (
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-600 mb-1">到货情况</label>
-                <input type="text" value={evidence.arrival_status} onChange={(e) => setEvidence((p) => ({ ...p, arrival_status: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div>
-                <label className="block text-sm text-gray-600 mb-1">验收结果</label>
-                <input type="text" value={evidence.acceptance_result} onChange={(e) => setEvidence((p) => ({ ...p, acceptance_result: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div>
-                <label className="block text-sm text-gray-600 mb-1">领料明细</label>
-                <input type="text" value={evidence.picking_detail} onChange={(e) => setEvidence((p) => ({ ...p, picking_detail: e.target.value }))}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                <label className="block text-sm text-gray-600 mb-1">领料核销明细 <span className="text-red-500">*</span></label>
+                <textarea value={processEvidence.picking_detail} onChange={(e) => setProcessEvidence((p) => ({ ...p, picking_detail: e.target.value }))} rows={2}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="描述领料核销情况..." />
               </div>
               <div>
                 <label className="block text-sm text-gray-600 mb-1">备注</label>
@@ -332,7 +333,7 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
               <div className="flex gap-2">
-                <button onClick={handleSubmitProcess} disabled={actionLoading}
+                <button onClick={handleSubmitProcess} disabled={actionLoading || !processEvidence.picking_detail}
                   className="px-4 py-2 bg-blue-600 text-white rounded-md text-sm hover:bg-blue-700 disabled:opacity-50">提交处理</button>
                 <button onClick={() => setShowReturnModal(true)}
                   className="px-4 py-2 border border-red-300 text-red-600 rounded-md text-sm hover:bg-red-50">退回</button>
@@ -343,9 +344,19 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
           {role === '售后经理' && order.status === '处理中' && (
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-600 mb-1">确认凭证</label>
-                <textarea value={confirmEvidence} onChange={(e) => setConfirmEvidence(e.target.value)} rows={2}
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="填写确认凭证..." />
+                <label className="block text-sm text-gray-600 mb-1">领料状态 <span className="text-red-500">*</span></label>
+                <select value={confirmEvidence.picking_status} onChange={(e) => setConfirmEvidence((p) => ({ ...p, picking_status: e.target.value }))}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="">请选择</option>
+                  <option value="已领料">已领料</option>
+                  <option value="部分领料">部分领料</option>
+                  <option value="未领料">未领料</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm text-gray-600 mb-1">领用明细 <span className="text-red-500">*</span></label>
+                <textarea value={confirmEvidence.picking_detail} onChange={(e) => setConfirmEvidence((p) => ({ ...p, picking_detail: e.target.value }))} rows={2}
+                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="填写领用明细..." />
               </div>
               <div>
                 <label className="block text-sm text-gray-600 mb-1">备注</label>
@@ -353,7 +364,7 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
               <div className="flex gap-2">
-                <button onClick={handleConfirm} disabled={actionLoading}
+                <button onClick={handleConfirm} disabled={actionLoading || !confirmEvidence.picking_status || !confirmEvidence.picking_detail}
                   className="px-4 py-2 bg-green-600 text-white rounded-md text-sm hover:bg-green-700 disabled:opacity-50">确认关闭</button>
                 <button onClick={() => setShowReturnModal(true)}
                   className="px-4 py-2 border border-red-300 text-red-600 rounded-md text-sm hover:bg-red-50">退回</button>
@@ -446,7 +457,7 @@ export function OrderDetail({ orderId }: OrderDetailProps) {
                 <span className="text-sm text-gray-700">{att.file_name}</span>
                 <div className="flex items-center gap-3">
                   <span className="text-xs text-gray-400">{formatDateTime(att.uploaded_at)}</span>
-                  <a href={`http://localhost:8101/api/attachments/${att.id}/download`} target="_blank" rel="noopener noreferrer"
+                  <a href={`${BACKEND_URL}/api/attachments/${att.id}/download`} target="_blank" rel="noopener noreferrer"
                     className="text-blue-600 text-xs hover:underline">下载</a>
                 </div>
               </div>

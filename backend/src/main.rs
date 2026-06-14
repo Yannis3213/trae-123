@@ -13,6 +13,10 @@ use std::sync::{Arc, Mutex};
 use tower_http::cors::{Any, CorsLayer};
 use axum::http::HeaderValue;
 
+const BACKEND_PORT: u16 = 8101;
+const FRONTEND_PORT: u16 = 31010;
+const FRONTEND_ORIGIN: &str = "http://localhost:31010";
+
 #[tokio::main]
 async fn main() {
     let conn = db::init_db("./data/spare_parts.db");
@@ -22,7 +26,7 @@ async fn main() {
     };
 
     let cors = CorsLayer::new()
-        .allow_origin("http://localhost:31010".parse::<HeaderValue>().unwrap())
+        .allow_origin(FRONTEND_ORIGIN.parse::<HeaderValue>().unwrap())
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -52,11 +56,12 @@ async fn main() {
         .layer(cors)
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:8101")
+    let addr = format!("0.0.0.0:{}", BACKEND_PORT);
+    let listener = tokio::net::TcpListener::bind(&addr)
         .await
-        .expect("Failed to bind to port 8101");
+        .unwrap_or_else(|_| panic!("Failed to bind to port {}", BACKEND_PORT));
 
-    println!("Server running on http://0.0.0.0:8101");
+    println!("Server running on http://{} (frontend at {}, CORS whitelist: {})", addr, FRONTEND_PORT, FRONTEND_ORIGIN);
 
     axum::serve(listener, app).await.expect("Server error");
 }
