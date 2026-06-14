@@ -158,7 +158,7 @@ export interface BatchImportDetail {
 
 export interface BatchAuditRecord {
   id: string
-  operation_type: 'submit' | 'return' | 'archive' | 'forward'
+  operation_type: 'submit' | 'return' | 'archive' | 'qc_approve' | 'forward_manager'
   total_count: number
   success_count: number
   fail_count: number

@@ -35,7 +35,7 @@ export class CkRecordList extends LitElement {
       const result = await api.records.list({
         status: this.filterStatus || undefined,
         batch_no: this.filterBatchNo || undefined,
-        mine: this.filterMine ? '1' : undefined,
+        role: this.filterMine ? 'mine' : undefined,
         page: this.page,
         pageSize: this.pageSize,
       })

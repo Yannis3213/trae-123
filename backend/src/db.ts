@@ -148,7 +148,7 @@ function initSchema(db: Database.Database) {
 
     CREATE TABLE IF NOT EXISTS batch_audit_records (
       id TEXT PRIMARY KEY,
-      operation_type TEXT NOT NULL CHECK(operation_type IN ('submit', 'return', 'archive', 'forward')),
+      operation_type TEXT NOT NULL CHECK(operation_type IN ('submit', 'return', 'archive', 'qc_approve', 'forward_manager')),
       total_count INTEGER NOT NULL DEFAULT 0,
       success_count INTEGER NOT NULL DEFAULT 0,
       fail_count INTEGER NOT NULL DEFAULT 0,
@@ -276,7 +276,7 @@ function migrateSchema(db: Database.Database) {
 
     CREATE TABLE IF NOT EXISTS batch_audit_records (
       id TEXT PRIMARY KEY,
-      operation_type TEXT NOT NULL CHECK(operation_type IN ('submit', 'return', 'archive', 'forward')),
+      operation_type TEXT NOT NULL CHECK(operation_type IN ('submit', 'return', 'archive', 'qc_approve', 'forward_manager')),
       total_count INTEGER NOT NULL DEFAULT 0,
       success_count INTEGER NOT NULL DEFAULT 0,
       fail_count INTEGER NOT NULL DEFAULT 0,

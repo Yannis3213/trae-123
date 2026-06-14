@@ -684,54 +684,67 @@ records.post('/batch-action', async (c) => {
     remark?: string
   }
 
-  if (!body.ids?.length || !body.action) return c.json({ error: '缺少必要参数' }, 400)
+  const ALLOWED_ACTIONS: readonly string[] = [
+    'submit', 'return', 'archive', 'qc_approve', 'forward_manager'
+  ] as const
 
+  if (!body.ids?.length) return c.json({ error: '缺少记录ID' }, 400)
+  if (!body.action) return c.json({ error: '缺少操作类型' }, 400)
+  if (!ALLOWED_ACTIONS.includes(body.action)) {
+    return c.json({ error: `非法操作类型 ${body.action}，允许值: ${ALLOWED_ACTIONS.join(',')}` }, 400)
+  }
+
+  const auditId = uuid()
   const results: { id: string; success: boolean; error?: string }[] = []
-  const auditDetails: { id: string; recordId: string; result: string; err?: string }[] = []
 
-  const txn = db.transaction((ids: string[]) => {
+  const applyBatch = db.transaction((ids: string[]) => {
+    const details: { id: string; recordId: string; result: 'success' | 'failed'; err?: string }[] = []
+    const act = body.action
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+
     for (const id of ids) {
-      try {
-        const record = db.prepare('SELECT * FROM sample_records WHERE id = ?').get(id) as any
-        if (!record) {
-          results.push({ id, success: false, error: '记录不存在' })
-          auditDetails.push({ id: uuid(), recordId: id, result: 'failed', err: '记录不存在' })
-          continue
-        }
+      const record = db.prepare('SELECT * FROM sample_records WHERE id = ?').get(id) as any
+      if (!record) {
+        results.push({ id, success: false, error: '记录不存在' })
+        details.push({ id: uuid(), recordId: id, result: 'failed', err: '记录不存在' })
+        continue
+      }
 
-        const act = body.action
-        let actOK = false
-        let actErr = ''
-        const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+      let actOK = false
+      let actErr = ''
 
-        if (act === 'submit') {
-          if (record.status !== 'draft') actErr = `状态 ${record.status} 不可提交`
-          else if (session.role !== 'production_clerk') actErr = '只有排产文员可提交'
-          else if (record.assigned_to !== session.userId) actErr = '非当前处理人'
+      if (act === 'submit') {
+        if (record.status !== 'draft') actErr = `状态 ${record.status} 不可提交`
+        else if (session.role !== 'production_clerk') actErr = '只有排产文员可提交'
+        else if (record.assigned_to !== session.userId) actErr = '非当前处理人'
+        else {
+          const ev = validateRequiredEvidence(db, id)
+          if (ev) actErr = ev
           else {
-            const ev = validateRequiredEvidence(db, id)
-            if (ev) actErr = ev
-            else {
-              const deadline = calcSlaDeadline(now, 12)
-              db.prepare(`
-                UPDATE sample_records SET status='pending_review', processing_stage='qc_review',
-                  version=version+1, assigned_to=NULL, assigned_role='qc_supervisor',
-                  updated_at=?, sla_deadline=?, is_overdue=0 WHERE id=?
-              `).run(now, deadline, id)
-              insertProcessLog(db, id, 'submit', 'draft', 'pending_review', 'clerk', 'qc_review',
-                session.userId, session.role, body.remark || '批量提交复核', record.version + 1)
-              actOK = true
-            }
+            const deadline = calcSlaDeadline(now, 12)
+            db.prepare(`
+              UPDATE sample_records SET status='pending_review', processing_stage='qc_review',
+                version=version+1, assigned_to=NULL, assigned_role='qc_supervisor',
+                updated_at=?, sla_deadline=?, is_overdue=0 WHERE id=?
+            `).run(now, deadline, id)
+            insertProcessLog(db, id, 'submit', 'draft', 'pending_review', 'clerk', 'qc_review',
+              session.userId, session.role, body.remark || '批量提交复核', record.version + 1)
+            actOK = true
           }
-        } else if (act === 'qc_approve') {
-          if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可品控审核`
-          else if (record.processing_stage !== 'qc_review') actErr = `阶段 ${record.processing_stage} 不可品控审核`
-          else if (session.role !== 'qc_supervisor') actErr = '只有品控主管可品控审核'
-          else if (record.assigned_to && record.assigned_to !== session.userId) actErr = '非当前品控处理人'
+        }
+      } else if (act === 'qc_approve') {
+        if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可品控审核`
+        else if (record.processing_stage !== 'qc_review') actErr = `阶段 ${record.processing_stage} 不可品控审核`
+        else if (session.role !== 'qc_supervisor') actErr = '只有品控主管可品控审核'
+        else if (record.assigned_to && record.assigned_to !== session.userId) actErr = '非当前品控处理人'
+        else {
+          const ev = validateRequiredEvidence(db, id)
+          if (ev) actErr = `复核校验失败：${ev}`
           else {
-            const ev = validateRequiredEvidence(db, id)
-            if (ev) actErr = `复核校验失败：${ev}`
-            else {
+            const anomaly = db.prepare('SELECT has_anomaly, disposal_method FROM anomaly_disposals WHERE record_id = ?').get(id) as any
+            if (anomaly?.has_anomaly && anomaly.disposal_method === 'return') {
+              actErr = '异常处置方式为退回，不可审核通过'
+            } else {
               const deadline = calcSlaDeadline(now, 8)
               db.prepare(`
                 UPDATE sample_records SET processing_stage='manager_approval', version=version+1,
@@ -743,53 +756,58 @@ records.post('/batch-action', async (c) => {
               actOK = true
             }
           }
-        } else if (act === 'forward_manager') {
-          if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可转交`
-          else if (record.processing_stage !== 'qc_review') actErr = `非品控阶段`
-          else if (session.role !== 'qc_supervisor') actErr = '只有品控主管可转交'
-          else if (record.assigned_to && record.assigned_to !== session.userId) actErr = '非当前品控处理人'
+        }
+      } else if (act === 'forward_manager') {
+        if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可转交`
+        else if (record.processing_stage !== 'qc_review') actErr = `非品控阶段`
+        else if (session.role !== 'qc_supervisor') actErr = '只有品控主管可转交'
+        else if (record.assigned_to && record.assigned_to !== session.userId) actErr = '非当前品控处理人'
+        else {
+          const ev = validateRequiredEvidence(db, id)
+          if (ev) actErr = `转交校验失败：${ev}`
           else {
-            const ev = validateRequiredEvidence(db, id)
-            if (ev) actErr = `转交校验失败：${ev}`
-            else {
-              const deadline = calcSlaDeadline(now, 8)
-              db.prepare(`
-                UPDATE sample_records SET processing_stage='manager_approval', version=version+1,
-                  assigned_role='production_manager', assigned_to=NULL, updated_at=?,
-                  sla_deadline=?, is_overdue=0 WHERE id=?
-              `).run(now, deadline, id)
-              insertProcessLog(db, id, 'forward_manager', 'pending_review', 'pending_review', 'qc_review', 'manager_approval',
-                session.userId, session.role, body.remark || '批量转交经理', record.version + 1)
-              actOK = true
-            }
+            const deadline = calcSlaDeadline(now, 8)
+            db.prepare(`
+              UPDATE sample_records SET processing_stage='manager_approval', version=version+1,
+                assigned_role='production_manager', assigned_to=NULL, updated_at=?,
+                sla_deadline=?, is_overdue=0 WHERE id=?
+            `).run(now, deadline, id)
+            insertProcessLog(db, id, 'forward_manager', 'pending_review', 'pending_review', 'qc_review', 'manager_approval',
+              session.userId, session.role, body.remark || '批量转交经理', record.version + 1)
+            actOK = true
           }
-        } else if (act === 'return') {
-          if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可退回`
+        }
+      } else if (act === 'return') {
+        if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可退回`
+        else {
+          const isQc = session.role === 'qc_supervisor' && record.processing_stage === 'qc_review'
+          const isMgr = session.role === 'production_manager' &&
+            (record.processing_stage === 'manager_approval' || record.processing_stage === 'qc_review')
+          if (!isQc && !isMgr) actErr = '无权退回'
           else {
-            const isQc = session.role === 'qc_supervisor' && record.processing_stage === 'qc_review'
-            const isMgr = session.role === 'production_manager' &&
-              (record.processing_stage === 'manager_approval' || record.processing_stage === 'qc_review')
-            if (!isQc && !isMgr) actErr = '无权退回'
-            else {
-              const creator = db.prepare('SELECT created_by FROM sample_records WHERE id=?').get(id) as any
-              db.prepare(`
-                UPDATE sample_records SET status='draft', processing_stage='clerk', version=version+1,
-                  assigned_to=?, assigned_role='production_clerk', updated_at=?,
-                  returned_count=returned_count+1, sla_deadline=datetime('now','+24 hours'), is_overdue=0 WHERE id=?
-              `).run(creator.created_by, now, id)
-              insertProcessLog(db, id, 'return', 'pending_review', 'draft', record.processing_stage, 'clerk',
-                session.userId, session.role, body.remark || '批量退回补正', record.version + 1)
-              actOK = true
-            }
+            const creator = db.prepare('SELECT created_by FROM sample_records WHERE id=?').get(id) as any
+            db.prepare(`
+              UPDATE sample_records SET status='draft', processing_stage='clerk', version=version+1,
+                assigned_to=?, assigned_role='production_clerk', updated_at=?,
+                returned_count=returned_count+1, sla_deadline=datetime('now','+24 hours'), is_overdue=0 WHERE id=?
+            `).run(creator.created_by, now, id)
+            insertProcessLog(db, id, 'return', 'pending_review', 'draft', record.processing_stage, 'clerk',
+              session.userId, session.role, body.remark || '批量退回补正', record.version + 1)
+            actOK = true
           }
-        } else if (act === 'archive') {
-          if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可归档`
-          else if (record.processing_stage !== 'manager_approval') actErr = '需品控转交后再归档'
-          else if (session.role !== 'production_manager') actErr = '只有生产经理可归档'
+        }
+      } else if (act === 'archive') {
+        if (record.status !== 'pending_review') actErr = `状态 ${record.status} 不可归档`
+        else if (record.processing_stage !== 'manager_approval') actErr = '需品控转交后再归档'
+        else if (session.role !== 'production_manager') actErr = '只有生产经理可归档'
+        else {
+          const ev = validateRequiredEvidence(db, id)
+          if (ev) actErr = `归档校验失败：${ev}`
           else {
-            const ev = validateRequiredEvidence(db, id)
-            if (ev) actErr = `归档校验失败：${ev}`
-            else {
+            const anomaly = db.prepare('SELECT has_anomaly, disposal_method FROM anomaly_disposals WHERE record_id = ?').get(id) as any
+            if (anomaly?.has_anomaly && anomaly.disposal_method === 'return') {
+              actErr = '异常处置方式为退回，须退回补正后再归档'
+            } else {
               db.prepare(`
                 UPDATE sample_records SET status='archived', processing_stage='completed', version=version+1,
                   assigned_to=NULL, assigned_role=NULL, updated_at=?, sla_deadline=NULL, is_overdue=0 WHERE id=?
@@ -800,42 +818,47 @@ records.post('/batch-action', async (c) => {
             }
           }
         }
+      }
 
-        if (actOK) {
-          results.push({ id, success: true })
-          auditDetails.push({ id: uuid(), recordId: id, result: 'success' })
-        } else {
-          results.push({ id, success: false, error: actErr })
-          auditDetails.push({ id: uuid(), recordId: id, result: 'failed', err: actErr })
-        }
-      } catch (e: any) {
-        results.push({ id, success: false, error: e.message })
-        auditDetails.push({ id: uuid(), recordId: id, result: 'failed', err: e.message })
+      if (actOK) {
+        results.push({ id, success: true })
+        details.push({ id: uuid(), recordId: id, result: 'success' })
+      } else {
+        results.push({ id, success: false, error: actErr })
+        details.push({ id: uuid(), recordId: id, result: 'failed', err: actErr })
       }
     }
+
+    const successCount = results.filter(r => r.success).length
+    const failCount = results.length - successCount
+
+    db.prepare(`
+      INSERT INTO batch_audit_records
+        (id, operation_type, total_count, success_count, fail_count, operator_id, operator_role, remark)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(auditId, act, ids.length, successCount, failCount,
+           session.userId, session.role, body.remark || '')
+
+    const insAuditDtl = db.prepare(`
+      INSERT INTO batch_audit_details (id, audit_id, record_id, action_result, error_message)
+      VALUES (?, ?, ?, ?, ?)
+    `)
+    for (const d of details) {
+      insAuditDtl.run(d.id, auditId, d.recordId, d.result, d.err || null)
+    }
+
+    return { successCount, failCount }
   })
 
-  txn(body.ids)
+  const { successCount, failCount } = applyBatch(body.ids)
 
-  const successCount = results.filter(r => r.success).length
-  const failCount = results.filter(r => !r.success).length
-
-  const auditId = uuid()
-  db.prepare(`
-    INSERT INTO batch_audit_records (id, operation_type, total_count, success_count, fail_count, operator_id, operator_role, remark)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(auditId, body.action, body.ids.length, successCount, failCount,
-         session.userId, session.role, body.remark || '')
-
-  const insAuditDtl = db.prepare(`
-    INSERT INTO batch_audit_details (id, audit_id, record_id, action_result, error_message)
-    VALUES (?, ?, ?, ?, ?)
-  `)
-  for (const d of auditDetails) {
-    insAuditDtl.run(d.id, auditId, d.recordId, d.result, d.err || null)
-  }
-
-  return c.json({ results, successCount, failCount, total: body.ids.length, batchAuditId: auditId })
+  return c.json({
+    results,
+    successCount,
+    failCount,
+    total: body.ids.length,
+    batchAuditId: auditId,
+  })
 })
 
 export default records

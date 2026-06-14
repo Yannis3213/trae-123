@@ -114,11 +114,23 @@ npm run dev
 
 ## 批量操作 & 审计
 
-### 批量操作支持：
+### 批量 action 枚举（前后端/DB CHECK 约束一致）
 
-- **文员**: 批量提交（写 batch_audit_records + batch_audit_details 逐条审计记录成功/失败原因，支持部分成功。
-- **品控**: 批量品控通过 / 批量转交经理 / 批量退回。
-- **经理**: 批量归档 / 批量退回。
+`operation_type` 仅允许：**submit / return / archive / qc_approve / forward_manager**
+
+- **文员**: submit（批量提交复核）
+- **品控**: qc_approve / forward_manager / return
+- **经理**: archive / return
+
+### 事务边界（同成同败）
+
+`POST /records/batch-action` 全部落在单个 `db.transaction()` 内：
+1. 逐条执行状态流转 + 版本自增 + 操作日志（process_logs with stage/version）
+2. 写入 `batch_audit_records` 汇总行（含 success/fail 计数）
+3. 写入 `batch_audit_details` 逐行审计记录（含每条 error_message）
+若任何一步 SQLite 抛错，better-sqlite3 事务整体 ROLLBACK，**状态流转与批量审计同时失败**。
+
+每条记录独立校验通过/失败，返回 `results[]` 逐条 `{id,success,error}`，部分成功部分失败不影响事务提交——这是"批量部分成功"的语义保障。
 
 ### 批量导入：Tab 分隔文本，重复批次号拒绝覆盖，逐条返回成功/失败明细，失败可按detail_id 单条或批量重试。
 
@@ -133,12 +145,12 @@ npm run dev
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/records/:id/qc-approve | 品控审核通过→manager_approval，可附异常原因 |
-| POST | `/records/:id/forward-manager | 品控转交经理→manager_approval |
-| POST | `/records/:id/return 品控/qc_review 阶段退回/经理在qc_review/manager_approval退回，returned_count+1 |
-| POST | `/records/:id/anomaly-reason | 品控/经理登记分级异常原因(severity分级) |
-| POST/DELETE | `/records/:id/attachment[/:aid] | 附件上传删除，仅上传人本人删除 |
-| POST | `/records/batch-action | 5种动作submit/qc_approve/forward_manager/return/archive，批量审计 |
+| POST | `/records/:id/qc-approve` | 品控审核通过→manager_approval，可附异常原因 |
+| POST | `/records/:id/forward-manager` | 品控转交经理→manager_approval |
+| POST | `/records/:id/return` | 品控(qc_review)/经理(qc_review或manager_approval)退回，returned_count+1 |
+| POST | `/records/:id/anomaly-reason` | 品控/经理登记分级异常原因(severity分级) |
+| POST/DELETE | `/records/:id/attachment[/:aid]` | 附件上传删除，仅上传人本人删除 |
+| POST | `/records/batch-action` | 5种动作 submit/qc_approve/forward_manager/return/archive，状态流转+批量审计事务同成同败 |
 
 ## 核心流程标签仅三个页面入口：
 
