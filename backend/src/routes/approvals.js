@@ -144,6 +144,25 @@ function validateTransition(user, approval, options) {
     };
   }
 
+  // 逾期节点优先拦截（在材料、巡检等校验之前）—— 逾期是更严重的问题，需先处理责任人
+  let overdue_responsible = null;
+  if (!skipDeadlineCheck && approval.deadline && dayjs().isAfter(dayjs(approval.deadline)) && to_status !== 'returned' && to_status !== 'passed') {
+    overdue_responsible = approval.current_handler || approval.created_by;
+    const overdueDays = Math.max(1, dayjs().diff(dayjs(approval.deadline), 'day'));
+    const respRole = overdue_responsible === 'weixiu' ? 'auditor' : overdue_responsible === 'xiangmu' ? 'reviewer' : 'registrar';
+    return {
+      ok: false, code: 400,
+      message: `当前节点「${STATUS_FLOW[approval.status]?.label}」已逾期 ${overdueDays} 天（截止 ${approval.deadline}），流转已被拦截，请先处理逾期责任人后再推进。原值保留。`,
+      originalStatus: approval.status,
+      tip: buildCorrectionTip(approval, 'deadline_overdue'),
+      overdue: true,
+      overdueDays,
+      overdueResponsible: overdue_responsible,
+      overdueResponsibleName: getRealName(overdue_responsible),
+      overdueResponsibleRole: respRole
+    };
+  }
+
   const statusRequiresMaterial = ['material_approved', 'inspection_confirmed', 'reviewing', 'passed'].includes(to_status) ||
     (to_status === 'accepted' && ['accepted', 'material_approved'].includes(approval.status));
   if (statusRequiresMaterial && to_status !== 'returned') {
@@ -168,24 +187,6 @@ function validateTransition(user, approval, options) {
         tip: buildCorrectionTip(approval, 'inspection_evidence_missing')
       };
     }
-  }
-
-  let overdue_responsible = null;
-  if (!skipDeadlineCheck && approval.deadline && dayjs().isAfter(dayjs(approval.deadline)) && to_status !== 'returned' && to_status !== 'passed') {
-    overdue_responsible = approval.current_handler || approval.created_by;
-    const overdueDays = Math.max(1, dayjs().diff(dayjs(approval.deadline), 'day'));
-    const respRole = overdue_responsible === 'weixiu' ? 'auditor' : overdue_responsible === 'xiangmu' ? 'reviewer' : 'registrar';
-    return {
-      ok: false, code: 400,
-      message: `当前节点「${STATUS_FLOW[approval.status]?.label}」已逾期 ${overdueDays} 天（截止 ${approval.deadline}），流转已被拦截，请先处理逾期责任人后再推进。原值保留。`,
-      originalStatus: approval.status,
-      tip: buildCorrectionTip(approval, 'deadline_overdue'),
-      overdue: true,
-      overdueDays,
-      overdueResponsible: overdue_responsible,
-      overdueResponsibleName: getRealName(overdue_responsible),
-      overdueResponsibleRole: respRole
-    };
   }
 
   return { ok: true, overdue_responsible };
@@ -768,12 +769,23 @@ app.post('/:id/audit-note', async (c) => {
 });
 
 function writeBatchFailureException(user, approval, to_status, validate) {
-  const failureType = validate.code === 409 ? 'status_conflict'
-    : validate.code === 403 ? 'permission_denied'
-    : validate.overdue ? 'timeout'
-    : validate.message?.includes('材料') ? 'material_missing'
-    : validate.message?.includes('巡检') ? 'inspection_failed'
-    : 'validation_failed';
+  // 逾期节点优先归类为 timeout
+  let failureType;
+  if (validate.overdue) {
+    failureType = 'timeout';
+  } else if (validate.code === 409) {
+    failureType = 'status_conflict';
+  } else if (validate.code === 403) {
+    failureType = 'permission_denied';
+  } else if (validate.message?.includes('材料')) {
+    failureType = 'material_missing';
+  } else if (validate.message?.includes('巡检')) {
+    failureType = 'inspection_failed';
+  } else if (validate.message?.includes('缺少必要参数')) {
+    failureType = 'version_missing';
+  } else {
+    failureType = 'validation_failed';
+  }
   const resp = approval.current_handler || approval.created_by;
   const respRole = resp === 'weixiu' ? 'auditor' : resp === 'xiangmu' ? 'reviewer' : 'registrar';
   db.prepare(`
@@ -790,6 +802,29 @@ function writeBatchFailureException(user, approval, to_status, validate) {
     `批量拦截：${STATUS_FLOW[approval.status]?.label || approval.status} → ${STATUS_FLOW[to_status]?.label || to_status} 被拦截，原值保留`,
     approval.version, approval.version, approval.version
   );
+  return { failureType, resp, respRole };
+}
+
+function getRoleName(role) {
+  if (role === 'auditor') return '维修主管';
+  if (role === 'reviewer') return '项目经理';
+  if (role === 'registrar') return '客服管家';
+  return role || '';
+}
+
+function writeBatchAuditNote(user, ids, to_status, remark, successCount, failCount, results) {
+  if (!ids || ids.length === 0) return;
+  const insertAudit = db.prepare('INSERT INTO audit_notes (approval_id, note, operator) VALUES (?, ?, ?)');
+  for (const id of ids) {
+    const numId = Number(id);
+    const item = results.find(r => r.id === numId);
+    if (!item) continue;
+    const statusTag = item.success
+      ? `✅ 成功 ${STATUS_FLOW[to_status]?.label || to_status}（V${item.previousVersion || item.originalVersion}→V${item.newVersion || (item.originalVersion + 1)}）`
+      : `❌ 失败 ${item.failureCategory || 'validation'}（原V${item.originalVersion} 保留）`;
+    const note = `[批量处理]${remark || ''} | 目标：${STATUS_FLOW[to_status]?.label || to_status} | ${statusTag} | 批量总数=${ids.length} 成功=${successCount} 失败=${failCount} | 操作人：${getRealName(user.username)}(${getRoleName(user.role)})`;
+    insertAudit.run(numId, note, user.username);
+  }
 }
 
 app.post('/batch-process', async (c) => {
@@ -812,6 +847,7 @@ app.post('/batch-process', async (c) => {
   }
 
   const results = [];
+  const targetStatusLabel = STATUS_FLOW[to_status]?.label || to_status;
 
   for (const id of ids) {
     const numId = Number(id);
@@ -829,23 +865,38 @@ app.post('/batch-process', async (c) => {
         expected_version, require_version: true
       });
       if (!validate.ok) {
-        writeBatchFailureException(user, approval, to_status, validate);
+        const { failureType } = writeBatchFailureException(user, approval, to_status, validate);
         const respUser = approval.current_handler || approval.created_by;
+        const respRole = respUser === 'weixiu' ? 'auditor' : respUser === 'xiangmu' ? 'reviewer' : 'registrar';
+        const failureCategoryVal = validate.overdue ? 'timeout'
+          : validate.code === 409 ? 'version_conflict'
+          : validate.code === 403 ? 'permission'
+          : validate.code === 400 ? 'validation' : 'other';
+        const resultMsg = `批量拦截：${STATUS_FLOW[approval.status]?.label || approval.status} → ${targetStatusLabel} 被拦截，原值保留`;
         results.push({
           id: numId, approval_no: approval.approval_no, success: false,
           code: validate.code, conflict: !!validate.conflict,
-          originalStatus: approval.status, originalVersion: approval.version,
+          // 统一回执字段：原状态/原版本/目标状态
+          originalStatus: approval.status,
           originalStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
-          message: validate.message, tip: validate.tip,
+          originalVersion: approval.version,
+          from_version: approval.version,
+          to_version: approval.version,
+          targetStatus: to_status,
+          targetStatusLabel,
+          // 失败原因 + 责任人 + 提示
+          message: validate.message,
+          failure_tip: validate.tip || buildCorrectionTip(approval, failureType),
+          failureCategory: failureCategoryVal,
+          result: resultMsg,
           responsible_person: respUser,
           responsible_name: getRealName(respUser),
-          responsible_role: respUser === 'weixiu' ? 'auditor' : respUser === 'xiangmu' ? 'reviewer' : 'registrar',
-          responsible_role_name: respUser === 'weixiu' ? '维修主管' : respUser === 'xiangmu' ? '项目经理' : '客服管家',
-          failureCategory: validate.code === 409 ? 'version_conflict'
-            : validate.code === 403 ? 'permission'
-            : validate.code === 400 ? 'validation' : 'other',
+          responsible_role: respRole,
+          responsible_role_name: getRoleName(respRole),
+          // 逾期信息
           overdue: !!validate.overdue,
-          overdueDays: validate.overdueDays || 0
+          overdueDays: validate.overdueDays || 0,
+          tip: validate.tip
         });
         continue;
       }
@@ -855,51 +906,88 @@ app.post('/batch-process', async (c) => {
         remark: `[批量处理]${remark || ''}`,
         evidence: !!evidence, evidence_files: evidence_files || []
       });
-
+      const resultMsg = `批量成功：${STATUS_FLOW[approval.status]?.label || approval.status} → ${targetStatusLabel}（版本 V${approval.version}→V${approval.version + 1}）`;
       results.push({
         id: numId, approval_no: approval.approval_no, success: true,
         code: 0,
+        // 统一回执字段：原状态/原版本/目标状态
+        originalStatus: approval.status,
+        originalStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
+        originalVersion: approval.version,
+        from_version: approval.version,
+        to_version: approval.version + 1,
+        targetStatus: to_status,
+        targetStatusLabel,
         previousStatus: approval.status, previousVersion: approval.version,
         previousStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
         newStatus: to_status, newVersion: approval.version + 1,
-        newStatusLabel: STATUS_FLOW[to_status]?.label || to_status,
-        message: `✅ 成功：「${STATUS_FLOW[approval.status]?.label}」→「${STATUS_FLOW[to_status]?.label}」（版本 V${approval.version}→V${approval.version + 1}）`,
-        newHandler: updated.current_handler,
-        newHandlerName: updated.handlerName
-      });
-    } catch (e) {
-      results.push({
-        id: numId, approval_no: approval.approval_no, success: false, code: 500,
-        originalStatus: approval.status, originalVersion: approval.version,
-        originalStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
-        conflict: e.message && e.message.includes('乐观锁'),
-        message: `事务异常：${e.message}`,
+        newStatusLabel: targetStatusLabel,
+        // 结果信息
+        message: `✅ 成功：「${STATUS_FLOW[approval.status]?.label}」→「${targetStatusLabel}」（版本 V${approval.version}→V${approval.version + 1}）`,
+        failure_tip: '',
+        result: resultMsg,
         responsible_person: approval.current_handler || approval.created_by,
         responsible_name: getRealName(approval.current_handler || approval.created_by),
-        responsible_role: (approval.current_handler || approval.created_by) === 'weixiu' ? 'auditor' : 'registrar'
+        responsible_role: approval.current_handler === 'weixiu' ? 'auditor' : 'registrar',
+        responsible_role_name: getRoleName(approval.current_handler === 'weixiu' ? 'auditor' : 'registrar'),
+        newHandler: updated.current_handler,
+        newHandlerName: updated.handlerName,
+        failureCategory: ''
+      });
+    } catch (e) {
+      const respUser = approval.current_handler || approval.created_by;
+      const respRole = respUser === 'weixiu' ? 'auditor' : respUser === 'xiangmu' ? 'reviewer' : 'registrar';
+      results.push({
+        id: numId, approval_no: approval.approval_no, success: false, code: 500,
+        originalStatus: approval.status,
+        originalStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
+        originalVersion: approval.version,
+        from_version: approval.version,
+        to_version: approval.version,
+        targetStatus: to_status,
+        targetStatusLabel,
+        conflict: e.message && e.message.includes('乐观锁'),
+        message: `事务异常：${e.message}`,
+        failure_tip: '服务端异常，请联系技术支持',
+        result: `批量异常：${STATUS_FLOW[approval.status]?.label || approval.status} → ${targetStatusLabel} 事务回滚，原值保留`,
+        responsible_person: respUser,
+        responsible_name: getRealName(respUser),
+        responsible_role: respRole,
+        responsible_role_name: getRoleName(respRole),
+        failureCategory: 'server_error'
       });
     }
   }
 
   const successCount = results.filter(r => r.success).length;
   const failCount = ids.length - successCount;
-  const versionConflicts = results.filter(r => r.conflict).length;
-  const perms = results.filter(r => r.code === 403).length;
-  const validations = results.filter(r => r.code === 400).length;
+  const versionConflicts = results.filter(r => r.failureCategory === 'version_conflict').length;
+  const perms = results.filter(r => r.failureCategory === 'permission').length;
+  const validations = results.filter(r => r.failureCategory === 'validation').length;
+  const timeouts = results.filter(r => r.failureCategory === 'timeout').length;
+
+  // 写批量操作审计备注
+  writeBatchAuditNote(user, ids, to_status, remark, successCount, failCount, results);
+
+  const summary = {
+    total: ids.length,
+    successCount, failCount,
+    versionConflictCount: versionConflicts,
+    permissionFailCount: perms,
+    validationFailCount: validations,
+    timeoutFailCount: timeouts,
+    targetStatus: to_status,
+    targetStatusLabel,
+    results
+  };
+
+  const detailMsg = failCount === 0 ? `${successCount} 条全部成功`
+    : `成功 ${successCount} 条，失败 ${failCount} 条（逾期 ${timeouts}，版本冲突 ${versionConflicts}，越权 ${perms}，校验未过 ${validations}）`;
 
   return c.json({
     code: 0,
-    data: {
-      total: ids.length,
-      successCount, failCount,
-      versionConflictCount: versionConflicts,
-      permissionFailCount: perms,
-      validationFailCount: validations,
-      results
-    },
-    message: failCount === 0
-      ? `批量处理完成：${successCount} 条全部成功`
-      : `批量处理完成：成功 ${successCount} 条，失败 ${failCount} 条（其中版本冲突 ${versionConflicts}，越权 ${perms}，校验未过 ${validations}）`
+    data: summary,
+    message: `批量处理完成：${detailMsg}`
   });
 });
 

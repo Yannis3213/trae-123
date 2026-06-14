@@ -14,6 +14,7 @@ export default function ApprovalListIsland() {
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState<any>({});
   const [message, setMessage] = useState('');
+  const [batchResult, setBatchResult] = useState<any>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -53,7 +54,8 @@ export default function ApprovalListIsland() {
       body: JSON.stringify({ ids: selected, to_status: status, remark, versions })
     });
     setMessage(res.message);
-    setTimeout(() => setMessage(''), 5000);
+    if (res.code === 0 && res.data) setBatchResult(res.data);
+    setTimeout(() => setMessage(''), 6000);
     setSelected([]);
     loadData();
   };
@@ -116,6 +118,93 @@ export default function ApprovalListIsland() {
           <div style={{ padding: 12, background: '#ecfdf5', color: '#059669', borderRadius: 8, marginBottom: 16, border: '1px solid #a7f3d0', fontSize: 13 }}>
             {message}
           </div>
+        )}
+
+        {batchResult && (
+          <Card style={{ marginBottom: 16, padding: 16, border: `1px solid ${batchResult.failCount > 0 ? '#fecaca' : '#a7f3d0'}`, background: batchResult.failCount > 0 ? '#fef2f2' : '#f0fdf4' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 17 }}>📋</span>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14, color: '#0f172a' }}>批量办理结果回执</div>
+                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                    目标状态：{batchResult.targetStatusLabel} · 共 {batchResult.total} 条
+                    <span style={{ color: '#059669', marginLeft: 10 }}>✅ 成功 {batchResult.successCount}</span>
+                    <span style={{ color: '#dc2626', marginLeft: 10 }}>❌ 失败 {batchResult.failCount}</span>
+                    {batchResult.timeoutFailCount > 0 && <span style={{ color: '#ea580c', marginLeft: 10 }}>⏰ 逾期 {batchResult.timeoutFailCount}</span>}
+                    {batchResult.versionConflictCount > 0 && <span style={{ color: '#7c3aed', marginLeft: 10 }}>🔀 冲突 {batchResult.versionConflictCount}</span>}
+                  </div>
+                </div>
+              </div>
+              <button onClick={() => setBatchResult(null)} style={{ padding: '4px 10px', fontSize: 12, background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', color: '#64748b' }}>关闭</button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+              {batchResult.results.map((r: any, i: number) => (
+                <div key={i} style={{
+                  padding: '10px 14px', borderRadius: 8,
+                  background: r.success ? '#ecfdf5' : '#fef2f2',
+                  border: `1px solid ${r.success ? '#a7f3d0' : '#fecaca'}`,
+                  fontSize: 13
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 14 }}>{r.success ? '✅' : '❌'}</span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#0f172a' }}>{r.approval_no || `#${r.id}`}</span>
+                    {r.success ? (
+                      <span style={{ color: '#059669', flex: 1, fontWeight: 500 }}>{r.message}</span>
+                    ) : (
+                      <span style={{ color: '#dc2626', flex: 1, fontWeight: 500 }}>{r.message}</span>
+                    )}
+                    {r.failureCategory && (
+                      <span style={{
+                        padding: '2px 8px', borderRadius: 999, fontSize: 11,
+                        background: r.failureCategory === 'timeout' ? '#fef3c7'
+                          : r.failureCategory === 'version_conflict' ? '#ede9fe'
+                          : r.failureCategory === 'permission' ? '#fee2e2'
+                          : '#f1f5f9',
+                        color: r.failureCategory === 'timeout' ? '#92400e'
+                          : r.failureCategory === 'version_conflict' ? '#5b21b6'
+                          : r.failureCategory === 'permission' ? '#991b1b'
+                          : '#475569'
+                      }}>
+                        {r.failureCategory === 'timeout' ? '⏰ 逾期'
+                          : r.failureCategory === 'version_conflict' ? '🔀 版本冲突'
+                          : r.failureCategory === 'permission' ? '🚫 越权'
+                          : r.failureCategory === 'validation' ? '⚠️ 校验'
+                          : r.failureCategory === 'server_error' ? '💥 异常'
+                          : r.failureCategory}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, paddingLeft: 26, fontSize: 12, color: '#64748b' }}>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>原状态：</span>
+                      <span style={{ color: '#334155', fontWeight: 500 }}>{r.originalStatusLabel || r.originalStatus}</span>
+                      <span style={{ color: '#94a3b8', marginLeft: 6 }}>V{r.originalVersion}</span>
+                    </div>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>→ 目标：</span>
+                      <span style={{ color: r.success ? '#059669' : '#94a3b8', fontWeight: 500 }}>{r.targetStatusLabel || r.targetStatus}</span>
+                    </div>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>版本：</span>
+                      <span style={{ color: '#334155', fontFamily: 'monospace' }}>V{r.from_version}→V{r.to_version}</span>
+                    </div>
+                    {!r.success && r.responsible_name && (
+                      <div>
+                        <span style={{ color: '#8b5cf6' }}>👤 责任人：</span>
+                        <span style={{ color: '#334155' }}>{r.responsible_name}（{r.responsible_role_name || r.responsible_role}）</span>
+                      </div>
+                    )}
+                  </div>
+                  {!r.success && r.failure_tip && (
+                    <div style={{ padding: '6px 10px', margin: '6px 0 0 26px', background: '#fffbeb', borderRadius: 6, fontSize: 12, color: '#92400e', border: '1px solid #fde68a' }}>
+                      💡 {r.failure_tip}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Card>
         )}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 12, marginBottom: 16 }}>
