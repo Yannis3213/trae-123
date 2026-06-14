@@ -9,7 +9,8 @@ from app.models import ImmuneRecord, ImmunePlan, ImportBatch, ImportRecord, User
 from app.utils import (
     login_required, role_required, generate_batch_no,
     generate_record_no, get_next_handler, write_process_log,
-    paginate_query, error_response, success_response
+    paginate_query, error_response, success_response,
+    compute_allowed_actions
 )
 
 batch_import_bp = Blueprint('batch_import', __name__)
@@ -291,6 +292,25 @@ def batch_import():
     batch.success_count = success_count
     batch.fail_count = fail_count
     batch.status = 'completed'
+    batch.remark = f'来源:{source}|重复:{sum(1 for r in results if r["flags"]["duplicate"])}|冲突:{sum(1 for r in results if r["flags"]["conflict"])}|覆盖:{sum(1 for r in results if r["flags"]["override"])}'
+
+    dup_count = sum(1 for r in results if r['flags']['duplicate'])
+    conflict_count = sum(1 for r in results if r['flags']['conflict'])
+    override_count = sum(1 for r in results if r['flags']['override'])
+
+    import_log = ProcessLog(
+        record_id=0,
+        action='batch_import',
+        from_status=None,
+        to_status=None,
+        operator=user.id,
+        operator_role=user.role,
+        handler_after=None,
+        comment=f'批次:{batch_no}|来源:{source}|总数:{total_count}|成功:{success_count}|失败:{fail_count}|重复:{dup_count}|冲突:{conflict_count}|覆盖:{override_count}',
+        ip=request.remote_addr
+    )
+    db.session.add(import_log)
+
     db.session.commit()
 
     return success_response({
@@ -298,6 +318,9 @@ def batch_import():
         'total_count': total_count,
         'success_count': success_count,
         'fail_count': fail_count,
+        'duplicate_count': dup_count,
+        'conflict_count': conflict_count,
+        'override_count': override_count,
         'results': results
     }, '批量导入完成')
 

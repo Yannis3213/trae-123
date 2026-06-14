@@ -6,7 +6,8 @@ from app.utils import (
     login_required, role_required, validate_status_transition,
     validate_required_evidence, validate_version, write_process_log,
     write_audit_note, get_next_handler, generate_record_no,
-    paginate_query, error_response, success_response
+    paginate_query, error_response, success_response,
+    compute_allowed_actions
 )
 
 records_bp = Blueprint('records', __name__)
@@ -52,8 +53,16 @@ def list_records():
     query = query.order_by(ImmuneRecord.created_at.desc())
     items, total, page, page_size = paginate_query(query, page, page_size)
 
+    items_data = []
+    for r in items:
+        rd = r.to_dict()
+        allowed, disallowed = compute_allowed_actions(r, user)
+        rd['allowed_actions'] = allowed
+        rd['disallowed_actions'] = disallowed
+        items_data.append(rd)
+
     return success_response({
-        'items': [r.to_dict() for r in items],
+        'items': items_data,
         'total': total,
         'page': page,
         'page_size': page_size,
@@ -149,6 +158,10 @@ def get_record(record_id):
     result['process_logs'] = [l.to_dict() for l in process_logs]
     result['audit_notes'] = [n.to_dict() for n in audit_notes]
     result['plan'] = plan.to_dict() if plan else None
+
+    allowed, disallowed = compute_allowed_actions(record, user)
+    result['allowed_actions'] = allowed
+    result['disallowed_actions'] = disallowed
 
     return success_response(result)
 

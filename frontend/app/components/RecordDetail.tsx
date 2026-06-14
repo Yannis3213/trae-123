@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import clsx from "clsx";
 import StatusBadge, { AuditBadge } from "./StatusBadge";
 import UploadEvidence from "./UploadEvidence";
@@ -10,7 +10,7 @@ import {
   showToast,
 } from "~/utils/api";
 import { useApp } from "~/root";
-import { getStatusActions, ROLE_LABEL } from "~/utils/auth";
+import { ROLE_LABEL } from "~/utils/auth";
 import type {
   ImmuneRecord,
   ProcessLog,
@@ -100,11 +100,6 @@ export default function RecordDetail({ recordId }: RecordDetailProps) {
   const planEvidences = attachments.filter((e) => e.evidenceType === "plan_evidence" || e.type === "plan");
   const recordEvidences = attachments.filter((e) => e.evidenceType === "inoculate_registry" || e.type === "record");
   const abnormalEvidences = attachments.filter((e) => e.evidenceType === "abnormal_recheck" || e.type === "recheck");
-
-  const statusActions = useMemo(() => {
-    if (!record) return [];
-    return getStatusActions(record.status, currentRole);
-  }, [record, currentRole]);
 
   const openActionModal = (action: {
     label: string;
@@ -319,7 +314,6 @@ export default function RecordDetail({ recordId }: RecordDetailProps) {
         {activeTab === "action" && (
           <ActionSection
             record={record}
-            statusActions={statusActions}
             onOpenModal={openActionModal}
           />
         )}
@@ -778,13 +772,18 @@ function EvidenceSection({
 
 function ActionSection({
   record,
-  statusActions,
   onOpenModal,
 }: {
   record: ImmuneRecord;
-  statusActions: ReturnType<typeof getStatusActions>;
   onOpenModal: (action: any) => void;
 }) {
+  const backendAllowed = record.allowedActions || [];
+  const backendDisallowed = record.disallowedActions || [];
+  const allActions = [
+    ...backendAllowed.map((a) => ({ ...a, enabled: true })),
+    ...backendDisallowed.map((a) => ({ ...a, enabled: false })),
+  ];
+
   return (
     <div className="max-w-2xl">
       <div className="mb-6">
@@ -805,45 +804,83 @@ function ActionSection({
         </div>
       </div>
 
-      {statusActions.length > 0 ? (
+      {allActions.length > 0 ? (
         <div className="space-y-5">
           <div>
-            <label className="label mb-3 block">可执行操作</label>
+            <label className="label mb-3 block">操作列表</label>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-              {statusActions.map((action) => {
-                const btnClass = action.target.includes("reject")
+              {allActions.map((action) => {
+                const target = action.targetStatus as RecordStatus;
+                const btnClass = target.includes("reject")
                   ? "btn-danger"
-                  : action.target === "abnormal"
+                  : target === "abnormal"
                   ? "btn-danger"
-                  : action.target.includes("pass")
+                  : target.includes("pass")
                   ? "btn-success"
                   : "btn-primary";
                 return (
-                  <button
-                    key={action.target}
-                    onClick={() => onOpenModal(action)}
-                    className={`btn ${btnClass} p-4 text-left`}
-                  >
-                    <p className="text-sm font-semibold">{action.label}</p>
-                    <div className="flex items-center gap-1 mt-1">
-                      <span className="text-[10px] opacity-80">目标状态：</span>
-                      <StatusBadge status={action.target} />
-                    </div>
-                    {(action.needRejectReason || action.needAbnormalReason) && (
-                      <p className="text-[10px] mt-1 opacity-80">
-                        ⚠️ {action.needRejectReason ? "需填写退回原因" : "需填写异常原因"}
-                      </p>
+                  <div key={action.targetStatus} className="relative group">
+                    <button
+                      onClick={() => {
+                        if (action.enabled) {
+                          onOpenModal({
+                            label: action.label,
+                            target,
+                            audit: "pending_check",
+                            needRejectReason: target.includes("reject"),
+                            needAbnormalReason: target === "abnormal",
+                          });
+                        }
+                      }}
+                      disabled={!action.enabled}
+                      className={`btn ${btnClass} p-4 text-left w-full ${
+                        !action.enabled ? "opacity-50 cursor-not-allowed" : ""
+                      }`}
+                    >
+                      <p className="text-sm font-semibold">{action.label}</p>
+                      <div className="flex items-center gap-1 mt-1">
+                        <span className="text-[10px] opacity-80">目标状态：</span>
+                        <StatusBadge status={target} />
+                      </div>
+                      {target.includes("reject") && (
+                        <p className="text-[10px] mt-1 opacity-80">⚠️ 需填写退回原因</p>
+                      )}
+                      {target === "abnormal" && (
+                        <p className="text-[10px] mt-1 opacity-80">⚠️ 需填写异常原因</p>
+                      )}
+                    </button>
+                    {!action.enabled && action.reasons && action.reasons.length > 0 && (
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-gray-800 text-white text-xs rounded-lg z-50 shadow-lg whitespace-nowrap hidden group-hover:block">
+                        <p className="font-medium mb-1">❌ 不可操作原因：</p>
+                        {action.reasons.map((r, i) => (
+                          <p key={i}>• {r}</p>
+                        ))}
+                        <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-gray-800"></div>
+                      </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </div>
 
+          {backendDisallowed.length > 0 && (
+            <div className="p-3 bg-amber-50 rounded-lg border border-amber-100">
+              <p className="text-xs font-medium text-amber-700 mb-1">⚠️ 部分操作受限制</p>
+              <ul className="text-xs text-amber-600 space-y-0.5">
+                {backendDisallowed.map((d) => (
+                  <li key={d.targetStatus}>
+                    • {d.label}：{(d.reasons || []).join("；")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="p-3 bg-blue-50 rounded-lg border border-blue-100">
             <p className="text-xs font-medium text-blue-700 mb-1">💡 操作说明</p>
             <ul className="text-xs text-blue-600 space-y-0.5">
-              <li>• 当前角色: {ROLE_LABEL[record.currentHandlerName as any] || "-"}</li>
+              <li>• 当前处理人: {record.currentHandlerName || "-"}</li>
               <li>• 所有操作会自动携带当前版本号进行乐观锁校验</li>
               <li>• 退回/异常操作必须填写对应原因，操作将全程留痕</li>
             </ul>

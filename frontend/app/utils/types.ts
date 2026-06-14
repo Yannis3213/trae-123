@@ -66,6 +66,15 @@ export type ImmuneRecord = {
   abnormalReason?: string;
   rejectReason?: string;
   plan?: ImmunePlan | null;
+  allowedActions?: AllowedAction[];
+  disallowedActions?: AllowedAction[];
+};
+
+export type AllowedAction = {
+  targetStatus: string;
+  label: string;
+  allowed: boolean;
+  reasons?: string[] | null;
 };
 
 export type EvidenceCategory = "plan" | "record" | "recheck";
@@ -163,6 +172,9 @@ export type BatchImportResult = {
   totalCount: number;
   successCount: number;
   failCount: number;
+  duplicateCount?: number;
+  conflictCount?: number;
+  overrideCount?: number;
   results: BatchImportResultItem[];
 };
 

@@ -96,8 +96,8 @@ export default function BatchImportPage() {
   };
 
   const downloadTemplate = () => {
-    const headers = ["recordNo", "earTag", "animalType", "vaccineName", "inoculateDate", "dose", "inoculator"];
-    const sample = ["IMM-2024-00101", "ET100001", "猪", "口蹄疫疫苗", "2024-01-15", "2ml", "张三"];
+    const headers = ["record_no", "animal_type", "ear_tag", "vaccine_name", "inoculate_date", "inoculator", "batch_no", "next_date", "plan_no"];
+    const sample = ["IMM-2024-00101", "猪", "ET100001", "口蹄疫疫苗", "2024-01-15", "张三", "BATCH-2024-001", "2024-07-15", "PLAN-2024-001"];
     const csv = [headers.join(","), sample.join(",")].join("\n");
     const blob = new Blob([`\ufeff${csv}`], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -122,7 +122,7 @@ export default function BatchImportPage() {
         <p className="text-sm text-gray-500">支持 CSV 格式文件批量导入</p>
       </div>
 
-      <RoleGate role="breeder">
+      <RoleGate role={["vet", "manager"]}>
         <div className="grid lg:grid-cols-2 gap-6 mb-6">
           <div className="card p-6">
             <h2 className="text-lg font-semibold text-gray-800 mb-4">上传文件</h2>

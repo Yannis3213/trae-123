@@ -231,6 +231,56 @@ def allowed_file(filename, allowed_extensions):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in allowed_extensions
 
 
+def compute_allowed_actions(record, user):
+    current_status = record.status
+    user_role = user.role
+    user_id = user.id
+    allowed = []
+    disallowed = []
+
+    possible_targets = STATUS_TRANSITIONS.get(current_status, [])
+    required_role = STATUS_HANDLER_ROLES.get(current_status)
+
+    for target in possible_targets:
+        reasons = []
+        if target == current_status:
+            reasons.append('重复提交：目标状态与当前状态相同')
+        if required_role and user_role != required_role:
+            if target == 'abnormal' and user_role == 'manager':
+                pass
+            else:
+                reasons.append(f'需要角色 {required_role} 处理，当前角色为 {user_role}')
+        if record.current_handler and record.current_handler != user_id:
+            if target != 'abnormal' or user_role != 'manager':
+                reasons.append('您不是当前处理人')
+        ok_ev, ev_err = validate_required_evidence(record.id, target)
+        if not ok_ev:
+            reasons.append(ev_err)
+
+        action_labels = {
+            'pending_verify': '提交核验',
+            'vet_pass': '核验通过',
+            'verify_reject': '核验退回',
+            'pending_confirm': '进入待确认',
+            'confirm_pass': '确认通过',
+            'confirm_reject': '确认退回',
+            'abnormal': '标记异常',
+            'pending_submit': '重新提交',
+        }
+        entry = {
+            'target_status': target,
+            'label': action_labels.get(target, target),
+            'allowed': len(reasons) == 0,
+            'reasons': reasons if reasons else None
+        }
+        if reasons:
+            disallowed.append(entry)
+        else:
+            allowed.append(entry)
+
+    return allowed, disallowed
+
+
 def paginate_query(query, page, page_size):
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or 20)))

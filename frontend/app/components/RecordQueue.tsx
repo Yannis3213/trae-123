@@ -5,7 +5,7 @@ import StatusBadge from "./StatusBadge";
 import RoleGate from "./RoleGate";
 import { api, copyToClipboard, formatDate, showToast } from "~/utils/api";
 import { useApp } from "~/root";
-import type { ImmuneRecord, RecordStatus } from "~/utils/types";
+import type { ImmuneRecord, RecordStatus, AllowedAction } from "~/utils/types";
 import { getStatusActions, ROLE_LABEL } from "~/utils/auth";
 
 type RecordQueueProps = {
@@ -40,6 +40,9 @@ export default function RecordQueue({
     target: RecordStatus | null;
     label: string;
   }>({ open: false, record: null, target: null, label: "" });
+
+  const [tooltipRecordId, setTooltipRecordId] = useState<number | null>(null);
+  const [tooltipTarget, setTooltipTarget] = useState<string | null>(null);
 
   useEffect(() => {
     if (externalSelected) {
@@ -337,7 +340,12 @@ export default function RecordQueue({
               </tr>
             ) : (
               records.map((record) => {
-                const actions = getStatusActions(record.status, currentRole);
+                const backendAllowed = record.allowedActions || [];
+                const backendDisallowed = record.disallowedActions || [];
+                const allActions = [
+                  ...backendAllowed.map((a) => ({ ...a, enabled: true })),
+                  ...backendDisallowed.map((a) => ({ ...a, enabled: false })),
+                ];
                 return (
                   <tr
                     key={record.id}
@@ -402,34 +410,49 @@ export default function RecordQueue({
                         <Link to={`/records/${record.id}`} className="btn btn-primary !px-3 !py-1 text-xs">
                           详情
                         </Link>
-                        {actions.slice(0, 2).map((action) => {
-                          const btnClass = action.target.includes("reject")
+                        {allActions.slice(0, 3).map((action) => {
+                          const target = action.targetStatus as RecordStatus;
+                          const btnClass = target.includes("reject")
                             ? "btn-danger"
-                            : action.target === "abnormal"
+                            : target === "abnormal"
                             ? "btn-danger"
-                            : action.target.includes("pass") || action.target === "confirm_pass"
+                            : target.includes("pass") || target === "confirm_pass"
                             ? "btn-success"
                             : "btn-warning";
+                          const showTooltip =
+                            tooltipRecordId === record.id && tooltipTarget === action.targetStatus;
                           return (
-                            <RoleGate
-                              key={action.target}
-                              role={currentRole}
-                              fallback={
-                                <button
-                                  onClick={() => handleQuickAction(record, action)}
-                                  className={`btn ${btnClass} !px-3 !py-1 text-xs`}
-                                >
-                                  {action.label}
-                                </button>
-                              }
-                            >
+                            <div key={action.targetStatus} className="relative inline-block">
                               <button
-                                onClick={() => handleQuickAction(record, action)}
-                                className={`btn ${btnClass} !px-3 !py-1 text-xs`}
+                                onClick={() => {
+                                  if (action.enabled) {
+                                    handleQuickAction(record, { label: action.label, target });
+                                  }
+                                }}
+                                disabled={!action.enabled}
+                                className={`btn ${btnClass} !px-3 !py-1 text-xs ${
+                                  !action.enabled ? "opacity-50 cursor-not-allowed" : ""
+                                }`}
+                                onMouseEnter={() => {
+                                  if (!action.enabled) {
+                                    setTooltipRecordId(record.id);
+                                    setTooltipTarget(action.targetStatus);
+                                  }
+                                }}
+                                onMouseLeave={() => {
+                                  setTooltipRecordId(null);
+                                  setTooltipTarget(null);
+                                }}
                               >
                                 {action.label}
                               </button>
-                            </RoleGate>
+                              {showTooltip && action.reasons && action.reasons.length > 0 && (
+                                <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-1.5 bg-gray-800 text-white text-xs rounded-lg whitespace-nowrap z-50 shadow-lg">
+                                  {action.reasons.join("；")}
+                                  <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-gray-800"></div>
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
