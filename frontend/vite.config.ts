@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import viteReact from '@vitejs/plugin-react';
-import { TanStackRouterVite } from '@tanstack/router-vite-plugin';
+import { tanstackStart } from '@tanstack/react-start/plugin/vite';
 import path from 'path';
 
 export default defineConfig({
@@ -8,11 +8,13 @@ export default defineConfig({
     port: 3008,
   },
   plugins: [
-    viteReact(),
-    TanStackRouterVite({
+    tanstackStart({
       routesDirectory: './src/routes',
-      generatedRouteTree: './src/routeTree.gen.ts',
+      spa: {
+        enabled: true,
+      },
     }),
+    viteReact(),
   ],
   resolve: {
     alias: {
