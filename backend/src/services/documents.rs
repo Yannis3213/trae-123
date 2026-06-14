@@ -211,7 +211,9 @@ async fn process_single(
             let status_str: &str = &doc.status;
             let allowed_bypass = (role_str == "运营主管" && status_str == "待确认")
                 || (role_str == "运营主管" && status_str == "异常")
-                || (role_str == "支行行长" && status_str == "待复核");
+                || (role_str == "运营主管" && status_str == "待补录")
+                || (role_str == "支行行长" && status_str == "待复核")
+                || (role_str == "支行行长" && status_str == "异常");
             if !allowed_bypass {
                 return Err(format!("当前处理人不是你，由他人处理中"));
             }
@@ -357,6 +359,7 @@ pub async fn batch_process_documents(
                     doc_no,
                     Some(item.action.clone()),
                     item.target_status.clone(),
+                    item.target_display_status.clone(),
                     Some(item.version),
                     item.evidence_ids.as_ref().map(|v| v.join(",")),
                     item.remark.clone(),
@@ -381,6 +384,7 @@ pub async fn batch_process_documents(
                     doc_no,
                     Some(item.action.clone()),
                     item.target_status.clone(),
+                    item.target_display_status.clone(),
                     Some(item.version),
                     item.evidence_ids.as_ref().map(|v| v.join(",")),
                     item.remark.clone(),
@@ -521,6 +525,7 @@ pub async fn retry_batch_failed(
                     original_item.doc_no.clone(),
                     original_item.action.clone(),
                     original_item.target_status.clone(),
+                    original_item.target_display_status.clone(),
                     original_item.version,
                     original_item.evidence_ids.clone(),
                     Some(format!(
@@ -542,6 +547,7 @@ pub async fn retry_batch_failed(
 
         let saved_action = original_item.action.clone().unwrap_or_else(|| "推进".to_string());
         let saved_target_status = original_item.target_status.clone();
+        let saved_target_display = original_item.target_display_status.clone();
         let saved_evidence_ids = original_item.evidence_ids.clone()
             .filter(|s| !s.is_empty())
             .map(|s| s.split(',').map(|x| x.to_string()).collect::<Vec<_>>());
@@ -557,7 +563,7 @@ pub async fn retry_batch_failed(
             doc_id: original_item.doc_id.clone(),
             action: saved_action.clone(),
             target_status: saved_target_status.clone(),
-            target_display_status: None,
+            target_display_status: saved_target_display.clone(),
             exception_reason: None,
             next_action: None,
             missing_docs: None,
@@ -598,6 +604,7 @@ pub async fn retry_batch_failed(
             original_item.doc_no.clone(),
             Some(saved_action),
             saved_target_status,
+            saved_target_display,
             Some(doc.version),
             saved_evidence_ids.as_ref().map(|v| v.join(",")),
             combined_remark,

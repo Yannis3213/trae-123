@@ -2,7 +2,7 @@ import { For, createEffect, createSignal, onMount, Show } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import { get, getUser, post } from "@/lib/api";
 import type { ActionOption, DocDetail, ProcessDocRequest } from "@/lib/types";
-import { USER_VISIBLE_STATUSES } from "@/lib/types";
+import { USER_VISIBLE_STATUSES, mapToUserStatus } from "@/lib/types";
 import AppLayout from "@/components/AppLayout";
 import { StatusTag } from "@/components/StatusTag";
 
@@ -324,7 +324,7 @@ export default function DocumentDetail() {
                       <Show when={log.from_status && log.to_status}>
                         <span style="font-weight:400;color:var(--gray-500);font-size:12px">
                           {"  "}
-                          ({log.from_status} → {log.to_status})
+                          ({mapToUserStatus(log.from_status)} → {mapToUserStatus(log.to_status)})
                         </span>
                       </Show>
                     </div>

@@ -178,13 +178,11 @@ pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str,
     let is_creator = doc.created_by == user_id;
     let is_current_handler = doc.current_handler.as_deref() == Some(user_id);
 
-    let d = internal_to_display_status(internal_status);
+    let display_status = internal_to_display_status(internal_status);
 
     match role {
         "客户经理" => {
-            if (is_creator && (d == "待确认" || d == "异常"))
-                || (is_current_handler && internal_status == "待补录")
-            {
+            if internal_status == "待补录" && (is_creator || is_current_handler) {
                 actions.push(ActionOption {
                     action: "补录".to_string(),
                     label: "补录提交".to_string(),
@@ -192,9 +190,12 @@ pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str,
                     need_evidence: true,
                 });
             }
+            if internal_status == "待确认" && is_creator {
+                // 客户经理作为创建人可查看自己建的单，但不能修改
+            }
         }
         "运营主管" => {
-            if d == "待确认" {
+            if internal_status == "待确认" {
                 actions.push(ActionOption {
                     action: "推进".to_string(),
                     label: "推进至支行行长复核".to_string(),
@@ -207,8 +208,6 @@ pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str,
                     target_display_status: "待确认".to_string(),
                     need_evidence: false,
                 });
-            }
-            if d == "待确认" || d == "异常" {
                 actions.push(ActionOption {
                     action: "标记异常".to_string(),
                     label: "标记异常".to_string(),
@@ -216,17 +215,37 @@ pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str,
                     need_evidence: false,
                 });
             }
-            if d == "异常" {
+            if internal_status == "待补录" {
+                actions.push(ActionOption {
+                    action: "推进".to_string(),
+                    label: "补录后推进复核".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: true,
+                });
+                actions.push(ActionOption {
+                    action: "标记异常".to_string(),
+                    label: "标记异常".to_string(),
+                    target_display_status: "异常".to_string(),
+                    need_evidence: false,
+                });
+            }
+            if internal_status == "异常" {
                 actions.push(ActionOption {
                     action: "解除异常".to_string(),
                     label: "解除异常".to_string(),
                     target_display_status: "待确认".to_string(),
                     need_evidence: true,
                 });
+                actions.push(ActionOption {
+                    action: "标记补录".to_string(),
+                    label: "退回补录".to_string(),
+                    target_display_status: "待确认".to_string(),
+                    need_evidence: false,
+                });
             }
         }
         "支行行长" => {
-            if d == "待确认" {
+            if internal_status == "待复核" {
                 actions.push(ActionOption {
                     action: "复核".to_string(),
                     label: "复核通过".to_string(),
@@ -239,6 +258,20 @@ pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str,
                     target_display_status: "待确认".to_string(),
                     need_evidence: false,
                 });
+                actions.push(ActionOption {
+                    action: "标记异常".to_string(),
+                    label: "标记异常".to_string(),
+                    target_display_status: "异常".to_string(),
+                    need_evidence: false,
+                });
+            }
+            if internal_status == "异常" {
+                actions.push(ActionOption {
+                    action: "复查".to_string(),
+                    label: "复查通过".to_string(),
+                    target_display_status: "已复查".to_string(),
+                    need_evidence: true,
+                });
             }
         }
         _ => {}
@@ -247,7 +280,7 @@ pub fn compute_allowed_actions(role: &str, internal_status: &str, user_id: &str,
     actions.push(ActionOption {
         action: "查看".to_string(),
         label: "查看详情".to_string(),
-        target_display_status: d.clone(),
+        target_display_status: display_status.clone(),
         need_evidence: false,
     });
     actions
@@ -267,10 +300,12 @@ pub fn resolve_target_internal_status(
         match (action, current_internal, role, display) {
             ("补录", "待补录", _, "待确认") => return "待确认".to_string(),
             ("推进", "待确认", "运营主管", "待确认") => return "待复核".to_string(),
+            ("推进", "待补录", "运营主管", "待确认") => return "待复核".to_string(),
             ("标记补录", _, "运营主管", "待确认") => return "待补录".to_string(),
             ("标记异常", _, _, "异常") => return "异常".to_string(),
             ("解除异常", "异常", _, "待确认") => return "待确认".to_string(),
             ("复核", "待复核", "支行行长", "已复查") => return "已复查".to_string(),
+            ("复查", "异常", "支行行长", "已复查") => return "已复查".to_string(),
             ("退回", "待复核", "支行行长", "待确认") => return "待补录".to_string(),
             (_, _, _, d) if d == "待确认" => return "待确认".to_string(),
             (_, _, _, d) if d == "异常" => return "异常".to_string(),
@@ -283,7 +318,7 @@ pub fn resolve_target_internal_status(
         "标记补录" | "退回" => "待补录".to_string(),
         "标记异常" => "异常".to_string(),
         "解除异常" => "待确认".to_string(),
-        "复核" => "已复查".to_string(),
+        "复核" | "复查" => "已复查".to_string(),
         "补录" => "待确认".to_string(),
         _ => current_internal.to_string(),
     }

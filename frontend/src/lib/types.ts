@@ -92,6 +92,7 @@ export interface EvidenceDocRef {
   doc_no: string;
   customer_name: string;
   status: string;
+  display_status: UserVisibleStatus;
 }
 
 export interface EvidenceSummary {

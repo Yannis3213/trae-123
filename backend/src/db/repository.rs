@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 use crate::models::audit::{AuditLog, AuditLogInfo};
 use crate::models::attachment::{Attachment, AttachmentInfo};
 use crate::models::batch_process::{BatchProcessItem, BatchProcessRecord};
-use crate::models::document::{DocDetail, DocListResponse, DocQueryParams, DocumentInspection};
+use crate::models::document::{DocDetail, DocListResponse, DocQueryParams, DocumentInspection, internal_to_display_status};
 use crate::models::ledger::OfflineLedger;
 use crate::models::response::{DashboardSummary, EvidenceDocRef, EvidenceSummary};
 use crate::models::user::{User, UserInfo};
@@ -483,6 +483,7 @@ impl Repository {
             doc_id: id,
             doc_no,
             customer_name,
+            display_status: internal_to_display_status(&status),
             status,
         }).collect())
     }
@@ -553,10 +554,10 @@ impl Repository {
     pub async fn create_batch_process_item(&self, item: &BatchProcessItem) -> Result<()> {
         sqlx::query(
             "INSERT INTO batch_process_items (
-                id, batch_id, doc_id, doc_no, action, target_status, version,
-                evidence_ids, audit_remark, retry_of_item_id, retry_seq,
+                id, batch_id, doc_id, doc_no, action, target_status, target_display_status,
+                version, evidence_ids, audit_remark, retry_of_item_id, retry_seq,
                 success, reason, retry_count, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(&item.id)
         .bind(&item.batch_id)
@@ -564,6 +565,7 @@ impl Repository {
         .bind(&item.doc_no)
         .bind(&item.action)
         .bind(&item.target_status)
+        .bind(&item.target_display_status)
         .bind(item.version)
         .bind(&item.evidence_ids)
         .bind(&item.audit_remark)

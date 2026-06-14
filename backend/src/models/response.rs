@@ -48,6 +48,7 @@ pub struct EvidenceDocRef {
     pub doc_no: String,
     pub customer_name: String,
     pub status: String,
+    pub display_status: String,
 }
 
 #[derive(Debug, Serialize)]

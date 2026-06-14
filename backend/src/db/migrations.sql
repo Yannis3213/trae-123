@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS batch_process_items (
     doc_no TEXT NOT NULL,
     action TEXT,
     target_status TEXT,
+    target_display_status TEXT,
     version INTEGER,
     evidence_ids TEXT,
     audit_remark TEXT,
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS batch_process_items (
 -- 为已存在的旧表补列（SQLite 列不存在时 ALTER TABLE ADD COLUMN 也安全）
 ALTER TABLE batch_process_items ADD COLUMN action TEXT;
 ALTER TABLE batch_process_items ADD COLUMN target_status TEXT;
+ALTER TABLE batch_process_items ADD COLUMN target_display_status TEXT;
 ALTER TABLE batch_process_items ADD COLUMN version INTEGER;
 ALTER TABLE batch_process_items ADD COLUMN evidence_ids TEXT;
 ALTER TABLE batch_process_items ADD COLUMN audit_remark TEXT;
