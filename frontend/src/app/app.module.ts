@@ -42,32 +42,32 @@ const routes: Routes = [
         path: 'applications/new',
         component: ApplicationCreateComponent,
         canActivate: [RoleGuard],
-        data: { roles: [Role.REGISTRAR, Role.ADMIN] }
+        data: { roles: [Role.REGISTRAR, Role.PM_ASSISTANT] }
       },
       { path: 'applications/:id', component: ApplicationDetailComponent },
       {
         path: 'applications/:id/edit',
         component: ApplicationCreateComponent,
         canActivate: [RoleGuard],
-        data: { roles: [Role.REGISTRAR, Role.ADMIN] }
+        data: { roles: [Role.REGISTRAR, Role.PM_ASSISTANT] }
       },
       {
         path: 'applications/:id/correction',
         component: ApplicationCreateComponent,
         canActivate: [RoleGuard],
-        data: { roles: [Role.REGISTRAR, Role.PM_ASSISTANT, Role.ADMIN] }
+        data: { roles: [Role.REGISTRAR, Role.PM_ASSISTANT] }
       },
       {
         path: 'batch/import',
         component: BatchImportComponent,
         canActivate: [RoleGuard],
-        data: { roles: [Role.REGISTRAR, Role.ADMIN] }
+        data: { roles: [Role.REGISTRAR, Role.PM_ASSISTANT] }
       },
       {
         path: 'batch/process',
         component: BatchProcessComponent,
         canActivate: [RoleGuard],
-        data: { roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.ADMIN] }
+        data: { roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER] }
       },
       { path: 'audit', component: AuditListComponent },
       { path: 'export', component: ExportPageComponent }

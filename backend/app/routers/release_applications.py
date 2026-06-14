@@ -176,6 +176,16 @@ def generate_apply_no(db: Session) -> str:
             return apply_no
 
 
+def generate_project_code(db: Session) -> str:
+    import string
+    date_part = datetime.utcnow().strftime("%Y%m%d")
+    while True:
+        random_part = ''.join(random.choices(string.ascii_uppercase + string.digits, k=4))
+        pc = f"PC{date_part}{random_part}"
+        if not db.query(ReleaseApplication).filter(ReleaseApplication.project_code == pc).first():
+            return pc
+
+
 @router.post("", status_code=201)
 def create_application(
     data: ReleaseApplicationCreate,
@@ -194,6 +204,17 @@ def create_application(
         ).first()
         if existing:
             return fail(f"申请单号 {apply_no} 已存在", 400)
+
+    project_code = data.project_code
+    if not project_code:
+        project_code = generate_project_code(db)
+    else:
+        existing_pc = db.query(ReleaseApplication).filter(
+            ReleaseApplication.project_code == project_code
+        ).first()
+        if existing_pc:
+            return fail(f"项目编号 {project_code} 已存在", 400)
+
     target_status = data.status or Status.REVIEWING
     current_handler_id = None
     if target_status == Status.PENDING_CORRECTION:
@@ -202,10 +223,11 @@ def create_application(
         first_auditor = db.query(User).filter(User.role == Role.AUDITOR).first()
         if first_auditor:
             current_handler_id = first_auditor.id
-    create_data = data.model_dump(exclude={"status", "apply_no"})
+    create_data = data.model_dump(exclude={"status", "apply_no", "project_code"})
     app = ReleaseApplication(
         **create_data,
         apply_no=apply_no,
+        project_code=project_code,
         status=target_status,
         import_version=1,
         current_handler_id=current_handler_id,
@@ -344,6 +366,7 @@ def update_application(
     update_data = data.model_dump(exclude_unset=True)
     for field, value in update_data.items():
         setattr(app, field, value)
+    app.import_version += 1
     app.updated_at = datetime.utcnow()
     create_audit_log(
         db, app.id, current_user.id,

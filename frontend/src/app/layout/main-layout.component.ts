@@ -12,13 +12,13 @@ interface MenuItem {
 }
 
 const ALL_MENUS: MenuItem[] = [
-  { title: '仪表盘', icon: 'dashboard', route: '/dashboard', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR, Role.ADMIN], order: 0 },
-  { title: '发布申请列表', icon: 'file-text', route: '/applications', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR, Role.ADMIN], order: 1 },
+  { title: '仪表盘', icon: 'dashboard', route: '/dashboard', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR], order: 0 },
+  { title: '发布申请列表', icon: 'file-text', route: '/applications', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR], order: 1 },
   { title: '新建申请', icon: 'plus-circle', route: '/applications/new', roles: [Role.REGISTRAR], order: 2 },
   { title: '批量导入', icon: 'import', route: '/batch/import', roles: [Role.REGISTRAR], order: 3 },
   { title: '批量处理', icon: 'bulb', route: '/batch/process', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER], order: 4 },
-  { title: '审计查询', icon: 'audit', route: '/audit', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR, Role.ADMIN], order: 5 },
-  { title: '导出', icon: 'export', route: '/export', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR, Role.ADMIN], order: 6 }
+  { title: '审计查询', icon: 'audit', route: '/audit', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR], order: 5 },
+  { title: '导出', icon: 'export', route: '/export', roles: [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR], order: 6 }
 ];
 
 @Component({

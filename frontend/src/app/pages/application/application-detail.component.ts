@@ -340,9 +340,10 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     }
     if (!this.applicationId) return;
     const { reason } = this.rejectForm.getRawValue();
+    const importVersion = this.currentApplication?.importVersion;
     this.rejectLoading = true;
     try {
-      const success = await this.applicationService.reject(this.applicationId, reason);
+      const success = await this.applicationService.reject(this.applicationId, reason, importVersion);
       if (success) {
         this.rejectModalVisible = false;
         this.loadDetail();

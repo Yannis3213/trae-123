@@ -7,7 +7,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app.database import Base, engine, SessionLocal
 from app.models import (
     User, ReleaseApplication, ProcessRecord, Attachment, AuditLog,
-    BatchImportBatch, BatchImportItem, Role, Status, Priority, ConflictType
+    BatchImportBatch, BatchImportItem, BatchProcessBatch, BatchProcessItem,
+    Role, Status, Priority, ConflictType
 )
 from app import auth
 
@@ -728,6 +729,256 @@ def create_application_D2(session, users_map, import_batch):
     return app
 
 
+def create_audit_demo_data(session, users_map):
+    print("\n[STEP] 补充 4 类审计链路演示数据...")
+
+    registrar = users_map["registrar01"]
+    auditor = users_map["auditor01"]
+    reviewer = users_map["reviewer01"]
+    pm_assistant = users_map["pmassist01"]
+    dev_lead = users_map["devlead01"]
+    delivery_mgr = users_map["delivery01"]
+
+    app_A1 = session.query(ReleaseApplication).filter(ReleaseApplication.apply_no == "A1-20250115-001").first()
+    app_B1 = session.query(ReleaseApplication).filter(ReleaseApplication.apply_no == "B1-20250118-003").first()
+    app_C1 = session.query(ReleaseApplication).filter(ReleaseApplication.apply_no == "C1-20250105-005").first()
+    app_D1 = session.query(ReleaseApplication).filter(ReleaseApplication.apply_no == "D1-20250114-007").first()
+
+    base_time = datetime.now()
+
+    # ========== 1. 创建失败（角色越权） ==========
+    fail_create_reason = "角色[dev_lead]不允许新建申请，只有发布登记员或PM助理可以新建"
+    fail_create_time = base_time - timedelta(days=4, hours=6)
+
+    audit_1 = AuditLog(
+        application_id=app_A1.id,
+        operator_id=dev_lead.id,
+        action="尝试新建申请",
+        from_status=None,
+        to_status=Status.REVIEWING,
+        fail_reason=fail_create_reason,
+        is_success=False,
+        operated_at=fail_create_time,
+        ip_address=f"192.168.1.{100 + dev_lead.id}",
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        remark="越权创建被拦截",
+    )
+    session.add(audit_1)
+
+    proc_1 = ProcessRecord(
+        application_id=app_A1.id,
+        from_status=None,
+        to_status=Status.REVIEWING,
+        operator_id=dev_lead.id,
+        remark="越权创建",
+        fail_reason=fail_create_reason,
+        operated_at=fail_create_time,
+    )
+    session.add(proc_1)
+    print("[OK] 1. 创建失败(角色越权)审计记录已插入 - 针对A1申请")
+
+    # ========== 2. 缺证据（办结被拦截） ==========
+    fail_evidence_reason = "缺少必填附件：上线清单、回滚预案（办结前必须齐全）"
+    fail_evidence_time = base_time - timedelta(days=2, hours=8)
+
+    audit_2 = AuditLog(
+        application_id=app_B1.id,
+        operator_id=reviewer.id,
+        action="状态变更",
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=fail_evidence_reason,
+        is_success=False,
+        operated_at=fail_evidence_time,
+        ip_address=f"192.168.1.{100 + reviewer.id}",
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        remark="证据不足退回",
+    )
+    session.add(audit_2)
+
+    proc_2 = ProcessRecord(
+        application_id=app_B1.id,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        operator_id=reviewer.id,
+        remark="证据不足退回",
+        fail_reason=fail_evidence_reason,
+        operated_at=fail_evidence_time,
+    )
+    session.add(proc_2)
+    print("[OK] 2. 缺证据(办结被拦截)审计记录已插入 - 针对B1申请")
+
+    # ========== 3. 状态冲突（重复办理 1 分钟内） ==========
+    conflict_reason_1 = "检测到近1分钟内有重复操作，请稍后再试"
+    conflict_reason_2 = "检测到近1分钟内有重复操作，请稍后再试"
+    conflict_time_1 = base_time - timedelta(hours=3, minutes=5, seconds=30)
+    conflict_time_2 = conflict_time_1 + timedelta(seconds=10)
+
+    audit_3a = AuditLog(
+        application_id=app_C1.id,
+        operator_id=auditor.id,
+        action="状态变更",
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason="重复操作检测：首次提交已在处理中",
+        is_success=False,
+        operated_at=conflict_time_1,
+        ip_address=f"192.168.1.{100 + auditor.id}",
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        remark="重复办理拦截-第1次",
+    )
+    session.add(audit_3a)
+
+    proc_3a = ProcessRecord(
+        application_id=app_C1.id,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        operator_id=auditor.id,
+        remark="重复办理拦截-第1次",
+        fail_reason="重复操作检测：首次提交已在处理中",
+        operated_at=conflict_time_1,
+    )
+    session.add(proc_3a)
+
+    audit_3b = AuditLog(
+        application_id=app_C1.id,
+        operator_id=auditor.id,
+        action="状态变更",
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=conflict_reason_2,
+        is_success=False,
+        operated_at=conflict_time_2,
+        ip_address=f"192.168.1.{100 + auditor.id}",
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        remark="重复办理拦截-第2次(间隔10秒)",
+    )
+    session.add(audit_3b)
+
+    proc_3b = ProcessRecord(
+        application_id=app_C1.id,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        operator_id=auditor.id,
+        remark="重复办理拦截-第2次(间隔10秒)",
+        fail_reason=conflict_reason_2,
+        operated_at=conflict_time_2,
+    )
+    session.add(proc_3b)
+    print("[OK] 3. 状态冲突(重复办理)审计记录已插入 - 针对C1申请，2条间隔10秒")
+
+    # ========== 4. 批量处理部分成功 ==========
+    batch_process_time = base_time - timedelta(days=1, hours=4)
+
+    batch = BatchProcessBatch(
+        action="approve",
+        operator_id=reviewer.id,
+        total_count=3,
+        success_count=1,
+        fail_count=2,
+        remark="批量尝试办理3条，缺证据+越权",
+        processed_at=batch_process_time,
+    )
+    session.add(batch)
+    session.flush()
+    batch_id = batch.id
+
+    # 第1条：成功 - A1 材料齐全状态正确
+    item_1 = BatchProcessItem(
+        batch_id=batch_id,
+        application_id=app_A1.id,
+        is_success=True,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=None,
+    )
+    session.add(item_1)
+
+    # 第2条：失败 - B1 缺材料
+    batch_fail_2 = "缺少必填附件：上线清单、回滚预案"
+    item_2 = BatchProcessItem(
+        batch_id=batch_id,
+        application_id=app_B1.id,
+        is_success=False,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=batch_fail_2,
+    )
+    session.add(item_2)
+
+    # B1失败的双写 AuditLog + ProcessRecord
+    audit_batch_2 = AuditLog(
+        application_id=app_B1.id,
+        operator_id=reviewer.id,
+        action="批量状态变更",
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=batch_fail_2,
+        is_success=False,
+        operated_at=batch_process_time + timedelta(seconds=1),
+        ip_address=f"192.168.1.{100 + reviewer.id}",
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        remark=f"批量处理失败(批次#{batch_id})",
+    )
+    session.add(audit_batch_2)
+
+    proc_batch_2 = ProcessRecord(
+        application_id=app_B1.id,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        operator_id=reviewer.id,
+        remark=f"批量处理失败(批次#{batch_id})",
+        fail_reason=batch_fail_2,
+        operated_at=batch_process_time + timedelta(seconds=1),
+        batch_process_id=batch_id,
+    )
+    session.add(proc_batch_2)
+
+    # 第3条：失败 - D1 越权（当前处理人不是reviewer）
+    batch_fail_3 = "当前处理人不是您，您无权操作"
+    item_3 = BatchProcessItem(
+        batch_id=batch_id,
+        application_id=app_D1.id,
+        is_success=False,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=batch_fail_3,
+    )
+    session.add(item_3)
+
+    # D1失败的双写 AuditLog + ProcessRecord
+    audit_batch_3 = AuditLog(
+        application_id=app_D1.id,
+        operator_id=reviewer.id,
+        action="批量状态变更",
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        fail_reason=batch_fail_3,
+        is_success=False,
+        operated_at=batch_process_time + timedelta(seconds=2),
+        ip_address=f"192.168.1.{100 + reviewer.id}",
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        remark=f"批量处理失败(批次#{batch_id})",
+    )
+    session.add(audit_batch_3)
+
+    proc_batch_3 = ProcessRecord(
+        application_id=app_D1.id,
+        from_status=Status.REVIEWING,
+        to_status=Status.COMPLETED,
+        operator_id=reviewer.id,
+        remark=f"批量处理失败(批次#{batch_id})",
+        fail_reason=batch_fail_3,
+        operated_at=batch_process_time + timedelta(seconds=2),
+        batch_process_id=batch_id,
+    )
+    session.add(proc_batch_3)
+
+    session.flush()
+    print(f"[OK] 4. 批量处理部分成功演示数据已插入 - 批次#{batch_id}：3条（1成功2失败），双写AuditLog/ProcessRecord")
+    print("\n[DONE] 4 类审计链路演示数据补充完成\n")
+
+
 def print_stats(session):
     print("\n" + "=" * 60)
     print("  数据库初始化完成 - 各表数据统计")
@@ -736,6 +987,8 @@ def print_stats(session):
         ("users", session.query(User).count()),
         ("batch_import_batches", session.query(BatchImportBatch).count()),
         ("batch_import_items", session.query(BatchImportItem).count()),
+        ("batch_process_batches", session.query(BatchProcessBatch).count()),
+        ("batch_process_items", session.query(BatchProcessItem).count()),
         ("release_applications", session.query(ReleaseApplication).count()),
         ("process_records", session.query(ProcessRecord).count()),
         ("attachments", session.query(Attachment).count()),
@@ -767,22 +1020,22 @@ def init_database():
         print(f"[WARN] 检测到旧数据库 app.db，将删除重建")
         os.remove(db_path)
 
-    print("\n[STEP 1/5] 创建所有数据表...")
+    print("\n[STEP 1/6] 创建所有数据表...")
     Base.metadata.create_all(bind=engine)
     print("[OK] 数据表创建完成")
 
-    print("\n[STEP 2/5] 创建 uploads 目录...")
+    print("\n[STEP 2/6] 创建 uploads 目录...")
     create_uploads_dir()
 
     session = SessionLocal()
     try:
-        print("\n[STEP 3/5] 创建 6 个演示用户...")
+        print("\n[STEP 3/6] 创建 6 个演示用户...")
         users_map = create_users(session)
 
-        print("\n[STEP 4/5] 创建导入批次...")
+        print("\n[STEP 4/6] 创建导入批次...")
         import_batch = create_import_batch(session, users_map)
 
-        print("\n[STEP 5/5] 创建 8 条演示发布申请（4类场景）...")
+        print("\n[STEP 5/6] 创建 8 条演示发布申请（4类场景）...")
         create_application_A1(session, users_map, import_batch)
         create_application_A2(session, users_map, import_batch)
         create_application_B1(session, users_map, import_batch)
@@ -791,6 +1044,9 @@ def init_database():
         create_application_C2(session, users_map, import_batch)
         create_application_D1(session, users_map, import_batch)
         create_application_D2(session, users_map, import_batch)
+
+        print("\n[STEP 6/6] 补充 4 类审计链路演示数据...")
+        create_audit_demo_data(session, users_map)
 
         session.commit()
         print_stats(session)

@@ -32,6 +32,7 @@ const STATUS_COLORS: Record<Status, string> = {
 };
 
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
+  projectCode: '项目编号',
   projectName: '项目名称',
   outsourcingCompany: '外包单位',
   versionNo: '版本号',
@@ -127,6 +128,7 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
   private initForm(): void {
     this.form = this.fb.group({
       applicationNo: [{ value: '', disabled: true }],
+      projectCode: [''],
       projectName: ['', [Validators.required]],
       outsourcingCompany: ['', [Validators.required]],
       versionNo: ['', [Validators.required]],
@@ -204,6 +206,7 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
   private patchFormValue(app: ReleaseApplication & any): void {
     this.form.patchValue({
       applicationNo: app.applicationNo || app.applyNo,
+      projectCode: app.projectCode,
       projectName: app.projectName,
       outsourcingCompany: app.outsourcingCompany || app.contractor,
       versionNo: app.versionNo,
@@ -313,7 +316,7 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
   }
 
   private buildCreatePayload(formValue: any): any {
-    return {
+    const payload: any = {
       projectName: formValue.projectName,
       contractor: formValue.outsourcingCompany,
       versionNo: formValue.versionNo,
@@ -337,6 +340,10 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
         improvement: formValue.improvementMeasures
       }
     };
+    if (formValue.projectCode) {
+      payload.projectCode = formValue.projectCode;
+    }
+    return payload;
   }
 
   async onSubmit(): Promise<void> {

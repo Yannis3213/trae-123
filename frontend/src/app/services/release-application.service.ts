@@ -330,9 +330,9 @@ export class ReleaseApplicationService {
     }
   }
 
-  async reject(id: number, reason: string): Promise<boolean> {
+  async reject(id: number, reason: string, importVersion?: number): Promise<boolean> {
     try {
-      await this.changeStatus(id, { to_status: Status.PENDING_CORRECTION, remark: reason });
+      await this.changeStatus(id, { to_status: Status.PENDING_CORRECTION, remark: reason, import_version: importVersion });
       return true;
     } catch (e: any) {
       return false;

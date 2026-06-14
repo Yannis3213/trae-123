@@ -75,7 +75,7 @@ class ReviewSummarySchema(BaseModel):
 
 class ReleaseApplicationBase(BaseModel):
     apply_no: Optional[str] = None
-    project_code: str
+    project_code: Optional[str] = None
     project_name: str
     contractor: Optional[str] = None
     project_manager: Optional[str] = None

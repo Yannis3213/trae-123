@@ -250,9 +250,10 @@ def process_single_application(
                     to_status=to_status.value if to_status else None,
                     fail_reason=fail_reason
                 )
-        if request_import_version is not None and request_import_version != app.import_version:
+        request_version = request_import_version if request_import_version is not None else app.import_version
+        if request_version != app.import_version:
             fail_reason = normalize_fail_reason(
-                f"版本号不匹配: 请求版本[{request_import_version}] != "
+                f"版本号不匹配: 请求版本[{request_version}] != "
                 f"数据库版本[{app.import_version}]，请刷新后重试"
             )
             db.add(BatchProcessItem(
@@ -340,6 +341,17 @@ def process_single_application(
         app.status = to_status
         app.import_version += 1
         app.updated_at = datetime.utcnow()
+        if to_status == Status.PENDING_CORRECTION:
+            app.current_handler_id = app.creator_id
+        elif to_status == Status.REVIEWING:
+            prev_handler = db.query(User).filter(User.id == app.current_handler_id).first()
+            if prev_handler and prev_handler.role == Role.AUDITOR:
+                app.current_handler_id = prev_handler.id
+            else:
+                first_auditor = db.query(User).filter(User.role == Role.AUDITOR).first()
+                app.current_handler_id = first_auditor.id if first_auditor else None
+        elif to_status == Status.COMPLETED:
+            app.current_handler_id = None
         action_name = ROLE_ACTION_NAMES.get(
             (from_status, to_status), "批量处理"
         )
