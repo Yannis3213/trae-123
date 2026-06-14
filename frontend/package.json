@@ -1,0 +1,21 @@
+{
+  "name": "food-inspection-frontend",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vinxi dev --port 3010",
+    "build": "vinxi build",
+    "start": "vinxi start --port 3010"
+  },
+  "dependencies": {
+    "@solidjs/meta": "^0.29.4",
+    "@solidjs/router": "^0.13.5",
+    "@solidjs/start": "^1.0.2",
+    "solid-js": "^1.8.17",
+    "vinxi": "^0.3.12"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
