@@ -19,9 +19,11 @@ export default function OrderDetail({ id }) {
   const [alert, setAlert] = useState(null)
   const [showAuditForm, setShowAuditForm] = useState(false)
   const [evidenceType, setEvidenceType] = useState('')
+  const [notVisible, setNotVisible] = useState(null)
 
   const loadData = async () => {
     setLoading(true)
+    setNotVisible(null)
     try {
       const [orderRes, actionsRes] = await Promise.all([
         orderApi.get(id),
@@ -31,7 +33,17 @@ export default function OrderDetail({ id }) {
       setAvailableActions(actionsRes.data.available_actions)
     } catch (err) {
       console.error('Failed to load order:', err)
-      setAlert({ type: 'error', message: '加载采购单失败' })
+      const status = err.response?.status
+      const data = err.response?.data
+      if (status === 403 && data?.detail?.code === 'NOT_VISIBLE') {
+        setNotVisible({
+          detail: data.detail.detail,
+          remedy: data.detail.remedy,
+          code: data.detail.code
+        })
+      } else {
+        setAlert({ type: 'error', message: '加载采购单失败：' + (data?.detail?.detail || data?.detail || err.message) })
+      }
     } finally {
       setLoading(false)
     }
@@ -92,6 +104,29 @@ export default function OrderDetail({ id }) {
     (order?.status === 'draft' || order?.status === 'returned_for_correction')
 
   if (loading) return <div class="loading">加载中...</div>
+  if (notVisible) return (
+    <div style={{ maxWidth: '600px', margin: '60px auto', padding: '32px' }}>
+      <div class="alert alert-error" style={{ marginBottom: '16px' }}>
+        <div style={{ fontSize: '15px', fontWeight: '600', marginBottom: '8px' }}>
+          🔒 无权访问此采购单
+        </div>
+        <div style={{ lineHeight: '1.7', color: '#374151' }}>{notVisible.detail}</div>
+      </div>
+      {notVisible.remedy && (
+        <div class="alert alert-warning">
+          <div style={{ fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>
+            💡 补救措施
+          </div>
+          <div style={{ lineHeight: '1.6', color: '#92400e', fontSize: '13px' }}>
+            {notVisible.remedy}
+          </div>
+        </div>
+      )}
+      <div style={{ marginTop: '24px' }}>
+        <button class="btn btn-primary" onClick={() => route('/')}>← 返回我的列表</button>
+      </div>
+    </div>
+  )
   if (!order) return <div class="loading">采购单不存在</div>
 
   return (

@@ -259,6 +259,58 @@ def create_purchase_order(
     return db_order
 
 
+def is_order_visible_to_user(order: PurchaseOrder, user: User) -> Tuple[bool, Optional[str]]:
+    if user.role == UserRole.REGISTRAR:
+        if order.responsible_person_id == user.id:
+            return True, None
+        if order.status == PurchaseOrderStatus.RETURNED_FOR_CORRECTION:
+            if order.responsible_person_id is not None:
+                return True, None
+        return False, (
+            f"此采购单责任人为「{order.responsible_person.full_name if order.responsible_person else '他人'}」，"
+            f"非您的责任单。流通馆员仅可查看本人作为责任人的采购单，以及退回补正状态的单据。"
+        )
+
+    elif user.role == UserRole.REVIEWER:
+        if order.status == PurchaseOrderStatus.PENDING_ACCEPT:
+            return True, None
+        if order.current_handler_id == user.id:
+            return True, None
+        visible_statuses_for_reviewer = {
+            PurchaseOrderStatus.ACCEPTED,
+            PurchaseOrderStatus.PURCHASING,
+            PurchaseOrderStatus.DELIVERED,
+            PurchaseOrderStatus.INSPECTION_PASSED,
+        }
+        if order.status in visible_statuses_for_reviewer:
+            if order.current_handler_id == user.id or order.current_handler_id is None:
+                return True, None
+        return False, (
+            f"此采购单「{get_status_name(order.status)}」状态当前处理人为「{order.current_handler.full_name if order.current_handler else '未分配'}」。"
+            f"采编主管仅可查看待接单、本人作为当前处理人、以及流程中（已接单/采购中/已到馆/验收通过）的单据。"
+        )
+
+    elif user.role == UserRole.DIRECTOR:
+        director_visible_statuses = {
+            PurchaseOrderStatus.INSPECTION_PASSED,
+            PurchaseOrderStatus.SHELVED,
+            PurchaseOrderStatus.ARCHIVED,
+            PurchaseOrderStatus.REJECTED,
+        }
+        if order.status in director_visible_statuses:
+            return True, None
+        if order.current_handler_id == user.id:
+            return True, None
+        if order.responsible_person_id == user.id:
+            return True, None
+        return False, (
+            f"此采购单「{get_status_name(order.status)}」状态不属馆长复核范围。"
+            f"图书馆复核负责人仅可查看验收通过、已上架、已归档、已拒绝，以及本人作为当前处理人的单据。"
+        )
+
+    return False, "无权访问此采购单"
+
+
 @app.get("/api/purchase-orders", response_model=List[PurchaseOrderListItem])
 def list_purchase_orders(
     status: Optional[PurchaseOrderStatus] = None,
@@ -274,11 +326,35 @@ def list_purchase_orders(
     query = db.query(PurchaseOrder)
 
     if current_user.role == UserRole.REGISTRAR:
-        pass
+        query = query.filter(
+            (PurchaseOrder.responsible_person_id == current_user.id) |
+            (PurchaseOrder.status == PurchaseOrderStatus.RETURNED_FOR_CORRECTION)
+        )
     elif current_user.role == UserRole.REVIEWER:
-        pass
+        query = query.filter(
+            (PurchaseOrder.status == PurchaseOrderStatus.PENDING_ACCEPT) |
+            (PurchaseOrder.current_handler_id == current_user.id) |
+            (
+                (PurchaseOrder.status.in_({
+                    PurchaseOrderStatus.ACCEPTED,
+                    PurchaseOrderStatus.PURCHASING,
+                    PurchaseOrderStatus.DELIVERED,
+                    PurchaseOrderStatus.INSPECTION_PASSED,
+                })) &
+                (PurchaseOrder.current_handler_id == current_user.id)
+            )
+        )
     elif current_user.role == UserRole.DIRECTOR:
-        pass
+        query = query.filter(
+            (PurchaseOrder.status.in_({
+                PurchaseOrderStatus.INSPECTION_PASSED,
+                PurchaseOrderStatus.SHELVED,
+                PurchaseOrderStatus.ARCHIVED,
+                PurchaseOrderStatus.REJECTED,
+            })) |
+            (PurchaseOrder.current_handler_id == current_user.id) |
+            (PurchaseOrder.responsible_person_id == current_user.id)
+        )
 
     if status:
         query = query.filter(PurchaseOrder.status == status)
@@ -319,6 +395,17 @@ def get_purchase_order(
     if not order:
         raise HTTPException(status_code=404, detail="采购单不存在")
 
+    visible, not_visible_reason = is_order_visible_to_user(order, current_user)
+    if not visible:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "NOT_VISIBLE",
+                "detail": not_visible_reason,
+                "remedy": "请使用具有相应权限的角色账号登录查看，或联系管理员配置数据可见范围"
+            }
+        )
+
     order_dict = PurchaseOrderSchema.model_validate(order).model_dump()
 
     order_dict["available_actions"] = get_available_actions(order, current_user)
@@ -332,6 +419,7 @@ def get_purchase_order(
         else:
             not_actionable = f"当前角色「{ROLE_NAMES_CN.get(current_user.role, current_user.role.value)}」无权操作此状态的单据"
     order_dict["not_actionable_reason"] = not_actionable
+    order_dict["not_visible_reason"] = None
 
     return order_dict
 
