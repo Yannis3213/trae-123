@@ -12,6 +12,7 @@ import {
   BatchActionRequest,
   BatchActionResponse,
   BatchResultItem,
+  BatchActionItem,
   STATUS_MAP,
 } from '@/types';
 
@@ -87,9 +88,13 @@ export default function OrdersPage() {
     if (!batchAction || selectedIds.length === 0) return;
 
     try {
+      const items: BatchActionItem[] = selectedIds.map((id) => {
+        const order = orders.find((o) => o.id === id);
+        return { id, version: order?.version || 1 };
+      });
+
       const req: BatchActionRequest = {
-        ids: selectedIds,
-        version: 1,
+        items,
         action: batchAction,
         remark: batchRemark,
       };

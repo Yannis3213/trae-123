@@ -164,9 +164,13 @@ export interface OrderActionRequest {
   remark?: string;
 }
 
-export interface BatchActionRequest {
-  ids: number[];
+export interface BatchActionItem {
+  id: number;
   version: number;
+}
+
+export interface BatchActionRequest {
+  items: BatchActionItem[];
   action: string;
   remark?: string;
 }

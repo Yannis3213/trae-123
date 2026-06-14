@@ -169,11 +169,15 @@ type OrderActionRequest struct {
 	Remark  string `json:"remark,omitempty"`
 }
 
+type BatchActionItem struct {
+	ID      int `json:"id"`
+	Version int `json:"version"`
+}
+
 type BatchActionRequest struct {
-	IDs     []int  `json:"ids"`
-	Version int    `json:"version"`
-	Action  string `json:"action"`
-	Remark  string `json:"remark,omitempty"`
+	Items  []BatchActionItem `json:"items"`
+	Action string            `json:"action"`
+	Remark string            `json:"remark,omitempty"`
 }
 
 type BatchResultItem struct {

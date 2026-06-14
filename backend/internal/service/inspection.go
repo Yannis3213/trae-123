@@ -754,15 +754,24 @@ func BatchAction(req *models.BatchActionRequest, user *middleware.UserContext) (
 	successCount := 0
 	failCount := 0
 
-	for _, id := range req.IDs {
-		itemResult := models.BatchResultItem{ID: id}
+	for _, item := range req.Items {
+		itemResult := models.BatchResultItem{ID: item.ID}
 
-		order, err := GetOrderByID(id)
+		order, err := GetOrderByID(item.ID)
 		if err != nil {
 			e := mapError(err)
 			itemResult.Success = false
 			itemResult.Message = e.Message
 			itemResult.Code = e.Code
+			failCount++
+			results = append(results, itemResult)
+			continue
+		}
+
+		if order.Version != item.Version {
+			itemResult.Success = false
+			itemResult.Message = fmt.Sprintf("版本不匹配，当前版本: %d，请求版本: %d", order.Version, item.Version)
+			itemResult.Code = "VERSION_MISMATCH"
 			failCount++
 			results = append(results, itemResult)
 			continue
@@ -808,8 +817,8 @@ func BatchAction(req *models.BatchActionRequest, user *middleware.UserContext) (
 		}
 
 		actionReq := &models.OrderActionRequest{
-			ID:      id,
-			Version: order.Version,
+			ID:      item.ID,
+			Version: item.Version,
 			Action:  req.Action,
 			Remark:  req.Remark,
 		}
@@ -1061,13 +1070,25 @@ func AddExceptionCause(req *models.ExceptionCauseCreateRequest, user *middleware
 		return nil, NewError("PERMISSION_DENIED", "无权限添加异常原因", "只有创建人或当前处理人可以添加")
 	}
 
-	var recordExists bool
-	err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ? AND record_type = 'exception'`, req.RecordID, req.OrderID).Scan(&recordExists)
-	if err != nil || !recordExists {
-		return nil, NewError("INVALID_RECORD", "异常记录不存在", fmt.Sprintf("记录ID: %d", req.RecordID))
+	var recordType string
+	err = database.DB.QueryRow(`SELECT record_type FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordType)
+	if err == sql.ErrNoRows {
+		return nil, NewError("INVALID_RECORD", "异常记录不存在或不属于该单据", fmt.Sprintf("记录ID: %d", req.RecordID))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if recordType != "exception" {
+		return nil, NewError("INVALID_RECORD_TYPE", "记录类型不匹配", "异常原因只能添加到异常类型记录")
 	}
 
-	result, err := database.DB.Exec(`
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.Exec(`
 		INSERT INTO exception_causes (record_id, cause_type, description, created_by)
 		VALUES (?, ?, ?, ?)
 	`, req.RecordID, req.CauseType, req.Description, user.Username)
@@ -1077,7 +1098,7 @@ func AddExceptionCause(req *models.ExceptionCauseCreateRequest, user *middleware
 
 	id, _ := result.LastInsertId()
 
-	_, err = database.DB.Exec(`
+	_, err = tx.Exec(`
 		INSERT INTO processing_records (order_id, action, operator, remark, version)
 		VALUES (?, ?, ?, ?, ?)
 	`, req.OrderID, "添加异常原因", user.RealName, fmt.Sprintf("添加异常原因: %s - %s", req.CauseType, req.Description), order.Version)
@@ -1085,11 +1106,15 @@ func AddExceptionCause(req *models.ExceptionCauseCreateRequest, user *middleware
 		return nil, err
 	}
 
-	_, err = database.DB.Exec(`
+	_, err = tx.Exec(`
 		INSERT INTO audit_notes (order_id, note_type, content, noted_by)
 		VALUES (?, ?, ?, ?)
 	`, req.OrderID, "exception_cause", fmt.Sprintf("异常原因: %s - %s", req.CauseType, req.Description), user.RealName)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
@@ -1113,11 +1138,17 @@ func AddRectificationTracking(req *models.RectificationTrackingCreateRequest, us
 	var recordExists bool
 	err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordExists)
 	if err != nil || !recordExists {
-		return nil, NewError("INVALID_RECORD", "巡检记录不存在", fmt.Sprintf("记录ID: %d", req.RecordID))
+		return nil, NewError("INVALID_RECORD", "巡检记录不存在或不属于该单据", fmt.Sprintf("记录ID: %d", req.RecordID))
 	}
 
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
 	now := time.Now()
-	result, err := database.DB.Exec(`
+	result, err := tx.Exec(`
 		INSERT INTO rectification_trackings (order_id, record_id, tracking_step, action_description, operator, operate_at, evidence_required, evidence_provided, status)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'pending')
 	`, req.OrderID, req.RecordID, req.TrackingStep, req.ActionDescription, user.RealName, now, req.EvidenceRequired)
@@ -1127,11 +1158,15 @@ func AddRectificationTracking(req *models.RectificationTrackingCreateRequest, us
 
 	id, _ := result.LastInsertId()
 
-	_, err = database.DB.Exec(`
+	_, err = tx.Exec(`
 		INSERT INTO processing_records (order_id, action, operator, remark, version)
 		VALUES (?, ?, ?, ?, ?)
 	`, req.OrderID, "添加整改跟踪", user.RealName, fmt.Sprintf("整改步骤: %s", req.TrackingStep), order.Version)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
@@ -1155,6 +1190,28 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 		return nil, NewError("PERMISSION_DENIED", "无权限上传附件", "只有创建人或当前处理人可以上传")
 	}
 
+	if req.RecordID > 0 {
+		var exists bool
+		err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, NewError("INVALID_RECORD", "关联记录不存在或不属于该单据", fmt.Sprintf("记录ID: %d", req.RecordID))
+		}
+	}
+
+	if req.TrackingID > 0 {
+		var exists bool
+		err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM rectification_trackings WHERE id = ? AND order_id = ?`, req.TrackingID, req.OrderID).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, NewError("INVALID_TRACKING", "关联整改跟踪不存在或不属于该单据", fmt.Sprintf("跟踪ID: %d", req.TrackingID))
+		}
+	}
+
 	var recordIDPtr, trackingIDPtr *int
 	if req.RecordID > 0 {
 		recordIDPtr = &req.RecordID
@@ -1168,7 +1225,13 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 		evidenceTypePtr = &req.EvidenceType
 	}
 
-	result, err := database.DB.Exec(`
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.Exec(`
 		INSERT INTO attachments (order_id, record_id, tracking_id, file_name, file_path, file_type, file_size, evidence_type, uploaded_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, req.OrderID, recordIDPtr, trackingIDPtr, req.FileName, req.FilePath, req.FileType, req.FileSize, evidenceTypePtr, user.Username)
@@ -1182,19 +1245,13 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 	if req.EvidenceType != "" {
 		evidenceLabel = fmt.Sprintf(" [%s]", req.EvidenceType)
 	}
-	_, err = database.DB.Exec(`
+	_, err = tx.Exec(`
 		INSERT INTO processing_records (order_id, action, operator, remark, version)
 		VALUES (?, ?, ?, ?, ?)
 	`, req.OrderID, "上传附件", user.RealName, fmt.Sprintf("上传附件: %s%s", req.FileName, evidenceLabel), order.Version)
 	if err != nil {
 		return nil, err
 	}
-
-	tx, err := database.DB.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 
 	isEvidence := req.EvidenceType == "after_repair" || req.EvidenceType == "acceptance" || req.EvidenceType == "rectification_report"
 	if isEvidence {

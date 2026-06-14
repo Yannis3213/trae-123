@@ -192,7 +192,7 @@ func (h *InspectionHandler) BatchAction(c echo.Context) error {
 		})
 	}
 
-	if len(req.IDs) == 0 {
+	if len(req.Items) == 0 {
 		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
 			Code:    "MISSING_PARAMS",
 			Message: "请选择要操作的单据",
@@ -315,8 +315,13 @@ func (h *InspectionHandler) AddExceptionCause(c echo.Context) error {
 	if err != nil {
 		if e, ok := err.(*service.ErrorWithCode); ok {
 			status := http.StatusBadRequest
-			if e.Code == "PERMISSION_DENIED" {
+			switch e.Code {
+			case "ORDER_NOT_FOUND":
+				status = http.StatusNotFound
+			case "PERMISSION_DENIED":
 				status = http.StatusForbidden
+			case "INVALID_RECORD", "INVALID_RECORD_TYPE":
+				status = http.StatusBadRequest
 			}
 			return c.JSON(status, models.ErrorResponse{
 				Code:    e.Code,
@@ -355,8 +360,13 @@ func (h *InspectionHandler) AddRectificationTracking(c echo.Context) error {
 	if err != nil {
 		if e, ok := err.(*service.ErrorWithCode); ok {
 			status := http.StatusBadRequest
-			if e.Code == "PERMISSION_DENIED" {
+			switch e.Code {
+			case "ORDER_NOT_FOUND":
+				status = http.StatusNotFound
+			case "PERMISSION_DENIED":
 				status = http.StatusForbidden
+			case "INVALID_RECORD":
+				status = http.StatusBadRequest
 			}
 			return c.JSON(status, models.ErrorResponse{
 				Code:    e.Code,
@@ -395,8 +405,13 @@ func (h *InspectionHandler) AddAttachment(c echo.Context) error {
 	if err != nil {
 		if e, ok := err.(*service.ErrorWithCode); ok {
 			status := http.StatusBadRequest
-			if e.Code == "PERMISSION_DENIED" {
+			switch e.Code {
+			case "ORDER_NOT_FOUND":
+				status = http.StatusNotFound
+			case "PERMISSION_DENIED":
 				status = http.StatusForbidden
+			case "INVALID_RECORD", "INVALID_TRACKING":
+				status = http.StatusBadRequest
 			}
 			return c.JSON(status, models.ErrorResponse{
 				Code:    e.Code,
