@@ -287,9 +287,24 @@ func DispatchRevision(c *gin.Context) {
 		return
 	}
 
+	if req.Handler == "" {
+		middleware.LogException(models.ExceptionMissingEvidence, c,
+			"派发缺少处理人", "处理人为空", &revision.ID, "")
+		utils.Error(c, 400, "请指定处理人")
+		return
+	}
+
 	var handlerUser models.User
 	if err := db.Where("username = ?", req.Handler).First(&handlerUser).Error; err != nil {
 		utils.Error(c, 400, "指定的处理人不存在")
+		return
+	}
+
+	if middleware.CheckDuplicateSubmission(revision.ID, models.ActionDispatch, username, revision.Version) {
+		middleware.LogException(models.ExceptionDuplicateSubmit, c,
+			fmt.Sprintf("用户 %s 重复派发，单据版本: %d", username, revision.Version),
+			"重复提交", &revision.ID, "")
+		utils.Error(c, 409, "请勿重复提交")
 		return
 	}
 
@@ -394,6 +409,21 @@ func SubmitFeedback(c *gin.Context) {
 		middleware.LogException(models.ExceptionMissingEvidence, c,
 			"提交反馈缺少内容和证据", "反馈内容和证据均为空", &revision.ID, "")
 		utils.Error(c, 400, "请提供反馈内容或证据材料")
+		return
+	}
+
+	if req.Evidence == "" {
+		middleware.LogException(models.ExceptionMissingEvidence, c,
+			"提交反馈缺少证据", "证据材料为空", &revision.ID, "")
+		utils.Error(c, 400, "请提供证据材料")
+		return
+	}
+
+	if middleware.CheckDuplicateSubmission(revision.ID, action, username, revision.Version) {
+		middleware.LogException(models.ExceptionDuplicateSubmit, c,
+			fmt.Sprintf("用户 %s 重复提交反馈，单据版本: %d", username, revision.Version),
+			"重复提交", &revision.ID, "")
+		utils.Error(c, 409, "请勿重复提交")
 		return
 	}
 
@@ -508,6 +538,21 @@ func SubmitRevision(c *gin.Context) {
 		return
 	}
 
+	if req.Evidence == "" {
+		middleware.LogException(models.ExceptionMissingEvidence, c,
+			"提交修订缺少证据", "证据材料为空", &revision.ID, "")
+		utils.Error(c, 400, "请提供证据材料")
+		return
+	}
+
+	if middleware.CheckDuplicateSubmission(revision.ID, action, username, revision.Version) {
+		middleware.LogException(models.ExceptionDuplicateSubmit, c,
+			fmt.Sprintf("用户 %s 重复提交修订，单据版本: %d", username, revision.Version),
+			"重复提交", &revision.ID, "")
+		utils.Error(c, 409, "请勿重复提交")
+		return
+	}
+
 	oldStatus := revision.Status
 	newVersion := revision.Version + 1
 	now := time.Now()
@@ -591,6 +636,14 @@ func ConfirmRevision(c *gin.Context) {
 			fmt.Sprintf("角色 %s 无权在状态 %s 执行确认发布", role, revision.Status),
 			"角色权限不足", &revision.ID, "")
 		utils.Error(c, 403, "权限不足，无权执行该操作")
+		return
+	}
+
+	if middleware.CheckDuplicateSubmission(revision.ID, action, username, revision.Version) {
+		middleware.LogException(models.ExceptionDuplicateSubmit, c,
+			fmt.Sprintf("用户 %s 重复确认发布，单据版本: %d", username, revision.Version),
+			"重复提交", &revision.ID, "")
+		utils.Error(c, 409, "请勿重复提交")
 		return
 	}
 
@@ -679,7 +732,24 @@ func ReturnRevision(c *gin.Context) {
 	}
 
 	if req.Opinion == "" {
+		middleware.LogException(models.ExceptionMissingEvidence, c,
+			"退回操作缺少原因", "退回原因为空", &revision.ID, "")
 		utils.Error(c, 400, "请填写退回原因")
+		return
+	}
+
+	if req.Evidence == "" {
+		middleware.LogException(models.ExceptionMissingEvidence, c,
+			"退回操作缺少证据", "证据为空", &revision.ID, "")
+		utils.Error(c, 400, "退回操作需要提供证据")
+		return
+	}
+
+	if middleware.CheckDuplicateSubmission(revision.ID, models.ActionReturn, username, revision.Version) {
+		middleware.LogException(models.ExceptionDuplicateSubmit, c,
+			fmt.Sprintf("用户 %s 重复执行退回操作，单据版本: %d", username, revision.Version),
+			"重复提交", &revision.ID, "")
+		utils.Error(c, 409, "请勿重复提交")
 		return
 	}
 

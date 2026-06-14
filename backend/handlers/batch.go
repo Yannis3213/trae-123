@@ -299,6 +299,14 @@ func BatchUpdateStatus(c *gin.Context) {
 	successCount := 0
 	failCount := 0
 
+	operationAction := models.ActionBatchUpdate
+	switch req.Action {
+	case "dispatch", "dispatch_revision", "dispatch_confirm":
+		operationAction = models.ActionDispatch
+	case "close":
+		operationAction = models.ActionClose
+	}
+
 	for _, id := range req.IDs {
 		opItem := models.BatchOperationItem{
 			BatchOperationID: batchOp.ID,
@@ -320,13 +328,36 @@ func BatchUpdateStatus(c *gin.Context) {
 		canTransition, _ := utils.CanTransition(revision.Status, targetStatus, role)
 		if !canTransition {
 			opItem.Success = false
-			opItem.FailReason = fmt.Sprintf("状态冲突：当前状态%s不支持该操作", utils.GetStatusName(revision.Status))
+			opItem.FailReason = fmt.Sprintf("状态冲突或角色权限不足：当前状态%s，角色%s不支持该操作", utils.GetStatusName(revision.Status), utils.GetRoleName(role))
 			failCount++
 
 			middleware.LogException(models.ExceptionStatusConflict, c,
-				fmt.Sprintf("批量变更状态冲突: %s，当前状态: %s", revision.RevisionNo, revision.Status),
+				fmt.Sprintf("批量变更拦截: %s，状态: %s，角色: %s", revision.RevisionNo, revision.Status, role),
 				"批量变更拦截", &revision.ID, batchNo)
 
+			db.Create(&opItem)
+			continue
+		}
+
+		if (req.Action == "dispatch" || req.Action == "dispatch_revision" || req.Action == "dispatch_confirm") && req.Handler == "" {
+			opItem.Success = false
+			opItem.FailReason = "派发操作必须指定处理人"
+			failCount++
+			middleware.LogException(models.ExceptionMissingEvidence, c,
+				fmt.Sprintf("批量派发缺少处理人: %s", revision.RevisionNo),
+				"批量派发拦截", &revision.ID, batchNo)
+			db.Create(&opItem)
+			continue
+		}
+
+		if revision.CurrentHandler != "" && revision.CurrentHandler != username &&
+			(operationAction == models.ActionDispatch || targetStatus == models.StatusFeedbackPending || targetStatus == models.StatusRevisionPending) {
+			opItem.Success = false
+			opItem.FailReason = fmt.Sprintf("非当前处理人无权处理，当前处理人: %s", revision.CurrentHandler)
+			failCount++
+			middleware.LogException(models.ExceptionPermissionDenied, c,
+				fmt.Sprintf("批量变更非当前处理人: %s，处理人: %s vs %s", revision.RevisionNo, revision.CurrentHandler, username),
+				"批量变更拦截", &revision.ID, batchNo)
 			db.Create(&opItem)
 			continue
 		}
@@ -360,16 +391,20 @@ func BatchUpdateStatus(c *gin.Context) {
 
 		middleware.CreateProcessingRecord(
 			revision.ID,
-			models.ActionBatchUpdate,
+			operationAction,
 			revision.Status,
 			targetStatus,
 			username,
 			"",
-			fmt.Sprintf("批量变更: %s", req.Opinion),
+			fmt.Sprintf("批量变更: %s，批次: %s", req.Opinion, batchNo),
 			"",
 			newVersion,
 			utils.GetClientIP(c),
 		)
+
+		middleware.LogAudit(models.AuditBatch, c, fmt.Sprintf("批量变更[%s]", req.Action),
+			fmt.Sprintf("单据: %s，从%s变更为%s", revision.RevisionNo, utils.GetStatusName(revision.Status), utils.GetStatusName(targetStatus)),
+			&revision.ID, batchNo, true, "")
 
 		db.Create(&opItem)
 	}

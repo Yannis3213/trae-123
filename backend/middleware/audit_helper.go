@@ -75,10 +75,11 @@ func CreateProcessingRecord(revisionID uint, action models.ProcessingAction, fro
 	return db.Create(&record).Error
 }
 
-func CheckDuplicateSubmit(revisionID uint, action models.ProcessingAction, version int) bool {
+func CheckDuplicateSubmission(revisionID uint, action models.ProcessingAction, operator string, version int) bool {
 	db := utils.GetDB()
 	var count int64
-	db.Model(&models.ProcessingRecord{}).Where("revision_id = ? AND action = ? AND version >= ?", revisionID, action, version).Count(&count)
+	db.Model(&models.ProcessingRecord{}).Where("revision_id = ? AND action = ? AND operator = ? AND version >= ?",
+		revisionID, action, operator, version).Count(&count)
 	return count > 0
 }
 

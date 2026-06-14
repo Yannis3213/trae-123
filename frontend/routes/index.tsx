@@ -1,18 +1,15 @@
-import { useEffect } from "preact/hooks";
+import { PageProps } from "$fresh/server.ts";
 
-export default function HomePage() {
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (token) {
-      window.location.href = "/revisions";
-    } else {
-      window.location.href = "/login";
-    }
-  }, []);
-
+export default function HomeRedirect(props: PageProps) {
+  const url = props.url;
   return (
-    <div style="padding: 40px; text-align: center;">
-      <p>正在跳转...</p>
-    </div>
+    <html>
+      <head>
+      <meta http-equiv="refresh" content="0; url=/revisions" />
+      </head>
+      <body>
+        <p>正在跳转至<a href="/revisions">知识修订单列表</a>...</p>
+      </body>
+    </html>
   );
 }
