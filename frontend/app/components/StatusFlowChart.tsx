@@ -24,40 +24,44 @@ interface FlowEdge {
 
 const FLOW_NODES: FlowNode[] = [
   { status: Status.DRAFT, label: "草稿", icon: "📝", x: 0, y: 50, isMain: true },
-  { status: Status.PENDING_REGISTRAR_REVIEW, label: "待审核", icon: "⏳", x: 16.66, y: 50, isMain: true },
-  { status: Status.PENDING_SUPERVISOR_REVIEW, label: "审核中", icon: "🔍", x: 33.32, y: 50, isMain: true },
-  { status: Status.REVIEWER_REVIEW, label: "待复核", icon: "📋", x: 49.98, y: 50, isMain: true },
-  { status: Status.PENDING_RECEPTION, label: "审核通过", icon: "✅", x: 66.64, y: 50, isMain: true },
+  { status: Status.PENDING_REVIEW, label: "待审核", icon: "⏳", x: 16.66, y: 50, isMain: true },
+  { status: Status.UNDER_REVIEW, label: "审核中", icon: "🔍", x: 33.32, y: 50, isMain: true },
+  { status: Status.PENDING_FINAL_REVIEW, label: "待复核", icon: "📋", x: 49.98, y: 50, isMain: true },
+  { status: Status.APPROVED, label: "审核通过", icon: "✅", x: 66.64, y: 50, isMain: true },
   { status: Status.RECEPTION_CONFIRMED, label: "接待确认", icon: "🤝", x: 83.3, y: 50, isMain: true },
-  { status: Status.ARCHIVED, label: "离场归档", icon: "📦", x: 100, y: 50, isMain: true },
-  { status: Status.REJECTED, label: "已拒绝", icon: "❌", x: 33.32, y: 10, isMain: false },
-  { status: Status.CANCELLED, label: "已取消", icon: "🚫", x: 66.64, y: 10, isMain: false },
-  { status: Status.OVERDUE, label: "已超期", icon: "⏰", x: 83.3, y: 10, isMain: false },
+  { status: Status.DEPARTURE_ARCHIVED, label: "离场归档", icon: "📦", x: 100, y: 50, isMain: true },
+  { status: Status.RETURNED_FOR_CORRECTION, label: "退回补正", icon: "↩️", x: 16.66, y: 15, isMain: false },
+  { status: Status.REJECTED, label: "已拒绝", icon: "❌", x: 49.98, y: 15, isMain: false },
+  { status: Status.CANCELLED, label: "已取消", icon: "🚫", x: 66.64, y: 15, isMain: false },
+  { status: Status.OVERDUE, label: "已超期", icon: "⏰", x: 83.3, y: 15, isMain: false },
 ];
 
 const FLOW_EDGES: FlowEdge[] = [
-  { from: Status.DRAFT, to: Status.PENDING_REGISTRAR_REVIEW, isMain: true },
-  { from: Status.PENDING_REGISTRAR_REVIEW, to: Status.PENDING_SUPERVISOR_REVIEW, isMain: true },
-  { from: Status.PENDING_SUPERVISOR_REVIEW, to: Status.REVIEWER_REVIEW, isMain: true },
-  { from: Status.REVIEWER_REVIEW, to: Status.PENDING_RECEPTION, isMain: true },
-  { from: Status.PENDING_RECEPTION, to: Status.RECEPTION_CONFIRMED, isMain: true },
-  { from: Status.RECEPTION_CONFIRMED, to: Status.ARCHIVED, isMain: true },
-  { from: Status.PENDING_REGISTRAR_REVIEW, to: Status.REJECTED, isMain: false },
-  { from: Status.PENDING_SUPERVISOR_REVIEW, to: Status.REJECTED, isMain: false },
-  { from: Status.REVIEWER_REVIEW, to: Status.REJECTED, isMain: false },
+  { from: Status.DRAFT, to: Status.PENDING_REVIEW, isMain: true },
+  { from: Status.PENDING_REVIEW, to: Status.UNDER_REVIEW, isMain: true },
+  { from: Status.UNDER_REVIEW, to: Status.PENDING_FINAL_REVIEW, isMain: true },
+  { from: Status.PENDING_FINAL_REVIEW, to: Status.APPROVED, isMain: true },
+  { from: Status.APPROVED, to: Status.RECEPTION_CONFIRMED, isMain: true },
+  { from: Status.RECEPTION_CONFIRMED, to: Status.DEPARTURE_ARCHIVED, isMain: true },
+  { from: Status.UNDER_REVIEW, to: Status.RETURNED_FOR_CORRECTION, isMain: false },
+  { from: Status.RETURNED_FOR_CORRECTION, to: Status.PENDING_REVIEW, isMain: false },
+  { from: Status.PENDING_REVIEW, to: Status.REJECTED, isMain: false },
+  { from: Status.UNDER_REVIEW, to: Status.REJECTED, isMain: false },
+  { from: Status.PENDING_FINAL_REVIEW, to: Status.REJECTED, isMain: false },
   { from: Status.DRAFT, to: Status.CANCELLED, isMain: false },
-  { from: Status.PENDING_REGISTRAR_REVIEW, to: Status.CANCELLED, isMain: false },
-  { from: Status.PENDING_RECEPTION, to: Status.OVERDUE, isMain: false },
+  { from: Status.PENDING_REVIEW, to: Status.CANCELLED, isMain: false },
+  { from: Status.PENDING_REVIEW, to: Status.OVERDUE, isMain: false },
+  { from: Status.PENDING_FINAL_REVIEW, to: Status.OVERDUE, isMain: false },
 ];
 
 const STATUS_ORDER = [
   Status.DRAFT,
-  Status.PENDING_REGISTRAR_REVIEW,
-  Status.PENDING_SUPERVISOR_REVIEW,
-  Status.REVIEWER_REVIEW,
-  Status.PENDING_RECEPTION,
+  Status.PENDING_REVIEW,
+  Status.UNDER_REVIEW,
+  Status.PENDING_FINAL_REVIEW,
+  Status.APPROVED,
   Status.RECEPTION_CONFIRMED,
-  Status.ARCHIVED,
+  Status.DEPARTURE_ARCHIVED,
 ];
 
 export function StatusFlowChart({ currentStatus, records = [] }: StatusFlowChartProps) {
@@ -142,8 +146,8 @@ export function StatusFlowChart({ currentStatus, records = [] }: StatusFlowChart
     <div className="bg-white rounded-xl border border-gray-200 p-6">
       <h3 className="text-base font-semibold text-gray-900 mb-4">状态流转图</h3>
 
-      <div className="relative w-full" style={{ height: "180px" }}>
-        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 60" preserveAspectRatio="none">
+      <div className="relative w-full" style={{ height: "220px" }}>
+        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 70" preserveAspectRatio="none">
           {FLOW_EDGES.map((edge, index) => (
             <g key={`edge-${index}`}>
               <path

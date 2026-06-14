@@ -10,24 +10,20 @@ interface AuditRemarkPanelProps {
 
 const STATUS_FILTERS = [
   { value: "all", label: "全部" },
-  { value: "PENDING", label: "待审核" },
-  { value: "APPROVED", label: "审核通过" },
-  { value: "SYNCED", label: "已同步" },
+  { value: "待审核", label: "待审核" },
+  { value: "审核通过", label: "审核通过" },
+  { value: "已同步", label: "已同步" },
 ];
 
 export function AuditRemarkPanel({ remarks, onAddRemark, showAddForm = true }: AuditRemarkPanelProps) {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [newRemark, setNewRemark] = useState("");
-  const [newStatus, setNewStatus] = useState<string>("PENDING");
+  const [newStatus, setNewStatus] = useState<string>("待审核");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const filteredRemarks = statusFilter === "all"
     ? remarks
-    : remarks.filter((r) => {
-        if (statusFilter === "PENDING") return !r.is_pass;
-        if (statusFilter === "APPROVED") return r.is_pass;
-        return false;
-      });
+    : remarks.filter((r) => r.status_label === statusFilter);
 
   const handleSubmit = async () => {
     if (!newRemark.trim() || !onAddRemark) return;
@@ -36,17 +32,16 @@ export function AuditRemarkPanel({ remarks, onAddRemark, showAddForm = true }: A
     try {
       onAddRemark(newRemark.trim(), newStatus);
       setNewRemark("");
-      setNewStatus("PENDING");
+      setNewStatus("待审核");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getStatusBadge = (isPass: boolean) => {
-    const status = isPass ? "APPROVED" : "PENDING";
+  const getStatusBadge = (statusLabel: string) => {
     return (
-      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getAuditRemarkStatusColor(status)}`}>
-        {getAuditRemarkStatusName(status)}
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${getAuditRemarkStatusColor(statusLabel)}`}>
+        {getAuditRemarkStatusName(statusLabel)}
       </span>
     );
   };
@@ -100,9 +95,9 @@ export function AuditRemarkPanel({ remarks, onAddRemark, showAddForm = true }: A
                   onChange={(e) => setNewStatus(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                 >
-                  <option value="PENDING">待审核</option>
-                  <option value="APPROVED">审核通过</option>
-                  <option value="SYNCED">已同步</option>
+                  <option value="待审核">待审核</option>
+                  <option value="审核通过">审核通过</option>
+                  <option value="已同步">已同步</option>
                 </select>
               </div>
               <button
@@ -135,24 +130,26 @@ export function AuditRemarkPanel({ remarks, onAddRemark, showAddForm = true }: A
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 bg-primary-100 rounded-full flex items-center justify-center">
                     <span className="text-primary-700 font-semibold text-sm">
-                      {remark.reviewer_name.charAt(0)}
+                      {(remark.operator_name || "审").charAt(0)}
                     </span>
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-gray-900">
-                        {remark.reviewer_name}
+                        {remark.operator_name || "系统"}
                       </span>
-                      <span className="text-xs text-gray-500">
-                        ({getRoleName(remark.reviewer_role)})
-                      </span>
+                      {remark.operator_role && (
+                        <span className="text-xs text-gray-500">
+                          ({getRoleName(remark.operator_role)})
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-gray-500">
                       {formatDateTime(remark.created_at)}
                     </div>
                   </div>
                 </div>
-                {getStatusBadge(remark.is_pass)}
+                {getStatusBadge(remark.status_label)}
               </div>
               <div className="text-sm text-gray-700 bg-gray-50 rounded-lg p-3">
                 {remark.remark}

@@ -1,14 +1,15 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useOutletContext } from "@remix-run/react";
-import { get, post, put } from "~/utils/api";
+import { get, post, put, handleApiError } from "~/utils/api";
 import { formatDate, getStatusColor, getStatusName } from "~/utils/helpers";
-import { Status } from "~/utils/constants";
-import type { VisitorAppointment, PaginationResponse, BatchProcessResponse } from "~/utils/types";
+import { Status, Action } from "~/utils/constants";
+import type { VisitorAppointment, PaginatedResponse, BatchProcessResponse } from "~/utils/types";
 import { FilterBar, type FilterField } from "~/components/FilterBar";
 import { DataTable, type Column } from "~/components/DataTable";
 import { BatchOperationBar, type BatchAction } from "~/components/BatchOperationBar";
 import { StatusBadge } from "~/components/StatusBadge";
 import { ConfirmModal } from "~/components/ConfirmModal";
+import { batchImport, batchProcess, processAppointment } from "~/utils/api";
 
 interface OutletContext {
   activeMenu: string;
@@ -20,8 +21,8 @@ type FormData = Partial<VisitorAppointment>;
 
 const STATUS_OPTIONS = [
   { value: Status.DRAFT, label: "草稿" },
-  { value: Status.REJECTED, label: "退回补正" },
-  { value: Status.PENDING_REGISTRAR_REVIEW, label: "待审核" },
+  { value: Status.RETURNED_FOR_CORRECTION, label: "退回补正" },
+  { value: Status.PENDING_REVIEW, label: "待审核" },
 ];
 
 const FILTER_FIELDS: FilterField[] = [
@@ -33,8 +34,6 @@ const FILTER_FIELDS: FilterField[] = [
   { key: "appointment_no", label: "预约单号", type: "text", placeholder: "请输入预约单号" },
   { key: "batch_no", label: "批次号", type: "text", placeholder: "请输入批次号" },
 ];
-
-const REGISTRATION_STATUSES = [Status.DRAFT, Status.REJECTED, Status.PENDING_REGISTRAR_REVIEW];
 
 export default function AppointmentsRegistration() {
   const navigate = useNavigate();
@@ -65,27 +64,18 @@ export default function AppointmentsRegistration() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      params.append("page", String(pagination.current));
-      params.append("page_size", String(pagination.pageSize));
-      params.append("statuses", REGISTRATION_STATUSES.join(","));
+      const params: Record<string, any> = {
+        page: pagination.current,
+        page_size: pagination.pageSize,
+        ...filters,
+      };
 
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value) params.append(key, value);
-      });
+      const response = await get<PaginatedResponse>("/appointments", { params });
 
-      const response = await get<PaginationResponse<VisitorAppointment>>(
-        `/appointments?${params.toString()}`
-      );
-
-      if (response.code === 0) {
-        setData(response.data.items);
-        setPagination((prev) => ({ ...prev, total: response.data.total }));
-      } else {
-        showToast("error", response.message || "获取数据失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      setData(response.items as VisitorAppointment[] || []);
+      setPagination((prev) => ({ ...prev, total: response.total || 0 }));
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
     }
@@ -125,7 +115,7 @@ export default function AppointmentsRegistration() {
   };
 
   const handleEdit = (record: VisitorAppointment) => {
-    if (record.status !== Status.DRAFT && record.status !== Status.REJECTED) {
+    if (record.status !== Status.DRAFT && record.status !== Status.RETURNED_FOR_CORRECTION) {
       showToast("error", "仅草稿或退回补正状态可编辑");
       return;
     }
@@ -134,15 +124,8 @@ export default function AppointmentsRegistration() {
     setShowFormModal(true);
   };
 
-  const handleSubmit = async () => {
-    if (!editingId) return;
-    const record = data.find((d) => d.id === editingId);
+  const handleSubmit = async (record: VisitorAppointment) => {
     if (!record) return;
-
-    if (!record.attachments || record.attachments.length === 0) {
-      showToast("error", "请先上传身份证、访客登记表等材料");
-      return;
-    }
 
     setConfirmModal({
       isOpen: true,
@@ -151,15 +134,15 @@ export default function AppointmentsRegistration() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await put<BatchProcessResponse>(`/appointments/${editingId}/submit`);
-          if (response.code === 0) {
-            showToast("success", "提交成功");
-            fetchData();
-          } else {
-            showToast("error", response.message || "提交失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          await processAppointment(record.id, {
+            target_status: Status.PENDING_REVIEW,
+            operation: Action.SUBMIT,
+            version: record.version,
+          });
+          showToast("success", "提交成功");
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -172,26 +155,18 @@ export default function AppointmentsRegistration() {
     setLoading(true);
     try {
       if (editingId) {
-        const response = await put<VisitorAppointment>(`/appointments/${editingId}`, formData);
-        if (response.code === 0) {
-          showToast("success", "更新成功");
-          setShowFormModal(false);
-          fetchData();
-        } else {
-          showToast("error", response.message || "更新失败");
-        }
+        await put<any>(`/appointments/${editingId}`, formData);
+        showToast("success", "更新成功");
+        setShowFormModal(false);
+        fetchData();
       } else {
-        const response = await post<VisitorAppointment>("/appointments", formData);
-        if (response.code === 0) {
-          showToast("success", "创建成功");
-          setShowFormModal(false);
-          fetchData();
-        } else {
-          showToast("error", response.message || "创建失败");
-        }
+        await post<any>("/appointments", formData);
+        showToast("success", "创建成功");
+        setShowFormModal(false);
+        fetchData();
       }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
     }
@@ -207,20 +182,19 @@ export default function AppointmentsRegistration() {
 
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("import_source", "批量导入");
 
     setLoading(true);
     try {
-      const response = await post("/appointments/batch-import", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      if (response.code === 0) {
-        showToast("success", `导入成功：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
+      const response = await batchImport(formData);
+      if (response.success) {
+        showToast("success", `导入成功：成功 ${response.success_count} 条，失败 ${response.failed_count} 条`);
         fetchData();
       } else {
         showToast("error", response.message || "导入失败");
       }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -235,34 +209,24 @@ export default function AppointmentsRegistration() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await post<BatchProcessResponse>("/appointments/batch-submit", { ids: ids.map(Number) });
-          if (response.code === 0) {
-            showToast("success", `批量提交成功：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
-            setSelectedIds([]);
-            fetchData();
-          } else {
-            showToast("error", response.message || "批量提交失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          const response = await batchProcess({
+            appointment_ids: ids.map(Number),
+            target_status: Status.PENDING_REVIEW,
+            operation: Action.SUBMIT,
+          });
+          showToast(
+            "success",
+            `批量处理完成：成功 ${response.success_count} 条，失败 ${response.failed_count} 条`
+          );
+          setSelectedIds([]);
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
       },
     });
-  };
-
-  const getStatusBadgeType = (status: string): "pending" | "approved" | "rejected" | "checking" => {
-    switch (status) {
-      case Status.DRAFT:
-        return "pending";
-      case Status.REJECTED:
-        return "rejected";
-      case Status.PENDING_REGISTRAR_REVIEW:
-        return "checking";
-      default:
-        return "pending";
-    }
   };
 
   const columns: Column<VisitorAppointment>[] = [
@@ -276,15 +240,15 @@ export default function AppointmentsRegistration() {
     {
       key: "status",
       title: "状态",
-      render: (r) => <StatusBadge status={getStatusBadgeType(r.status)} size="sm" />,
+      render: (r) => <StatusBadge status={r.status} size="sm" />,
     },
     {
       key: "actions",
       title: "操作",
-      width: "180px",
+      width: "200px",
       render: (record) => (
         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-          {[Status.DRAFT, Status.REJECTED].includes(record.status as Status) && (
+          {[Status.DRAFT, Status.RETURNED_FOR_CORRECTION].includes(record.status as Status) && (
             <>
               <button
                 onClick={() => handleEdit(record)}
@@ -294,10 +258,7 @@ export default function AppointmentsRegistration() {
               </button>
               <span className="text-gray-300">|</span>
               <button
-                onClick={() => {
-                  setEditingId(record.id);
-                  handleSubmit();
-                }}
+                onClick={() => handleSubmit(record)}
                 className="text-green-600 hover:text-green-700 text-sm font-medium"
               >
                 提交审核
@@ -326,7 +287,7 @@ export default function AppointmentsRegistration() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx,.xls,.csv"
             onChange={handleFileChange}
             className="hidden"
           />
@@ -395,13 +356,12 @@ export default function AppointmentsRegistration() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">身份证号 *</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">身份证号</label>
                       <input
                         type="text"
                         value={formData.visitor_id_card || ""}
                         onChange={(e) => setFormData({ ...formData, visitor_id_card: e.target.value })}
                         className="input-field text-sm"
-                        required
                       />
                     </div>
                     <div>
@@ -440,13 +400,12 @@ export default function AppointmentsRegistration() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">被访人电话 *</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">被访人电话</label>
                       <input
                         type="tel"
                         value={formData.host_phone || ""}
                         onChange={(e) => setFormData({ ...formData, host_phone: e.target.value })}
                         className="input-field text-sm"
-                        required
                       />
                     </div>
                   </div>
@@ -466,23 +425,13 @@ export default function AppointmentsRegistration() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">访问开始时间 *</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">预计到达时间</label>
                       <input
-                        type="time"
-                        value={formData.visit_start_time || ""}
-                        onChange={(e) => setFormData({ ...formData, visit_start_time: e.target.value })}
+                        type="text"
+                        value={formData.expected_arrival_time || ""}
+                        onChange={(e) => setFormData({ ...formData, expected_arrival_time: e.target.value })}
+                        placeholder="HH:mm"
                         className="input-field text-sm"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">访问结束时间 *</label>
-                      <input
-                        type="time"
-                        value={formData.visit_end_time || ""}
-                        onChange={(e) => setFormData({ ...formData, visit_end_time: e.target.value })}
-                        className="input-field text-sm"
-                        required
                       />
                     </div>
                     <div>
@@ -495,16 +444,6 @@ export default function AppointmentsRegistration() {
                         min="1"
                       />
                     </div>
-                    <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">访问事由 *</label>
-                      <textarea
-                        value={formData.visit_reason || ""}
-                        onChange={(e) => setFormData({ ...formData, visit_reason: e.target.value })}
-                        className="input-field text-sm"
-                        rows={3}
-                        required
-                      />
-                    </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">访问区域</label>
                       <input
@@ -514,23 +453,14 @@ export default function AppointmentsRegistration() {
                         className="input-field text-sm"
                       />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">车辆信息</label>
-                      <input
-                        type="text"
-                        value={formData.vehicle_info || ""}
-                        onChange={(e) => setFormData({ ...formData, vehicle_info: e.target.value })}
-                        className="input-field text-sm"
-                        placeholder="车牌号"
-                      />
-                    </div>
                     <div className="col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">携带物品</label>
-                      <input
-                        type="text"
-                        value={formData.carry_items || ""}
-                        onChange={(e) => setFormData({ ...formData, carry_items: e.target.value })}
+                      <label className="block text-sm font-medium text-gray-700 mb-1">访问事由 *</label>
+                      <textarea
+                        value={formData.visit_reason || ""}
+                        onChange={(e) => setFormData({ ...formData, visit_reason: e.target.value })}
                         className="input-field text-sm"
+                        rows={3}
+                        required
                       />
                     </div>
                   </div>

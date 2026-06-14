@@ -289,3 +289,9 @@ export interface ToastMessage {
   message: string;
   duration?: number;
 }
+
+export interface EvidenceTypeConfig {
+  type: string;
+  name: string;
+  required: boolean;
+}

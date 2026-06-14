@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ProcessingRecord, Attachment } from "~/utils/types";
-import { Role } from "~/utils/constants";
+import { Role, Action } from "~/utils/constants";
 import { formatDateTime, getStatusColor, getRoleName, getActionName, getStatusName } from "~/utils/helpers";
 
 interface ProcessingTimelineProps {
@@ -32,16 +32,16 @@ export function ProcessingTimeline({
 
     if (currentRole === Role.REVIEWER) {
       filtered = filtered.filter(
-        (r) => r.operator_role === Role.REGISTRAR || r.operator_role === Role.SUPERVISOR || r.operator_role === Role.REVIEWER
+        (r) => r.handler_role === Role.REGISTRAR || r.handler_role === Role.SUPERVISOR || r.handler_role === Role.REVIEWER
       );
     } else if (currentRole === Role.SUPERVISOR) {
       filtered = filtered.filter(
-        (r) => r.operator_role === Role.REGISTRAR || r.operator_role === Role.SUPERVISOR
+        (r) => r.handler_role === Role.REGISTRAR || r.handler_role === Role.SUPERVISOR
       );
     }
 
     if (roleFilter !== "all") {
-      filtered = filtered.filter((r) => r.operator_role === roleFilter);
+      filtered = filtered.filter((r) => r.handler_role === roleFilter);
     }
 
     return filtered;
@@ -52,17 +52,31 @@ export function ProcessingTimeline({
 
   const getActionIcon = (action: string) => {
     const icons: Record<string, string> = {
-      SUBMIT: "📝",
-      SUBMIT_REVIEW: "📤",
-      APPROVE: "✅",
-      REJECT: "❌",
-      RETURN_CORRECTION: "📋",
-      REVIEW_PASS: "🔍",
-      RECEPTION_CONFIRM: "🤝",
-      DEPARTURE_ARCHIVE: "📦",
-      CANCEL: "🚫",
+      [Action.CREATE]: "📝",
+      [Action.SUBMIT]: "📤",
+      [Action.REVIEW]: "🔍",
+      [Action.APPROVE]: "✅",
+      [Action.REJECT]: "❌",
+      [Action.RETURN]: "📋",
+      [Action.CORRECT]: "✏️",
+      [Action.FINAL_APPROVE]: "📋",
+      [Action.CONFIRM_RECEPTION]: "🤝",
+      [Action.ARCHIVE_DEPARTURE]: "📦",
+      [Action.CANCEL]: "🚫",
+      [Action.BATCH_IMPORT]: "📥",
+      [Action.BATCH_REVIEW]: "📊",
     };
     return icons[action] || "📌";
+  };
+
+  const getEvidenceIds = (evidence: any): number[] => {
+    if (!evidence) return [];
+    if (Array.isArray(evidence)) return evidence;
+    if (typeof evidence === "object") {
+      if (Array.isArray(evidence.ids)) return evidence.ids;
+      if (Array.isArray(evidence.evidence_ids)) return evidence.evidence_ids;
+    }
+    return [];
   };
 
   return (
@@ -102,13 +116,13 @@ export function ProcessingTimeline({
             {visibleRecords.map((record, index) => (
               <div key={record.id} className="relative pl-10">
                 <div className="absolute left-0 w-8 h-8 rounded-full bg-white border-4 border-primary-200 flex items-center justify-center text-base">
-                  {getActionIcon(record.action)}
+                  {getActionIcon(record.operation)}
                 </div>
                 <div className="bg-white rounded-xl border border-gray-200 p-4 hover:shadow-md transition-shadow">
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex items-center gap-2">
                       <span className="text-lg font-semibold text-gray-900">
-                        {getActionName(record.action)}
+                        {getActionName(record.operation)}
                       </span>
                       {record.from_status && record.to_status && (
                         <div className="flex items-center gap-1 text-sm">
@@ -134,8 +148,8 @@ export function ProcessingTimeline({
                   <div className="grid grid-cols-2 gap-4 text-sm mb-3">
                     <div>
                       <span className="text-gray-500">处理人：</span>
-                      <span className="text-gray-900 font-medium">{record.operator_name}</span>
-                      <span className="text-gray-400 ml-1">({getRoleName(record.operator_role)})</span>
+                      <span className="text-gray-900 font-medium">{record.handler_name}</span>
+                      <span className="text-gray-400 ml-1">({getRoleName(record.handler_role)})</span>
                     </div>
                     <div className="text-right">
                       <span className="text-gray-500">处理时间：</span>
@@ -150,11 +164,11 @@ export function ProcessingTimeline({
                     </div>
                   )}
 
-                  {record.evidence_ids && record.evidence_ids.length > 0 && (
+                  {getEvidenceIds(record.evidence).length > 0 && (
                     <div>
                       <div className="text-sm text-gray-500 mb-2">关联证据：</div>
                       <div className="flex flex-wrap gap-2">
-                        {record.evidence_ids.map((id) => {
+                        {getEvidenceIds(record.evidence).map((id) => {
                           const attachment = getAttachmentById(id);
                           if (!attachment) return null;
                           return (

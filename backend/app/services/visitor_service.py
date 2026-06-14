@@ -150,11 +150,14 @@ class VisitorService:
             "attachments": [
                 {
                     "id": att.id,
+                    "appointment_id": att.appointment_id,
                     "file_name": att.file_name,
+                    "file_path": att.file_path,
                     "file_type": att.file_type,
                     "file_size": att.file_size,
                     "evidence_type": att.evidence_type,
-                    "evidence_type_name": att.evidence_type,
+                    "evidence_type_name": EvidenceType.get_name(att.evidence_type),
+                    "uploader_id": att.uploader_id,
                     "uploaded_at": att.uploaded_at.isoformat() if att.uploaded_at else None,
                     "is_required": att.is_required,
                     "is_valid": att.is_valid
@@ -397,6 +400,55 @@ class VisitorService:
             "overdue": row.overdue or 0,
             "is_overdue": row.is_overdue or 0
         }
+
+    @staticmethod
+    async def upload_attachment(
+        db: AsyncSession,
+        appointment_id: int,
+        file_name: str,
+        file_path: str,
+        file_type: str,
+        file_size: int,
+        evidence_type: str,
+        uploader_id: int,
+        is_required: bool = False
+    ) -> Attachment:
+        from sqlalchemy import select
+        from app.models import VisitorAppointment
+
+        query = select(VisitorAppointment).where(VisitorAppointment.id == appointment_id)
+        result = await db.execute(query)
+        appointment = result.scalar_one_or_none()
+
+        if not appointment:
+            raise ValueError("预约记录不存在")
+
+        attachment = Attachment(
+            appointment_id=appointment_id,
+            file_name=file_name,
+            file_path=file_path,
+            file_type=file_type,
+            file_size=file_size,
+            evidence_type=evidence_type,
+            uploader_id=uploader_id,
+            is_required=is_required,
+            is_valid=True
+        )
+        db.add(attachment)
+        await db.commit()
+        await db.refresh(attachment)
+        return attachment
+
+    @staticmethod
+    async def get_attachments(
+        db: AsyncSession,
+        appointment_id: int
+    ) -> List[Attachment]:
+        from sqlalchemy import select
+
+        query = select(Attachment).where(Attachment.appointment_id == appointment_id)
+        result = await db.execute(query)
+        return result.scalars().all()
 
     @staticmethod
     async def get_ledger(

@@ -1,14 +1,15 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useOutletContext } from "@remix-run/react";
-import { get, post, put } from "~/utils/api";
-import { formatDate, formatDateTime, getStatusColor, getStatusName } from "~/utils/helpers";
-import { Status, EvidenceType } from "~/utils/constants";
-import type { VisitorAppointment, PaginationResponse, BatchProcessResponse, Attachment } from "~/utils/types";
+import { get, handleApiError } from "~/utils/api";
+import { formatDate, formatDateTime, getEvidenceTypeName } from "~/utils/helpers";
+import { Status, Action, EvidenceType } from "~/utils/constants";
+import type { VisitorAppointment, PaginatedResponse, Attachment } from "~/utils/types";
 import { FilterBar, type FilterField } from "~/components/FilterBar";
 import { DataTable, type Column } from "~/components/DataTable";
 import { BatchOperationBar, type BatchAction } from "~/components/BatchOperationBar";
 import { StatusBadge } from "~/components/StatusBadge";
 import { ConfirmModal } from "~/components/ConfirmModal";
+import { batchProcess, processAppointment } from "~/utils/api";
 
 interface OutletContext {
   activeMenu: string;
@@ -17,33 +18,19 @@ interface OutletContext {
 }
 
 const STATUS_OPTIONS = [
-  { value: Status.PENDING_REGISTRAR_REVIEW, label: "待登记员审核" },
-  { value: Status.PENDING_SUPERVISOR_REVIEW, label: "待主管审核" },
-  { value: Status.REVIEWER_REVIEW, label: "审批员审核中" },
-];
-
-const VERIFICATION_STATUS_OPTIONS = [
-  { value: "PENDING", label: "待核验" },
-  { value: "VERIFYING", label: "核验中" },
-  { value: "VERIFIED", label: "已核验" },
-  { value: "EXCEPTION", label: "异常" },
+  { value: Status.PENDING_REVIEW, label: "待审核" },
+  { value: Status.UNDER_REVIEW, label: "审核中" },
+  { value: Status.PENDING_FINAL_REVIEW, label: "待复核" },
 ];
 
 const FILTER_FIELDS: FilterField[] = [
   { key: "status", label: "状态", type: "select", options: STATUS_OPTIONS },
-  { key: "verification_status", label: "核验状态", type: "select", options: VERIFICATION_STATUS_OPTIONS },
   { key: "visitor_name", label: "访客姓名", type: "text", placeholder: "请输入访客姓名" },
   { key: "visitor_phone", label: "访客电话", type: "text", placeholder: "请输入访客电话" },
   { key: "host_department", label: "被访部门", type: "text", placeholder: "请输入被访部门" },
   { key: "visit_date", label: "访问日期范围", type: "daterange" },
   { key: "appointment_no", label: "预约单号", type: "text", placeholder: "请输入预约单号" },
   { key: "batch_no", label: "批次号", type: "text", placeholder: "请输入批次号" },
-];
-
-const VERIFICATION_STATUSES = [
-  Status.PENDING_REGISTRAR_REVIEW,
-  Status.PENDING_SUPERVISOR_REVIEW,
-  Status.REVIEWER_REVIEW,
 ];
 
 export default function AppointmentsVerification() {
@@ -67,6 +54,7 @@ export default function AppointmentsVerification() {
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectType, setRejectType] = useState<"reject" | "return">("reject");
+  const [isBatchOperation, setIsBatchOperation] = useState(false);
   const [toast, setToast] = useState<{ show: boolean; type: "success" | "error"; message: string }>({
     show: false,
     type: "success",
@@ -76,27 +64,17 @@ export default function AppointmentsVerification() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      params.append("page", String(pagination.current));
-      params.append("page_size", String(pagination.pageSize));
-      params.append("statuses", VERIFICATION_STATUSES.join(","));
+      const params: Record<string, any> = {
+        page: pagination.current,
+        page_size: pagination.pageSize,
+        ...filters,
+      };
 
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value) params.append(key, value);
-      });
-
-      const response = await get<PaginationResponse<VisitorAppointment>>(
-        `/appointments?${params.toString()}`
-      );
-
-      if (response.code === 0) {
-        setData(response.data.items);
-        setPagination((prev) => ({ ...prev, total: response.data.total }));
-      } else {
-        showToast("error", response.message || "获取数据失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      const response = await get<PaginatedResponse>("/appointments", { params });
+      setData(response.items as VisitorAppointment[] || []);
+      setPagination((prev) => ({ ...prev, total: response.total || 0 }));
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
     }
@@ -137,20 +115,31 @@ export default function AppointmentsVerification() {
   const handlePass = (record: VisitorAppointment) => {
     setConfirmModal({
       isOpen: true,
-      title: "确认通过",
+      title: "确认审核通过",
       message: "确认审核通过该预约记录吗？",
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await put<BatchProcessResponse>(`/appointments/${record.id}/pass`);
-          if (response.code === 0) {
-            showToast("success", "审核通过成功");
-            fetchData();
-          } else {
-            showToast("error", response.message || "操作失败");
+          let target_status = Status.PENDING_FINAL_REVIEW;
+          let operation = Action.APPROVE;
+
+          if (record.status === Status.PENDING_REVIEW) {
+            target_status = Status.UNDER_REVIEW;
+            operation = Action.REVIEW;
+          } else if (record.status === Status.UNDER_REVIEW) {
+            target_status = Status.PENDING_FINAL_REVIEW;
+            operation = Action.APPROVE;
           }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+
+          await processAppointment(record.id, {
+            target_status,
+            operation,
+            version: record.version,
+          });
+          showToast("success", "审核通过成功");
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -160,6 +149,7 @@ export default function AppointmentsVerification() {
 
   const handleReject = (record: VisitorAppointment) => {
     setCurrentRecord(record);
+    setIsBatchOperation(false);
     setRejectType("reject");
     setRejectReason("");
     setShowRejectModal(true);
@@ -167,6 +157,7 @@ export default function AppointmentsVerification() {
 
   const handleReturn = (record: VisitorAppointment) => {
     setCurrentRecord(record);
+    setIsBatchOperation(false);
     setRejectType("return");
     setRejectReason("");
     setShowRejectModal(true);
@@ -178,20 +169,21 @@ export default function AppointmentsVerification() {
       return;
     }
 
-    const endpoint = rejectType === "reject" ? "reject" : "return";
+    const target_status = rejectType === "reject" ? Status.REJECTED : Status.RETURNED_FOR_CORRECTION;
+    const operation = rejectType === "reject" ? Action.REJECT : Action.RETURN;
+
     try {
-      const response = await put<BatchProcessResponse>(`/appointments/${currentRecord.id}/${endpoint}`, {
-        reason: rejectReason,
+      await processAppointment(currentRecord.id, {
+        target_status,
+        operation,
+        version: currentRecord.version,
+        remark: rejectReason,
       });
-      if (response.code === 0) {
-        showToast("success", rejectType === "reject" ? "已拒绝" : "已退回补正");
-        setShowRejectModal(false);
-        fetchData();
-      } else {
-        showToast("error", response.message || "操作失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      showToast("success", rejectType === "reject" ? "已拒绝" : "已退回补正");
+      setShowRejectModal(false);
+      fetchData();
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     }
   };
 
@@ -203,16 +195,19 @@ export default function AppointmentsVerification() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await post<BatchProcessResponse>("/appointments/batch-pass", { ids: ids.map(Number) });
-          if (response.code === 0) {
-            showToast("success", `批量通过成功：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
-            setSelectedIds([]);
-            fetchData();
-          } else {
-            showToast("error", response.message || "操作失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          const response = await batchProcess({
+            appointment_ids: ids.map(Number),
+            target_status: Status.PENDING_FINAL_REVIEW,
+            operation: Action.BATCH_REVIEW,
+          });
+          showToast(
+            "success",
+            `批量处理完成：成功 ${response.success_count} 条，失败 ${response.failed_count} 条`
+          );
+          setSelectedIds([]);
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -223,6 +218,7 @@ export default function AppointmentsVerification() {
   const handleBatchReject = async (ids: string[]) => {
     setCurrentRecord(null);
     setSelectedIds(ids);
+    setIsBatchOperation(true);
     setRejectType("reject");
     setRejectReason("");
     setShowRejectModal(true);
@@ -231,6 +227,7 @@ export default function AppointmentsVerification() {
   const handleBatchReturn = async (ids: string[]) => {
     setCurrentRecord(null);
     setSelectedIds(ids);
+    setIsBatchOperation(true);
     setRejectType("return");
     setRejectReason("");
     setShowRejectModal(true);
@@ -242,50 +239,30 @@ export default function AppointmentsVerification() {
       return;
     }
 
-    const endpoint = rejectType === "reject" ? "batch-reject" : "batch-return";
-    try {
-      const response = await post<BatchProcessResponse>(`/appointments/${endpoint}`, {
-        ids: selectedIds.map(Number),
-        reason: rejectReason,
-      });
-      if (response.code === 0) {
-        showToast("success", `批量${rejectType === "reject" ? "拒绝" : "退回"}成功：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
-        setShowRejectModal(false);
-        setSelectedIds([]);
-        fetchData();
-      } else {
-        showToast("error", response.message || "操作失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
-    }
-  };
+    const target_status = rejectType === "reject" ? Status.REJECTED : Status.RETURNED_FOR_CORRECTION;
+    const operation = rejectType === "reject" ? Action.REJECT : Action.RETURN;
 
-  const getStatusBadgeType = (status: string): "pending" | "approved" | "rejected" | "checking" => {
-    switch (status) {
-      case Status.PENDING_REGISTRAR_REVIEW:
-      case Status.PENDING_SUPERVISOR_REVIEW:
-        return "pending";
-      case Status.REVIEWER_REVIEW:
-        return "checking";
-      default:
-        return "pending";
+    try {
+      const response = await batchProcess({
+        appointment_ids: selectedIds.map(Number),
+        target_status,
+        operation,
+        remark: rejectReason,
+      });
+      showToast(
+        "success",
+        `批量${rejectType === "reject" ? "拒绝" : "退回"}完成：成功 ${response.success_count} 条，失败 ${response.failed_count} 条`
+      );
+      setShowRejectModal(false);
+      setSelectedIds([]);
+      fetchData();
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     }
   };
 
   const getEvidenceTypeFiltered = (attachments: Attachment[], types: string[]) => {
     return attachments.filter((a) => types.includes(a.evidence_type));
-  };
-
-  const downloadAttachment = async (attachment: Attachment) => {
-    try {
-      const response = await get(`/attachments/${attachment.id}/download`);
-      if (response.code === 0) {
-        window.open(response.data as string, "_blank");
-      }
-    } catch (error) {
-      showToast("error", "下载失败");
-    }
   };
 
   const columns: Column<VisitorAppointment>[] = [
@@ -298,7 +275,7 @@ export default function AppointmentsVerification() {
       title: "状态",
       render: (r) => (
         <div className="flex items-center gap-2">
-          <StatusBadge status={getStatusBadgeType(r.status)} size="sm" />
+          <StatusBadge status={r.status} size="sm" />
           {r.is_overdue && (
             <span className="text-xs text-red-600 font-medium bg-red-50 px-1.5 py-0.5 rounded">
               已超期
@@ -307,7 +284,11 @@ export default function AppointmentsVerification() {
         </div>
       ),
     },
-    { key: "current_handler_role_name", title: "当前处理人", dataIndex: "current_handler_role_name" },
+    {
+      key: "current_handler_role",
+      title: "当前处理人",
+      render: (r) => r.current_handler_role_name || "-",
+    },
     {
       key: "deadline",
       title: "截止时间",
@@ -329,27 +310,31 @@ export default function AppointmentsVerification() {
           >
             查看材料
           </button>
-          <span className="text-gray-300">|</span>
-          <button
-            onClick={() => handlePass(record)}
-            className="text-green-600 hover:text-green-700 text-sm font-medium"
-          >
-            通过
-          </button>
-          <span className="text-gray-300">|</span>
-          <button
-            onClick={() => handleReturn(record)}
-            className="text-yellow-600 hover:text-yellow-700 text-sm font-medium"
-          >
-            退回补正
-          </button>
-          <span className="text-gray-300">|</span>
-          <button
-            onClick={() => handleReject(record)}
-            className="text-red-600 hover:text-red-700 text-sm font-medium"
-          >
-            拒绝
-          </button>
+          {[Status.PENDING_REVIEW, Status.UNDER_REVIEW].includes(record.status as Status) && (
+            <>
+              <span className="text-gray-300">|</span>
+              <button
+                onClick={() => handlePass(record)}
+                className="text-green-600 hover:text-green-700 text-sm font-medium"
+              >
+                通过
+              </button>
+              <span className="text-gray-300">|</span>
+              <button
+                onClick={() => handleReturn(record)}
+                className="text-yellow-600 hover:text-yellow-700 text-sm font-medium"
+              >
+                退回补正
+              </button>
+              <span className="text-gray-300">|</span>
+              <button
+                onClick={() => handleReject(record)}
+                className="text-red-600 hover:text-red-700 text-sm font-medium"
+              >
+                拒绝
+              </button>
+            </>
+          )}
         </div>
       ),
     },
@@ -415,77 +400,34 @@ export default function AppointmentsVerification() {
             </div>
             <div className="p-6 overflow-y-auto max-h-[calc(90vh-80px)]">
               <div className="space-y-6">
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-3">身份证</h4>
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                    {getEvidenceTypeFiltered(currentRecord.attachments || [], [EvidenceType.ID_CARD]).map((att) => (
-                      <div
-                        key={att.id}
-                        className="border border-gray-200 rounded-lg p-3 hover:border-primary-300 transition-colors cursor-pointer"
-                        onClick={() => downloadAttachment(att)}
-                      >
-                        <div className="aspect-video bg-gray-100 rounded-lg mb-2 flex items-center justify-center">
-                          <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                          </svg>
+                {[
+                  { type: EvidenceType.ID_CARD, title: "身份证" },
+                  { type: EvidenceType.VISITOR_FORM, title: "访客登记表" },
+                  { type: EvidenceType.APPROVAL_LETTER, title: "来访审批单" },
+                ].map(({ type, title }) => (
+                  <div key={type}>
+                    <h4 className="text-sm font-semibold text-gray-900 mb-3">{title}</h4>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                      {getEvidenceTypeFiltered(currentRecord.attachments || [], [type]).map((att) => (
+                        <div
+                          key={att.id}
+                          className="border border-gray-200 rounded-lg p-3 hover:border-primary-300 transition-colors"
+                        >
+                          <div className="aspect-video bg-gray-100 rounded-lg mb-2 flex items-center justify-center">
+                            <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                          </div>
+                          <p className="text-sm text-gray-700 truncate">{att.file_name}</p>
+                          <p className="text-xs text-gray-500">{getEvidenceTypeName(att.evidence_type)}</p>
                         </div>
-                        <p className="text-sm text-gray-700 truncate">{att.file_name}</p>
-                        <p className="text-xs text-gray-500">点击下载</p>
-                      </div>
-                    ))}
-                    {getEvidenceTypeFiltered(currentRecord.attachments || [], [EvidenceType.ID_CARD]).length === 0 && (
-                      <p className="text-sm text-gray-500">暂无身份证材料</p>
-                    )}
+                      ))}
+                      {getEvidenceTypeFiltered(currentRecord.attachments || [], [type]).length === 0 && (
+                        <p className="text-sm text-gray-500">暂无{title}材料</p>
+                      )}
+                    </div>
                   </div>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-3">访客登记表</h4>
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                    {getEvidenceTypeFiltered(currentRecord.attachments || [], [EvidenceType.VISIT_FORM]).map((att) => (
-                      <div
-                        key={att.id}
-                        className="border border-gray-200 rounded-lg p-3 hover:border-primary-300 transition-colors cursor-pointer"
-                        onClick={() => downloadAttachment(att)}
-                      >
-                        <div className="aspect-video bg-gray-100 rounded-lg mb-2 flex items-center justify-center">
-                          <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                          </svg>
-                        </div>
-                        <p className="text-sm text-gray-700 truncate">{att.file_name}</p>
-                        <p className="text-xs text-gray-500">点击下载</p>
-                      </div>
-                    ))}
-                    {getEvidenceTypeFiltered(currentRecord.attachments || [], [EvidenceType.VISIT_FORM]).length === 0 && (
-                      <p className="text-sm text-gray-500">暂无访客登记表</p>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="text-sm font-semibold text-gray-900 mb-3">审批单</h4>
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                    {getEvidenceTypeFiltered(currentRecord.attachments || [], [EvidenceType.OTHER]).map((att) => (
-                      <div
-                        key={att.id}
-                        className="border border-gray-200 rounded-lg p-3 hover:border-primary-300 transition-colors cursor-pointer"
-                        onClick={() => downloadAttachment(att)}
-                      >
-                        <div className="aspect-video bg-gray-100 rounded-lg mb-2 flex items-center justify-center">
-                          <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                          </svg>
-                        </div>
-                        <p className="text-sm text-gray-700 truncate">{att.file_name}</p>
-                        <p className="text-xs text-gray-500">点击下载</p>
-                      </div>
-                    ))}
-                    {getEvidenceTypeFiltered(currentRecord.attachments || [], [EvidenceType.OTHER]).length === 0 && (
-                      <p className="text-sm text-gray-500">暂无审批单材料</p>
-                    )}
-                  </div>
-                </div>
+                ))}
               </div>
             </div>
           </div>
@@ -525,7 +467,7 @@ export default function AppointmentsVerification() {
               </button>
               <button
                 type="button"
-                onClick={currentRecord ? submitReject : submitBatchReject}
+                onClick={isBatchOperation ? submitBatchReject : submitReject}
                 className={`flex-1 text-sm font-medium py-2 px-4 rounded-lg transition-colors ${
                   rejectType === "reject"
                     ? "bg-red-600 hover:bg-red-700 text-white"

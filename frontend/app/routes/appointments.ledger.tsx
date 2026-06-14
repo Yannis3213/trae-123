@@ -1,12 +1,13 @@
-import { useState, useEffect, useRef } from "react";
-import { useOutletContext } from "@remix-run/react";
-import { get, post } from "~/utils/api";
+import { useState, useEffect } from "react";
+import { useOutletContext, useNavigate } from "@remix-run/react";
+import { get, handleApiError, getLedger } from "~/utils/api";
 import { formatDate, formatDateTime, getStatusName, maskIdCard, maskPhone } from "~/utils/helpers";
 import { Status, ReceptionConfirmStatus, DepartureArchiveStatus } from "~/utils/constants";
-import type { VisitorAppointment, PaginationResponse } from "~/utils/types";
+import type { VisitorAppointment, PaginatedResponse } from "~/utils/types";
 import { FilterBar, type FilterField } from "~/components/FilterBar";
 import { DataTable, type Column } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Eye } from "lucide-react";
 
 interface OutletContext {
   activeMenu: string;
@@ -35,20 +36,18 @@ const FILTER_FIELDS: FilterField[] = [
 ];
 
 const LEDGER_STATUSES = [
-  Status.ARCHIVED,
-  Status.DEPARTURE_CONFIRMED,
   Status.RECEPTION_CONFIRMED,
-  Status.VISITING,
-  Status.VISIT_COMPLETED,
-  Status.PENDING_RECEPTION,
+  Status.DEPARTURE_ARCHIVED,
+  Status.APPROVED,
   Status.REJECTED,
   Status.CANCELLED,
   Status.OVERDUE,
+  Status.RETURNED_FOR_CORRECTION,
 ];
 
 export default function Ledger() {
+  const navigate = useNavigate();
   const outletContext = useOutletContext<OutletContext>();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [data, setData] = useState<VisitorAppointment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -64,27 +63,18 @@ export default function Ledger() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      params.append("page", String(pagination.current));
-      params.append("page_size", String(pagination.pageSize));
-      params.append("statuses", LEDGER_STATUSES.join(","));
+      const params: Record<string, any> = {
+        page: pagination.current,
+        page_size: pagination.pageSize,
+        statuses: LEDGER_STATUSES.join(","),
+        ...filters,
+      };
 
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value) params.append(key, value);
-      });
-
-      const response = await get<PaginationResponse<VisitorAppointment>>(
-        `/appointments/ledger?${params.toString()}`
-      );
-
-      if (response.code === 0) {
-        setData(response.data.items);
-        setPagination((prev) => ({ ...prev, total: response.data.total }));
-      } else {
-        showToast("error", response.message || "获取数据失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      const response = await getLedger(params);
+      setData(response.items as VisitorAppointment[] || []);
+      setPagination((prev) => ({ ...prev, total: response.total || 0 }));
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
     }
@@ -113,6 +103,10 @@ export default function Ledger() {
     setPagination((prev) => ({ ...prev, current: page, pageSize }));
   };
 
+  const handleViewDetail = (record: VisitorAppointment) => {
+    navigate(`/appointments/${record.id}`);
+  };
+
   const handleExport = async () => {
     setExporting(true);
     try {
@@ -123,18 +117,10 @@ export default function Ledger() {
         if (value) params.append(key, value);
       });
 
-      const response = await get(`/appointments/ledger/export?${params.toString()}`);
-      if (response.code === 0) {
-        const link = document.createElement("a");
-        link.href = response.data as string;
-        link.download = `访客台账_${new Date().toISOString().slice(0, 10)}.xlsx`;
-        link.click();
-        showToast("success", "导出成功");
-      } else {
-        showToast("error", response.message || "导出失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      window.open(`http://localhost:8006/api/v1/ledger/export?${params.toString()}`, "_blank");
+      showToast("success", "导出任务已提交");
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setExporting(false);
     }
@@ -164,17 +150,15 @@ export default function Ledger() {
 
   const getFinalStatusBadge = (status: string) => {
     switch (status) {
-      case Status.ARCHIVED:
-      case Status.DEPARTURE_CONFIRMED:
-      case Status.VISIT_COMPLETED:
+      case Status.DEPARTURE_ARCHIVED:
         return <StatusBadge status="archived" size="sm" />;
       case Status.RECEPTION_CONFIRMED:
-      case Status.VISITING:
+      case Status.APPROVED:
         return <StatusBadge status="completed" size="sm" />;
-      case Status.PENDING_RECEPTION:
-        return <StatusBadge status="approved" size="sm" />;
       case Status.REJECTED:
         return <StatusBadge status="rejected" size="sm" />;
+      case Status.RETURNED_FOR_CORRECTION:
+        return <StatusBadge status="warning" size="sm" />;
       case Status.CANCELLED:
         return <StatusBadge status="cancelled" size="sm" />;
       case Status.OVERDUE:
@@ -225,6 +209,19 @@ export default function Ledger() {
         }
         return <span className="text-xs text-gray-400">无差异</span>;
       },
+    },
+    {
+      key: "action",
+      title: "操作",
+      render: (r) => (
+        <button
+          onClick={() => handleViewDetail(r)}
+          className="text-primary-600 hover:text-primary-700 text-sm font-medium flex items-center"
+        >
+          <Eye className="w-4 h-4 mr-1" />
+          详情
+        </button>
+      ),
     },
   ];
 

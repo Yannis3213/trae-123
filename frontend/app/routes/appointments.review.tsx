@@ -1,14 +1,15 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useOutletContext } from "@remix-run/react";
-import { get, post, put } from "~/utils/api";
+import { get, handleApiError } from "~/utils/api";
 import { formatDate, formatDateTime, getStatusName } from "~/utils/helpers";
-import { Status, ReceptionConfirmStatus, DepartureArchiveStatus } from "~/utils/constants";
-import type { VisitorAppointment, PaginationResponse, BatchProcessResponse } from "~/utils/types";
+import { Status, Action, ReceptionConfirmStatus, DepartureArchiveStatus } from "~/utils/constants";
+import type { VisitorAppointment, PaginatedResponse } from "~/utils/types";
 import { FilterBar, type FilterField } from "~/components/FilterBar";
 import { DataTable, type Column } from "~/components/DataTable";
 import { BatchOperationBar, type BatchAction } from "~/components/BatchOperationBar";
 import { StatusBadge } from "~/components/StatusBadge";
 import { ConfirmModal } from "~/components/ConfirmModal";
+import { batchProcess, processAppointment } from "~/utils/api";
 
 interface OutletContext {
   activeMenu: string;
@@ -17,20 +18,18 @@ interface OutletContext {
 }
 
 const STATUS_OPTIONS = [
-  { value: Status.REVIEWER_REVIEW, label: "待最终复核" },
-  { value: Status.PENDING_RECEPTION, label: "已通过" },
-  { value: Status.RECEPTION_CONFIRMED, label: "接待已确认" },
+  { value: Status.PENDING_FINAL_REVIEW, label: "待复核" },
+  { value: Status.APPROVED, label: "审核通过" },
+  { value: Status.RECEPTION_CONFIRMED, label: "接待确认" },
 ];
 
 const RECEPTION_STATUS_OPTIONS = [
   { value: ReceptionConfirmStatus.PENDING, label: "待确认" },
   { value: ReceptionConfirmStatus.CONFIRMED, label: "已确认" },
-  { value: ReceptionConfirmStatus.CANCELLED, label: "已取消" },
 ];
 
 const DEPARTURE_STATUS_OPTIONS = [
   { value: DepartureArchiveStatus.PENDING, label: "待归档" },
-  { value: DepartureArchiveStatus.DEPARTURE_CONFIRMED, label: "已确认离场" },
   { value: DepartureArchiveStatus.ARCHIVED, label: "已归档" },
 ];
 
@@ -44,12 +43,6 @@ const FILTER_FIELDS: FilterField[] = [
   { key: "visit_date", label: "访问日期范围", type: "daterange" },
   { key: "appointment_no", label: "预约单号", type: "text", placeholder: "请输入预约单号" },
   { key: "batch_no", label: "批次号", type: "text", placeholder: "请输入批次号" },
-];
-
-const REVIEW_STATUSES = [
-  Status.REVIEWER_REVIEW,
-  Status.PENDING_RECEPTION,
-  Status.RECEPTION_CONFIRMED,
 ];
 
 export default function AppointmentsReview() {
@@ -73,6 +66,7 @@ export default function AppointmentsReview() {
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectType, setRejectType] = useState<"reject" | "return">("reject");
+  const [isBatchOperation, setIsBatchOperation] = useState(false);
   const [toast, setToast] = useState<{ show: boolean; type: "success" | "error"; message: string }>({
     show: false,
     type: "success",
@@ -82,27 +76,17 @@ export default function AppointmentsReview() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
-      params.append("page", String(pagination.current));
-      params.append("page_size", String(pagination.pageSize));
-      params.append("statuses", REVIEW_STATUSES.join(","));
+      const params: Record<string, any> = {
+        page: pagination.current,
+        page_size: pagination.pageSize,
+        ...filters,
+      };
 
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value) params.append(key, value);
-      });
-
-      const response = await get<PaginationResponse<VisitorAppointment>>(
-        `/appointments?${params.toString()}`
-      );
-
-      if (response.code === 0) {
-        setData(response.data.items);
-        setPagination((prev) => ({ ...prev, total: response.data.total }));
-      } else {
-        showToast("error", response.message || "获取数据失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      const response = await get<PaginatedResponse>("/appointments", { params });
+      setData(response.items as VisitorAppointment[] || []);
+      setPagination((prev) => ({ ...prev, total: response.total || 0 }));
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
     }
@@ -148,15 +132,15 @@ export default function AppointmentsReview() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await put<BatchProcessResponse>(`/appointments/${record.id}/final-pass`);
-          if (response.code === 0) {
-            showToast("success", "复核通过成功");
-            fetchData();
-          } else {
-            showToast("error", response.message || "操作失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          await processAppointment(record.id, {
+            target_status: Status.APPROVED,
+            operation: Action.FINAL_APPROVE,
+            version: record.version,
+          });
+          showToast("success", "复核通过成功");
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -166,6 +150,7 @@ export default function AppointmentsReview() {
 
   const handleReject = (record: VisitorAppointment) => {
     setCurrentRecord(record);
+    setIsBatchOperation(false);
     setRejectType("reject");
     setRejectReason("");
     setShowRejectModal(true);
@@ -173,6 +158,7 @@ export default function AppointmentsReview() {
 
   const handleReturn = (record: VisitorAppointment) => {
     setCurrentRecord(record);
+    setIsBatchOperation(false);
     setRejectType("return");
     setRejectReason("");
     setShowRejectModal(true);
@@ -186,15 +172,15 @@ export default function AppointmentsReview() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await put<BatchProcessResponse>(`/appointments/${record.id}/reception-confirm`);
-          if (response.code === 0) {
-            showToast("success", "接待确认成功");
-            fetchData();
-          } else {
-            showToast("error", response.message || "操作失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          await processAppointment(record.id, {
+            target_status: Status.RECEPTION_CONFIRMED,
+            operation: Action.CONFIRM_RECEPTION,
+            version: record.version,
+          });
+          showToast("success", "接待确认成功");
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -210,15 +196,15 @@ export default function AppointmentsReview() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await put<BatchProcessResponse>(`/appointments/${record.id}/departure-archive`);
-          if (response.code === 0) {
-            showToast("success", "离场归档成功");
-            fetchData();
-          } else {
-            showToast("error", response.message || "操作失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          await processAppointment(record.id, {
+            target_status: Status.DEPARTURE_ARCHIVED,
+            operation: Action.ARCHIVE_DEPARTURE,
+            version: record.version,
+          });
+          showToast("success", "离场归档成功");
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -232,20 +218,21 @@ export default function AppointmentsReview() {
       return;
     }
 
-    const endpoint = rejectType === "reject" ? "final-reject" : "final-return";
+    const target_status = rejectType === "reject" ? Status.REJECTED : Status.RETURNED_FOR_CORRECTION;
+    const operation = rejectType === "reject" ? Action.REJECT : Action.RETURN;
+
     try {
-      const response = await put<BatchProcessResponse>(`/appointments/${currentRecord.id}/${endpoint}`, {
-        reason: rejectReason,
+      await processAppointment(currentRecord.id, {
+        target_status,
+        operation,
+        version: currentRecord.version,
+        remark: rejectReason,
       });
-      if (response.code === 0) {
-        showToast("success", rejectType === "reject" ? "已拒绝" : "已退回");
-        setShowRejectModal(false);
-        fetchData();
-      } else {
-        showToast("error", response.message || "操作失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
+      showToast("success", rejectType === "reject" ? "已拒绝" : "已退回");
+      setShowRejectModal(false);
+      fetchData();
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     }
   };
 
@@ -257,16 +244,19 @@ export default function AppointmentsReview() {
       type: "warning",
       onConfirm: async () => {
         try {
-          const response = await post<BatchProcessResponse>("/appointments/batch-final-pass", { ids: ids.map(Number) });
-          if (response.code === 0) {
-            showToast("success", `批量复核通过成功：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
-            setSelectedIds([]);
-            fetchData();
-          } else {
-            showToast("error", response.message || "操作失败");
-          }
-        } catch (error) {
-          showToast("error", "网络错误，请稍后重试");
+          const response = await batchProcess({
+            appointment_ids: ids.map(Number),
+            target_status: Status.APPROVED,
+            operation: Action.FINAL_APPROVE,
+          });
+          showToast(
+            "success",
+            `批量处理完成：成功 ${response.success_count} 条，失败 ${response.failed_count} 条`
+          );
+          setSelectedIds([]);
+          fetchData();
+        } catch (error: any) {
+          showToast("error", handleApiError(error));
         } finally {
           setConfirmModal(null);
         }
@@ -277,6 +267,7 @@ export default function AppointmentsReview() {
   const handleBatchReject = async (ids: string[]) => {
     setCurrentRecord(null);
     setSelectedIds(ids);
+    setIsBatchOperation(true);
     setRejectType("reject");
     setRejectReason("");
     setShowRejectModal(true);
@@ -285,6 +276,7 @@ export default function AppointmentsReview() {
   const handleBatchReturn = async (ids: string[]) => {
     setCurrentRecord(null);
     setSelectedIds(ids);
+    setIsBatchOperation(true);
     setRejectType("return");
     setRejectReason("");
     setShowRejectModal(true);
@@ -296,35 +288,25 @@ export default function AppointmentsReview() {
       return;
     }
 
-    const endpoint = rejectType === "reject" ? "batch-final-reject" : "batch-final-return";
-    try {
-      const response = await post<BatchProcessResponse>(`/appointments/${endpoint}`, {
-        ids: selectedIds.map(Number),
-        reason: rejectReason,
-      });
-      if (response.code === 0) {
-        showToast("success", `批量${rejectType === "reject" ? "拒绝" : "退回"}成功：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
-        setShowRejectModal(false);
-        setSelectedIds([]);
-        fetchData();
-      } else {
-        showToast("error", response.message || "操作失败");
-      }
-    } catch (error) {
-      showToast("error", "网络错误，请稍后重试");
-    }
-  };
+    const target_status = rejectType === "reject" ? Status.REJECTED : Status.RETURNED_FOR_CORRECTION;
+    const operation = rejectType === "reject" ? Action.REJECT : Action.RETURN;
 
-  const getStatusBadgeType = (status: string): "pending" | "approved" | "rejected" | "checking" | "completed" => {
-    switch (status) {
-      case Status.REVIEWER_REVIEW:
-        return "checking";
-      case Status.PENDING_RECEPTION:
-        return "approved";
-      case Status.RECEPTION_CONFIRMED:
-        return "completed";
-      default:
-        return "pending";
+    try {
+      const response = await batchProcess({
+        appointment_ids: selectedIds.map(Number),
+        target_status,
+        operation,
+        remark: rejectReason,
+      });
+      showToast(
+        "success",
+        `批量${rejectType === "reject" ? "拒绝" : "退回"}完成：成功 ${response.success_count} 条，失败 ${response.failed_count} 条`
+      );
+      setShowRejectModal(false);
+      setSelectedIds([]);
+      fetchData();
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     }
   };
 
@@ -332,8 +314,6 @@ export default function AppointmentsReview() {
     switch (status) {
       case ReceptionConfirmStatus.CONFIRMED:
         return <StatusBadge status="completed" size="sm" />;
-      case ReceptionConfirmStatus.CANCELLED:
-        return <StatusBadge status="cancelled" size="sm" />;
       default:
         return <StatusBadge status="pending" size="sm" />;
     }
@@ -343,8 +323,6 @@ export default function AppointmentsReview() {
     switch (status) {
       case DepartureArchiveStatus.ARCHIVED:
         return <StatusBadge status="archived" size="sm" />;
-      case DepartureArchiveStatus.DEPARTURE_CONFIRMED:
-        return <StatusBadge status="completed" size="sm" />;
       default:
         return <StatusBadge status="pending" size="sm" />;
     }
@@ -358,7 +336,7 @@ export default function AppointmentsReview() {
     {
       key: "status",
       title: "状态",
-      render: (r) => <StatusBadge status={getStatusBadgeType(r.status)} size="sm" />,
+      render: (r) => <StatusBadge status={r.status} size="sm" />,
     },
     {
       key: "reception_confirm_status",
@@ -383,7 +361,7 @@ export default function AppointmentsReview() {
             台账
           </button>
 
-          {record.status === Status.REVIEWER_REVIEW && (
+          {record.status === Status.PENDING_FINAL_REVIEW && (
             <>
               <span className="text-gray-300">|</span>
               <button
@@ -409,7 +387,7 @@ export default function AppointmentsReview() {
             </>
           )}
 
-          {record.status === Status.PENDING_RECEPTION && (
+          {record.status === Status.APPROVED && (
             <>
               <span className="text-gray-300">|</span>
               <button
@@ -504,7 +482,7 @@ export default function AppointmentsReview() {
                   </div>
                   <div className="bg-gray-50 rounded-lg p-4">
                     <p className="text-sm text-gray-500 mb-1">身份证号</p>
-                    <p className="text-sm font-medium text-gray-900">{currentRecord.visitor_id_card}</p>
+                    <p className="text-sm font-medium text-gray-900">{currentRecord.visitor_id_card || "-"}</p>
                   </div>
                   <div className="bg-gray-50 rounded-lg p-4">
                     <p className="text-sm text-gray-500 mb-1">当前状态</p>
@@ -527,10 +505,10 @@ export default function AppointmentsReview() {
                         </div>
                         <div className="flex-1 pb-4">
                           <div className="flex items-center gap-2 mb-1">
-                            <span className="text-sm font-medium text-gray-900">{record.operator_name}</span>
-                            <span className="text-xs text-gray-500">({record.operator_role_name})</span>
+                            <span className="text-sm font-medium text-gray-900">{record.handler_name}</span>
+                            <span className="text-xs text-gray-500">({record.handler_role_name})</span>
                             <span className="text-xs bg-primary-100 text-primary-700 px-2 py-0.5 rounded-full">
-                              {record.action_name}
+                              {record.to_status_name}
                             </span>
                           </div>
                           <p className="text-sm text-gray-600">{record.remark || "-"}</p>
@@ -538,6 +516,9 @@ export default function AppointmentsReview() {
                         </div>
                       </div>
                     ))}
+                    {(!currentRecord.processing_records || currentRecord.processing_records.length === 0) && (
+                      <p className="text-sm text-gray-500">暂无处理记录</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -579,7 +560,7 @@ export default function AppointmentsReview() {
               </button>
               <button
                 type="button"
-                onClick={currentRecord ? submitReject : submitBatchReject}
+                onClick={isBatchOperation ? submitBatchReject : submitReject}
                 className={`flex-1 text-sm font-medium py-2 px-4 rounded-lg transition-colors ${
                   rejectType === "reject"
                     ? "bg-red-600 hover:bg-red-700 text-white"

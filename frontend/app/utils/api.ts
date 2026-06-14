@@ -39,6 +39,19 @@ api.interceptors.response.use(
   }
 );
 
+export function handleApiError(error: any): string {
+  if (error.response?.data?.detail) {
+    return error.response.data.detail;
+  }
+  if (error.response?.data?.message) {
+    return error.response.data.message;
+  }
+  if (error.message) {
+    return error.message;
+  }
+  return "网络错误，请稍后重试";
+}
+
 export async function request<T = unknown>(config: AxiosRequestConfig): Promise<T> {
   const response = await api.request<T>(config);
   return response.data;

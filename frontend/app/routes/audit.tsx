@@ -2,12 +2,13 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from '@remix-run/react';
 import { Search, FileText, Filter, Download, Eye, Clock, User, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
 import { useAuth } from '~/utils/hooks/useAuth';
-import { api } from '~/utils/api';
+import { get, handleApiError, getLedger } from '~/utils/api';
 import { formatDateTime, getStatusName, getStatusColor, maskPhone, maskIdCard } from '~/utils/helpers';
-import type { VisitorLedger, PaginationResponse } from '~/utils/types';
-import DataTable from '~/components/DataTable';
-import FilterBar from '~/components/FilterBar';
-import StatusBadge from '~/components/StatusBadge';
+import { Status } from '~/utils/constants';
+import type { VisitorLedger, PaginatedResponse } from '~/utils/types';
+import { DataTable, type Column } from '~/components/DataTable';
+import { FilterBar, type FilterField } from '~/components/FilterBar';
+import { StatusBadge } from '~/components/StatusBadge';
 
 export default function AuditRecordsPage() {
   const navigate = useNavigate();
@@ -17,33 +18,31 @@ export default function AuditRecordsPage() {
   const [page, setPage] = useState(1);
   const [pageSize] = useState(20);
   const [total, setTotal] = useState(0);
-  const [filters, setFilters] = useState({
-    visitor_name: '',
-    visitor_phone: '',
-    host_department: '',
-    final_status: '',
-    visit_date_start: '',
-    visit_date_end: '',
-    batch_no: '',
-    appointment_no: '',
-    reception_confirm_status: '',
-    departure_archive_status: '',
-    import_source: ''
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [toast, setToast] = useState<{ show: boolean; type: "success" | "error"; message: string }>({
+    show: false,
+    type: "success",
+    message: "",
   });
+
+  const showToast = (type: "success" | "error", message: string) => {
+    setToast({ show: true, type, message });
+    setTimeout(() => setToast({ show: false, type: "success", message: "" }), 3000);
+  };
 
   const fetchRecords = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({
-        page: page.toString(),
-        page_size: pageSize.toString(),
-        ...Object.fromEntries(Object.entries(filters).filter(([_, v]) => v !== ''))
-      });
-      const response = await api.get<PaginationResponse<VisitorLedger>>(`/ledger?${params}`);
-      setRecords(response.data.items);
-      setTotal(response.data.total);
-    } catch (error) {
-      console.error('获取审计记录失败:', error);
+      const params: Record<string, any> = {
+        page,
+        page_size: pageSize,
+        ...filters,
+      };
+      const response = await getLedger(params);
+      setRecords(response.items as VisitorLedger[] || []);
+      setTotal(response.total || 0);
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     } finally {
       setLoading(false);
     }
@@ -53,26 +52,18 @@ export default function AuditRecordsPage() {
     fetchRecords();
   }, [page, filters]);
 
-  const handleSearch = (newFilters: typeof filters) => {
+  const handleSearch = (newFilters: Record<string, string>) => {
     setFilters(newFilters);
     setPage(1);
   };
 
   const handleReset = () => {
-    setFilters({
-      visitor_name: '',
-      visitor_phone: '',
-      host_department: '',
-      final_status: '',
-      visit_date_start: '',
-      visit_date_end: '',
-      batch_no: '',
-      appointment_no: '',
-      reception_confirm_status: '',
-      departure_archive_status: '',
-      import_source: ''
-    });
+    setFilters({});
     setPage(1);
+  };
+
+  const handlePageChange = (newPage: number, newPageSize: number) => {
+    setPage(newPage);
   };
 
   const handleViewDetail = (id: number) => {
@@ -81,112 +72,97 @@ export default function AuditRecordsPage() {
 
   const handleExport = async () => {
     try {
-      const params = new URLSearchParams({
-        ...Object.fromEntries(Object.entries(filters).filter(([_, v]) => v !== ''))
+      const params = new URLSearchParams();
+      Object.entries(filters).forEach(([key, value]) => {
+        if (value) params.append(key, value);
       });
       window.open(`http://localhost:8006/api/v1/ledger/export?${params}`, '_blank');
-    } catch (error) {
-      console.error('导出失败:', error);
+      showToast("success", "导出任务已提交");
+    } catch (error: any) {
+      showToast("error", handleApiError(error));
     }
   };
 
-  const filterConfig = [
+  const filterConfig: FilterField[] = [
     { key: 'visitor_name', label: '访客姓名', type: 'text', placeholder: '请输入访客姓名' },
     { key: 'visitor_phone', label: '访客电话', type: 'text', placeholder: '请输入访客电话' },
     { key: 'host_department', label: '被访部门', type: 'text', placeholder: '请输入被访部门' },
     { key: 'final_status', label: '最终状态', type: 'select', options: [
-      { value: 'DRAFT', label: '草稿' },
-      { value: 'PENDING_REVIEW', label: '待审核' },
-      { value: 'UNDER_REVIEW', label: '审核中' },
-      { value: 'PENDING_FINAL_REVIEW', label: '待复核' },
-      { value: 'APPROVED', label: '审核通过' },
-      { value: 'REJECTED', label: '已拒绝' },
-      { value: 'RETURNED_FOR_CORRECTION', label: '退回补正' },
-      { value: 'RECEPTION_CONFIRMED', label: '接待确认' },
-      { value: 'DEPARTURE_ARCHIVED', label: '离场归档' },
-      { value: 'OVERDUE', label: '已超期' },
-      { value: 'CANCELLED', label: '已取消' }
+      { value: Status.DRAFT, label: '草稿' },
+      { value: Status.PENDING_REVIEW, label: '待审核' },
+      { value: Status.UNDER_REVIEW, label: '审核中' },
+      { value: Status.PENDING_FINAL_REVIEW, label: '待复核' },
+      { value: Status.APPROVED, label: '审核通过' },
+      { value: Status.REJECTED, label: '已拒绝' },
+      { value: Status.RETURNED_FOR_CORRECTION, label: '退回补正' },
+      { value: Status.RECEPTION_CONFIRMED, label: '接待确认' },
+      { value: Status.DEPARTURE_ARCHIVED, label: '离场归档' },
+      { value: Status.OVERDUE, label: '已超期' },
+      { value: Status.CANCELLED, label: '已取消' }
     ]},
     { key: 'visit_date_start', label: '访问日期开始', type: 'date' },
     { key: 'visit_date_end', label: '访问日期结束', type: 'date' },
     { key: 'batch_no', label: '批次号', type: 'text', placeholder: '请输入批次号' },
     { key: 'appointment_no', label: '预约单号', type: 'text', placeholder: '请输入预约单号' },
-    { key: 'reception_confirm_status', label: '接待状态', type: 'select', options: [
-      { value: 'PENDING', label: '待确认' },
-      { value: 'CONFIRMED', label: '已确认' }
-    ]},
-    { key: 'departure_archive_status', label: '离场状态', type: 'select', options: [
-      { value: 'PENDING', label: '待归档' },
-      { value: 'ARCHIVED', label: '已归档' }
-    ]},
     { key: 'import_source', label: '来源', type: 'text', placeholder: '请输入来源' }
   ];
 
-  const columns = [
+  const columns: Column<VisitorLedger>[] = [
     {
       key: 'appointment_no',
       title: '预约单号',
       dataIndex: 'appointment_no',
-      width: 180,
-      render: (text: string) => (
-        <span className="font-mono text-sm text-primary-600">{text}</span>
+      render: (text: any) => (
+        <span className="font-mono text-sm text-primary-600">{text.appointment_no}</span>
       )
     },
     {
       key: 'batch_no',
       title: '批次号',
       dataIndex: 'batch_no',
-      width: 180,
-      render: (text: string) => text ? (
-        <span className="font-mono text-sm text-gray-500">{text}</span>
+      render: (r: any) => r.batch_no ? (
+        <span className="font-mono text-sm text-gray-500">{r.batch_no}</span>
       ) : <span className="text-gray-300">-</span>
     },
     {
       key: 'visitor_name',
       title: '访客姓名',
       dataIndex: 'visitor_name',
-      width: 100
     },
     {
       key: 'visitor_phone',
       title: '访客电话',
       dataIndex: 'visitor_phone',
-      width: 130,
-      render: (text: string) => maskPhone(text)
+      render: (r: any) => maskPhone(r.visitor_phone)
     },
     {
       key: 'host_department',
       title: '被访部门',
       dataIndex: 'host_department',
-      width: 130
     },
     {
       key: 'visit_date',
       title: '访问日期',
       dataIndex: 'visit_date',
-      width: 120
     },
     {
       key: 'final_status',
       title: '最终状态',
       dataIndex: 'final_status',
-      width: 100,
-      render: (status: string) => <StatusBadge status={status} />
+      render: (r: any) => <StatusBadge status={r.final_status} />
     },
     {
       key: 'processing_result',
       title: '处理结果',
       dataIndex: 'processing_result',
-      width: 100,
-      render: (text: string) => text || '-'
+      render: (r: any) => r.processing_result || '-'
     },
     {
       key: 'reception_confirm_status',
       title: '接待状态',
       dataIndex: 'reception_confirm_status',
-      width: 100,
-      render: (status: string) => {
-        if (status === 'CONFIRMED') {
+      render: (r: any) => {
+        if (r.reception_confirm_status === 'CONFIRMED') {
           return (
             <span className="inline-flex items-center px-2 py-1 text-xs font-medium rounded-full bg-green-100 text-green-800">
               <CheckCircle className="w-3 h-3 mr-1" />
@@ -206,9 +182,8 @@ export default function AuditRecordsPage() {
       key: 'departure_archive_status',
       title: '离场状态',
       dataIndex: 'departure_archive_status',
-      width: 100,
-      render: (status: string) => {
-        if (status === 'ARCHIVED') {
+      render: (r: any) => {
+        if (r.departure_archive_status === 'ARCHIVED') {
           return (
             <span className="inline-flex items-center px-2 py-1 text-xs font-medium rounded-full bg-green-100 text-green-800">
               <CheckCircle className="w-3 h-3 mr-1" />
@@ -228,25 +203,20 @@ export default function AuditRecordsPage() {
       key: 'import_source',
       title: '来源',
       dataIndex: 'import_source',
-      width: 120,
-      render: (text: string) => text || '手动录入'
+      render: (r: any) => r.import_source || '手动录入'
     },
     {
       key: 'created_at',
       title: '创建时间',
       dataIndex: 'created_at',
-      width: 170,
-      render: (text: string) => formatDateTime(text)
+      render: (r: any) => formatDateTime(r.created_at)
     },
     {
       key: 'action',
       title: '操作',
-      dataIndex: 'id',
-      width: 80,
-      fixed: 'right' as const,
-      render: (_: any, record: VisitorLedger) => (
+      render: (r: any) => (
         <button
-          onClick={() => handleViewDetail(record.appointment_id)}
+          onClick={() => handleViewDetail(r.appointment_id)}
           className="text-primary-600 hover:text-primary-700 text-sm font-medium flex items-center"
         >
           <Eye className="w-4 h-4 mr-1" />
@@ -258,7 +228,7 @@ export default function AuditRecordsPage() {
 
   const getStatistics = () => {
     const stats = {
-      total: records.length,
+      total: total,
       confirmed: records.filter(r => r.reception_confirm_status === 'CONFIRMED').length,
       archived: records.filter(r => r.departure_archive_status === 'ARCHIVED').length,
       exceptions: records.filter(r =>
@@ -338,27 +308,36 @@ export default function AuditRecordsPage() {
       </div>
 
       <FilterBar
-        filters={filters}
-        config={filterConfig}
-        onSearch={handleSearch}
+        fields={filterConfig}
+        onFilter={handleSearch}
         onReset={handleReset}
       />
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-200">
         <DataTable
           columns={columns}
-          dataSource={records}
+          data={records}
           loading={loading}
           rowKey="id"
+          emptyText="暂无审计记录"
           pagination={{
             current: page,
             pageSize: pageSize,
             total: total,
-            onChange: setPage
+            onChange: handlePageChange
           }}
-          scroll={{ x: 1600 }}
         />
       </div>
+
+      {toast.show && (
+        <div
+          className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg text-sm font-medium ${
+            toast.type === "success" ? "bg-green-500 text-white" : "bg-red-500 text-white"
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }

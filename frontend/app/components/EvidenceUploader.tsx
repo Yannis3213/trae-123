@@ -2,10 +2,13 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { UploadFile, EvidenceTypeConfig } from "~/utils/types";
 import { EvidenceType } from "~/utils/constants";
 import { formatFileSize, getEvidenceTypeName, evidenceTypeNameMap } from "~/utils/helpers";
+import { uploadEvidence, handleApiError } from "~/utils/api";
 
 interface EvidenceUploaderProps {
   evidenceTypes: EvidenceTypeConfig[];
   onUpload?: (files: UploadFile[]) => void;
+  onUploadComplete?: () => void;
+  appointmentId?: number;
   maxFiles?: number;
   maxSize?: number;
   disabled?: boolean;
@@ -13,21 +16,25 @@ interface EvidenceUploaderProps {
 
 const DEFAULT_EVIDENCE_TYPES: EvidenceTypeConfig[] = [
   { type: EvidenceType.ID_CARD, name: "身份证", required: true },
-  { type: EvidenceType.DRIVER_LICENSE, name: "驾驶证", required: false },
-  { type: EvidenceType.VEHICLE_REGISTRATION, name: "行驶证", required: false },
-  { type: EvidenceType.VISIT_FORM, name: "来访单", required: true },
-  { type: EvidenceType.SECURITY_CHECK, name: "安检记录", required: false },
-  { type: EvidenceType.OTHER, name: "其他", required: false },
+  { type: EvidenceType.VISITOR_FORM, name: "访客登记表", required: true },
+  { type: EvidenceType.APPROVAL_LETTER, name: "审批单", required: false },
+  { type: EvidenceType.HEALTH_CERT, name: "健康证明", required: false },
+  { type: EvidenceType.VEHICLE_PERMIT, name: "车辆通行证", required: false },
+  { type: EvidenceType.OTHER, name: "其他材料", required: false },
 ];
+
+type FileStatus = "pending" | "uploading" | "success" | "error";
 
 export function EvidenceUploader({
   evidenceTypes = DEFAULT_EVIDENCE_TYPES,
   onUpload,
+  onUploadComplete,
+  appointmentId,
   maxFiles = 10,
   maxSize = 10 * 1024 * 1024,
   disabled = false,
 }: EvidenceUploaderProps) {
-  const [files, setFiles] = useState<UploadFile[]>([]);
+  const [files, setFiles] = useState<(UploadFile & { status: FileStatus; progress: number; error?: string })[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -66,17 +73,18 @@ export function EvidenceUploader({
       return;
     }
 
-    const newFiles: UploadFile[] = fileList.map((file) => {
-      const uploadFile: UploadFile = {
+    const newFiles = fileList.map((file) => {
+      const uploadFile = {
         id: generateId(),
         file,
         name: file.name,
         size: file.size,
         type: file.type,
         evidence_type: EvidenceType.OTHER,
+        is_required: false,
         progress: 0,
-        status: "pending",
-      };
+        status: "pending" as FileStatus,
+      } as any;
 
       if (file.type.startsWith("image/")) {
         uploadFile.preview = URL.createObjectURL(file);
@@ -104,36 +112,47 @@ export function EvidenceUploader({
     );
   };
 
-  const simulateUpload = async (file: UploadFile) => {
-    return new Promise<UploadFile>((resolve) => {
+  const uploadSingleFile = async (file: any) => {
+    if (!appointmentId) {
       setFiles((prev) =>
-        prev.map((f) => (f.id === file.id ? { ...f, status: "uploading" as const, progress: 0 } : f))
+        prev.map((f) => (f.id === file.id ? { ...f, status: "error", error: "预约ID缺失" } : f))
       );
+      return;
+    }
 
-      let progress = 0;
-      const interval = setInterval(() => {
-        progress += Math.random() * 30;
-        if (progress >= 100) {
-          progress = 100;
-          clearInterval(interval);
-          const updatedFile = { ...file, status: "success" as const, progress: 100 };
-          setFiles((prev) =>
-            prev.map((f) => (f.id === file.id ? updatedFile : f))
-          );
-          resolve(updatedFile);
-        } else {
-          setFiles((prev) =>
-            prev.map((f) => (f.id === file.id ? { ...f, progress } : f))
-          );
-        }
-      }, 200);
-    });
+    setFiles((prev) =>
+      prev.map((f) => (f.id === file.id ? { ...f, status: "uploading", progress: 10 } : f))
+    );
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file.file);
+      formData.append("evidence_type", file.evidence_type);
+
+      const result = await uploadEvidence(appointmentId, formData);
+
+      setFiles((prev) =>
+        prev.map((f) => (f.id === file.id ? { ...f, status: "success", progress: 100 } : f))
+      );
+    } catch (error: any) {
+      setFiles((prev) =>
+        prev.map((f) => (f.id === file.id ? { ...f, status: "error", error: handleApiError(error) } : f))
+      );
+    }
   };
 
   const handleUpload = async () => {
     const pendingFiles = files.filter((f) => f.status === "pending");
-    const uploadedFiles = await Promise.all(pendingFiles.map(simulateUpload));
-    onUpload?.(uploadedFiles);
+    
+    for (const file of pendingFiles) {
+      await uploadSingleFile(file);
+    }
+
+    const allSuccess = files.every((f) => f.status === "success");
+    if (allSuccess) {
+      onUpload?.(files as any);
+      onUploadComplete?.();
+    }
   };
 
   const uploadedCount = files.filter((f) => f.status === "success").length;
@@ -148,12 +167,12 @@ export function EvidenceUploader({
   useEffect(() => {
     return () => {
       files.forEach((f) => {
-        if (f.preview) URL.revokeObjectURL(f.preview);
+        if ((f as any).preview) URL.revokeObjectURL((f as any).preview);
       });
     };
   }, [files]);
 
-  const getStatusIcon = (status: UploadFile["status"]) => {
+  const getStatusIcon = (status: FileStatus) => {
     switch (status) {
       case "success":
         return (
@@ -201,7 +220,7 @@ export function EvidenceUploader({
         {files.some((f) => f.status === "pending") && (
           <button
             onClick={handleUpload}
-            disabled={disabled}
+            disabled={disabled || !appointmentId}
             className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors text-sm font-medium"
           >
             开始上传
@@ -250,7 +269,7 @@ export function EvidenceUploader({
 
       {files.length > 0 && (
         <div className="space-y-3">
-          {files.map((file) => (
+          {files.map((file: any) => (
             <div
               key={file.id}
               className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-4 hover:shadow-md transition-shadow"
@@ -282,6 +301,12 @@ export function EvidenceUploader({
                   <span>{formatFileSize(file.size)}</span>
                   <span className="text-gray-300">|</span>
                   <span>{file.type || "未知类型"}</span>
+                  {file.error && (
+                    <>
+                      <span className="text-gray-300">|</span>
+                      <span className="text-red-600">{file.error}</span>
+                    </>
+                  )}
                 </div>
 
                 {file.status === "uploading" && (

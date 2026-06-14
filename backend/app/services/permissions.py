@@ -73,6 +73,18 @@ class EvidenceType(str, Enum):
     VEHICLE_PERMIT = "VEHICLE_PERMIT"
     OTHER = "OTHER"
 
+    @classmethod
+    def get_name(cls, etype: str) -> str:
+        names = {
+            cls.ID_CARD: "身份证",
+            cls.VISITOR_FORM: "访客登记表",
+            cls.APPROVAL_LETTER: "来访审批单",
+            cls.HEALTH_CERT: "健康证明",
+            cls.VEHICLE_PERMIT: "车辆通行证",
+            cls.OTHER: "其他"
+        }
+        return names.get(etype, etype)
+
 
 class ExceptionType(str, Enum):
     MISSING_MATERIALS = "MISSING_MATERIALS"
