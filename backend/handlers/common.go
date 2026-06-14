@@ -38,14 +38,24 @@ func InitSeedData(c *fiber.Ctx) error {
 	forceReset := c.Query("force") == "true"
 
 	if forceReset {
-		utils.DB.Exec("DELETE FROM process_records")
-		utils.DB.Exec("DELETE FROM exception_reasons")
-		utils.DB.Exec("DELETE FROM audit_notes")
-		utils.DB.Exec("DELETE FROM attachments")
-		utils.DB.Exec("DELETE FROM settlement_orders")
-		utils.DB.Exec("DELETE FROM group_leaders")
-		utils.DB.Exec("DELETE FROM users")
-		utils.DB.Exec("DELETE FROM sqlite_sequence WHERE name IN ('users','group_leaders','settlement_orders','attachments','process_records','exception_reasons','audit_notes')")
+		utils.DB.Migrator().DropTable(
+			&models.ProcessRecord{},
+			&models.ExceptionReason{},
+			&models.AuditNote{},
+			&models.Attachment{},
+			&models.SettlementOrder{},
+			&models.GroupLeader{},
+			&models.User{},
+		)
+		utils.DB.Migrator().AutoMigrate(
+			&models.User{},
+			&models.GroupLeader{},
+			&models.SettlementOrder{},
+			&models.Attachment{},
+			&models.ProcessRecord{},
+			&models.ExceptionReason{},
+			&models.AuditNote{},
+		)
 	}
 
 	var userCount int64

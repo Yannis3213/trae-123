@@ -5,8 +5,10 @@ import (
 	"settlement-system/models"
 	"settlement-system/utils"
 	"strconv"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
 func ReviewOrder(c *fiber.Ctx) error {
@@ -16,9 +18,12 @@ func ReviewOrder(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "无效的ID"})
 	}
 
-	var req AuditRequest
+	var req struct {
+		Version int    `json:"version"`
+		Remark  string `json:"remark"`
+	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数错误"})
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数解析失败"})
 	}
 
 	var order models.SettlementOrder
@@ -26,77 +31,80 @@ func ReviewOrder(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.Version != req.Version {
-		return c.Status(409).JSON(fiber.Map{
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		ExpectNode:   "review",
+		ExpectStatus: []string{models.StatusApproved},
+		CheckHandler: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
 			"success": false,
-			"message": "版本冲突，数据已被修改，请刷新后重试",
+			"message": vResult.Message,
+			"type":    vResult.Type,
 		})
 	}
 
-	if order.Status != models.StatusApproved {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前状态不允许复核"})
-	}
-
-	if order.CurrentNode != "review" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前节点不在复核环节"})
-	}
-
-	if order.HandlerID != user.UserID {
-		return c.Status(403).JSON(fiber.Map{
+	var reviewCount int64
+	utils.DB.Model(&models.Attachment{}).Where("order_id = ? AND category = ?", id, "audit_voucher").Count(&reviewCount)
+	if reviewCount == 0 {
+		return c.Status(400).JSON(fiber.Map{
 			"success": false,
-			"message": "非当前处理人，无权办理此结算单（当前处理人：" + order.HandlerName + "）",
+			"message": "缺少必填附件：审核通过凭证，请要求核验环节补充",
+			"type":    utils.ValidateTypeEvidence,
 		})
 	}
 
+	newVersion := order.Version + 1
+	now := time.Now()
 	tx := utils.DB.Begin()
 
-	fromStatus := order.Status
 	tx.Model(&order).Updates(map[string]interface{}{
 		"status":        models.StatusSynced,
 		"current_node":  "archive",
 		"reviewer_id":   user.UserID,
 		"reviewer_name": user.UserName,
-		"handler_id":    user.UserID,
-		"handler_name":  user.UserName,
-		"version":       order.Version + 1,
-		"warning_level": models.WarningNormal,
+		"handler_id":    0,
+		"handler_name":  "-",
+		"review_time":   &now,
+		"version":       newVersion,
+		"sync_time":     &now,
 	})
 
-	if len(req.Attachments) > 0 {
-		for _, att := range req.Attachments {
-			attachment := models.Attachment{
-				OrderID:    order.ID,
-				FileName:   att.FileName,
-				FileType:   att.FileType,
-				FileSize:   att.FileSize,
-				FileURL:    att.FileURL,
-				Category:   att.Category,
-				UploaderID: user.UserID,
-				Uploader:   user.UserName,
-			}
-			tx.Create(&attachment)
-		}
-	}
-
-	record := models.ProcessRecord{
-		OrderID:      order.ID,
+	tx.Create(&models.ProcessRecord{
+		OrderID:      uint(id),
 		Node:         "review",
 		Action:       "review",
-		FromStatus:   fromStatus,
+		FromStatus:   models.StatusApproved,
 		ToStatus:     models.StatusSynced,
 		OperatorID:   user.UserID,
 		Operator:     user.UserName,
 		OperatorRole: user.Role,
-		Remark:       "复核通过，已同步财务系统 - " + req.Remark,
-	}
-	tx.Create(&record)
+		Remark:       req.Remark,
+	})
 
-	tx.Commit()
+	tx.Model(&models.ExceptionReason{}).Where("order_id = ? AND is_resolved = ?", id, false).Updates(map[string]interface{}{
+		"is_resolved": true,
+		"resolved_at": &now,
+	})
+
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "提交事务失败"})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "复核通过，已同步归档",
-		"data":    order,
+		"data": fiber.Map{
+			"orderId": id,
+			"version": newVersion,
+			"status":  models.StatusSynced,
+		},
 	})
 }
 
@@ -107,9 +115,17 @@ func ReturnReview(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "无效的ID"})
 	}
 
-	var req ReturnRequest
+	var req struct {
+		Version int    `json:"version"`
+		Reason  string `json:"reason"`
+		Remark  string `json:"remark"`
+	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数错误"})
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数解析失败"})
+	}
+
+	if req.Reason == "" {
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "退回原因不能为空"})
 	}
 
 	var order models.SettlementOrder
@@ -117,302 +133,299 @@ func ReturnReview(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.Version != req.Version {
-		return c.Status(409).JSON(fiber.Map{
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		ExpectNode:   "review",
+		ExpectStatus: []string{models.StatusApproved},
+		CheckHandler: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
 			"success": false,
-			"message": "版本冲突，数据已被修改，请刷新后重试",
+			"message": vResult.Message,
+			"type":    vResult.Type,
 		})
 	}
 
-	if order.Status != models.StatusApproved {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前状态不允许退回"})
-	}
-
-	if order.CurrentNode != "review" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前节点不在复核环节"})
-	}
-
-	if req.Reason == "" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "请填写退回原因"})
-	}
-
+	newVersion := order.Version + 1
 	tx := utils.DB.Begin()
 
-	fromStatus := order.Status
 	tx.Model(&order).Updates(map[string]interface{}{
-		"status":       models.StatusReturned,
+		"status":       models.StatusPending,
 		"current_node": "verification",
 		"handler_id":   order.AuditorID,
 		"handler_name": order.AuditorName,
-		"version":      order.Version + 1,
+		"version":      newVersion,
 	})
 
-	exception := models.ExceptionReason{
-		OrderID:    order.ID,
-		ReasonType: "review_return",
+	tx.Create(&models.ExceptionReason{
+		OrderID:    uint(id),
+		ReasonType: "return_from_review",
 		Reason:     req.Reason,
 		Node:       "review",
 		OperatorID: user.UserID,
 		Operator:   user.UserName,
 		IsResolved: false,
-	}
-	tx.Create(&exception)
+	})
 
-	record := models.ProcessRecord{
-		OrderID:      order.ID,
+	actionRemark := req.Reason
+	if req.Remark != "" {
+		actionRemark += " - " + req.Remark
+	}
+	tx.Create(&models.ProcessRecord{
+		OrderID:      uint(id),
 		Node:         "review",
 		Action:       "return",
-		FromStatus:   fromStatus,
-		ToStatus:     models.StatusReturned,
+		FromStatus:   models.StatusApproved,
+		ToStatus:     models.StatusPending,
 		OperatorID:   user.UserID,
 		Operator:     user.UserName,
 		OperatorRole: user.Role,
-		Remark:       req.Reason,
-	}
-	tx.Create(&record)
+		Remark:       actionRemark,
+	})
 
-	tx.Commit()
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "提交事务失败"})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "已退回核验环节",
-		"data":    order,
+		"data": fiber.Map{
+			"orderId": id,
+			"version": newVersion,
+			"status":  models.StatusPending,
+		},
 	})
 }
 
 func BatchReview(c *fiber.Ctx) error {
 	user := middleware.GetUser(c)
-
 	var req BatchRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数错误"})
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数解析失败"})
 	}
 
-	if len(req.Ids) == 0 {
+	if len(req.Items) == 0 {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "请选择要处理的结算单"})
 	}
 
-	if req.Action != "review" && req.Action != "return" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "无效的操作类型"})
+	if req.Action == "return" && req.Reason == "" {
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "批量退回必须填写退回原因"})
 	}
 
-	var results []BatchResult
+	results := make([]BatchResult, 0, len(req.Items))
+	successCount := 0
+	failCount := 0
 
-	for _, id := range req.Ids {
+	for _, item := range req.Items {
+		id := int(item.ID)
+		version := item.Version
+
 		var order models.SettlementOrder
 		if err := utils.DB.First(&order, id).Error; err != nil {
 			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: "",
-				Success: false,
-				Message: "结算单不存在",
+				ID: item.ID, OrderNo: "", Success: false,
+				Message: "结算单不存在", Type: utils.ValidateTypePermission,
 			})
+			failCount++
 			continue
 		}
 
-		if order.CurrentNode != "review" {
+		vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+			Role:         user.Role,
+			UserID:       user.UserID,
+			UserName:     user.UserName,
+			Order:        &order,
+			Version:      version,
+			ExpectNode:   "review",
+			ExpectStatus: []string{models.StatusApproved},
+			CheckHandler: true,
+			CheckOverdue: req.Action == "review",
+		})
+		if !vResult.Pass {
 			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: false,
-				Message: "当前节点不在复核环节，无法批量处理",
+				ID: item.ID, OrderNo: order.OrderNo, Success: false,
+				Message: vResult.Message, Type: vResult.Type,
 			})
+			failCount++
 			continue
 		}
-
-		if order.Status != models.StatusApproved {
-			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: false,
-				Message: "状态为" + order.Status + "，不允许此操作",
-			})
-			continue
-		}
-
-		if order.HandlerID != user.UserID {
-			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: false,
-				Message: "非当前处理人，无权办理（当前处理人：" + order.HandlerName + "）",
-			})
-			continue
-		}
-
-		warningLevel := utils.CalculateWarningLevel(order.DueDate)
-		if warningLevel == models.WarningOverdue && req.Action == "review" {
-			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: false,
-				Message: "订单已逾期，请先到详情页处理逾期原因后再推进",
-			})
-			continue
-		}
-
-		if req.Action == "return" && req.Reason == "" {
-			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: false,
-				Message: "批量退回需要填写退回原因",
-			})
-			continue
-		}
-
-		tx := utils.DB.Begin()
-		fromStatus := order.Status
 
 		if req.Action == "review" {
-			tx.Model(&order).Updates(map[string]interface{}{
-				"status":        models.StatusSynced,
-				"current_node":  "archive",
-				"reviewer_id":   user.UserID,
-				"reviewer_name": user.UserName,
-				"handler_id":    user.UserID,
-				"handler_name":  user.UserName,
-				"version":       order.Version + 1,
-				"warning_level": models.WarningNormal,
-			})
-
-			record := models.ProcessRecord{
-				OrderID:      order.ID,
-				Node:         "review",
-				Action:       "batch_review",
-				FromStatus:   fromStatus,
-				ToStatus:     models.StatusSynced,
-				OperatorID:   user.UserID,
-				Operator:     user.UserName,
-				OperatorRole: user.Role,
-				Remark:       "批量复核归档 - " + req.Remark,
+			var voucherCount int64
+			utils.DB.Model(&models.Attachment{}).Where("order_id = ? AND category = ?", id, "audit_voucher").Count(&voucherCount)
+			if voucherCount == 0 {
+				results = append(results, BatchResult{
+					ID: item.ID, OrderNo: order.OrderNo, Success: false,
+					Message: "缺少必填附件：审核通过凭证",
+					Type:    utils.ValidateTypeEvidence,
+				})
+				failCount++
+				continue
 			}
-			tx.Create(&record)
 
-			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: true,
-				Message: "复核通过，已同步归档",
+			err := utils.DB.Transaction(func(tx *gorm.DB) error {
+				now := time.Now()
+				newVersion := order.Version + 1
+				if err := tx.Model(&order).Updates(map[string]interface{}{
+					"status": models.StatusSynced, "current_node": "archive",
+					"reviewer_id": user.UserID, "reviewer_name": user.UserName,
+					"handler_id": 0, "handler_name": "-",
+					"review_time": &now, "sync_time": &now, "version": newVersion,
+				}).Error; err != nil {
+					return err
+				}
+				if err := tx.Create(&models.ProcessRecord{
+					OrderID: uint(id), Node: "review", Action: "batch_review",
+					FromStatus: models.StatusApproved, ToStatus: models.StatusSynced,
+					OperatorID: user.UserID, Operator: user.UserName, OperatorRole: user.Role,
+					Remark: req.Remark,
+				}).Error; err != nil {
+					return err
+				}
+				tx.Model(&models.ExceptionReason{}).Where("order_id = ? AND is_resolved = ?", id, false).Updates(map[string]interface{}{
+					"is_resolved": true, "resolved_at": &now,
+				})
+				return nil
 			})
+
+			if err != nil {
+				results = append(results, BatchResult{
+					ID: item.ID, OrderNo: order.OrderNo, Success: false,
+					Message: "处理失败：" + err.Error(), Type: "transaction_error",
+				})
+				failCount++
+			} else {
+				results = append(results, BatchResult{
+					ID: item.ID, OrderNo: order.OrderNo, Success: true,
+					Message: "复核通过，已同步归档", Type: "",
+				})
+				successCount++
+			}
+
 		} else if req.Action == "return" {
-			tx.Model(&order).Updates(map[string]interface{}{
-				"status":       models.StatusReturned,
-				"current_node": "verification",
-				"handler_id":   order.AuditorID,
-				"handler_name": order.AuditorName,
-				"version":      order.Version + 1,
+			err := utils.DB.Transaction(func(tx *gorm.DB) error {
+				newVersion := order.Version + 1
+				if err := tx.Model(&order).Updates(map[string]interface{}{
+					"status": models.StatusPending, "current_node": "verification",
+					"handler_id": order.AuditorID, "handler_name": order.AuditorName, "version": newVersion,
+				}).Error; err != nil {
+					return err
+				}
+				if err := tx.Create(&models.ExceptionReason{
+					OrderID: uint(id), ReasonType: "batch_return", Reason: req.Reason,
+					Node: "review", OperatorID: user.UserID, Operator: user.UserName, IsResolved: false,
+				}).Error; err != nil {
+					return err
+				}
+				actionRemark := req.Reason
+				if req.Remark != "" {
+					actionRemark += " - " + req.Remark
+				}
+				if err := tx.Create(&models.ProcessRecord{
+					OrderID: uint(id), Node: "review", Action: "batch_return",
+					FromStatus: models.StatusApproved, ToStatus: models.StatusPending,
+					OperatorID: user.UserID, Operator: user.UserName, OperatorRole: user.Role,
+					Remark: actionRemark,
+				}).Error; err != nil {
+					return err
+				}
+				return nil
 			})
 
-			exception := models.ExceptionReason{
-				OrderID:    order.ID,
-				ReasonType: "batch_review_return",
-				Reason:     req.Reason,
-				Node:       "review",
-				OperatorID: user.UserID,
-				Operator:   user.UserName,
-				IsResolved: false,
+			if err != nil {
+				results = append(results, BatchResult{
+					ID: item.ID, OrderNo: order.OrderNo, Success: false,
+					Message: "处理失败：" + err.Error(), Type: "transaction_error",
+				})
+				failCount++
+			} else {
+				results = append(results, BatchResult{
+					ID: item.ID, OrderNo: order.OrderNo, Success: true,
+					Message: "已退回核验环节", Type: "",
+				})
+				successCount++
 			}
-			tx.Create(&exception)
-
-			record := models.ProcessRecord{
-				OrderID:      order.ID,
-				Node:         "review",
-				Action:       "batch_return",
-				FromStatus:   fromStatus,
-				ToStatus:     models.StatusReturned,
-				OperatorID:   user.UserID,
-				Operator:     user.UserName,
-				OperatorRole: user.Role,
-				Remark:       req.Reason,
-			}
-			tx.Create(&record)
-
+		} else {
 			results = append(results, BatchResult{
-				ID:      id,
-				OrderNo: order.OrderNo,
-				Success: true,
-				Message: "已退回核验环节",
+				ID: item.ID, OrderNo: order.OrderNo, Success: false,
+				Message: "不支持的操作类型：" + req.Action, Type: "invalid_action",
 			})
-		}
-
-		tx.Commit()
-	}
-
-	successCount := 0
-	for _, r := range results {
-		if r.Success {
-			successCount++
+			failCount++
 		}
 	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
-		"message": "批量处理完成，成功 " + strconv.Itoa(successCount) + " 条，失败 " + strconv.Itoa(len(results)-successCount) + " 条",
+		"message": "批量处理完成",
 		"data": fiber.Map{
-			"results": results,
-			"total":   len(results),
-			"success": successCount,
-			"failed":  len(results) - successCount,
+			"total":        len(req.Items),
+			"successCount": successCount,
+			"failCount":    failCount,
+			"results":      results,
 		},
 	})
 }
 
 func GetArchiveList(c *fiber.Ctx) error {
-	leaderName := c.Query("leaderName")
-	period := c.Query("period")
-	city := c.Query("city")
-	startDate := c.Query("startDate")
-	endDate := c.Query("endDate")
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	pageSize, _ := strconv.Atoi(c.Query("pageSize", "10"))
+	leaderName := c.Query("leaderName", "")
+	city := c.Query("city", "")
+	period := c.Query("period", "")
 
-	query := utils.DB.Model(&models.SettlementOrder{}).Where("status = ?", models.StatusSynced)
+	var orders []models.SettlementOrder
+	var total int64
+	query := utils.DB.Where("status = ?", models.StatusSynced)
 
 	if leaderName != "" {
 		query = query.Where("leader_name LIKE ?", "%"+leaderName+"%")
 	}
+	if city != "" {
+		query = query.Where("city LIKE ?", "%"+city+"%")
+	}
 	if period != "" {
 		query = query.Where("period = ?", period)
 	}
-	if city != "" {
-		query = query.Where("city = ?", city)
-	}
-	if startDate != "" {
-		query = query.Where("created_at >= ?", startDate)
-	}
-	if endDate != "" {
-		query = query.Where("created_at <= ?", endDate)
-	}
 
-	var total int64
-	query.Count(&total)
+	query.Model(&models.SettlementOrder{}).Count(&total)
+	query.Preload("AuditNotes").
+		Preload("ProcessRecords").
+		Order("id DESC").
+		Offset((page - 1) * pageSize).Limit(pageSize).
+		Find(&orders)
 
-	var orders []models.SettlementOrder
-	offset := (page - 1) * pageSize
-	query.Order("id DESC").Offset(offset).Limit(pageSize).Find(&orders)
-
-	var totalAmount float64
-	var totalCommission float64
-	type SumResult struct {
-		TotalAmount     float64
-		TotalCommission float64
+	type archiveStats struct {
+		TotalAmount  float64
+		TotalComm    float64
+		CommVerified int64
+		WithdrawOk   int64
 	}
-	var sumResult SumResult
-	query.Select("COALESCE(SUM(total_amount), 0) as total_amount, COALESCE(SUM(commission), 0) as commission").
-		Scan(&sumResult)
-	totalAmount = sumResult.TotalAmount
-	totalCommission = sumResult.TotalCommission
+	var stats archiveStats
+	utils.DB.Model(&models.SettlementOrder{}).Where("status = ?", models.StatusSynced).
+		Select("COALESCE(SUM(total_amount),0) as total_amount, COALESCE(SUM(commission),0) as commission").
+		Scan(&stats)
+	stats.CommVerified = int64(len(orders))
+	stats.WithdrawOk = int64(len(orders))
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"data": fiber.Map{
-			"list":            orders,
-			"total":           total,
-			"page":            page,
-			"pageSize":        pageSize,
-			"totalAmount":     totalAmount,
-			"totalCommission": totalCommission,
+			"list":  orders,
+			"total": total,
+			"stats": fiber.Map{
+				"totalAmount":     stats.TotalAmount,
+				"totalCommission": stats.TotalComm,
+				"orderCount":      total,
+				"commissionOk":    stats.CommVerified,
+				"withdrawOk":      stats.WithdrawOk,
+			},
 		},
 	})
 }

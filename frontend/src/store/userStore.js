@@ -21,7 +21,9 @@ async function request(path, options = {}) {
   const data = await res.json()
 
   if (!res.ok) {
-    throw new Error(data.message || '请求失败')
+    const err = new Error(data.message || '请求失败')
+    err.data = data
+    throw err
   }
 
   return data

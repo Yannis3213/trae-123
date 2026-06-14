@@ -17,6 +17,7 @@ class VerificationView extends LitElement {
     batchAction: { type: String },
     alert: { type: Object },
     batchResults: { type: Array },
+    batchTotal: { type: Object },
   }
 
   constructor() {
@@ -35,6 +36,7 @@ class VerificationView extends LitElement {
     this.batchAction = ''
     this.alert = null
     this.batchResults = []
+    this.batchTotal = { total: 0, successCount: 0, failCount: 0 }
   }
 
   firstUpdated() {
@@ -43,6 +45,18 @@ class VerificationView extends LitElement {
 
   static styles = css`
     :host { display: block; }
+    .version-badge { display: inline-block; padding: 1px 6px; background: #e6f7ff; color: #1890ff; border-radius: 2px; font-size: 11px; margin-left: 4px; }
+    .handler-badge { display: inline-block; padding: 1px 6px; background: #f0f5ff; color: #2f54eb; border-radius: 2px; font-size: 11px; margin-left: 4px; }
+    .error-box { padding: 12px; background: #fff2f0; border: 1px solid #ffccc7; border-radius: 4px; margin-bottom: 16px; }
+    .error-box .error-type { display: inline-block; padding: 2px 8px; background: #ff4d4f; color: #fff; border-radius: 2px; font-size: 12px; margin-right: 8px; }
+    .result-type-tag { display: inline-block; padding: 1px 6px; border-radius: 2px; font-size: 11px; margin-right: 6px; }
+    .result-type-tag.version_conflict { background: #fff7e6; color: #fa8c16; }
+    .result-type-tag.handler_mismatch { background: #f9f0ff; color: #722ed1; }
+    .result-type-tag.node_mismatch { background: #e6f7ff; color: #1890ff; }
+    .result-type-tag.status_mismatch { background: #fff1f0; color: #f5222d; }
+    .result-type-tag.overdue_blocked { background: #fff1f0; color: #cf1322; }
+    .result-type-tag.evidence_missing { background: #fff2e8; color: #d46b08; }
+    .result-type-tag.permission_denied { background: #f9f0ff; color: #9254de; }
   `
 
   async loadData() {
@@ -89,9 +103,25 @@ class VerificationView extends LitElement {
     this.loadData()
   }
 
-  showAlert(type, message) {
-    this.alert = { type, message }
-    setTimeout(() => { this.alert = null }, 3000)
+  showAlert(type, message, errType = '') {
+    this.alert = { type, message, errType }
+    setTimeout(() => { this.alert = null }, 4500)
+  }
+
+  getErrorTypeLabel(type) {
+    const labels = {
+      version_conflict: '版本冲突',
+      handler_mismatch: '处理人不匹配',
+      node_mismatch: '节点不匹配',
+      status_mismatch: '状态不匹配',
+      overdue_blocked: '逾期被拦截',
+      evidence_missing: '缺少证据',
+      permission_denied: '权限不足',
+      unresolved_exception: '存在未解决异常',
+      transaction_error: '事务错误',
+      invalid_action: '操作无效',
+    }
+    return labels[type] || type || '操作失败'
   }
 
   toggleSelect(id) {
@@ -114,25 +144,25 @@ class VerificationView extends LitElement {
 
   async handleApprove(id) {
     if (!confirm('确定要审核通过吗？')) return
+    const order = this.orders.find(o => o.id === id) || this.selectedOrder
     try {
-      const order = this.orders.find(o => o.id === id)
       const res = await request('/verification/orders/' + id + '/approve', {
         method: 'POST',
         body: JSON.stringify({
           version: order.version,
           remark: '审核通过',
-          attachments: [],
         }),
       })
       if (res.success) {
-        this.showAlert('success', '审核通过')
+        this.showAlert('success', `审核通过（版本 v${res.data.version}）`)
         this.loadData()
         if (this.selectedOrder) {
           this.loadDetail(id)
         }
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', `${this.getErrorTypeLabel(errType)}：${e.message}`, errType)
     }
   }
 
@@ -152,8 +182,8 @@ class VerificationView extends LitElement {
       return
     }
 
+    const order = this.orders.find(o => o.id === this.returnOrderId) || this.selectedOrder
     try {
-      const order = this.orders.find(o => o.id === this.returnOrderId)
       const res = await request('/verification/orders/' + this.returnOrderId + '/return', {
         method: 'POST',
         body: JSON.stringify({
@@ -163,7 +193,7 @@ class VerificationView extends LitElement {
         }),
       })
       if (res.success) {
-        this.showAlert('success', '已退回补正')
+        this.showAlert('success', `已退回补正（版本 v${res.data.version}）`)
         this.showReturnModal = false
         this.loadData()
         if (this.selectedOrder) {
@@ -171,7 +201,8 @@ class VerificationView extends LitElement {
         }
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', `${this.getErrorTypeLabel(errType)}：${e.message}`, errType)
     }
   }
 
@@ -183,6 +214,7 @@ class VerificationView extends LitElement {
     this.batchAction = action
     this.showBatchModal = true
     this.batchResults = []
+    this.batchTotal = { total: 0, successCount: 0, failCount: 0 }
   }
 
   async handleBatchSubmit(e) {
@@ -191,11 +223,15 @@ class VerificationView extends LitElement {
     const remark = form.remark?.value || ''
     const reason = form.reason?.value || ''
 
+    const items = this.orders
+      .filter(o => this.selectedIds.includes(o.id))
+      .map(o => ({ id: o.id, version: o.version }))
+
     try {
       const res = await request('/verification/orders/batch', {
         method: 'POST',
         body: JSON.stringify({
-          ids: this.selectedIds,
+          items,
           action: this.batchAction,
           remark,
           reason,
@@ -203,11 +239,13 @@ class VerificationView extends LitElement {
       })
       if (res.success) {
         this.batchResults = res.data.results
-        if (res.data.failed === 0) {
-          this.showAlert('success', res.message)
-          this.showBatchModal = false
-          this.selectedIds = []
-          this.loadData()
+        this.batchTotal = {
+          total: res.data.total,
+          successCount: res.data.successCount,
+          failCount: res.data.failCount,
+        }
+        if (res.data.failCount === 0) {
+          this.showAlert('success', `批量处理完成：${res.data.successCount} 条成功`)
         }
       }
     } catch (e) {
@@ -217,8 +255,9 @@ class VerificationView extends LitElement {
 
   closeBatchModal() {
     this.showBatchModal = false
+    const hasSuccess = this.batchResults.some(r => r.success)
     this.batchResults = []
-    if (this.batchResults.length === 0 || this.batchResults.some(r => r.success)) {
+    if (hasSuccess || this.batchTotal.successCount > 0) {
       this.selectedIds = []
       this.loadData()
     }
@@ -276,7 +315,10 @@ class VerificationView extends LitElement {
     return html`
       <div>
         ${this.alert ? html`
-          <div class="alert alert-${this.alert.type}">${this.alert.message}</div>
+          <div class="alert alert-${this.alert.type}">
+            ${this.alert.errType ? html`<span class="error-type">${this.getErrorTypeLabel(this.alert.errType)}</span>` : ''}
+            ${this.alert.message}
+          </div>
         ` : ''}
 
         <div class="stats-cards">
@@ -354,20 +396,19 @@ class VerificationView extends LitElement {
                 </th>
                 <th>结算单号</th>
                 <th>团长</th>
-                <th>社区</th>
-                <th>账期</th>
+                <th>版本</th>
                 <th>销售总额</th>
                 <th>佣金</th>
                 <th>状态</th>
                 <th>预警</th>
                 <th>到期日期</th>
-                <th>登记员</th>
+                <th>当前处理人</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               ${this.orders.length === 0 ? html`
-                <tr><td colspan="12"><div class="empty-state">暂无待核验的结算单</div></td></tr>
+                <tr><td colspan="11"><div class="empty-state">暂无待核验的结算单</div></td></tr>
               ` : this.orders.map(order => html`
                 <tr>
                   <td>
@@ -375,16 +416,18 @@ class VerificationView extends LitElement {
                            .checked=${this.selectedIds.includes(order.id)}
                            @change=${() => this.toggleSelect(order.id)}>
                   </td>
-                  <td>${order.orderNo}</td>
+                  <td>
+                    ${order.orderNo}
+                    <span class="version-badge">v${order.version}</span>
+                  </td>
                   <td>${order.leaderName}</td>
-                  <td>${order.communityName}</td>
-                  <td>${order.period}</td>
+                  <td><span class="version-badge">v${order.version}</span></td>
                   <td>¥${order.totalAmount?.toFixed(2)}</td>
                   <td>¥${order.commission?.toFixed(2)}</td>
                   <td><span class="status-tag ${this.getStatusClass(order.status)}">${order.status}</span></td>
                   <td><span class="warning-tag ${this.getWarningClass(order.warningLevel)}">${this.getWarningText(order.warningLevel)}</span></td>
                   <td>${this.formatDate(order.dueDate)}</td>
-                  <td>${order.registrarName || '-'}</td>
+                  <td><span class="handler-badge">${order.handlerName || '-'}</span></td>
                   <td>
                     <button class="link-btn" @click=${() => this.loadDetail(order.id)}>详情</button>
                     ${this.canApprove(order) ? html`
@@ -424,12 +467,16 @@ class VerificationView extends LitElement {
 
     return html`
       <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) { this.showDetailModal = false; this.selectedOrder = null; } }}>
-        <div class="modal" style="max-width: 800px;">
+        <div class="modal" style="max-width: 820px;">
           <div class="modal-header">
-            <div class="modal-title">结算单详情 - ${order.orderNo}</div>
+            <div class="modal-title">
+              结算单详情 - ${order.orderNo}
+              <span class="version-badge">版本 v${order.version}</span>
+              <span class="handler-badge">当前处理人：${order.handlerName || '-'}</span>
+            </div>
             <button class="modal-close" @click=${() => { this.showDetailModal = false; this.selectedOrder = null }}>×</button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
             <div class="node-steps">
               ${steps.map((step, idx) => html`
                 <div class="step-item ${step.active ? 'active' : ''} ${step.done ? 'done' : ''}">
@@ -473,7 +520,7 @@ class VerificationView extends LitElement {
                 </div>
                 <div class="detail-item">
                   <span class="detail-label">版本号：</span>
-                  <span class="detail-value">v${order.version}</span>
+                  <span class="detail-value"><span class="version-badge">v${order.version}</span></span>
                 </div>
                 <div class="detail-item">
                   <span class="detail-label">销售总额：</span>
@@ -483,6 +530,17 @@ class VerificationView extends LitElement {
                   <span class="detail-label">佣金金额：</span>
                   <span class="detail-value" style="color: #52c41a; font-weight: 600;">¥${order.commission?.toFixed(2)}</span>
                 </div>
+                <div class="detail-item">
+                  <span class="detail-label">到期日期：</span>
+                  <span class="detail-value">
+                    ${this.formatDate(order.dueDate)}
+                    <span class="warning-tag ${this.getWarningClass(order.warningLevel)}" style="margin-left: 8px;">${this.getWarningText(order.warningLevel)}</span>
+                  </span>
+                </div>
+                <div class="detail-item">
+                  <span class="detail-label">当前处理人：</span>
+                  <span class="detail-value" style="color: #2f54eb; font-weight: 500;">${order.handlerName || '-'}</span>
+                </div>
               </div>
             </div>
 
@@ -491,28 +549,41 @@ class VerificationView extends LitElement {
               ${order.attachments?.length === 0 ? html`
                 <div class="empty-state" style="padding: 16px;">暂无附件</div>
               ` : html`
+                <div style="margin-bottom: 12px;">
+                  <small style="color: #666;">
+                    必选附件核验：
+                    <span style="margin-right: 12px;">${order.attachments?.some(a => a.category === 'sales_report') ? '✅' : '❌'} 销售明细报表</span>
+                    <span>${order.attachments?.some(a => a.category === 'commission_confirm') ? '✅' : '❌'} 团长佣金确认单</span>
+                  </small>
+                </div>
                 <div class="attachment-list">
                   ${order.attachments.map(att => html`
                     <div class="attachment-item">
                       <span>📄</span>
-                      <span>${att.fileName}</span>
-                      <small style="color: #999;">[${att.category}]</small>
+                      <span class="att-category">${this.getCategoryLabel(att.category)}</span>
+                      <span style="font-weight: 500;">${att.fileName}</span>
+                      <small style="color: #999;">[${att.uploader}]</small>
                     </div>
                   `)}
                 </div>
               `}
-              <small style="color: #999; display: block; margin-top: 8px;">
-                💡 必填证据：销售明细报表、团长佣金确认单
-              </small>
             </div>
 
             ${order.exceptionReasons?.length > 0 ? html`
               <div class="detail-section">
-                <h4>异常原因</h4>
-                ${order.exceptionReasons.filter(e => !e.isResolved).map(exc => html`
-                  <div class="exception-item">
-                    <div class="exception-reason">❌ ${exc.reason}</div>
-                    <div class="exception-meta">操作人：${exc.operator} | ${this.formatDateTime(exc.createdAt)}</div>
+                <h4>异常原因记录</h4>
+                ${order.exceptionReasons.map(exc => html`
+                  <div class="exception-item ${exc.isResolved ? 'resolved' : ''}">
+                    <div style="display: flex; align-items: flex-start;">
+                      <span style="margin-right: 6px;">${exc.isResolved ? '✅' : '❌'}</span>
+                      <div style="flex: 1;">
+                        <div style="font-weight: 500;">${exc.reason}</div>
+                        <div style="font-size: 12px; color: #666; margin-top: 2px;">
+                          类型：${exc.reasonType || '退回'} | 节点：${this.getNodeName(exc.node)} | 操作人：${exc.operator} | ${this.formatDateTime(exc.createdAt)}
+                          ${exc.isResolved ? ` | 解决于：${this.formatDateTime(exc.resolvedAt)}` : ' | 【待解决】'}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 `)}
               </div>
@@ -550,15 +621,22 @@ class VerificationView extends LitElement {
   }
 
   renderReturnModal() {
+    const order = this.orders.find(o => o.id === this.returnOrderId) || this.selectedOrder
     return html`
       <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) this.showReturnModal = false }}>
         <div class="modal" style="max-width: 500px;">
           <div class="modal-header">
-            <div class="modal-title">退回补正</div>
+            <div class="modal-title">
+              退回补正
+              ${order ? html`<span class="version-badge">当前版本 v${order.version}</span>` : ''}
+            </div>
             <button class="modal-close" @click=${() => this.showReturnModal = false}>×</button>
           </div>
           <form @submit=${this.handleReturn}>
             <div class="modal-body">
+              <div class="alert alert-warning">
+                <strong>注意：</strong>退回后将流转回登记环节，当前版本 v${order?.version || '-'} 将递增。
+              </div>
               <div class="form-group">
                 <label>退回原因<span class="required">*</span></label>
                 <select name="reason" required>
@@ -588,19 +666,41 @@ class VerificationView extends LitElement {
   renderBatchModal() {
     const isApprove = this.batchAction === 'approve'
     const title = isApprove ? '批量审核通过' : '批量退回补正'
+    const hasResults = this.batchResults.length > 0
 
     return html`
-      <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget && this.batchResults.length === 0) this.closeBatchModal() }}>
-        <div class="modal" style="max-width: 550px;">
+      <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget && !hasResults) this.closeBatchModal() }}>
+        <div class="modal" style="max-width: 620px;">
           <div class="modal-header">
             <div class="modal-title">${title}（${this.selectedIds.length} 条）</div>
             <button class="modal-close" @click=${this.closeBatchModal}>×</button>
           </div>
-          ${this.batchResults.length === 0 ? html`
+          ${!hasResults ? html`
             <form @submit=${this.handleBatchSubmit}>
               <div class="modal-body">
                 <div class="alert alert-info">
                   即将对 <strong>${this.selectedIds.length}</strong> 条结算单执行${isApprove ? '审核通过' : '退回补正'}操作。
+                  <div style="margin-top: 6px; font-size: 12px; color: #555;">
+                    系统将对每条结算单单独校验：版本号、当前处理人、节点、状态、必选附件、是否逾期。
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>将处理的结算单（含版本号）</label>
+                  <div style="max-height: 160px; overflow-y: auto; border: 1px solid #eee; border-radius: 4px;">
+                    ${this.orders.filter(o => this.selectedIds.includes(o.id)).map(o => html`
+                      <div style="padding: 6px 10px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center;">
+                        <div>
+                          <span>${o.orderNo}</span>
+                          <span style="margin-left: 6px; color: #999;">${o.leaderName}</span>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                          <span class="handler-badge">${o.handlerName || '-'}</span>
+                          <span class="version-badge">v${o.version}</span>
+                          <span class="warning-tag ${this.getWarningClass(o.warningLevel)}">${this.getWarningText(o.warningLevel)}</span>
+                        </div>
+                      </div>
+                    `)}
+                  </div>
                 </div>
                 ${!isApprove ? html`
                   <div class="form-group">
@@ -628,20 +728,34 @@ class VerificationView extends LitElement {
             </form>
           ` : html`
             <div class="modal-body">
-              <div class="alert ${this.batchResults.some(r => !r.success) ? 'alert-warning' : 'alert-success'}">
-                批量处理完成：成功 ${this.batchResults.filter(r => r.success).length} 条，失败 ${this.batchResults.filter(r => !r.success).length} 条
+              <div class="alert ${this.batchTotal.failCount === 0 ? 'alert-success' : 'alert-warning'}">
+                批量处理完成：共 ${this.batchTotal.total} 条，
+                <span style="color: #52c41a; font-weight: 600;">成功 ${this.batchTotal.successCount} 条</span>，
+                <span style="color: #ff4d4f; font-weight: 600;">失败 ${this.batchTotal.failCount} 条</span>
               </div>
-              <div style="max-height: 300px; overflow-y: auto;">
+              <div style="max-height: 340px; overflow-y: auto;">
                 ${this.batchResults.map(result => html`
-                  <div style="padding: 8px 12px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                      <span style="margin-right: 8px;">${result.success ? '✅' : '❌'}</span>
-                      <span>${result.orderNo || '#' + result.id}</span>
+                  <div style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                      <div style="display: flex; align-items: center; gap: 8px;">
+                        <span>${result.success ? '✅' : '❌'}</span>
+                        <span style="font-weight: 500;">${result.orderNo || '#' + result.id}</span>
+                      </div>
+                      ${result.type && !result.success ? html`
+                        <span class="result-type-tag ${result.type}">${this.getErrorTypeLabel(result.type)}</span>
+                      ` : ''}
                     </div>
-                    <small style="color: ${result.success ? '#52c41a' : '#ff4d4f'};">${result.message}</small>
+                    <div style="margin-top: 4px; font-size: 13px; color: ${result.success ? '#52c41a' : '#ff4d4f'};">
+                      ${result.message}
+                    </div>
                   </div>
                 `)}
               </div>
+              ${this.batchTotal.failCount > 0 ? html`
+                <div class="alert alert-info" style="margin-top: 12px; font-size: 13px;">
+                  <strong>💡 提示：</strong>失败的结算单不会影响成功条目。请根据每条错误类型（版本冲突、越权、逾期、缺证据等）到详情页单独处理后再操作。
+                </div>
+              ` : ''}
             </div>
             <div class="modal-footer">
               <button class="btn btn-primary" @click=${this.closeBatchModal}>完成</button>
@@ -650,6 +764,28 @@ class VerificationView extends LitElement {
         </div>
       </div>
     `
+  }
+
+  getCategoryLabel(key) {
+    const labels = {
+      sales_report: '销售明细报表',
+      commission_confirm: '团长佣金确认单',
+      delivery_list: '配送签收清单',
+      audit_voucher: '审核通过凭证',
+      review_voucher: '复核归档凭证',
+      other: '其他材料',
+    }
+    return labels[key] || key
+  }
+
+  getNodeName(node) {
+    const names = {
+      registration: '登记',
+      verification: '核验',
+      review: '复核',
+      archive: '归档',
+    }
+    return names[node] || node
   }
 
   getRoleName(role) {
@@ -672,6 +808,10 @@ class VerificationView extends LitElement {
       batch_approve: '批量审核通过',
       batch_return: '批量退回',
       batch_review: '批量复核归档',
+      upload_attachment: '上传了附件',
+      delete_attachment: '删除了附件',
+      resolve_exception: '解决了异常',
+      add_note: '添加了备注',
     }
     return texts[action] || action
   }

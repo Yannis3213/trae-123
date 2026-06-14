@@ -17,6 +17,7 @@ class ReviewView extends LitElement {
     batchAction: { type: String },
     batchResults: { type: Array },
     alert: { type: Object },
+    batchTotal: { type: Object },
   }
 
   constructor() {
@@ -35,6 +36,7 @@ class ReviewView extends LitElement {
     this.batchAction = ''
     this.batchResults = []
     this.alert = null
+    this.batchTotal = { total: 0, successCount: 0, failCount: 0 }
   }
 
   firstUpdated() {
@@ -89,9 +91,23 @@ class ReviewView extends LitElement {
     this.loadData()
   }
 
-  showAlert(type, message) {
-    this.alert = { type, message }
-    setTimeout(() => { this.alert = null }, 3000)
+  showAlert(type, message, errType = '') {
+    this.alert = { type, message, errType }
+    setTimeout(() => { this.alert = null }, 4500)
+  }
+
+  getErrorTypeLabel(type) {
+    const labels = {
+      version_conflict: '版本冲突',
+      handler_mismatch: '处理人不匹配',
+      node_mismatch: '节点不匹配',
+      status_mismatch: '状态不匹配',
+      overdue_blocked: '逾期被拦截',
+      evidence_missing: '缺少证据',
+      permission_denied: '权限不足',
+      transaction_error: '事务错误',
+    }
+    return labels[type] || type || '操作失败'
   }
 
   toggleSelect(id) {
@@ -114,25 +130,25 @@ class ReviewView extends LitElement {
 
   async handleReview(id) {
     if (!confirm('确定要复核通过并同步归档吗？')) return
+    const order = this.orders.find(o => o.id === id) || this.selectedOrder
     try {
-      const order = this.orders.find(o => o.id === id)
       const res = await request('/review/orders/' + id + '/review', {
         method: 'POST',
         body: JSON.stringify({
           version: order.version,
           remark: '复核通过',
-          attachments: [],
         }),
       })
       if (res.success) {
-        this.showAlert('success', '复核通过，已同步归档')
+        this.showAlert('success', `复核通过（版本 v${res.data.version}）`)
         this.loadData()
         if (this.selectedOrder) {
           this.loadDetail(id)
         }
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', `${this.getErrorTypeLabel(errType)}：${e.message}`, errType)
     }
   }
 
@@ -180,6 +196,7 @@ class ReviewView extends LitElement {
     this.batchAction = action
     this.showBatchModal = true
     this.batchResults = []
+    this.batchTotal = { total: 0, successCount: 0, failCount: 0 }
   }
 
   async handleBatchSubmit(e) {
@@ -188,11 +205,15 @@ class ReviewView extends LitElement {
     const remark = form.remark?.value || ''
     const reason = form.reason?.value || ''
 
+    const items = this.orders
+      .filter(o => this.selectedIds.includes(o.id))
+      .map(o => ({ id: o.id, version: o.version }))
+
     try {
       const res = await request('/review/orders/batch', {
         method: 'POST',
         body: JSON.stringify({
-          ids: this.selectedIds,
+          items,
           action: this.batchAction,
           remark,
           reason,
@@ -200,11 +221,13 @@ class ReviewView extends LitElement {
       })
       if (res.success) {
         this.batchResults = res.data.results
-        if (res.data.failed === 0) {
-          this.showAlert('success', res.message)
-          this.showBatchModal = false
-          this.selectedIds = []
-          this.loadData()
+        this.batchTotal = {
+          total: res.data.total,
+          successCount: res.data.successCount,
+          failCount: res.data.failCount,
+        }
+        if (res.data.failCount === 0) {
+          this.showAlert('success', `批量处理完成：${res.data.successCount} 条成功`)
         }
       }
     } catch (e) {
@@ -214,9 +237,12 @@ class ReviewView extends LitElement {
 
   closeBatchModal() {
     this.showBatchModal = false
+    const hasSuccess = this.batchResults.some(r => r.success)
     this.batchResults = []
-    this.selectedIds = []
-    this.loadData()
+    if (hasSuccess || this.batchTotal?.successCount > 0) {
+      this.selectedIds = []
+      this.loadData()
+    }
   }
 
   getStatusClass(status) {
@@ -271,7 +297,10 @@ class ReviewView extends LitElement {
     return html`
       <div>
         ${this.alert ? html`
-          <div class="alert alert-${this.alert.type}">${this.alert.message}</div>
+          <div class="alert alert-${this.alert.type}">
+            ${this.alert.errType ? html`<span style="display:inline-block;padding:2px 8px;background:#ff4d4f;color:#fff;border-radius:2px;font-size:12px;margin-right:8px;">${this.getErrorTypeLabel(this.alert.errType)}</span>` : ''}
+            ${this.alert.message}
+          </div>
         ` : ''}
 
         <div class="stats-cards">
@@ -345,13 +374,13 @@ class ReviewView extends LitElement {
                 </th>
                 <th>结算单号</th>
                 <th>团长</th>
-                <th>社区</th>
-                <th>账期</th>
+                <th>版本</th>
                 <th>销售总额</th>
                 <th>佣金</th>
                 <th>状态</th>
                 <th>预警</th>
-                <th>审核人</th>
+                <th>到期日期</th>
+                <th>处理人</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -367,13 +396,13 @@ class ReviewView extends LitElement {
                   </td>
                   <td>${order.orderNo}</td>
                   <td>${order.leaderName}</td>
-                  <td>${order.communityName}</td>
-                  <td>${order.period}</td>
+                  <td><span style="display:inline-block;padding:1px 6px;background:#e6f7ff;color:#1890ff;border-radius:2px;font-size:11px;">v${order.version}</span></td>
                   <td>¥${order.totalAmount?.toFixed(2)}</td>
                   <td>¥${order.commission?.toFixed(2)}</td>
                   <td><span class="status-tag ${this.getStatusClass(order.status)}">${order.status}</span></td>
                   <td><span class="warning-tag ${this.getWarningClass(order.warningLevel)}">${this.getWarningText(order.warningLevel)}</span></td>
-                  <td>${order.auditorName || '-'}</td>
+                  <td>${this.formatDate(order.dueDate)}</td>
+                  <td><span style="display:inline-block;padding:1px 6px;background:#f0f5ff;color:#2f54eb;border-radius:2px;font-size:11px;">${order.handlerName || '-'}</span></td>
                   <td>
                     <button class="link-btn" @click=${() => this.loadDetail(order.id)}>详情</button>
                     ${this.canReview(order) ? html`
@@ -608,20 +637,34 @@ class ReviewView extends LitElement {
             </form>
           ` : html`
             <div class="modal-body">
-              <div class="alert ${this.batchResults.some(r => !r.success) ? 'alert-warning' : 'alert-success'}">
-                批量处理完成：成功 ${this.batchResults.filter(r => r.success).length} 条，失败 ${this.batchResults.filter(r => !r.success).length} 条
+              <div class="alert ${this.batchTotal?.failCount === 0 ? 'alert-success' : 'alert-warning'}">
+                批量处理完成：共 ${this.batchTotal?.total || this.batchResults.length} 条，
+                成功 ${this.batchTotal?.successCount || this.batchResults.filter(r => r.success).length} 条，
+                失败 ${this.batchTotal?.failCount || this.batchResults.filter(r => !r.success).length} 条
               </div>
               <div style="max-height: 300px; overflow-y: auto;">
                 ${this.batchResults.map(result => html`
-                  <div style="padding: 8px 12px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                      <span style="margin-right: 8px;">${result.success ? '✅' : '❌'}</span>
-                      <span>${result.orderNo || '#' + result.id}</span>
+                  <div style="padding: 10px 12px; border-bottom: 1px solid #f0f0f0;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                      <div style="display: flex; align-items: center; gap: 8px;">
+                        <span>${result.success ? '✅' : '❌'}</span>
+                        <span style="font-weight: 500;">${result.orderNo || '#' + result.id}</span>
+                      </div>
+                      ${result.type && !result.success ? html`
+                        <span style="display:inline-block;padding:1px 6px;background:#fff7e6;color:#fa8c16;border-radius:2px;font-size:11px;margin-right:6px;">${this.getErrorTypeLabel(result.type)}</span>
+                      ` : ''}
                     </div>
-                    <small style="color: ${result.success ? '#52c41a' : '#ff4d4f'};">${result.message}</small>
+                    <div style="margin-top: 4px; font-size: 13px; color: ${result.success ? '#52c41a' : '#ff4d4f'};">
+                      ${result.message}
+                    </div>
                   </div>
                 `)}
               </div>
+              ${(this.batchTotal?.failCount || this.batchResults.filter(r => !r.success).length) > 0 ? html`
+                <div class="alert alert-info" style="margin-top: 12px; font-size: 13px;">
+                  💡 请根据错误类型到详情页处理后再操作。
+                </div>
+              ` : ''}
             </div>
             <div class="modal-footer">
               <button class="btn btn-primary" @click=${this.closeBatchModal}>完成</button>

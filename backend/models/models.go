@@ -45,6 +45,9 @@ type SettlementOrder struct {
 	DueDate       time.Time      `json:"dueDate"`
 	WarningLevel  string         `gorm:"size:16" json:"warningLevel"`
 	Version       int            `gorm:"default:1" json:"version"`
+	AuditTime     *time.Time     `json:"auditTime"`
+	ReviewTime    *time.Time     `json:"reviewTime"`
+	SyncTime      *time.Time     `json:"syncTime"`
 	Remark        string         `gorm:"size:512" json:"remark"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt"`

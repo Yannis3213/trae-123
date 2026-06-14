@@ -228,36 +228,76 @@ func SubmitForAudit(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "无效的ID"})
 	}
 
+	var req struct {
+		Version int `json:"version"`
+	}
+	_ = c.BodyParser(&req)
+
 	var order models.SettlementOrder
 	if err := utils.DB.First(&order, id).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.Status != models.StatusPending && order.Status != models.StatusReturned {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前状态不允许提交审核"})
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		ExpectNode:   "registration",
+		ExpectStatus: []string{models.StatusPending, models.StatusReturned},
+		CheckHandler: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
+			"success": false,
+			"message": vResult.Message,
+			"type":    vResult.Type,
+		})
 	}
 
-	if order.CurrentNode != "registration" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前节点不在登记环节"})
+	var salesCount, commissionCount int64
+	utils.DB.Model(&models.Attachment{}).Where("order_id = ? AND category = ?", id, "sales_report").Count(&salesCount)
+	utils.DB.Model(&models.Attachment{}).Where("order_id = ? AND category = ?", id, "commission_confirm").Count(&commissionCount)
+	if salesCount == 0 || commissionCount == 0 {
+		var missing []string
+		if salesCount == 0 {
+			missing = append(missing, "销售明细报表")
+		}
+		if commissionCount == 0 {
+			missing = append(missing, "团长佣金确认单")
+		}
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "缺少必填附件：" + joinStrings(missing, "、") + "，请先在详情页上传",
+			"type":    utils.ValidateTypeEvidence,
+		})
 	}
 
-	var attCount int64
-	utils.DB.Model(&models.Attachment{}).Where("order_id = ?", id).Count(&attCount)
-	if attCount == 0 {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "请先上传必要的附件后再提交"})
+	hasUnresolved := false
+	var unresolvedExc []models.ExceptionReason
+	utils.DB.Where("order_id = ? AND is_resolved = ?", id, false).Find(&unresolvedExc)
+	hasUnresolved = len(unresolvedExc) > 0
+	if hasUnresolved {
+		return c.Status(400).JSON(fiber.Map{
+			"success": false,
+			"message": "存在未解决的异常记录，请先处理完成后再提交审核",
+			"type":    "unresolved_exception",
+		})
 	}
 
 	tx := utils.DB.Begin()
 
-	newStatus := models.StatusPending
+	newVersion := order.Version + 1
 	fromStatus := order.Status
+	newStatus := models.StatusPending
 
 	tx.Model(&order).Updates(map[string]interface{}{
 		"status":       newStatus,
 		"current_node": "verification",
 		"handler_id":   3,
 		"handler_name": "王审核",
-		"version":      order.Version + 1,
+		"version":      newVersion,
 	})
 
 	record := models.ProcessRecord{
@@ -273,12 +313,19 @@ func SubmitForAudit(c *fiber.Ctx) error {
 	}
 	tx.Create(&record)
 
-	tx.Commit()
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "提交事务失败"})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "提交成功",
-		"data":    order,
+		"data": fiber.Map{
+			"orderId": id,
+			"version": newVersion,
+			"status":  newStatus,
+		},
 	})
 }
 
@@ -305,21 +352,29 @@ func CorrectOrder(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "结算单不存在"})
 	}
 
-	if order.Version != req.Version {
-		return c.Status(409).JSON(fiber.Map{
+	vResult := utils.ValidateOrderAccess(utils.ValidationContext{
+		Role:         user.Role,
+		UserID:       user.UserID,
+		UserName:     user.UserName,
+		Order:        &order,
+		Version:      req.Version,
+		ExpectNode:   "registration",
+		ExpectStatus: []string{models.StatusPending, models.StatusReturned},
+		CheckHandler: true,
+	})
+	if !vResult.Pass {
+		return c.Status(vResult.Code).JSON(fiber.Map{
 			"success": false,
-			"message": "版本冲突，数据已被他人修改，请刷新后重试",
+			"message": vResult.Message,
+			"type":    vResult.Type,
 		})
 	}
 
-	if order.CurrentNode != "registration" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前节点不允许补正"})
-	}
-
+	newVersion := order.Version + 1
 	tx := utils.DB.Begin()
 
 	updates := map[string]interface{}{
-		"version": order.Version + 1,
+		"version": newVersion,
 	}
 	if req.TotalAmount > 0 {
 		updates["total_amount"] = req.TotalAmount
@@ -349,15 +404,10 @@ func CorrectOrder(c *fiber.Ctx) error {
 		}
 	}
 
-	var unresolvedExceptions []models.ExceptionReason
-	tx.Where("order_id = ? AND is_resolved = ?", id, false).Find(&unresolvedExceptions)
-	for _, exc := range unresolvedExceptions {
-		tx.Model(&exc).Updates(map[string]interface{}{
-			"is_resolved": true,
-			"resolved_at": time.Now(),
-		})
+	recordRemark := "补正结算单信息"
+	if req.Remark != "" {
+		recordRemark += "：" + req.Remark
 	}
-
 	record := models.ProcessRecord{
 		OrderID:      order.ID,
 		Node:         "registration",
@@ -367,16 +417,22 @@ func CorrectOrder(c *fiber.Ctx) error {
 		OperatorID:   user.UserID,
 		Operator:     user.UserName,
 		OperatorRole: user.Role,
-		Remark:       "补正结算单信息",
+		Remark:       recordRemark,
 	}
 	tx.Create(&record)
 
-	tx.Commit()
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "提交事务失败"})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
 		"message": "补正成功",
-		"data":    order,
+		"data": fiber.Map{
+			"orderId": id,
+			"version": newVersion,
+		},
 	})
 }
 
