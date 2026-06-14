@@ -1,0 +1,19 @@
+{
+  "name": "fabric-purchase-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3006",
+    "build": "vite build",
+    "preview": "vite preview --port 3006"
+  },
+  "dependencies": {
+    "preact": "^10.19.3",
+    "react-router-dom": "^6.21.3"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.7.0",
+    "vite": "^5.0.12"
+  }
+}
