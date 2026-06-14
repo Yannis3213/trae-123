@@ -3,7 +3,7 @@
 	import { api } from '$lib/api';
 	import CheckTable from '$lib/components/CheckTable.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import { STATUS_LABELS, ROLE_LABELS, type CheckStatus, type Role } from '$lib/types';
+	import { STATUS_LABELS, type CheckStatus } from '$lib/types';
 	import type { BatchResult } from '$lib/types';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -14,7 +14,6 @@
 	let keyword = $state('');
 	let startDate = $state('');
 	let endDate = $state('');
-	let roleFilter = $state<Role | ''>('');
 	let activeTab = $state<CheckStatus>('pending_correction');
 
 	const tabs: CheckStatus[] = ['pending_correction', 'under_review', 'completed'];
@@ -50,7 +49,6 @@
 	function applyFilters() {
 		checksStore.setFilters({
 			status: activeTab,
-			role: roleFilter || undefined,
 			keyword: keyword || undefined,
 			startDate: startDate || undefined,
 			endDate: endDate || undefined,
@@ -62,7 +60,6 @@
 		keyword = '';
 		startDate = '';
 		endDate = '';
-		roleFilter = '';
 		checksStore.setFilters({ status: activeTab, page: 1 });
 	}
 
@@ -173,26 +170,17 @@
 					class="w-full border border-surface-border rounded-btn pl-9 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
 				/>
 			</div>
-			<select
-				bind:value={roleFilter}
-				class="border border-surface-border rounded-btn px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
-			>
-				<option value="">全部角色</option>
-				{#each Object.entries(ROLE_LABELS) as [value, label]}
-					<option value={value}>{label}</option>
-				{/each}
-			</select>
 			<input
-				type="date"
-				bind:value={startDate}
-				class="border border-surface-border rounded-btn px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
-			/>
-			<span class="text-surface-muted text-sm">至</span>
-			<input
-				type="date"
-				bind:value={endDate}
-				class="border border-surface-border rounded-btn px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
-			/>
+					type="date"
+					bind:value={startDate}
+					class="border border-surface-border rounded-btn px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+				/>
+				<span class="text-surface-muted text-sm">至</span>
+				<input
+					type="date"
+					bind:value={endDate}
+					class="border border-surface-border rounded-btn px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+				/>
 			<button onclick={applyFilters} class="btn-primary px-3 py-1.5 text-xs">
 				<Filter size={14} class="inline -mt-0.5" />
 				筛选

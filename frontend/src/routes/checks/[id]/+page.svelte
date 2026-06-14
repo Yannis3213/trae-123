@@ -188,10 +188,11 @@
 				</div>
 			{/if}
 
-			{#if $currentRole}
+			{#if $currentRole && $authStore.user?.id}
 				<CheckForm
 					{detail}
 					role={$currentRole}
+					userId={$authStore.user.id}
 					onSubmit={handleSubmit}
 					onReview={handleReview}
 					onConfirm={handleConfirm}
@@ -209,7 +210,9 @@
 					attachments={detail.attachments}
 					checkId={detail.id}
 					role={$currentRole ?? 'advisor'}
+					userId={$authStore.user?.id ?? ''}
 					status={detail.status}
+					currentHandlerId={detail.currentHandlerId}
 					currentHandlerRole={detail.currentHandlerRole}
 					onChange={fetchDetail}
 				/>

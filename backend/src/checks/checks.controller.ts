@@ -4,7 +4,7 @@ import {
 import { ChecksService } from './checks.service.js';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { User } from '../auth/user.decorator.js';
-import { type AuthUser, type CheckStatus } from '../shared/types.js';
+import { type AuthUser, type CheckStatus, type UserRole } from '../shared/types.js';
 import { toCamelCase } from '../shared/transform.js';
 
 @Controller('checks')
@@ -17,9 +17,10 @@ export class ChecksController {
     @Query('status') status?: CheckStatus,
     @Query('handlerId') handlerId?: string,
     @Query('keyword') keyword?: string,
+    @Query('role') role?: UserRole,
     @User() user?: AuthUser,
   ) {
-    const checks = this.checksService.findAll({ status, handlerId, keyword });
+    const checks = this.checksService.findAll({ status, handlerId, keyword, role }, user!);
     const groups = this.checksService.findGroups(user!);
     return {
       data: toCamelCase(checks),

@@ -13,6 +13,12 @@ function createAuthStore() {
 		loading: true
 	});
 
+	const ROLE_ACCOUNT_MAP: Record<Role, { username: string; password: string }> = {
+		advisor: { username: 'advisor1', password: 'demo123' },
+		compliance: { username: 'compliance1', password: 'demo123' },
+		manager: { username: 'manager1', password: 'demo123' }
+	};
+
 	return {
 		subscribe,
 		async init() {
@@ -33,17 +39,22 @@ function createAuthStore() {
 			const res = await api.auth.login(username, password);
 			api.setToken(res.token);
 			update(s => ({ ...s, user: res.user, token: res.token }));
+			checksStore.reset();
+			batchStore.reset();
 			return res.user;
 		},
 		logout() {
 			api.removeToken();
 			update(s => ({ ...s, user: null, token: null }));
+			checksStore.reset();
+			batchStore.reset();
 		},
-		setRole(role: Role) {
-			update(s => {
-				if (!s.user) return s;
-				return { ...s, user: { ...s.user, role } };
-			});
+		async setRole(role: Role) {
+			const account = ROLE_ACCOUNT_MAP[role];
+			if (!account) return;
+			const res = await api.auth.login(account.username, account.password);
+			api.setToken(res.token);
+			update(s => ({ ...s, user: res.user, token: res.token }));
 			checksStore.reset();
 			batchStore.reset();
 		}
@@ -66,7 +77,6 @@ function createChecksStore() {
 		selectedIds: Set<string>;
 		filters: {
 			status?: CheckStatus;
-			role?: Role;
 			keyword?: string;
 			startDate?: string;
 			endDate?: string;
@@ -89,7 +99,6 @@ function createChecksStore() {
 			const [listRes, groupsRes] = await Promise.all([
 				api.checks.list({
 					status: derived_store_filters().status,
-					role: derived_store_filters().role,
 					keyword: derived_store_filters().keyword,
 					startDate: derived_store_filters().startDate,
 					endDate: derived_store_filters().endDate,
@@ -120,7 +129,7 @@ function createChecksStore() {
 	}
 
 	function derived_store_filters() {
-		let current: { filters: { status?: CheckStatus; role?: Role; keyword?: string; startDate?: string; endDate?: string; page: number; size: number } } = {
+		let current: { filters: { status?: CheckStatus; keyword?: string; startDate?: string; endDate?: string; page: number; size: number } } = {
 			filters: { page: 1, size: 20 }
 		};
 		subscribe(s => { current = s; })();
@@ -130,7 +139,7 @@ function createChecksStore() {
 	return {
 		subscribe,
 		fetchChecks,
-		setFilters(filters: Partial<{ status?: CheckStatus; role?: Role; keyword?: string; startDate?: string; endDate?: string; page: number; size: number }>) {
+		setFilters(filters: Partial<{ status?: CheckStatus; keyword?: string; startDate?: string; endDate?: string; page: number; size: number }>) {
 			update(s => ({ ...s, filters: { ...s.filters, ...filters }, selectedIds: new Set() }));
 			fetchChecks();
 		},

@@ -16,20 +16,23 @@ import {
 export class ChecksService {
   constructor(private dbService: DatabaseService) {}
 
-  findAll(filters?: {
+  findAll(filters: {
     status?: CheckStatus;
     handlerId?: string;
     keyword?: string;
-  }): CheckRow[] {
-    let sql = 'SELECT * FROM "check" WHERE 1=1';
-    const params: any[] = [];
+    role?: UserRole;
+  }, user: AuthUser): CheckRow[] {
+    if (filters?.role && filters.role !== user.role) {
+      throw new ForbiddenException('禁止筛选非当前角色的核查单');
+    }
+    if (filters?.handlerId && filters.handlerId !== user.id) {
+      throw new ForbiddenException('禁止筛选非当前处理人的核查单');
+    }
+    let sql = 'SELECT * FROM "check" WHERE current_handler_id = ? AND current_handler_role = ?';
+    const params: any[] = [user.id, user.role];
     if (filters?.status) {
       sql += ' AND status = ?';
       params.push(filters.status);
-    }
-    if (filters?.handlerId) {
-      sql += ' AND current_handler_id = ?';
-      params.push(filters.handlerId);
     }
     if (filters?.keyword) {
       sql += ' AND (customer_name LIKE ? OR customer_code LIKE ? OR abnormal_type LIKE ? OR id LIKE ?)';
@@ -286,7 +289,7 @@ export class ChecksService {
   }
 
   findGroups(user: AuthUser) {
-    const checks = this.findAll({});
+    const checks = this.findAll({}, user);
     const pendingCorrection = checks.filter(c => c.status === 'pending_correction').length;
     const underReview = checks.filter(c => c.status === 'under_review').length;
     const completed = checks.filter(c => c.status === 'completed').length;

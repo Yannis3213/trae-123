@@ -7,8 +7,8 @@
 
 	const roles: Role[] = ['advisor', 'compliance', 'manager'];
 
-	function switchRole(role: Role) {
-		authStore.setRole(role);
+	async function switchRole(role: Role) {
+		await authStore.setRole(role);
 		open = false;
 	}
 

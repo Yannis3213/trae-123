@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { api } from '$lib/api';
-	import { batchStore, currentRole } from '$lib/stores';
+	import { batchStore, currentRole, authStore } from '$lib/stores';
 	import BatchResultView from '$lib/components/BatchResult.svelte';
 	import type { Check, BatchResult as BatchResultType, CheckStatus } from '$lib/types';
 	import { STATUS_LABELS } from '$lib/types';
@@ -34,6 +34,16 @@
 		fetchAvailableChecks();
 	});
 
+	const eligibleChecks = $derived(() => {
+		const userId = $authStore.user?.id;
+		if (!userId) return [];
+		let list = checks.filter(c => c.currentHandlerId === userId && c.currentHandlerRole === $currentRole);
+		if (opType === 'submit') list = list.filter(c => c.status === 'pending_correction');
+		if (opType === 'review') list = list.filter(c => c.status === 'under_review');
+		if (opType === 'confirm') list = list.filter(c => c.status === 'under_review' && c.reviewPassed === 1);
+		return list;
+	});
+
 	async function fetchAvailableChecks() {
 		try {
 			let status: CheckStatus | undefined;
@@ -47,14 +57,15 @@
 	}
 
 	function getSelectedChecks(): Check[] {
+		const list = eligibleChecks();
 		if (mode === 'select') {
-			return checks.filter(c => selectedFromList.has(c.id));
+			return list.filter(c => selectedFromList.has(c.id));
 		}
 		const ids = checkIds
 			.split(/[\n,;，；]/)
 			.map(s => s.trim())
 			.filter(Boolean);
-		return checks.filter(c => ids.includes(c.id));
+		return list.filter(c => ids.includes(c.id));
 	}
 
 	async function execute() {
@@ -220,10 +231,10 @@
 								{/if}
 							</label>
 							<div class="border border-surface-border rounded-btn max-h-64 overflow-y-auto">
-								{#if checks.length === 0}
+								{#if eligibleChecks().length === 0}
 									<div class="py-6 text-center text-surface-muted text-sm">暂无可操作的核查单</div>
 								{:else}
-									{#each checks as check (check.id)}
+									{#each eligibleChecks() as check (check.id)}
 										<label
 											class="flex items-center gap-3 px-4 py-2.5 border-b border-surface-border last:border-b-0 hover:bg-surface-bg cursor-pointer text-sm"
 										>

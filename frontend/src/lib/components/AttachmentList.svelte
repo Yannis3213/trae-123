@@ -8,14 +8,18 @@
 		attachments,
 		checkId,
 		role,
+		userId,
 		status,
+		currentHandlerId,
 		currentHandlerRole,
 		onChange
 	}: {
 		attachments: Attachment[];
 		checkId: string;
 		role: Role;
+		userId: string;
 		status: CheckStatus;
+		currentHandlerId: string;
 		currentHandlerRole: Role;
 		onChange: () => void;
 	} = $props();
@@ -23,21 +27,23 @@
 	let uploading = $state(false);
 	let selectedCategory = $state<Attachment['category']>('registration_evidence');
 
+	const isHandler = $derived(currentHandlerId === userId);
+
 	const availableCategories = $derived(() => {
 		const cats: Array<{ value: Attachment['category']; label: string }> = [];
-		if (status === 'pending_correction' && role === 'advisor') {
+		if (isHandler && status === 'pending_correction' && role === 'advisor' && currentHandlerRole === 'advisor') {
 			cats.push({ value: 'abnormal_material', label: ATTACHMENT_CATEGORY_LABELS.abnormal_material });
 			cats.push({ value: 'registration_evidence', label: ATTACHMENT_CATEGORY_LABELS.registration_evidence });
-		} else if (status === 'under_review' && role === 'compliance' && currentHandlerRole === 'compliance') {
+		} else if (isHandler && status === 'under_review' && role === 'compliance' && currentHandlerRole === 'compliance') {
 			cats.push({ value: 'review_evidence', label: ATTACHMENT_CATEGORY_LABELS.review_evidence });
-		} else if (status === 'under_review' && role === 'manager' && currentHandlerRole === 'manager') {
+		} else if (isHandler && status === 'under_review' && role === 'manager' && currentHandlerRole === 'manager') {
 			cats.push({ value: 'confirm_evidence', label: ATTACHMENT_CATEGORY_LABELS.confirm_evidence });
 		}
 		return cats;
 	});
 
 	const canUpload = $derived(availableCategories().length > 0);
-	const canDelete = $derived(status === 'pending_correction' && role === 'advisor');
+	const canDelete = $derived(isHandler && status === 'pending_correction' && role === 'advisor' && currentHandlerRole === 'advisor');
 
 	$effect(() => {
 		if (availableCategories().length > 0) {

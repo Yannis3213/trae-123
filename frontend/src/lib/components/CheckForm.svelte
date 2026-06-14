@@ -4,6 +4,7 @@
 	let {
 		detail,
 		role,
+		userId,
 		onSubmit,
 		onReview,
 		onConfirm,
@@ -11,6 +12,7 @@
 	}: {
 		detail: CheckDetail;
 		role: Role;
+		userId: string;
 		onSubmit: (data: { checkConclusion: string; supplementaryMaterials: string }) => void;
 		onReview: (data: { opinion: string; passed: boolean }) => void;
 		onConfirm: (data: { opinion: string; passed: boolean }) => void;
@@ -24,18 +26,20 @@
 	let returnReason = $state('');
 	let submitting = $state(false);
 
+	const isHandler = $derived(detail.currentHandlerId === userId);
+
 	const canEditRegistration = $derived(
-		role === 'advisor' && detail.status === 'pending_correction' && detail.currentHandlerRole === 'advisor'
+		isHandler && role === 'advisor' && detail.status === 'pending_correction' && detail.currentHandlerRole === 'advisor'
 	);
 	const canEditReview = $derived(
-		role === 'compliance' && detail.status === 'under_review' && detail.currentHandlerRole === 'compliance'
+		isHandler && role === 'compliance' && detail.status === 'under_review' && detail.currentHandlerRole === 'compliance'
 	);
 	const canEditConfirm = $derived(
-		role === 'manager' && detail.status === 'under_review' && detail.currentHandlerRole === 'manager' && detail.reviewForm?.passed === true
+		isHandler && role === 'manager' && detail.status === 'under_review' && detail.currentHandlerRole === 'manager' && detail.reviewForm?.passed === true
 	);
 	const canReturn = $derived(
-		(role === 'compliance' && detail.currentHandlerRole === 'compliance' && detail.status === 'under_review') ||
-		(role === 'manager' && detail.currentHandlerRole === 'manager' && detail.status === 'under_review')
+		(isHandler && role === 'compliance' && detail.currentHandlerRole === 'compliance' && detail.status === 'under_review') ||
+		(isHandler && role === 'manager' && detail.currentHandlerRole === 'manager' && detail.status === 'under_review')
 	);
 
 	async function handleSubmit() {
