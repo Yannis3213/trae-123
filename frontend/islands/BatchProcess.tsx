@@ -55,9 +55,11 @@ export default function BatchProcessIsland() {
     setProcessing(true);
     setResult(null);
     try {
+      const versions: Record<number, number> = {};
+      list.forEach(a => { if (selected.includes(a.id)) versions[a.id] = a.version; });
       const res = await apiFetch('/approvals/batch-process', {
         method: 'POST',
-        body: JSON.stringify({ ids: selected, to_status: toStatus, remark, action: 'batch' })
+        body: JSON.stringify({ ids: selected, to_status: toStatus, remark, versions })
       });
       setResult(res.data);
       loadData();
@@ -119,19 +121,59 @@ export default function BatchProcessIsland() {
                 <span style={{ color: '#059669' }}>成功 {result.successCount} 条</span>
                 <span style={{ color: '#94a3b8' }}>，</span>
                 <span style={{ color: '#dc2626' }}>失败 {result.failCount} 条</span>
+                {result.versionConflictCount > 0 && (
+                  <span style={{ color: '#94a3b8', fontSize: 12, marginLeft: 8 }}>（版本冲突 {result.versionConflictCount}）</span>
+                )}
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 380, overflowY: 'auto' }}>
               {result.results.map((r: any, i: number) => (
                 <div key={i} style={{
-                  display: 'flex', alignItems: 'center', gap: 10,
-                  padding: '8px 12px', borderRadius: 6,
+                  padding: '10px 14px', borderRadius: 8,
                   background: r.success ? '#ecfdf5' : '#fef2f2',
+                  border: `1px solid ${r.success ? '#a7f3d0' : '#fecaca'}`,
                   fontSize: 13
                 }}>
-                  <span style={{ fontSize: 14 }}>{r.success ? '✅' : '❌'}</span>
-                  <span style={{ fontFamily: 'monospace', fontWeight: 500, color: '#0f172a' }}>{r.approval_no || `#${r.id}`}</span>
-                  <span style={{ color: r.success ? '#059669' : '#dc2626', flex: 1 }}>{r.message}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                    <span style={{ fontSize: 14 }}>{r.success ? '✅' : '❌'}</span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#0f172a' }}>{r.approval_no || `#${r.id}`}</span>
+                    {r.success ? (
+                      <span style={{ color: '#059669', flex: 1, fontWeight: 500 }}>{r.message}</span>
+                    ) : (
+                      <span style={{ color: '#dc2626', flex: 1, fontWeight: 500 }}>{r.message}</span>
+                    )}
+                  </div>
+                  {!r.success && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 24, fontSize: 12, color: '#64748b' }}>
+                      <div>
+                        <span style={{ color: '#94a3b8' }}>原状态：</span>
+                        <span style={{ color: '#334155', fontWeight: 500 }}>
+                          {r.originalStatusLabel || r.originalStatus}
+                        </span>
+                        <span style={{ color: '#94a3b8', marginLeft: 8 }}>版本 V{r.originalVersion}（原值保留）</span>
+                      </div>
+                      {r.tip && (
+                        <div>
+                          <span style={{ color: '#f59e0b' }}>💡 失败提示：</span>
+                          <span style={{ color: '#475569' }}>{r.tip}</span>
+                        </div>
+                      )}
+                      {r.responsible_name && (
+                        <div>
+                          <span style={{ color: '#8b5cf6' }}>👤 责任人：</span>
+                          <span style={{ color: '#334155' }}>
+                            {r.responsible_name}（{r.responsible_role_name || r.responsible_role}）
+                          </span>
+                        </div>
+                      )}
+                      {r.overdue && (
+                        <div>
+                          <span style={{ color: '#dc2626' }}>⏰ 逾期：</span>
+                          <span style={{ color: '#dc2626' }}>已逾期 {r.overdueDays} 天</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -160,6 +202,7 @@ export default function BatchProcessIsland() {
                   <th style={thStyle}>房号</th>
                   <th style={thStyle}>装修类型</th>
                   <th style={thStyle}>状态</th>
+                  <th style={thStyle}>版本</th>
                   <th style={thStyle}>预警</th>
                   <th style={thStyle}>截止时间</th>
                 </tr>
@@ -175,6 +218,7 @@ export default function BatchProcessIsland() {
                     <td style={tdStyle}>{a.room_no}</td>
                     <td style={tdStyle}>{a.decoration_type}</td>
                     <td style={tdStyle}><StatusBadge status={a.status} /></td>
+                    <td style={{ ...tdStyle, fontFamily: 'monospace', color: '#64748b', fontSize: 12 }}>V{a.version}</td>
                     <td style={tdStyle}><WarningBadge level={a.warning_level} /></td>
                     <td style={tdStyle}>{formatDate(a.deadline)}</td>
                   </tr>

@@ -208,6 +208,18 @@ s, r = post(f"/approvals/{id003}/transition",
 check("逾期节点拦截: accepted逾期单据推进被拦截", r.get("code") in (400, 403),
       f"code={r.get('code')} overdue={r.get('overdue')} | {r.get('message','')[:70]}")
 
+# 5.7 批量省略 version 拦截
+batch_ids = [id003, id004][:2]
+s, br = post("/approvals/batch-process", {
+    "ids": batch_ids, "to_status": "material_approved",
+    "remark": "测试：不带version批量"
+    # 注意：故意不传递 versions 参数
+}, tokens["weixiu"])
+check("批量省略 version 拦截: 不带 versions 全部 400 且保留原值",
+      br["code"] == 0 and br["data"]["failCount"] >= 1 and
+      all(rr.get("code") == 400 and rr.get("originalVersion") for rr in br["data"]["results"] if not rr["success"]),
+      f"成功={br['data']['successCount']} 失败={br['data']['failCount']} | 失败项均含 originalVersion")
+
 section("6. 正常流转 - 项目经理通过 001")
 s, d001_old = get(f"/approvals/{id001}", tokens["xiangmu"])
 old_ver = d001_old["data"]["version"]
@@ -268,10 +280,14 @@ section("8. 批量处理 - 维修主管批量推进")
 # 拿到所有待接单
 s, r = get("/approvals?status=pending_accept", tokens["weixiu"])
 pending_ids = [a["id"] for a in r["data"]["list"]]
+pending_versions = {}
+for a in r["data"]["list"]:
+    pending_versions[a["id"]] = a["version"]
 if pending_ids:
     s, br = post("/approvals/batch-process", {
         "ids": pending_ids, "to_status": "accepted",
-        "remark": "月底集中推进：批量接单"
+        "remark": "月底集中推进：批量接单",
+        "versions": pending_versions
     }, tokens["weixiu"])
     check(f"批量接单 {len(pending_ids)} 单", br["code"] == 0,
           f"总数={br['data']['total']} 成功={br['data']['successCount']} 失败={br['data']['failCount']}")
@@ -291,9 +307,17 @@ if id003_: mixed.append(id003_)
 if id004: mixed.append(id004)
 mixed = [x for x in mixed if x]
 if len(mixed) >= 2:
+    mixed_versions = {}
+    for a in _tmp["data"]["list"]:
+        if a["id"] in mixed:
+            mixed_versions[a["id"]] = a["version"]
+    # 先记录 002 原有异常数
+    s, d002_before = get(f"/approvals/{id002}", tokens["weixiu"])
+    ex_count_before = len(d002_before["data"].get("exceptions", []))
     s, br2 = post("/approvals/batch-process", {
         "ids": mixed, "to_status": "material_approved",
-        "remark": "月底集中推进：批量资料审核"
+        "remark": "月底集中推进：批量资料审核",
+        "versions": mixed_versions
     }, tokens["weixiu"])
     has_data = isinstance(br2, dict) and "data" in br2 and br2.get("code") == 0
     check("混合批量: 接口返回 200 且 code=0", has_data,
@@ -301,13 +325,31 @@ if len(mixed) >= 2:
     if has_data:
         check("混合批量: 逐条明细展示成功/失败", True,
               f"总数 {br2['data']['total']} | 成功 {br2['data']['successCount']} | 失败 {br2['data']['failCount']}")
+        check("混合批量: 失败项含原状态+原版本+责任人",
+              all(rr.get("originalStatus") and rr.get("originalVersion") and rr.get("responsible_name")
+                  for rr in br2["data"]["results"] if not rr["success"]),
+              f"失败项数={sum(1 for rr in br2['data']['results'] if not rr['success'])} 条均含口径字段")
         for rr in br2["data"]["results"]:
             mark = "✅ 成功" if rr["success"] else "❌ 失败"
             cat = rr.get("failureCategory", "")
             line = f"     - {rr.get('approval_no', '?')}: {mark} | {rr['message'][:90]}"
             if not rr["success"]:
                 line += f" | category={cat}"
+                line += f" | 原V{rr.get('originalVersion')} {rr.get('responsible_name','')}"
             print(line)
+        # 验证：批量失败后异常记录数量增加（每条失败写一条异常记录）
+        fail_count = br2['data']['failCount']
+        if fail_count > 0:
+            s, d002_after = get(f"/approvals/{id002}", tokens["weixiu"])
+            ex_count_after = len(d002_after["data"].get("exceptions", []))
+            check("混合批量: 失败单据异常记录增加（批量失败写异常）",
+                  ex_count_after > ex_count_before,
+                  f"002 异常数：{ex_count_before} → {ex_count_after}")
+            # 验证异常记录有版本口径
+            latest_ex = d002_after["data"]["exceptions"][0]
+            check("混合批量: 批量异常记录含版本口径(failure_tip/result/version)",
+                  latest_ex.get("version") is not None and latest_ex.get("failure_tip") is not None,
+                  f"最新异常：V{latest_ex.get('version')} failure_tip={str(latest_ex.get('failure_tip',''))[:40]} result={str(latest_ex.get('result',''))[:30]}")
 
 section("9. 到期预警 - 三队分离 + 逾期责任人")
 s, wr = get("/approvals/warnings/list", tokens["weixiu"])

@@ -767,6 +767,31 @@ app.post('/:id/audit-note', async (c) => {
   return c.json({ code: 0, data: getFullApproval(id), message: '备注添加成功' });
 });
 
+function writeBatchFailureException(user, approval, to_status, validate) {
+  const failureType = validate.code === 409 ? 'status_conflict'
+    : validate.code === 403 ? 'permission_denied'
+    : validate.overdue ? 'timeout'
+    : validate.message?.includes('材料') ? 'material_missing'
+    : validate.message?.includes('巡检') ? 'inspection_failed'
+    : 'validation_failed';
+  const resp = approval.current_handler || approval.created_by;
+  const respRole = resp === 'weixiu' ? 'auditor' : resp === 'xiangmu' ? 'reviewer' : 'registrar';
+  db.prepare(`
+    INSERT INTO exceptions
+    (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status,
+     failure_tip, result, version, from_version, to_version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    approval.id,
+    failureType,
+    validate.message || '批量处理失败',
+    resp, respRole, approval.status, to_status,
+    validate.tip || buildCorrectionTip(approval, failureType),
+    `批量拦截：${STATUS_FLOW[approval.status]?.label || approval.status} → ${STATUS_FLOW[to_status]?.label || to_status} 被拦截，原值保留`,
+    approval.version, approval.version, approval.version
+  );
+}
+
 app.post('/batch-process', async (c) => {
   const user = getCurrentUser(c);
   const body = await c.req.json();
@@ -796,22 +821,31 @@ app.post('/batch-process', async (c) => {
       continue;
     }
     try {
-      const expected_version = versionMap[numId] !== undefined ? versionMap[numId] : approval.version;
+      const expected_version = versionMap[numId];
       const validate = validateTransition(user, approval, {
         to_status,
         evidence: !!evidence,
         evidence_files: evidence_files || [],
-        expected_version, require_version: false
+        expected_version, require_version: true
       });
       if (!validate.ok) {
+        writeBatchFailureException(user, approval, to_status, validate);
+        const respUser = approval.current_handler || approval.created_by;
         results.push({
           id: numId, approval_no: approval.approval_no, success: false,
           code: validate.code, conflict: !!validate.conflict,
           originalStatus: approval.status, originalVersion: approval.version,
+          originalStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
           message: validate.message, tip: validate.tip,
+          responsible_person: respUser,
+          responsible_name: getRealName(respUser),
+          responsible_role: respUser === 'weixiu' ? 'auditor' : respUser === 'xiangmu' ? 'reviewer' : 'registrar',
+          responsible_role_name: respUser === 'weixiu' ? '维修主管' : respUser === 'xiangmu' ? '项目经理' : '客服管家',
           failureCategory: validate.code === 409 ? 'version_conflict'
             : validate.code === 403 ? 'permission'
-            : validate.code === 400 ? 'validation' : 'other'
+            : validate.code === 400 ? 'validation' : 'other',
+          overdue: !!validate.overdue,
+          overdueDays: validate.overdueDays || 0
         });
         continue;
       }
@@ -826,7 +860,9 @@ app.post('/batch-process', async (c) => {
         id: numId, approval_no: approval.approval_no, success: true,
         code: 0,
         previousStatus: approval.status, previousVersion: approval.version,
+        previousStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
         newStatus: to_status, newVersion: approval.version + 1,
+        newStatusLabel: STATUS_FLOW[to_status]?.label || to_status,
         message: `✅ 成功：「${STATUS_FLOW[approval.status]?.label}」→「${STATUS_FLOW[to_status]?.label}」（版本 V${approval.version}→V${approval.version + 1}）`,
         newHandler: updated.current_handler,
         newHandlerName: updated.handlerName
@@ -835,8 +871,12 @@ app.post('/batch-process', async (c) => {
       results.push({
         id: numId, approval_no: approval.approval_no, success: false, code: 500,
         originalStatus: approval.status, originalVersion: approval.version,
+        originalStatusLabel: STATUS_FLOW[approval.status]?.label || approval.status,
         conflict: e.message && e.message.includes('乐观锁'),
-        message: `事务异常：${e.message}`
+        message: `事务异常：${e.message}`,
+        responsible_person: approval.current_handler || approval.created_by,
+        responsible_name: getRealName(approval.current_handler || approval.created_by),
+        responsible_role: (approval.current_handler || approval.created_by) === 'weixiu' ? 'auditor' : 'registrar'
       });
     }
   }

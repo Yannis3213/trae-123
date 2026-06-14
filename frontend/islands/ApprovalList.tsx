@@ -46,12 +46,14 @@ export default function ApprovalListIsland() {
   const batchToStatus = async (status: string) => {
     if (selected.length === 0) { alert('请先选择审批单'); return; }
     const remark = prompt('请输入处理备注（可选）：') || '';
+    const versions: Record<number, number> = {};
+    list.forEach(a => { if (selected.includes(a.id)) versions[a.id] = a.version; });
     const res = await apiFetch('/approvals/batch-process', {
       method: 'POST',
-      body: JSON.stringify({ ids: selected, to_status: status, remark })
+      body: JSON.stringify({ ids: selected, to_status: status, remark, versions })
     });
     setMessage(res.message);
-    setTimeout(() => setMessage(''), 4000);
+    setTimeout(() => setMessage(''), 5000);
     setSelected([]);
     loadData();
   };
@@ -193,6 +195,7 @@ export default function ApprovalListIsland() {
                           <th style={thStyle}>装修类型</th>
                           <th style={thStyle}>期限</th>
                           <th style={thStyle}>状态</th>
+                          <th style={thStyle}>版本</th>
                           <th style={thStyle}>预警</th>
                           <th style={thStyle}>截止时间</th>
                           <th style={thStyle}>操作</th>
@@ -208,6 +211,7 @@ export default function ApprovalListIsland() {
                             <td style={tdStyle}>{a.decoration_type}</td>
                             <td style={tdStyle}>{a.start_date} ~ {a.end_date}</td>
                             <td style={tdStyle}><StatusBadge status={a.status} /></td>
+                            <td style={{ ...tdStyle, fontFamily: 'monospace', color: '#64748b', fontSize: 12 }}>V{a.version}</td>
                             <td style={tdStyle}><WarningBadge level={a.warning_level} /></td>
                             <td style={tdStyle}>{formatDate(a.deadline)}</td>
                             <td style={tdStyle}>
