@@ -30,11 +30,12 @@ func Register(e *echo.Echo) {
 	importGroup.POST("/batch", handlers.ImportBatch)
 	importGroup.GET("/batches", handlers.ListImportBatches)
 	importGroup.GET("/batches/:id", handlers.GetImportBatchDetail)
+	importGroup.POST("/retry/:id", handlers.RetryImportBatch)
 
 	batch := api.Group("/batch")
 	batch.Use(middleware.AuthMiddleware)
 	batch.POST("/process", handlers.BatchProcess)
-	batch.POST("/retry/:id", handlers.BatchProcess)
+	batch.POST("/retry/:id", handlers.RetryBatchProcess)
 	batch.GET("/audit-log", handlers.GetBatchAuditLog)
 
 	audit := api.Group("/audit")

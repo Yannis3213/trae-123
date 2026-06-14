@@ -282,7 +282,7 @@ func BatchProcess(c echo.Context) error {
 
 func GetBatchAuditLog(c echo.Context) error {
 	rows, err := db.DB.Query(`
-		SELECT id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at
+		SELECT id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, retry_source_id, remark, created_at
 		FROM batch_audit_log ORDER BY created_at DESC
 	`)
 	if err != nil {
@@ -294,21 +294,23 @@ func GetBatchAuditLog(c echo.Context) error {
 	for rows.Next() {
 		var id, action, operatorID, operatorName, operatorRole string
 		var totalCount, successCount, failedCount int
-		var remark sql.NullString
+		var retrySourceID, remark sql.NullString
 		var createdAt time.Time
-		rows.Scan(&id, &action, &operatorID, &operatorName, &operatorRole, &totalCount, &successCount, &failedCount, &remark, &createdAt)
+		rows.Scan(&id, &action, &operatorID, &operatorName, &operatorRole, &totalCount, &successCount, &failedCount, &retrySourceID, &remark, &createdAt)
 		r := remark.String
+		rsid := retrySourceID.String
 		logs = append(logs, map[string]interface{}{
-			"id":            id,
-			"action":        action,
-			"operator_id":   operatorID,
-			"operator_name": operatorName,
-			"operator_role": operatorRole,
-			"total_count":   totalCount,
-			"success_count": successCount,
-			"failed_count":  failedCount,
-			"remark":        r,
-			"created_at":    createdAt,
+			"id":               id,
+			"action":           action,
+			"operator_id":      operatorID,
+			"operator_name":    operatorName,
+			"operator_role":    operatorRole,
+			"total_count":      totalCount,
+			"success_count":    successCount,
+			"failed_count":     failedCount,
+			"retry_source_id":  rsid,
+			"remark":           r,
+			"created_at":       createdAt,
 		})
 	}
 	return c.JSON(http.StatusOK, models.SuccessResponse(logs))
@@ -317,7 +319,7 @@ func GetBatchAuditLog(c echo.Context) error {
 func addBatchAuditLogTx(tx *sql.Tx, action string, user *models.User, total, success, failed int, remark string) {
 	_, _ = tx.Exec(`
 		INSERT INTO batch_audit_log
-		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "bal_"+uuid.New().String()[:8], action, user.ID, user.Name, user.Role, total, success, failed, remark, time.Now())
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, retry_source_id, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, "bal_"+uuid.New().String()[:8], action, user.ID, user.Name, user.Role, total, success, failed, "", remark, time.Now())
 }

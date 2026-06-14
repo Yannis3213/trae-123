@@ -97,6 +97,7 @@ export interface ImportBatch {
   failed_count: number
   imported_by: string
   imported_at: string
+  retry_source_id?: string
   remark: string
 }
 
@@ -106,6 +107,9 @@ export interface ImportResult {
   success: boolean
   error_code?: string
   message?: string
+  retry_batch_id?: string
+  original_result_id?: string
+  original_error?: string
 }
 
 export interface BatchProcessResult {
@@ -114,6 +118,7 @@ export interface BatchProcessResult {
   success: boolean
   error_code?: string
   message?: string
+  original_error?: string
 }
 
 export interface ApiResponse<T> {

@@ -280,7 +280,7 @@ func saveImportResultTx(tx *sql.Tx, batchID string, r models.ImportResult) {
 		em = r.Message
 	}
 	_, _ = tx.Exec(`
-		INSERT INTO import_batch_results (id, batch_id, order_no, row_num, success, error_code, message, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO import_batch_results (id, batch_id, order_no, row_num, success, error_code, message, retry_batch_id, original_result_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?)
 	`, "ir_"+uuid.New().String()[:8], batchID, r.OrderNo, r.RowNum, suc, ec, em, time.Now())
 }

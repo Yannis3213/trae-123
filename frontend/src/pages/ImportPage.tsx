@@ -54,6 +54,8 @@ export default function ImportPage({ user, refreshKey }: Props) {
   const [viewingBatch, setViewingBatch] = useState<ImportBatch | null>(null)
   const [viewResults, setViewResults] = useState<ImportResult[]>([])
 
+  const [retrying, setRetrying] = useState<string | null>(null)
+
   const loadBatches = async () => {
     setLoading(true)
     try {
@@ -119,6 +121,33 @@ export default function ImportPage({ user, refreshKey }: Props) {
       }
     } catch (err) {
       console.error(err)
+    }
+  }
+
+  const handleRetryImport = async (batchId: string) => {
+    setRetrying(batchId)
+    setError('')
+    setSuccess('')
+    try {
+      const res = await importApi.retryFailed(batchId)
+      if (res.code === 0) {
+        const retryBatch = res.data.batch
+        const failedCount = res.data.results.filter((r: ImportResult) => !r.success).length
+        const successCount = res.data.results.filter((r: ImportResult) => r.success).length
+        setSuccess(`重试完成：成功 ${successCount} 条，失败 ${failedCount} 条（新批次: ${retryBatch.batch_no}）`)
+        setLastBatch(retryBatch)
+        setLastResults(res.data.results)
+        loadBatches()
+        if (viewingBatch && viewingBatch.id === batchId) {
+          viewBatchDetail(viewingBatch)
+        }
+      } else {
+        setError(res.message || '重试失败')
+      }
+    } catch (err: any) {
+      setError(err.message || '重试请求失败')
+    } finally {
+      setRetrying(null)
     }
   }
 
@@ -189,6 +218,16 @@ export default function ImportPage({ user, refreshKey }: Props) {
             <div key={idx} className={`batch-result ${r.success ? 'success' : 'failed'}`}>
               <strong>{r.order_no}</strong>:
               {r.success ? ' 导入成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.message}`}
+              {!r.success && lastBatch && (
+                <button
+                  className="btn btn-secondary"
+                  style={{ marginLeft: '8px', padding: '2px 8px', fontSize: '11px' }}
+                  disabled={retrying === lastBatch.id}
+                  onClick={() => lastBatch && handleRetryImport(lastBatch.id)}
+                >
+                  {retrying === lastBatch.id ? '重试中...' : '重试失败项'}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -232,6 +271,16 @@ export default function ImportPage({ user, refreshKey }: Props) {
                     <button className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => viewBatchDetail(b)}>
                       查看详情
                     </button>
+                    {b.failed_count > 0 && (
+                      <button
+                        className="btn btn-primary"
+                        style={{ marginLeft: '4px', padding: '4px 10px', fontSize: '12px' }}
+                        disabled={retrying === b.id}
+                        onClick={() => handleRetryImport(b.id)}
+                      >
+                        {retrying === b.id ? '重试中...' : '重试失败项'}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -275,6 +324,21 @@ export default function ImportPage({ user, refreshKey }: Props) {
                 <div key={idx} className={`batch-result ${r.success ? 'success' : 'failed'}`}>
                   <strong>{r.order_no}</strong>:
                   {r.success ? ' 导入成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.message}`}
+                  {r.original_error && (
+                    <span style={{ marginLeft: '8px', fontSize: '11px', color: '#9ca3af' }}>
+                      (原失败: {r.original_error})
+                    </span>
+                  )}
+                  {!r.success && viewingBatch && (
+                    <button
+                      className="btn btn-secondary"
+                      style={{ marginLeft: '8px', padding: '2px 8px', fontSize: '11px' }}
+                      disabled={retrying === viewingBatch.id}
+                      onClick={() => viewingBatch && handleRetryImport(viewingBatch.id)}
+                    >
+                      {retrying === viewingBatch.id ? '重试中...' : '重试'}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

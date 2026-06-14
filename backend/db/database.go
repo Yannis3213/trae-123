@@ -137,6 +137,8 @@ func createTables() error {
 			success INTEGER NOT NULL,
 			error_code TEXT,
 			message TEXT,
+			retry_batch_id TEXT,
+			original_result_id TEXT,
 			created_at DATETIME NOT NULL,
 			FOREIGN KEY (batch_id) REFERENCES import_batches(id) ON DELETE CASCADE
 		)`,
@@ -149,6 +151,7 @@ func createTables() error {
 			total_count INTEGER NOT NULL DEFAULT 0,
 			success_count INTEGER NOT NULL DEFAULT 0,
 			failed_count INTEGER NOT NULL DEFAULT 0,
+			retry_source_id TEXT,
 			remark TEXT,
 			created_at DATETIME NOT NULL
 		)`,
@@ -713,6 +716,88 @@ func seedDemoData() error {
 		4, 3, 1,
 		"批量接单：3条成功1条因越权被拒绝（UNAUTHORIZED）",
 		now.Add(-15*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO import_batches
+		(id, batch_no, source, file_name, total_count, success_count, failed_count, imported_by, imported_at, remark)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"ib_retry_1", "RETRY20250115001", "retry", "1月15日直播售后台账-重试.xlsx",
+		2, 1, 1,
+		"张登记", now.Add(-3*time.Hour),
+		"重试批次：来源于 BATCH20250115001 的 2 条失败项，1条补正后成功1条仍失败",
+	)
+	if err != nil {
+		return err
+	}
+
+	retryResults := []struct {
+		ID                string
+		BatchID           string
+		OrderNo           string
+		RowNum            int
+		Success           int
+		ErrorCode         string
+		Message           string
+		RetryBatchID      string
+		OriginalResultID  string
+		CreatedAt         time.Time
+	}{
+		{
+			"ibr_retry_1", "ib_retry_1", "AS20250115004", 1,
+			1, "", "重试导入成功：已补充退款金额和买家ID",
+			"ib_partial_1", "ibr_4", now.Add(-3*time.Hour + 5*time.Minute),
+		},
+		{
+			"ibr_retry_2", "ib_retry_1", "AS20250101001", 2,
+			0, "duplicate", "重试导入仍失败：订单号 AS20250101001 依然存在，无法覆盖",
+			"ib_partial_1", "ibr_5", now.Add(-3*time.Hour + 5*time.Minute),
+		},
+	}
+
+	for _, br := range retryResults {
+		_, err := DB.Exec(`
+			INSERT INTO import_batch_results
+			(id, batch_id, order_no, row_num, success, error_code, message, retry_batch_id, original_result_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, br.ID, br.BatchID, br.OrderNo, br.RowNum, br.Success, br.ErrorCode, br.Message,
+			br.RetryBatchID, br.OriginalResultID, br.CreatedAt)
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO batch_audit_log
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, retry_source_id, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"bal_retry_import_1", "retry_import",
+		"u_registrar", "张登记", "registrar",
+		2, 1, 1,
+		"ib_partial_1",
+		"重试导入：来源于批次 BATCH20250115001 的2条失败项，1条补正成功1条仍重复",
+		now.Add(-3*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO batch_audit_log
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, retry_source_id, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"bal_retry_review_1", "retry_review",
+		"u_reviewer", "王复核", "reviewer",
+		1, 0, 1,
+		"bal_review_1",
+		"重试复核：来源于批次复核日志 bal_review_1 的1条缺证据失败项，仍缺证据",
+		now.Add(-1*time.Hour),
 	)
 	if err != nil {
 		return err

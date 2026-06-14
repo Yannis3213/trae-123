@@ -21,6 +21,8 @@ export default function BatchProcess({ user, refreshKey }: Props) {
   const [auditLog, setAuditLog] = useState<any[]>([])
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  const [retryAuditLogId, setRetryAuditLogId] = useState<string>('')
   const [tab, setTab] = useState<'process' | 'audit'>('process')
 
   const allEvidenceOptions = [
@@ -101,7 +103,11 @@ export default function BatchProcess({ user, refreshKey }: Props) {
         setResults(res.data)
         const successCount = res.data.filter(r => r.success).length
         setSuccess(`批量处理完成：成功 ${successCount} 条，失败 ${res.data.length - successCount} 条`)
-        loadAuditLog()
+        const logRes = await batchApi.auditLog()
+        if (logRes.code === 0 && logRes.data.length > 0) {
+          setAuditLog(logRes.data)
+          setRetryAuditLogId(logRes.data[0].id)
+        }
         localStorage.removeItem('batchSelectedIds')
         localStorage.removeItem('batchSelectedVersions')
       } else {
@@ -116,6 +122,67 @@ export default function BatchProcess({ user, refreshKey }: Props) {
 
   const goBackToList = () => {
     window.location.hash = '#/orders'
+  }
+
+  const handleRetryFailed = async () => {
+    if (!results || !retryAuditLogId) return
+    const failedResults = results.filter(r => !r.success)
+    if (failedResults.length === 0) return
+
+    setRetrying(true)
+    setError('')
+    setSuccess('')
+    try {
+      const res = await batchApi.retryFailed(retryAuditLogId, {
+        action,
+        order_ids: failedResults.map(r => r.order_id),
+        version_map: versionMap,
+        evidence_files: evidenceFiles.length > 0 ? evidenceFiles : undefined,
+        remark: remark || undefined
+      })
+      if (res.code === 0) {
+        setResults(res.data)
+        const retrySuccess = res.data.filter(r => r.success).length
+        setSuccess(`重试完成：成功 ${retrySuccess} 条，失败 ${res.data.length - retrySuccess} 条`)
+        loadAuditLog()
+        loadOrderDetails(selectedIds)
+      } else {
+        setError(res.message || '重试失败')
+      }
+    } catch (err: any) {
+      setError(err.message || '重试请求失败')
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  const handleRetryFromAudit = async (log: any) => {
+    setRetryAuditLogId(log.id)
+    setRetrying(true)
+    setError('')
+    setSuccess('')
+    try {
+      const actionType = log.action.replace('retry_', '') as 'accept' | 'process' | 'review'
+      const res = await batchApi.retryFailed(log.id, {
+        action: actionType,
+        order_ids: [],
+        version_map: {},
+        evidence_files: evidenceFiles.length > 0 ? evidenceFiles : undefined,
+        remark: `从审计记录重试: ${log.remark || ''}`
+      })
+      if (res.code === 0) {
+        setResults(res.data)
+        const retrySuccess = res.data.filter(r => r.success).length
+        setSuccess(`重试完成：成功 ${retrySuccess} 条，失败 ${res.data.length - retrySuccess} 条`)
+        loadAuditLog()
+      } else {
+        setError(res.message || '重试失败')
+      }
+    } catch (err: any) {
+      setError(err.message || '重试请求失败')
+    } finally {
+      setRetrying(false)
+    }
   }
 
   const clearSelection = () => {
@@ -258,11 +325,26 @@ export default function BatchProcess({ user, refreshKey }: Props) {
                     <span className="badge badge-returned" style={{ marginLeft: '4px' }}>失败 {results.filter(r => !r.success).length}</span>
                   </span>
                 </div>
+                {results.some(r => !r.success) && (
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: '4px 12px', fontSize: '12px' }}
+                    disabled={retrying}
+                    onClick={handleRetryFailed}
+                  >
+                    {retrying ? '重试中...' : '重试失败项'}
+                  </button>
+                )}
               </div>
               {results.map((r, idx) => (
                 <div key={idx} className={`batch-result ${r.success ? 'success' : 'failed'}`}>
                   <strong>{r.order_no}</strong> (ID: {r.order_id}):
                   {r.success ? ' 处理成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.message}`}
+                  {r.original_error && (
+                    <span style={{ marginLeft: '8px', fontSize: '11px', color: '#9ca3af' }}>
+                      (原失败: {r.original_error})
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -287,7 +369,9 @@ export default function BatchProcess({ user, refreshKey }: Props) {
                   <th>操作类型</th>
                   <th>数量</th>
                   <th>成功/失败</th>
+                  <th>重试来源</th>
                   <th>备注</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -307,6 +391,10 @@ export default function BatchProcess({ user, refreshKey }: Props) {
                       {log.action === 'process' && '批量核验'}
                       {log.action === 'review' && '批量复核'}
                       {log.action === 'import' && '批量导入'}
+                      {log.action === 'retry_import' && '重试导入'}
+                      {log.action === 'retry_accept' && '重试接单'}
+                      {log.action === 'retry_process' && '重试核验'}
+                      {log.action === 'retry_review' && '重试复核'}
                     </td>
                     <td>{log.total_count}</td>
                     <td>
@@ -314,7 +402,20 @@ export default function BatchProcess({ user, refreshKey }: Props) {
                       /
                       <span style={{ color: '#dc2626' }}>{log.failed_count}</span>
                     </td>
-                    <td>{log.remark || '-'}</td>
+                    <td>{log.retry_source_id || '-'}</td>
+                    <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{log.remark || '-'}</td>
+                    <td>
+                      {log.failed_count > 0 && (
+                        <button
+                          className="btn btn-secondary"
+                          style={{ padding: '2px 8px', fontSize: '11px' }}
+                          disabled={retrying}
+                          onClick={() => handleRetryFromAudit(log)}
+                        >
+                          重试失败项
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

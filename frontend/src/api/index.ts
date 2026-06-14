@@ -117,7 +117,12 @@ export const importApi = {
   batchDetail: (batchId: string): Promise<ApiResponse<{
     batch: ImportBatch
     results: ImportResult[]
-  }>> => request.get(`/import/batches/${batchId}`)
+  }>> => request.get(`/import/batches/${batchId}`),
+
+  retryFailed: (batchId: string): Promise<ApiResponse<{
+    batch: ImportBatch
+    results: ImportResult[]
+  }>> => request.post(`/import/retry/${batchId}`)
 }
 
 export const batchApi = {
@@ -130,8 +135,14 @@ export const batchApi = {
   }): Promise<ApiResponse<BatchProcessResult[]>> =>
     request.post('/batch/process', data),
 
-  retryFailed: (batchId: string): Promise<ApiResponse<BatchProcessResult[]>> =>
-    request.post(`/batch/retry/${batchId}`),
+  retryFailed: (auditLogId: string, data: {
+    action: 'accept' | 'process' | 'review'
+    order_ids: string[]
+    version_map: Record<string, number>
+    evidence_files?: string[]
+    remark?: string
+  }): Promise<ApiResponse<BatchProcessResult[]>> =>
+    request.post(`/batch/retry/${auditLogId}`, data),
 
   auditLog: (): Promise<ApiResponse<any[]>> =>
     request.get('/batch/audit-log')

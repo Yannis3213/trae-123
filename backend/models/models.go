@@ -123,32 +123,37 @@ type ExceptionReason struct {
 }
 
 type ImportBatch struct {
-	ID           string    `json:"id"`
-	BatchNo      string    `json:"batch_no"`
-	Source       string    `json:"source"`
-	FileName     string    `json:"file_name"`
-	TotalCount   int       `json:"total_count"`
-	SuccessCount int       `json:"success_count"`
-	FailedCount  int       `json:"failed_count"`
-	ImportedBy   string    `json:"imported_by"`
-	ImportedAt   time.Time `json:"imported_at"`
-	Remark       string    `json:"remark"`
+	ID              string    `json:"id"`
+	BatchNo         string    `json:"batch_no"`
+	Source          string    `json:"source"`
+	FileName        string    `json:"file_name"`
+	TotalCount      int       `json:"total_count"`
+	SuccessCount    int       `json:"success_count"`
+	FailedCount     int       `json:"failed_count"`
+	ImportedBy      string    `json:"imported_by"`
+	ImportedAt      time.Time `json:"imported_at"`
+	RetrySourceID   string    `json:"retry_source_id,omitempty"`
+	Remark          string    `json:"remark"`
 }
 
 type ImportResult struct {
-	OrderNo   string  `json:"order_no"`
-	RowNum    int     `json:"row_num"`
-	Success   bool    `json:"success"`
-	ErrorCode *string `json:"error_code,omitempty"`
-	Message   *string `json:"message,omitempty"`
+	OrderNo          string  `json:"order_no"`
+	RowNum           int     `json:"row_num"`
+	Success          bool    `json:"success"`
+	ErrorCode        *string `json:"error_code,omitempty"`
+	Message          *string `json:"message,omitempty"`
+	RetryBatchID     string  `json:"retry_batch_id,omitempty"`
+	OriginalResultID string  `json:"original_result_id,omitempty"`
+	OriginalError    string  `json:"original_error,omitempty"`
 }
 
 type BatchProcessResult struct {
-	OrderID   string  `json:"order_id"`
-	OrderNo   string  `json:"order_no"`
-	Success   bool    `json:"success"`
-	ErrorCode *string `json:"error_code,omitempty"`
-	Message   *string `json:"message,omitempty"`
+	OrderID          string  `json:"order_id"`
+	OrderNo          string  `json:"order_no"`
+	Success          bool    `json:"success"`
+	ErrorCode        *string `json:"error_code,omitempty"`
+	Message          *string `json:"message,omitempty"`
+	OriginalError    string  `json:"original_error,omitempty"`
 }
 
 type ApiResponse struct {
