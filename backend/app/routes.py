@@ -33,7 +33,8 @@ from .auth import (
 from .utils import (
     calculate_warning_level, advance_node, get_next_handler_for_role,
     get_role_visible_orders, create_exception_record, enrich_order_with_warning,
-    is_correction_complete, resolve_all_exceptions, get_required_attachments_for_node
+    is_correction_complete, resolve_all_exceptions, get_required_attachments_for_node,
+    is_order_visible_to_user
 )
 
 
@@ -183,6 +184,9 @@ async def get_order_detail(
 
     if not order:
         raise HTTPException(status_code=404, detail="冷链出库单不存在")
+
+    if not is_order_visible_to_user(db, order, user.role, user.full_name):
+        raise PermissionDeniedException("您无权访问此冷链出库单")
 
     order = enrich_order_with_warning(order)
 
@@ -398,13 +402,14 @@ async def transition_order(
         next_handler = data.next_handler or get_next_handler_for_role(user.role)
         order.current_handler = next_handler
         
-        resolve_all_exceptions(db, order.id, user.full_name)
+        resolve_all_exceptions(db, order.id, user.full_name, data.correction_note)
         order.exception_tag = None
         order.exception_reason = None
         
+        correction_text = f"，补正说明：{data.correction_note}" if data.correction_note else ""
         audit_remark = AuditRemark(
             order_id=order.id,
-            remark=f"派发至 {next_handler} 处理，补正完成，异常已解决",
+            remark=f"派发至 {next_handler} 处理，补正完成，异常已解决{correction_text}",
             created_by=user.full_name,
             created_by_role=user.role
         )
@@ -436,11 +441,12 @@ async def transition_order(
         order.current_handler = None
         order.exception_tag = None
         order.exception_reason = None
-        resolve_all_exceptions(db, order.id, user.full_name)
+        resolve_all_exceptions(db, order.id, user.full_name, data.correction_note)
         
+        correction_text = f"补正说明：{data.correction_note}。" if data.correction_note else ""
         audit_remark = AuditRemark(
             order_id=order.id,
-            remark=f"复核通过，单据关闭。{data.processing_result or ''}",
+            remark=f"复核通过，单据关闭。{correction_text}{data.processing_result or ''}",
             created_by=user.full_name,
             created_by_role=user.role
         )
@@ -466,7 +472,8 @@ async def transition_order(
         handler_role=user.role,
         result=data.processing_result,
         return_reason=data.return_reason,
-        processing_result=data.processing_result
+        processing_result=data.processing_result,
+        exception_tag=order.exception_tag if data.exception_tag or data.return_reason else None
     )
     order.processing_records.append(record)
 
@@ -572,6 +579,8 @@ async def batch_process_orders(
             error_messages.append("单据已逾期，必须先退回补正，不能直接推进")
 
         if error_messages:
+            error_detail = "; ".join(error_messages)
+
             if item.return_reason:
                 order.exception_tag = ExceptionTag.RETURN_CORRECTION
                 order.exception_reason = item.return_reason
@@ -589,11 +598,45 @@ async def batch_process_orders(
                     handler=user.full_name,
                     handler_role=user.role,
                     return_reason=item.return_reason,
-                    result=f"批量处理失败，原因: {'; '.join(error_messages)}"
+                    exception_tag=ExceptionTag.RETURN_CORRECTION,
+                    result=f"批量处理失败，原因: {error_detail}"
                 )
                 order.processing_records.append(record)
+
+                audit_remark = AuditRemark(
+                    order_id=order.id,
+                    remark=f"批量退回补正，原因：{item.return_reason}。拦截原因：{error_detail}",
+                    created_by=user.full_name,
+                    created_by_role=user.role
+                )
+                order.audit_remarks.append(audit_remark)
+
                 order.status = OrderStatus.PENDING_ASSIGNMENT
                 order.current_handler = None
+                order.version += 1
+                db.commit()
+                db.refresh(order)
+            else:
+                record = ProcessingRecord(
+                    order_id=order.id,
+                    node=order.current_node,
+                    action="批量处理拦截",
+                    from_status=order.status,
+                    to_status=order.status,
+                    handler=user.full_name,
+                    handler_role=user.role,
+                    result=f"批量处理被拦截，原因: {error_detail}"
+                )
+                order.processing_records.append(record)
+
+                audit_remark = AuditRemark(
+                    order_id=order.id,
+                    remark=f"批量处理被拦截：{error_detail}",
+                    created_by=user.full_name,
+                    created_by_role=user.role
+                )
+                order.audit_remarks.append(audit_remark)
+
                 order.version += 1
                 db.commit()
                 db.refresh(order)
@@ -641,13 +684,14 @@ async def batch_process_orders(
             next_handler = item.next_handler or get_next_handler_for_role(user.role)
             order.current_handler = next_handler
             
-            resolve_all_exceptions(db, order.id, user.full_name)
+            resolve_all_exceptions(db, order.id, user.full_name, item.correction_note)
             order.exception_tag = None
             order.exception_reason = None
             
+            correction_text = f"，补正说明：{item.correction_note}" if item.correction_note else ""
             audit_remark = AuditRemark(
                 order_id=order.id,
-                remark=f"批量派发至 {next_handler} 处理，补正完成，异常已解决",
+                remark=f"批量派发至 {next_handler} 处理，补正完成，异常已解决{correction_text}",
                 created_by=user.full_name,
                 created_by_role=user.role
             )
@@ -671,11 +715,12 @@ async def batch_process_orders(
             order.current_handler = None
             order.exception_tag = None
             order.exception_reason = None
-            resolve_all_exceptions(db, order.id, user.full_name)
+            resolve_all_exceptions(db, order.id, user.full_name, item.correction_note)
             
+            correction_text = f"补正说明：{item.correction_note}。" if item.correction_note else ""
             audit_remark = AuditRemark(
                 order_id=order.id,
-                remark=f"批量复核通过，单据关闭。{item.processing_result or ''}",
+                remark=f"批量复核通过，单据关闭。{correction_text}{item.processing_result or ''}",
                 created_by=user.full_name,
                 created_by_role=user.role
             )
@@ -693,7 +738,8 @@ async def batch_process_orders(
             handler_role=user.role,
             result=item.processing_result,
             return_reason=item.return_reason,
-            processing_result=item.processing_result
+            processing_result=item.processing_result,
+            exception_tag=order.exception_tag if item.exception_tag or item.return_reason else None
         )
         order.processing_records.append(record)
 
@@ -741,6 +787,9 @@ async def upload_attachment(
 
     if not order:
         raise HTTPException(status_code=404, detail="冷链出库单不存在")
+
+    if not is_order_visible_to_user(db, order, user.role, user.full_name):
+        raise PermissionDeniedException("您无权操作此冷链出库单")
 
     if order.status == OrderStatus.CLOSED:
         raise HTTPException(status_code=400, detail="已关闭的单据不能上传附件")
@@ -805,10 +854,14 @@ async def add_audit_remark(
     if not order:
         raise HTTPException(status_code=404, detail="冷链出库单不存在")
 
+    if not is_order_visible_to_user(db, order, user.role, user.full_name):
+        raise PermissionDeniedException("您无权操作此冷链出库单")
+
     remark = AuditRemark(
         order_id=order_id,
         remark=data.remark,
-        created_by=user.full_name
+        created_by=user.full_name,
+        created_by_role=user.role
     )
 
     db.add(remark)

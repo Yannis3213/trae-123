@@ -124,6 +124,8 @@ class ExceptionReasonResponse(ExceptionReasonBase):
     created_at: datetime
     resolved: bool
     resolved_at: Optional[datetime] = None
+    resolved_by: Optional[str] = None
+    correction_note: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -189,6 +191,7 @@ class OrderTransitionRequest(BaseModel):
     next_handler: Optional[str] = None
     exception_tag: Optional[ExceptionTag] = None
     exception_reason: Optional[str] = None
+    correction_note: Optional[str] = None
 
 
 class BatchProcessingItem(BaseModel):
@@ -201,6 +204,7 @@ class BatchProcessingItem(BaseModel):
     next_handler: Optional[str] = None
     exception_tag: Optional[ExceptionTag] = None
     exception_reason: Optional[str] = None
+    correction_note: Optional[str] = None
 
 
 class BatchProcessingRequest(BaseModel):

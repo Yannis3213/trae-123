@@ -8,7 +8,7 @@ from app.database import engine, SessionLocal
 from app.models import (
     Base, User, Role, ColdChainOutboundOrder, OrderStatus,
     Priority, ProcessingNode, ExceptionTag, Attachment,
-    ProcessingRecord, AuditRemark
+    ProcessingRecord, AuditRemark, ExceptionReason
 )
 from app.auth import get_password_hash
 from app.config import settings
@@ -164,6 +164,19 @@ def create_normal_flow_order(db, creator_name):
     )
     db.add_all([audit1, audit2])
 
+    resolved_exception = ExceptionReason(
+        order_id=order.id,
+        exception_tag=ExceptionTag.MISSING_DOCUMENTS,
+        reason="最初创建时缺少质检报告",
+        node=ProcessingNode.OUTBOUND_REVIEW,
+        reported_by=creator_name,
+        resolved=True,
+        resolved_by=creator_name,
+        resolved_at=datetime.now() - timedelta(hours=2),
+        correction_note="已联系质检部门补充上传质检报告，产品质量合格"
+    )
+    db.add(resolved_exception)
+
     db.commit()
     print(f"  ✓ 创建单据: {order.order_no}")
     print(f"    - 状态: {order.status.value}")
@@ -224,7 +237,6 @@ def create_missing_documents_order(db, creator_name):
     )
     db.add_all([record1, record2])
 
-    from app.models import ExceptionReason
     exception = ExceptionReason(
         order_id=order.id,
         exception_tag=ExceptionTag.MISSING_DOCUMENTS,
@@ -316,7 +328,6 @@ def create_overdue_order(db, creator_name):
     )
     db.add_all([record1, record2, record3])
 
-    from app.models import ExceptionReason
     exception = ExceptionReason(
         order_id=order.id,
         exception_tag=ExceptionTag.OVERDUE,
@@ -419,7 +430,6 @@ def create_return_correction_order(db, creator_name):
     )
     db.add_all([record1, record2, record3])
 
-    from app.models import ExceptionReason
     exception1 = ExceptionReason(
         order_id=order.id,
         exception_tag=ExceptionTag.RETURN_CORRECTION,

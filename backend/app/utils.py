@@ -101,7 +101,8 @@ def has_unresolved_exceptions(db: Session, order_id: int) -> bool:
     return count > 0
 
 
-def resolve_all_exceptions(db: Session, order_id: int, resolved_by: str):
+def resolve_all_exceptions(db: Session, order_id: int, resolved_by: str, correction_note: str = None):
+    from datetime import datetime
     exceptions = db.query(ExceptionReason).filter(
         and_(
             ExceptionReason.order_id == order_id,
@@ -111,7 +112,9 @@ def resolve_all_exceptions(db: Session, order_id: int, resolved_by: str):
     for e in exceptions:
         e.resolved = True
         e.resolved_by = resolved_by
-        e.resolved_at = date.today()
+        e.resolved_at = datetime.now()
+        if correction_note:
+            e.correction_note = correction_note
 
 
 def get_required_attachments_for_node(node: ProcessingNode) -> list:
@@ -152,3 +155,26 @@ def is_correction_complete(db: Session, order: ColdChainOutboundOrder) -> Tuple[
         return False, f"补正未完成，缺少必填附件：{', '.join(missing)}"
     
     return True, ""
+
+
+def is_order_visible_to_user(
+    db: Session,
+    order: ColdChainOutboundOrder,
+    user_role: Role,
+    user_name: str
+) -> bool:
+    if user_role == Role.WAREHOUSE_KEEPER:
+        return order.status == OrderStatus.PENDING_ASSIGNMENT
+    elif user_role == Role.TEMP_CONTROL_SUPERVISOR:
+        return (
+            order.status == OrderStatus.PROCESSING
+            and order.current_handler == user_name
+            and order.current_node != ProcessingNode.RECEIPT_WRITEBACK
+        )
+    elif user_role == Role.WAREHOUSE_MANAGER:
+        return (
+            order.status == OrderStatus.PROCESSING
+            and order.current_handler == user_name
+            and order.current_node == ProcessingNode.RECEIPT_WRITEBACK
+        )
+    return False

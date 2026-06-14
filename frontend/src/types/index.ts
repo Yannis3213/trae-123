@@ -62,6 +62,7 @@ export interface AuditRemark {
   order_id: number;
   remark: string;
   created_by: string;
+  created_by_role?: Role;
   created_at: string;
 }
 
@@ -75,6 +76,8 @@ export interface ExceptionReason {
   created_at: string;
   resolved: boolean;
   resolved_at?: string;
+  resolved_by?: string;
+  correction_note?: string;
 }
 
 export interface ColdChainOutboundOrder {
@@ -116,6 +119,7 @@ export interface OrderTransitionRequest {
   next_handler?: string;
   exception_tag?: ExceptionTag;
   exception_reason?: string;
+  correction_note?: string;
 }
 
 export interface BatchProcessingItem {
@@ -128,6 +132,7 @@ export interface BatchProcessingItem {
   next_handler?: string;
   exception_tag?: ExceptionTag;
   exception_reason?: string;
+  correction_note?: string;
 }
 
 export interface BatchProcessingRequest {

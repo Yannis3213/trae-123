@@ -37,6 +37,7 @@ export default component$(() => {
   const processingResult = useSignal('');
   const returnReason = useSignal('');
   const nextHandler = useSignal('');
+  const correctionNote = useSignal('');
 
   const attachmentNode = useSignal<ProcessingNode>('出库复核');
   const isRequiredAttachment = useSignal(true);
@@ -72,6 +73,7 @@ export default component$(() => {
     processingResult.value = '';
     returnReason.value = '';
     nextHandler.value = '';
+    correctionNote.value = '';
     showActionModal.value = true;
   });
 
@@ -112,6 +114,7 @@ export default component$(() => {
         processing_result: processingResult.value || undefined,
         return_reason: returnReason.value || undefined,
         next_handler: nextHandler.value || undefined,
+        correction_note: correctionNote.value || undefined,
       };
 
       const result = await ordersApi.transition(request);
@@ -643,7 +646,34 @@ export default component$(() => {
                         {e.resolved ? '已解决' : '未解决'}
                       </span>
                     </div>
-                    <div style={{ marginTop: '8px' }}>{e.reason}</div>
+                    <div style={{ marginTop: '8px' }}>
+                      <div><strong>异常原因：</strong>{e.reason}</div>
+                    </div>
+                    {e.resolved && (
+                      <div
+                        style={{
+                          marginTop: '8px',
+                          padding: '8px',
+                          backgroundColor: '#ffffff',
+                          borderRadius: '4px',
+                          border: '1px solid #d9d9d9',
+                        }}
+                      >
+                        <div class="text-sm text-gray">
+                          {e.resolved_by && <span>解决人：{e.resolved_by}</span>}
+                          {e.resolved_at && (
+                            <span style={{ marginLeft: '16px' }}>
+                              解决时间：{new Date(e.resolved_at).toLocaleString('zh-CN')}
+                            </span>
+                          )}
+                        </div>
+                        {e.correction_note && (
+                          <div style={{ marginTop: '4px' }}>
+                            <strong>补正说明：</strong>{e.correction_note}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -856,7 +886,14 @@ export default component$(() => {
                   {order.value.audit_remarks.map((remark) => (
                     <div key={remark.id} class="timeline-item">
                       <div class="timeline-time">
-                        {remark.created_by} · {new Date(remark.created_at).toLocaleString('zh-CN')}
+                        {remark.created_by}
+                        {remark.created_by_role && (
+                          <span style={{ marginLeft: '4px', color: '#8c8c8c' }}>
+                            （{RoleLabels[remark.created_by_role]}）
+                          </span>
+                        )}
+                        {' · '}
+                        {new Date(remark.created_at).toLocaleString('zh-CN')}
                       </div>
                       <div class="timeline-content">{remark.remark}</div>
                     </div>
@@ -953,6 +990,32 @@ export default component$(() => {
                 </div>
               )}
 
+              {(actionType.value === 'process' && order.value.status === '待派发') || actionType.value === 'close' ? (
+                <div class="form-group">
+                  <label class="form-label">
+                    补正说明 / 异常解决结论
+                    {actionType.value === 'process' && order.value.status === '待派发' && order.value.exception_tag && (
+                      <span class="text-danger"> *</span>
+                    )}
+                  </label>
+                  <textarea
+                    class="form-textarea"
+                    value={correctionNote.value}
+                    onInput$={(e) => (correctionNote.value = (e.target as HTMLTextAreaElement).value)}
+                    placeholder={
+                      actionType.value === 'close'
+                        ? '请输入复核意见或异常解决说明（可选）'
+                        : '请填写补正说明和异常解决结论'
+                    }
+                  />
+                  {actionType.value === 'process' && order.value.status === '待派发' && order.value.exception_tag && (
+                    <div class="text-sm text-danger" style={{ marginTop: '4px' }}>
+                      当前单据存在异常标签（{order.value.exception_tag}），请填写补正说明
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
               <div class="alert alert-warning">
                 <strong>注意：</strong>
                 <ul style={{ marginLeft: '20px', marginTop: '8px' }}>
@@ -975,7 +1038,8 @@ export default component$(() => {
                 onClick$={executeAction}
                 disabled={
                   actionLoading.value ||
-                  (actionType.value === 'return' && !returnReason.value.trim())
+                  (actionType.value === 'return' && !returnReason.value.trim()) ||
+                  (actionType.value === 'process' && order.value.status === '待派发' && order.value.exception_tag && !correctionNote.value.trim())
                 }
               >
                 {actionLoading.value ? '处理中...' : '确认'}

@@ -46,6 +46,7 @@ export default component$(() => {
   const batchProcessingResult = useSignal<BatchProcessingResponse | null>(null);
   const batchLoading = useSignal(false);
   const batchReturnReason = useSignal('');
+  const batchCorrectionNote = useSignal('');
 
   const error = useSignal('');
   const successMessage = useSignal('');
@@ -118,6 +119,7 @@ export default component$(() => {
     batchAction.value = action;
     batchProcessingResult.value = null;
     batchReturnReason.value = '';
+    batchCorrectionNote.value = '';
     showBatchModal.value = true;
   });
 
@@ -169,6 +171,7 @@ export default component$(() => {
           return_reason,
           exception_tag,
           exception_reason: return_reason,
+          correction_note: batchCorrectionNote.value || undefined,
         });
       }
 
@@ -709,6 +712,28 @@ export default component$(() => {
                         <div class="text-sm" style={{ marginTop: '4px' }}>
                           {r.message}
                         </div>
+                        {r.status && (
+                          <div class="flex gap-3 flex-wrap text-sm text-gray" style={{ marginTop: '6px' }}>
+                            <span>
+                              状态：
+                              <span style={{ color: StatusColors[r.status], fontWeight: 500 }}>
+                                {r.status}
+                              </span>
+                            </span>
+                            <span>版本：v{r.version}</span>
+                            {r.warning_level && (
+                              <span>
+                                预警：
+                                <span style={{ color: WarningLevelColors[r.warning_level], fontWeight: 500 }}>
+                                  {r.warning_level}
+                                </span>
+                              </span>
+                            )}
+                            {r.current_handler && (
+                              <span>当前处理人：{r.current_handler}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -730,6 +755,29 @@ export default component$(() => {
                         value={batchReturnReason.value}
                         onInput$={(e) => (batchReturnReason.value = (e.target as HTMLTextAreaElement).value)}
                         placeholder="请输入退回原因"
+                      />
+                    </div>
+                  )}
+
+                  {(batchAction.value === 'process' || batchAction.value === 'close') && (
+                    <div class="form-group">
+                      <label class="form-label">
+                        补正说明 / 异常解决结论
+                        {batchAction.value === 'process' && (
+                          <span class="text-gray" style={{ fontSize: '12px', marginLeft: '8px' }}>
+                            （可选，用于记录补正或异常解决的详细说明）
+                          </span>
+                        )}
+                      </label>
+                      <textarea
+                        class="form-textarea"
+                        value={batchCorrectionNote.value}
+                        onInput$={(e) => (batchCorrectionNote.value = (e.target as HTMLTextAreaElement).value)}
+                        placeholder={
+                          batchAction.value === 'close'
+                            ? '请输入复核意见或异常解决说明（可选）'
+                            : '请填写补正说明和异常解决结论（可选）'
+                        }
                       />
                     </div>
                   )}

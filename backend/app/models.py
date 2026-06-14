@@ -84,6 +84,7 @@ class ColdChainOutboundOrder(Base):
     attachments = relationship("Attachment", back_populates="order", cascade="all, delete-orphan")
     processing_records = relationship("ProcessingRecord", back_populates="order", cascade="all, delete-orphan")
     audit_remarks = relationship("AuditRemark", back_populates="order", cascade="all, delete-orphan")
+    exception_reasons = relationship("ExceptionReason", back_populates="order", cascade="all, delete-orphan")
 
 
 class Attachment(Base):
@@ -148,3 +149,7 @@ class ExceptionReason(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved = Column(Boolean, default=False)
     resolved_at = Column(DateTime(timezone=True))
+    resolved_by = Column(String(100))
+    correction_note = Column(Text)
+
+    order = relationship("ColdChainOutboundOrder", back_populates="exception_reasons")

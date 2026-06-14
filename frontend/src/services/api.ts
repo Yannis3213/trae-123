@@ -161,9 +161,7 @@ export const ordersApi = {
 
   async addAuditRemark(orderId: number, remark: string): Promise<AuditRemark> {
     const data: AuditRemarkCreate = {
-      order_id: orderId,
       remark,
-      created_by: '',
     };
     const response = await fetch(`${API_BASE_URL}/cold-chain-outbound-orders/${orderId}/audit-remarks`, {
       method: 'POST',
