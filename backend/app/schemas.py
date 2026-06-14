@@ -100,6 +100,7 @@ class AuditRemarkResponse(AuditRemarkBase):
     id: int
     order_id: int
     created_by: str
+    created_by_role: Optional[Role] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -211,6 +212,10 @@ class BatchProcessingResultItem(BaseModel):
     order_no: str
     success: bool
     message: str
+    status: Optional[OrderStatus] = None
+    version: Optional[int] = None
+    warning_level: Optional[WarningLevel] = None
+    current_handler: Optional[str] = None
 
 
 class BatchProcessingResponse(BaseModel):

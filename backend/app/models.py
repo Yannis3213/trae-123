@@ -130,6 +130,7 @@ class AuditRemark(Base):
     order_id = Column(Integer, ForeignKey("cold_chain_outbound_orders.id"), nullable=False)
     remark = Column(Text, nullable=False)
     created_by = Column(String(100), nullable=False)
+    created_by_role = Column(Enum(Role))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     order = relationship("ColdChainOutboundOrder", back_populates="audit_remarks")

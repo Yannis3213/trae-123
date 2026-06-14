@@ -349,6 +349,14 @@ export default component$(() => {
         <div class="flex justify-between items-center mb-4">
           <h2 class="card-title" style={{ marginBottom: 0 }}>冷链出库单列表</h2>
           <div class="flex gap-2">
+            {currentUser.value?.role === 'warehouse_keeper' && (
+              <button
+                class="btn btn-success btn-sm"
+                onClick$={() => nav('/orders/create')}
+              >
+                + 创建出库单
+              </button>
+            )}
             {currentUser.value?.role === 'warehouse_keeper' && selectedIds.value.size > 0 && (
               <button
                 class="btn btn-primary btn-sm"

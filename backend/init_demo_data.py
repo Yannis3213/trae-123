@@ -8,7 +8,7 @@ from app.database import engine, SessionLocal
 from app.models import (
     Base, User, Role, ColdChainOutboundOrder, OrderStatus,
     Priority, ProcessingNode, ExceptionTag, Attachment,
-    ProcessingRecord
+    ProcessingRecord, AuditRemark
 )
 from app.auth import get_password_hash
 from app.config import settings
@@ -116,6 +116,7 @@ def create_normal_flow_order(db, creator_name):
     create_mock_attachment(db, order.id, "质检报告-CC-2026-0615-001.txt", ProcessingNode.OUTBOUND_REVIEW, creator_name)
     create_mock_attachment(db, order.id, "装车单-CC-2026-0615-001.txt", ProcessingNode.LOADING_HANDOVER, "李主管")
     create_mock_attachment(db, order.id, "温度监控记录-CC-2026-0615-001.txt", ProcessingNode.LOADING_HANDOVER, "李主管")
+    create_mock_attachment(db, order.id, "交接单-CC-2026-0615-001.txt", ProcessingNode.LOADING_HANDOVER, "李主管")
 
     record1 = ProcessingRecord(
         order_id=order.id,
@@ -137,7 +138,31 @@ def create_normal_flow_order(db, creator_name):
         handler_role=Role.WAREHOUSE_KEEPER,
         result="出库复核完成，资料齐全，派发至温控主管处理"
     )
-    db.add_all([record1, record2])
+    record3 = ProcessingRecord(
+        order_id=order.id,
+        node=ProcessingNode.OUTBOUND_REVIEW,
+        action="推进至装车交接",
+        from_status=OrderStatus.PROCESSING,
+        to_status=OrderStatus.PROCESSING,
+        handler="李主管",
+        handler_role=Role.TEMP_CONTROL_SUPERVISOR,
+        result="出库复核通过，推进至装车交接节点"
+    )
+    db.add_all([record1, record2, record3])
+
+    audit1 = AuditRemark(
+        order_id=order.id,
+        remark="派发至李主管处理，出库复核资料齐全，异常已解决",
+        created_by=creator_name,
+        created_by_role=Role.WAREHOUSE_KEEPER
+    )
+    audit2 = AuditRemark(
+        order_id=order.id,
+        remark="推进节点至装车交接，交接给王经理复核",
+        created_by="李主管",
+        created_by_role=Role.TEMP_CONTROL_SUPERVISOR
+    )
+    db.add_all([audit1, audit2])
 
     db.commit()
     print(f"  ✓ 创建单据: {order.order_no}")
@@ -208,6 +233,14 @@ def create_missing_documents_order(db, creator_name):
         reported_by=creator_name
     )
     db.add(exception)
+
+    audit1 = AuditRemark(
+        order_id=order.id,
+        remark="创建单据时发现缺少质检报告，标记为缺材料，待补正后派发",
+        created_by=creator_name,
+        created_by_role=Role.WAREHOUSE_KEEPER
+    )
+    db.add(audit1)
 
     db.commit()
     print(f"  ✓ 创建单据: {order.order_no}")
@@ -292,6 +325,26 @@ def create_overdue_order(db, creator_name):
         reported_by="系统"
     )
     db.add(exception)
+
+    audit1 = AuditRemark(
+        order_id=order.id,
+        remark="派发至李主管处理，资料齐全",
+        created_by=creator_name,
+        created_by_role=Role.WAREHOUSE_KEEPER
+    )
+    audit2 = AuditRemark(
+        order_id=order.id,
+        remark="推进节点至签收回写，交接给王经理复核",
+        created_by="李主管",
+        created_by_role=Role.TEMP_CONTROL_SUPERVISOR
+    )
+    audit3 = AuditRemark(
+        order_id=order.id,
+        remark="系统检测到单据已逾期，请尽快处理或退回补正",
+        created_by="系统",
+        created_by_role=Role.WAREHOUSE_MANAGER
+    )
+    db.add_all([audit1, audit2, audit3])
 
     db.commit()
     print(f"  ✓ 创建单据: {order.order_no}")
@@ -382,6 +435,20 @@ def create_return_correction_order(db, creator_name):
         reported_by="李主管"
     )
     db.add_all([exception1, exception2])
+
+    audit1 = AuditRemark(
+        order_id=order.id,
+        remark="派发至李主管处理，出库复核资料齐全",
+        created_by=creator_name,
+        created_by_role=Role.WAREHOUSE_KEEPER
+    )
+    audit2 = AuditRemark(
+        order_id=order.id,
+        remark="退回补正，原因：温控记录不完整，温度波动超过阈值，请补充完整的温度监控数据",
+        created_by="李主管",
+        created_by_role=Role.TEMP_CONTROL_SUPERVISOR
+    )
+    db.add_all([audit1, audit2])
 
     db.commit()
     print(f"  ✓ 创建单据: {order.order_no}")

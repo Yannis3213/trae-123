@@ -139,6 +139,10 @@ export interface BatchProcessingResultItem {
   order_no: string;
   success: boolean;
   message: string;
+  status?: OrderStatus;
+  version?: number;
+  warning_level?: WarningLevel;
+  current_handler?: string | null;
 }
 
 export interface BatchProcessingResponse {
@@ -211,3 +215,19 @@ export const ExceptionTagColors: Record<ExceptionTag, string> = {
   '状态冲突': '#722ed1',
   '温控异常': '#fa541c',
 };
+
+export interface ColdChainOutboundOrderCreate {
+  order_no: string;
+  customer_name: string;
+  product_name: string;
+  quantity: number;
+  temperature_requirement: string;
+  priority: Priority;
+  current_node: ProcessingNode;
+  responsible_person: string;
+  deadline: string;
+}
+
+export interface AuditRemarkCreate {
+  remark: string;
+}

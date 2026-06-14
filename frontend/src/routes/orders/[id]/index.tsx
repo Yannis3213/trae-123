@@ -169,6 +169,47 @@ export default component$(() => {
     }
   });
 
+  const requiredAttachmentsMap: Record<ProcessingNode, string[]> = {
+    '出库复核': ['出库单', '温控记录', '质检报告'],
+    '装车交接': ['装车单', '温度监控记录', '交接单'],
+    '签收回写': ['签收单', '回单确认', '全程温控报告'],
+  };
+
+  const getRequiredAttachmentsInfo = () => {
+    if (!order.value) return [];
+    const nodes: ProcessingNode[] = ['出库复核', '装车交接', '签收回写'];
+    return nodes.map((node) => {
+      const required = requiredAttachmentsMap[node];
+      const attachments = required.map((name) => {
+        const uploaded = order.value?.attachments.some(
+          (att) => att.node === node && att.is_required && att.file_name.includes(name)
+        );
+        return { name, uploaded };
+      });
+      const completedCount = attachments.filter((a) => a.uploaded).length;
+      return {
+        node,
+        attachments,
+        completedCount,
+        total: required.length,
+        allCompleted: completedCount === required.length,
+        isCurrent: node === order.value?.current_node,
+      };
+    });
+  };
+
+  const getIsCorrectionComplete = () => {
+    if (!order.value) return true;
+    if (order.value.status !== '待派发') return true;
+    const node = order.value.current_node;
+    const required = requiredAttachmentsMap[node];
+    return required.every((name) =>
+      order.value?.attachments.some(
+        (att) => att.node === node && att.is_required && att.file_name.includes(name)
+      )
+    );
+  };
+
   const canProcess = () => {
     if (!order.value || !currentUser.value) return false;
     const role = currentUser.value.role;
@@ -176,7 +217,7 @@ export default component$(() => {
     const node = order.value.current_node;
 
     if (role === 'warehouse_keeper') {
-      return status === '待派发';
+      return status === '待派发' && getIsCorrectionComplete();
     }
     if (role === 'temp_control_supervisor') {
       return status === '处理中' && node !== '签收回写';
@@ -497,6 +538,75 @@ export default component$(() => {
                 </div>
               </div>
             )}
+
+            <div class="detail-section">
+              <h3>
+                必填附件清单
+                {order.value.status === '待派发' && (
+                  <span
+                    class="tag"
+                    style={{
+                      marginLeft: '8px',
+                      backgroundColor: getIsCorrectionComplete() ? '#f6ffed' : '#fff2f0',
+                      color: getIsCorrectionComplete() ? '#52c41a' : '#ff4d4f',
+                      border: `1px solid ${getIsCorrectionComplete() ? '#b7eb8f' : '#ffccc7'}`,
+                    }}
+                  >
+                    {getIsCorrectionComplete() ? '✓ 补正完成' : '✗ 待补正'}
+                  </span>
+                )}
+              </h3>
+              {getRequiredAttachmentsInfo().map((item: any) => (
+                <div
+                  key={item.node}
+                  style={{
+                    padding: '12px',
+                    marginBottom: '12px',
+                    borderRadius: '4px',
+                    backgroundColor: item.isCurrent ? '#e6f7ff' : '#fafafa',
+                    border: `1px solid ${item.isCurrent ? '#91d5ff' : '#d9d9d9'}`,
+                  }}
+                >
+                  <div class="flex justify-between items-center mb-2">
+                    <strong>
+                      {item.isCurrent && '📍 '}
+                      {item.node}
+                    </strong>
+                    <span
+                      class="tag"
+                      style={{
+                        backgroundColor: item.allCompleted ? '#f6ffed' : '#fff2f0',
+                        color: item.allCompleted ? '#52c41a' : '#ff4d4f',
+                        border: `1px solid ${item.allCompleted ? '#b7eb8f' : '#ffccc7'}`,
+                      }}
+                    >
+                      {item.completedCount}/{item.total} 已上传
+                    </span>
+                  </div>
+                  <div class="flex gap-2 flex-wrap">
+                    {item.attachments.map((att: any) => (
+                      <span
+                        key={att.name}
+                        class="tag"
+                        style={{
+                          backgroundColor: att.uploaded ? '#f6ffed' : '#fff2f0',
+                          color: att.uploaded ? '#52c41a' : '#ff4d4f',
+                          border: `1px solid ${att.uploaded ? '#b7eb8f' : '#ffccc7'}`,
+                        }}
+                      >
+                        {att.uploaded ? '✓' : '✗'} {att.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {order.value.status === '待派发' && !getIsCorrectionComplete() && (
+                <div class="alert alert-warning" style={{ marginTop: '12px' }}>
+                  <strong>补正提示：</strong>
+                  请先上传当前节点的所有必填附件，然后才能派发单据。
+                </div>
+              )}
+            </div>
 
             {order.value.exception_reasons.length > 0 && (
               <div class="detail-section">

@@ -4,6 +4,7 @@ import {
   type User,
   type ColdChainOutboundOrder,
   type ColdChainOutboundOrderDetail,
+  type ColdChainOutboundOrderCreate,
   type OrderTransitionRequest,
   type BatchProcessingRequest,
   type BatchProcessingResponse,
@@ -82,6 +83,15 @@ export const authApi = {
 };
 
 export const ordersApi = {
+  async create(data: ColdChainOutboundOrderCreate): Promise<ColdChainOutboundOrder> {
+    const response = await fetch(`${API_BASE_URL}/cold-chain-outbound-orders`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<ColdChainOutboundOrder>(response);
+  },
+
   async getList(params?: ListFilterParams): Promise<ListResponse<ColdChainOutboundOrder>> {
     const searchParams = new URLSearchParams();
     if (params) {

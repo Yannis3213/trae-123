@@ -32,7 +32,8 @@ from .auth import (
 )
 from .utils import (
     calculate_warning_level, advance_node, get_next_handler_for_role,
-    get_role_visible_orders, create_exception_record, enrich_order_with_warning
+    get_role_visible_orders, create_exception_record, enrich_order_with_warning,
+    is_correction_complete, resolve_all_exceptions, get_required_attachments_for_node
 )
 
 
@@ -354,6 +355,11 @@ async def transition_order(
         if not valid:
             raise HTTPException(status_code=400, detail=msg)
 
+    if target_status == OrderStatus.PROCESSING and order.status == OrderStatus.PENDING_ASSIGNMENT:
+        valid, msg = is_correction_complete(db, order)
+        if not valid:
+            raise HTTPException(status_code=400, detail=msg)
+
     if target_status and target_status != order.status:
         valid, msg, missing = check_required_attachments(order, target_status, user.role)
         if not valid:
@@ -379,10 +385,31 @@ async def transition_order(
             data.return_reason, order.current_node, user.full_name
         )
         order.current_handler = None
+        
+        audit_remark = AuditRemark(
+            order_id=order.id,
+            remark=f"退回补正，原因：{data.return_reason}",
+            created_by=user.full_name,
+            created_by_role=user.role
+        )
+        order.audit_remarks.append(audit_remark)
 
     elif target_status == OrderStatus.PROCESSING and from_status == OrderStatus.PENDING_ASSIGNMENT:
         next_handler = data.next_handler or get_next_handler_for_role(user.role)
         order.current_handler = next_handler
+        
+        resolve_all_exceptions(db, order.id, user.full_name)
+        order.exception_tag = None
+        order.exception_reason = None
+        
+        audit_remark = AuditRemark(
+            order_id=order.id,
+            remark=f"派发至 {next_handler} 处理，补正完成，异常已解决",
+            created_by=user.full_name,
+            created_by_role=user.role
+        )
+        order.audit_remarks.append(audit_remark)
+        
         if data.exception_tag:
             order.exception_tag = data.exception_tag
             order.exception_reason = data.exception_reason
@@ -396,9 +423,28 @@ async def transition_order(
         next_handler = data.next_handler or get_next_handler_for_role(user.role)
         order.current_handler = next_handler
         action_description = f"推进至{order.current_node.value}"
+        
+        audit_remark = AuditRemark(
+            order_id=order.id,
+            remark=f"推进节点至 {order.current_node.value}，交接给 {next_handler}",
+            created_by=user.full_name,
+            created_by_role=user.role
+        )
+        order.audit_remarks.append(audit_remark)
 
     elif target_status == OrderStatus.CLOSED:
         order.current_handler = None
+        order.exception_tag = None
+        order.exception_reason = None
+        resolve_all_exceptions(db, order.id, user.full_name)
+        
+        audit_remark = AuditRemark(
+            order_id=order.id,
+            remark=f"复核通过，单据关闭。{data.processing_result or ''}",
+            created_by=user.full_name,
+            created_by_role=user.role
+        )
+        order.audit_remarks.append(audit_remark)
 
     if data.exception_tag and not data.return_reason:
         order.exception_tag = data.exception_tag
@@ -511,10 +557,15 @@ async def batch_process_orders(
             if not valid:
                 error_messages.append(msg)
 
-            if target_status != order.status and not error_messages:
-                valid, msg, missing = check_required_attachments(order, target_status, user.role)
-                if not valid:
-                    error_messages.append(msg)
+        if target_status == OrderStatus.PROCESSING and order.status == OrderStatus.PENDING_ASSIGNMENT:
+            valid, msg = is_correction_complete(db, order)
+            if not valid:
+                error_messages.append(msg)
+
+        if target_status and target_status != order.status and not error_messages:
+            valid, msg, missing = check_required_attachments(order, target_status, user.role)
+            if not valid:
+                error_messages.append(msg)
 
         warning_level = calculate_warning_level(order.deadline, order.status if not target_status else target_status)
         if warning_level == WarningLevel.OVERDUE and target_status != OrderStatus.PENDING_ASSIGNMENT:
@@ -545,12 +596,18 @@ async def batch_process_orders(
                 order.current_handler = None
                 order.version += 1
                 db.commit()
+                db.refresh(order)
 
+            warning_level = calculate_warning_level(order.deadline, order.status)
             results.append(BatchProcessingResultItem(
                 order_id=item.order_id,
                 order_no=order_no,
                 success=False,
-                message="; ".join(error_messages)
+                message="; ".join(error_messages),
+                status=order.status,
+                version=order.version,
+                warning_level=warning_level,
+                current_handler=order.current_handler
             ))
             failed_count += 1
             continue
@@ -571,19 +628,58 @@ async def batch_process_orders(
                 item.return_reason, order.current_node, user.full_name
             )
             order.current_handler = None
+            
+            audit_remark = AuditRemark(
+                order_id=order.id,
+                remark=f"批量退回补正，原因：{item.return_reason}",
+                created_by=user.full_name,
+                created_by_role=user.role
+            )
+            order.audit_remarks.append(audit_remark)
 
         elif target_status == OrderStatus.PROCESSING and from_status == OrderStatus.PENDING_ASSIGNMENT:
             next_handler = item.next_handler or get_next_handler_for_role(user.role)
             order.current_handler = next_handler
+            
+            resolve_all_exceptions(db, order.id, user.full_name)
+            order.exception_tag = None
+            order.exception_reason = None
+            
+            audit_remark = AuditRemark(
+                order_id=order.id,
+                remark=f"批量派发至 {next_handler} 处理，补正完成，异常已解决",
+                created_by=user.full_name,
+                created_by_role=user.role
+            )
+            order.audit_remarks.append(audit_remark)
 
         elif target_status == OrderStatus.PROCESSING and from_status == OrderStatus.PROCESSING:
             order.current_node = advance_node(order.current_node)
             next_handler = item.next_handler or get_next_handler_for_role(user.role)
             order.current_handler = next_handler
             action_description = f"推进至{order.current_node.value}"
+            
+            audit_remark = AuditRemark(
+                order_id=order.id,
+                remark=f"批量推进节点至 {order.current_node.value}，交接给 {next_handler}",
+                created_by=user.full_name,
+                created_by_role=user.role
+            )
+            order.audit_remarks.append(audit_remark)
 
         elif target_status == OrderStatus.CLOSED:
             order.current_handler = None
+            order.exception_tag = None
+            order.exception_reason = None
+            resolve_all_exceptions(db, order.id, user.full_name)
+            
+            audit_remark = AuditRemark(
+                order_id=order.id,
+                remark=f"批量复核通过，单据关闭。{item.processing_result or ''}",
+                created_by=user.full_name,
+                created_by_role=user.role
+            )
+            order.audit_remarks.append(audit_remark)
 
         order.version += 1
 
@@ -602,12 +698,18 @@ async def batch_process_orders(
         order.processing_records.append(record)
 
         db.commit()
-
+        db.refresh(order)
+        
+        warning_level = calculate_warning_level(order.deadline, order.status)
         results.append(BatchProcessingResultItem(
             order_id=item.order_id,
             order_no=order_no,
             success=True,
-            message=f"{action_description}成功"
+            message=f"{action_description}成功",
+            status=order.status,
+            version=order.version,
+            warning_level=warning_level,
+            current_handler=order.current_handler
         ))
         success_count += 1
 
