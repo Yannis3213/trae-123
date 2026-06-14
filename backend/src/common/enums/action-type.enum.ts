@@ -1,0 +1,9 @@
+export enum ActionType {
+  CREATE = 'CREATE',
+  SUBMIT = 'SUBMIT',
+  APPROVE = 'APPROVE',
+  REJECT = 'REJECT',
+  RESUBMIT = 'RESUBMIT',
+  ARCHIVE = 'ARCHIVE',
+  ADD_NOTE = 'ADD_NOTE',
+}

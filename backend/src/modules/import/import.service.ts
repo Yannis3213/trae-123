@@ -1,0 +1,555 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, DataSource } from 'typeorm';
+import { ImportBatch } from '../../entities/import-batch.entity';
+import { ImportBatchItem } from '../../entities/import-batch-item.entity';
+import { CertReceipt } from '../../entities/cert-receipt.entity';
+import { ProcessRecord } from '../../entities/process-record.entity';
+import { User } from '../../entities/user.entity';
+import { CertStatus } from '../../common/enums/cert-status.enum';
+import { Source } from '../../common/enums/source.enum';
+import { ImportBatchSource } from '../../common/enums/import-batch-source.enum';
+import { ImportBatchStatus } from '../../common/enums/import-batch-status.enum';
+import { ActionType } from '../../common/enums/action-type.enum';
+import { UserRole } from '../../common/enums/role.enum';
+import { CreateImportBatchDto, ConfirmImportDto, ImportDataItemDto } from './import.dto';
+import { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
+
+@Injectable()
+export class ImportService {
+  constructor(
+    @InjectRepository(ImportBatch)
+    private importBatchRepository: Repository<ImportBatch>,
+    @InjectRepository(ImportBatchItem)
+    private importBatchItemRepository: Repository<ImportBatchItem>,
+    @InjectRepository(CertReceipt)
+    private certReceiptRepository: Repository<CertReceipt>,
+    @InjectRepository(ProcessRecord)
+    private processRecordRepository: Repository<ProcessRecord>,
+    @InjectRepository(User)
+    private userRepository: Repository<User>,
+    private dataSource: DataSource,
+  ) {}
+
+  async createBatch(dto: CreateImportBatchDto, user: CurrentUserPayload) {
+    if (user.role === UserRole.APPROVAL_OFFICER) {
+      throw new ForbiddenException('审批科员无导入权限');
+    }
+
+    const existingBatch = await this.importBatchRepository.findOne({
+      where: { batchNo: dto.batchNo },
+    });
+    if (existingBatch) {
+      throw new ConflictException(`批次号 ${dto.batchNo} 已存在`);
+    }
+
+    const batch = new ImportBatch();
+    batch.batchNo = dto.batchNo;
+    batch.source = dto.source || ImportBatchSource.OFFLINE_LEDGER;
+    batch.fileName = dto.fileName || null;
+    batch.totalCount = dto.items.length;
+    batch.successCount = 0;
+    batch.failCount = 0;
+    batch.importedBy = user.id;
+    batch.remark = dto.remark || null;
+    batch.status = ImportBatchStatus.PROCESSING;
+
+    const savedBatch = await this.importBatchRepository.save(batch);
+
+    const duplicates = [];
+    const conflicts = [];
+    let successCount = 0;
+    let failCount = 0;
+    const batchItems = [];
+
+    for (let i = 0; i < dto.items.length; i++) {
+      const itemData = dto.items[i];
+      const batchItem = new ImportBatchItem();
+      batchItem.batchId = savedBatch.id;
+      batchItem.rowIndex = i + 1;
+      batchItem.setOriginalDataObj(itemData);
+
+      const existingReceipt = await this.certReceiptRepository.findOne({
+        where: { receiptNo: itemData.receiptNo },
+      });
+
+      if (existingReceipt) {
+        if (existingReceipt.importBatchId === savedBatch.id) {
+          duplicates.push({
+            rowIndex: i + 1,
+            receiptNo: itemData.receiptNo,
+            type: 'DUPLICATE_IN_BATCH',
+            message: '同一批次内重复单据号',
+          });
+          batchItem.success = false;
+          batchItem.errorMessage = '批次内重复回填：同一批次出现重复单据号';
+          failCount++;
+        } else if (!dto.confirmOverride) {
+          const hasStatusConflict = existingReceipt.status !== CertStatus.DRAFT;
+          if (hasStatusConflict) {
+            conflicts.push({
+              rowIndex: i + 1,
+              receiptNo: itemData.receiptNo,
+              type: 'STATUS_CONFLICT',
+              existingStatus: existingReceipt.status,
+              offlineData: itemData,
+              message: `线上线下状态冲突（线上:${existingReceipt.status}），需带 confirmOverride=true 确认覆盖`,
+            });
+          } else {
+            duplicates.push({
+              rowIndex: i + 1,
+              receiptNo: itemData.receiptNo,
+              type: 'DUPLICATE_RECEIPT_NO',
+              message: '单据号已存在，需带 confirmOverride=true 确认覆盖',
+            });
+          }
+          batchItem.success = false;
+          batchItem.errorMessage = hasStatusConflict
+            ? `线上线下状态冲突（线上:${existingReceipt.status}），需确认覆盖`
+            : '单据号已存在，需确认覆盖';
+          failCount++;
+        } else {
+          try {
+            const updated = await this.updateExistingReceipt(existingReceipt, itemData, user);
+            batchItem.certReceiptId = updated.id;
+            batchItem.success = true;
+            successCount++;
+          } catch (e: any) {
+            batchItem.success = false;
+            batchItem.errorMessage = e.message || '更新失败';
+            failCount++;
+          }
+        }
+      } else {
+        try {
+          const created = await this.createReceiptFromImport(itemData, savedBatch.id, user);
+          batchItem.certReceiptId = created.id;
+          batchItem.success = true;
+          successCount++;
+        } catch (e: any) {
+          batchItem.success = false;
+          batchItem.errorMessage = e.message || '创建失败';
+          failCount++;
+        }
+      }
+
+      const savedItem = await this.importBatchItemRepository.save(batchItem);
+      batchItems.push(savedItem);
+    }
+
+    if (successCount > 0 && failCount === 0) {
+      savedBatch.status = ImportBatchStatus.COMPLETED;
+    } else if (successCount > 0 && failCount > 0) {
+      savedBatch.status = ImportBatchStatus.PARTIAL_SUCCESS;
+    } else if (successCount === 0 && failCount > 0) {
+      savedBatch.status = ImportBatchStatus.PROCESSING;
+    }
+    savedBatch.successCount = successCount;
+    savedBatch.failCount = failCount;
+    await this.importBatchRepository.save(savedBatch);
+
+    return {
+      id: savedBatch.id,
+      batchNo: savedBatch.batchNo,
+      source: savedBatch.source,
+      totalCount: savedBatch.totalCount,
+      successCount,
+      failCount,
+      status: savedBatch.status,
+      duplicates,
+      conflicts,
+      importedAt: savedBatch.importedAt,
+    };
+  }
+
+  private async createReceiptFromImport(
+    itemData: ImportDataItemDto,
+    batchId: number,
+    user: CurrentUserPayload,
+  ): Promise<CertReceipt> {
+    return this.dataSource.transaction(async (manager) => {
+      const cr = new CertReceipt();
+      cr.receiptNo = itemData.receiptNo;
+      cr.certType = itemData.certType;
+      cr.certName = itemData.certName;
+      cr.certNo = itemData.certNo;
+      cr.recipientName = itemData.recipientName;
+      cr.recipientIdCard = itemData.recipientIdCard;
+      cr.recipientPhone = itemData.recipientPhone || null;
+      cr.receiveAddress = itemData.receiveAddress || null;
+      cr.status = CertStatus.DRAFT;
+      cr.priority = itemData.priority || 'MEDIUM';
+      cr.deadline = itemData.deadline ? new Date(itemData.deadline) : null;
+      cr.responsiblePersonId = itemData.responsiblePersonId || null;
+      cr.currentHandlerId = itemData.currentHandlerId || null;
+      cr.setExceptionTagsList(itemData.exceptionTags || []);
+      cr.source = Source.IMPORT_OFFLINE;
+      cr.importBatchId = batchId;
+      cr.version = 1;
+
+      const saved = await manager.save(CertReceipt, cr);
+
+      const pr = new ProcessRecord();
+      pr.certReceiptId = saved.id;
+      pr.actionType = ActionType.CREATE;
+      pr.fromStatus = null;
+      pr.toStatus = CertStatus.DRAFT;
+      pr.operatorId = user.id;
+      pr.operatorName = user.realName;
+      pr.processResult = `离线导入创建（批次:${batchId}）`;
+      pr.version = 1;
+      await manager.save(ProcessRecord, pr);
+
+      return saved;
+    });
+  }
+
+  private async updateExistingReceipt(
+    existing: CertReceipt,
+    itemData: ImportDataItemDto,
+    user: CurrentUserPayload,
+  ): Promise<CertReceipt> {
+    return this.dataSource.transaction(async (manager) => {
+      existing.certType = itemData.certType;
+      existing.certName = itemData.certName;
+      existing.certNo = itemData.certNo;
+      existing.recipientName = itemData.recipientName;
+      existing.recipientIdCard = itemData.recipientIdCard;
+      existing.recipientPhone = itemData.recipientPhone || existing.recipientPhone;
+      existing.receiveAddress = itemData.receiveAddress || existing.receiveAddress;
+      if (itemData.priority) existing.priority = itemData.priority;
+      if (itemData.deadline) existing.deadline = new Date(itemData.deadline);
+      if (itemData.responsiblePersonId !== undefined) {
+        existing.responsiblePersonId = itemData.responsiblePersonId;
+      }
+      if (itemData.currentHandlerId !== undefined) {
+        existing.currentHandlerId = itemData.currentHandlerId;
+      }
+      if (itemData.exceptionTags) {
+        existing.setExceptionTagsList(itemData.exceptionTags);
+      }
+      existing.source = Source.IMPORT_OFFLINE;
+      existing.version = existing.version + 1;
+
+      const saved = await manager.save(CertReceipt, existing);
+
+      const pr = new ProcessRecord();
+      pr.certReceiptId = saved.id;
+      pr.actionType = ActionType.SUBMIT;
+      pr.fromStatus = existing.status;
+      pr.toStatus = existing.status;
+      pr.operatorId = user.id;
+      pr.operatorName = user.realName;
+      pr.processResult = `离线导入覆盖更新`;
+      pr.version = existing.version;
+      await manager.save(ProcessRecord, pr);
+
+      return saved;
+    });
+  }
+
+  async findAll() {
+    const batches = await this.importBatchRepository.find({
+      order: { importedAt: 'DESC' },
+    });
+
+    const results = [];
+    for (const b of batches) {
+      const importer = await this.userRepository.findOne({
+        where: { id: b.importedBy },
+      });
+      results.push({
+        ...b,
+        importedByName: importer?.realName || null,
+      });
+    }
+    return results;
+  }
+
+  async findOne(id: number) {
+    const batch = await this.importBatchRepository.findOne({ where: { id } });
+    if (!batch) {
+      throw new NotFoundException('导入批次不存在');
+    }
+
+    const items = await this.importBatchItemRepository.find({
+      where: { batchId: id },
+      order: { rowIndex: 'ASC' },
+    });
+
+    const importer = await this.userRepository.findOne({
+      where: { id: batch.importedBy },
+    });
+
+    const duplicateReport = [];
+    const conflictReport = [];
+    const receiptNos = new Set<string>();
+    const receiptItemMap = new Map<string, any>();
+
+    for (const item of items) {
+      const originalData = item.getOriginalDataObj();
+      if (originalData && originalData.receiptNo) {
+        if (receiptNos.has(originalData.receiptNo)) {
+          duplicateReport.push({
+            rowIndex: item.rowIndex,
+            receiptNo: originalData.receiptNo,
+            type: 'BATCH_INTERNAL_DUPLICATE',
+            message: '批次内重复单据号',
+          });
+        } else {
+          receiptNos.add(originalData.receiptNo);
+          receiptItemMap.set(originalData.receiptNo, { item, originalData });
+        }
+      }
+
+      if (item.errorMessage) {
+        if (item.errorMessage.includes('状态冲突')) {
+          conflictReport.push({
+            rowIndex: item.rowIndex,
+            receiptNo: originalData?.receiptNo,
+            errorMessage: item.errorMessage,
+          });
+        } else if (item.errorMessage.includes('已存在')) {
+          duplicateReport.push({
+            rowIndex: item.rowIndex,
+            receiptNo: originalData?.receiptNo,
+            type: 'SYSTEM_DUPLICATE',
+            errorMessage: item.errorMessage,
+          });
+        }
+      }
+    }
+
+    return {
+      ...batch,
+      importedByName: importer?.realName || null,
+      items: items.map((item) => ({
+        ...item,
+        originalData: item.getOriginalDataObj(),
+      })),
+      duplicateReport,
+      conflictReport,
+    };
+  }
+
+  async retry(id: number, user: CurrentUserPayload) {
+    if (user.role === UserRole.APPROVAL_OFFICER) {
+      throw new ForbiddenException('审批科员无重试权限');
+    }
+
+    const batch = await this.importBatchRepository.findOne({ where: { id } });
+    if (!batch) {
+      throw new NotFoundException('导入批次不存在');
+    }
+
+    const failedItems = await this.importBatchItemRepository.find({
+      where: { batchId: id, success: false },
+    });
+
+    let retrySuccess = 0;
+    let retryFail = 0;
+    const results = [];
+
+    for (const batchItem of failedItems) {
+      const itemData = batchItem.getOriginalDataObj();
+      if (!itemData || !itemData.receiptNo) {
+        results.push({
+          rowIndex: batchItem.rowIndex,
+          success: false,
+          error: '原始数据无效',
+        });
+        retryFail++;
+        continue;
+      }
+
+      try {
+        const existingReceipt = await this.certReceiptRepository.findOne({
+          where: { receiptNo: itemData.receiptNo },
+        });
+
+        if (existingReceipt) {
+          const updated = await this.updateExistingReceipt(existingReceipt, itemData, user);
+          batchItem.certReceiptId = updated.id;
+          batchItem.success = true;
+          batchItem.errorMessage = null;
+          batchItem.processedAt = new Date();
+          await this.importBatchItemRepository.save(batchItem);
+          retrySuccess++;
+          results.push({
+            rowIndex: batchItem.rowIndex,
+            receiptNo: itemData.receiptNo,
+            success: true,
+            certReceiptId: updated.id,
+          });
+        } else {
+          const created = await this.createReceiptFromImport(itemData, id, user);
+          batchItem.certReceiptId = created.id;
+          batchItem.success = true;
+          batchItem.errorMessage = null;
+          batchItem.processedAt = new Date();
+          await this.importBatchItemRepository.save(batchItem);
+          retrySuccess++;
+          results.push({
+            rowIndex: batchItem.rowIndex,
+            receiptNo: itemData.receiptNo,
+            success: true,
+            certReceiptId: created.id,
+          });
+        }
+      } catch (e: any) {
+        batchItem.errorMessage = e.message || '重试失败';
+        await this.importBatchItemRepository.save(batchItem);
+        retryFail++;
+        results.push({
+          rowIndex: batchItem.rowIndex,
+          receiptNo: itemData.receiptNo,
+          success: false,
+          error: e.message || '重试失败',
+        });
+      }
+    }
+
+    batch.successCount += retrySuccess;
+    batch.failCount = Math.max(0, batch.failCount - retrySuccess);
+    if (batch.failCount === 0 && batch.successCount > 0) {
+      batch.status = ImportBatchStatus.COMPLETED;
+    } else if (batch.successCount > 0 && batch.failCount > 0) {
+      batch.status = ImportBatchStatus.PARTIAL_SUCCESS;
+    }
+    await this.importBatchRepository.save(batch);
+
+    return {
+      batchId: id,
+      totalRetried: failedItems.length,
+      retrySuccess,
+      retryFail,
+      results,
+      currentStatus: batch.status,
+      successCount: batch.successCount,
+      failCount: batch.failCount,
+    };
+  }
+
+  async confirmImport(id: number, dto: ConfirmImportDto, user: CurrentUserPayload) {
+    if (user.role === UserRole.APPROVAL_OFFICER) {
+      throw new ForbiddenException('审批科员无确认导入权限');
+    }
+    if (!dto.confirmOverride) {
+      throw new BadRequestException('必须设置 confirmOverride=true 确认覆盖');
+    }
+
+    const batch = await this.importBatchRepository.findOne({ where: { id } });
+    if (!batch) {
+      throw new NotFoundException('导入批次不存在');
+    }
+
+    const failedItems = await this.importBatchItemRepository.find({
+      where: { batchId: id, success: false },
+    });
+
+    let processedCount = 0;
+    let successCount = 0;
+    let failCount = 0;
+    const results = [];
+
+    for (const batchItem of failedItems) {
+      if (
+        dto.overrideIds &&
+        dto.overrideIds.length > 0 &&
+        !dto.overrideIds.includes(batchItem.id)
+      ) {
+        continue;
+      }
+
+      processedCount++;
+      const itemData = batchItem.getOriginalDataObj();
+      if (!itemData || !itemData.receiptNo) {
+        results.push({
+          batchItemId: batchItem.id,
+          rowIndex: batchItem.rowIndex,
+          success: false,
+          error: '原始数据无效',
+        });
+        failCount++;
+        continue;
+      }
+
+      try {
+        const existingReceipt = await this.certReceiptRepository.findOne({
+          where: { receiptNo: itemData.receiptNo },
+        });
+
+        if (existingReceipt) {
+          const updated = await this.updateExistingReceipt(existingReceipt, itemData, user);
+          batchItem.certReceiptId = updated.id;
+          batchItem.success = true;
+          batchItem.errorMessage = null;
+          batchItem.processedAt = new Date();
+          await this.importBatchItemRepository.save(batchItem);
+          successCount++;
+          results.push({
+            batchItemId: batchItem.id,
+            rowIndex: batchItem.rowIndex,
+            receiptNo: itemData.receiptNo,
+            success: true,
+            type: 'OVERRIDE_EXISTING',
+            certReceiptId: updated.id,
+          });
+        } else {
+          const created = await this.createReceiptFromImport(itemData, id, user);
+          batchItem.certReceiptId = created.id;
+          batchItem.success = true;
+          batchItem.errorMessage = null;
+          batchItem.processedAt = new Date();
+          await this.importBatchItemRepository.save(batchItem);
+          successCount++;
+          results.push({
+            batchItemId: batchItem.id,
+            rowIndex: batchItem.rowIndex,
+            receiptNo: itemData.receiptNo,
+            success: true,
+            type: 'NEW_CREATE',
+            certReceiptId: created.id,
+          });
+        }
+      } catch (e: any) {
+        batchItem.errorMessage = e.message || '确认覆盖失败';
+        await this.importBatchItemRepository.save(batchItem);
+        failCount++;
+        results.push({
+          batchItemId: batchItem.id,
+          rowIndex: batchItem.rowIndex,
+          receiptNo: itemData.receiptNo,
+          success: false,
+          error: e.message || '确认覆盖失败',
+        });
+      }
+    }
+
+    batch.successCount += successCount;
+    batch.failCount = Math.max(0, batch.failCount - successCount);
+    if (batch.failCount === 0 && batch.successCount > 0) {
+      batch.status = ImportBatchStatus.COMPLETED;
+    } else if (batch.successCount > 0 && batch.failCount > 0) {
+      batch.status = ImportBatchStatus.PARTIAL_SUCCESS;
+    }
+    await this.importBatchRepository.save(batch);
+
+    return {
+      batchId: id,
+      processedCount,
+      successCount,
+      failCount,
+      results,
+      currentStatus: batch.status,
+      totalSuccessCount: batch.successCount,
+      totalFailCount: batch.failCount,
+    };
+  }
+}

@@ -1,0 +1,5 @@
+export enum Source {
+  ONLINE = 'ONLINE',
+  IMPORT_MANUAL = 'IMPORT_MANUAL',
+  IMPORT_OFFLINE = 'IMPORT_OFFLINE',
+}

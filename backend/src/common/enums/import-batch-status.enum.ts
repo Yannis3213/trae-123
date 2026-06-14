@@ -1,0 +1,5 @@
+export enum ImportBatchStatus {
+  PROCESSING = 'PROCESSING',
+  COMPLETED = 'COMPLETED',
+  PARTIAL_SUCCESS = 'PARTIAL_SUCCESS',
+}
