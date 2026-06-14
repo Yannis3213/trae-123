@@ -101,10 +101,20 @@ function validateTransition(user, approval, options) {
   const {
     to_status, evidence = false, evidence_files = [],
     skipDeadlineCheck = false, require_handler_match = true,
-    expected_version = undefined
+    expected_version = undefined, require_version = true
   } = options;
 
-  if (expected_version !== undefined && expected_version !== null && Number(expected_version) !== approval.version) {
+  if (require_version && (expected_version === undefined || expected_version === null || expected_version === '')) {
+    return {
+      ok: false, code: 400,
+      message: `缺少必要参数 version，当前单据最新版本为 V${approval.version}，请携带 version 后重试。原值保留。`,
+      serverVersion: approval.version,
+      originalStatus: approval.status,
+      tip: `请刷新页面获取最新数据后携带 version=V${approval.version} 再操作`
+    };
+  }
+
+  if (expected_version !== undefined && expected_version !== null && expected_version !== '' && Number(expected_version) !== approval.version) {
     return {
       ok: false, code: 409, conflict: true,
       message: `版本冲突：客户端版本 V${expected_version}，服务端最新版本 V${approval.version}，请刷新后重试。原值保留不变。`,
@@ -148,7 +158,7 @@ function validateTransition(user, approval, options) {
     }
   }
 
-  if (to_status === 'inspection_confirmed' || to_status === 'reviewing' && ['material_approved', 'inspection_confirmed'].includes(approval.status)) {
+  if ((to_status === 'inspection_confirmed') || (to_status === 'reviewing' && ['material_approved', 'inspection_confirmed'].includes(approval.status))) {
     const evCount = countInspectionEvidence(approval.id) + (evidence ? 1 : 0) + (Array.isArray(evidence_files) ? evidence_files.length : 0);
     if (!approval.inspection_confirmed && evCount < 1) {
       return {
@@ -163,6 +173,19 @@ function validateTransition(user, approval, options) {
   let overdue_responsible = null;
   if (!skipDeadlineCheck && approval.deadline && dayjs().isAfter(dayjs(approval.deadline)) && to_status !== 'returned' && to_status !== 'passed') {
     overdue_responsible = approval.current_handler || approval.created_by;
+    const overdueDays = Math.max(1, dayjs().diff(dayjs(approval.deadline), 'day'));
+    const respRole = overdue_responsible === 'weixiu' ? 'auditor' : overdue_responsible === 'xiangmu' ? 'reviewer' : 'registrar';
+    return {
+      ok: false, code: 400,
+      message: `当前节点「${STATUS_FLOW[approval.status]?.label}」已逾期 ${overdueDays} 天（截止 ${approval.deadline}），流转已被拦截，请先处理逾期责任人后再推进。原值保留。`,
+      originalStatus: approval.status,
+      tip: buildCorrectionTip(approval, 'deadline_overdue'),
+      overdue: true,
+      overdueDays,
+      overdueResponsible: overdue_responsible,
+      overdueResponsibleName: getRealName(overdue_responsible),
+      overdueResponsibleRole: respRole
+    };
   }
 
   return { ok: true, overdue_responsible };
@@ -219,8 +242,8 @@ function applyTransition(user, approval, options) {
       db.prepare(`
         INSERT INTO correction_records
         (approval_id, exception_id, correction_type, correction_content, attachments_json,
-         operator, operator_role, before_status, after_status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         operator, operator_role, before_status, after_status, version, from_version, to_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         approval.id,
         relatedException?.id || null,
@@ -228,21 +251,27 @@ function applyTransition(user, approval, options) {
         correctionContent,
         (new_attachments && new_attachments.length) ? JSON.stringify(new_attachments) : null,
         user.username, user.role,
-        approval.status, to_status
+        approval.status, to_status,
+        approval.version, approval.version, approval.version + 1
       );
     }
 
     if (approval.deadline && dayjs().isAfter(dayjs(approval.deadline)) && to_status !== 'returned' && to_status !== 'passed') {
       const resp = approval.current_handler || approval.created_by;
       const respRole = resp === 'weixiu' ? 'auditor' : resp === 'xiangmu' ? 'reviewer' : 'registrar';
+      const overdueDays = Math.max(1, dayjs().diff(dayjs(approval.deadline), 'day'));
       db.prepare(`
         INSERT INTO exceptions
-        (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status)
-        VALUES (?, 'timeout', ?, ?, ?, ?, ?)
+        (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status,
+         failure_tip, result, version, from_version, to_version)
+        VALUES (?, 'timeout', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         approval.id,
-        `节点超时：「${STATUS_FLOW[approval.status]?.label}」逾期 ${dayjs().diff(dayjs(approval.deadline), 'day') || Math.ceil(dayjs().diff(dayjs(approval.deadline), 'hour')/24) || 1} 天`,
-        resp, respRole, approval.status, to_status
+        `节点超时：「${STATUS_FLOW[approval.status]?.label}」逾期 ${overdueDays} 天`,
+        resp, respRole, approval.status, to_status,
+        buildCorrectionTip(approval, 'deadline_overdue'),
+        `逾期拦截：${STATUS_FLOW[approval.status]?.label} → ${STATUS_FLOW[to_status]?.label} 被拦截`,
+        approval.version, approval.version, approval.version + 1
       );
     }
 
@@ -287,12 +316,16 @@ function applyTransition(user, approval, options) {
       const respRole = 'registrar';
       db.prepare(`
         INSERT INTO exceptions
-        (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status)
-        VALUES (?, 'returned_correction', ?, ?, ?, ?, ?)
+        (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status,
+         failure_tip, result, version, from_version, to_version)
+        VALUES (?, 'returned_correction', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         approval.id,
         remark && remark.length > 3 ? remark.replace(/^退回原因[:：]/, '') : '资料或现场不满足要求，请补正后重新提交',
-        resp, respRole, approval.status, 'returned'
+        resp, respRole, approval.status, 'returned',
+        buildCorrectionTip(approval, 'material_missing'),
+        `退回流转：${STATUS_FLOW[approval.status]?.label} → 退回补正，等待补正后重新提交`,
+        approval.version, approval.version, approval.version + 1
       );
     }
   });
@@ -461,17 +494,34 @@ app.post('/:id/material-check', requireRole('auditor'), async (c) => {
   const { passed, reason, version } = await c.req.json();
 
   const approval = db.prepare('SELECT * FROM decoration_approvals WHERE id = ?').get(id);
-  if (!approval) return c.json({ code: 404, message: '审批单不存在' }, 404);
+  if (!approval) return c.json({ code: 404, message: '审批单不存在', originalVersion: approval?.version }, 404);
+
+  if (version === undefined || version === null || version === '') {
+    return c.json({
+      code: 400,
+      message: `缺少必要参数 version，当前单据最新版本为 V${approval.version}，请携带 version 后重试。原值保留。`,
+      originalStatus: approval.status,
+      originalVersion: approval.version,
+      tip: `请刷新页面获取最新数据后携带 version=V${approval.version} 再操作`
+    }, 400);
+  }
+  if (Number(version) !== approval.version) {
+    return c.json({
+      code: 409, conflict: true, originalStatus: approval.status, originalVersion: approval.version,
+      message: `版本冲突：客户端版本 V${version}，服务端最新版本 V${approval.version}，请刷新后重试。原值保留不变。`,
+      tip: '请刷新页面获取最新数据后再操作'
+    }, 409);
+  }
 
   const to_status = passed ? 'material_approved' : 'returned';
 
   const validate = validateTransition(user, approval, {
-    to_status, expected_version: version, skipDeadlineCheck: !passed
+    to_status, expected_version: version, skipDeadlineCheck: !passed, require_version: true
   });
   if (!validate.ok) {
     return c.json({
       code: validate.code, message: validate.message,
-      conflict: validate.conflict, originalStatus: validate.originalStatus, tip: validate.tip
+      conflict: validate.conflict, originalStatus: validate.originalStatus, originalVersion: approval.version, tip: validate.tip
     }, validate.code);
   }
 
@@ -479,7 +529,7 @@ app.post('/:id/material-check', requireRole('auditor'), async (c) => {
     return c.json({
       code: 400,
       message: `材料附件不足，要求至少 3 个（当前 ${countMaterialAttachments(id)} 个），请让客服管家补齐图纸/方案/身份证/承诺书后再通过。原值保留。`,
-      originalStatus: approval.status,
+      originalStatus: approval.status, originalVersion: approval.version,
       tip: buildCorrectionTip(approval, 'material_missing')
     }, 400);
   }
@@ -497,7 +547,7 @@ app.post('/:id/material-check', requireRole('auditor'), async (c) => {
       message: passed ? '资料审核通过' : `已退回补正：${reason || '材料不齐全/不合格'}`
     });
   } catch (e) {
-    return c.json({ code: 409, message: '资料审核失败：' + e.message }, 409);
+    return c.json({ code: 409, message: '资料审核失败：' + e.message, originalStatus: approval.status, originalVersion: approval.version }, 409);
   }
 });
 
@@ -509,10 +559,25 @@ app.post('/:id/inspection', requireRole('auditor'), async (c) => {
   const approval = db.prepare('SELECT * FROM decoration_approvals WHERE id = ?').get(id);
   if (!approval) return c.json({ code: 404, message: '审批单不存在' }, 404);
 
+  if (version === undefined || version === null || version === '') {
+    return c.json({
+      code: 400, originalStatus: approval.status, originalVersion: approval.version,
+      message: `缺少必要参数 version，当前单据最新版本为 V${approval.version}，请携带 version 后重试。原值保留。`,
+      tip: `请刷新页面获取最新数据后携带 version=V${approval.version} 再操作`
+    }, 400);
+  }
+  if (Number(version) !== approval.version) {
+    return c.json({
+      code: 409, conflict: true, originalStatus: approval.status, originalVersion: approval.version,
+      message: `版本冲突：客户端版本 V${version}，服务端最新版本 V${approval.version}，请刷新后重试。原值保留不变。`,
+      tip: '请刷新页面获取最新数据后再操作'
+    }, 409);
+  }
+
   if (!approval.materials_checked && countMaterialAttachments(id) < 3) {
     return c.json({
       code: 400, message: '资料审核尚未通过，巡检前需先确认材料完整。原值保留。',
-      originalStatus: approval.status,
+      originalStatus: approval.status, originalVersion: approval.version,
       tip: buildCorrectionTip(approval, 'material_missing')
     }, 400);
   }
@@ -523,11 +588,11 @@ app.post('/:id/inspection', requireRole('auditor'), async (c) => {
     to_status,
     evidence: !!evidence || (Array.isArray(evidence_files) && evidence_files.length > 0),
     evidence_files: evidence_files || [],
-    expected_version: version
+    expected_version: version, require_version: true
   });
   if (!validate.ok) {
     return c.json({
-      code: validate.code, message: validate.message,
+      code: validate.code, message: validate.message, originalVersion: approval.version,
       conflict: validate.conflict, originalStatus: validate.originalStatus, tip: validate.tip
     }, validate.code);
   }
@@ -535,7 +600,7 @@ app.post('/:id/inspection', requireRole('auditor'), async (c) => {
   if (confirmed && countInspectionEvidence(id) === 0 && !evidence && (!evidence_files || evidence_files.length === 0)) {
     return c.json({
       code: 400, message: '巡检确认必须上传至少 1 份证据（现场照片/视频/巡检记录等）。原值保留。',
-      originalStatus: approval.status,
+      originalStatus: approval.status, originalVersion: approval.version,
       tip: buildCorrectionTip(approval, 'inspection_evidence_missing')
     }, 400);
   }
@@ -554,12 +619,16 @@ app.post('/:id/inspection', requireRole('auditor'), async (c) => {
     if (!confirmed) {
       db.prepare(`
         INSERT INTO exceptions
-        (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status)
-        VALUES (?, 'inspection_failed', ?, ?, 'registrar', ?, ?)
+        (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status,
+         failure_tip, result, version, from_version, to_version)
+        VALUES (?, 'inspection_failed', ?, ?, 'registrar', ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         reason || '巡检发现问题，需业主/施工方整改后重新报验',
-        approval.created_by, approval.status, approval.status
+        approval.created_by, approval.status, approval.status,
+        buildCorrectionTip(approval, 'inspection_evidence_missing'),
+        `巡检流转：${STATUS_FLOW[approval.status]?.label} → 保持原状态（巡检不通过）`,
+        approval.version, approval.version, approval.version + 1
       );
     }
 
@@ -569,7 +638,7 @@ app.post('/:id/inspection', requireRole('auditor'), async (c) => {
       message: confirmed ? '巡检确认通过，已提交项目经理复核' : `已记录巡检问题：${reason || ''}`
     });
   } catch (e) {
-    return c.json({ code: 409, message: '巡检处理失败：' + e.message }, 409);
+    return c.json({ code: 409, message: '巡检处理失败：' + e.message, originalStatus: approval.status, originalVersion: approval.version }, 409);
   }
 });
 
@@ -581,12 +650,27 @@ app.post('/:id/return', async (c) => {
   const approval = db.prepare('SELECT * FROM decoration_approvals WHERE id = ?').get(id);
   if (!approval) return c.json({ code: 404, message: '审批单不存在' }, 404);
 
+  if (version === undefined || version === null || version === '') {
+    return c.json({
+      code: 400, originalStatus: approval.status, originalVersion: approval.version,
+      message: `缺少必要参数 version，当前单据最新版本为 V${approval.version}，请携带 version 后重试。原值保留。`,
+      tip: `请刷新页面获取最新数据后携带 version=V${approval.version} 再操作`
+    }, 400);
+  }
+  if (Number(version) !== approval.version) {
+    return c.json({
+      code: 409, conflict: true, originalStatus: approval.status, originalVersion: approval.version,
+      message: `版本冲突：客户端版本 V${version}，服务端最新版本 V${approval.version}，请刷新后重试。原值保留不变。`,
+      tip: '请刷新页面获取最新数据后再操作'
+    }, 409);
+  }
+
   const validate = validateTransition(user, approval, {
-    to_status: 'returned', expected_version: version, skipDeadlineCheck: true
+    to_status: 'returned', expected_version: version, skipDeadlineCheck: true, require_version: true
   });
   if (!validate.ok) {
     return c.json({
-      code: validate.code, message: validate.message,
+      code: validate.code, message: validate.message, originalVersion: approval.version,
       conflict: validate.conflict, originalStatus: validate.originalStatus, tip: validate.tip
     }, validate.code);
   }
@@ -603,7 +687,7 @@ app.post('/:id/return', async (c) => {
       message: `已退回补正：${getRealName(approval.created_by)}（客服管家）将收到通知`
     });
   } catch (e) {
-    return c.json({ code: 409, message: '退回失败：' + e.message }, 409);
+    return c.json({ code: 409, message: '退回失败：' + e.message, originalStatus: approval.status, originalVersion: approval.version }, 409);
   }
 });
 
@@ -611,33 +695,44 @@ app.post('/:id/resubmit', requireRole('registrar'), async (c) => {
   const user = getCurrentUser(c);
   const id = parseInt(c.req.param('id'));
   const body = await c.req.json();
-  const { attachments, correction_content, version } = body;
+  const { attachments, correction_content, correctionContent, version, remark } = body;
+  const finalContent = correctionContent || correction_content || remark || '已按退回意见完成补正';
 
   const approval = db.prepare('SELECT * FROM decoration_approvals WHERE id = ?').get(id);
   if (!approval) return c.json({ code: 404, message: '审批单不存在' }, 404);
+
+  if (version === undefined || version === null || version === '') {
+    return c.json({
+      code: 400, originalStatus: approval.status, originalVersion: approval.version,
+      message: `缺少必要参数 version，当前单据最新版本为 V${approval.version}，请携带 version 后重试。原值保留。`,
+      tip: `请刷新页面获取最新数据后携带 version=V${approval.version} 再操作`
+    }, 400);
+  }
+  if (Number(version) !== approval.version) {
+    return c.json({
+      code: 409, conflict: true, originalStatus: approval.status, originalVersion: approval.version,
+      message: `版本冲突：客户端版本 V${version}，服务端最新版本 V${approval.version}，请刷新后重试。原值保留不变。`,
+      tip: '请刷新页面获取最新数据后再操作'
+    }, 409);
+  }
   if (approval.status !== 'returned') {
-    return c.json({ code: 400, message: `当前状态「${STATUS_FLOW[approval.status]?.label}」不能重新提交，只有「退回补正」才可操作。原值保留。`, originalStatus: approval.status }, 400);
+    return c.json({ code: 400, originalStatus: approval.status, originalVersion: approval.version,
+      message: `当前状态「${STATUS_FLOW[approval.status]?.label}」不能重新提交，只有「退回补正」才可操作。原值保留。` }, 400);
   }
   if (approval.current_handler && approval.current_handler !== user.username && approval.created_by !== user.username) {
     return c.json({
-      code: 403, originalStatus: approval.status,
+      code: 403, originalStatus: approval.status, originalVersion: approval.version,
       message: `补正提交需要发起人（${getRealName(approval.created_by)}）或当前处理人（${getRealName(approval.current_handler)}）操作。原值保留。`
     }, 403);
-  }
-  if (version !== undefined && Number(version) !== approval.version) {
-    return c.json({
-      code: 409, conflict: true, originalStatus: approval.status,
-      message: `版本冲突 V${version} vs V${approval.version}，请刷新后重试。原值保留。`
-    }, 409);
   }
 
   try {
     const updated = applyTransition(user, approval, {
       to_status: 'pending_accept', action: 'resubmit',
-      remark: `补正后重新提交：${correction_content || '已按退回意见完成补正'}`,
+      remark: `补正后重新提交：${finalContent}`,
       evidence: false,
       new_attachments: attachments || [],
-      correctionContent: correction_content || '已完成补正并补齐材料',
+      correctionContent: finalContent,
       correctionType: 'material_correction'
     });
 
@@ -652,7 +747,7 @@ app.post('/:id/resubmit', requireRole('registrar'), async (c) => {
       message: `补正提交成功，已重新进入待接单队列，版本 V${approval.version} → V${approval.version + 1}`
     });
   } catch (e) {
-    return c.json({ code: 409, message: '补正提交失败：' + e.message }, 409);
+    return c.json({ code: 409, message: '补正提交失败：' + e.message, originalStatus: approval.status, originalVersion: approval.version }, 409);
   }
 });
 
@@ -675,13 +770,20 @@ app.post('/:id/audit-note', async (c) => {
 app.post('/batch-process', async (c) => {
   const user = getCurrentUser(c);
   const body = await c.req.json();
-  const { ids, to_status, remark, evidence, evidence_files } = body;
+  const { ids, to_status, remark, evidence, evidence_files, versions } = body;
 
   if (!Array.isArray(ids) || ids.length === 0) {
     return c.json({ code: 400, message: '请选择要处理的审批单' }, 400);
   }
   if (!to_status || !STATUS_FLOW[to_status]) {
     return c.json({ code: 400, message: '请指定合法的目标状态' }, 400);
+  }
+
+  const versionMap = {};
+  if (Array.isArray(versions)) {
+    versions.forEach((v, i) => { versionMap[ids[i]] = v; });
+  } else if (versions && typeof versions === 'object') {
+    Object.assign(versionMap, versions);
   }
 
   const results = [];
@@ -694,10 +796,12 @@ app.post('/batch-process', async (c) => {
       continue;
     }
     try {
+      const expected_version = versionMap[numId] !== undefined ? versionMap[numId] : approval.version;
       const validate = validateTransition(user, approval, {
         to_status,
         evidence: !!evidence,
-        evidence_files: evidence_files || []
+        evidence_files: evidence_files || [],
+        expected_version, require_version: false
       });
       if (!validate.ok) {
         results.push({

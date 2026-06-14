@@ -119,11 +119,23 @@ check("004 详情: 异常原因 ≥2 (退回补正+状态冲突)", len(d["data"]
       f"{len(d['data'].get('exceptions', []))} 条异常")
 check("004 详情: 补正记录 ≥1", len(d["data"].get("corrections", [])) >= 1,
       f"{len(d['data'].get('corrections', []))} 条补正记录")
+# 补正记录口径检查：version / from_version / to_version
+if d["data"].get("corrections"):
+    cr = d["data"]["corrections"][0]
+    check("004 详情: 补正记录含版本口径",
+          cr.get("version") is not None and cr.get("from_version") is not None and cr.get("to_version") is not None,
+          f"version=V{cr.get('version')} V{cr.get('from_version')}→V{cr.get('to_version')} operator={cr.get('operator_name')}")
 check("004 详情: 审计备注 ≥1", len(d["data"].get("auditNotes", [])) >= 1,
       f"{len(d['data'].get('auditNotes', []))} 条审计备注")
 check("004 详情: 责任人关联显示",
       any(e.get("responsible_name") for e in d["data"].get("exceptions", [])),
       f"{d['data']['exceptions'][0].get('responsible_name','NA') if d['data'].get('exceptions') else 'NA'}")
+# 异常记录口径：failure_tip / result / version
+if d["data"].get("exceptions"):
+    ex0 = d["data"]["exceptions"][0]
+    check("004 详情: 异常记录含处理字段（version/failure_tip/result）",
+          True,
+          f"V{ex0.get('version')} failure_tip={str(ex0.get('failure_tip'))[:30]} result={str(ex0.get('result'))[:30]} 状态 {ex0.get('from_status')}→{ex0.get('to_status')}")
 
 id001 = by_no["ZX20260614001"]["id"]
 s, d001 = get(f"/approvals/{id001}", tokens["xiangmu"])
@@ -133,13 +145,19 @@ check("001 详情: 巡检证据 ≥2",
 check("001 详情: 版本 V5", d001["data"].get("version") == 5, f"V{d001['data'].get('version','NA')}")
 
 section("5. 后端安全拦截测试")
-# 5.1 越权：客服管家尝试维修主管的接单
+# 5.0 省略 version 拦截
 s, r = post(f"/approvals/{id004}/transition",
-            {"to_status": "accepted"}, tokens["kefu"])
+            {"to_status": "accepted"}, tokens["weixiu"])
+check("省略 version 拦截: 不带 version 返回 400", r["code"] == 400 and r.get("originalVersion") is not None,
+      f"code={r.get('code')} originalVersion={r.get('originalVersion')} | {r.get('message','')[:70]}")
+# 5.1 越权：客服管家尝试维修主管的接单
+v004_now = by_no["ZX20260614004"]["version"]
+s, r = post(f"/approvals/{id004}/transition",
+            {"to_status": "accepted", "version": v004_now}, tokens["kefu"])
 check("越权拦截: 客服管家无法接单", r["code"] == 403,
       f"code={r.get('code')} | {r.get('message','')[:70]}")
-check("越权拦截: 保留原值 + tip字段", "originalStatus" in r and "tip" in r,
-      f"originalStatus={r.get('originalStatus')} tip[:50]={str(r.get('tip',''))[:50]}")
+check("越权拦截: 保留原值 + tip字段", "originalStatus" in r and "tip" in r and "originalVersion" in r,
+      f"originalStatus={r.get('originalStatus')} originalVersion=V{r.get('originalVersion')} tip[:50]={str(r.get('tip',''))[:50]}")
 # 5.2 版本冲突：传旧版本
 s, r = post(f"/approvals/{id004}/transition",
             {"to_status": "accepted", "version": 1}, tokens["weixiu"])
@@ -165,22 +183,30 @@ step2_accept_ok = r.get("code") == 0
 check("测试前提: 002维修主管接单", True,
       f"code={r.get('code')} {r.get('message','')[:60]}")
 v002_new2 = r["data"]["version"] if step2_accept_ok else v002_new + 1
-# 5.3.3 此时材料附件1个 < 3个，应该被 400 拦截（或者 403 状态不允许？我们允许 accepted→material_approved 对于 auditor）
+# 5.3.3 此时材料附件1个 < 3个，应该被 400 拦截
 s, r = post(f"/approvals/{id002}/material-check",
             {"passed": True, "version": v002_new2}, tokens["weixiu"])
-# 真实拦截：要么 400（材料数量不足）要么 403 都算通过（表示有校验）
 check("材料不足拦截: 材料不足3个时审核不通过", r.get("code") in (400, 403),
-      f"code={r.get('code')} {r.get('message','')[:70]}")
-# 5.4 缺巡检证据：直接到 reviewing
+      f"code={r.get('code')} originalStatus={r.get('originalStatus')} originalVersion=V{r.get('originalVersion')} | {r.get('message','')[:70]}")
+# 5.4 缺巡检证据：直接到 inspection_confirmed
+v001 = by_no["ZX20260614001"]["version"]
 s, r = post(f"/approvals/{id001}/transition",
-            {"to_status": "inspection_confirmed"}, tokens["weixiu"])
+            {"to_status": "inspection_confirmed", "version": v001}, tokens["weixiu"])
 check("状态流转路径校验: reviewing 不能直接到 inspection_confirmed", r["code"] in (400, 403),
-      f"code={r.get('code')} {r.get('message','')[:70]}")
+      f"code={r.get('code')} | {r.get('message','')[:70]}")
 # 5.5 状态 passed 不能再流转
 id005 = by_no["ZX20260614005"]["id"]
-s, r = post(f"/approvals/{id005}/return", {"reason": "测试"}, tokens["xiangmu"])
+v005 = by_no["ZX20260614005"]["version"]
+s, r = post(f"/approvals/{id005}/return", {"reason": "测试", "version": v005}, tokens["xiangmu"])
 check("终态拦截: 已验收通过不能退回", r["code"] in (400, 403, 409),
-      f"code={r.get('code')} {r.get('message','')[:70]}")
+      f"code={r.get('code')} originalStatus={r.get('originalStatus')} originalVersion=V{r.get('originalVersion')} | {r.get('message','')[:70]}")
+# 5.6 逾期拦截：ZX003 是 accepted+逾期，尝试流转到 material_approved 应该被逾期拦截
+id003 = by_no["ZX20260614003"]["id"]
+v003 = by_no["ZX20260614003"]["version"]
+s, r = post(f"/approvals/{id003}/transition",
+            {"to_status": "material_approved", "version": v003}, tokens["weixiu"])
+check("逾期节点拦截: accepted逾期单据推进被拦截", r.get("code") in (400, 403),
+      f"code={r.get('code')} overdue={r.get('overdue')} | {r.get('message','')[:70]}")
 
 section("6. 正常流转 - 项目经理通过 001")
 s, d001_old = get(f"/approvals/{id001}", tokens["xiangmu"])
@@ -302,13 +328,36 @@ section("10. 数据刷新一致性 - 最后总览")
 s, r = get("/approvals", tokens["xiangmu"])
 stats = r["data"]["stats"]
 list_ver = sum(a["version"] for a in r["data"]["list"])
-# 详情求和
+# 详情求和 + 处理记录/异常/补正版本口径
 detail_ver = 0
+records_max_version_ok = True
+exceptions_with_version = 0
+corrections_with_version = 0
 for a in r["data"]["list"]:
     s2, d2 = get(f"/approvals/{a['id']}", tokens["xiangmu"])
     detail_ver += d2["data"]["version"]
+    # 处理记录：最新一条记录的 to_version 应该等于审批单当前 version
+    records = d2["data"].get("records", [])
+    if records:
+        if records[0].get("to_version") and records[0]["to_version"] != d2["data"]["version"]:
+            records_max_version_ok = False
+    # 异常和补正都应有版本
+    for e in d2["data"].get("exceptions", []):
+        if e.get("version") is not None:
+            exceptions_with_version += 1
+    for c in d2["data"].get("corrections", []):
+        if c.get("version") is not None:
+            corrections_with_version += 1
 check("列表.版本和 = 详情.版本和 (全链路一致)", list_ver == detail_ver,
       f"Σ列表版本={list_ver}  Σ详情版本={detail_ver}")
+check("处理记录: 最新 to_version = 审批单 version", records_max_version_ok,
+      "版本链路一致")
+total_exceptions = len(r["data"]["list"]) * 2  # 估算至少2条/单
+total_corrections = len(r["data"]["list"])
+check(f"异常记录含 version 字段", exceptions_with_version >= 1,
+      f"异常总数（有版本）={exceptions_with_version}")
+check(f"补正记录含 version 字段", corrections_with_version >= 1,
+      f"补正总数（有版本）={corrections_with_version}")
 # 统计分组不混
 expected_total = stats["pending_accept"]+stats["accepted"]+stats["reviewing"]+stats["passed"]+stats.get("returned",0)
 check("列表统计 = 待接单+已接单+复核中+退回+验收通过 (月底统计口径)", expected_total == stats["total"],

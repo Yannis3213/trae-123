@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'preact/hooks';
 import Layout, { PageHeader, Card, StatusBadge, WarningBadge, formatDate } from './AppLayout.tsx';
-import { apiFetch, Approval, getUser, STATUS_MAP, ROLE_MAP } from '../utils/api.ts';
+import { apiFetch, Approval, getUser, STATUS_MAP, ROLE_MAP, correctionTypeLabel, exceptionTypeLabel } from '../utils/api.ts';
 
 export default function ApprovalDetailIsland({ id }: { id: string }) {
   const user = getUser();
@@ -13,6 +13,12 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
   const [evidence, setEvidence] = useState('');
   const [auditNote, setAuditNote] = useState('');
   const [activeTab, setActiveTab] = useState('info');
+  // resubmit 面板
+  const [showResubmit, setShowResubmit] = useState(false);
+  const [resubmitContent, setResubmitContent] = useState('');
+  const [resubmitFiles, setResubmitFiles] = useState<{ file_name: string; file_type: string; category?: string }[]>([]);
+  const [newFileName, setNewFileName] = useState('');
+  const [newFileType, setNewFileType] = useState('pdf');
 
   const load = async () => {
     setLoading(true);
@@ -28,14 +34,14 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
 
   const showMsg = (msg: string, type: 'success' | 'error' = 'success') => {
     setMessage(msg); setMsgType(type);
-    setTimeout(() => setMessage(''), 4000);
+    setTimeout(() => setMessage(''), 5000);
   };
 
   const doTransition = async (to: string, extraBody: any = {}) => {
     if (!data) return;
     const body = { to_status: to, version: data.version, remark: remark || undefined, ...extraBody };
     const res = await apiFetch(`/approvals/${id}/transition`, { method: 'POST', body: JSON.stringify(body) });
-    showMsg(res.message, res.code === 0 ? 'success' : 'error');
+    showMsg(res.message + (res.originalVersion !== undefined ? `（原值 V${res.originalVersion} ${res.originalStatus || ''} 保留）` : ''), res.code === 0 ? 'success' : 'error');
     if (res.code === 0) {
       setRemark(''); setReason(''); setEvidence('');
       load();
@@ -43,41 +49,68 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
   };
 
   const doMaterialCheck = async (passed: boolean) => {
+    if (!data) return;
     const res = await apiFetch(`/approvals/${id}/material-check`, {
       method: 'POST',
-      body: JSON.stringify({ passed, reason: passed ? undefined : reason })
+      body: JSON.stringify({ passed, version: data.version, reason: passed ? undefined : reason })
     });
-    showMsg(res.message, res.code === 0 ? 'success' : 'error');
+    showMsg(res.message + (res.originalVersion !== undefined && res.code !== 0 ? `（原值 V${res.originalVersion} 保留）` : ''), res.code === 0 ? 'success' : 'error');
+    if (res.tip && res.code !== 0) showMsg(`提示：${res.tip}`, 'error');
     if (res.code === 0) { setReason(''); load(); }
   };
 
   const doInspection = async (confirmed: boolean) => {
+    if (!data) return;
     if (confirmed && !evidence) { alert('巡检确认必须提供证据说明'); return; }
     const res = await apiFetch(`/approvals/${id}/inspection`, {
       method: 'POST',
-      body: JSON.stringify({ confirmed, evidence: confirmed ? evidence : undefined, reason: confirmed ? undefined : reason })
+      body: JSON.stringify({ confirmed, version: data.version, evidence: confirmed ? evidence : undefined, reason: confirmed ? undefined : reason })
     });
-    showMsg(res.message, res.code === 0 ? 'success' : 'error');
+    showMsg(res.message + (res.originalVersion !== undefined && res.code !== 0 ? `（原值 V${res.originalVersion} 保留）` : ''), res.code === 0 ? 'success' : 'error');
+    if (res.tip && res.code !== 0) showMsg(`提示：${res.tip}`, 'error');
     if (res.code === 0) { setReason(''); setEvidence(''); load(); }
   };
 
   const doReturn = async () => {
+    if (!data) return;
     if (!reason) { alert('请填写退回原因'); return; }
     const res = await apiFetch(`/approvals/${id}/return`, {
       method: 'POST',
-      body: JSON.stringify({ reason })
+      body: JSON.stringify({ reason, version: data.version })
     });
-    showMsg(res.message, res.code === 0 ? 'success' : 'error');
+    showMsg(res.message + (res.originalVersion !== undefined && res.code !== 0 ? `（原值 V${res.originalVersion} 保留）` : ''), res.code === 0 ? 'success' : 'error');
     if (res.code === 0) { setReason(''); load(); }
   };
 
   const doResubmit = async () => {
+    if (!data) return;
+    if (!resubmitContent.trim()) { alert('请填写补正说明'); return; }
     const res = await apiFetch(`/approvals/${id}/resubmit`, {
       method: 'POST',
-      body: JSON.stringify({ remark })
+      body: JSON.stringify({
+        version: data.version,
+        correction_content: resubmitContent,
+        attachments: resubmitFiles
+      })
     });
-    showMsg(res.message, res.code === 0 ? 'success' : 'error');
-    if (res.code === 0) { setRemark(''); load(); }
+    showMsg(res.message + (res.originalVersion !== undefined && res.code !== 0 ? `（原值 V${res.originalVersion} 保留）` : ''), res.code === 0 ? 'success' : 'error');
+    if (res.code === 0) {
+      setShowResubmit(false);
+      setResubmitContent('');
+      setResubmitFiles([]);
+      setRemark('');
+      load();
+    }
+  };
+
+  const addResubmitFile = () => {
+    if (!newFileName.trim()) return;
+    setResubmitFiles([...resubmitFiles, { file_name: newFileName.trim(), file_type: newFileType, category: 'material' }]);
+    setNewFileName('');
+  };
+
+  const removeResubmitFile = (idx: number) => {
+    setResubmitFiles(resubmitFiles.filter((_, i) => i !== idx));
   };
 
   const addAuditNote = async () => {
@@ -172,6 +205,7 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
                   { k: 'records', l: '处理记录' },
                   { k: 'audit', l: '审计备注' },
                   { k: 'exceptions', l: '异常原因' },
+                  { k: 'corrections', l: '补正记录' },
                 ].map(t => (
                   <div key={t.k} onClick={() => setActiveTab(t.k)} style={{
                     padding: '12px 20px', cursor: 'pointer', fontSize: 13,
@@ -348,19 +382,102 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 13, fontWeight: 600, color: e.resolved ? '#059669' : '#dc2626' }}>
-                              {exceptionLabel(e.exception_type)}
+                              {exceptionTypeLabel(e.exception_type)}
                             </span>
                             {e.resolved ? <span style={tagGreen}>已解决</span> : <span style={tagRed}>未解决</span>}
+                            {(e.version !== undefined && e.version !== null) && (
+                              <span style={{ fontSize: 11, color: '#94a3b8' }}>V{e.version}</span>
+                            )}
+                            {e.from_status && e.to_status && (
+                              <span style={{ fontSize: 11, color: '#64748b' }}>
+                                {STATUS_MAP[e.from_status]} → {STATUS_MAP[e.to_status] || '—'}
+                              </span>
+                            )}
                           </div>
-                          <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>{e.reason}</div>
-                          {e.responsible_person && (
-                            <div style={{ fontSize: 11, color: '#f59e0b', marginTop: 4 }}>
-                              📌 责任人：{e.responsible_person}
+                          <div style={{ fontSize: 12, color: '#475569', marginTop: 6 }}>{e.reason}</div>
+                          {(e.responsible_person || e.responsible_name) && (
+                            <div style={{ fontSize: 12, color: '#f59e0b', marginTop: 4 }}>
+                              📌 责任人：{e.responsible_name || e.responsible_person}
+                              {e.responsible_role ? `（${ROLE_MAP[e.responsible_role] || e.responsible_role}）` : ''}
+                            </div>
+                          )}
+                          {e.result && (
+                            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4, padding: '6px 10px', background: '#f8fafc', borderRadius: 4 }}>
+                              📝 处理结果：{e.result}
+                            </div>
+                          )}
+                          {e.failure_tip && (
+                            <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4, padding: '6px 10px', background: '#fef2f2', borderRadius: 4 }}>
+                              ⚠️ 失败提示：{e.failure_tip}
+                            </div>
+                          )}
+                          {e.resolved && (
+                            <div style={{ fontSize: 11, color: '#059669', marginTop: 4 }}>
+                              解决人：{e.resolver_name || e.resolved_by || '—'} · {formatDate(e.resolved_at)}
                             </div>
                           )}
                           <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
                             创建：{formatDate(e.created_at)}
-                            {e.resolved_at ? ` · 解决：${formatDate(e.resolved_at)}` : ''}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {activeTab === 'corrections' && (
+                  <div>
+                    {(data.corrections || []).length === 0 ? (
+                      <div style={{ padding: 20, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>暂无补正记录</div>
+                    ) : (
+                      (data.corrections || []).map(c => (
+                        <div key={c.id} style={{
+                          ...recordItem,
+                          borderLeft: '3px solid #8b5cf6'
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 13, fontWeight: 600, color: '#7c3aed' }}>
+                              🔧 {correctionTypeLabel(c.correction_type)}
+                            </span>
+                            {(c.version !== undefined && c.version !== null) && (
+                              <span style={{ fontSize: 11, color: '#94a3b8' }}>V{c.version}</span>
+                            )}
+                            {c.before_status && c.after_status && (
+                              <span style={{ fontSize: 11, color: '#64748b' }}>
+                                {STATUS_MAP[c.before_status] || c.before_status} → {STATUS_MAP[c.after_status] || c.after_status}
+                              </span>
+                            )}
+                            {c.from_version !== undefined && c.to_version !== undefined && (
+                              <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                                V{c.from_version} → V{c.to_version}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 12, color: '#475569', marginTop: 6, padding: '8px 10px', background: '#f5f3ff', borderRadius: 4 }}>
+                            {c.correction_content}
+                          </div>
+                          {c.attachments_json && (() => {
+                            let files: any[] = [];
+                            try { files = JSON.parse(c.attachments_json); } catch (_) {}
+                            if (!files.length) return null;
+                            return (
+                              <div style={{ marginTop: 6 }}>
+                                <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4 }}>补正附件（{files.length}）：</div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                  {files.map((f, i) => (
+                                    <span key={i} style={{
+                                      padding: '4px 10px', background: '#ede9fe', color: '#6d28d9',
+                                      borderRadius: 4, fontSize: 11
+                                    }}>📎 {f.file_name}</span>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          <div style={{ fontSize: 11, color: '#475569', marginTop: 6 }}>
+                            <span style={{ color: '#3b82f6' }}>{c.operator_name || c.operator}</span>
+                            <span style={{ color: '#94a3b8' }}> · {ROLE_MAP[c.operator_role] || c.operator_role}</span>
+                            <span style={{ color: '#94a3b8' }}> · {formatDate(c.created_at)}</span>
                           </div>
                         </div>
                       ))
@@ -409,10 +526,7 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
                     }} style={{ ...actionBtn, background: 'linear-gradient(135deg,#ef4444,#dc2626)' }}>↩️ 退回补正</button>
                   )}
                   {canActions.includes('resubmit') && (
-                    <button onClick={() => {
-                      const r = prompt('请输入补正说明：');
-                      if (r !== null) { setRemark(r); doResubmit(); }
-                    }} style={{ ...actionBtn, background: 'linear-gradient(135deg,#8b5cf6,#7c3aed)' }}>📤 重新提交</button>
+                    <button onClick={() => setShowResubmit(true)} style={{ ...actionBtn, background: 'linear-gradient(135deg,#8b5cf6,#7c3aed)' }}>📤 重新提交 / 补正</button>
                   )}
                 </div>
               )}
@@ -436,7 +550,7 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
                       padding: 10, background: '#fef2f2', borderRadius: 6,
                       marginBottom: 6, border: '1px solid #fecaca'
                     }}>
-                      <div style={{ fontSize: 12, color: '#dc2626', fontWeight: 500 }}>{exceptionLabel(e.exception_type)}</div>
+                      <div style={{ fontSize: 12, color: '#dc2626', fontWeight: 500 }}>{exceptionTypeLabel(e.exception_type)}</div>
                       <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>{e.reason}</div>
                     </div>
                   ))}
@@ -446,6 +560,93 @@ export default function ApprovalDetailIsland({ id }: { id: string }) {
           </div>
         </div>
       </div>
+
+      {showResubmit && data && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
+        }} onClick={() => setShowResubmit(false)}>
+          <div style={{
+            width: 520, maxWidth: '92%', background: '#fff', borderRadius: 12,
+            padding: 24, boxShadow: '0 20px 40px rgba(0,0,0,0.2)'
+          }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+              <div style={{ fontSize: 16, fontWeight: 600, color: '#0f172a' }}>📤 补正后重新提交</div>
+              <button onClick={() => setShowResubmit(false)} style={{
+                border: 'none', background: 'none', fontSize: 20, cursor: 'pointer', color: '#94a3b8'
+              }}>×</button>
+            </div>
+            <div style={{ fontSize: 12, color: '#64748b', marginBottom: 14 }}>
+              当前单据：<span style={{ color: '#3b82f6', fontFamily: 'monospace' }}>{data.approval_no}</span> · 版本 <b>V{data.version}</b> ·
+              状态 <b>{data.statusLabel}</b>
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 13, color: '#334155', marginBottom: 6, fontWeight: 500 }}>补正说明 <span style={{ color: '#ef4444' }}>*</span></div>
+              <textarea
+                placeholder="请详细描述补正内容（如：补充了平面图纸、施工方案、业主身份证、装修承诺书等）"
+                value={resubmitContent}
+                onInput={(e: any) => setResubmitContent(e.target.value)}
+                style={{ ...textareaStyle, minHeight: 90, margin: 0 }}
+              />
+            </div>
+
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 13, color: '#334155', marginBottom: 6, fontWeight: 500 }}>补正附件（可选，可多个）</div>
+              {resubmitFiles.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  {resubmitFiles.map((f, i) => (
+                    <span key={i} style={{
+                      padding: '4px 10px', background: '#ede9fe', color: '#6d28d9',
+                      borderRadius: 4, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6
+                    }}>
+                      📎 {f.file_name}
+                      <span onClick={() => removeResubmitFile(i)} style={{ cursor: 'pointer', color: '#7c3aed', fontWeight: 700 }}>×</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  placeholder="附件文件名（如：装修平面图.pdf）"
+                  value={newFileName}
+                  onInput={(e: any) => setNewFileName(e.target.value)}
+                  style={{
+                    flex: 1, padding: '8px 10px', border: '1px solid #cbd5e1',
+                    borderRadius: 6, fontSize: 13, boxSizing: 'border-box'
+                  }}
+                />
+                <select
+                  value={newFileType}
+                  onChange={(e: any) => setNewFileType(e.target.value)}
+                  style={{
+                    padding: '8px 10px', border: '1px solid #cbd5e1',
+                    borderRadius: 6, fontSize: 13, background: '#fff'
+                  }}
+                >
+                  <option value="pdf">PDF</option>
+                  <option value="jpg">JPG 图片</option>
+                  <option value="png">PNG 图片</option>
+                  <option value="doc">Word 文档</option>
+                  <option value="other">其他</option>
+                </select>
+                <button onClick={addResubmitFile} style={btnBlue}>添加</button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button onClick={() => setShowResubmit(false)} style={{
+                padding: '9px 18px', border: '1px solid #e2e8f0', background: '#f8fafc',
+                color: '#475569', borderRadius: 6, cursor: 'pointer', fontSize: 13
+              }}>取消</button>
+              <button onClick={doResubmit} style={{
+                padding: '9px 18px', background: 'linear-gradient(135deg,#8b5cf6,#7c3aed)',
+                color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 500
+              }}>✅ 提交补正</button>
+            </div>
+          </div>
+        </div>
+      )}
     </Layout>
   );
 }
@@ -484,17 +685,6 @@ function actionLabel(a: string): string {
     batch_transition: '⚡ 批量处理',
   };
   return map[a] || a;
-}
-
-function exceptionLabel(t: string): string {
-  const map: Record<string, string> = {
-    material_missing: '📎 材料缺失',
-    timeout: '⏰ 节点超时',
-    inspection_failed: '🔍 巡检不通过',
-    returned_correction: '↩️ 退回补正',
-    status_conflict: '⚠️ 状态冲突',
-  };
-  return map[t] || t;
 }
 
 const recordItem = { padding: '12px 0', borderBottom: '1px solid #f1f5f9' };

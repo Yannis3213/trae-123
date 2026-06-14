@@ -109,6 +109,13 @@ export interface ExceptionItem {
   resolved: number;
   resolved_by?: string | null;
   resolver_name?: string | null;
+  failure_tip?: string | null;
+  result?: string | null;
+  version?: number | null;
+  from_version?: number | null;
+  to_version?: number | null;
+  from_status?: string | null;
+  to_status?: string | null;
   created_at: string;
   resolved_at: string | null;
 }
@@ -125,6 +132,9 @@ export interface CorrectionRecord {
   operator_name?: string;
   before_status?: string | null;
   after_status?: string | null;
+  version?: number | null;
+  from_version?: number | null;
+  to_version?: number | null;
   created_at: string;
 }
 

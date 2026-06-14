@@ -86,6 +86,11 @@ export function initTables() {
       to_status TEXT,
       resolved INTEGER DEFAULT 0,
       resolved_by TEXT,
+      failure_tip TEXT,
+      result TEXT,
+      version INTEGER DEFAULT 1,
+      from_version INTEGER,
+      to_version INTEGER,
       created_at TEXT DEFAULT (datetime('now', 'localtime')),
       resolved_at TEXT,
       FOREIGN KEY (approval_id) REFERENCES decoration_approvals(id) ON DELETE CASCADE
@@ -102,6 +107,9 @@ export function initTables() {
       operator_role TEXT NOT NULL,
       before_status TEXT,
       after_status TEXT,
+      version INTEGER DEFAULT 1,
+      from_version INTEGER,
+      to_version INTEGER,
       created_at TEXT DEFAULT (datetime('now', 'localtime')),
       FOREIGN KEY (approval_id) REFERENCES decoration_approvals(id) ON DELETE CASCADE
     );
@@ -305,56 +313,75 @@ export function seedData() {
   const insertException = db.prepare(`
     INSERT INTO exceptions
     (approval_id, exception_type, reason, responsible_person, responsible_role, from_status, to_status,
-     resolved, resolved_by, created_at, resolved_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     resolved, resolved_by, created_at, resolved_at, failure_tip, result, version, from_version, to_version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  insertException.run(
-    approvalMap['ZX20260614002'],
+  function addException(no, typ, reason, resp, respRole, fs, ts, resolved, by, ca, ra, tip, res, ver, fv, tv) {
+    insertException.run(approvalMap[no], typ, reason, resp, respRole, fs, ts, resolved, by, ca, ra, tip, res, ver, fv, tv);
+  }
+
+  addException(
+    'ZX20260614002',
     'material_missing', '缺少装修平面图纸和施工方案，资料不全无法审核',
     'kefu', 'registrar', 'accepted', 'returned',
     0, null,
     dayjs().subtract(2, 'hour').format('YYYY-MM-DD HH:mm:ss'),
-    null
+    null,
+    '需要客服管家张管家补正装修申请材料（平面图纸、施工方案、业主身份证、装修承诺书）后再流转',
+    '退回流转：已接单 → 退回补正，等待补正后重新提交',
+    3, 2, 3
   );
-  insertException.run(
-    approvalMap['ZX20260614003'],
+  addException(
+    'ZX20260614003',
     'timeout', '维修主管接单后，资料审核节点超时 2 天未处理',
     'weixiu', 'auditor', 'accepted', 'material_approved',
     0, null,
-    dayjs(approvalMap && '' || '2026-06-12 10:00:00').format('YYYY-MM-DD HH:mm:ss'),
-    null
+    dayjs('2026-06-12 10:00:00').format('YYYY-MM-DD HH:mm:ss'),
+    null,
+    '节点已逾期，当前责任人：李主管（维修主管）',
+    '逾期拦截：已接单 → 资料审核通过 被拦截',
+    2, 2, 3
   );
-  insertException.run(
-    approvalMap['ZX20260614004'],
+  addException(
+    'ZX20260614004',
     'returned_correction', '施工方案未加盖装修公司公章，需补正后重新提交',
     'kefu', 'registrar', 'accepted', 'returned',
     1, 'kefu',
     dayjs().subtract(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
-    dayjs().subtract(12, 'hour').format('YYYY-MM-DD HH:mm:ss')
+    dayjs().subtract(12, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+    '需要客服管家张管家补正装修申请材料后再流转',
+    '退回流转：已接单 → 退回补正，等待补正后重新提交',
+    3, 2, 3
   );
-  insertException.run(
-    approvalMap['ZX20260614004'],
+  addException(
+    'ZX20260614004',
     'status_conflict', '版本冲突：存在客户端旧版本尝试提交，需刷新后重新操作',
     'kefu', 'registrar', 'returned', 'pending_accept',
     1, 'kefu',
     dayjs().subtract(6, 'hour').format('YYYY-MM-DD HH:mm:ss'),
-    dayjs().subtract(5, 'hour').format('YYYY-MM-DD HH:mm:ss')
+    dayjs().subtract(5, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+    '请刷新页面获取最新数据后再操作',
+    '版本冲突：退回补正 → 待接单 被乐观锁拦截，原值保留不变',
+    3, 3, 4
   );
-  insertException.run(
-    approvalMap['ZX20260614003'],
+  addException(
+    'ZX20260614003',
     'timeout_warning', '当前节点剩余时间不足，请责任人李主管立即处理',
     'weixiu', 'auditor', 'accepted', 'material_approved',
     0, null,
     dayjs().subtract(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
-    null
+    null,
+    '节点已临期，当前责任人：李主管（维修主管）',
+    '临期提醒：已接单 → 资料审核通过 剩余时间不足',
+    2, 2, 3
   );
 
   const insertCorrection = db.prepare(`
     INSERT INTO correction_records
     (approval_id, exception_id, correction_type, correction_content, attachments_json,
-     operator, operator_role, before_status, after_status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     operator, operator_role, before_status, after_status, version, from_version, to_version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const excFor004 = db.prepare(
@@ -368,7 +395,8 @@ export function seedData() {
       '重新上传了《施工方案-补正版.docx》，已补盖装修公司鲜章并由业主签字确认',
       JSON.stringify([{ file_name: '施工方案-补正版.docx', file_type: 'docx' }]),
       'kefu', 'registrar',
-      'returned', 'pending_accept'
+      'returned', 'pending_accept',
+      4, 3, 4
     );
   }
 
