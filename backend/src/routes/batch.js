@@ -8,6 +8,7 @@ const {
 const {
   STATUS,
   ACTIONS,
+  ROLES,
   ROLE_NAMES,
   STATUS_NAMES
 } = require('../utils/constants');
@@ -111,8 +112,16 @@ router.post('/process', authMiddleware, async (ctx) => {
         let currentHandler = order.current_handler;
         if (action === ACTIONS.DISPATCH) {
           currentHandler = user.real_name;
+        } else if (action === ACTIONS.PROCESS) {
+          const reviewManager = db.prepare("SELECT real_name FROM users WHERE role = ?").get(ROLES.REVIEW_MANAGER);
+          currentHandler = reviewManager ? reviewManager.real_name : null;
         } else if (action === ACTIONS.RETURN && order.creator_name) {
           currentHandler = order.creator_name;
+        } else if (action === ACTIONS.SUPPLEMENT) {
+          const supervisor = db.prepare("SELECT real_name FROM users WHERE role = ?").get(ROLES.AUDIT_SUPERVISOR);
+          currentHandler = supervisor ? supervisor.real_name : null;
+        } else if (action === ACTIONS.REVIEW || action === ACTIONS.CLOSE) {
+          currentHandler = user.real_name;
         }
 
         let actualCloseDate = null;

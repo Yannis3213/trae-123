@@ -1,5 +1,5 @@
 const { verifyToken } = require('../utils/jwt');
-const { ROLE_PERMISSIONS, ROLES, STATUS, STATUS_TRANSITIONS, ROLE_NAMES, STATUS_NAMES } = require('../utils/constants');
+const { ROLE_PERMISSIONS, ROLES, STATUS, STATUS_TRANSITIONS, ROLE_NAMES, STATUS_NAMES, ACTIONS } = require('../utils/constants');
 const { getDb } = require('../db');
 const dayjs = require('dayjs');
 
@@ -174,7 +174,8 @@ function validateAll(db, order, action, toStatus, version, user, isBatch = false
   }
 
   const handlerCheck = validateCurrentHandler(order, user);
-  if (!handlerCheck.valid && order.status !== STATUS.PENDING_DISPATCH) {
+  const handlerExemptActions = [ACTIONS.REVIEW, ACTIONS.CLOSE];
+  if (!handlerCheck.valid && order.status !== STATUS.PENDING_DISPATCH && !handlerExemptActions.includes(action)) {
     errors.push(handlerCheck.error);
     return errors;
   }

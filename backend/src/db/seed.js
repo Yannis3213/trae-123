@@ -90,11 +90,11 @@ const demoOrders = [
     exception_level: EXCEPTION_LEVELS.URGENT,
     description: '生鲜食品运输延误超过48小时，存在变质风险',
     status: STATUS.PROCESSING,
-    current_handler: '李审核',
+    current_handler: '王复核',
     due_date: dayjs().add(3, 'day').format('YYYY-MM-DD HH:mm:ss'),
     creator_id: 1,
     creator_name: '张登记',
-    version: 2
+    version: 3
   },
   {
     transport_order_no: generateTransportNo(3),
@@ -249,6 +249,10 @@ const seedTransaction = db.transaction(() => {
     2, '李审核', ROLES.AUDIT_SUPERVISOR, '已派发审核主管处理', 1, 2
   );
   insertRecord.run(
+    2, 'process', STATUS.PROCESSING, STATUS.PROCESSING,
+    2, '李审核', ROLES.AUDIT_SUPERVISOR, '已完成责任认定和补救方案，转交复核负责人复核归档', 2, 3
+  );
+  insertRecord.run(
     3, 'dispatch', STATUS.PENDING_DISPATCH, STATUS.PROCESSING,
     2, '李审核', ROLES.AUDIT_SUPERVISOR, '紧急异常，优先处理', 1, 2
   );
@@ -314,6 +318,10 @@ const seedTransaction = db.transaction(() => {
   insertEvidence.run(
     2, EVIDENCE_STAGES.LIABILITY, 'traffic_report', '交警事故认定书，非我方责任',
     1, dayjs().format('YYYY-MM-DD HH:mm:ss'), 2, '李审核'
+  );
+  insertEvidence.run(
+    2, EVIDENCE_STAGES.REMEDY, 'settlement_agreement', '客户谅解备忘录+运费抵扣方案，赔付金额8000元，客户无异议',
+    1, dayjs().add(1, 'hour').format('YYYY-MM-DD HH:mm:ss'), 2, '李审核'
   );
 
   insertEvidence.run(
@@ -384,6 +392,7 @@ const seedTransaction = db.transaction(() => {
   insertAudit.run(3, 'overdue_note', '此单已逾期1天，请李审核加快处理进度，客户已催单3次。', 6, '孙经理');
   insertAudit.run(7, 'overdue_note', '此单已逾期3天，属重大异常，已上报总经理，要求每日汇报进展。', 6, '孙经理');
   insertAudit.run(2, 'process_note', '已联系客户解释情况，客户表示理解，同意延长处理时间2天。', 4, '赵客服');
+  insertAudit.run(2, 'review_ready_note', '审核主管已完成办理，三类证据齐全，可提交复核归档。赔付方案已与客户达成一致。', 2, '李审核');
   insertAudit.run(6, 'dispatch_note', '此单涉及电商大促客户，建议优先派发，避免影响平台评分。', 5, '钱调度');
 });
 

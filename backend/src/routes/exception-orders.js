@@ -114,7 +114,9 @@ router.get('/statistics', authMiddleware, permissionMiddleware('view'), async (c
   const db = getDb();
 
   const { conditions, params } = buildOrderQuery({}, user.role, user.id);
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const hasConditions = conditions.length > 0;
+  const whereClause = hasConditions ? `WHERE ${conditions.join(' AND ')}` : '';
+  const whereJoin = hasConditions ? ' AND ' : ' WHERE ';
 
   const stats = db.prepare(`
     SELECT 
@@ -129,15 +131,13 @@ router.get('/statistics', authMiddleware, permissionMiddleware('view'), async (c
   const now = dayjs();
   const overdueCount = db.prepare(`
     SELECT COUNT(*) as count FROM exception_orders
-    ${whereClause}
-    AND due_date < ?
+    ${whereClause}${whereJoin}due_date < ?
     AND status != ?
   `).get(...params, now.format('YYYY-MM-DD HH:mm:ss'), STATUS.CLOSED).count;
 
   const warningCount = db.prepare(`
     SELECT COUNT(*) as count FROM exception_orders
-    ${whereClause}
-    AND due_date >= ? AND due_date <= ?
+    ${whereClause}${whereJoin}due_date >= ? AND due_date <= ?
     AND status != ?
   `).get(
     ...params,
@@ -148,8 +148,7 @@ router.get('/statistics', authMiddleware, permissionMiddleware('view'), async (c
 
   const normalCount = db.prepare(`
     SELECT COUNT(*) as count FROM exception_orders
-    ${whereClause}
-    AND due_date > ?
+    ${whereClause}${whereJoin}due_date > ?
     AND status != ?
   `).get(
     ...params,
@@ -374,9 +373,15 @@ router.put('/:id/action', authMiddleware, async (ctx) => {
     let currentHandler = order.current_handler;
     if (action === ACTIONS.DISPATCH) {
       currentHandler = user.real_name;
+    } else if (action === ACTIONS.PROCESS) {
+      const reviewManager = db.prepare("SELECT real_name FROM users WHERE role = ?").get(ROLES.REVIEW_MANAGER);
+      currentHandler = reviewManager ? reviewManager.real_name : null;
     } else if (action === ACTIONS.RETURN && order.creator_name) {
       currentHandler = order.creator_name;
     } else if (action === ACTIONS.SUPPLEMENT) {
+      const supervisor = db.prepare("SELECT real_name FROM users WHERE role = ?").get(ROLES.AUDIT_SUPERVISOR);
+      currentHandler = supervisor ? supervisor.real_name : null;
+    } else if (action === ACTIONS.REVIEW || action === ACTIONS.CLOSE) {
       currentHandler = user.real_name;
     }
 
