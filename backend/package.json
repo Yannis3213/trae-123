@@ -1,0 +1,20 @@
+{
+  "name": "decoration-approval-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "物业服务中心-月底集中处理装修审批单系统 - 后端",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "init-db": "node src/db/init.js"
+  },
+  "dependencies": {
+    "hono": "^4.0.0",
+    "@hono/node-server": "^1.8.0",
+    "better-sqlite3": "^11.0.0",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.2",
+    "dayjs": "^1.11.10"
+  }
+}
