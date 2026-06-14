@@ -137,6 +137,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
   const [records, setRecords] = useState<ProcessRecord[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [exceptions, setExceptions] = useState<ExceptionReason[]>([]);
+  const [importBatch, setImportBatch] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,6 +159,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
         setRecords(response.data.records);
         setAttachments(response.data.attachments);
         setExceptions(response.data.exceptions);
+        setImportBatch(response.data.importBatch || null);
       } else {
         setError(response.error?.message || '加载失败');
       }
@@ -303,6 +305,12 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
                 <Calendar size={14} />
                 截止：{formatDate(order.deadline || '')}
               </span>
+              {order.import_batch_id && (
+                <span className="flex items-center gap-1 text-purple-600">
+                  <FileText size={14} />
+                  导入批次：{order.import_batch_id.slice(0, 8)}
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -544,6 +552,51 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
             )}
           </div>
         </Section>
+
+        {importBatch && (
+          <Section title="导入批次信息" icon={FileText} color="#8b5cf6" defaultOpen={false}>
+            <div className="pt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-600 mb-1">批次号</label>
+                <span className="text-gray-800 font-mono">{importBatch.batch_no}</span>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-600 mb-1">数据来源</label>
+                <span className="text-gray-800">{importBatch.source}</span>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-600 mb-1">导入结果</label>
+                <span className="text-gray-800">
+                  成功 {importBatch.success_count} 条 / 失败 {importBatch.fail_count} 条 / 共 {importBatch.total_count} 条
+                </span>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-600 mb-1">导入时间</label>
+                <span className="text-gray-800">{formatDate(importBatch.created_at)}</span>
+              </div>
+              {importBatch.conflict_details && (
+                <div className="md:col-span-2">
+                  <label className="block text-sm font-medium text-gray-600 mb-1">冲突差异</label>
+                  <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-800">
+                    {(() => {
+                      try {
+                        const details = JSON.parse(importBatch.conflict_details);
+                        return details.map((d: string, i: number) => (
+                          <div key={i} className="flex items-start gap-2">
+                            <AlertTriangle size={14} className="mt-0.5 flex-shrink-0" />
+                            <span>{d}</span>
+                          </div>
+                        ));
+                      } catch {
+                        return importBatch.conflict_details;
+                      }
+                    })()}
+                  </div>
+                </div>
+              )}
+            </div>
+          </Section>
+        )}
 
         <Section title="处理记录" icon={History} color="#1e3a5f" defaultOpen={true}>
           <div className="pt-4">

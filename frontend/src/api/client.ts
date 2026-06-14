@@ -136,7 +136,7 @@ class ApiClient {
   }
 
   async getBatch(batchId: string): Promise<ApiResponse<any>> {
-    return this.request('GET', `/orders/import/${batchId}`);
+    return this.request('GET', `/orders/batch/${batchId}`);
   }
 
   async getHealth(): Promise<ApiResponse<any>> {

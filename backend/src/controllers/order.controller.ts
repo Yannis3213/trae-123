@@ -300,7 +300,7 @@ export class OrderController {
     res.json({
       success: true,
       data: result,
-      message: `导入完成：成功${result.results.success.length}条，失败${result.results.failed.length}条`,
+      message: `导入完成：成功${result.successCount}条，失败${result.failCount}条`,
     });
   };
 

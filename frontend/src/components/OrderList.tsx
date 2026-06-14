@@ -155,6 +155,7 @@ export default function OrderList() {
 
       if (response.success && response.data) {
         setBatchResult(response.data);
+        setShowBatchModal(true);
         loadOrders();
         setSelectedIds(new Set());
       }
@@ -361,7 +362,7 @@ export default function OrderList() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setShowBatchModal(true)}
+              onClick={handleBatchProcess}
               disabled={processing}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
             >

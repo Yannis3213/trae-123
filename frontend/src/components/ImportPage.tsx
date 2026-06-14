@@ -11,7 +11,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  ClipboardPaste
+  ClipboardPaste,
+  AlertCircle
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuthStore } from '../store/authStore';

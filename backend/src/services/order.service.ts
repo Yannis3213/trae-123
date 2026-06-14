@@ -34,15 +34,22 @@ export class OrderService {
     records: any[];
     attachments: any[];
     exceptions: any[];
+    importBatch: any | null;
   } | null {
     const order = this.orderRepository.findById(id);
     if (!order) return null;
+
+    let importBatch = null;
+    if (order.import_batch_id) {
+      importBatch = this.orderRepository.findBatchById(order.import_batch_id);
+    }
 
     return {
       order,
       records: this.orderRepository.getRecords(id),
       attachments: this.orderRepository.getAttachments(id),
       exceptions: this.orderRepository.getExceptions(id),
+      importBatch,
     };
   }
 
@@ -229,38 +236,92 @@ export class OrderService {
   } {
     const existingBatch = this.orderRepository.findBatchByNo(batchNo);
     const conflicts: string[] = [];
-    const duplicateOrders: string[] = [];
-
-    if (existingBatch) {
-      conflicts.push(`批次号"${batchNo}"已存在，来源: ${existingBatch.source}`);
-    }
-
     const success: BatchResultItem[] = [];
     const failed: BatchResultItem[] = [];
+
+    if (existingBatch) {
+      conflicts.push(`批次号"${batchNo}"已存在（来源: ${existingBatch.source}），整批拒绝`);
+
+      this.orderRepository.addException({
+        order_id: 'BATCH',
+        type: 'DUPLICATE_SUBMIT',
+        message: `重复批次号"${batchNo}"，来源: ${existingBatch.source}，操作人: ${userName}`,
+        operator_id: userId,
+        resolved: false,
+      });
+
+      for (const orderData of ordersData) {
+        failed.push({
+          id: uuidv4(),
+          orderNo: orderData.order_no || orderData.title || '未知',
+          success: false,
+          message: `批次号"${batchNo}"已存在，整批拒绝写入`,
+        });
+      }
+
+      const batch = this.orderRepository.createBatch({
+        batch_no: batchNo,
+        source,
+        total_count: ordersData.length,
+        success_count: 0,
+        fail_count: ordersData.length,
+        imported_by: userId,
+        conflict_details: JSON.stringify(conflicts),
+      });
+
+      return {
+        batchId: batch.id,
+        batchNo: batch.batch_no,
+        totalCount: ordersData.length,
+        successCount: 0,
+        failCount: ordersData.length,
+        results: failed,
+        conflictDetails: conflicts.join('；'),
+      };
+    }
+
+    const batch = this.orderRepository.createBatch({
+      batch_no: batchNo,
+      source,
+      total_count: ordersData.length,
+      success_count: 0,
+      fail_count: 0,
+      imported_by: userId,
+      conflict_details: null,
+    });
 
     for (const orderData of ordersData) {
       try {
         if (orderData.title) {
           const existingOrder = this.orderRepository.findByTitle(orderData.title);
           if (existingOrder) {
-            duplicateOrders.push(orderData.title);
-            conflicts.push(`单据"${orderData.title}"已存在，将跳过不覆盖`);
+            conflicts.push(`单据"${orderData.title}"已存在（${existingOrder.order_no}），跳过`);
+
+            this.orderRepository.addException({
+              order_id: existingOrder.id,
+              type: 'DATA_CONFLICT',
+              message: `导入时发现重复单据"${orderData.title}"，与现有${existingOrder.order_no}冲突，已跳过`,
+              operator_id: userId,
+              resolved: false,
+            });
+
             failed.push({
               id: uuidv4(),
               orderNo: orderData.order_no || '未知',
               success: false,
-              message: `数据冲突：单据"${orderData.title}"已存在，不允许静默覆盖`,
+              message: `数据冲突：单据"${orderData.title}"已存在（${existingOrder.order_no}），不允许静默覆盖`,
             });
             continue;
           }
         }
 
-        const order = this.createOrder(orderData, userId, userName);
-        
+        const orderDataWithBatch = { ...orderData, import_batch_id: batch.id };
+        const order = this.createOrder(orderDataWithBatch, userId, userName);
+
         this.orderRepository.addException({
           order_id: order.id,
           type: 'DATA_CONFLICT',
-          message: `批量导入成功，批次号: ${batchNo}`,
+          message: `批量导入创建成功，批次号: ${batchNo}，来源: ${source}`,
           operator_id: userId,
           resolved: true,
         });
@@ -272,6 +333,14 @@ export class OrderService {
           message: '导入成功',
         });
       } catch (error: any) {
+        this.orderRepository.addException({
+          order_id: 'IMPORT',
+          type: 'DATA_CONFLICT',
+          message: `导入行失败: ${orderData.title || '未知'} - ${error.message || '未知错误'}`,
+          operator_id: userId,
+          resolved: false,
+        });
+
         failed.push({
           id: uuidv4(),
           orderNo: orderData.order_no || orderData.title || '未知',
@@ -281,13 +350,9 @@ export class OrderService {
       }
     }
 
-    const batch = this.orderRepository.createBatch({
-      batch_no: batchNo,
-      source,
-      total_count: ordersData.length,
+    this.orderRepository.updateBatch(batch.id, {
       success_count: success.length,
       fail_count: failed.length,
-      imported_by: userId,
       conflict_details: conflicts.length > 0 ? JSON.stringify(conflicts) : null,
     });
 

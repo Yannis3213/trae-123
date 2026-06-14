@@ -236,6 +236,25 @@ export class OrderRepository {
     return this.db.prepare('SELECT * FROM IMPORT_BATCH WHERE batch_no = ?').get(batchNo) as ImportBatch | undefined;
   }
 
+  updateBatch(id: string, updates: Partial<ImportBatch>): ImportBatch | undefined {
+    const fields: string[] = [];
+    const params: any[] = [];
+
+    Object.entries(updates).forEach(([key, value]) => {
+      if (key !== 'id' && key !== 'created_at') {
+        fields.push(`${key} = ?`);
+        params.push(value);
+      }
+    });
+
+    if (fields.length === 0) return this.findBatchById(id);
+
+    params.push(id);
+    this.db.prepare(`UPDATE IMPORT_BATCH SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+
+    return this.findBatchById(id);
+  }
+
   hasAttachmentOfType(orderId: string, evidenceType: string): boolean {
     const result = this.db.prepare(`
       SELECT COUNT(*) as count FROM ATTACHMENT WHERE order_id = ? AND evidence_type = ?

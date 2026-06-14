@@ -7,9 +7,13 @@ const router = Router();
 const orderController = new OrderController();
 
 router.get('/statistics', authenticate, orderController.getStatistics);
+router.get('/batch/:batchId', authenticate, orderController.getBatch);
 
 router.get('/', authenticate, orderController.getOrders);
 router.post('/', authenticate, requireRole('STORE_MANAGER'), orderController.createOrder);
+
+router.post('/batch', authenticate, orderController.batchProcess);
+router.post('/import', authenticate, requireRole('STORE_MANAGER', 'OPERATIONS_MANAGER'), orderController.importBatch);
 
 router.get('/:id', authenticate, orderController.getOrderDetail);
 router.put('/:id', authenticate, validateOrderVersion, orderController.updateOrder);
@@ -52,10 +56,5 @@ router.post(
   validateOrderStatus({ REJECT: ['PENDING_VERIFY', 'PENDING_REVIEW'] }),
   orderController.rejectOrder
 );
-
-router.post('/batch', authenticate, orderController.batchProcess);
-
-router.post('/import', authenticate, requireRole('STORE_MANAGER', 'OPERATIONS_MANAGER'), orderController.importBatch);
-router.get('/import/:batchId', authenticate, orderController.getBatch);
 
 export default router;
