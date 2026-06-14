@@ -6,9 +6,10 @@ import dayjs from 'dayjs'
 
 interface Props {
   user: User
+  refreshKey: number
 }
 
-export default function Exceptions({ user }: Props) {
+export default function Exceptions({ user, refreshKey }: Props) {
   const [exceptions, setExceptions] = useState<ExceptionReason[]>([])
   const [loading, setLoading] = useState(true)
   const [filterResolved, setFilterResolved] = useState<string>('')
@@ -31,7 +32,7 @@ export default function Exceptions({ user }: Props) {
 
   useEffect(() => {
     loadData()
-  }, [filterResolved, filterCode])
+  }, [filterResolved, filterCode, refreshKey])
 
   if (loading) {
     return <div className="empty">加载中...</div>

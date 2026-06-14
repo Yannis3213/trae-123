@@ -310,7 +310,7 @@ func AcceptOrder(c echo.Context) error {
 	}
 	if user.Role == models.RoleReviewer && o.Status == models.StatusPendingReview {
 		allowed = true
-		newStatus = models.StatusProcessing
+		newStatus = models.StatusPendingReview
 		newHandler = models.RoleReviewer
 		actionName = "复核接单"
 	}
@@ -560,7 +560,7 @@ func ReviewOrder(c echo.Context) error {
 			"越权操作：当前处理角色为 ["+string(o.CurrentHandler)+"]"))
 	}
 
-	if o.Status != models.StatusPendingReview {
+	if o.Status != models.StatusPendingReview && o.Status != models.StatusProcessing {
 		return c.JSON(http.StatusBadRequest, models.ErrorResponse(400,
 			"状态冲突：当前状态 ["+string(o.Status)+"] 不允许复核操作"))
 	}

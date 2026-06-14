@@ -5,6 +5,7 @@ import dayjs from 'dayjs'
 
 interface Props {
   user: User
+  refreshKey: number
 }
 
 const sampleOrders = [
@@ -40,7 +41,7 @@ const sampleOrders = [
   }
 ]
 
-export default function ImportPage({ user }: Props) {
+export default function ImportPage({ user, refreshKey }: Props) {
   const [batches, setBatches] = useState<ImportBatch[]>([])
   const [loading, setLoading] = useState(true)
   const [source, setSource] = useState('offline_ledger')
@@ -67,7 +68,7 @@ export default function ImportPage({ user }: Props) {
 
   useEffect(() => {
     loadBatches()
-  }, [])
+  }, [refreshKey])
 
   const loadSample = () => {
     setJsonText(JSON.stringify(sampleOrders, null, 2))

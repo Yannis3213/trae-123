@@ -261,12 +261,38 @@ func seedDemoData() error {
 			now.Add(72 * time.Hour),
 			"u_registrar", now.Add(-30 * time.Hour),
 		},
+		{
+			"o_reviewer_accepted", "AS20250101007", "LIVE20250104", "P007",
+			"直播专享美妆礼盒", "B1007", "吴九", 899.00,
+			"商品有瑕疵，复核负责人已接单待验收",
+			"pending_review", "reviewer",
+			now.Add(18 * time.Hour),
+			"u_registrar", now.Add(-12 * time.Hour),
+		},
+		{
+			"o_version_conflict", "AS20250101008", "LIVE20250104", "P008",
+			"直播间秒杀零食大礼包", "B1008", "郑十", 88.00,
+			"零食已过期，存在版本冲突风险（演示用）",
+			"accepted", "auditor",
+			now.Add(20 * time.Hour),
+			"u_registrar", now.Add(-15 * time.Hour),
+		},
 	}
 
 	for _, o := range demoOrders {
 		isOverdue := 0
 		if o.Deadline.Before(now) {
 			isOverdue = 1
+		}
+		orderVersion := 1
+		if o.ID == "o_version_conflict" {
+			orderVersion = 3
+		}
+		if o.ID == "o_status_conflict" || o.ID == "o_missing_evidence" {
+			orderVersion = 2
+		}
+		if o.ID == "o_pending_review" || o.ID == "o_review_passed" || o.ID == "o_reviewer_accepted" {
+			orderVersion = 2
 		}
 		_, err := DB.Exec(`
 			INSERT INTO after_sales_orders
@@ -277,7 +303,7 @@ func seedDemoData() error {
 		`,
 			o.ID, o.OrderNo, o.LiveStreamID, o.ProductID, o.ProductName,
 			o.BuyerID, o.BuyerName, o.RefundAmount, o.Reason,
-			o.Status, o.Handler, 1, isOverdue,
+			o.Status, o.Handler, orderVersion, isOverdue,
 			o.Deadline, o.CreatedBy, o.CreatedAt, o.CreatedAt,
 		)
 		if err != nil {
@@ -305,6 +331,18 @@ func seedDemoData() error {
 			"状态回退可能导致流程冲突",
 			"该单从 processing 退回至 returned，需补正后重新提交",
 			0, now.Add(-4 * time.Hour),
+		},
+		{
+			"e_missing_1", "o_missing_evidence", "missing_evidence",
+			"核验时缺少必要证据",
+			"当前缺少商品破损照片、退货物流凭证等关键证据",
+			0, now.Add(-2 * time.Hour),
+		},
+		{
+			"e_version_1", "o_version_conflict", "data_conflict",
+			"版本冲突风险提示（演示样例）",
+			"当前订单版本号 v3，若基于旧版本提交将触发乐观锁冲突",
+			0, now.Add(-1 * time.Hour),
 		},
 	}
 
@@ -386,6 +424,202 @@ func seedDemoData() error {
 	)
 	if err != nil {
 		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_reviewer_accept_1", "o_reviewer_accepted",
+		"复核接单", "pending_review", "pending_review",
+		"u_reviewer", "王复核", "reviewer",
+		`[]`, `[]`, "复核负责人已接单，开始验收资料",
+		2, now.Add(-2*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_reviewer_accept_audit", "o_reviewer_accepted",
+		"核验通过", "pending_accept", "pending_review",
+		"u_auditor", "李审核", "auditor",
+		`["refund_application","product_photo","return_shipping"]`,
+		`["refund_application","product_photo","return_shipping"]`,
+		"已核验退货申请、商品照片和物流凭证，提交复核",
+		2, now.Add(-6*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_version_audit_1", "o_version_conflict",
+		"接单", "pending_accept", "accepted",
+		"u_auditor", "李审核", "auditor",
+		`[]`, `[]`, "已接单（演示版本冲突样例）",
+		2, now.Add(-10*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_version_audit_2", "o_version_conflict",
+		"核验中补充", "accepted", "accepted",
+		"u_auditor", "李审核", "auditor",
+		`[]`, `[]`, "二次确认核验资料（版本号提升到v3）",
+		3, now.Add(-5*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_return_registrar_1", "o_status_conflict",
+		"登记员建单", "", "pending_accept",
+		"u_registrar", "张登记", "registrar",
+		`[]`, `[]`, "售后单初始登记（已退回补正）",
+		1, now.Add(-12*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO audit_notes
+		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"an_review_1", "o_pending_review",
+		"u_reviewer", "王复核", "reviewer",
+		"normal", "复核人备注：该单资料齐全，建议今日内完成验收",
+		now.Add(-8*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO audit_notes
+		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"an_return_1", "o_status_conflict",
+		"u_auditor", "李审核", "auditor",
+		"warning", "退回原因：缺少商品过敏部位照片和医院诊断证明，需登记员补充后重新提交",
+		now.Add(-4*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO audit_notes
+		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"an_reviewer_accept_1", "o_reviewer_accepted",
+		"u_reviewer", "王复核", "reviewer",
+		"normal", "复核接单备注：美妆礼盒瑕疵问题较明确，核对完退款凭证后直接通过",
+		now.Add(-1*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO audit_notes
+		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"an_version_1", "o_version_conflict",
+		"u_admin", "赵管理", "admin",
+		"warning", "演示样例：该单当前版本v3，使用旧版本号提交将触发版本冲突错误",
+		now.Add(-30*time.Minute),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO import_batches
+		(id, batch_no, source, file_name, total_count, success_count, fail_count,
+		 imported_by, imported_at, remark)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"ib_partial_1", "BATCH20250115001", "offline_excel", "1月15日直播售后台账.xlsx",
+		5, 3, 2,
+		"u_registrar", now.Add(-6*time.Hour),
+		"批量导入部分成功演示样例：2条因缺字段/重复导入失败",
+	)
+	if err != nil {
+		return err
+	}
+
+	batchResults := []struct {
+		ID        string
+		BatchID   string
+		OrderNo   string
+		RowNum    int
+		Success   int
+		ErrorCode string
+		Message   string
+		CreatedAt time.Time
+	}{
+		{
+			"ibr_1", "ib_partial_1", "AS20250115001", 1,
+			1, "", "导入成功（正常数据）", now.Add(-6*time.Hour + 5*time.Minute),
+		},
+		{
+			"ibr_2", "ib_partial_1", "AS20250115002", 2,
+			1, "", "导入成功（正常数据）", now.Add(-6*time.Hour + 5*time.Minute),
+		},
+		{
+			"ibr_3", "ib_partial_1", "AS20250115003", 3,
+			1, "", "导入成功（正常数据）", now.Add(-6*time.Hour + 5*time.Minute),
+		},
+		{
+			"ibr_4", "ib_partial_1", "AS20250115004", 4,
+			0, "missing_field", "导入失败：缺少退款金额和买家ID字段", now.Add(-6*time.Hour + 5*time.Minute),
+		},
+		{
+			"ibr_5", "ib_partial_1", "AS20250101001", 5,
+			0, "duplicate", "导入失败：订单号 AS20250101001 已存在，重复导入拦截", now.Add(-6*time.Hour + 5*time.Minute),
+		},
+	}
+
+	for _, br := range batchResults {
+		_, err := DB.Exec(`
+			INSERT INTO import_batch_results
+			(id, batch_id, order_no, row_num, success, error_code, message, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, br.ID, br.BatchID, br.OrderNo, br.RowNum, br.Success, br.ErrorCode, br.Message, br.CreatedAt)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil

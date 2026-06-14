@@ -9,9 +9,10 @@ import dayjs from 'dayjs'
 interface Props {
   user: User
   id: string
+  refreshKey: number
 }
 
-export default function OrderDetail({ user, id }: Props) {
+export default function OrderDetail({ user, id, refreshKey }: Props) {
   const [loading, setLoading] = useState(true)
   const [order, setOrder] = useState<AfterSalesOrder | null>(null)
   const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -59,7 +60,7 @@ export default function OrderDetail({ user, id }: Props) {
 
   useEffect(() => {
     loadData()
-  }, [id])
+  }, [id, refreshKey])
 
   const getStatusBadgeClass = (status: OrderStatus, overdue: boolean) => {
     if (overdue) return 'badge badge-overdue'
@@ -206,7 +207,7 @@ export default function OrderDetail({ user, id }: Props) {
 
   const canProcess = order && user.role === 'auditor' && (order.status === 'accepted' || order.status === 'processing' || order.status === 'returned')
 
-  const canReview = order && user.role === 'reviewer' && (order.status === 'pending_review')
+  const canReview = order && (user.role === 'reviewer' || user.role === 'admin') && (order.status === 'pending_review' || order.status === 'processing')
 
   const canCorrect = order && user.role === 'registrar' && order.status === 'returned'
 

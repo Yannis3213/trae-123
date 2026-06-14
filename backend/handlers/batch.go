@@ -121,7 +121,7 @@ func BatchProcess(c echo.Context) error {
 				actionName = "批量接单"
 			} else if user.Role == models.RoleReviewer && o.Status == models.StatusPendingReview {
 				allowed = true
-				newStatus = models.StatusProcessing
+				newStatus = models.StatusPendingReview
 				newHandler = models.RoleReviewer
 				actionName = "批量复核接单"
 			}
@@ -145,7 +145,7 @@ func BatchProcess(c echo.Context) error {
 				requiredEvidence = []string{"refund_application", "proof_of_purchase", "product_photo"}
 			}
 		case "review":
-			if (user.Role == models.RoleReviewer || user.Role == models.RoleAdmin) && o.Status == models.StatusPendingReview {
+			if (user.Role == models.RoleReviewer || user.Role == models.RoleAdmin) && (o.Status == models.StatusPendingReview || o.Status == models.StatusProcessing) {
 				if len(req.EvidenceFiles) == 0 {
 					failedCount++
 					ec := "MISSING_EVIDENCE"

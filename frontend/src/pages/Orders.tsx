@@ -7,9 +7,10 @@ import dayjs from 'dayjs'
 interface Props {
   user: User
   module: 'register' | 'verify' | 'review'
+  refreshKey: number
 }
 
-export default function Orders({ user, module }: Props) {
+export default function Orders({ user, module, refreshKey }: Props) {
   const [orders, setOrders] = useState<AfterSalesOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [stats, setStats] = useState<any>(null)
@@ -59,7 +60,7 @@ export default function Orders({ user, module }: Props) {
 
   useEffect(() => {
     loadData()
-  }, [filterStatus, keyword, isOverdue])
+  }, [filterStatus, keyword, isOverdue, refreshKey])
 
   const getStatusBadgeClass = (status: OrderStatus, overdue: boolean) => {
     if (overdue) return 'badge badge-overdue'
@@ -129,7 +130,7 @@ export default function Orders({ user, module }: Props) {
 
   const filteredOrders = orders.filter(o => {
     if (module === 'verify') return ['pending_accept', 'accepted', 'processing', 'returned'].includes(o.status)
-    if (module === 'review') return ['pending_review', 'review_passed'].includes(o.status)
+    if (module === 'review') return ['pending_review', 'processing', 'review_passed', 'rejected'].includes(o.status)
     return true
   })
 

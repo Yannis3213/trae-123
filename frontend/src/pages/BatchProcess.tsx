@@ -6,9 +6,10 @@ import dayjs from 'dayjs'
 
 interface Props {
   user: User
+  refreshKey: number
 }
 
-export default function BatchProcess({ user }: Props) {
+export default function BatchProcess({ user, refreshKey }: Props) {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [versionMap, setVersionMap] = useState<Record<string, number>>({})
   const [selectedOrders, setSelectedOrders] = useState<AfterSalesOrder[]>([])
@@ -43,7 +44,7 @@ export default function BatchProcess({ user }: Props) {
       } catch {}
     }
     loadAuditLog()
-  }, [])
+  }, [refreshKey])
 
   const loadOrderDetails = async (ids: string[]) => {
     if (ids.length === 0) {
