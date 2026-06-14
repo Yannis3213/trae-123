@@ -102,6 +102,29 @@ export interface BatchResultItem {
   orderNo: string;
   success: boolean;
   message: string;
+  failReason?: 'DUPLICATE_BATCH' | 'DUPLICATE_ORDER' | 'CREATE_ERROR' | string;
+  originalIndex?: number;
+}
+
+export interface ImportResult {
+  batchId: string;
+  batchNo: string;
+  totalCount: number;
+  successCount: number;
+  failCount: number;
+  results: BatchResultItem[];
+  conflictDetails?: string;
+  existingBatch?: {
+    id: string;
+    batchNo: string;
+    source: string;
+    total_count: number;
+    success_count: number;
+    fail_count: number;
+    imported_by: string;
+    created_at: string;
+    conflict_details?: any;
+  };
 }
 
 export interface BatchProcessResult {

@@ -435,9 +435,16 @@ export default function OrderList() {
                       </td>
                       <td className="px-4 py-4">
                         <div className="font-medium text-gray-800">{order.title}</div>
-                        {order.dish_category && (
-                          <div className="text-xs text-gray-500">{order.dish_category}</div>
-                        )}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {order.dish_category && (
+                            <span className="text-xs text-gray-500">{order.dish_category}</span>
+                          )}
+                          {order.import_batch_id && (
+                            <span className="text-xs px-1.5 py-0.5 rounded-full bg-purple-50 text-purple-600 border border-purple-200 font-mono">
+                              · 导入
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-4">
                         <StatusBadge status={order.status} />
@@ -525,15 +532,25 @@ export default function OrderList() {
 
               {batchResult.failed.length > 0 && (
                 <div>
-                  <h4 className="font-medium text-gray-800 mb-3">失败列表</h4>
+                  <h4 className="font-medium text-gray-800 mb-3">失败列表（可点击右侧图标进入单据详情处理）</h4>
                   <div className="space-y-2">
                     {batchResult.failed.map((item: BatchResultItem) => (
-                      <div key={item.id} className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between">
-                        <div>
-                          <span className="font-mono text-sm text-gray-600">{item.orderNo}</span>
-                          <span className="text-red-700 ml-2">{item.message}</span>
+                      <div key={item.id} className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-3">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm text-gray-600">{item.orderNo}</span>
+                            <AlertTriangle size={14} className="text-red-500" />
+                          </div>
+                          <div className="text-xs text-red-700 mt-1 break-words">{item.message}</div>
                         </div>
-                        <AlertTriangle size={18} className="text-red-500" />
+                        <button
+                          onClick={() => window.location.href = `/orders/${item.id}`}
+                          disabled={!item.id || item.id.length < 10}
+                          className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-100 hover:bg-red-200 rounded-lg transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                          title="查看单据详情"
+                        >
+                          详情 →
+                        </button>
                       </div>
                     ))}
                   </div>

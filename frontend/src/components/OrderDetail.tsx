@@ -338,10 +338,53 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
             <ul className="space-y-1">
               {exceptions.filter(e => !e.resolved).map((ex) => (
                 <li key={ex.id} className="text-sm text-orange-600">
-                  • {ex.message}
+                  • [{ex.type}] {ex.message}
+                  <span className="text-xs text-orange-400 ml-2">({formatDate(ex.created_at)})</span>
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {exceptions.length > 0 && exceptions.some(e => e.resolved) && (
+          <div className="mb-6">
+            <details className="bg-gray-50 border border-gray-200 rounded-lg">
+              <summary className="px-4 py-3 cursor-pointer text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-lg flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <FileText size={16} className="text-gray-500" />
+                  完整异常审计（含已解决 · 共 {exceptions.length} 条）
+                </span>
+              </summary>
+              <div className="px-4 pb-4 pt-2 space-y-2 max-h-80 overflow-y-auto border-t border-gray-200 mt-2">
+                {exceptions.map((ex) => (
+                  <div
+                    key={ex.id}
+                    className={`p-3 rounded-lg border text-sm ${
+                      ex.resolved
+                        ? 'bg-green-50 border-green-200'
+                        : 'bg-orange-50 border-orange-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                        ex.resolved
+                          ? 'bg-green-100 text-green-700'
+                          : 'bg-orange-100 text-orange-700'
+                      }`}>
+                        {ex.resolved ? '已解决' : '未解决'}
+                      </span>
+                      <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                        {ex.type}
+                      </span>
+                      <span className="text-xs text-gray-400">{formatDate(ex.created_at)}</span>
+                    </div>
+                    <div className={ex.resolved ? 'text-green-700' : 'text-orange-700'}>
+                      {ex.message}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
           </div>
         )}
 

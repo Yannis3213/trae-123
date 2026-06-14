@@ -12,11 +12,13 @@ import {
   ChevronUp,
   Copy,
   ClipboardPaste,
-  AlertCircle
+  AlertCircle,
+  RotateCcw,
+  Edit2
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuthStore } from '../store/authStore';
-import type { DishOrder, Priority, BatchResultItem } from '../types';
+import type { DishOrder, Priority, BatchResultItem, ImportResult as ApiImportResult } from '../types';
 import { STATUS_LABELS, PRIORITY_LABELS } from '../types';
 
 interface ImportPreviewItem {
@@ -29,15 +31,13 @@ interface ImportPreviewItem {
   diffFields: string[];
 }
 
-interface ImportResult {
-  batchId: string;
-  batchNo: string;
-  totalCount: number;
-  successCount: number;
-  failCount: number;
-  results: BatchResultItem[];
-  conflictDetails?: string;
-}
+type ImportResult = ApiImportResult;
+
+const FAIL_REASON_LABEL: Record<string, { label: string; color: string; bg: string }> = {
+  DUPLICATE_BATCH: { label: '批次冲突', color: 'text-purple-700', bg: 'bg-purple-100 border-purple-300' },
+  DUPLICATE_ORDER: { label: '单据重复', color: 'text-orange-700', bg: 'bg-orange-100 border-orange-300' },
+  CREATE_ERROR: { label: '创建失败', color: 'text-red-700', bg: 'bg-red-100 border-red-300' },
+};
 
 export default function ImportPage() {
   const { user } = useAuthStore();
@@ -51,6 +51,7 @@ export default function ImportPage() {
   const [error, setError] = useState<string | null>(null);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
   const [showResultDetails, setShowResultDetails] = useState(false);
+  const [lastValidRawData, setLastValidRawData] = useState<Partial<DishOrder>[]>([]);
 
   const generateBatchNo = () => {
     const now = new Date();
@@ -240,18 +241,21 @@ export default function ImportPage() {
         ...item.data,
         priority: item.data.priority || 'MEDIUM',
       }));
+      setLastValidRawData(ordersToImport);
 
       const response = await apiClient.importBatch(batchNo, source, ordersToImport);
 
       if (response.success && response.data) {
+        const resultData = response.data;
         setImportResult({
           batchId: response.data.batchId,
           batchNo,
           totalCount: response.data.totalCount || validItems.length,
-          successCount: response.data.successCount || response.data.results?.filter((r: BatchResultItem) => r.success).length || 0,
-          failCount: response.data.failCount || response.data.results?.filter((r: BatchResultItem) => !r.success).length || 0,
+          successCount: response.data.successCount || response.data.results?.filter((r: any) => r.success).length || 0,
+          failCount: response.data.failCount || response.data.results?.filter((r: any) => !r.success).length || 0,
           results: response.data.results || [],
           conflictDetails: response.data.conflictDetails,
+          existingBatch: response.data.existingBatch,
         });
         setShowResultDetails(true);
       } else {
@@ -272,6 +276,95 @@ export default function ImportPage() {
       newExpanded.add(rowNumber);
     }
     setExpandedRows(newExpanded);
+  };
+
+  const buildTabTextFromData = (rows: Partial<DishOrder>[]): string => {
+    const headers = ['标题', '菜品名称', '菜品分类', '配方说明', '成本价', '售价', '毛利率', '促销策略', '门店范围', '上架日期', '售卖周期', '优先级', '截止时间'];
+    const fieldMap: Record<string, keyof DishOrder> = {
+      '标题': 'title',
+      '菜品名称': 'dish_name',
+      '菜品分类': 'dish_category',
+      '配方说明': 'recipe',
+      '成本价': 'cost_price',
+      '售价': 'sale_price',
+      '毛利率': 'gross_margin',
+      '促销策略': 'promotion_strategy',
+      '门店范围': 'store_scope',
+      '上架日期': 'launch_date',
+      '售卖周期': 'sale_period',
+      '优先级': 'priority',
+      '截止时间': 'deadline',
+    };
+    const lines = [headers.join('\t')];
+    for (const d of rows) {
+      const line = headers.map(h => String((d as any)[fieldMap[h]] ?? '')).join('\t');
+      lines.push(line);
+    }
+    return lines.join('\n');
+  };
+
+  const retryFailedRows = async () => {
+    if (!importResult || lastValidRawData.length === 0) return;
+    const failedIndexes = new Set(
+      importResult.results.filter(r => !r.success && typeof r.originalIndex === 'number').map(r => r.originalIndex!)
+    );
+    const failedRows = lastValidRawData.filter((_, i) => failedIndexes.has(i));
+    if (failedRows.length === 0) {
+      setError('没有可重试的失败行');
+      return;
+    }
+    const newTabText = buildTabTextFromData(failedRows);
+    setPasteData(newTabText);
+    generateBatchNo();
+    setShowPreview(false);
+    setImportResult(null);
+    setError(null);
+
+    setTimeout(() => {
+      const preview = validateData(failedRows);
+      setPreviewItems(preview);
+      setShowPreview(true);
+    }, 50);
+  };
+
+  const backfillFailedToEditor = () => {
+    if (!importResult || lastValidRawData.length === 0) return;
+    const failedIndexes = new Set(
+      importResult.results.filter(r => !r.success && typeof r.originalIndex === 'number').map(r => r.originalIndex!)
+    );
+    const failedRows = lastValidRawData.filter((_, i) => failedIndexes.has(i));
+    if (failedRows.length === 0) {
+      setError('没有可回填的失败行');
+      return;
+    }
+    setPasteData(buildTabTextFromData(failedRows));
+    setShowPreview(false);
+    setImportResult(null);
+  };
+
+  const validateData = (rows: Partial<DishOrder>[]): ImportPreviewItem[] => {
+    return rows.map((data, idx) => {
+      const errors: string[] = [];
+      const warnings: string[] = [];
+      let isDuplicate = false;
+      const diffFields: string[] = [];
+
+      if (!data.title) errors.push('标题不能为空');
+      if (!data.dish_name) errors.push('菜品名称不能为空');
+      if (!data.dish_category) errors.push('菜品分类不能为空');
+      if (data.cost_price !== undefined && Number(data.cost_price) < 0) errors.push('成本价不能为负');
+      if (data.sale_price !== undefined && Number(data.sale_price) <= 0) errors.push('售价必须大于0');
+      if (!data.deadline) warnings.push('建议设置截止时间');
+
+      return {
+        rowNumber: idx + 1,
+        data,
+        errors,
+        warnings,
+        isDuplicate,
+        diffFields,
+      };
+    });
   };
 
   const copyTemplate = () => {
@@ -617,6 +710,11 @@ export default function ImportPage() {
                     <AlertTriangle size={18} className="text-yellow-500" />
                   )}
                   导入结果
+                  {importResult.existingBatch && (
+                    <span className="ml-2 px-2 py-0.5 text-xs font-medium bg-purple-100 text-purple-700 border border-purple-300 rounded-full">
+                      批次冲突 · 使用现有批次
+                    </span>
+                  )}
                 </h3>
                 <span className="text-sm text-gray-500">
                   批次号: {importResult.batchNo}
@@ -638,9 +736,40 @@ export default function ImportPage() {
                 </div>
               </div>
 
-              {importResult.conflictDetails && (
+              {importResult.existingBatch && (
+                <div className="mb-4 p-4 bg-purple-50 border border-purple-200 rounded-lg">
+                  <div className="text-sm text-purple-800 flex items-start gap-2 mb-2">
+                    <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
+                    <span>
+                      <b>批次号已存在冲突提示：</b>批次 {importResult.existingBatch.batchNo} 已于 {new Date(importResult.existingBatch.created_at).toLocaleString()} 由 {importResult.existingBatch.imported_by} 导入（来源: {importResult.existingBatch.source}），共 {importResult.existingBatch.total_count} 条（成功 {importResult.existingBatch.success_count} / 失败 {importResult.existingBatch.fail_count}）。本次不新建批次，将直接沿用原批次 ID 返回失败结果。
+                    </span>
+                  </div>
+                  {importResult.existingBatch.conflict_details && (
+                    <div className="mt-3 pt-3 border-t border-purple-200">
+                      <div className="text-xs text-purple-700 font-medium mb-1">原批次冲突摘要：</div>
+                      <div className="text-xs text-purple-600 space-y-1">
+                        {Array.isArray(importResult.existingBatch.conflict_details.summary)
+                          ? importResult.existingBatch.conflict_details.summary.map((d: string, i: number) => (
+                              <div key={i} className="flex items-start gap-1">
+                                <span>·</span><span>{d}</span>
+                              </div>
+                            ))
+                          : (Array.isArray(importResult.existingBatch.conflict_details)
+                              ? importResult.existingBatch.conflict_details.map((d: string, i: number) => (
+                                  <div key={i} className="flex items-start gap-1">
+                                    <span>·</span><span>{d}</span>
+                                  </div>
+                                ))
+                              : <div>{String(importResult.existingBatch.conflict_details)}</div>)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {importResult.conflictDetails && !importResult.existingBatch && (
                 <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded-lg">
-                  <div className="text-sm text-orange-800">
+                  <div className="text-sm text-orange-800 whitespace-pre-line">
                     <AlertTriangle size={14} className="inline mr-1" />
                     {importResult.conflictDetails}
                   </div>
@@ -649,30 +778,63 @@ export default function ImportPage() {
 
               {showResultDetails && importResult.results.length > 0 && (
                 <div>
-                  <h4 className="font-medium text-gray-700 mb-3">详细结果</h4>
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="font-medium text-gray-700">详细结果</h4>
+                    {importResult.failCount > 0 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={backfillFailedToEditor}
+                          className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors flex items-center gap-1"
+                        >
+                          <Edit2 size={14} />
+                          回填失败行到编辑区
+                        </button>
+                        <button
+                          onClick={retryFailedRows}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-1"
+                        >
+                          <RotateCcw size={14} />
+                          只重试失败行（新批次）
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <div className="max-h-80 overflow-y-auto space-y-2">
-                    {importResult.results.map((result, index) => (
-                      <div 
-                        key={index}
-                        className={`p-3 rounded-lg flex items-start gap-3 ${
-                          result.success ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'
-                        }`}
-                      >
-                        {result.success ? (
-                          <CheckCircle size={16} className="text-green-500 mt-0.5 flex-shrink-0" />
-                        ) : (
-                          <XCircle size={16} className="text-red-500 mt-0.5 flex-shrink-0" />
-                        )}
-                        <div className="flex-1">
-                          <div className={`text-sm font-medium ${result.success ? 'text-green-800' : 'text-red-800'}`}>
-                            {result.orderNo}
-                          </div>
-                          <div className={`text-xs ${result.success ? 'text-green-600' : 'text-red-600'}`}>
-                            {result.message}
+                    {importResult.results.map((result, index) => {
+                      const fr = FAIL_REASON_LABEL[result.failReason || ''] || {
+                        label: '其他错误', color: 'text-gray-700', bg: 'bg-gray-100 border-gray-300',
+                      };
+                      return (
+                        <div 
+                          key={index}
+                          className={`p-3 rounded-lg flex items-start gap-3 ${
+                            result.success ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'
+                          }`}
+                        >
+                          {result.success ? (
+                            <CheckCircle size={16} className="text-green-500 mt-0.5 flex-shrink-0" />
+                          ) : (
+                            <XCircle size={16} className="text-red-500 mt-0.5 flex-shrink-0" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className={`text-sm font-medium ${result.success ? 'text-green-800' : 'text-red-800'} flex items-center gap-2 flex-wrap`}>
+                              <span>{result.orderNo}</span>
+                              {!result.success && result.failReason && (
+                                <span className={`px-2 py-0.5 text-xs font-medium rounded-full border ${fr.bg} ${fr.color}`}>
+                                  {fr.label}
+                                </span>
+                              )}
+                              {typeof result.originalIndex === 'number' && (
+                                <span className="text-xs text-gray-500">#{result.originalIndex + 1}</span>
+                              )}
+                            </div>
+                            <div className={`text-xs mt-0.5 ${result.success ? 'text-green-600' : 'text-red-600'} break-words`}>
+                              {result.message}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -684,6 +846,7 @@ export default function ImportPage() {
                     setImportResult(null);
                     setPreviewItems([]);
                     setPasteData('');
+                    setLastValidRawData([]);
                   }}
                   className="px-4 py-2 text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
                 >
