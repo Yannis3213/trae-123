@@ -170,3 +170,21 @@ export const EvidenceTypeMap: Record<string, string> = {
 export function getEvidenceDisplayName(type: string): string {
   return EvidenceTypeMap[type] || type
 }
+
+export const ExceptionTypeMap: Record<string, string> = {
+  evidence: '证据异常',
+  timeout: '逾期异常',
+  review: '复核异常',
+  version_conflict: '版本冲突',
+  other: '其他异常',
+  missing_evidence: '缺少证据材料',
+  invalid_data: '数据填写有误',
+  policy_violation: '不符合政策规定',
+  rate_exceed: '调整幅度过大',
+  invalid_evidence: '核验证据无效',
+  procedure_error: '流程不合规'
+}
+
+export function getExceptionTypeDisplay(type: string): string {
+  return ExceptionTypeMap[type] || type
+}

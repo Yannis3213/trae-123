@@ -409,9 +409,18 @@ async function loadData() {
 
 async function submitBatchExpiration() {
   try {
-    const result = await billing.batchExpiration([...selectedIds.value], batchComments.value)
+    const versionMap: Record<string, number> = {}
+    for (const id of selectedIds.value) {
+      const item = filteredItems.value.find((i: BillingChange) => i.id === id)
+      if (item) versionMap[id] = item.version
+    }
+    const result = await billing.batchExpiration([...selectedIds.value], batchComments.value, versionMap)
     batchSuccessCount.value = result.success
     showBatchResult.value = true
+    const conflicts = result.results?.filter((r: any) => r.error_code === 'VERSION_CONFLICT') || []
+    if (conflicts.length > 0) {
+      error.value = `${conflicts.length} 条单据版本冲突，已被他人修改，请刷新后重试`
+    }
     showBatchExpireModal.value = false
     batchComments.value = ''
     selectedIds.value = []

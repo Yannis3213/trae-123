@@ -290,7 +290,7 @@
                   </div>
                   <span class="text-xs text-gray-400">{{ formatDateTime(ex.reported_at) }}</span>
                 </div>
-                <p class="text-sm font-medium">{{ ex.exception_type }}</p>
+                <p class="text-sm font-medium">{{ getExceptionTypeDisplay(ex.exception_type) }}</p>
                 <p class="text-sm text-gray-600 mt-1">{{ ex.description }}</p>
                 <p class="text-xs text-gray-500 mt-2">
                   上报人：{{ ex.reported_by_name }}
@@ -588,7 +588,7 @@
 </template>
 
 <script setup lang="ts">
-import { StatusMap, RoleMap, ChangeTypeMap, getEvidenceDisplayName, type BillingChange, type Attachment, type ProcessingRecord, type AuditTrail, type ExceptionReason } from '~/types'
+import { StatusMap, RoleMap, ChangeTypeMap, getEvidenceDisplayName, getExceptionTypeDisplay, type BillingChange, type Attachment, type ProcessingRecord, type AuditTrail, type ExceptionReason } from '~/types'
 
 const route = useRoute()
 const auth = useAuthStore()

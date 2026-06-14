@@ -222,6 +222,16 @@ func createExceptionReason(tx *sql.Tx, bcID string, exceptionType, exceptionCode
 	return err
 }
 
+func createExceptionReasonDB(bcID string, exceptionType, exceptionCode, description string, status models.BillingStatus, reportedBy string) error {
+	_, err := models.DB.Exec(`
+		INSERT INTO exception_reasons (
+			id, billing_change_id, exception_type, exception_code, description, 
+			status, reported_by, reported_at, is_resolved
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, uuid.NewString(), bcID, exceptionType, exceptionCode, description, status, reportedBy, time.Now(), 0)
+	return err
+}
+
 func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID, _ := middleware.GetUserIDFromContext(r.Context())

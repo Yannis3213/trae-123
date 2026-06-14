@@ -197,17 +197,21 @@ export const useBillingStore = defineStore('billing', {
       }
     },
 
-    async batchExpiration(ids: string[], comments: string) {
+    async batchExpiration(ids: string[], comments: string, versionMap?: Record<string, number>) {
       this.loading = true
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
+        const body: Record<string, any> = { ids, pass: true, comments }
+        if (versionMap && Object.keys(versionMap).length > 0) {
+          body.version_map = versionMap
+        }
         const response = await $fetch<any>(`${config.public.apiBase}/billing-changes/batch-expiration`, {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
-          body: { ids, pass: true, comments }
+          body
         })
         this.batchResults = response.results
         this.refreshTrigger++

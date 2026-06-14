@@ -122,24 +122,25 @@ func seedBillingChanges(db *sql.DB) error {
 	now := time.Now()
 
 	billingChanges := []struct {
-		id                string
-		orderNo           string
-		stationName       string
-		chargerNo         string
-		changeType        string
-		oldRate           float64
-		newRate           float64
-		effectiveDate     string
-		reason            string
-		status            string
-		currentHandler    string
-		currentHandlerRole string
-		createdBy         string
-		verifyDeadline    time.Time
-		reviewDeadline    time.Time
-		version           int
-		exceptionReason   string
-		exceptionCode     string
+		id                   string
+		orderNo              string
+		stationName          string
+		chargerNo            string
+		changeType           string
+		oldRate              float64
+		newRate              float64
+		effectiveDate        string
+		reason               string
+		status               string
+		currentHandler       string
+		currentHandlerRole   string
+		createdBy            string
+		verifyDeadline       time.Time
+		reviewDeadline       time.Time
+		version              int
+		exceptionReason      string
+		exceptionCode        string
+		isOverdue            int
 	}{
 		{
 			id:                uuid.NewString(),
@@ -349,6 +350,26 @@ func seedBillingChanges(db *sql.DB) error {
 			exceptionReason:   "核验失败后已被站点值班员重新提交，版本已变更",
 			exceptionCode:     "VERSION_CONFLICT_DEMO",
 		},
+		{
+			id:                uuid.NewString(),
+			orderNo:           "BC-2026-0012",
+			stationName:       "亦庄开发区充电站",
+			chargerNo:         "D-004",
+			changeType:        "off_peak_rate_adjust",
+			oldRate:           0.5,
+			newRate:           0.55,
+			effectiveDate:     "2026-06-10",
+			reason:            "谷段电价调整（逾期版本冲突演示）",
+			status:            "to_verify",
+			currentHandler:    maintenanceID,
+			currentHandlerRole: "maintenance_engineer",
+			createdBy:         stationID,
+			verifyDeadline:    now.AddDate(0, 0, -3),
+			reviewDeadline:    now.AddDate(0, 0, 1),
+			version:           2,
+			exceptionReason:   "单据已逾期，且发生过版本冲突，请确认数据后再处理",
+			exceptionCode:     "EXPIRED_VERSION_CONFLICT",
+		},
 	}
 
 	for _, bc := range billingChanges {
@@ -358,13 +379,13 @@ func seedBillingChanges(db *sql.DB) error {
 				old_rate, new_rate, effective_date, reason, status,
 				current_handler, current_handler_role, created_by,
 				verify_deadline, review_deadline, version,
-				exception_reason, exception_code
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				exception_reason, exception_code, is_overdue
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, bc.id, bc.orderNo, bc.stationName, bc.chargerNo, bc.changeType,
 			bc.oldRate, bc.newRate, bc.effectiveDate, bc.reason, bc.status,
 			bc.currentHandler, bc.currentHandlerRole, bc.createdBy,
 			bc.verifyDeadline, bc.reviewDeadline, bc.version,
-			bc.exceptionReason, bc.exceptionCode)
+			bc.exceptionReason, bc.exceptionCode, bc.isOverdue)
 		if err != nil {
 			return fmt.Errorf("failed to insert billing change %s: %w", bc.orderNo, err)
 		}
@@ -387,6 +408,13 @@ func seedBillingChanges(db *sql.DB) error {
 			}
 		}
 	}
+
+	_, _ = db.Exec(`
+		UPDATE billing_changes 
+		SET is_overdue = 1 
+		WHERE (verify_deadline < ? AND status IN ('to_verify', 'to_review', 'verify_fail', 'review_fail'))
+		   OR (review_deadline < ? AND status = 'to_review')
+	`, time.Now(), time.Now())
 
 	return nil
 }
@@ -516,7 +544,7 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string, version 
 		})
 	}
 
-	if status == "to_verify" && version >= 3 {
+	if status == "to_verify" && version >= 2 {
 		actions = append(actions, []struct {
 			action   string
 			status   string
@@ -623,7 +651,7 @@ func seedProcessingRecords(db *sql.DB, id, status, createdBy string, maintenance
 		}
 	}
 
-	if status == "to_verify" && version >= 3 {
+	if status == "to_verify" && version >= 2 {
 		_, err := db.Exec(`
 			INSERT INTO processing_records (
 				id, billing_change_id, action, from_status, to_status,
@@ -712,7 +740,7 @@ func seedExceptionReasons(db *sql.DB, id, exceptionReason, exceptionCode, status
 
 	var reportedBy string
 
-	if exceptionCode == "VERIFY_TIMEOUT" || exceptionCode == "MISSING_EVIDENCE" || exceptionCode == "VERSION_CONFLICT_DEMO" {
+	if exceptionCode == "VERIFY_TIMEOUT" || exceptionCode == "MISSING_EVIDENCE" || exceptionCode == "VERSION_CONFLICT_DEMO" || exceptionCode == "EXPIRED_VERSION_CONFLICT" {
 		reportedBy = maintenanceID
 	} else {
 		reportedBy = managerID
@@ -742,7 +770,7 @@ func getExceptionType(code string) string {
 		return "timeout"
 	case "REVIEW_REJECTED":
 		return "review"
-	case "VERSION_CONFLICT_DEMO":
+	case "VERSION_CONFLICT_DEMO", "EXPIRED_VERSION_CONFLICT":
 		return "version_conflict"
 	default:
 		return "other"

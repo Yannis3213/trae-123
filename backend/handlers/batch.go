@@ -95,11 +95,13 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 	}
 
 	if submittedVersion > 0 && bc.Version != submittedVersion {
+		msg := fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion)
+		_ = createExceptionReasonDB(id, "version_conflict", "VERSION_CONFLICT", msg, bc.Status, userID)
 		return BatchResultDetail{
 			ID:        id,
 			OrderNo:   bc.OrderNo,
 			Success:   false,
-			Message:   fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion),
+			Message:   msg,
 			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
@@ -160,7 +162,7 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 		}
 	}
 
-	_, err = tx.Exec(`
+	result, err := tx.Exec(`
 		UPDATE billing_changes 
 		SET status = ?, current_handler = ?, current_handler_role = ?, 
 		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?, is_overdue = ?
@@ -175,6 +177,19 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 			Success:   false,
 			Message:   "更新单据状态失败",
 			ErrorCode: "UPDATE_ERROR",
+		}
+	}
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		tx.Rollback()
+		msg := fmt.Sprintf("版本冲突：SELECT时version=%d，UPDATE时DB中version已变更，请刷新后重试", bc.Version)
+		_ = createExceptionReasonDB(id, "version_conflict", "VERSION_CONFLICT", msg, bc.Status, userID)
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   msg,
+			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
 
@@ -322,11 +337,13 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 	}
 
 	if submittedVersion > 0 && bc.Version != submittedVersion {
+		msg := fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion)
+		_ = createExceptionReasonDB(id, "version_conflict", "VERSION_CONFLICT", msg, bc.Status, userID)
 		return BatchResultDetail{
 			ID:        id,
 			OrderNo:   bc.OrderNo,
 			Success:   false,
-			Message:   fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion),
+			Message:   msg,
 			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
@@ -377,7 +394,7 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 		}
 	}
 
-	_, err = tx.Exec(`
+	result, err := tx.Exec(`
 		UPDATE billing_changes 
 		SET status = ?, current_handler = ?, current_handler_role = ?, 
 		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?
@@ -392,6 +409,19 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 			Success:   false,
 			Message:   "更新单据状态失败",
 			ErrorCode: "UPDATE_ERROR",
+		}
+	}
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		tx.Rollback()
+		msg := fmt.Sprintf("版本冲突：SELECT时version=%d，UPDATE时DB中version已变更，请刷新后重试", bc.Version)
+		_ = createExceptionReasonDB(id, "version_conflict", "VERSION_CONFLICT", msg, bc.Status, userID)
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   msg,
+			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
 
@@ -754,11 +784,13 @@ func processSingleExpiration(id, userID, userRole, comments, ip string, submitte
 	}
 
 	if submittedVersion > 0 && bc.Version != submittedVersion {
+		msg := fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion)
+		_ = createExceptionReasonDB(id, "version_conflict", "VERSION_CONFLICT", msg, bc.Status, userID)
 		return BatchResultDetail{
 			ID:        id,
 			OrderNo:   bc.OrderNo,
 			Success:   false,
-			Message:   fmt.Sprintf("版本冲突：当前版本=%d，提交版本=%d，单据已被他人修改", bc.Version, submittedVersion),
+			Message:   msg,
 			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
@@ -833,13 +865,13 @@ func processSingleExpiration(id, userID, userRole, comments, ip string, submitte
 
 	newVersion := bc.Version + 1
 
-	_, err = tx.Exec(`
+	result, err := tx.Exec(`
 		UPDATE billing_changes 
 		SET status = ?, current_handler = ?, current_handler_role = ?, 
 		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?, is_overdue = ?
-		WHERE id = ?
+		WHERE id = ? AND version = ?
 	`, toStatus, newHandler, newHandlerRole, newVersion, time.Now(),
-		"", "", 0, id)
+		"", "", 0, id, bc.Version)
 	if err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
@@ -848,6 +880,19 @@ func processSingleExpiration(id, userID, userRole, comments, ip string, submitte
 			Success:   false,
 			Message:   "更新单据状态失败",
 			ErrorCode: "UPDATE_ERROR",
+		}
+	}
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		tx.Rollback()
+		msg := fmt.Sprintf("版本冲突：SELECT时version=%d，UPDATE时DB中version已变更，请刷新后重试", bc.Version)
+		_ = createExceptionReasonDB(id, "version_conflict", "VERSION_CONFLICT", msg, bc.Status, userID)
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   msg,
+			ErrorCode: "VERSION_CONFLICT",
 		}
 	}
 

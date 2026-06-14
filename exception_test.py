@@ -477,7 +477,79 @@ def main():
             for expected in ["create", "submit_to_verify", "verify_fail", "return_correction"]:
                 check(expected in actions, f"包含 {expected}")
 
-        print_section("✅ 全部异常补正链路 + 批量版本锁测试通过")
+        print_section("逾期批量推进版本锁测试")
+        print_step("F2", "逾期批量推进携带错误 version_map 返回 VERSION_CONFLICT")
+        r = requests.get(f"{BILLING}/expiration-stats", headers=headers(t_maintain))
+        exp_stats2 = r.json()
+        print(f"    逾期统计: {json.dumps([{'group': g['group'], 'count': g['count'], 'order_nos': [x['order_no'] for x in (g.get('items') or [])]} for g in exp_stats2], ensure_ascii=False)}")
+        expired_items = []
+        for g in exp_stats2:
+            if g.get("group") == "expired" and g.get("items"):
+                expired_items = [x for x in g["items"] if x.get("status") in ("to_verify", "to_review")]
+                break
+        expired_items = [x for x in expired_items if x["order_no"] != "BC-2026-0012"]
+        print(f"    找到过期单据: {[x['order_no'] for x in expired_items]}")
+        if len(expired_items) >= 1:
+            sample2 = expired_items[0]
+            sid2 = sample2["id"]
+            r2 = requests.get(f"{BILLING}/{sid2}", headers=headers(t_maintain))
+            detail2 = r2.json()
+            current_v2 = detail2.get("version", 0)
+            wrong_v2 = current_v2 + 100
+            print(f"    测试单据: {sample2['order_no']}, 当前version={current_v2}, 提交version={wrong_v2}")
+            r = requests.post(f"{BILLING}/batch-expiration", headers=headers(t_maintain),
+                json={"ids": [sid2], "pass": True, "comments": "逾期版本冲突测试",
+                      "version_map": {sid2: wrong_v2}})
+            check(r.status_code == 200, f"批量逾期推进HTTP {r.status_code}")
+            br2 = r.json()
+            conflict_items = [x for x in br2["results"] if x.get("error_code") == "VERSION_CONFLICT"]
+            check(len(conflict_items) >= 1, f"VERSION_CONFLICT 数量={len(conflict_items)}")
+            if conflict_items:
+                print(f"    冲突详情: {conflict_items[0]['message']}")
+
+        print_step("F1", "逾期批量推进携带正确 version_map 成功")
+        r = requests.get(f"{BILLING}/expiration-stats", headers=headers(t_maintain))
+        exp_stats = r.json()
+        expired_items = []
+        for g in exp_stats:
+            if g.get("group") == "expired" and g.get("items"):
+                expired_items = [x for x in g["items"] if x.get("status") in ("to_verify", "to_review")]
+                break
+        expired_items = [x for x in expired_items if x["order_no"] != "BC-2026-0012"]
+        if len(expired_items) >= 1:
+            sample = expired_items[0]
+            sample_id = sample["id"]
+            r2 = requests.get(f"{BILLING}/{sample_id}", headers=headers(t_maintain))
+            detail = r2.json()
+            sample_version = detail.get("version", 0)
+            print(f"    测试单据: {sample['order_no']}, version={sample_version}, is_overdue={detail.get('is_overdue')}")
+            r = requests.post(f"{BILLING}/batch-expiration", headers=headers(t_maintain),
+                json={"ids": [sample_id], "pass": True, "comments": "逾期推进版本锁测试",
+                      "version_map": {sample_id: sample_version}})
+            check(r.status_code == 200, f"批量逾期推进HTTP {r.status_code}")
+            br = r.json()
+            print(f"    结果: total={br['total']}, success={br['success']}")
+            check(br["success"] >= 1, "批量逾期推进成功数>=1")
+
+        print_step("F3", "BC-2026-0012 详情页有 version_conflict 异常原因")
+        all_items2 = requests.get(f"{BILLING}/?page_size=50", headers=headers(t_auditor)).json()["items"]
+        demo12 = [x for x in all_items2 if x["order_no"] == "BC-2026-0012"]
+        check(len(demo12) >= 1, "BC-2026-0012 存在")
+        if demo12:
+            d12 = demo12[0]
+            check(d12["version"] == 2, f"BC-2026-0012 version={d12['version']}")
+            check(d12.get("is_overdue", 0) == 1, f"BC-2026-0012 is_overdue={d12.get('is_overdue')}")
+            r = requests.get(f"{BILLING}/{d12['id']}", headers=headers(t_auditor))
+            detail12 = r.json()
+            ex_types = [ex["exception_type"] for ex in detail12.get("exception_reasons", [])]
+            print(f"    异常原因类型: {ex_types}")
+            check("version_conflict" in ex_types, "包含 version_conflict 异常原因")
+            actions12 = [a["action"] for a in detail12.get("audit_trails", [])]
+            print(f"    审计轨迹: {actions12}")
+            for expected in ["create", "submit_to_verify", "verify_fail", "return_correction"]:
+                check(expected in actions12, f"包含 {expected}")
+
+        print_section("✅ 全部异常补正链路 + 批量版本锁 + 逾期版本锁测试通过")
     finally:
         proc.terminate()
         try:
