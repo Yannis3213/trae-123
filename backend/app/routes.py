@@ -390,6 +390,22 @@ async def transition_order(
     if error_messages:
         error_detail = "; ".join(error_messages)
 
+        intercept_exception_tag = order.exception_tag
+        if not intercept_exception_tag:
+            if any("补正未完成" in msg or "缺少必填附件" in msg for msg in error_messages):
+                intercept_exception_tag = ExceptionTag.MISSING_DOCUMENTS
+            elif any("已逾期" in msg for msg in error_messages):
+                intercept_exception_tag = ExceptionTag.OVERDUE
+            elif any("状态流转" in msg for msg in error_messages):
+                intercept_exception_tag = ExceptionTag.STATUS_CONFLICT
+
+        if intercept_exception_tag:
+            create_exception_record(
+                db, order.id, intercept_exception_tag,
+                f"{data.action}被拦截：{error_detail}",
+                order.current_node, user.full_name
+            )
+
         record = ProcessingRecord(
             order_id=order.id,
             node=order.current_node,
@@ -398,7 +414,7 @@ async def transition_order(
             to_status=target_status,
             handler=user.full_name,
             handler_role=user.role,
-            exception_tag=order.exception_tag,
+            exception_tag=intercept_exception_tag or order.exception_tag,
             result=f"操作被拦截，原因: {error_detail}"
         )
         order.processing_records.append(record)
@@ -670,6 +686,22 @@ async def batch_process_orders(
                 db.commit()
                 db.refresh(order)
             else:
+                intercept_exception_tag = order.exception_tag
+                if not intercept_exception_tag:
+                    if any("补正未完成" in msg or "缺少必填附件" in msg for msg in error_messages):
+                        intercept_exception_tag = ExceptionTag.MISSING_DOCUMENTS
+                    elif any("已逾期" in msg for msg in error_messages):
+                        intercept_exception_tag = ExceptionTag.OVERDUE
+                    elif any("状态流转" in msg for msg in error_messages):
+                        intercept_exception_tag = ExceptionTag.STATUS_CONFLICT
+
+                if intercept_exception_tag:
+                    create_exception_record(
+                        db, order.id, intercept_exception_tag,
+                        f"批量处理被拦截：{error_detail}",
+                        order.current_node, user.full_name
+                    )
+
                 record = ProcessingRecord(
                     order_id=order.id,
                     node=order.current_node,
@@ -678,6 +710,7 @@ async def batch_process_orders(
                     to_status=order.status,
                     handler=user.full_name,
                     handler_role=user.role,
+                    exception_tag=intercept_exception_tag or order.exception_tag,
                     result=f"批量处理被拦截，原因: {error_detail}"
                 )
                 order.processing_records.append(record)

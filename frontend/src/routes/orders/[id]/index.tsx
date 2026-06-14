@@ -1010,7 +1010,7 @@ export default component$(() => {
                 <div class="form-group">
                   <label class="form-label">
                     补正说明 / 异常解决结论
-                    {actionType.value === 'process' && order.value.status === '待派发' && order.value.exception_tag && (
+                    {((actionType.value === 'process' && order.value.status === '待派发') || actionType.value === 'close') && order.value.exception_tag && (
                       <span class="text-danger"> *</span>
                     )}
                   </label>
@@ -1020,11 +1020,11 @@ export default component$(() => {
                     onInput$={(e) => (correctionNote.value = (e.target as HTMLTextAreaElement).value)}
                     placeholder={
                       actionType.value === 'close'
-                        ? '请输入复核意见或异常解决说明（可选）'
+                        ? '请输入复核意见或异常解决说明'
                         : '请填写补正说明和异常解决结论'
                     }
                   />
-                  {actionType.value === 'process' && order.value.status === '待派发' && order.value.exception_tag && (
+                  {((actionType.value === 'process' && order.value.status === '待派发') || actionType.value === 'close') && order.value.exception_tag && (
                     <div class="text-sm text-danger" style={{ marginTop: '4px' }}>
                       当前单据存在异常标签（{order.value.exception_tag}），请填写补正说明
                     </div>
@@ -1055,7 +1055,7 @@ export default component$(() => {
                 disabled={
                   actionLoading.value ||
                   (actionType.value === 'return' && !returnReason.value.trim()) ||
-                  (actionType.value === 'process' && order.value.status === '待派发' && order.value.exception_tag && !correctionNote.value.trim())
+                  ((actionType.value === 'process' && order.value.status === '待派发') || actionType.value === 'close') && order.value.exception_tag && !correctionNote.value.trim()
                 }
               >
                 {actionLoading.value ? '处理中...' : '确认'}
