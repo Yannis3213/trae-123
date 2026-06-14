@@ -1,5 +1,5 @@
 import { Router } from 'preact-router'
-import { useState, useEffect, createContext } from 'preact/hooks'
+import { useState, useEffect, createContext } from 'preact'
 import type { User, Role } from './types'
 import { RoleLabel } from './types'
 import { authApi } from './api'
@@ -15,13 +15,6 @@ export const RefreshContext = createContext<{ refreshKey: number; triggerRefresh
   triggerRefresh: () => {}
 })
 
-const rolePasswordMap: Record<Role, string> = {
-  registrar: '123456',
-  auditor: '123456',
-  reviewer: '123456',
-  admin: '123456'
-}
-
 const roleUsernameMap: Record<Role, string> = {
   registrar: 'registrar',
   auditor: 'auditor',
@@ -34,6 +27,7 @@ export default function App() {
   const [currentPath, setCurrentPath] = useState('/')
   const [refreshKey, setRefreshKey] = useState(0)
   const [switchingRole, setSwitchingRole] = useState(false)
+  const [roleError, setRoleError] = useState('')
 
   const triggerRefresh = () => setRefreshKey(k => k + 1)
 
@@ -60,11 +54,14 @@ export default function App() {
 
   const switchRole = async (role: Role) => {
     if (!currentUser || switchingRole) return
+    if (currentUser.role === role) return
+
     setSwitchingRole(true)
+    setRoleError('')
 
     try {
       const username = roleUsernameMap[role]
-      const password = rolePasswordMap[role]
+      const password = '123456'
       const res = await authApi.login(username, password)
       if (res.code === 0) {
         const newUser = res.data
@@ -72,28 +69,12 @@ export default function App() {
         localStorage.setItem('currentUser', JSON.stringify(newUser))
         triggerRefresh()
       } else {
-        const fallbackMap: Record<Role, User> = {
-          registrar: { id: 'u_registrar', username: 'registrar', name: '张登记', role: 'registrar', token: 'token_registrar_mock' },
-          auditor: { id: 'u_auditor', username: 'auditor', name: '李审核', role: 'auditor', token: 'token_auditor_mock' },
-          reviewer: { id: 'u_reviewer', username: 'reviewer', name: '王复核', role: 'reviewer', token: 'token_reviewer_mock' },
-          admin: { id: 'u_admin', username: 'admin', name: '赵管理', role: 'admin', token: 'token_admin_mock' }
-        }
-        const fallback = fallbackMap[role]
-        setCurrentUser(fallback)
-        localStorage.setItem('currentUser', JSON.stringify(fallback))
-        triggerRefresh()
+        setRoleError(res.message || `切换到${RoleLabel[role]}失败`)
+        setTimeout(() => setRoleError(''), 3000)
       }
-    } catch {
-      const fallbackMap: Record<Role, User> = {
-        registrar: { id: 'u_registrar', username: 'registrar', name: '张登记', role: 'registrar', token: 'token_registrar_mock' },
-        auditor: { id: 'u_auditor', username: 'auditor', name: '李审核', role: 'auditor', token: 'token_auditor_mock' },
-        reviewer: { id: 'u_reviewer', username: 'reviewer', name: '王复核', role: 'reviewer', token: 'token_reviewer_mock' },
-        admin: { id: 'u_admin', username: 'admin', name: '赵管理', role: 'admin', token: 'token_admin_mock' }
-      }
-      const fallback = fallbackMap[role]
-      setCurrentUser(fallback)
-      localStorage.setItem('currentUser', JSON.stringify(fallback))
-      triggerRefresh()
+    } catch (err: any) {
+      setRoleError(err.message || `切换到${RoleLabel[role]}失败，请检查后端服务`)
+      setTimeout(() => setRoleError(''), 5000)
     } finally {
       setSwitchingRole(false)
     }
@@ -145,6 +126,11 @@ export default function App() {
                 <option value="admin">{RoleLabel.admin}</option>
               </select>
               {switchingRole && <span style={{ fontSize: '12px', marginLeft: '4px' }}>切换中...</span>}
+              {roleError && (
+                <span style={{ fontSize: '12px', color: '#dc2626', marginLeft: '8px' }}>
+                  ⚠ {roleError}
+                </span>
+              )}
             </div>
             <div className="user-info">
               <span>{currentUser.name} ({currentUser.username})</span>

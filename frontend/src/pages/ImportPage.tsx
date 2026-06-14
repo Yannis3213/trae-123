@@ -188,7 +188,7 @@ export default function ImportPage({ user, refreshKey }: Props) {
           {lastResults.map((r, idx) => (
             <div key={idx} className={`batch-result ${r.success ? 'success' : 'failed'}`}>
               <strong>{r.order_no}</strong>:
-              {r.success ? ' 导入成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.error_message}`}
+              {r.success ? ' 导入成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.message}`}
             </div>
           ))}
         </div>
@@ -225,8 +225,8 @@ export default function ImportPage({ user, refreshKey }: Props) {
                   <td>{b.total_count}</td>
                   <td style={{ color: '#059669' }}>{b.success_count}</td>
                   <td style={{ color: '#dc2626' }}>{b.failed_count}</td>
-                  <td>{b.import_by}</td>
-                  <td>{dayjs(b.import_at).format('MM-DD HH:mm')}</td>
+                  <td>{b.imported_by}</td>
+                  <td>{dayjs(b.imported_at).format('MM-DD HH:mm')}</td>
                   <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.remark || '-'}</td>
                   <td>
                     <button className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => viewBatchDetail(b)}>
@@ -263,18 +263,18 @@ export default function ImportPage({ user, refreshKey }: Props) {
                 </div>
                 <div className="detail-item">
                   <div className="label">导入人</div>
-                  <div className="value">{viewingBatch.import_by}</div>
+                  <div className="value">{viewingBatch.imported_by}</div>
                 </div>
                 <div className="detail-item">
                   <div className="label">导入时间</div>
-                  <div className="value">{dayjs(viewingBatch.import_at).format('YYYY-MM-DD HH:mm:ss')}</div>
+                  <div className="value">{dayjs(viewingBatch.imported_at).format('YYYY-MM-DD HH:mm:ss')}</div>
                 </div>
               </div>
               <div className="section-title">逐条结果</div>
               {viewResults.map((r, idx) => (
                 <div key={idx} className={`batch-result ${r.success ? 'success' : 'failed'}`}>
                   <strong>{r.order_no}</strong>:
-                  {r.success ? ' 导入成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.error_message}`}
+                  {r.success ? ' 导入成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.message}`}
                 </div>
               ))}
             </div>

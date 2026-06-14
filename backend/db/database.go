@@ -102,6 +102,7 @@ func createTables() error {
 			content TEXT NOT NULL,
 			operator_id TEXT NOT NULL,
 			operator_name TEXT NOT NULL,
+			operator_role TEXT NOT NULL,
 			created_at DATETIME NOT NULL,
 			FOREIGN KEY (order_id) REFERENCES after_sales_orders(id) ON DELETE CASCADE
 		)`,
@@ -120,20 +121,23 @@ func createTables() error {
 			id TEXT PRIMARY KEY,
 			batch_no TEXT UNIQUE NOT NULL,
 			source TEXT NOT NULL,
+			file_name TEXT,
 			total_count INTEGER NOT NULL DEFAULT 0,
 			success_count INTEGER NOT NULL DEFAULT 0,
 			failed_count INTEGER NOT NULL DEFAULT 0,
-			import_by TEXT NOT NULL,
-			import_at DATETIME NOT NULL,
+			imported_by TEXT NOT NULL,
+			imported_at DATETIME NOT NULL,
 			remark TEXT
 		)`,
 		`CREATE TABLE IF NOT EXISTS import_batch_results (
 			id TEXT PRIMARY KEY,
 			batch_id TEXT NOT NULL,
 			order_no TEXT NOT NULL,
+			row_num INTEGER NOT NULL DEFAULT 0,
 			success INTEGER NOT NULL,
 			error_code TEXT,
-			error_message TEXT,
+			message TEXT,
+			created_at DATETIME NOT NULL,
 			FOREIGN KEY (batch_id) REFERENCES import_batches(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE IF NOT EXISTS batch_audit_log (
@@ -566,13 +570,13 @@ func seedDemoData() error {
 
 	_, err = DB.Exec(`
 		INSERT INTO import_batches
-		(id, batch_no, source, file_name, total_count, success_count, fail_count,
+		(id, batch_no, source, file_name, total_count, success_count, failed_count,
 		 imported_by, imported_at, remark)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		"ib_partial_1", "BATCH20250115001", "offline_excel", "1月15日直播售后台账.xlsx",
 		5, 3, 2,
-		"u_registrar", now.Add(-6*time.Hour),
+		"张登记", now.Add(-6*time.Hour),
 		"批量导入部分成功演示样例：2条因缺字段/重复导入失败",
 	)
 	if err != nil {

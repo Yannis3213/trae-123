@@ -849,7 +849,7 @@ func queryProcessRecords(orderID string) []models.ProcessRecord {
 
 func queryAuditNotes(orderID string) []models.AuditNote {
 	rows, err := db.DB.Query(`
-		SELECT id, order_id, note_type, content, operator_id, operator_name, created_at
+		SELECT id, order_id, note_type, content, operator_id, operator_name, operator_role, created_at
 		FROM audit_notes WHERE order_id = ? ORDER BY created_at DESC
 	`, orderID)
 	if err != nil {
@@ -860,7 +860,7 @@ func queryAuditNotes(orderID string) []models.AuditNote {
 	var list []models.AuditNote
 	for rows.Next() {
 		var a models.AuditNote
-		rows.Scan(&a.ID, &a.OrderID, &a.NoteType, &a.Content, &a.OperatorID, &a.OperatorName, &a.CreatedAt)
+		rows.Scan(&a.ID, &a.OrderID, &a.NoteType, &a.Content, &a.OperatorID, &a.OperatorName, &a.OperatorRole, &a.CreatedAt)
 		list = append(list, a)
 	}
 	return list
@@ -910,19 +910,19 @@ func addProcessRecordTx(tx *sql.Tx, o models.AfterSalesOrder, action string,
 
 func addAuditNote(orderID string, noteType models.AuditNoteType, content string, user *models.User) {
 	_, _ = db.DB.Exec(`
-		INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, operator_role, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`, "an_"+uuid.New().String()[:8], orderID, noteType, content,
-		user.ID, user.Name, time.Now(),
+		user.ID, user.Name, user.Role, time.Now(),
 	)
 }
 
 func addAuditNoteTx(tx *sql.Tx, orderID string, noteType models.AuditNoteType, content string, user *models.User) {
 	_, _ = tx.Exec(`
-		INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, operator_role, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`, "an_"+uuid.New().String()[:8], orderID, noteType, content,
-		user.ID, user.Name, time.Now(),
+		user.ID, user.Name, user.Role, time.Now(),
 	)
 }
 

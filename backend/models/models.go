@@ -96,6 +96,7 @@ type AuditNote struct {
 	Content      string        `json:"content"`
 	OperatorID   string        `json:"operator_id"`
 	OperatorName string        `json:"operator_name"`
+	OperatorRole string        `json:"operator_role"`
 	CreatedAt    time.Time     `json:"created_at"`
 }
 
@@ -125,19 +126,21 @@ type ImportBatch struct {
 	ID           string    `json:"id"`
 	BatchNo      string    `json:"batch_no"`
 	Source       string    `json:"source"`
+	FileName     string    `json:"file_name"`
 	TotalCount   int       `json:"total_count"`
 	SuccessCount int       `json:"success_count"`
 	FailedCount  int       `json:"failed_count"`
-	ImportBy     string    `json:"import_by"`
-	ImportAt     time.Time `json:"import_at"`
+	ImportedBy   string    `json:"imported_by"`
+	ImportedAt   time.Time `json:"imported_at"`
 	Remark       string    `json:"remark"`
 }
 
 type ImportResult struct {
-	OrderNo      string  `json:"order_no"`
-	Success      bool    `json:"success"`
-	ErrorCode    *string `json:"error_code,omitempty"`
-	ErrorMessage *string `json:"error_message,omitempty"`
+	OrderNo   string  `json:"order_no"`
+	RowNum    int     `json:"row_num"`
+	Success   bool    `json:"success"`
+	ErrorCode *string `json:"error_code,omitempty"`
+	Message   *string `json:"message,omitempty"`
 }
 
 type BatchProcessResult struct {

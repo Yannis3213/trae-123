@@ -11,7 +11,6 @@ export default function Login({ onLogin }: Props) {
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [demoUsers, setDemoUsers] = useState<User[] | null>(null)
 
   const demoAccounts: { username: string; password: string; role: string; name: string }[] = [
     { username: 'registrar', password: '123456', role: '售后处理登记员', name: '张登记' },
@@ -32,29 +31,15 @@ export default function Login({ onLogin }: Props) {
         setError(res.message || '登录失败')
       }
     } catch (err: any) {
-      if (err.code === 'ERR_NETWORK' || !err.code) {
-        const userMap: Record<string, User> = {
-          registrar: { id: 'u_registrar', username: 'registrar', name: '张登记', role: 'registrar', token: 'token_registrar_mock' },
-          auditor: { id: 'u_auditor', username: 'auditor', name: '李审核', role: 'auditor', token: 'token_auditor_mock' },
-          reviewer: { id: 'u_reviewer', username: 'reviewer', name: '王复核', role: 'reviewer', token: 'token_reviewer_mock' },
-          admin: { id: 'u_admin', username: 'admin', name: '赵管理', role: 'admin', token: 'token_admin_mock' }
-        }
-        if (userMap[username] && password === '123456') {
-          onLogin(userMap[username])
-        } else {
-          setError('用户名或密码错误')
-        }
-      } else {
-        setError(err.message || '登录失败')
-      }
+      setError(err.message || '登录失败，请检查后端服务是否启动')
     } finally {
       setLoading(false)
     }
   }
 
-  const quickLogin = (username: string, password: string) => {
-    setUsername(username)
-    setPassword(password)
+  const quickLogin = (accUsername: string, accPassword: string) => {
+    setUsername(accUsername)
+    setPassword(accPassword)
     setTimeout(() => {
       const form = document.getElementById('login-form') as HTMLFormElement | null
       if (form) form.requestSubmit()
@@ -99,7 +84,8 @@ export default function Login({ onLogin }: Props) {
               key={acc.username}
               className="demo-user-btn"
               type="button"
-              onClick={() => quickLogin(acc.username, '123456')}
+              onClick={() => quickLogin(acc.username, acc.password)}
+              disabled={loading}
             >
               {acc.name} - {acc.role} ({acc.username})
             </button>

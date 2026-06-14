@@ -49,9 +49,9 @@ func ImportBatch(c echo.Context) error {
 	batchNo := fmt.Sprintf("IMP%s%04d", now.Format("20060102150405"), len(req.Orders))
 
 	_, err = tx.Exec(`
-		INSERT INTO import_batches (id, batch_no, source, total_count, success_count, failed_count, import_by, import_at, remark)
-		VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?)
-	`, batchID, batchNo, req.Source, len(req.Orders), user.Name, now, "批量导入: "+req.Source)
+		INSERT INTO import_batches (id, batch_no, source, file_name, total_count, success_count, failed_count, imported_by, imported_at, remark)
+		VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+	`, batchID, batchNo, req.Source, "", len(req.Orders), user.Name, now, "批量导入: "+req.Source)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, models.ErrorResponse(500, "创建批次失败: "+err.Error()))
 	}
@@ -77,7 +77,7 @@ func ImportBatch(c echo.Context) error {
 			em := fmt.Sprintf("第%d条数据缺少售后处理单号", idx+1)
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			saveImportResultTx(tx, batchID, result)
 			results = append(results, result)
 			continue
@@ -91,7 +91,7 @@ func ImportBatch(c echo.Context) error {
 			em := fmt.Sprintf("售后处理单号 [%s] 已存在，重复回填被拦截", orderNo)
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			saveImportResultTx(tx, batchID, result)
 			results = append(results, result)
 			continue
@@ -103,7 +103,7 @@ func ImportBatch(c echo.Context) error {
 			em := fmt.Sprintf("第%d条数据不完整（商品名称、买家姓名、退款金额必填）", idx+1)
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			saveImportResultTx(tx, batchID, result)
 			results = append(results, result)
 			continue
@@ -134,7 +134,7 @@ func ImportBatch(c echo.Context) error {
 			em := fmt.Sprintf("第%d条数据写入失败：线上线下冲突或覆盖请求被拦截 (%s)", idx+1, err.Error())
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			saveImportResultTx(tx, batchID, result)
 			results = append(results, result)
 			continue
@@ -146,11 +146,11 @@ func ImportBatch(c echo.Context) error {
 		results = append(results, result)
 
 		_, _ = tx.Exec(`
-			INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, operator_role, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`, "an_"+uuid.New().String()[:8], orderID, models.AuditNoteComment,
 			fmt.Sprintf("通过批次导入创建 [%s]，来源: %s", batchNo, req.Source),
-			user.ID, user.Name, now,
+			user.ID, user.Name, user.Role, now,
 		)
 	}
 
@@ -172,11 +172,12 @@ func ImportBatch(c echo.Context) error {
 		ID:           batchID,
 		BatchNo:      batchNo,
 		Source:       req.Source,
+		FileName:     "",
 		TotalCount:   len(req.Orders),
 		SuccessCount: successCount,
 		FailedCount:  failedCount,
-		ImportBy:     user.Name,
-		ImportAt:     now,
+		ImportedBy:   user.Name,
+		ImportedAt:   now,
 	}
 
 	return c.JSON(http.StatusOK, models.SuccessResponse(map[string]interface{}{
@@ -187,8 +188,8 @@ func ImportBatch(c echo.Context) error {
 
 func ListImportBatches(c echo.Context) error {
 	rows, err := db.DB.Query(`
-		SELECT id, batch_no, source, total_count, success_count, failed_count, import_by, import_at, remark
-		FROM import_batches ORDER BY import_at DESC
+		SELECT id, batch_no, source, file_name, total_count, success_count, failed_count, imported_by, imported_at, remark
+		FROM import_batches ORDER BY imported_at DESC
 	`)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, models.ErrorResponse(500, "查询失败"))
@@ -198,11 +199,14 @@ func ListImportBatches(c echo.Context) error {
 	var batches []models.ImportBatch
 	for rows.Next() {
 		var b models.ImportBatch
-		var remark sql.NullString
-		rows.Scan(&b.ID, &b.BatchNo, &b.Source, &b.TotalCount, &b.SuccessCount,
-			&b.FailedCount, &b.ImportBy, &b.ImportAt, &remark)
+		var remark, fileName sql.NullString
+		rows.Scan(&b.ID, &b.BatchNo, &b.Source, &fileName, &b.TotalCount, &b.SuccessCount,
+			&b.FailedCount, &b.ImportedBy, &b.ImportedAt, &remark)
 		if remark.Valid {
 			b.Remark = remark.String
+		}
+		if fileName.Valid {
+			b.FileName = fileName.String
 		}
 		batches = append(batches, b)
 	}
@@ -213,12 +217,12 @@ func GetImportBatchDetail(c echo.Context) error {
 	batchID := c.Param("id")
 
 	var b models.ImportBatch
-	var remark sql.NullString
+	var remark, fileName sql.NullString
 	err := db.DB.QueryRow(`
-		SELECT id, batch_no, source, total_count, success_count, failed_count, import_by, import_at, remark
+		SELECT id, batch_no, source, file_name, total_count, success_count, failed_count, imported_by, imported_at, remark
 		FROM import_batches WHERE id = ?
-	`, batchID).Scan(&b.ID, &b.BatchNo, &b.Source, &b.TotalCount, &b.SuccessCount,
-		&b.FailedCount, &b.ImportBy, &b.ImportAt, &remark)
+	`, batchID).Scan(&b.ID, &b.BatchNo, &b.Source, &fileName, &b.TotalCount, &b.SuccessCount,
+		&b.FailedCount, &b.ImportedBy, &b.ImportedAt, &remark)
 	if err == sql.ErrNoRows {
 		return c.JSON(http.StatusNotFound, models.ErrorResponse(404, "批次不存在"))
 	}
@@ -228,10 +232,13 @@ func GetImportBatchDetail(c echo.Context) error {
 	if remark.Valid {
 		b.Remark = remark.String
 	}
+	if fileName.Valid {
+		b.FileName = fileName.String
+	}
 
 	rows, err := db.DB.Query(`
-		SELECT order_no, success, error_code, error_message
-		FROM import_batch_results WHERE batch_id = ?
+		SELECT order_no, row_num, success, error_code, message
+		FROM import_batch_results WHERE batch_id = ? ORDER BY row_num
 	`, batchID)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, models.ErrorResponse(500, "查询结果失败"))
@@ -243,13 +250,13 @@ func GetImportBatchDetail(c echo.Context) error {
 		var r models.ImportResult
 		var suc int
 		var ec, em sql.NullString
-		rows.Scan(&r.OrderNo, &suc, &ec, &em)
+		rows.Scan(&r.OrderNo, &r.RowNum, &suc, &ec, &em)
 		r.Success = suc > 0
 		if ec.Valid {
 			r.ErrorCode = &ec.String
 		}
 		if em.Valid {
-			r.ErrorMessage = &em.String
+			r.Message = &em.String
 		}
 		results = append(results, r)
 	}
@@ -269,11 +276,11 @@ func saveImportResultTx(tx *sql.Tx, batchID string, r models.ImportResult) {
 	if r.ErrorCode != nil {
 		ec = r.ErrorCode
 	}
-	if r.ErrorMessage != nil {
-		em = r.ErrorMessage
+	if r.Message != nil {
+		em = r.Message
 	}
 	_, _ = tx.Exec(`
-		INSERT INTO import_batch_results (id, batch_id, order_no, success, error_code, error_message)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, "ir_"+uuid.New().String()[:8], batchID, r.OrderNo, suc, ec, em)
+		INSERT INTO import_batch_results (id, batch_id, order_no, row_num, success, error_code, message, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, "ir_"+uuid.New().String()[:8], batchID, r.OrderNo, r.RowNum, suc, ec, em, time.Now())
 }

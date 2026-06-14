@@ -114,20 +114,48 @@ func BatchProcess(c echo.Context) error {
 
 		switch req.Action {
 		case "accept":
+			if user.Role != models.RoleAuditor && user.Role != models.RoleAdmin && user.Role != models.RoleReviewer {
+				failedCount++
+				ec := "UNAUTHORIZED"
+				em := fmt.Sprintf("越权操作：角色[%s]无权执行接单操作", user.Role)
+				result.Success = false
+				result.ErrorCode = &ec
+				result.ErrorMessage = &em
+				results = append(results, result)
+				continue
+			}
 			if user.Role == models.RoleAuditor && o.Status == models.StatusPendingAccept {
 				allowed = true
 				newStatus = models.StatusAccepted
 				newHandler = models.RoleAuditor
 				actionName = "批量接单"
-			} else if user.Role == models.RoleReviewer && o.Status == models.StatusPendingReview {
+			} else if (user.Role == models.RoleReviewer || user.Role == models.RoleAdmin) && o.Status == models.StatusPendingReview {
 				allowed = true
 				newStatus = models.StatusPendingReview
 				newHandler = models.RoleReviewer
 				actionName = "批量复核接单"
+			} else {
+				failedCount++
+				ec := "STATUS_CONFLICT"
+				em := fmt.Sprintf("状态冲突：当前状态[%s]不允许接单操作", o.Status)
+				result.Success = false
+				result.ErrorCode = &ec
+				result.ErrorMessage = &em
+				results = append(results, result)
+				continue
 			}
 		case "process":
-			if (user.Role == models.RoleAuditor || user.Role == models.RoleAdmin) &&
-				(o.Status == models.StatusAccepted || o.Status == models.StatusProcessing || o.Status == models.StatusReturned) {
+			if user.Role != models.RoleAuditor && user.Role != models.RoleAdmin {
+				failedCount++
+				ec := "UNAUTHORIZED"
+				em := fmt.Sprintf("越权操作：角色[%s]无权执行核验操作", user.Role)
+				result.Success = false
+				result.ErrorCode = &ec
+				result.ErrorMessage = &em
+				results = append(results, result)
+				continue
+			}
+			if o.Status == models.StatusAccepted || o.Status == models.StatusProcessing || o.Status == models.StatusReturned {
 				if len(req.EvidenceFiles) == 0 {
 					failedCount++
 					ec := "MISSING_EVIDENCE"
@@ -143,9 +171,28 @@ func BatchProcess(c echo.Context) error {
 				newHandler = models.RoleReviewer
 				actionName = "批量核验通过"
 				requiredEvidence = []string{"refund_application", "proof_of_purchase", "product_photo"}
+			} else {
+				failedCount++
+				ec := "STATUS_CONFLICT"
+				em := fmt.Sprintf("状态冲突：当前状态[%s]不允许核验操作", o.Status)
+				result.Success = false
+				result.ErrorCode = &ec
+				result.ErrorMessage = &em
+				results = append(results, result)
+				continue
 			}
 		case "review":
-			if (user.Role == models.RoleReviewer || user.Role == models.RoleAdmin) && (o.Status == models.StatusPendingReview || o.Status == models.StatusProcessing) {
+			if user.Role != models.RoleReviewer && user.Role != models.RoleAdmin {
+				failedCount++
+				ec := "UNAUTHORIZED"
+				em := fmt.Sprintf("越权操作：角色[%s]无权执行复核操作", user.Role)
+				result.Success = false
+				result.ErrorCode = &ec
+				result.ErrorMessage = &em
+				results = append(results, result)
+				continue
+			}
+			if o.Status == models.StatusPendingReview || o.Status == models.StatusProcessing {
 				if len(req.EvidenceFiles) == 0 {
 					failedCount++
 					ec := "MISSING_EVIDENCE"
@@ -161,6 +208,15 @@ func BatchProcess(c echo.Context) error {
 				newHandler = models.RoleReviewer
 				actionName = "批量验收通过"
 				requiredEvidence = []string{"refund_application", "return_shipping"}
+			} else {
+				failedCount++
+				ec := "STATUS_CONFLICT"
+				em := fmt.Sprintf("状态冲突：当前状态[%s]不允许复核操作", o.Status)
+				result.Success = false
+				result.ErrorCode = &ec
+				result.ErrorMessage = &em
+				results = append(results, result)
+				continue
 			}
 		}
 

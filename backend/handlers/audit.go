@@ -14,7 +14,7 @@ import (
 func ListAuditNotes(c echo.Context) error {
 	orderID := c.QueryParam("order_id")
 
-	query := `SELECT id, order_id, note_type, content, operator_id, operator_name, created_at
+	query := `SELECT id, order_id, note_type, content, operator_id, operator_name, operator_role, created_at
 	 FROM audit_notes WHERE 1=1`
 	args := []interface{}{}
 	argIdx := 1
@@ -36,7 +36,7 @@ func ListAuditNotes(c echo.Context) error {
 	var notes []models.AuditNote
 	for rows.Next() {
 		var n models.AuditNote
-		rows.Scan(&n.ID, &n.OrderID, &n.NoteType, &n.Content, &n.OperatorID, &n.OperatorName, &n.CreatedAt)
+		rows.Scan(&n.ID, &n.OrderID, &n.NoteType, &n.Content, &n.OperatorID, &n.OperatorName, &n.OperatorRole, &n.CreatedAt)
 		notes = append(notes, n)
 	}
 	return c.JSON(http.StatusOK, models.SuccessResponse(notes))

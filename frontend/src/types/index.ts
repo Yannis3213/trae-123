@@ -91,19 +91,21 @@ export interface ImportBatch {
   id: string
   batch_no: string
   source: string
+  file_name?: string
   total_count: number
   success_count: number
   failed_count: number
-  import_by: string
-  import_at: string
+  imported_by: string
+  imported_at: string
   remark: string
 }
 
 export interface ImportResult {
   order_no: string
+  row_num?: number
   success: boolean
   error_code?: string
-  error_message?: string
+  message?: string
 }
 
 export interface BatchProcessResult {
