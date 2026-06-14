@@ -300,13 +300,11 @@ const VerificationList = () => {
                   description={
                     <Space direction="vertical" size={0}>
                       {item.fromStatus && item.toStatus && (
-                        <span>状态：{item.fromStatus} → {item.toStatus}</span>
+                        <span>状态：{HarvestStatusMap[item.fromStatus as HarvestStatus] || item.fromStatus} → {HarvestStatusMap[item.toStatus as HarvestStatus] || item.toStatus}</span>
                       )}
-                      {item.message && (
-                        <span style={{ color: item.success ? '#666' : '#ff4d4f' }}>
-                          {item.message}
-                        </span>
-                      )}
+                      <span style={{ color: item.success ? '#666' : '#ff4d4f' }}>
+                        {item.message}
+                      </span>
                     </Space>
                   }
                 />

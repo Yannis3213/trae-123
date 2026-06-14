@@ -238,10 +238,11 @@ export interface BatchOperationResult {
   failCount: number;
   results: Array<{
     recordId: number;
+    recordNo: string;
     success: boolean;
-    message?: string;
-    fromStatus?: string;
-    toStatus?: string;
+    fromStatus: string;
+    toStatus: string;
+    message: string;
   }>;
 }
 

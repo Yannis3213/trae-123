@@ -286,7 +286,7 @@ const ReviewList = () => {
                     {item.success ? '成功' : '失败'}
                   </Tag>
                   <span style={{ fontWeight: 'bold' }}>
-                    记录ID: {item.recordId}
+                    {item.recordNo || `记录ID: ${item.recordId}`}
                   </span>
                 </Space>
                 {item.fromStatus && item.toStatus && (
@@ -296,16 +296,14 @@ const ReviewList = () => {
                     {HarvestStatusMap[item.toStatus as HarvestStatus] || item.toStatus}
                   </span>
                 )}
-                {item.message && (
-                  <span
-                    style={{
-                      color: item.success ? '#52c41a' : '#ff4d4f',
-                      fontSize: 12,
-                    }}
-                  >
-                    {item.message}
-                  </span>
-                )}
+                <span
+                  style={{
+                    color: item.success ? '#52c41a' : '#ff4d4f',
+                    fontSize: 12,
+                  }}
+                >
+                  {item.message}
+                </span>
               </Space>
             </Card>
           ))}

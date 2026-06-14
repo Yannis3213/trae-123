@@ -159,6 +159,7 @@ const VerificationDetail = () => {
       setSelectedEvidenceIds([]);
       loadDetail();
       loadLogs();
+      loadAuditNotes();
     } catch (error) {
       console.error('验收通过失败:', error);
     } finally {
@@ -184,6 +185,7 @@ const VerificationDetail = () => {
       loadDetail();
       loadLogs();
       loadExceptionReasons();
+      loadAuditNotes();
     } catch (error) {
       console.error('退回失败:', error);
     } finally {
@@ -214,6 +216,7 @@ const VerificationDetail = () => {
       loadDetail();
       loadLogs();
       loadExceptionReasons();
+      loadAuditNotes();
     } catch (error) {
       console.error('标记异常失败:', error);
     } finally {

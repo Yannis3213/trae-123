@@ -132,6 +132,7 @@ const ReviewDetail = () => {
       setPassModalVisible(false);
       loadDetail();
       loadLogs();
+      loadAuditNotes();
     } catch (error) {
       if ((error as any)?.errorFields) {
         return;
@@ -160,6 +161,7 @@ const ReviewDetail = () => {
       loadDetail();
       loadLogs();
       loadExceptionReasons();
+      loadAuditNotes();
     } catch (error) {
       console.error('退回失败:', error);
     } finally {

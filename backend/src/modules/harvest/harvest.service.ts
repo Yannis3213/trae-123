@@ -616,17 +616,38 @@ export class HarvestService {
     let failCount = 0;
 
     for (const recordId of dto.recordIds) {
+      let record: HarvestRecord | null = null;
+      let originalStatus = '';
       try {
-        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        record = await this.harvestRepository.findOne({ where: { id: recordId } });
         if (!record) {
           failCount++;
-          results.push({ recordId, success: false, message: '采收记录不存在' });
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: '采收记录不存在' });
           continue;
         }
 
+        originalStatus = record.status;
+
         if (record.status !== HarvestStatus.PENDING) {
           failCount++;
-          results.push({ recordId, success: false, message: '当前状态不允许接单', recordNo: record.recordNo });
+          const failMessage = '当前状态不允许接单';
+          await this.createLog(
+            recordId,
+            '批量接单失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量接单失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量接单失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
           continue;
         }
 
@@ -648,10 +669,30 @@ export class HarvestService {
         );
 
         successCount++;
-        results.push({ recordId, success: true, recordNo: record.recordNo });
+        results.push({ recordId, recordNo: record.recordNo, success: true, fromStatus, toStatus: updated.status, message: '批量接单成功' });
       } catch (e) {
         failCount++;
-        results.push({ recordId, success: false, message: e.message || '处理失败' });
+        if (record) {
+          await this.createLog(
+            recordId,
+            '批量接单失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量接单失败: ${e.message || '处理失败'}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量接单失败: ${e.message || '处理失败'}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: e.message || '处理失败' });
+        } else {
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: e.message || '处理失败' });
+        }
       }
     }
 
@@ -673,17 +714,38 @@ export class HarvestService {
     let failCount = 0;
 
     for (const recordId of dto.recordIds) {
+      let record: HarvestRecord | null = null;
+      let originalStatus = '';
       try {
-        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        record = await this.harvestRepository.findOne({ where: { id: recordId } });
         if (!record) {
           failCount++;
-          results.push({ recordId, success: false, message: '采收记录不存在' });
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: '采收记录不存在' });
           continue;
         }
 
+        originalStatus = record.status;
+
         if (record.status !== HarvestStatus.ACCEPTED) {
           failCount++;
-          results.push({ recordId, success: false, message: '当前状态不允许验收', recordNo: record.recordNo });
+          const failMessage = '当前状态不允许验收';
+          await this.createLog(
+            recordId,
+            '批量验收失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量验收失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量验收失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
           continue;
         }
 
@@ -693,7 +755,24 @@ export class HarvestService {
 
         if (evidenceAttachments.length === 0) {
           failCount++;
-          results.push({ recordId, success: false, message: '该记录下没有证据附件，请先上传', recordNo: record.recordNo });
+          const failMessage = '该记录下没有证据附件，请先上传';
+          await this.createLog(
+            recordId,
+            '批量验收失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量验收失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量验收失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
           continue;
         }
 
@@ -717,10 +796,30 @@ export class HarvestService {
         );
 
         successCount++;
-        results.push({ recordId, success: true, recordNo: record.recordNo });
+        results.push({ recordId, recordNo: record.recordNo, success: true, fromStatus, toStatus: updated.status, message: '批量验收通过' });
       } catch (e) {
         failCount++;
-        results.push({ recordId, success: false, message: e.message || '处理失败' });
+        if (record) {
+          await this.createLog(
+            recordId,
+            '批量验收失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量验收失败: ${e.message || '处理失败'}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量验收失败: ${e.message || '处理失败'}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: e.message || '处理失败' });
+        } else {
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: e.message || '处理失败' });
+        }
       }
     }
 
@@ -742,17 +841,38 @@ export class HarvestService {
     let failCount = 0;
 
     for (const recordId of dto.recordIds) {
+      let record: HarvestRecord | null = null;
+      let originalStatus = '';
       try {
-        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        record = await this.harvestRepository.findOne({ where: { id: recordId } });
         if (!record) {
           failCount++;
-          results.push({ recordId, success: false, message: '采收记录不存在' });
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: '采收记录不存在' });
           continue;
         }
 
+        originalStatus = record.status;
+
         if (record.status !== HarvestStatus.ACCEPTED && record.status !== HarvestStatus.PASSED) {
           failCount++;
-          results.push({ recordId, success: false, message: '当前状态不允许退回', recordNo: record.recordNo });
+          const failMessage = '当前状态不允许退回';
+          await this.createLog(
+            recordId,
+            '批量退回失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量退回失败: ${failMessage}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量退回失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
           continue;
         }
 
@@ -784,10 +904,30 @@ export class HarvestService {
         );
 
         successCount++;
-        results.push({ recordId, success: true, recordNo: record.recordNo });
+        results.push({ recordId, recordNo: record.recordNo, success: true, fromStatus, toStatus: updated.status, message: '批量退回成功' });
       } catch (e) {
         failCount++;
-        results.push({ recordId, success: false, message: e.message || '处理失败' });
+        if (record) {
+          await this.createLog(
+            recordId,
+            '批量退回失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量退回失败: ${e.message || '处理失败'}`,
+          );
+          const auditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量退回失败: ${e.message || '处理失败'}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(auditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: e.message || '处理失败' });
+        } else {
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: e.message || '处理失败' });
+        }
       }
     }
 
@@ -809,17 +949,38 @@ export class HarvestService {
     let failCount = 0;
 
     for (const recordId of dto.recordIds) {
+      let record: HarvestRecord | null = null;
+      let originalStatus = '';
       try {
-        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        record = await this.harvestRepository.findOne({ where: { id: recordId } });
         if (!record) {
           failCount++;
-          results.push({ recordId, success: false, message: '采收记录不存在' });
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: '采收记录不存在' });
           continue;
         }
 
+        originalStatus = record.status;
+
         if (record.status !== HarvestStatus.PASSED) {
           failCount++;
-          results.push({ recordId, success: false, message: '当前状态不允许复核', recordNo: record.recordNo });
+          const failMessage = '当前状态不允许复核';
+          await this.createLog(
+            recordId,
+            '批量复核失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量复核失败: ${failMessage}`,
+          );
+          const failAuditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量复核失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(failAuditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
           continue;
         }
 
@@ -839,11 +1000,39 @@ export class HarvestService {
           dto.remark || '批量复核通过',
         );
 
+        const auditNote = this.auditNoteRepository.create({
+          recordId,
+          note: `批量复核通过${dto.remark ? '，备注：' + dto.remark : ''}`,
+          authorId: user.id,
+          authorName: user.name,
+        });
+        await this.auditNoteRepository.save(auditNote);
+
         successCount++;
-        results.push({ recordId, success: true, recordNo: record.recordNo });
+        results.push({ recordId, recordNo: record.recordNo, success: true, fromStatus, toStatus: updated.status, message: '批量复核通过' });
       } catch (e) {
         failCount++;
-        results.push({ recordId, success: false, message: e.message || '处理失败' });
+        if (record) {
+          await this.createLog(
+            recordId,
+            '批量复核失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量复核失败: ${e.message || '处理失败'}`,
+          );
+          const failAuditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量复核失败: ${e.message || '处理失败'}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(failAuditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: e.message || '处理失败' });
+        } else {
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: e.message || '处理失败' });
+        }
       }
     }
 
@@ -865,17 +1054,38 @@ export class HarvestService {
     let failCount = 0;
 
     for (const recordId of dto.recordIds) {
+      let record: HarvestRecord | null = null;
+      let originalStatus = '';
       try {
-        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        record = await this.harvestRepository.findOne({ where: { id: recordId } });
         if (!record) {
           failCount++;
-          results.push({ recordId, success: false, message: '采收记录不存在' });
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: '采收记录不存在' });
           continue;
         }
 
+        originalStatus = record.status;
+
         if (record.status !== HarvestStatus.PASSED) {
           failCount++;
-          results.push({ recordId, success: false, message: '当前状态不允许复核退回', recordNo: record.recordNo });
+          const failMessage = '当前状态不允许复核退回';
+          await this.createLog(
+            recordId,
+            '批量复核退回失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量复核退回失败: ${failMessage}`,
+          );
+          const failAuditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量复核退回失败: ${failMessage}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(failAuditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: failMessage });
           continue;
         }
 
@@ -906,11 +1116,39 @@ export class HarvestService {
           dto.remark || `${ExceptionTypeLabel[dto.exceptionType]}: ${dto.reason}`,
         );
 
+        const auditNote = this.auditNoteRepository.create({
+          recordId,
+          note: `批量复核退回，原因：${ExceptionTypeLabel[dto.exceptionType]}: ${dto.reason}${dto.remark ? '，备注：' + dto.remark : ''}`,
+          authorId: user.id,
+          authorName: user.name,
+        });
+        await this.auditNoteRepository.save(auditNote);
+
         successCount++;
-        results.push({ recordId, success: true, recordNo: record.recordNo });
+        results.push({ recordId, recordNo: record.recordNo, success: true, fromStatus, toStatus: updated.status, message: '批量复核退回成功' });
       } catch (e) {
         failCount++;
-        results.push({ recordId, success: false, message: e.message || '处理失败' });
+        if (record) {
+          await this.createLog(
+            recordId,
+            '批量复核退回失败',
+            originalStatus,
+            originalStatus,
+            user.id,
+            user.name,
+            `批量复核退回失败: ${e.message || '处理失败'}`,
+          );
+          const failAuditNote = this.auditNoteRepository.create({
+            recordId,
+            note: `批量复核退回失败: ${e.message || '处理失败'}`,
+            authorId: user.id,
+            authorName: user.name,
+          });
+          await this.auditNoteRepository.save(failAuditNote);
+          results.push({ recordId, recordNo: record.recordNo, success: false, fromStatus: originalStatus, toStatus: originalStatus, message: e.message || '处理失败' });
+        } else {
+          results.push({ recordId, recordNo: '-', success: false, fromStatus: '', toStatus: '', message: e.message || '处理失败' });
+        }
       }
     }
 
