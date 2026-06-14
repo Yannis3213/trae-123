@@ -136,10 +136,11 @@
             <h3 style="margin: 0;">附件</h3>
             <el-upload
               :show-file-list="false"
-              :action="`/api/tickets/${ticket?.id}/attachments`"
+              :action="uploadAction"
               :headers="uploadHeaders"
               :on-success="onUploadSuccess"
               :on-error="onUploadError"
+              :disabled="!ticket"
               multiple
             >
               <el-button size="small" type="primary" :disabled="!canEditModule">上传附件</el-button>
@@ -302,6 +303,8 @@ const addNote = async () => {
   }
 }
 
+const config = useRuntimeConfig()
+const uploadAction = computed(() => `${config.public.apiBase}/tickets/${ticket.value?.id || ''}/attachments`)
 const uploadHeaders = computed(() => ({
   Authorization: `Bearer ${localStorage.getItem('token') || ''}`
 }))
@@ -317,12 +320,13 @@ const formatSize = (bytes: number) => {
 
 const downloadAttachment = (attId: string) => {
   const token = localStorage.getItem('token') || ''
-  window.open(`/api/attachments/${attId}/download?token=${token}`, '_blank')
+  window.open(`${config.public.apiBase}/attachments/${attId}/download?token=${token}`, '_blank')
 }
 
 const onUploadSuccess = (resp: any) => {
   if (resp?.code === 0) {
-    ElMessage.success(`成功上传 ${resp.data.saved.length} 个文件`)
+    const names = (resp.data?.saved || []).map((f: any) => f.file_name).join('、')
+    ElMessage.success(`成功上传 ${resp.data.saved.length} 个文件${names ? ': ' + names : ''}`)
     loadDetail()
   } else {
     ElMessage.error(resp?.message || '上传失败')

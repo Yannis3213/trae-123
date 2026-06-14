@@ -202,15 +202,27 @@ export default async function (fastify) {
     const results = []
 
     for (const id of ids) {
+      let ticket = null
       try {
-        const ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+        ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+        if (!ticket) {
+          const errMsg = '需求跟踪单不存在'
+          db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+            genId('pr_'), id, user.id, user.name, user.role, 'unknown', 'unknown', 'batch_' + action,
+            opinion || null, 1, errMsg, 0, now()
+          )
+          results.push({ id, code: null, success: false, reason: errMsg })
+          continue
+        }
+
         const validation = validateTicketAction(ticket, user, { action, version: ticket.version })
         if (!validation.ok) {
-          results.push({ id, code: ticket?.code, success: false, reason: validation.errors.join('；') })
           db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
             genId('pr_'), id, user.id, user.name, user.role, ticket.status, ticket.status, 'batch_' + action,
             opinion || null, 1, validation.errors.join('；'), ticket.version, now()
           )
+          db.prepare('UPDATE tickets SET exception_reason = ?, updated_at = ? WHERE id = ?').run(validation.errors.join('；'), now(), id)
+          results.push({ id, code: ticket.code, success: false, reason: validation.errors.join('；') })
           continue
         }
 
@@ -246,12 +258,12 @@ export default async function (fastify) {
         tx()
         results.push({ id, code: ticket.code, success: true, reason: '' })
       } catch (e) {
-        const safeTicket = ticket || { id, status: 'unknown', version: 0 }
+        const safeTicket = ticket || { id: id, code: null, status: 'unknown', version: 0 }
         db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
           genId('pr_'), id, user.id, user.name, user.role, safeTicket.status || 'unknown', safeTicket.status || 'unknown', 'batch_' + action,
           opinion || null, 1, e.message, safeTicket.version || 0, now()
         )
-        results.push({ id, code: safeTicket.code, success: false, reason: e.message })
+        results.push({ id, code: safeTicket.code || null, success: false, reason: e.message })
       }
     }
 
@@ -301,8 +313,14 @@ export default async function (fastify) {
   fastify.get('/api/attachments/:id/download', async (request, reply) => {
     const { id } = request.params
     const authHeader = request.headers.authorization
-    const queryToken = (request.query as any)?.token
-    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.slice(7) : queryToken
+    const q = request.query || {}
+    const queryToken = q.token
+    let token = null
+    if (authHeader && typeof authHeader === 'string' && authHeader.indexOf('Bearer ') === 0) {
+      token = authHeader.slice(7)
+    } else {
+      token = queryToken
+    }
     const { verifyToken } = await import('../utils.js')
     if (!token || !verifyToken(token)) {
       return reply.code(401).send({ code: 401, message: '未登录或登录已过期' })
