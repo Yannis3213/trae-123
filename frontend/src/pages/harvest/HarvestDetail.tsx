@@ -1,0 +1,318 @@
+import { useState, useEffect } from 'react';
+import {
+  Card,
+  Descriptions,
+  Tag,
+  Button,
+  Space,
+  List,
+  Timeline,
+  Tabs,
+  Divider,
+  message,
+} from 'antd';
+import {
+  ArrowLeftOutlined,
+  EditOutlined,
+  RedoOutlined,
+  PaperClipOutlined,
+} from '@ant-design/icons';
+import { useNavigate, useParams } from 'react-router-dom';
+import type { HarvestRecord, HarvestStatus, ProcessingLog, Attachment, AuditNote } from '@/types';
+import { HarvestStatusMap, HarvestStatusColor } from '@/types';
+import { getHarvestDetail, getHarvestLogs, getAuditNotes, acceptHarvest, passHarvest, rejectHarvest, reviewHarvest, resubmitHarvest } from '@/api/harvest';
+import { useUserStore } from '@/store/userStore';
+import dayjs from 'dayjs';
+
+const { TabPane } = Tabs;
+
+const HarvestDetail = () => {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const { user } = useUserStore();
+  const [detail, setDetail] = useState<HarvestRecord | null>(null);
+  const [logs, setLogs] = useState<ProcessingLog[]>([]);
+  const [auditNotes, setAuditNotes] = useState<AuditNote[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (id) {
+      loadDetail();
+      loadLogs();
+      loadAuditNotes();
+    }
+  }, [id]);
+
+  const loadDetail = async () => {
+    setLoading(true);
+    try {
+      const data = await getHarvestDetail(Number(id));
+      setDetail(data);
+    } catch (error) {
+      console.error('加载详情失败:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadLogs = async () => {
+    try {
+      const data = await getHarvestLogs(Number(id));
+      setLogs(data);
+    } catch (error) {
+      console.error('加载处理记录失败:', error);
+    }
+  };
+
+  const loadAuditNotes = async () => {
+    try {
+      const data = await getAuditNotes(Number(id));
+      setAuditNotes(data);
+    } catch (error) {
+      console.error('加载审计备注失败:', error);
+    }
+  };
+
+  const handleResubmit = async () => {
+    try {
+      await resubmitHarvest(Number(id), '重新提交');
+      message.success('重新提交成功');
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      console.error('重新提交失败:', error);
+    }
+  };
+
+  const handleAccept = async () => {
+    try {
+      await acceptHarvest(Number(id));
+      message.success('接单成功');
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      console.error('接单失败:', error);
+    }
+  };
+
+  const handlePass = async () => {
+    try {
+      await passHarvest(Number(id), [], '验收通过');
+      message.success('验收通过');
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      console.error('验收通过失败:', error);
+    }
+  };
+
+  const handleReturn = async () => {
+    try {
+      await rejectHarvest(Number(id), 'OTHER', '退回补正', '请补充材料');
+      message.success('已退回');
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      console.error('退回失败:', error);
+    }
+  };
+
+  const handleReviewPass = async () => {
+    try {
+      await reviewHarvest(Number(id), '复核通过');
+      message.success('复核通过');
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      console.error('复核通过失败:', error);
+    }
+  };
+
+  const handleReviewReturn = async () => {
+    try {
+      await rejectHarvest(Number(id), 'OTHER', '复核退回', '请重新核查');
+      message.success('已退回');
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      console.error('复核退回失败:', error);
+    }
+  };
+
+  if (!detail) return null;
+
+  const renderActions = () => {
+    const role = user?.role;
+    const status = detail.status;
+
+    if (role === 'FIELD_ADMIN') {
+      if (status === 'RETURNED') {
+        return (
+          <>
+            <Button type="primary" icon={<EditOutlined />} onClick={() => navigate(`/harvest/edit/${detail.id}`)}>
+              编辑
+            </Button>
+            <Button icon={<RedoOutlined />} onClick={handleResubmit}>
+              重新提交
+            </Button>
+          </>
+        );
+      }
+      if (status === 'PENDING') {
+        return (
+          <Button icon={<EditOutlined />} onClick={() => navigate(`/harvest/edit/${detail.id}`)}>
+            编辑
+          </Button>
+        );
+      }
+    }
+
+    if (role === 'AGRONOMIST') {
+      if (status === 'PENDING') {
+        return (
+          <>
+            <Button type="primary" onClick={handleAccept}>
+              接单
+            </Button>
+          </>
+        );
+      }
+      if (status === 'ACCEPTED') {
+        return (
+          <>
+            <Button type="primary" onClick={handlePass}>
+              验收通过
+            </Button>
+            <Button danger onClick={handleReturn}>
+              退回
+            </Button>
+          </>
+        );
+      }
+    }
+
+    if (role === 'DIRECTOR') {
+      if (status === 'PASSED') {
+        return (
+          <>
+            <Button type="primary" onClick={handleReviewPass}>
+              复核通过
+            </Button>
+            <Button danger onClick={handleReviewReturn}>
+              退回
+            </Button>
+          </>
+        );
+      }
+    }
+
+    return null;
+  };
+
+  return (
+    <div>
+      <div style={{ marginBottom: 16 }}>
+        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate(-1)}>
+          返回列表
+        </Button>
+      </div>
+
+      <Card
+        title="采收记录详情"
+        extra={
+          <Space>
+            {renderActions()}
+          </Space>
+        }
+        loading={loading}
+      >
+        <Descriptions bordered column={2} style={{ marginBottom: 24 }}>
+          <Descriptions.Item label="记录编号">{detail.recordNo}</Descriptions.Item>
+          <Descriptions.Item label="状态">
+            <Tag color={HarvestStatusColor[detail.status as HarvestStatus]}>
+              {HarvestStatusMap[detail.status as HarvestStatus]}
+            </Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="标题">{detail.title}</Descriptions.Item>
+          <Descriptions.Item label="作物类型">{detail.cropType}</Descriptions.Item>
+          <Descriptions.Item label="采收日期">{detail.harvestDate}</Descriptions.Item>
+          <Descriptions.Item label="数量">
+            {detail.quantity} {detail.unit}
+          </Descriptions.Item>
+          <Descriptions.Item label="田块位置">{detail.fieldLocation}</Descriptions.Item>
+          <Descriptions.Item label="当前处理人">{detail.currentHandler}</Descriptions.Item>
+          <Descriptions.Item label="创建人">{detail.createdBy}</Descriptions.Item>
+          <Descriptions.Item label="版本号">{detail.version}</Descriptions.Item>
+          <Descriptions.Item label="备注" span={2}>
+            {detail.remark || '无'}
+          </Descriptions.Item>
+          <Descriptions.Item label="创建时间">
+            {dayjs(detail.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+          </Descriptions.Item>
+          <Descriptions.Item label="更新时间">
+            {dayjs(detail.updatedAt).format('YYYY-MM-DD HH:mm:ss')}
+          </Descriptions.Item>
+        </Descriptions>
+
+        <Divider />
+
+        <Tabs defaultActiveKey="records">
+          <TabPane tab="处理记录" key="records">
+            <Timeline
+              items={logs.map((record) => ({
+                color: 'blue',
+                children: (
+                  <div>
+                    <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
+                      {record.action}
+                    </p>
+                    <p style={{ color: '#666', marginBottom: 4 }}>
+                      {record.operatorName}
+                    </p>
+                    {record.fromStatus && (
+                      <p style={{ color: '#999', marginBottom: 4 }}>
+                        状态：{record.fromStatus} → {record.toStatus}
+                      </p>
+                    )}
+                    {record.remark && <p style={{ color: '#999' }}>备注：{record.remark}</p>}
+                    <p style={{ color: '#999', fontSize: 12 }}>
+                      {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                    </p>
+                  </div>
+                ),
+              }))}
+            />
+          </TabPane>
+          <TabPane tab="审计备注" key="audit">
+            {auditNotes.length > 0 ? (
+              <List
+                dataSource={auditNotes}
+                renderItem={(item) => (
+                  <List.Item key={item.id}>
+                    <List.Item.Meta
+                      title={
+                        <Space>
+                          <span>{item.authorName}</span>
+                          <span style={{ color: '#999', fontSize: 12 }}>
+                            {dayjs(item.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                          </span>
+                        </Space>
+                      }
+                      description={item.note}
+                    />
+                  </List.Item>
+                )}
+              />
+            ) : (
+              <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>
+                暂无审计备注
+              </div>
+            )}
+          </TabPane>
+        </Tabs>
+      </Card>
+    </div>
+  );
+};
+
+export default HarvestDetail;
