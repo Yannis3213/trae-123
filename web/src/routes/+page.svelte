@@ -186,6 +186,11 @@
     });
   }
 
+  function getStatusName(status: string | null): string {
+    if (!status) return '';
+    return statusDisplayNames[status as keyof typeof statusDisplayNames] || status;
+  }
+
   function changePage(p: number) {
     page = p;
     loadData();
@@ -438,9 +443,24 @@
           <div class="batch-results">
             {#each batchResult.results as result}
               <div class="batch-item" class:success={result.success} class:failure={!result.success}>
-                <span class="item-id">{result.id.slice(0, 8)}...</span>
-                <span class="item-status">{result.success ? '✓ 成功' : '✗ 失败'}</span>
-                <span class="item-msg">{result.message}</span>
+                <div class="batch-item-main">
+                  <span class="item-no">{result.inspection_no || result.id.slice(0, 8)}</span>
+                  <span class="item-status">{result.success ? '✓ 成功' : '✗ 失败'}</span>
+                  <span class="item-msg">{result.message}</span>
+                </div>
+                {#if !result.success && (result.status || result.version || result.exception_reason)}
+                  <div class="batch-item-detail">
+                    {#if result.status}
+                      <span class="detail-tag">状态: {getStatusName(result.status)}</span>
+                    {/if}
+                    {#if result.version}
+                      <span class="detail-tag">版本: v{result.version}</span>
+                    {/if}
+                    {#if result.exception_reason}
+                      <span class="detail-tag exception">异常: {result.exception_reason}</span>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             {/each}
           </div>
@@ -815,11 +835,38 @@
 
   .batch-item {
     display: flex;
-    gap: 12px;
-    align-items: center;
+    flex-direction: column;
+    gap: 6px;
     padding: 10px 12px;
     border-radius: 6px;
     font-size: 13px;
+  }
+
+  .batch-item-main {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .batch-item-detail {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(0, 0, 0, 0.1);
+  }
+
+  .detail-tag {
+    font-size: 11px;
+    padding: 2px 6px;
+    background: rgba(0, 0, 0, 0.05);
+    border-radius: 4px;
+    color: #6b7280;
+  }
+
+  .detail-tag.exception {
+    background: #fef2f2;
+    color: #dc2626;
   }
 
   .batch-item.success {
@@ -832,10 +879,11 @@
     border: 1px solid #fecaca;
   }
 
-  .item-id {
+  .item-no {
     font-family: monospace;
-    color: #6b7280;
-    min-width: 80px;
+    color: #374151;
+    font-weight: 600;
+    min-width: 100px;
   }
 
   .item-status {

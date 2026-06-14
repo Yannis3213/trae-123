@@ -613,8 +613,9 @@
                 <label>证据类型</label>
                 <select bind:value={attachmentForm.evidence_type}>
                   <option value="">请选择</option>
-                  <option value="certificate">出厂合格证</option>
-                  <option value="test_report">检验报告</option>
+                  <option value="certificate">出厂合格证（必填证据）</option>
+                  <option value="quality_report">质量检验报告（必填证据）</option>
+                  <option value="inspection_report">进场验收单（必填证据）</option>
                   <option value="delivery_note">送货单</option>
                   <option value="other">其他</option>
                 </select>
@@ -723,7 +724,7 @@
           {/if}
         </div>
 
-        {#if detail.last_opinion || detail.last_audit_note}
+        {#if detail.last_opinion || detail.last_audit_note || detail.last_attachments?.length > 0}
           <div class="side-card highlight">
             <div class="card-title">
               <h3>上一处理人信息</h3>
@@ -738,6 +739,19 @@
               <div class="last-info">
                 <span class="last-label">上次备注：</span>
                 <p class="last-content">{detail.last_audit_note}</p>
+              </div>
+            {/if}
+            {#if detail.last_attachments?.length > 0}
+              <div class="last-info">
+                <span class="last-label">上传附件：</span>
+                <div class="last-attachments">
+                  {#each detail.last_attachments as att}
+                    <div class="last-att-item">
+                      <span class="att-icon">📄</span>
+                      <span class="att-name">{att.file_name}</span>
+                    </div>
+                  {/each}
+                </div>
               </div>
             {/if}
           </div>
@@ -1331,5 +1345,24 @@
     font-size: 13px;
     color: #78350f;
     line-height: 1.5;
+  }
+
+  .last-attachments {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .last-att-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #78350f;
+  }
+
+  .last-att-item .att-icon {
+    font-size: 14px;
   }
 </style>

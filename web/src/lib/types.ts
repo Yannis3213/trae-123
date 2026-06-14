@@ -137,6 +137,10 @@ export interface PaginatedResponse<T> {
 
 export interface BatchResultItem {
   id: string;
+  inspection_no: string | null;
+  status: string | null;
+  version: number | null;
+  exception_reason: string | null;
   success: boolean;
   message: string;
 }

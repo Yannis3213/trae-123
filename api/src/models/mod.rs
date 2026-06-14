@@ -238,6 +238,10 @@ pub struct BatchActionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchResultItem {
     pub id: Uuid,
+    pub inspection_no: Option<String>,
+    pub status: Option<String>,
+    pub version: Option<i64>,
+    pub exception_reason: Option<String>,
     pub success: bool,
     pub message: String,
 }

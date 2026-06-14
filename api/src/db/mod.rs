@@ -336,7 +336,7 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "version_conflict",
                 &format!(
@@ -356,7 +356,7 @@ impl Database {
         if inspection.status != InspectionStatus::Draft
             && inspection.status != InspectionStatus::ReturnedForCorrection
         {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "status_conflict",
                 &format!(
@@ -373,13 +373,20 @@ impl Database {
         }
 
         if user.role != Role::Registrar {
+            let _ = self.add_exception_with_audit(
+                id,
+                "permission_denied",
+                &format!("越权提交被拦截：用户 {} 不是材料报验登记员", user.name),
+                "role",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：只有材料报验登记员可以提交审核"));
         }
 
         if inspection.created_by != user.id
             && inspection.current_handler_id != Some(user.id)
         {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "permission_denied",
                 &format!("越权提交被拦截：用户 {} 不是创建人或当前处理人", user.name),
@@ -390,7 +397,7 @@ impl Database {
         }
 
         if self.is_overdue(&inspection) {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "overdue_submit",
                 "逾期报验单提交被拦截，需先处理逾期异常",
@@ -403,6 +410,13 @@ impl Database {
         }
 
         if !self.has_required_evidence(id) {
+            let _ = self.add_exception_with_audit(
+                id,
+                "missing_evidence",
+                "缺证据提交被拦截：缺少出厂合格证、质量检验报告或进场验收单等必填证据",
+                "attachments",
+                user,
+            );
             return Err(anyhow::anyhow!(
                 "缺证据：提交审核前请上传出厂质量合格证明文件等必填证据"
             ));
@@ -502,7 +516,7 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "version_conflict",
                 &format!(
@@ -520,7 +534,7 @@ impl Database {
         }
 
         if inspection.status != InspectionStatus::PendingSupervisor {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "status_conflict",
                 &format!(
@@ -537,11 +551,18 @@ impl Database {
         }
 
         if user.role != Role::Supervisor {
+            let _ = self.add_exception_with_audit(
+                id,
+                "permission_denied",
+                &format!("越权审核被拦截：用户 {} 不是审核主管", user.name),
+                "role",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：只有审核主管可以审核"));
         }
 
         if inspection.current_handler_id != Some(user.id) {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "permission_denied",
                 &format!("越权审核被拦截：用户 {} 不是当前处理人", user.name),
@@ -552,6 +573,13 @@ impl Database {
         }
 
         if req.opinion.trim().is_empty() {
+            let _ = self.add_exception_with_audit(
+                id,
+                "missing_opinion",
+                "审核意见为空被拦截",
+                "opinion",
+                user,
+            );
             return Err(anyhow::anyhow!("请填写审核意见"));
         }
 
@@ -688,7 +716,7 @@ impl Database {
             .ok_or_else(|| anyhow::anyhow!("材料报验单不存在"))?;
 
         if inspection.version != req.version {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "version_conflict",
                 &format!(
@@ -706,7 +734,7 @@ impl Database {
         }
 
         if inspection.status != InspectionStatus::PendingReview {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "status_conflict",
                 &format!(
@@ -723,11 +751,18 @@ impl Database {
         }
 
         if user.role != Role::Reviewer {
+            let _ = self.add_exception_with_audit(
+                id,
+                "permission_denied",
+                &format!("越权归档被拦截：用户 {} 不是复核负责人", user.name),
+                "role",
+                user,
+            );
             return Err(anyhow::anyhow!("权限不足：只有复核负责人可以归档"));
         }
 
         if inspection.current_handler_id != Some(user.id) {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "permission_denied",
                 &format!("越权归档被拦截：用户 {} 不是当前处理人", user.name),
@@ -738,15 +773,29 @@ impl Database {
         }
 
         if !req.approved {
+            let _ = self.add_exception_with_audit(
+                id,
+                "invalid_action",
+                "复核不通过被拦截：归档只能通过，不能不通过",
+                "approved",
+                user,
+            );
             return Err(anyhow::anyhow!("复核不通过需退回审核，不能直接不通过归档"));
         }
 
         if req.opinion.trim().is_empty() {
+            let _ = self.add_exception_with_audit(
+                id,
+                "missing_opinion",
+                "复核意见为空被拦截",
+                "opinion",
+                user,
+            );
             return Err(anyhow::anyhow!("请填写复核意见"));
         }
 
         if self.is_overdue(&inspection) {
-            let _ = self.add_exception_reason(
+            let _ = self.add_exception_with_audit(
                 id,
                 "overdue_archive",
                 "逾期报验单归档，已记录逾期异常",
@@ -827,19 +876,32 @@ impl Database {
                         version: inspection.version,
                         opinion: opinion.map(|s| s.to_string()),
                     };
+                    let inspection_no = Some(inspection.inspection_no.clone());
                     match self.submit_for_supervisor(id, &submit_req, user) {
-                        Ok(_) => {
+                        Ok(updated) => {
                             success_count += 1;
                             results.push(BatchResultItem {
                                 id,
+                                inspection_no: Some(updated.inspection_no.clone()),
+                                status: Some(updated.status.as_str().to_string()),
+                                version: Some(updated.version),
+                                exception_reason: None,
                                 success: true,
                                 message: "提交成功".to_string(),
                             });
                         }
                         Err(e) => {
                             failure_count += 1;
+                            let exceptions = self.get_exceptions(id).unwrap_or_default();
+                            let exception_reason = exceptions
+                                .first()
+                                .map(|ex| ex.description.clone());
                             results.push(BatchResultItem {
                                 id,
+                                inspection_no,
+                                status: Some(inspection.status.as_str().to_string()),
+                                version: Some(inspection.version),
+                                exception_reason,
                                 success: false,
                                 message: e.to_string(),
                             });
@@ -850,6 +912,10 @@ impl Database {
                     failure_count += 1;
                     results.push(BatchResultItem {
                         id,
+                        inspection_no: None,
+                        status: None,
+                        version: None,
+                        exception_reason: None,
                         success: false,
                         message: "报验单不存在".to_string(),
                     });
@@ -884,11 +950,16 @@ impl Database {
                         approved,
                         opinion: opinion.to_string(),
                     };
+                    let inspection_no = Some(inspection.inspection_no.clone());
                     match self.supervisor_review(id, &review_req, user) {
-                        Ok(_) => {
+                        Ok(updated) => {
                             success_count += 1;
                             results.push(BatchResultItem {
                                 id,
+                                inspection_no: Some(updated.inspection_no.clone()),
+                                status: Some(updated.status.as_str().to_string()),
+                                version: Some(updated.version),
+                                exception_reason: None,
                                 success: true,
                                 message: if approved {
                                     "审核通过".to_string()
@@ -899,8 +970,16 @@ impl Database {
                         }
                         Err(e) => {
                             failure_count += 1;
+                            let exceptions = self.get_exceptions(id).unwrap_or_default();
+                            let exception_reason = exceptions
+                                .first()
+                                .map(|ex| ex.description.clone());
                             results.push(BatchResultItem {
                                 id,
+                                inspection_no,
+                                status: Some(inspection.status.as_str().to_string()),
+                                version: Some(inspection.version),
+                                exception_reason,
                                 success: false,
                                 message: e.to_string(),
                             });
@@ -911,6 +990,10 @@ impl Database {
                     failure_count += 1;
                     results.push(BatchResultItem {
                         id,
+                        inspection_no: None,
+                        status: None,
+                        version: None,
+                        exception_reason: None,
                         success: false,
                         message: "报验单不存在".to_string(),
                     });
@@ -943,10 +1026,29 @@ impl Database {
             .find(|r| r.opinion.is_some())
             .and_then(|r| r.opinion.clone());
 
-        let last_record_id = processing_records.last().map(|r| r.id);
-        let last_attachments: Vec<Attachment> = Vec::new();
+        let last_record = processing_records.last();
+        let last_attachments: Vec<Attachment> = if let Some(record) = last_record {
+            attachments
+                .iter()
+                .filter(|att| {
+                    att.uploaded_by == record.handler_id
+                        && att.uploaded_at >= record.created_at
+                })
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
 
-        let last_audit_note = audit_notes.last().map(|n| n.content.clone());
+        let last_audit_note = audit_notes
+            .iter()
+            .find(|n| {
+                last_record
+                    .as_ref()
+                    .map(|r| n.operator_id == r.handler_id)
+                    .unwrap_or(false)
+            })
+            .map(|n| n.content.clone());
 
         Ok(Some(InspectionDetail {
             inspection,
@@ -1152,6 +1254,31 @@ impl Database {
                 user.id.to_string(),
                 user.name
             ],
+        )?;
+        Ok(())
+    }
+
+    fn add_exception_with_audit(
+        &self,
+        inspection_id: Uuid,
+        exception_type: &str,
+        description: &str,
+        related_field: &str,
+        user: &User,
+    ) -> anyhow::Result<()> {
+        self.add_exception_reason(
+            inspection_id,
+            exception_type,
+            description,
+            related_field,
+            user,
+        )?;
+        self.add_audit_note(
+            inspection_id,
+            "exception",
+            description,
+            user,
+            None,
         )?;
         Ok(())
     }
