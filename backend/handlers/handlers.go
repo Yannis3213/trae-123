@@ -552,10 +552,15 @@ func actionLabel(a string) string {
 }
 
 type processResult struct {
-	Success bool
-	Message string
-	ID      string
-	No      string
+	Success        bool
+	Message        string
+	ID             string
+	No             string
+	ErrorCode      string
+	ErrorCategory  string
+	Status         config.InspectionStatus
+	CurrentHandler string
+	Version        int
 }
 
 func ProcessInspection(w http.ResponseWriter, r *http.Request) {
@@ -578,8 +583,13 @@ func ProcessInspection(w http.ResponseWriter, r *http.Request) {
 }
 
 func doProcess(user models.User, req models.ProcessRequest) processResult {
+	baseResult := processResult{
+		ID: req.InspectionID,
+	}
 	if req.InspectionID == "" {
-		return processResult{false, "缺少首检记录ID", "", ""}
+		baseResult.Success = false
+		baseResult.Message = "缺少首检记录ID"
+		return baseResult
 	}
 
 	db := database.DB
@@ -587,13 +597,26 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 		status       config.InspectionStatus
 		version      int
 		handlerID    sql.NullString
+		handlerName  sql.NullString
 		inspectionNo string
 		deadlineDB   time.Time
 	)
-	err := db.QueryRow(`SELECT status, version, current_handler_id, inspection_no, deadline FROM first_inspections WHERE id = ?`,
-		req.InspectionID).Scan(&status, &version, &handlerID, &inspectionNo, &deadlineDB)
+	err := db.QueryRow(`SELECT status, version, current_handler_id, current_handler, inspection_no, deadline FROM first_inspections WHERE id = ?`,
+		req.InspectionID).Scan(&status, &version, &handlerID, &handlerName, &inspectionNo, &deadlineDB)
 	if err != nil {
-		return processResult{false, "首检记录不存在", req.InspectionID, ""}
+		baseResult.Success = false
+		baseResult.Message = "首检记录不存在"
+		baseResult.No = inspectionNo
+		return baseResult
+	}
+
+	baseResult.No = inspectionNo
+	baseResult.Status = status
+	baseResult.Version = version
+	if handlerName.Valid {
+		baseResult.CurrentHandler = handlerName.String
+	} else if handlerID.Valid {
+		baseResult.CurrentHandler = handlerID.String
 	}
 
 	isOverdue := time.Now().After(deadlineDB)
@@ -601,14 +624,22 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	// 版本校验
 	if req.Version > 0 && req.Version != version {
 		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "版本冲突：该记录已被他人处理，请刷新后重试", "VER_CONFLICT", "版本冲突/旧版本")
-		return processResult{false, "版本冲突：该记录已被他人处理，请刷新后重试", req.InspectionID, inspectionNo}
+		baseResult.Success = false
+		baseResult.Message = "版本冲突：该记录已被他人处理，请刷新后重试"
+		baseResult.ErrorCode = "VER_CONFLICT"
+		baseResult.ErrorCategory = "版本冲突/旧版本"
+		return baseResult
 	}
 
 	// 越权校验：非处理人不能操作（生产经理可越级）
 	if handlerID.Valid && handlerID.String != "" && handlerID.String != user.ID && req.Action != "reassign" {
 		if user.Role != config.RoleProductionMgr {
 			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "越权操作：该记录当前处理人不是您", "AUTH_DENIED", "越权/非处理人")
-			return processResult{false, "越权操作：该记录当前处理人不是您", req.InspectionID, inspectionNo}
+			baseResult.Success = false
+			baseResult.Message = "越权操作：该记录当前处理人不是您"
+			baseResult.ErrorCode = "AUTH_DENIED"
+			baseResult.ErrorCategory = "越权/非处理人"
+			return baseResult
 		}
 	}
 
@@ -616,19 +647,31 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	newStatus, allowed := validateTransition(user, status, req.Action)
 	if !allowed {
 		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "状态冲突或权限不足：当前状态不允许此操作", "STATE_CONFLICT", "状态冲突/角色不符")
-		return processResult{false, "状态冲突或权限不足：当前状态不允许此操作", req.InspectionID, inspectionNo}
+		baseResult.Success = false
+		baseResult.Message = "状态冲突或权限不足：当前状态不允许此操作"
+		baseResult.ErrorCode = "STATE_CONFLICT"
+		baseResult.ErrorCategory = "状态冲突/角色不符"
+		return baseResult
 	}
 
 	// 处理意见必填
 	if req.ProcessOpinion == "" {
 		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "处理意见必填", "MISSING_OPINION", "缺少必填字段")
-		return processResult{false, "处理意见必填", req.InspectionID, inspectionNo}
+		baseResult.Success = false
+		baseResult.Message = "处理意见必填"
+		baseResult.ErrorCode = "MISSING_OPINION"
+		baseResult.ErrorCategory = "缺少必填字段"
+		return baseResult
 	}
 
 	// 证据校验
 	if needEvidence(req.Action) && len(req.EvidenceIDs) == 0 {
 		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "缺少核验证据：请上传必要的附件凭证", "MISSING_EVIDENCE", "缺证据/缺材料")
-		return processResult{false, "缺少核验证据：请上传必要的附件凭证", req.InspectionID, inspectionNo}
+		baseResult.Success = false
+		baseResult.Message = "缺少核验证据：请上传必要的附件凭证"
+		baseResult.ErrorCode = "MISSING_EVIDENCE"
+		baseResult.ErrorCategory = "缺证据/缺材料"
+		return baseResult
 	}
 
 	// 逾期处理拦截：已逾期且为批量推进类动作，单独提示但允许生产经理特批
@@ -639,7 +682,11 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status,
 				"已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批",
 				"OVERDUE_BLOCK", "超时/逾期")
-			return processResult{false, "已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批", req.InspectionID, inspectionNo}
+			baseResult.Success = false
+			baseResult.Message = "已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批"
+			baseResult.ErrorCode = "OVERDUE_BLOCK"
+			baseResult.ErrorCategory = "超时/逾期"
+			return baseResult
 		}
 	}
 
@@ -701,7 +748,9 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	if err != nil {
 		tx.Rollback()
 		log.Println("update err:", err)
-		return processResult{false, "更新失败：" + err.Error(), req.InspectionID, inspectionNo}
+		baseResult.Success = false
+		baseResult.Message = "更新失败：" + err.Error()
+		return baseResult
 	}
 
 	_, err = tx.Exec(`INSERT INTO process_records
@@ -714,7 +763,9 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	)
 	if err != nil {
 		tx.Rollback()
-		return processResult{false, "写入处理记录失败", req.InspectionID, inspectionNo}
+		baseResult.Success = false
+		baseResult.Message = "写入处理记录失败"
+		return baseResult
 	}
 
 	if req.AuditRemark != "" {
@@ -763,7 +814,12 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	}
 
 	tx.Commit()
-	return processResult{true, "处理成功", req.InspectionID, inspectionNo}
+	baseResult.Success = true
+	baseResult.Message = "处理成功"
+	baseResult.Status = newStatus
+	baseResult.Version = version + 1
+	baseResult.CurrentHandler = nextHandlerName
+	return baseResult
 }
 
 func writeFailRecord(inspID, inspNo string, user models.User, action string, fromStatus config.InspectionStatus, msg, code, category string) {
@@ -832,10 +888,15 @@ func BatchProcess(w http.ResponseWriter, r *http.Request) {
 		}
 		pr := doProcess(user, *item)
 		result.Items = append(result.Items, models.BatchProcessResultItem{
-			InspectionID: pr.ID,
-			InspectionNo: pr.No,
-			Success:      pr.Success,
-			Message:      pr.Message,
+			InspectionID:   pr.ID,
+			InspectionNo:   pr.No,
+			Success:        pr.Success,
+			Message:        pr.Message,
+			ErrorCode:      pr.ErrorCode,
+			ErrorCategory:  pr.ErrorCategory,
+			Status:         pr.Status,
+			CurrentHandler: pr.CurrentHandler,
+			Version:        pr.Version,
 		})
 		if pr.Success {
 			result.SuccessCount++

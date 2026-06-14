@@ -132,6 +132,11 @@ export interface BatchProcessResultItem {
   inspection_no: string;
   success: boolean;
   message: string;
+  error_code?: string;
+  error_category?: string;
+  status?: InspectionStatus;
+  current_handler?: string;
+  version?: number;
 }
 
 export interface BatchProcessResult {

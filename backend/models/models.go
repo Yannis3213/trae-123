@@ -142,10 +142,15 @@ type BatchProcessRequest struct {
 }
 
 type BatchProcessResultItem struct {
-	InspectionID string `json:"inspection_id"`
-	InspectionNo string `json:"inspection_no"`
-	Success      bool   `json:"success"`
-	Message      string `json:"message"`
+	InspectionID   string                  `json:"inspection_id"`
+	InspectionNo   string                  `json:"inspection_no"`
+	Success        bool                    `json:"success"`
+	Message        string                  `json:"message"`
+	ErrorCode      string                  `json:"error_code,omitempty"`
+	ErrorCategory  string                  `json:"error_category,omitempty"`
+	Status         config.InspectionStatus `json:"status,omitempty"`
+	CurrentHandler string                  `json:"current_handler,omitempty"`
+	Version        int                     `json:"version,omitempty"`
 }
 
 type BatchProcessResult struct {
@@ -164,6 +169,7 @@ type InspectionListQuery struct {
 	HandlerID      string `json:"handler_id" url:"handler_id"`
 	StartDate      string `json:"start_date" url:"start_date"`
 	EndDate        string `json:"end_date" url:"end_date"`
+	Scope          string `json:"scope" url:"scope"`
 	Page           int    `json:"page" url:"page"`
 	Size           int    `json:"size" url:"size"`
 }

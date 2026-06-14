@@ -41,7 +41,21 @@ export default component$(() => {
   const processEvidence = useSignal<string[]>([]);
   const batchAction = useSignal('process_verify');
   const batchOpinion = useSignal('');
-  const batchResult = useSignal<{ success_count: number; fail_count: number; items: { inspection_id: string; inspection_no: string; success: boolean; message: string }[] } | null>(null);
+  const batchResult = useSignal<{
+    success_count: number;
+    fail_count: number;
+    items: {
+      inspection_id: string;
+      inspection_no: string;
+      success: boolean;
+      message: string;
+      error_code?: string;
+      error_category?: string;
+      status?: InspectionStatus;
+      current_handler?: string;
+      version?: number;
+    }[];
+  } | null>(null);
   const toast = useSignal<{ type: string; msg: string } | null>(null);
 
   const qualityUsers = useSignal<User[]>([]);
@@ -653,20 +667,48 @@ export default component$(() => {
                 <div class="batch-result">
                   <h4>处理结果</h4>
                   <div class="summary">
-                    共处理 {batchResult.value.items.length} 条：
+                    共处理 <b>{batchResult.value.items.length}</b> 条：
                     <span class="s">成功 {batchResult.value.success_count}</span>，
                     <span class="f">失败 {batchResult.value.fail_count}</span>
                   </div>
-                  <ul>
-                    {batchResult.value.items.map((it) => (
-                      <li key={it.inspection_id}>
-                        <span class="no">{it.inspection_no || it.inspection_id}</span>
-                        <span class={it.success ? 'ok' : 'fail'}>
-                          {it.success ? '✓ ' : '✗ '}{it.message}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <div style="overflow:auto;max-height:320px;">
+                    <table style="width:100%;font-size:12px;border-collapse:collapse;">
+                      <thead>
+                        <tr style="background:#fafafa;">
+                          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid #f0f0f0;">首检单号</th>
+                          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid #f0f0f0;">结果</th>
+                          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid #f0f0f0;">当前状态</th>
+                          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid #f0f0f0;">当前处理人</th>
+                          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid #f0f0f0;">版本</th>
+                          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid #f0f0f0;">说明</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {batchResult.value.items.map((it) => (
+                          <tr key={it.inspection_id}>
+                            <td style="padding:6px 8px;border-bottom:1px solid #f5f5f5;"><b>{it.inspection_no || it.inspection_id}</b></td>
+                            <td style="padding:6px 8px;border-bottom:1px solid #f5f5f5;">
+                              {it.success
+                                ? <span style="color:#52c41a;">✓ 成功</span>
+                                : <span style="color:#ff4d4f;">✗ 失败</span>}
+                              {it.error_code && (
+                                <span style="margin-left:6px;padding:1px 6px;background:#fff1f0;color:#d9363e;border-radius:3px;font-size:11px;">{it.error_code}</span>
+                              )}
+                              {it.error_category && (
+                                <span style="margin-left:4px;color:#8c6d1f;font-size:11px;">[{it.error_category}]</span>
+                              )}
+                            </td>
+                            <td style="padding:6px 8px;border-bottom:1px solid #f5f5f5;">
+                              {it.status ? STATUS_LABEL[it.status] : '-'}
+                            </td>
+                            <td style="padding:6px 8px;border-bottom:1px solid #f5f5f5;">{it.current_handler || '-'}</td>
+                            <td style="padding:6px 8px;border-bottom:1px solid #f5f5f5;">v{it.version || '?'}</td>
+                            <td style="padding:6px 8px;border-bottom:1px solid #f5f5f5;color:#6b7280;">{it.message}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
