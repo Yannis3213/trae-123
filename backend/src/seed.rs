@@ -437,6 +437,7 @@ async fn seed_returned_task(
     .await?;
 
     let rec1 = new_uuid();
+    let rec2 = new_uuid();
     let rec3 = new_uuid();
 
     sqlx::query(
@@ -447,6 +448,20 @@ async fn seed_returned_task(
         "#,
     )
     .bind(&rec1)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加清扫证据', 'pending_review', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '上传清扫记录单', 2, ?)
+        "#,
+    )
+    .bind(&rec2)
     .bind(&task_id)
     .bind(clerk_id)
     .bind(now.to_rfc3339())
@@ -507,6 +522,37 @@ async fn seed_near_due_task(
         "#,
     )
     .bind(&att1)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    let rec1 = new_uuid();
+    let rec2 = new_uuid();
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '创建任务', NULL, 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '创建夜床服务任务', 1, ?)
+        "#,
+    )
+    .bind(&rec1)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加清扫证据', 'pending_review', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '夜床清扫完成，上传证据', 2, ?)
+        "#,
+    )
+    .bind(&rec2)
     .bind(&task_id)
     .bind(clerk_id)
     .bind(now.to_rfc3339())

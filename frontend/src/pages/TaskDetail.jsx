@@ -346,20 +346,21 @@ export default function TaskDetail({ id }) {
     }
   }
 
-  const task = detail?.task
+  const task = detail
 
-  const isMyTurn = task?.current_handler_role === user?.role
+  const isMyTurn = task?.current_handler_role === user?.role && task?.assigned_to === user?.id
   const handlerLabel = task?.assigned_to_name || (task ? roleNames[task.current_handler_role] : '')
   const deadlineInfo = task ? formatDeadline(task.deadline, task.is_overdue, task.is_near_due) : null
 
-  const canAddEvidence = (user?.role === 'clerk' || user?.role === 'supervisor') &&
+  const canAddEvidence = isMyTurn &&
+    (user?.role === 'clerk' || user?.role === 'supervisor') &&
     task?.status !== 'synced'
 
-  const canAudit = user?.role === 'supervisor' && task?.status === 'pending_review'
+  const canAudit = isMyTurn && user?.role === 'supervisor' && task?.status === 'pending_review'
 
-  const canReview = user?.role === 'manager' && task?.status === 'reviewed'
+  const canReview = isMyTurn && user?.role === 'manager' && task?.status === 'reviewed'
 
-  const canResubmit = user?.role === 'clerk' && task?.status === 'returned'
+  const canResubmit = isMyTurn && user?.role === 'clerk' && task?.status === 'returned'
 
   const missingEvidence = []
   if (task) {

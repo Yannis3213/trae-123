@@ -49,14 +49,15 @@ function formatDeadline(deadline) {
   }
 }
 
-function TaskCard({ task, selected, onSelect, onClick, currentRole }) {
+function TaskCard({ task, selected, onSelect, onClick, currentUser }) {
   const deadlineInfo = formatDeadline(task.deadline)
-  const isMyTurn = task.current_handler_role === currentRole
+  const isMyTurn = task.current_handler_role === currentUser?.role && task.assigned_to === currentUser?.id
+  const isTrackOnly = !isMyTurn && task.created_by === currentUser?.id
   const handlerLabel = task.assigned_to_name || roleNames[task.current_handler_role] || task.current_handler_role
 
   return (
     <div
-      className={`task-card ${selected ? 'selected' : ''} ${isMyTurn ? 'my-turn' : ''}`}
+      className={`task-card ${selected ? 'selected' : ''} ${isMyTurn ? 'my-turn' : ''} ${isTrackOnly ? 'track-only' : ''}`}
       onClick={onClick}
     >
       <div className="checkbox-cell" onClick={(e) => e.stopPropagation()}>
@@ -64,6 +65,7 @@ function TaskCard({ task, selected, onSelect, onClick, currentRole }) {
           type="checkbox"
           checked={selected}
           onChange={(e) => onSelect(task.id, e.target.checked)}
+          disabled={!isMyTurn}
         />
       </div>
       <div className="task-card-top">
@@ -76,7 +78,7 @@ function TaskCard({ task, selected, onSelect, onClick, currentRole }) {
       <span className="task-type">{typeLabels[task.task_type] || task.task_type}</span>
       <div className="handler-info">
         <span className={`handler-badge ${isMyTurn ? 'my-turn-badge' : ''}`}>
-          {isMyTurn ? '👤 轮到我' : `📋 ${handlerLabel}`}
+          {isMyTurn ? '👤 轮到我' : isTrackOnly ? '👁️ 追踪中' : `📋 ${handlerLabel}`}
         </span>
       </div>
       <div className="evidence-summary">
@@ -314,7 +316,7 @@ export default function TaskList() {
     const overdue = []
     const my = []
     tasks.forEach((t) => {
-      if (t.current_handler_role === user?.role) {
+      if (t.current_handler_role === user?.role && t.assigned_to === user?.id) {
         my.push(t)
       }
       if (t.is_overdue) {
@@ -410,7 +412,7 @@ export default function TaskList() {
                   selected={selectedIds.has(task.id)}
                   onSelect={handleSelect}
                   onClick={() => handleClickTask(task.id)}
-                  currentRole={user?.role}
+                  currentUser={user}
                 />
               ))}
             </div>
@@ -474,7 +476,7 @@ export default function TaskList() {
                     selected={selectedIds.has(task.id)}
                     onSelect={handleSelect}
                     onClick={() => handleClickTask(task.id)}
-                    currentRole={user?.role}
+                    currentUser={user}
                   />
                 ))
               )}
@@ -500,7 +502,7 @@ export default function TaskList() {
                     selected={selectedIds.has(task.id)}
                     onSelect={handleSelect}
                     onClick={() => handleClickTask(task.id)}
-                    currentRole={user?.role}
+                    currentUser={user}
                   />
                 ))
               )}
@@ -526,7 +528,7 @@ export default function TaskList() {
                     selected={selectedIds.has(task.id)}
                     onSelect={handleSelect}
                     onClick={() => handleClickTask(task.id)}
-                    currentRole={user?.role}
+                    currentUser={user}
                   />
                 ))
               )}

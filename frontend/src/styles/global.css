@@ -812,6 +812,15 @@ input, select, textarea {
   border-left: 3px solid #7c3aed;
 }
 
+.task-card.track-only {
+  opacity: 0.65;
+  border-left: 3px solid #9ca3af;
+}
+
+.task-card.track-only:hover {
+  opacity: 0.85;
+}
+
 .task-card-top {
   display: flex;
   justify-content: space-between;

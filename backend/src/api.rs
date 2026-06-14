@@ -124,11 +124,12 @@ async fn get_task(
     headers: &HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(e) = get_claims_from_headers(headers) {
-        return json_err(e);
-    }
+    let claims = match get_claims_from_headers(headers) {
+        Ok(c) => c,
+        Err(e) => return json_err(e),
+    };
 
-    match services::get_task_detail(pool.as_ref(), &id).await {
+    match services::get_task_detail(pool.as_ref(), &claims, &id).await {
         Ok(detail) => json_ok(detail),
         Err(e) => json_err(e),
     }

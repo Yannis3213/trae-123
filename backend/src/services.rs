@@ -13,6 +13,8 @@ pub async fn create_task(
     let now = now_iso();
     let task_type = req.task_type.unwrap_or_else(|| "cleaning".to_string());
 
+    let supervisor = get_user_by_role(pool, "supervisor").await?;
+
     let (is_overdue, is_near_due) = if let Some(ref deadline) = req.deadline {
         calculate_overdue_status(deadline)
     } else {
@@ -26,7 +28,7 @@ pub async fn create_task(
          created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'pending_review', 'supervisor', ?, ?, NULL, NULL, ?, 1, 0, 0, 0, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'pending_review', 'supervisor', ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, ?, ?, ?)
         "#,
     )
     .bind(&task_id)
@@ -36,6 +38,8 @@ pub async fn create_task(
     .bind(&req.description)
     .bind(&claims.sub)
     .bind(&claims.name)
+    .bind(&supervisor.id)
+    .bind(&supervisor.name)
     .bind(&req.deadline)
     .bind(is_overdue)
     .bind(is_near_due)
@@ -75,14 +79,17 @@ pub async fn list_tasks(
 
     match claims.role.as_str() {
         "clerk" => {
-            conditions.push("(current_handler_role = 'clerk' OR created_by = ?)".to_string());
+            conditions.push("(created_by = ? OR (current_handler_role = 'clerk' AND assigned_to = ?))".to_string());
+            params.push(claims.sub.clone());
             params.push(claims.sub.clone());
         }
         "supervisor" => {
-            conditions.push("(current_handler_role = 'supervisor' OR status = 'pending_review')".to_string());
+            conditions.push("current_handler_role = 'supervisor' AND assigned_to = ?".to_string());
+            params.push(claims.sub.clone());
         }
         "manager" => {
-            conditions.push("(current_handler_role = 'manager' OR status = 'reviewed')".to_string());
+            conditions.push("current_handler_role = 'manager' AND assigned_to = ?".to_string());
+            params.push(claims.sub.clone());
         }
         _ => {}
     }
@@ -134,8 +141,16 @@ pub async fn list_tasks(
     Ok(TaskListResponse { total, items })
 }
 
-pub async fn get_task_detail(pool: &DbPool, task_id: &str) -> AppResult<TaskDetail> {
+pub async fn get_task_detail(
+    pool: &DbPool,
+    claims: &Claims,
+    task_id: &str,
+) -> AppResult<TaskDetail> {
     let task = get_task_by_id(pool, task_id).await?;
+
+    if !can_access_task(claims, &task) {
+        return Err(AppError::Forbidden("你没有权限查看该任务".to_string()));
+    }
 
     let attachments = sqlx::query_as::<_, Attachment>(
         "SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at DESC",
@@ -198,10 +213,8 @@ pub async fn add_evidence(
 
     let task = get_task_by_id(pool, &req.task_id).await?;
 
-    if let Some(ref assigned) = task.assigned_to {
-        if assigned != &claims.sub {
-            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
-        }
+    if !is_assigned_handler(claims, &task) {
+        return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
     }
 
     if task.status == "synced" {
@@ -304,10 +317,8 @@ pub async fn audit_task(
 
     let task = get_task_by_id(pool, &req.task_id).await?;
 
-    if let Some(ref assigned) = task.assigned_to {
-        if assigned != &claims.sub {
-            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
-        }
+    if !is_assigned_handler(claims, &task) {
+        return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
     }
 
     if task.status != "pending_review" {
@@ -367,6 +378,7 @@ pub async fn audit_task(
         ));
     }
 
+    let manager = get_user_by_role(pool, "manager").await?;
     let new_version = task.version + 1;
     let now = now_iso();
 
@@ -375,13 +387,15 @@ pub async fn audit_task(
         UPDATE room_tasks SET
             status = 'reviewed',
             current_handler_role = 'manager',
-            assigned_to = NULL,
-            assigned_to_name = NULL,
+            assigned_to = ?,
+            assigned_to_name = ?,
             version = ?,
             updated_at = ?
         WHERE id = ? AND version = ?
         "#,
     )
+    .bind(&manager.id)
+    .bind(&manager.name)
     .bind(new_version)
     .bind(&now)
     .bind(&req.task_id)
@@ -416,10 +430,8 @@ pub async fn review_task(
 
     let task = get_task_by_id(pool, &req.task_id).await?;
 
-    if let Some(ref assigned) = task.assigned_to {
-        if assigned != &claims.sub {
-            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
-        }
+    if !is_assigned_handler(claims, &task) {
+        return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
     }
 
     if task.status != "reviewed" {
@@ -596,10 +608,8 @@ pub async fn resubmit_task(
 
     let task = get_task_by_id(pool, task_id).await?;
 
-    if let Some(ref assigned) = task.assigned_to {
-        if assigned != &claims.sub {
-            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
-        }
+    if !is_assigned_handler(claims, &task) {
+        return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
     }
 
     if task.status != "returned" {
@@ -615,6 +625,7 @@ pub async fn resubmit_task(
         ));
     }
 
+    let supervisor = get_user_by_role(pool, "supervisor").await?;
     let new_version = task.version + 1;
     let now = now_iso();
 
@@ -623,13 +634,15 @@ pub async fn resubmit_task(
         UPDATE room_tasks SET
             status = 'pending_review',
             current_handler_role = 'supervisor',
-            assigned_to = NULL,
-            assigned_to_name = NULL,
+            assigned_to = ?,
+            assigned_to_name = ?,
             version = ?,
             updated_at = ?
         WHERE id = ? AND version = ?
         "#,
     )
+    .bind(&supervisor.id)
+    .bind(&supervisor.name)
     .bind(new_version)
     .bind(&now)
     .bind(task_id)
@@ -779,6 +792,15 @@ pub async fn batch_audit(
         };
 
         if task.status != "pending_review" {
+            add_exception(
+                pool,
+                task_id,
+                "batch_failed",
+                &format!("批量审核失败：状态冲突，当前为{}", task.status),
+                claims,
+            )
+            .await
+            .ok();
             results.push(BatchResultItem {
                 task_id: task_id.clone(),
                 room_number: task.room_number.clone(),
@@ -789,11 +811,37 @@ pub async fn batch_audit(
             continue;
         }
 
+        if !is_assigned_handler(claims, &task) {
+            add_exception(
+                pool,
+                task_id,
+                "batch_failed",
+                "批量审核失败：非指定处理人",
+                claims,
+            )
+            .await
+            .ok();
+            results.push(BatchResultItem {
+                task_id: task_id.clone(),
+                room_number: task.room_number.clone(),
+                handler_name: task.assigned_to_name.clone().unwrap_or_else(|| task.created_by_name.clone()),
+                success: false,
+                message: "你不是该任务的指定处理人".to_string(),
+            });
+            continue;
+        }
+
         if task.has_cleaning_evidence == 0
             || task.has_quality_evidence == 0
             || task.has_status_evidence == 0
         {
-            add_exception(pool, task_id, "missing_evidence", "批量审核缺证据", claims)
+            let reason = format!(
+                "批量审核失败：缺少必要证据(清扫:{},质检:{},房态:{})",
+                if task.has_cleaning_evidence == 1 { "有" } else { "缺" },
+                if task.has_quality_evidence == 1 { "有" } else { "缺" },
+                if task.has_status_evidence == 1 { "有" } else { "缺" }
+            );
+            add_exception(pool, task_id, "missing_evidence", &reason, claims)
                 .await
                 .ok();
             results.push(BatchResultItem {
@@ -969,4 +1017,39 @@ pub async fn list_users(pool: &DbPool) -> AppResult<Vec<UserInfo>> {
         .await?;
 
     Ok(users.into_iter().map(UserInfo::from).collect())
+}
+
+pub async fn get_user_by_role(pool: &DbPool, role: &str) -> AppResult<User> {
+    sqlx::query_as::<_, User>("SELECT * FROM users WHERE role = ? LIMIT 1")
+        .bind(role)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| AppError::Internal(format!("找不到角色为{}的用户", role)))
+}
+
+fn can_access_task(claims: &Claims, task: &RoomTask) -> bool {
+    if claims.role == "admin" {
+        return true;
+    }
+    if claims.role == "clerk" {
+        return task.created_by == claims.sub
+            || (task.current_handler_role == "clerk"
+                && task.assigned_to.as_deref() == Some(&claims.sub));
+    }
+    if claims.role == "supervisor" {
+        return task.current_handler_role == "supervisor"
+            && task.assigned_to.as_deref() == Some(&claims.sub);
+    }
+    if claims.role == "manager" {
+        return task.current_handler_role == "manager"
+            && task.assigned_to.as_deref() == Some(&claims.sub);
+    }
+    false
+}
+
+fn is_assigned_handler(claims: &Claims, task: &RoomTask) -> bool {
+    if claims.role != task.current_handler_role {
+        return false;
+    }
+    task.assigned_to.as_deref() == Some(&claims.sub)
 }
