@@ -1,0 +1,664 @@
+<script lang="ts">
+	import { currentUser, currentRole, currentUsername } from '$lib/stores';
+	import type { BillStats, RentBillListItem, Role, BillStatus, DueStatus } from '$lib/types';
+	import { apiLogin, fetchBills, fetchStats, createBill, processBill, batchProcess, overduePush, addAuditNote } from '$lib/api';
+	import { onMount } from 'svelte';
+
+	let loginUsername = $state('zhangwei');
+	let loginPassword = $state('demo123');
+	let loginError = $state('');
+	let bills = $state<RentBillListItem[]>([]);
+	let stats = $state<BillStats | null>(null);
+	let loading = $state(false);
+	let filterStatus = $state<string>('');
+	let filterDue = $state<string>('');
+	let filterQueue = $state<string>('');
+	let filterKeyword = $state('');
+	let selectedBillId = $state<number | null>(null);
+	let showDetail = $state(false);
+	let showNewBill = $state(false);
+	let showBatch = $state(false);
+	let errorMsg = $state('');
+	let successMsg = $state('');
+
+	let newBill = $state({
+		tenant_name: '', room_no: '', bill_type: 'rent' as const,
+		amount: 0, period_start: '', period_end: '', due_date: '',
+		evidence_contract: false, evidence_payment: false, evidence_receipt: false, evidence_identity: false
+	});
+
+	let batchActions = $state<Array<{ bill_id: number; bill_no: string; version: number }>>([]);
+	let batchTargetStatus = $state<BillStatus>('processing');
+	let batchResults = $state<any>(null);
+	let batchLoading = $state(false);
+
+	let auditNote = $state('');
+	let processRemark = $state('');
+	let processAnomaly = $state('');
+
+	onMount(() => {
+		const saved = localStorage.getItem('rent_user');
+		if (saved) {
+			try {
+				const user = JSON.parse(saved);
+				$currentUser = user;
+				$currentUsername = user.username;
+				$currentRole = user.role;
+			} catch {}
+		}
+	});
+
+	$effect(() => {
+		if ($currentUser) loadBills();
+	});
+
+	async function handleLogin() {
+		loginError = '';
+		try {
+			const user = await apiLogin({ username: loginUsername, password: loginPassword });
+			$currentUser = user;
+			$currentUsername = user.username;
+			$currentRole = user.role;
+			localStorage.setItem('rent_user', JSON.stringify(user));
+		} catch (e: any) {
+			loginError = e.message;
+		}
+	}
+
+	async function loadBills() {
+		loading = true;
+		try {
+			const params: Record<string, string> = {};
+			if (filterStatus) params.status = filterStatus;
+			if (filterDue) params.due_status = filterDue;
+			if (filterQueue) params.role_queue = filterQueue;
+			if (filterKeyword) params.keyword = filterKeyword;
+			bills = await fetchBills(Object.keys(params).length ? params : undefined);
+			stats = await fetchStats();
+		} catch (e: any) {
+			errorMsg = e.message;
+		}
+		loading = false;
+	}
+
+	async function handleCreateBill() {
+		try {
+			await createBill(newBill);
+			showNewBill = false;
+			newBill = { tenant_name: '', room_no: '', bill_type: 'rent', amount: 0, period_start: '', period_end: '', due_date: '', evidence_contract: false, evidence_payment: false, evidence_receipt: false, evidence_identity: false };
+			successMsg = '账单创建成功';
+			setTimeout(() => successMsg = '', 3000);
+			await loadBills();
+		} catch (e: any) {
+			errorMsg = e.message;
+			setTimeout(() => errorMsg = '', 5000);
+		}
+	}
+
+	async function handleProcess(billId: number, toStatus: BillStatus, action: string) {
+		try {
+			const bill = bills.find(b => b.id === billId);
+			if (!bill) return;
+			await processBill(billId, {
+				bill_id: billId, action, to_status: toStatus, version: bill.version,
+				remark: processRemark || null, anomaly_reason: processAnomaly || null
+			});
+			processRemark = '';
+			processAnomaly = '';
+			selectedBillId = null;
+			showDetail = false;
+			successMsg = '处理成功';
+			setTimeout(() => successMsg = '', 3000);
+			await loadBills();
+		} catch (e: any) {
+			errorMsg = e.message;
+			setTimeout(() => errorMsg = '', 5000);
+		}
+	}
+
+	async function handleBatchProcess() {
+		batchLoading = true;
+		batchResults = null;
+		try {
+			const actions = batchActions.map(b => ({
+				bill_id: b.bill_id, action: 'batch_process', to_status: batchTargetStatus, version: b.version
+			}));
+			batchResults = await batchProcess({ actions });
+			showBatch = false;
+			await loadBills();
+		} catch (e: any) {
+			errorMsg = e.message;
+		}
+		batchLoading = false;
+	}
+
+	async function handleOverduePush(billId: number) {
+		try {
+			await overduePush(billId);
+			successMsg = '逾期推进成功';
+			setTimeout(() => successMsg = '', 3000);
+			await loadBills();
+		} catch (e: any) {
+			errorMsg = e.message;
+			setTimeout(() => errorMsg = '', 5000);
+		}
+	}
+
+	function statusLabel(s: BillStatus) {
+		const map: Record<string, string> = { pending_correction: '待补正', processing: '处理中', under_review: '复核中', completed: '办结', rejected: '已退回' };
+		return map[s] || s;
+	}
+
+	function dueLabel(d: DueStatus) {
+		const map: Record<string, string> = { normal: '正常', approaching: '临期', overdue: '逾期' };
+		return map[d] || d;
+	}
+
+	function roleLabel(r: Role) {
+		const map: Record<string, string> = { rental_specialist: '租务专员', maintenance_coordinator: '维修协调员', store_manager: '门店经理' };
+		return map[r] || r;
+	}
+
+	function billTypeLabel(t: string) {
+		const map: Record<string, string> = { rent: '租金', utility: '水电', penalty: '滞纳金', other: '其他' };
+		return map[t] || t;
+	}
+
+	function statusClass(s: BillStatus) {
+		const map: Record<string, string> = { pending_correction: 'status-pending', processing: 'status-processing', under_review: 'status-review', completed: 'status-done', rejected: 'status-rejected' };
+		return map[s] || '';
+	}
+
+	function dueClass(d: DueStatus) {
+		const map: Record<string, string> = { normal: 'due-normal', approaching: 'due-approaching', overdue: 'due-overdue' };
+		return map[d] || '';
+	}
+
+	function getAvailableActions(bill: RentBillListItem): Array<{ label: string; toStatus: BillStatus; action: string; class: string }> {
+		const role = $currentUser?.role;
+		const actions: Array<{ label: string; toStatus: BillStatus; action: string; class: string }> = [];
+		if (role === 'rental_specialist') {
+			if (bill.status === 'pending_correction') {
+				actions.push({ label: '提交处理', toStatus: 'processing', action: 'submit', class: 'btn-primary' });
+				actions.push({ label: '退回', toStatus: 'rejected', action: 'reject', class: 'btn-danger' });
+			}
+			if (bill.status === 'rejected') {
+				actions.push({ label: '重新补正', toStatus: 'pending_correction', action: 'resubmit', class: 'btn-warning' });
+			}
+		}
+		if (role === 'maintenance_coordinator') {
+			if (bill.status === 'processing') {
+				actions.push({ label: '核验通过', toStatus: 'under_review', action: 'verify', class: 'btn-primary' });
+				actions.push({ label: '退回补正', toStatus: 'pending_correction', action: 'return', class: 'btn-warning' });
+			}
+		}
+		if (role === 'store_manager') {
+			if (bill.status === 'under_review') {
+				actions.push({ label: '复核归档', toStatus: 'completed', action: 'approve', class: 'btn-success' });
+				actions.push({ label: '退回补正', toStatus: 'pending_correction', action: 'return', class: 'btn-warning' });
+				actions.push({ label: '退回', toStatus: 'rejected', action: 'reject', class: 'btn-danger' });
+			}
+		}
+		return actions;
+	}
+
+	function toggleBatchItem(bill: RentBillListItem) {
+		const idx = batchActions.findIndex(b => b.bill_id === bill.id);
+		if (idx >= 0) batchActions.splice(idx, 1);
+		else batchActions.push({ bill_id: bill.id, bill_no: bill.bill_no, version: bill.version });
+	}
+
+	function isBatchSelected(id: number) {
+		return batchActions.some(b => b.bill_id === id);
+	}
+
+	let filteredBills = $derived(
+		bills.filter(b => {
+			return true;
+		})
+	);
+</script>
+
+{#if !$currentUser}
+<div class="login-page">
+	<div class="login-card">
+		<h2>🏠 长租公寓 · 租金账单系统</h2>
+		<p class="login-subtitle">月底集中处理租金账单</p>
+		<form onsubmit={(e) => { e.preventDefault(); handleLogin(); }}>
+			<div class="form-group">
+				<label>用户名</label>
+				<select bind:value={loginUsername}>
+					<option value="zhangwei">张伟（租务专员）</option>
+					<option value="liuna">刘娜（维修协调员）</option>
+					<option value="wangqiang">王强（门店经理）</option>
+				</select>
+			</div>
+			<div class="form-group">
+				<label>密码</label>
+				<input type="password" bind:value={loginPassword} placeholder="demo123" />
+			</div>
+			{#if loginError}<p class="error-text">{loginError}</p>{/if}
+			<button class="btn btn-primary login-btn" type="submit">登 录</button>
+		</form>
+		<p class="login-hint">演示账号：zhangwei / liuna / wangqiang，密码均为 demo123</p>
+	</div>
+</div>
+{:else}
+<div class="dashboard">
+	{#if errorMsg}<div class="toast toast-error">❌ {errorMsg}</div>{/if}
+	{#if successMsg}<div class="toast toast-success">✅ {successMsg}</div>{/if}
+
+	{#if stats}
+	<div class="stats-grid">
+		<div class="stat-card stat-total">
+			<div class="stat-value">{stats.total}</div>
+			<div class="stat-label">总账单</div>
+		</div>
+		<div class="stat-card stat-pending">
+			<div class="stat-value">{stats.pending_correction}</div>
+			<div class="stat-label">待补正</div>
+		</div>
+		<div class="stat-card stat-processing">
+			<div class="stat-value">{stats.processing}</div>
+			<div class="stat-label">处理中</div>
+		</div>
+		<div class="stat-card stat-review">
+			<div class="stat-value">{stats.under_review}</div>
+			<div class="stat-label">复核中</div>
+		</div>
+		<div class="stat-card stat-done">
+			<div class="stat-value">{stats.completed}</div>
+			<div class="stat-label">已办结</div>
+		</div>
+		<div class="stat-card stat-rejected">
+			<div class="stat-value">{stats.rejected}</div>
+			<div class="stat-label">已退回</div>
+		</div>
+		<div class="stat-card due-normal">
+			<div class="stat-value">{stats.normal}</div>
+			<div class="stat-label">到期正常</div>
+		</div>
+		<div class="stat-card due-approaching">
+			<div class="stat-value">{stats.approaching}</div>
+			<div class="stat-label">临期预警</div>
+		</div>
+		<div class="stat-card due-overdue-stat">
+			<div class="stat-value">{stats.overdue}</div>
+			<div class="stat-label">已逾期</div>
+		</div>
+	</div>
+	{/if}
+
+	<div class="modules-grid">
+		<div class="module-card" class:module-active={$currentUser.role === 'rental_specialist'}>
+			<div class="module-icon">📝</div>
+			<div class="module-title">租金账单登记</div>
+			<div class="module-desc">租务专员 · 初始队列</div>
+			<div class="module-stats">待补正 {stats?.pending_correction ?? 0} · 已退回 {stats?.rejected ?? 0}</div>
+			<button class="btn btn-sm btn-primary" onclick={() => { filterQueue = 'rental_specialist'; filterStatus = ''; filterDue = ''; loadBills(); }}>进入队列</button>
+			{#if $currentUser.role === 'rental_specialist'}
+			<button class="btn btn-sm btn-success" onclick={() => showNewBill = true}>新增登记</button>
+			{/if}
+		</div>
+		<div class="module-card" class:module-active={$currentUser.role === 'maintenance_coordinator'}>
+			<div class="module-icon">🔍</div>
+			<div class="module-title">过程核验</div>
+			<div class="module-desc">维修协调员 · 处理中段</div>
+			<div class="module-stats">处理中 {stats?.processing ?? 0}</div>
+			<button class="btn btn-sm btn-primary" onclick={() => { filterQueue = 'maintenance_coordinator'; filterStatus = ''; filterDue = ''; loadBills(); }}>进入队列</button>
+		</div>
+		<div class="module-card" class:module-active={$currentUser.role === 'store_manager'}>
+			<div class="module-icon">✅</div>
+			<div class="module-title">复核归档</div>
+			<div class="module-desc">门店经理 · 最终意见</div>
+			<div class="module-stats">复核中 {stats?.under_review ?? 0}</div>
+			<button class="btn btn-sm btn-primary" onclick={() => { filterQueue = 'store_manager'; filterStatus = ''; filterDue = ''; loadBills(); }}>进入队列</button>
+		</div>
+	</div>
+
+	<div class="bill-section">
+		<div class="section-header">
+			<h2>租金账单列表</h2>
+			<div class="filter-bar">
+				<select bind:value={filterStatus} onchange={loadBills}>
+					<option value="">全部状态</option>
+					<option value="pending_correction">待补正</option>
+					<option value="processing">处理中</option>
+					<option value="under_review">复核中</option>
+					<option value="completed">已办结</option>
+					<option value="rejected">已退回</option>
+				</select>
+				<select bind:value={filterDue} onchange={loadBills}>
+					<option value="">全部到期</option>
+					<option value="normal">正常</option>
+					<option value="approaching">临期</option>
+					<option value="overdue">逾期</option>
+				</select>
+				<select bind:value={filterQueue} onchange={loadBills}>
+					<option value="">全部队列</option>
+					<option value="rental_specialist">租务专员队列</option>
+					<option value="maintenance_coordinator">维修协调员队列</option>
+					<option value="store_manager">门店经理队列</option>
+				</select>
+				<input type="text" placeholder="搜索租户/房号/单号" bind:value={filterKeyword} oninput={() => loadBills()} />
+				<button class="btn btn-sm btn-warning" onclick={() => { showBatch = true; batchActions = []; batchResults = null; }}>批量处理</button>
+				<button class="btn btn-sm btn-outline" onclick={loadBills}>🔄 刷新</button>
+			</div>
+		</div>
+
+		{#if loading}
+		<div class="loading">加载中...</div>
+		{:else if filteredBills.length === 0}
+		<div class="empty">暂无账单数据</div>
+		{:else}
+		<div class="table-wrapper">
+			<table class="bill-table">
+				<thead>
+					<tr>
+						{#if showBatch}<th>选择</th>{/if}
+						<th>单号</th>
+						<th>租户</th>
+						<th>房号</th>
+						<th>类型</th>
+						<th>金额</th>
+						<th>账期</th>
+						<th>到期日</th>
+						<th>状态</th>
+						<th>到期</th>
+						<th>处理人</th>
+						<th>异常</th>
+						<th>操作</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each filteredBills as bill (bill.id)}
+					<tr>
+						{#if showBatch}
+						<td><input type="checkbox" checked={isBatchSelected(bill.id)} onchange={() => toggleBatchItem(bill)} /></td>
+						{/if}
+						<td class="bill-no" onclick={() => { selectedBillId = bill.id; showDetail = true; }}>{bill.bill_no}</td>
+						<td>{bill.tenant_name}</td>
+						<td>{bill.room_no}</td>
+						<td>{billTypeLabel(bill.bill_type)}</td>
+						<td class="amount">¥{bill.amount.toFixed(2)}</td>
+						<td class="period">{bill.period_start} ~ {bill.period_end}</td>
+						<td>{bill.due_date}</td>
+						<td><span class="status-tag {statusClass(bill.status)}">{statusLabel(bill.status)}</span></td>
+						<td><span class="due-tag {dueClass(bill.due_status)}">{dueLabel(bill.due_status)}</span></td>
+						<td>{bill.current_handler ? roleLabel(bill.current_handler_role!) : '-'}</td>
+						<td class="anomaly">{bill.anomaly_reason || '-'}</td>
+						<td class="actions">
+							<button class="btn btn-sm btn-outline" onclick={() => { selectedBillId = bill.id; showDetail = true; }}>详情</button>
+							{#if bill.due_status === 'overdue' && $currentUser?.role !== 'rental_specialist'}
+							<button class="btn btn-sm btn-danger" onclick={() => handleOverduePush(bill.id)}>逾期推进</button>
+							{/if}
+						</td>
+					</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		{/if}
+	</div>
+
+	{#if showBatch && batchActions.length > 0}
+	<div class="modal-overlay" onclick={() => showBatch = false}>
+		<div class="modal" onclick={(e) => e.stopPropagation()}>
+			<h3>批量处理 ({batchActions.length} 条)</h3>
+			<div class="form-group">
+				<label>目标状态</label>
+				<select bind:value={batchTargetStatus}>
+					{#if $currentUser?.role === 'rental_specialist'}
+					<option value="processing">提交处理</option>
+					<option value="rejected">退回</option>
+					{/if}
+					{#if $currentUser?.role === 'maintenance_coordinator'}
+					<option value="under_review">核验通过</option>
+					<option value="pending_correction">退回补正</option>
+					{/if}
+					{#if $currentUser?.role === 'store_manager'}
+					<option value="completed">复核归档</option>
+					<option value="pending_correction">退回补正</option>
+					<option value="rejected">退回</option>
+					{/if}
+				</select>
+			</div>
+			<button class="btn btn-primary" onclick={handleBatchProcess} disabled={batchLoading}>
+				{batchLoading ? '处理中...' : '确认批量处理'}
+			</button>
+			<button class="btn btn-outline" onclick={() => showBatch = false}>取消</button>
+		</div>
+	</div>
+	{/if}
+
+	{#if batchResults}
+	<div class="modal-overlay" onclick={() => batchResults = null}>
+		<div class="modal modal-lg" onclick={(e) => e.stopPropagation()}>
+			<h3>批量处理结果</h3>
+			<p>总计 {batchResults.total} 条，成功 {batchResults.success_count} 条，失败 {batchResults.fail_count} 条</p>
+			<table class="bill-table">
+				<thead><tr><th>单号</th><th>结果</th><th>原因/新状态</th></tr></thead>
+				<tbody>
+					{#each batchResults.results as r}
+					<tr>
+						<td>{r.bill_no}</td>
+						<td>{r.success ? '✅ 成功' : '❌ 失败'}</td>
+						<td>{r.success ? statusLabel(r.new_status) + ' (v' + r.new_version + ')' : r.reason}</td>
+					</tr>
+					{/each}
+				</tbody>
+			</table>
+			<button class="btn btn-outline" onclick={() => batchResults = null}>关闭</button>
+		</div>
+	</div>
+	{/if}
+
+	{#if showNewBill}
+	<div class="modal-overlay" onclick={() => showNewBill = false}>
+		<div class="modal" onclick={(e) => e.stopPropagation()}>
+			<h3>新增租金账单登记</h3>
+			<div class="form-group"><label>租户姓名</label><input type="text" bind:value={newBill.tenant_name} /></div>
+			<div class="form-group"><label>房间号</label><input type="text" bind:value={newBill.room_no} /></div>
+			<div class="form-group"><label>账单类型</label>
+				<select bind:value={newBill.bill_type}>
+					<option value="rent">租金</option><option value="utility">水电</option>
+					<option value="penalty">滞纳金</option><option value="other">其他</option>
+				</select>
+			</div>
+			<div class="form-group"><label>金额</label><input type="number" bind:value={newBill.amount} /></div>
+			<div class="form-group"><label>账期开始</label><input type="date" bind:value={newBill.period_start} /></div>
+			<div class="form-group"><label>账期结束</label><input type="date" bind:value={newBill.period_end} /></div>
+			<div class="form-group"><label>到期日</label><input type="date" bind:value={newBill.due_date} /></div>
+			<div class="evidence-checks">
+				<label><input type="checkbox" bind:checked={newBill.evidence_contract} /> 租赁合同</label>
+				<label><input type="checkbox" bind:checked={newBill.evidence_payment} /> 缴费凭证</label>
+				<label><input type="checkbox" bind:checked={newBill.evidence_receipt} /> 收据</label>
+				<label><input type="checkbox" bind:checked={newBill.evidence_identity} /> 身份证明</label>
+			</div>
+			<button class="btn btn-success" onclick={handleCreateBill}>确认登记</button>
+			<button class="btn btn-outline" onclick={() => showNewBill = false}>取消</button>
+		</div>
+	</div>
+	{/if}
+
+	{#if showDetail && selectedBillId !== null}
+	{@const detailBill = bills.find(b => b.id === selectedBillId)}
+	<div class="modal-overlay" onclick={() => { showDetail = false; selectedBillId = null; }}>
+		<div class="modal modal-lg" onclick={(e) => e.stopPropagation()}>
+			{#if detailBill}
+			<h3>账单详情 - {detailBill.bill_no}</h3>
+			<div class="detail-grid">
+				<div class="detail-item"><span class="detail-label">租户</span><span>{detailBill.tenant_name}</span></div>
+				<div class="detail-item"><span class="detail-label">房号</span><span>{detailBill.room_no}</span></div>
+				<div class="detail-item"><span class="detail-label">类型</span><span>{billTypeLabel(detailBill.bill_type)}</span></div>
+				<div class="detail-item"><span class="detail-label">金额</span><span class="amount">¥{detailBill.amount.toFixed(2)}</span></div>
+				<div class="detail-item"><span class="detail-label">账期</span><span>{detailBill.period_start} ~ {detailBill.period_end}</span></div>
+				<div class="detail-item"><span class="detail-label">到期日</span><span>{detailBill.due_date}</span></div>
+				<div class="detail-item"><span class="detail-label">状态</span><span class="status-tag {statusClass(detailBill.status)}">{statusLabel(detailBill.status)}</span></div>
+				<div class="detail-item"><span class="detail-label">到期状态</span><span class="due-tag {dueClass(detailBill.due_status)}">{dueLabel(detailBill.due_status)}</span></div>
+				<div class="detail-item"><span class="detail-label">当前处理人</span><span>{detailBill.current_handler ? roleLabel(detailBill.current_handler_role!) : '无'}</span></div>
+				<div class="detail-item"><span class="detail-label">版本</span><span>v{detailBill.version}</span></div>
+			</div>
+
+			{#if detailBill.anomaly_reason}
+			<div class="anomaly-box">
+				<strong>⚠ 异常原因：</strong>{detailBill.anomaly_reason}
+			</div>
+			{/if}
+
+			<div class="evidence-box">
+				<strong>证据链状态</strong>
+				<div class="evidence-items">
+					<span class:evidence-ok={detailBill.evidence_contract} class:evidence-missing={!detailBill.evidence_contract}>
+						{detailBill.evidence_contract ? '✅' : '❌'} 租赁合同
+					</span>
+					<span class:evidence-ok={detailBill.evidence_payment} class:evidence-missing={!detailBill.evidence_payment}>
+						{detailBill.evidence_payment ? '✅' : '❌'} 缴费凭证
+					</span>
+					<span class:evidence-ok={detailBill.evidence_receipt} class:evidence-missing={!detailBill.evidence_receipt}>
+						{detailBill.evidence_receipt ? '✅' : '❌'} 收据
+					</span>
+					<span class:evidence-ok={detailBill.evidence_identity} class:evidence-missing={!detailBill.evidence_identity}>
+						{detailBill.evidence_identity ? '✅' : '❌'} 身份证明
+					</span>
+				</div>
+			</div>
+
+			<div class="process-section">
+				<h4>办理操作</h4>
+				<div class="form-group">
+					<label>办理备注</label>
+					<input type="text" bind:value={processRemark} placeholder="可选填写办理备注" />
+				</div>
+				<div class="form-group">
+					<label>异常原因（退回/补正时填写）</label>
+					<input type="text" bind:value={processAnomaly} placeholder="可选填写异常原因" />
+				</div>
+				<div class="action-buttons">
+					{#each getAvailableActions(detailBill) as act}
+					<button class="btn {act.class}" onclick={() => handleProcess(detailBill.id, act.toStatus, act.action)}>{act.label}</button>
+					{/each}
+					{#if getAvailableActions(detailBill).length === 0}
+					<span class="no-action">当前角色无可用操作</span>
+					{/if}
+				</div>
+			</div>
+			{:else}
+			<p>加载中...</p>
+			{/if}
+			<button class="btn btn-outline" onclick={() => { showDetail = false; selectedBillId = null; }}>关闭</button>
+		</div>
+	</div>
+	{/if}
+</div>
+{/if}
+
+<style>
+	.login-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); }
+	.login-card { background: white; padding: 40px; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); width: 400px; }
+	.login-card h2 { text-align: center; margin-bottom: 8px; font-size: 22px; }
+	.login-subtitle { text-align: center; color: #64748b; margin-bottom: 24px; font-size: 14px; }
+	.login-btn { width: 100%; justify-content: center; margin-top: 16px; }
+	.login-hint { text-align: center; margin-top: 16px; font-size: 12px; color: #94a3b8; }
+	.error-text { color: #d32f2f; font-size: 13px; margin-top: 8px; }
+
+	.form-group { margin-bottom: 12px; }
+	.form-group label { display: block; font-size: 13px; color: #64748b; margin-bottom: 4px; font-weight: 500; }
+	.form-group input, .form-group select { width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; }
+	.form-group input:focus, .form-group select:focus { outline: none; border-color: #1976d2; box-shadow: 0 0 0 3px rgba(25,118,210,0.1); }
+
+	.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-bottom: 20px; }
+	.stat-card { padding: 16px; border-radius: 8px; text-align: center; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+	.stat-value { font-size: 28px; font-weight: 700; }
+	.stat-label { font-size: 12px; color: #64748b; margin-top: 4px; }
+	.stat-total { border-left: 4px solid #1976d2; }
+	.stat-total .stat-value { color: #1976d2; }
+	.stat-pending { border-left: 4px solid #ed6c02; }
+	.stat-pending .stat-value { color: #ed6c02; }
+	.stat-processing { border-left: 4px solid #9c27b0; }
+	.stat-processing .stat-value { color: #9c27b0; }
+	.stat-review { border-left: 4px solid #0288d1; }
+	.stat-review .stat-value { color: #0288d1; }
+	.stat-done { border-left: 4px solid #2e7d32; }
+	.stat-done .stat-value { color: #2e7d32; }
+	.stat-rejected { border-left: 4px solid #d32f2f; }
+	.stat-rejected .stat-value { color: #d32f2f; }
+	due-normal { border-left: 4px solid #2e7d32; }
+	.due-normal .stat-value { color: #2e7d32; }
+	.due-approaching { border-left: 4px solid #ed6c02; }
+	.due-approaching .stat-value { color: #ed6c02; }
+	.due-overdue-stat { border-left: 4px solid #d32f2f; }
+	.due-overdue-stat .stat-value { color: #d32f2f; }
+
+	.modules-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 20px; }
+	.module-card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); border: 2px solid transparent; transition: all 0.2s; }
+	.module-active { border-color: #1976d2; background: #f0f7ff; }
+	.module-icon { font-size: 32px; margin-bottom: 8px; }
+	.module-title { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+	.module-desc { font-size: 13px; color: #64748b; margin-bottom: 8px; }
+	.module-stats { font-size: 13px; color: #1976d2; margin-bottom: 12px; }
+	.module-card .btn { margin-right: 8px; }
+
+	.bill-section { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+	.section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+	.section-header h2 { font-size: 18px; }
+	.filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+	.filter-bar input, .filter-bar select { padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
+	.filter-bar input { width: 180px; }
+
+	.table-wrapper { overflow-x: auto; }
+	.bill-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+	.bill-table th { background: #f8fafc; padding: 10px 12px; text-align: left; font-weight: 600; color: #475569; border-bottom: 2px solid #e2e8f0; white-space: nowrap; }
+	.bill-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }
+	.bill-table tr:hover { background: #f8fafc; }
+	.bill-no { color: #1976d2; cursor: pointer; font-weight: 500; text-decoration: underline; }
+	.amount { font-weight: 600; color: #1a1a2e; }
+	.period { font-size: 12px; color: #64748b; }
+	.anomaly { max-width: 200px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: #d32f2f; }
+	.actions { display: flex; gap: 4px; }
+
+	.status-tag { padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; }
+	.status-pending { background: #fff3e0; color: #e65100; }
+	.status-processing { background: #f3e5f5; color: #7b1fa2; }
+	.status-review { background: #e1f5fe; color: #0277bd; }
+	.status-done { background: #e8f5e9; color: #2e7d32; }
+	.status-rejected { background: #ffebee; color: #c62828; }
+
+	.due-tag { padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; }
+	.due-normal { background: #e8f5e9; color: #2e7d32; }
+	.due-approaching { background: #fff3e0; color: #e65100; }
+	.due-overdue { background: #ffebee; color: #c62828; }
+
+	.modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+	.modal { background: white; padding: 24px; border-radius: 12px; width: 480px; max-height: 85vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+	.modal-lg { width: 720px; }
+	.modal h3 { margin-bottom: 16px; }
+
+	.detail-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+	.detail-item { display: flex; flex-direction: column; gap: 2px; }
+	.detail-label { font-size: 12px; color: #94a3b8; }
+	.anomaly-box { background: #fff3e0; padding: 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; border-left: 4px solid #ed6c02; }
+	.evidence-box { background: #f8fafc; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
+	.evidence-box strong { display: block; margin-bottom: 8px; font-size: 14px; }
+	.evidence-items { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
+	.evidence-ok { color: #2e7d32; }
+	.evidence-missing { color: #d32f2f; }
+	.process-section { border-top: 1px solid #e2e8f0; padding-top: 16px; margin-bottom: 16px; }
+	.process-section h4 { margin-bottom: 12px; }
+	.action-buttons { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+	.no-action { color: #94a3b8; font-size: 13px; }
+	.evidence-checks { display: flex; gap: 16px; margin: 12px 0; flex-wrap: wrap; font-size: 13px; }
+
+	.toast { padding: 12px 20px; border-radius: 8px; margin-bottom: 16px; font-size: 14px; }
+	.toast-error { background: #ffebee; color: #c62828; border: 1px solid #ffcdd2; }
+	.toast-success { background: #e8f5e9; color: #2e7d32; border: 1px solid #c8e6c9; }
+	.loading, .empty { text-align: center; padding: 40px; color: #94a3b8; }
+
+	@media (max-width: 768px) {
+		.modules-grid { grid-template-columns: 1fr; }
+		.stats-grid { grid-template-columns: repeat(3, 1fr); }
+		.detail-grid { grid-template-columns: 1fr 1fr; }
+		.modal { width: 95%; }
+		.modal-lg { width: 95%; }
+	}
+</style>
