@@ -133,6 +133,10 @@ function normalizeAbnormalReason(ar: any): AbnormalReason {
     reportedByName: resolve<string>(ar, 'reportedByName', 'reported_by_name', ''),
     reportedTime: resolve<string>(ar, 'reportedTime', 'reported_time', ''),
     resolved: resolve<boolean>(ar, 'resolved', 'resolved', false),
+    resolvedBy: resolve<string>(ar, 'resolvedBy', 'resolved_by', ''),
+    resolvedByName: resolve<string>(ar, 'resolvedByName', 'resolved_by_name', ''),
+    resolvedTime: resolve<string>(ar, 'resolvedTime', 'resolved_time', ''),
+    resolutionNote: resolve<string>(ar, 'resolutionNote', 'resolution_note', ''),
   };
 }
 
@@ -206,6 +210,12 @@ export default function RecordDetail() {
 
   const [remarkText, setRemarkText] = createSignal('');
   const [submittingRemark, setSubmittingRemark] = createSignal(false);
+
+  const [resolveAbnormalId, setResolveAbnormalId] = createSignal<string>('');
+  const [resolveNote, setResolveNote] = createSignal('');
+  const [submittingResolve, setSubmittingResolve] = createSignal(false);
+
+  const unresolvedAbnormalCount = createMemo(() => abnormalReasons().filter((a) => !a.resolved).length);
 
   function showToast(msg: string, type: 'success' | 'error' | 'warning' | 'info' = 'info') {
     const el = document.createElement('div');
@@ -478,6 +488,11 @@ export default function RecordDetail() {
           };
           break;
         case 'sync':
+          if (rec.status === 'abnormal_leave_trace' && unresolvedAbnormalCount() > 0) {
+            showToast(`存在${unresolvedAbnormalCount()}条未解决异常，请先逐条处理解决后再同步`, 'warning');
+            setSubmitting(false);
+            return;
+          }
           url = '/api/pickup-records/sync';
           payload = {
             record_ids: [rec.id],
@@ -563,6 +578,35 @@ export default function RecordDetail() {
       showToast(`添加备注失败[${e.code}]：${e.message}`, 'error');
     } finally {
       setSubmittingRemark(false);
+    }
+  }
+
+  function openResolveModal(id: string) {
+    setResolveAbnormalId(id);
+    setResolveNote('');
+  }
+  function closeResolveModal() {
+    setResolveAbnormalId('');
+    setResolveNote('');
+  }
+  async function executeResolve() {
+    const id = resolveAbnormalId();
+    if (!id) return;
+    if (!resolveNote().trim()) {
+      showToast('请填写解决说明', 'warning');
+      return;
+    }
+    setSubmittingResolve(true);
+    try {
+      await post(`/api/abnormal-reasons/${id}/resolve`, { resolution_note: resolveNote().trim() });
+      showToast('异常已解决', 'success');
+      closeResolveModal();
+      await loadDetail();
+    } catch (err: unknown) {
+      const e = err as { code?: string; message?: string };
+      showToast(`解决失败[${e.code}]：${e.message}`, 'error');
+    } finally {
+      setSubmittingResolve(false);
     }
   }
 
@@ -810,7 +854,7 @@ export default function RecordDetail() {
                 <div class="detail-section-title">
                   ⚠️ 异常留痕
                   <span class="tag tag-abnormal_leave_trace" style={{ 'margin-left': '10px' }}>
-                    {abnormalReasons().length} 项异常
+                    {abnormalReasons().length} 项异常 · 未解决 {unresolvedAbnormalCount()}
                   </span>
                 </div>
                 <div class="exception-list">
@@ -820,15 +864,41 @@ export default function RecordDetail() {
                         <div class="exception-head">
                           <span class="exception-tag">
                             异常 {idx() + 1} · {ar.reasonTypeName || ar.reasonType}
+                            <Show when={ar.resolved}>
+                              <span class="tag tag-review_passed" style={{ 'margin-left': '8px', 'font-size': '11px', padding: '1px 6px' }}>✓ 已解决</span>
+                            </Show>
+                            <Show when={!ar.resolved}>
+                              <span class="tag tag-returned_for_correction" style={{ 'margin-left': '8px', 'font-size': '11px', padding: '1px 6px' }}>待处理</span>
+                            </Show>
                           </span>
-                          <span class="exception-reporter">
-                            登记人：{ar.reportedByName || ar.reportedBy || '—'}
-                            <Show when={ar.reportedTime}>
-                              {' · ' + ar.reportedTime!.slice(0, 16).replace('T', ' ')}
+                          <span style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+                            <span class="exception-reporter">
+                              登记人：{ar.reportedByName || ar.reportedBy || '—'}
+                              <Show when={ar.reportedTime}>
+                                {' · ' + ar.reportedTime!.slice(0, 16).replace('T', ' ')}
+                              </Show>
+                            </span>
+                            <Show when={!ar.resolved && user()?.role === 'kindergarten_principal'}>
+                              <button class="btn btn-sm btn-success" onClick={() => openResolveModal(ar.id)}>
+                                处理解决
+                              </button>
                             </Show>
                           </span>
                         </div>
                         <div class="exception-desc">{ar.description}</div>
+                        <Show when={ar.resolved}>
+                          <div style={{ 'margin-top': '8px', padding: '8px 12px', background: '#f0f9eb', 'border-left': '3px solid #67c23a', 'border-radius': '4px', 'font-size': '12px', color: '#303133' }}>
+                            <span style={{ color: '#67c23a', 'font-weight': '600' }}>解决说明 · </span>
+                            <Show when={ar.resolvedByName}>
+                              <span>由 {ar.resolvedByName} 处理</span>
+                              <Show when={ar.resolvedTime}>
+                                <span> · {(ar.resolvedTime || '').slice(0, 16).replace('T', ' ')}</span>
+                              </Show>
+                              <span>：</span>
+                            </Show>
+                            <span>{ar.resolutionNote || '—'}</span>
+                          </div>
+                        </Show>
                       </div>
                     )}
                   </For>
@@ -1199,6 +1269,41 @@ export default function RecordDetail() {
                 }
               >
                 {submitting() ? '处理中...' : `确认${actionLabel(currentModal()!)}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={!!resolveAbnormalId()}>
+        <div class="modal-mask" onClick={closeResolveModal}>
+          <div class="modal modal-md" onClick={(e) => e.stopPropagation()}>
+            <div class="modal-header">
+              <span class="modal-title">🛠️ 处理解决异常</span>
+              <span class="modal-close" onClick={closeResolveModal}>×</span>
+            </div>
+            <div class="modal-body">
+              <div class="form-item">
+                <label class="form-label">解决说明（必填）：</label>
+                <textarea
+                  class="form-textarea"
+                  placeholder="请详细描述该异常的处理措施和结果..."
+                  value={resolveNote()}
+                  onInput={(e) => setResolveNote(e.currentTarget.value)}
+                />
+              </div>
+              <div style={{ padding: '8px 12px', background: '#fffbeb', 'border-left': '3px solid #f59e0b', 'border-radius': '4px', 'font-size': '12px', color: '#78350f', 'margin-top': '4px' }}>
+                ⚠️ 解决后将写入审计备注，只有全部异常处理完毕后，才能进行同步操作。
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn" onClick={closeResolveModal} disabled={submittingResolve()}>取消</button>
+              <button
+                class="btn btn-success"
+                onClick={executeResolve}
+                disabled={submittingResolve() || !resolveNote().trim()}
+              >
+                {submittingResolve() ? '处理中...' : '确认解决'}
               </button>
             </div>
           </div>

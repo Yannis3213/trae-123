@@ -49,6 +49,9 @@ pub enum AppError {
     #[error("离园确认未完成: 异常留痕回写前必须先完成离园确认核对")]
     DepartureConfirmRequired,
 
+    #[error("存在未解决异常: 共{count}条未解决，需全部处理解决后才能{action}")]
+    UnresolvedAbnormal { count: i64, action: String },
+
     #[error("重复提交: 该操作已执行，请刷新页面")]
     DuplicateSubmission(String),
 
@@ -77,6 +80,7 @@ impl AppError {
             AppError::HandlerMismatch { .. } => "HANDLER_MISMATCH",
             AppError::DeadlineExceeded { .. } => "DEADLINE_EXCEEDED",
             AppError::DepartureConfirmRequired => "DEPARTURE_CONFIRM_REQUIRED",
+            AppError::UnresolvedAbnormal { .. } => "UNRESOLVED_ABNORMAL",
             AppError::DuplicateSubmission(_) => "DUPLICATE_SUBMISSION",
             AppError::NotFound(_) => "NOT_FOUND",
             AppError::DatabaseError(_) => "DATABASE_ERROR",
@@ -181,6 +185,7 @@ impl<'r> Responder<'r, 'static> for AppError {
             AppError::HandlerMismatch { .. } => Status::Forbidden,
             AppError::DeadlineExceeded { .. } => Status::BadRequest,
             AppError::DepartureConfirmRequired => Status::BadRequest,
+            AppError::UnresolvedAbnormal { .. } => Status::BadRequest,
             AppError::DuplicateSubmission(_) => Status::Conflict,
             AppError::NotFound(_) => Status::NotFound,
             AppError::ValidationError(_) => Status::BadRequest,

@@ -158,6 +158,99 @@ fn update_status_and_version(
     Ok(())
 }
 
+fn check_handler_matches(
+    conn: &rusqlite::Connection,
+    record_id: &str,
+    user: &CurrentUser,
+    action: &str,
+) -> Result<(), AppError> {
+    let (_record_no, handler_id, handler_role): (String, Option<String>, Option<String>) = conn.query_row(
+        "SELECT record_no, current_handler_id, current_handler_role FROM pickup_records WHERE id = ?1",
+        [record_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+
+    if let Some(h_role) = &handler_role {
+        if !h_role.is_empty() && h_role != &user.role {
+            return Err(AppError::PermissionDenied {
+                current_role: role_name(&user.role).to_string(),
+                action: action.to_string(),
+                required_roles: role_name(h_role).to_string(),
+            });
+        }
+    }
+
+    if let Some(h_id) = &handler_id {
+        if !h_id.is_empty() && h_id != &user.id {
+            let expected_name: String = conn.query_row(
+                "SELECT real_name FROM users WHERE id = ?1",
+                [h_id],
+                |r| r.get(0),
+            ).unwrap_or_else(|_| h_id.clone());
+            return Err(AppError::HandlerMismatch {
+                expected_handler: expected_name,
+                current_handler: user.real_name.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn check_kindergarten_access(
+    conn: &rusqlite::Connection,
+    record_id: &str,
+    user: &CurrentUser,
+    action: &str,
+) -> Result<(), AppError> {
+    if user.kindergarten_id.is_none() {
+        return Ok(());
+    }
+    let (record_no, kg_id): (String, String) = conn.query_row(
+        "SELECT record_no, kindergarten_id FROM pickup_records WHERE id = ?1",
+        [record_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let expected = user.kindergarten_id.as_deref().unwrap_or("");
+    if kg_id != expected {
+        return Err(AppError::PermissionDenied {
+            current_role: format!("{}({})", role_name(&user.role), user.real_name),
+            action: format!("{}[{}]", action, record_no),
+            required_roles: "本园员工".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn count_unresolved_abnormal(
+    conn: &rusqlite::Connection,
+    record_id: &str,
+) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM abnormal_reasons WHERE pickup_record_id = ?1 AND resolved = 0",
+        [record_id],
+        |r| r.get(0),
+    ).unwrap_or(0)
+}
+
+fn insert_failed_processing_remark(
+    conn: &rusqlite::Connection,
+    record_id: &str,
+    action: &str,
+    handler: &CurrentUser,
+    error_code: &str,
+    error_message: &str,
+) {
+    let _ = conn.execute(
+        "INSERT INTO audit_remarks (id, pickup_record_id, remark, remark_type, created_by, created_at) VALUES (?1,?2,?3,'manual',?4,datetime('now'))",
+        rusqlite::params![
+            new_id(),
+            record_id,
+            &format!("[操作失败] {}：[{}] {}", action, error_code, error_message),
+            handler.id,
+        ],
+    );
+}
+
 #[get("/pickup-records?<status>&<pickup_type>&<pickup_date_start>&<pickup_date_end>&<keyword>&<class>&<deadline_status>&<page>&<page_size>")]
 fn list_records(
     user: CurrentUser,
@@ -187,8 +280,14 @@ fn list_records(
 
     if let Some(s) = status {
         if !s.is_empty() {
-            conditions.push("pr.status = ?".to_string());
-            params.push(s);
+            let parts: Vec<&str> = s.split(',').filter(|p| !p.is_empty()).collect();
+            if !parts.is_empty() {
+                let placeholders: Vec<String> = parts.iter().map(|_| "?".to_string()).collect();
+                conditions.push(format!("pr.status IN ({})", placeholders.join(",")));
+                for p in parts {
+                    params.push(p.to_string());
+                }
+            }
         }
     }
 
@@ -569,9 +668,12 @@ fn submit_record(user: CurrentUser, pool: &State<DbPool>, id: String, req: Json<
     let conn = pool.get()?;
     let tx = conn.unchecked_transaction()?;
 
+    check_kindergarten_access(&tx, &id, &user, "提交补正")?;
+    check_handler_matches(&tx, &id, &user, "提交补正")?;
     let current = check_status_allowed(&tx, &id, &["returned_for_correction"], "提交补正")?;
     let submitted_version = req.version.unwrap_or(1);
     let cur_ver = check_version(&tx, &id, submitted_version)?;
+    check_deadline(&tx, &id)?;
 
     let deadline = calculate_deadline(24);
     let new_ver = cur_ver + 1;
@@ -619,18 +721,56 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
                 fail_count += 1;
                 conn.execute(
                     "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
-                    rusqlite::params![new_id(), batch_id, rid, "(未知)", "记录不存在"],
+                    rusqlite::params![new_id(), batch_id, rid, "(未知)", "[NOT_FOUND] 记录不存在"],
                 )?;
-                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": "记录不存在"}));
+                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": "[NOT_FOUND] 记录不存在"}));
                 continue;
             }
         };
 
-        let allowed_status = if req.pass { "pending_review" } else { "pending_review" };
-        let allowed: &[&str] = &[allowed_status];
+        let action_label = if req.pass { "审核通过" } else { "退回补正" };
+
+        if let Err(e) = check_kindergarten_access(&conn, &rid, &user, action_label) {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, action_label, &user, e.code(), &e.to_string());
+            conn.execute(
+                "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason],
+            )?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_handler_matches(&conn, &rid, &user, action_label) {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, action_label, &user, e.code(), &e.to_string());
+            conn.execute(
+                "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason],
+            )?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_deadline(&conn, &rid) {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, action_label, &user, e.code(), &e.to_string());
+            conn.execute(
+                "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason],
+            )?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        let allowed = ["pending_review"];
         if !allowed.contains(&cur_status.as_str()) {
             fail_count += 1;
-            let reason = format!("状态冲突：当前状态[{}]不允许审核{}", status_name(&cur_status), if req.pass { "通过" } else { "退回" });
+            let reason = format!("[STATUS_CONFLICT] 状态冲突：当前状态[{}]不允许{}，仅允许[待审核]", status_name(&cur_status), action_label);
+            insert_failed_processing_remark(&conn, &rid, action_label, &user, "STATUS_CONFLICT", &reason);
             conn.execute(
                 "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
                 rusqlite::params![new_id(), batch_id, rid, record_no, reason],
@@ -645,7 +785,8 @@ fn review_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ReviewRecor
             };
             if pickup_type == "离园" && confirm_time.is_none() {
                 fail_count += 1;
-                let reason = "审核通过前必须先完成离园确认核对".to_string();
+                let reason = "[DEPARTURE_CONFIRM_REQUIRED] 异常留痕回写及审核通过前，必须先完成离园确认核对".to_string();
+                insert_failed_processing_remark(&conn, &rid, action_label, &user, "DEPARTURE_CONFIRM_REQUIRED", &reason);
                 conn.execute(
                     "INSERT INTO batch_results (id, batch_operation_id, pickup_record_id, record_no, success, reason) VALUES (?1,?2,?3,?4,0,?5)",
                     rusqlite::params![new_id(), batch_id, rid, record_no, reason],
@@ -718,6 +859,7 @@ fn confirm_departure(user: CurrentUser, pool: &State<DbPool>, id: String, req: J
     let conn = pool.get()?;
     let tx = conn.unchecked_transaction()?;
 
+    check_kindergarten_access(&tx, &id, &user, "离园确认")?;
     let cur_status = check_status_allowed(&tx, &id, &["pending_review", "review_passed"], "离园确认")?;
     check_deadline(&tx, &id)?;
     let pickup_type: String = tx.query_row("SELECT pickup_type FROM pickup_records WHERE id = ?1", [&id], |r| r.get(0))?;
@@ -746,6 +888,7 @@ fn abnormal_trace(user: CurrentUser, pool: &State<DbPool>, id: String, req: Json
     let conn = pool.get()?;
     let tx = conn.unchecked_transaction()?;
 
+    check_kindergarten_access(&tx, &id, &user, "异常留痕")?;
     let cur_status = check_status_allowed(&tx, &id, &["pending_review", "review_passed"], "异常留痕")?;
     check_deadline(&tx, &id)?;
     let pickup_type: String = tx.query_row("SELECT pickup_type FROM pickup_records WHERE id = ?1", [&id], |r| r.get(0))?;
@@ -789,8 +932,11 @@ fn correct_record(user: CurrentUser, pool: &State<DbPool>, id: String, req: Json
     let conn = pool.get()?;
     let tx = conn.unchecked_transaction()?;
 
+    check_kindergarten_access(&tx, &id, &user, "补正")?;
+    check_handler_matches(&tx, &id, &user, "补正")?;
     check_status_allowed(&tx, &id, &["returned_for_correction"], "补正")?;
     let cur_ver = check_version(&tx, &id, req.version)?;
+    check_deadline(&tx, &id)?;
     let new_ver = cur_ver + 1;
 
     tx.execute(
@@ -848,17 +994,49 @@ fn sync_records(user: CurrentUser, pool: &State<DbPool>, req: Json<SyncRecordsRe
             Ok(v) => v,
             Err(_) => {
                 fail_count += 1;
+                let reason = "[NOT_FOUND] 记录不存在".to_string();
                 conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
-                    rusqlite::params![new_id(), batch_id, rid, "(未知)", "记录不存在"])?;
-                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": "记录不存在"}));
+                    rusqlite::params![new_id(), batch_id, rid, "(未知)", reason])?;
+                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": reason}));
                 continue;
             }
         };
 
+        if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "同步") {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "同步", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_handler_matches(&conn, &rid, &user, "同步") {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "同步", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
+        if let Err(e) = check_deadline(&conn, &rid) {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "同步", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
         let allowed = ["review_passed", "abnormal_leave_trace"];
         if !allowed.contains(&cur_status.as_str()) {
             fail_count += 1;
-            let reason = format!("状态冲突：当前状态[{}]不允许同步", status_name(&cur_status));
+            let reason = format!("[STATUS_CONFLICT] 状态冲突：当前状态[{}]不允许同步，仅允许[审核通过/异常留痕待复核]", status_name(&cur_status));
+            insert_failed_processing_remark(&conn, &rid, "同步", &user, "STATUS_CONFLICT", &reason);
             conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
                 rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
             results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
@@ -871,18 +1049,19 @@ fn sync_records(user: CurrentUser, pool: &State<DbPool>, req: Json<SyncRecordsRe
                 let confirm_time: Option<String> = conn.query_row("SELECT confirm_time FROM pickup_records WHERE id = ?1", [&rid], |r| r.get(0)).unwrap_or(None);
                 if confirm_time.is_none() {
                     fail_count += 1;
-                    let reason = "异常留痕回写前必须先完成离园确认核对".to_string();
+                    let reason = "[DEPARTURE_CONFIRM_REQUIRED] 异常留痕回写前必须先完成离园确认核对".to_string();
+                    insert_failed_processing_remark(&conn, &rid, "同步", &user, "DEPARTURE_CONFIRM_REQUIRED", &reason);
                     conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
                         rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
                     results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
                     continue;
                 }
             }
-            let unresolved: i64 = conn.query_row("SELECT COUNT(*) FROM abnormal_reasons WHERE pickup_record_id=?1 AND resolved=0",
-                [&rid], |r| r.get(0)).unwrap_or(0);
+            let unresolved = count_unresolved_abnormal(&conn, &rid);
             if unresolved > 0 {
                 fail_count += 1;
-                let reason = format!("存在{}条未解决的异常，需全部处理后才能同步", unresolved);
+                let reason = format!("[UNRESOLVED_ABNORMAL] 存在{}条未解决的异常，需全部处理后才能同步", unresolved);
+                insert_failed_processing_remark(&conn, &rid, "同步", &user, "UNRESOLVED_ABNORMAL", &reason);
                 conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
                     rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
                 results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
@@ -949,16 +1128,28 @@ fn archive_records(user: CurrentUser, pool: &State<DbPool>, req: Json<ArchiveRec
             Ok(v) => v,
             Err(_) => {
                 fail_count += 1;
+                let reason = "[NOT_FOUND] 记录不存在".to_string();
                 conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
-                    rusqlite::params![new_id(), batch_id, rid, "(未知)", "记录不存在"])?;
-                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": "记录不存在"}));
+                    rusqlite::params![new_id(), batch_id, rid, "(未知)", reason])?;
+                results.push(serde_json::json!({"record_no": "(未知)", "success": false, "reason": reason}));
                 continue;
             }
         };
 
+        if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "归档") {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "归档", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
+            results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
+            continue;
+        }
+
         if cur_status != "synced" {
             fail_count += 1;
-            let reason = format!("状态冲突：当前状态[{}]不允许归档，需先同步", status_name(&cur_status));
+            let reason = format!("[STATUS_CONFLICT] 状态冲突：当前状态[{}]不允许归档，需先同步", status_name(&cur_status));
+            insert_failed_processing_remark(&conn, &rid, "归档", &user, "STATUS_CONFLICT", &reason);
             conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
                 rusqlite::params![new_id(), batch_id, rid, record_no, reason])?;
             results.push(serde_json::json!({"record_no": record_no, "success": false, "reason": reason}));
@@ -1028,9 +1219,20 @@ fn overdue_push(user: CurrentUser, pool: &State<DbPool>, req: Json<OverduePushRe
             Err(_) => 0.0,
         };
 
+        if let Err(e) = check_kindergarten_access(&conn, &rid, &user, "逾期推进") {
+            fail_count += 1;
+            let reason = format!("[{}] {}", e.code(), e);
+            insert_failed_processing_remark(&conn, &rid, "逾期推进", &user, e.code(), &e.to_string());
+            conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
+                rusqlite::params![new_id(), batch_id, rid, rno, reason])?;
+            results.push(serde_json::json!({"record_no": rno, "success": false, "reason": reason}));
+            continue;
+        }
+
         if cur_status == "overdue" {
             fail_count += 1;
-            let reason = "记录已处于逾期状态，无需重复推进".to_string();
+            let reason = "[DUPLICATE_SUBMISSION] 记录已处于逾期状态，无需重复推进".to_string();
+            insert_failed_processing_remark(&conn, &rid, "逾期推进", &user, "DUPLICATE_SUBMISSION", &reason);
             conn.execute("INSERT INTO batch_results VALUES (?1,?2,?3,?4,0,?5)",
                 rusqlite::params![new_id(), batch_id, rid, rno, reason])?;
             results.push(serde_json::json!({"record_no": rno, "success": false, "reason": reason}));
@@ -1079,6 +1281,43 @@ fn add_remark(user: CurrentUser, pool: &State<DbPool>, id: String, req: Json<Add
         rusqlite::params![new_id(), id, req.remark, user.id],
     )?;
     Ok(raw_msg("备注已添加"))
+}
+
+#[post("/abnormal-reasons/<id>/resolve", format = "application/json", data = "<req>")]
+fn resolve_abnormal_reason(user: CurrentUser, pool: &State<DbPool>, id: String, req: Json<ResolveAbnormalReasonRequest>) -> Result<RawJson<String>, AppError> {
+    require_role(&user, &[ROLE_KINDERGARTEN_PRINCIPAL], "解决异常原因")?;
+    if req.resolution_note.trim().is_empty() {
+        return Err(AppError::ValidationError("解决说明不能为空".to_string()));
+    }
+    let conn = pool.get()?;
+    let tx = conn.unchecked_transaction()?;
+
+    let (record_id, resolved, reason_type, description): (String, i32, String, String) = match tx.query_row(
+        "SELECT ar.pickup_record_id, ar.resolved, ar.reason_type, ar.description FROM abnormal_reasons ar WHERE ar.id = ?1",
+        [&id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    ) {
+        Ok(v) => v,
+        Err(_) => return Err(AppError::NotFound("异常原因不存在".to_string())),
+    };
+
+    check_kindergarten_access(&tx, &record_id, &user, "解决异常原因")?;
+
+    if resolved != 0 {
+        return Err(AppError::DuplicateSubmission("该异常已解决，无需重复操作".to_string()));
+    }
+
+    tx.execute(
+        "UPDATE abnormal_reasons SET resolved=1, resolved_by=?1, resolved_time=datetime('now'), resolution_note=?2 WHERE id=?3",
+        rusqlite::params![user.id, req.resolution_note, id],
+    )?;
+
+    add_audit_remark(&tx, &record_id,
+        &format!("园长解决异常[{}/{}]：{}", abnormal_reason_type_name(&reason_type), description, req.resolution_note),
+        "manual", Some(&user.id))?;
+
+    tx.commit()?;
+    Ok(raw_msg("异常已标记为解决"))
 }
 
 #[get("/pickup-records/statistics/summary")]
@@ -1174,6 +1413,7 @@ pub fn routes() -> Vec<Route> {
         archive_records,
         overdue_push,
         add_remark,
+        resolve_abnormal_reason,
         get_statistics,
     ]
 }

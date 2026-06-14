@@ -290,6 +290,11 @@ pub struct OverduePushRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ResolveAbnormalReasonRequest {
+    pub resolution_note: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct AddAuditRemarkRequest {
     pub remark: String,
 }
