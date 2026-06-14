@@ -41,6 +41,7 @@ export default component$(() => {
   const processEvidence = useSignal<string[]>([]);
   const batchAction = useSignal('process_verify');
   const batchOpinion = useSignal('');
+  const batchAuditRemark = useSignal('');
   const batchResult = useSignal<{
     success_count: number;
     fail_count: number;
@@ -249,6 +250,7 @@ export default component$(() => {
     }
     batchAction.value = action;
     batchOpinion.value = '';
+    batchAuditRemark.value = '';
     batchResult.value = null;
     batchModalOpen.value = true;
   });
@@ -261,6 +263,8 @@ export default component$(() => {
     if (selectedItems.value.length === 0) { showToast('warn', '没有选中的记录'); return; }
 
     const items: ProcessRequest[] = [];
+    const localFailures: typeof batchResult.value extends null ? never : NonNullable<typeof batchResult.value>['items'] = [];
+
     for (const insp of selectedItems.value) {
       const detail = await getInspection(insp.id);
       if (detail.code === 200 && detail.data) {
@@ -269,26 +273,48 @@ export default component$(() => {
           inspection_id: d.id,
           action: batchAction.value,
           process_opinion: batchOpinion.value,
+          audit_remark: batchAuditRemark.value,
           version: d.version,
           evidence_ids: (d.attachments || []).slice(0, 2).map((a) => a.id),
         });
-      }
-    }
-    if (items.length === 0) { showToast('error', '加载记录详情失败'); return; }
-
-    const res = await batchProcess({ items, action: batchAction.value, common_opinion: batchOpinion.value });
-    if (res.code === 200 && res.data) {
-      batchResult.value = res.data;
-      if (res.data.fail_count === 0) {
-        showToast('success', `成功处理 ${res.data.success_count} 条`);
       } else {
-        showToast('warn', `成功 ${res.data.success_count} 条，失败 ${res.data.fail_count} 条`);
+        localFailures.push({
+          inspection_id: insp.id,
+          inspection_no: insp.inspection_no,
+          success: false,
+          message: detail.message || '详情加载失败',
+          error_code: 'LOAD_FAILED',
+          error_category: '客户端异常',
+          status: insp.status as InspectionStatus,
+          current_handler: insp.current_handler,
+          version: insp.version,
+        });
       }
-      selected.value = {};
-      loadAll();
-    } else {
-      showToast('error', res.message || '批量处理失败');
     }
+    if (items.length === 0 && localFailures.length === 0) { showToast('error', '加载记录详情失败'); return; }
+
+    let successCount = 0;
+    let failCount = 0;
+    let allItems: typeof batchResult.value extends null ? never : NonNullable<typeof batchResult.value>['items'] = [];
+
+    if (items.length > 0) {
+      const res = await batchProcess({ items, action: batchAction.value, common_opinion: batchOpinion.value, common_audit_remark: batchAuditRemark.value });
+      if (res.code === 200 && res.data) {
+        successCount = res.data.success_count;
+        failCount = res.data.fail_count;
+        allItems = res.data.items;
+      } else {
+        showToast('error', res.message || '批量处理失败');
+        return;
+      }
+    }
+
+    allItems = [...allItems, ...localFailures];
+    failCount += localFailures.length;
+
+    batchResult.value = { success_count: successCount, fail_count: failCount, items: allItems };
+    selected.value = {};
+    loadAll();
   });
 
   const gotoDetail = $((id: string) => {
@@ -651,6 +677,11 @@ export default component$(() => {
                   value={batchOpinion.value}
                   onInput$={(e) => (batchOpinion.value = (e.target as HTMLTextAreaElement).value)}
                 />
+              </div>
+              <div class="form-row">
+                <label>审计备注</label>
+                <textarea rows={2} placeholder="审计备注会写入每条记录的 audit_remarks，包括成功和失败项"
+                  value={batchAuditRemark.value} onInput$={(e) => (batchAuditRemark.value = (e.target as HTMLTextAreaElement).value)} />
               </div>
               <div style="background:#fff7e6;padding:10px 14px;border-radius:4px;font-size:12px;color:#8c6d1f;margin-bottom:12px;">
                 ⚠️ 注意：批量处理会逐条校验角色、状态、版本和证据。<b>逾期单不会整批放行</b>，每条失败都会单独给出原因，成功/失败记录会在详情留下处理痕迹。

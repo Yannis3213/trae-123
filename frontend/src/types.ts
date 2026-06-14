@@ -125,6 +125,7 @@ export interface BatchProcessRequest {
   items: ProcessRequest[];
   action?: string;
   common_opinion?: string;
+  common_audit_remark?: string;
 }
 
 export interface BatchProcessResultItem {

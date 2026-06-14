@@ -623,7 +623,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 
 	// 版本校验
 	if req.Version > 0 && req.Version != version {
-		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "版本冲突：该记录已被他人处理，请刷新后重试", "VER_CONFLICT", "版本冲突/旧版本")
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "版本冲突：该记录已被他人处理，请刷新后重试", "VER_CONFLICT", "版本冲突/旧版本", req.AuditRemark)
 		baseResult.Success = false
 		baseResult.Message = "版本冲突：该记录已被他人处理，请刷新后重试"
 		baseResult.ErrorCode = "VER_CONFLICT"
@@ -634,7 +634,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	// 越权校验：非处理人不能操作（生产经理可越级）
 	if handlerID.Valid && handlerID.String != "" && handlerID.String != user.ID && req.Action != "reassign" {
 		if user.Role != config.RoleProductionMgr {
-			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "越权操作：该记录当前处理人不是您", "AUTH_DENIED", "越权/非处理人")
+			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "越权操作：该记录当前处理人不是您", "AUTH_DENIED", "越权/非处理人", req.AuditRemark)
 			baseResult.Success = false
 			baseResult.Message = "越权操作：该记录当前处理人不是您"
 			baseResult.ErrorCode = "AUTH_DENIED"
@@ -646,7 +646,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	// 角色+状态 校验
 	newStatus, allowed := validateTransition(user, status, req.Action)
 	if !allowed {
-		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "状态冲突或权限不足：当前状态不允许此操作", "STATE_CONFLICT", "状态冲突/角色不符")
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "状态冲突或权限不足：当前状态不允许此操作", "STATE_CONFLICT", "状态冲突/角色不符", req.AuditRemark)
 		baseResult.Success = false
 		baseResult.Message = "状态冲突或权限不足：当前状态不允许此操作"
 		baseResult.ErrorCode = "STATE_CONFLICT"
@@ -656,7 +656,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 
 	// 处理意见必填
 	if req.ProcessOpinion == "" {
-		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "处理意见必填", "MISSING_OPINION", "缺少必填字段")
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "处理意见必填", "MISSING_OPINION", "缺少必填字段", req.AuditRemark)
 		baseResult.Success = false
 		baseResult.Message = "处理意见必填"
 		baseResult.ErrorCode = "MISSING_OPINION"
@@ -666,7 +666,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 
 	// 证据校验
 	if needEvidence(req.Action) && len(req.EvidenceIDs) == 0 {
-		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "缺少核验证据：请上传必要的附件凭证", "MISSING_EVIDENCE", "缺证据/缺材料")
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "缺少核验证据：请上传必要的附件凭证", "MISSING_EVIDENCE", "缺证据/缺材料", req.AuditRemark)
 		baseResult.Success = false
 		baseResult.Message = "缺少核验证据：请上传必要的附件凭证"
 		baseResult.ErrorCode = "MISSING_EVIDENCE"
@@ -681,7 +681,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 			// 品质工程师逾期放行 或 生产经理逾期归档 都拦截，需先申请补正
 			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status,
 				"已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批",
-				"OVERDUE_BLOCK", "超时/逾期")
+				"OVERDUE_BLOCK", "超时/逾期", req.AuditRemark)
 			baseResult.Success = false
 			baseResult.Message = "已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批"
 			baseResult.ErrorCode = "OVERDUE_BLOCK"
@@ -822,7 +822,7 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 	return baseResult
 }
 
-func writeFailRecord(inspID, inspNo string, user models.User, action string, fromStatus config.InspectionStatus, msg, code, category string) {
+func writeFailRecord(inspID, inspNo string, user models.User, action string, fromStatus config.InspectionStatus, msg, code, category, auditRemark string) {
 	now := time.Now()
 	database.DB.Exec(`INSERT INTO process_records
 		(id, inspection_id, action, from_status, to_status, operator_id, operator_name, operator_role,
@@ -836,6 +836,12 @@ func writeFailRecord(inspID, inspNo string, user models.User, action string, fro
 		VALUES (?,?,?,?,?,?,?)`,
 		uuid.New().String(), inspID, code, msg, category, user.ID, now,
 	)
+	if auditRemark != "" {
+		database.DB.Exec(`INSERT INTO audit_remarks(id, inspection_id, remark, operator_id, operator_name, create_at)
+			VALUES (?,?,?,?,?,?)`,
+			uuid.New().String(), inspID, "【批量审计】"+auditRemark, user.ID, user.RealName, now,
+		)
+	}
 }
 
 func autoNextHandler(action string, fromStatus config.InspectionStatus, inspID string) (string, string) {
@@ -885,6 +891,9 @@ func BatchProcess(w http.ResponseWriter, r *http.Request) {
 		}
 		if item.ProcessOpinion == "" {
 			item.ProcessOpinion = req.CommonOp
+		}
+		if item.AuditRemark == "" {
+			item.AuditRemark = req.CommonAuditRemark
 		}
 		pr := doProcess(user, *item)
 		result.Items = append(result.Items, models.BatchProcessResultItem{

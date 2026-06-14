@@ -136,9 +136,10 @@ type ProcessRequest struct {
 }
 
 type BatchProcessRequest struct {
-	Items    []ProcessRequest `json:"items"`
-	Action   string           `json:"action"`
-	CommonOp string           `json:"common_opinion,omitempty"`
+	Items             []ProcessRequest `json:"items"`
+	Action            string           `json:"action"`
+	CommonOp          string           `json:"common_opinion,omitempty"`
+	CommonAuditRemark string           `json:"common_audit_remark,omitempty"`
 }
 
 type BatchProcessResultItem struct {

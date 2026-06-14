@@ -5,7 +5,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"first-inspection-system/config"
@@ -268,11 +267,14 @@ func SeedDB(db *sql.DB) error {
 		{"ar-001", "insp-material-001", "请重点关注该供应商近 3 个月 COC 缺失问题", "u-qe-001", "王强（品质工程师）", now.Add(-8 * time.Hour)},
 		{"ar-002", "insp-overdue-001", "月底集中清理逾期单据，已通知责任人", "u-pm-001", "陈磊（生产经理）", now.Add(-2 * time.Hour)},
 		{"ar-003", "insp-conflict-001", "规格书版本冲突，已同步采购与供应商核查", "u-qe-002", "刘芳（品质工程师）", now.Add(-12 * time.Hour)},
+		{"ar-004", "insp-normal-001", "【批量审计】6 月 15 日品质组集中核验批次，附测试报告与 COC", "u-qe-001", "王强（品质工程师）", now.Add(-1 * time.Hour)},
+		{"ar-005", "insp-normal-002", "【批量审计】月底批量归档确认，放行生产", "u-pm-001", "陈磊（生产经理）", now.Add(-1 * time.Hour)},
+		{"ar-006", "insp-overdue-002", "【批量审计】逾期拦截：该单已逾期 48 小时，需退回补正后特批", "u-qe-001", "王强（品质工程师）", now.Add(-30 * time.Minute)},
 	}
 	for _, r := range remarks {
 		tx.Exec(`INSERT INTO audit_remarks(id, inspection_id, remark, operator_id, operator_name, create_at)
 			VALUES (?,?,?,?,?,?)`,
-			uuid.New().String(), r.inspID, r.remark, r.opID, r.opName, r.t,
+			r.id, r.inspID, r.remark, r.opID, r.opName, r.t,
 		)
 	}
 
