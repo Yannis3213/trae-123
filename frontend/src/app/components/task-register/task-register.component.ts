@@ -123,9 +123,9 @@ export class TaskRegisterComponent implements OnInit {
     if (this.task.status === 'draft') {
       emitData.assigned_to = formVal.assigned_to || this.task.assigned_to;
     }
-    emitData._registrationJson = JSON.stringify(formVal.registration_reminder);
-    emitData._quoteJson = JSON.stringify(formVal.quote_confirm);
-    emitData._writebackJson = JSON.stringify(formVal.policy_writeback);
+    emitData.registration_reminder = JSON.stringify(formVal.registration_reminder);
+    emitData.quote_confirm = JSON.stringify(formVal.quote_confirm);
+    emitData.policy_writeback = JSON.stringify(formVal.policy_writeback);
     this.submitted.emit(emitData);
   }
 

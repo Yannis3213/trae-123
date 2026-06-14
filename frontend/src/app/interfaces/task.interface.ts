@@ -188,6 +188,48 @@ export interface TaskListResponse {
   items: RenewalTask[];
 }
 
+export interface SubmitTaskPayload {
+  version: number;
+  assigned_to: number;
+  remark?: string;
+  evidences?: EvidenceItem[];
+  registration_reminder?: string;
+  quote_confirm?: string;
+  policy_writeback?: string;
+}
+
+export interface VerifyTaskPayload {
+  version: number;
+  decision: 'pass' | 'reject';
+  remark?: string;
+  exception_type?: string;
+  exception_reason?: string;
+  evidences?: EvidenceItem[];
+  registration_reminder?: string;
+  quote_confirm?: string;
+  policy_writeback?: string;
+}
+
+export interface ArchiveTaskPayload {
+  version: number;
+  decision: 'approve' | 'reject';
+  audit_note: string;
+  remark?: string;
+  evidences?: EvidenceItem[];
+  registration_reminder?: string;
+  quote_confirm?: string;
+  policy_writeback?: string;
+}
+
+export interface ResubmitTaskPayload {
+  version: number;
+  remark?: string;
+  evidences?: EvidenceItem[];
+  registration_reminder?: string;
+  quote_confirm?: string;
+  policy_writeback?: string;
+}
+
 export interface TaskStatsRules {
   registration: string;
   verification: string;

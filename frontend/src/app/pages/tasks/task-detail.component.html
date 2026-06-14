@@ -44,9 +44,22 @@
       </div>
 
       <div class="tab-content" [hidden]="activeTab !== 'verify'">
+        <div class="start-verify-section" *ngIf="canStartVerify">
+          <div class="start-verify-card">
+            <div class="start-verify-icon">📋</div>
+            <div class="start-verify-text">
+              <h3>任务待核验</h3>
+              <p>当前任务状态为「待核验」，点击下方按钮开始核验流程</p>
+            </div>
+            <button class="btn-start-verify" (click)="startVerify()">
+              ▶ 开始核验
+            </button>
+          </div>
+        </div>
         <app-task-verify
           [task]="task"
           (submitted)="onVerifySubmitted($event)"
+          *ngIf="!canStartVerify"
         ></app-task-verify>
       </div>
 

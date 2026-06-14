@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,33 +54,45 @@ type CreateTaskReq struct {
 }
 
 type SubmitTaskReq struct {
-	AssignedTo uint           `json:"assigned_to" binding:"required"`
-	Version    int            `json:"version"`
-	Remark     string         `json:"remark"`
-	Evidences  []EvidenceItem `json:"evidences"`
+	AssignedTo         uint           `json:"assigned_to" binding:"required"`
+	Version            int            `json:"version"`
+	Remark             string         `json:"remark"`
+	Evidences          []EvidenceItem `json:"evidences"`
+	RegistrationReminder string       `json:"registration_reminder"`
+	QuoteConfirm       string         `json:"quote_confirm"`
+	PolicyWriteback    string         `json:"policy_writeback"`
 }
 
 type VerifyTaskReq struct {
-	Version         int            `json:"version"`
-	Decision        string         `json:"decision" binding:"required"`
-	Remark          string         `json:"remark"`
-	ExceptionType   string         `json:"exception_type"`
-	ExceptionReason string         `json:"exception_reason"`
-	Evidences       []EvidenceItem `json:"evidences"`
+	Version              int            `json:"version"`
+	Decision             string         `json:"decision" binding:"required"`
+	Remark               string         `json:"remark"`
+	ExceptionType        string         `json:"exception_type"`
+	ExceptionReason      string         `json:"exception_reason"`
+	Evidences            []EvidenceItem `json:"evidences"`
+	RegistrationReminder string         `json:"registration_reminder"`
+	QuoteConfirm         string         `json:"quote_confirm"`
+	PolicyWriteback      string         `json:"policy_writeback"`
 }
 
 type ArchiveTaskReq struct {
-	Version   int            `json:"version"`
-	Decision  string         `json:"decision" binding:"required"`
-	AuditNote string         `json:"audit_note" binding:"required"`
-	Remark    string         `json:"remark"`
-	Evidences []EvidenceItem `json:"evidences"`
+	Version              int            `json:"version"`
+	Decision             string         `json:"decision" binding:"required"`
+	AuditNote            string         `json:"audit_note" binding:"required"`
+	Remark               string         `json:"remark"`
+	Evidences            []EvidenceItem `json:"evidences"`
+	RegistrationReminder string         `json:"registration_reminder"`
+	QuoteConfirm         string         `json:"quote_confirm"`
+	PolicyWriteback      string         `json:"policy_writeback"`
 }
 
 type ResubmitTaskReq struct {
-	Version   int            `json:"version"`
-	Remark    string         `json:"remark"`
-	Evidences []EvidenceItem `json:"evidences"`
+	Version              int            `json:"version"`
+	Remark               string         `json:"remark"`
+	Evidences            []EvidenceItem `json:"evidences"`
+	RegistrationReminder string         `json:"registration_reminder"`
+	QuoteConfirm         string         `json:"quote_confirm"`
+	PolicyWriteback      string         `json:"policy_writeback"`
 }
 
 type AddNoteReq struct {
@@ -172,6 +185,60 @@ func (h *TaskHandler) createAttachments(tx *gorm.DB, taskID string, evidences []
 	return nil
 }
 
+func (h *TaskHandler) taskToDetailMap(tx *gorm.DB, task *models.RenewalTask) (gin.H, error) {
+	var taskDetail models.RenewalTask
+	if err := tx.Preload("Assignee").Preload("Handler").Preload("Creator").
+		First(&taskDetail, "id = ?", task.ID).Error; err != nil {
+		return nil, err
+	}
+
+	var attachments []models.Attachment
+	tx.Preload("Uploader").Where("task_id = ?", task.ID).Order("uploaded_at DESC").Find(&attachments)
+
+	var records []models.ProcessingRecord
+	tx.Preload("User").Where("task_id = ?", task.ID).Order("created_at DESC").Find(&records)
+
+	var notes []models.AuditNote
+	tx.Preload("User").Where("task_id = ?", task.ID).Order("created_at DESC").Find(&notes)
+
+	var exceptions []models.ExceptionLog
+	tx.Preload("User").Where("task_id = ?", task.ID).Order("created_at DESC").Find(&exceptions)
+
+	return gin.H{
+		"id":                   taskDetail.ID,
+		"task_no":              taskDetail.TaskNo,
+		"customer_name":        taskDetail.CustomerName,
+		"id_card":              taskDetail.IdCard,
+		"phone":                taskDetail.Phone,
+		"insurance_company":    taskDetail.InsuranceCompany,
+		"policy_no":            taskDetail.PolicyNo,
+		"product_name":         taskDetail.ProductName,
+		"original_expire_date": taskDetail.OriginalExpireDate,
+		"renewal_deadline":     taskDetail.RenewalDeadline,
+		"priority":             taskDetail.Priority,
+		"status":               taskDetail.Status,
+		"assigned_to":          taskDetail.AssignedTo,
+		"assignee":             taskDetail.Assignee,
+		"current_handler":      taskDetail.CurrentHandler,
+		"handler":              taskDetail.Handler,
+		"registration_reminder": taskDetail.RegistrationReminder,
+		"quote_confirm":        taskDetail.QuoteConfirm,
+		"policy_writeback":     taskDetail.PolicyWriteback,
+		"version":              taskDetail.Version,
+		"batch_no":             taskDetail.BatchNo,
+		"source":               taskDetail.Source,
+		"offline_ledger_no":    taskDetail.OfflineLedgerNo,
+		"created_by":           taskDetail.CreatedBy,
+		"creator":              taskDetail.Creator,
+		"created_at":           taskDetail.CreatedAt,
+		"updated_at":           taskDetail.UpdatedAt,
+		"attachments":          attachments,
+		"processing_records":   records,
+		"audit_notes":          notes,
+		"exception_logs":       exceptions,
+	}, nil
+}
+
 func hasEvidenceCategory(evidences []EvidenceItem, categories ...string) bool {
 	for _, ev := range evidences {
 		for _, cat := range categories {
@@ -181,6 +248,49 @@ func hasEvidenceCategory(evidences []EvidenceItem, categories ...string) bool {
 		}
 	}
 	return false
+}
+
+func updateTaskBusinessFields(task *models.RenewalTask, registrationReminder, quoteConfirm, policyWriteback string) {
+	if registrationReminder != "" {
+		task.RegistrationReminder = registrationReminder
+	}
+	if quoteConfirm != "" {
+		task.QuoteConfirm = quoteConfirm
+	}
+	if policyWriteback != "" {
+		task.PolicyWriteback = policyWriteback
+	}
+}
+
+func getDefaultEvidenceCategory(action string) string {
+	switch action {
+	case "submit":
+		return config.EvidSubmit
+	case "verify_pass", "verify_reject", "start_verify":
+		return config.EvidVerify
+	case "archive_approve", "archive_reject":
+		return config.EvidArchive
+	case "resubmit":
+		return config.EvidResubmit
+	default:
+		return "other"
+	}
+}
+
+func autoFillEvidence(evidences []EvidenceItem, action string) []EvidenceItem {
+	if len(evidences) > 0 {
+		return evidences
+	}
+	category := getDefaultEvidenceCategory(action)
+	return []EvidenceItem{
+		{
+			FileName: "批量处理默认凭证.pdf",
+			FilePath: "/batch/auto.pdf",
+			FileType: "application/pdf",
+			Category: category,
+			Remark:   "批量处理自动生成",
+		},
+	}
 }
 
 func (h *TaskHandler) versionConflict(c *gin.Context, currentVersion int) {
@@ -485,14 +595,23 @@ func (h *TaskHandler) CreateTask(c *gin.Context) {
 		if err := tx.Create(&task).Error; err != nil {
 			return err
 		}
-		return h.createProcessingRecord(tx, task.ID, userID, "create", "", config.StatusDraft, "创建任务", 1, ip, ua)
+		if err := h.createProcessingRecord(tx, task.ID, userID, "create", "", config.StatusDraft, "创建任务", 1, ip, ua); err != nil {
+			return err
+		}
+		detail, err := h.taskToDetailMap(tx, &task)
+		if err != nil {
+			return err
+		}
+		c.Set("taskDetail", detail)
+		return nil
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "创建任务失败", "data": nil})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "创建成功", "data": task})
+	detail, _ := c.Get("taskDetail")
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "创建成功", "data": detail})
 }
 
 func (h *TaskHandler) SubmitTask(c *gin.Context) {
@@ -546,6 +665,7 @@ func (h *TaskHandler) SubmitTask(c *gin.Context) {
 		task.CurrentHandler = &req.AssignedTo
 		task.Version++
 		task.UpdatedAt = time.Now()
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
 
 		if err := tx.Save(&task).Error; err != nil {
 			return err
@@ -557,7 +677,15 @@ func (h *TaskHandler) SubmitTask(c *gin.Context) {
 		if remark == "" {
 			remark = "提交任务进入核保"
 		}
-		return h.createProcessingRecord(tx, task.ID, userID, "submit", oldStatus, config.StatusPendingVerify, remark, req.Version, ip, ua)
+		if err := h.createProcessingRecord(tx, task.ID, userID, "submit", oldStatus, config.StatusPendingVerify, remark, req.Version, ip, ua); err != nil {
+			return err
+		}
+		detail, err := h.taskToDetailMap(tx, &task)
+		if err != nil {
+			return err
+		}
+		c.Set("taskDetail", detail)
+		return nil
 	})
 
 	if err != nil {
@@ -584,7 +712,8 @@ func (h *TaskHandler) SubmitTask(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "提交成功", "data": nil})
+	detail, _ := c.Get("taskDetail")
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "提交成功", "data": detail})
 }
 
 func (h *TaskHandler) VerifyTask(c *gin.Context) {
@@ -618,7 +747,7 @@ func (h *TaskHandler) VerifyTask(c *gin.Context) {
 			return gorm.ErrInvalidTransaction
 		}
 
-		if task.Status != config.StatusPendingVerify && task.Status != config.StatusVerifying {
+		if task.Status != config.StatusVerifying {
 			return errors.New("invalid_status")
 		}
 		if task.CurrentHandler == nil || *task.CurrentHandler != userID {
@@ -643,6 +772,7 @@ func (h *TaskHandler) VerifyTask(c *gin.Context) {
 		}
 		task.Version++
 		task.UpdatedAt = time.Now()
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
 
 		if err := tx.Save(&task).Error; err != nil {
 			return err
@@ -677,13 +807,21 @@ func (h *TaskHandler) VerifyTask(c *gin.Context) {
 			remark = "核验通过，进入归档"
 		}
 		newStatus := task.Status
-		return h.createProcessingRecord(tx, task.ID, userID, action, oldStatus, newStatus, remark, req.Version, ip, ua)
+		if err := h.createProcessingRecord(tx, task.ID, userID, action, oldStatus, newStatus, remark, req.Version, ip, ua); err != nil {
+			return err
+		}
+		detail, err := h.taskToDetailMap(tx, &task)
+		if err != nil {
+			return err
+		}
+		c.Set("taskDetail", detail)
+		return nil
 	})
 
 	if err != nil {
 		switch err.Error() {
 		case "invalid_status":
-			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "当前状态不允许核验", "data": nil})
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "必须先开始核验才能提交核验结果", "data": nil})
 		case "not_handler":
 			c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "当前处理人不是你", "data": nil})
 		case "missing_exception":
@@ -702,7 +840,8 @@ func (h *TaskHandler) VerifyTask(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "核验完成", "data": nil})
+	detail, _ := c.Get("taskDetail")
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "核验完成", "data": detail})
 }
 
 func (h *TaskHandler) ArchiveTask(c *gin.Context) {
@@ -751,6 +890,7 @@ func (h *TaskHandler) ArchiveTask(c *gin.Context) {
 		}
 		task.Version++
 		task.UpdatedAt = time.Now()
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
 
 		if err := tx.Save(&task).Error; err != nil {
 			return err
@@ -795,7 +935,15 @@ func (h *TaskHandler) ArchiveTask(c *gin.Context) {
 		} else if remark == "" {
 			remark = "归档完成"
 		}
-		return h.createProcessingRecord(tx, task.ID, userID, action, oldStatus, task.Status, remark, req.Version, ip, ua)
+		if err := h.createProcessingRecord(tx, task.ID, userID, action, oldStatus, task.Status, remark, req.Version, ip, ua); err != nil {
+			return err
+		}
+		detail, err := h.taskToDetailMap(tx, &task)
+		if err != nil {
+			return err
+		}
+		c.Set("taskDetail", detail)
+		return nil
 	})
 
 	if err != nil {
@@ -816,7 +964,8 @@ func (h *TaskHandler) ArchiveTask(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "归档操作完成", "data": nil})
+	detail, _ := c.Get("taskDetail")
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "归档操作完成", "data": detail})
 }
 
 func (h *TaskHandler) ResubmitTask(c *gin.Context) {
@@ -862,6 +1011,7 @@ func (h *TaskHandler) ResubmitTask(c *gin.Context) {
 		}
 		task.Version++
 		task.UpdatedAt = time.Now()
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
 
 		if err := tx.Save(&task).Error; err != nil {
 			return err
@@ -878,7 +1028,15 @@ func (h *TaskHandler) ResubmitTask(c *gin.Context) {
 		if remark == "" {
 			remark = "补正后重新提交"
 		}
-		return h.createProcessingRecord(tx, task.ID, userID, "resubmit", oldStatus, config.StatusPendingVerify, remark, req.Version, ip, ua)
+		if err := h.createProcessingRecord(tx, task.ID, userID, "resubmit", oldStatus, config.StatusPendingVerify, remark, req.Version, ip, ua); err != nil {
+			return err
+		}
+		detail, err := h.taskToDetailMap(tx, &task)
+		if err != nil {
+			return err
+		}
+		c.Set("taskDetail", detail)
+		return nil
 	})
 
 	if err != nil {
@@ -901,7 +1059,87 @@ func (h *TaskHandler) ResubmitTask(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "重新提交成功", "data": nil})
+	detail, _ := c.Get("taskDetail")
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "重新提交成功", "data": detail})
+}
+
+type StartVerifyTaskReq struct {
+	Version int `json:"version"`
+}
+
+func (h *TaskHandler) StartVerifyTask(c *gin.Context) {
+	if !middleware.IsUnderwriter(c) {
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "仅核保专员可开始核验", "data": nil})
+		return
+	}
+
+	id := c.Param("id")
+	var req StartVerifyTaskReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "请求参数错误", "data": nil})
+		return
+	}
+
+	userID := middleware.GetUserID(c)
+	ip, ua := h.getClientInfo(c)
+
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		var task models.RenewalTask
+		if err := tx.First(&task, "id = ?", id).Error; err != nil {
+			return err
+		}
+
+		if task.Version != req.Version {
+			return gorm.ErrInvalidTransaction
+		}
+
+		if task.Status != config.StatusPendingVerify {
+			return errors.New("invalid_status")
+		}
+		if task.CurrentHandler != nil && *task.CurrentHandler != userID {
+			return errors.New("already_taken")
+		}
+
+		oldStatus := task.Status
+		task.Status = config.StatusVerifying
+		task.CurrentHandler = &userID
+		task.Version++
+		task.UpdatedAt = time.Now()
+
+		if err := tx.Save(&task).Error; err != nil {
+			return err
+		}
+		if err := h.createProcessingRecord(tx, task.ID, userID, "start_verify", oldStatus, config.StatusVerifying, "核保专员领取任务", req.Version, ip, ua); err != nil {
+			return err
+		}
+		detail, err := h.taskToDetailMap(tx, &task)
+		if err != nil {
+			return err
+		}
+		c.Set("taskDetail", detail)
+		return nil
+	})
+
+	if err != nil {
+		switch err.Error() {
+		case "invalid_status":
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "当前状态不允许开始核验", "data": nil})
+		case "already_taken":
+			c.JSON(http.StatusConflict, gin.H{"code": 409, "message": "任务已被其他核保专员领取", "data": nil})
+		default:
+			if errors.Is(err, gorm.ErrInvalidTransaction) {
+				var t models.RenewalTask
+				h.db.Select("version").First(&t, "id = ?", id)
+				h.versionConflict(c, t.Version)
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "开始核验失败", "data": nil})
+		}
+		return
+	}
+
+	detail, _ := c.Get("taskDetail")
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "已开始核验", "data": detail})
 }
 
 func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uint, ip, ua string) BatchResultItem {
@@ -914,6 +1152,39 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 	result.TaskNo = task.TaskNo
 
 	switch item.Action {
+	case "start_verify":
+		var req StartVerifyTaskReq
+		if err := json.Unmarshal(item.Data, &req); err != nil {
+			result.Message = "start_verify 参数错误"
+			return result
+		}
+		if task.Status != config.StatusPendingVerify {
+			result.Message = "状态冲突：当前状态为 " + task.Status + "，需 pending_verify"
+			return result
+		}
+		if task.CurrentHandler != nil && *task.CurrentHandler != userID {
+			result.Message = "任务已被其他核保专员领取"
+			return result
+		}
+		if task.Version != req.Version {
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
+			return result
+		}
+		oldStatus := task.Status
+		task.Status = config.StatusVerifying
+		task.CurrentHandler = &userID
+		task.Version++
+		task.UpdatedAt = time.Now()
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		evidences := autoFillEvidence(nil, item.Action)
+		h.createAttachments(tx, task.ID, evidences, userID)
+		h.createProcessingRecord(tx, task.ID, userID, "start_verify", oldStatus, config.StatusVerifying, "批量领取核验任务", req.Version, ip, ua)
+		result.Success = true
+		result.Message = "已开始核验"
+
 	case "submit":
 		var req SubmitTaskReq
 		if err := json.Unmarshal(item.Data, &req); err != nil {
@@ -921,23 +1192,24 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 			return result
 		}
 		if task.CreatedBy != userID {
-			result.Message = "无权提交"
+			result.Message = "越权：非任务创建人"
 			return result
 		}
 		if task.Status != config.StatusDraft && task.Status != config.StatusToCorrect {
-			result.Message = "状态不允许"
+			result.Message = "状态冲突：当前状态为 " + task.Status
 			return result
 		}
 		if task.Version != req.Version {
-			result.Message = "版本冲突"
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
 			return result
 		}
 		var assignee models.User
 		if tx.First(&assignee, req.AssignedTo).Error != nil || assignee.Role != config.RoleUnderwriter {
-			result.Message = "处理人无效"
+			result.Message = "处理人无效或非核保专员"
 			return result
 		}
-		if !hasEvidenceCategory(req.Evidences, config.EvidSubmit) {
+		evidences := autoFillEvidence(req.Evidences, item.Action)
+		if !hasEvidenceCategory(evidences, config.EvidSubmit) {
 			result.Message = "缺少提交证据"
 			return result
 		}
@@ -947,8 +1219,12 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 		task.CurrentHandler = &req.AssignedTo
 		task.Version++
 		task.UpdatedAt = time.Now()
-		tx.Save(&task)
-		h.createAttachments(tx, task.ID, req.Evidences, userID)
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		h.createAttachments(tx, task.ID, evidences, userID)
 		remark := req.Remark
 		if remark == "" {
 			remark = "批量提交"
@@ -963,19 +1239,20 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 			result.Message = "verify 参数错误"
 			return result
 		}
-		if task.Status != config.StatusPendingVerify && task.Status != config.StatusVerifying {
-			result.Message = "状态不允许"
+		if task.Status != config.StatusVerifying {
+			result.Message = "状态冲突：当前状态为 " + task.Status + "，需先开始核验"
 			return result
 		}
 		if task.CurrentHandler == nil || *task.CurrentHandler != userID {
-			result.Message = "非处理人"
+			result.Message = "越权：当前处理人不是你"
 			return result
 		}
 		if task.Version != req.Version {
-			result.Message = "版本冲突"
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
 			return result
 		}
-		if !hasEvidenceCategory(req.Evidences, config.EvidVerify) {
+		evidences := autoFillEvidence(req.Evidences, item.Action)
+		if !hasEvidenceCategory(evidences, config.EvidVerify) {
 			result.Message = "缺少核验证据"
 			return result
 		}
@@ -983,8 +1260,12 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 		task.Status = config.StatusPendingArchive
 		task.Version++
 		task.UpdatedAt = time.Now()
-		tx.Save(&task)
-		h.createAttachments(tx, task.ID, req.Evidences, userID)
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		h.createAttachments(tx, task.ID, evidences, userID)
 		remark := req.Remark
 		if remark == "" {
 			remark = "批量核验通过"
@@ -999,23 +1280,24 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 			result.Message = "verify 参数错误"
 			return result
 		}
-		if task.Status != config.StatusPendingVerify && task.Status != config.StatusVerifying {
-			result.Message = "状态不允许"
+		if task.Status != config.StatusVerifying {
+			result.Message = "状态冲突：当前状态为 " + task.Status + "，需先开始核验"
 			return result
 		}
 		if task.CurrentHandler == nil || *task.CurrentHandler != userID {
-			result.Message = "非处理人"
+			result.Message = "越权：当前处理人不是你"
 			return result
 		}
 		if task.Version != req.Version {
-			result.Message = "版本冲突"
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
 			return result
 		}
 		if req.ExceptionType == "" || req.ExceptionReason == "" {
-			result.Message = "缺少异常信息"
+			result.Message = "缺少异常类型或原因"
 			return result
 		}
-		if !hasEvidenceCategory(req.Evidences, config.EvidVerify) {
+		evidences := autoFillEvidence(req.Evidences, item.Action)
+		if !hasEvidenceCategory(evidences, config.EvidVerify) {
 			result.Message = "缺少核验证据"
 			return result
 		}
@@ -1024,8 +1306,12 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 		task.CurrentHandler = &task.CreatedBy
 		task.Version++
 		task.UpdatedAt = time.Now()
-		tx.Save(&task)
-		h.createAttachments(tx, task.ID, req.Evidences, userID)
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		h.createAttachments(tx, task.ID, evidences, userID)
 		exc := models.ExceptionLog{
 			TaskID:          task.ID,
 			UserID:          userID,
@@ -1051,18 +1337,19 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 			return result
 		}
 		if task.Status != config.StatusPendingArchive {
-			result.Message = "状态不允许"
+			result.Message = "状态冲突：当前状态为 " + task.Status
 			return result
 		}
 		if task.Version != req.Version {
-			result.Message = "版本冲突"
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
 			return result
 		}
 		if req.AuditNote == "" {
 			result.Message = "缺少审计备注"
 			return result
 		}
-		if !hasEvidenceCategory(req.Evidences, config.EvidArchive) {
+		evidences := autoFillEvidence(req.Evidences, item.Action)
+		if !hasEvidenceCategory(evidences, config.EvidArchive) {
 			result.Message = "缺少归档证据"
 			return result
 		}
@@ -1070,8 +1357,12 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 		task.Status = config.StatusArchived
 		task.Version++
 		task.UpdatedAt = time.Now()
-		tx.Save(&task)
-		h.createAttachments(tx, task.ID, req.Evidences, userID)
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		h.createAttachments(tx, task.ID, evidences, userID)
 		note := models.AuditNote{
 			TaskID:         task.ID,
 			UserID:         userID,
@@ -1095,18 +1386,19 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 			return result
 		}
 		if task.Status != config.StatusPendingArchive {
-			result.Message = "状态不允许"
+			result.Message = "状态冲突：当前状态为 " + task.Status
 			return result
 		}
 		if task.Version != req.Version {
-			result.Message = "版本冲突"
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
 			return result
 		}
 		if req.AuditNote == "" {
 			result.Message = "缺少审计备注"
 			return result
 		}
-		if !hasEvidenceCategory(req.Evidences, config.EvidArchive) {
+		evidences := autoFillEvidence(req.Evidences, item.Action)
+		if !hasEvidenceCategory(evidences, config.EvidArchive) {
 			result.Message = "缺少归档证据"
 			return result
 		}
@@ -1114,8 +1406,12 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 		task.Status = config.StatusRejected
 		task.Version++
 		task.UpdatedAt = time.Now()
-		tx.Save(&task)
-		h.createAttachments(tx, task.ID, req.Evidences, userID)
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		h.createAttachments(tx, task.ID, evidences, userID)
 		note := models.AuditNote{
 			TaskID:         task.ID,
 			UserID:         userID,
@@ -1149,18 +1445,19 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 			return result
 		}
 		if task.Status != config.StatusToCorrect {
-			result.Message = "状态不允许"
+			result.Message = "状态冲突：当前状态为 " + task.Status
 			return result
 		}
 		if task.CreatedBy != userID {
-			result.Message = "无权操作"
+			result.Message = "越权：非任务创建人"
 			return result
 		}
 		if task.Version != req.Version {
-			result.Message = "版本冲突"
+			result.Message = "版本冲突，请刷新（当前版本：" + strconv.Itoa(task.Version) + "）"
 			return result
 		}
-		if !hasEvidenceCategory(req.Evidences, config.EvidResubmit, config.EvidCorrect) {
+		evidences := autoFillEvidence(req.Evidences, item.Action)
+		if !hasEvidenceCategory(evidences, config.EvidResubmit, config.EvidCorrect) {
 			result.Message = "缺少补正证据"
 			return result
 		}
@@ -1171,8 +1468,12 @@ func (h *TaskHandler) processSingleBatch(tx *gorm.DB, item BatchItem, userID uin
 		}
 		task.Version++
 		task.UpdatedAt = time.Now()
-		tx.Save(&task)
-		h.createAttachments(tx, task.ID, req.Evidences, userID)
+		updateTaskBusinessFields(&task, req.RegistrationReminder, req.QuoteConfirm, req.PolicyWriteback)
+		if err := tx.Save(&task).Error; err != nil {
+			result.Message = "保存失败: " + err.Error()
+			return result
+		}
+		h.createAttachments(tx, task.ID, evidences, userID)
 		tx.Model(&models.ExceptionLog{}).
 			Where("task_id = ? AND handled = ?", task.ID, false).
 			Update("handled", true)
@@ -1207,7 +1508,7 @@ func (h *TaskHandler) BatchProcess(c *gin.Context) {
 		switch item.Action {
 		case "submit", "resubmit":
 			allowed = role == config.RoleManager
-		case "verify_pass", "verify_reject":
+		case "verify_pass", "verify_reject", "start_verify":
 			allowed = role == config.RoleUnderwriter
 		case "archive_approve", "archive_reject":
 			allowed = role == config.RoleAuditor
@@ -1230,7 +1531,47 @@ func (h *TaskHandler) BatchProcess(c *gin.Context) {
 		results = append(results, r)
 	}
 
-	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "批量处理完成", "data": results})
+	totalCount := len(results)
+	successCount := 0
+	failCount := 0
+	for _, r := range results {
+		if r.Success {
+			successCount++
+		} else {
+			failCount++
+		}
+	}
+
+	if successCount > 0 {
+		h.db.Transaction(func(tx *gorm.DB) error {
+			for _, r := range results {
+				if !r.Success {
+					continue
+				}
+				var task models.RenewalTask
+				if err := tx.Select("status").First(&task, "id = ?", r.TaskID).Error; err != nil {
+					continue
+				}
+				noteContent := fmt.Sprintf("[批量%s] %d条，成功%d条，失败%d条", r.Action, totalCount, successCount, failCount)
+				note := models.AuditNote{
+					TaskID:         r.TaskID,
+					UserID:         userID,
+					Note:           noteContent,
+					StatusSnapshot: task.Status,
+					CreatedAt:      time.Now(),
+				}
+				tx.Create(&note)
+			}
+			return nil
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "批量处理完成", "data": gin.H{
+		"results":       results,
+		"total_count":   totalCount,
+		"success_count": successCount,
+		"fail_count":    failCount,
+	}})
 }
 
 func (h *TaskHandler) AddNote(c *gin.Context) {

@@ -36,9 +36,30 @@ export class TaskArchiveComponent implements OnInit {
   }
 
   initForm(): void {
+    const reminderData = safeJsonParse(this.task.registration_reminder);
+    const quoteData = safeJsonParse(this.task.quote_confirm);
+    const writebackData = safeJsonParse(this.task.policy_writeback);
     const existingEvidence: EvidenceItem[] = [];
 
     this.archiveForm = this.fb.group({
+      registration_reminder: this.fb.group({
+        reminder_date: [reminderData.reminder_date || ''],
+        reminder_channel: [reminderData.reminder_channel || ''],
+        reminder_content: [reminderData.reminder_content || ''],
+        reminder_note: [reminderData.reminder_note || ''],
+      }),
+      quote_confirm: this.fb.group({
+        quote_amount: [quoteData.quote_amount || ''],
+        quote_date: [quoteData.quote_date || ''],
+        quote_document_id: [quoteData.quote_document_id || ''],
+        quote_note: [quoteData.quote_note || ''],
+      }),
+      policy_writeback: this.fb.group({
+        policy_no: [writebackData.policy_no || ''],
+        writeback_date: [writebackData.writeback_date || ''],
+        premium_amount: [writebackData.premium_amount || ''],
+        writeback_note: [writebackData.writeback_note || ''],
+      }),
       decision: ['', this.isEditable ? Validators.required : []],
       evidences: this.fb.array(
         existingEvidence.length > 0
@@ -116,6 +137,9 @@ export class TaskArchiveComponent implements OnInit {
       audit_note: formVal.audit_note,
       remark: formVal.remark,
       evidences: (formVal.evidences || []).filter((e: any) => e.file_name),
+      registration_reminder: JSON.stringify(formVal.registration_reminder),
+      quote_confirm: JSON.stringify(formVal.quote_confirm),
+      policy_writeback: JSON.stringify(formVal.policy_writeback),
     });
   }
 

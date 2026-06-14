@@ -168,6 +168,9 @@ export class TaskDetailComponent implements OnInit {
       version: this.task.version,
       remark: data.remark,
       evidences,
+      registration_reminder: data.registration_reminder,
+      quote_confirm: data.quote_confirm,
+      policy_writeback: data.policy_writeback,
     };
     if (status === 'draft') {
       payload.assigned_to = data.assigned_to || this.task.assigned_to || this.authService.getCurrentUserId();
@@ -177,8 +180,14 @@ export class TaskDetailComponent implements OnInit {
         ? this.taskService.submitTask(this.task.id, payload)
         : this.taskService.resubmitTask(this.task.id, payload);
     apiCall.subscribe({
-      next: () => {
-        this.getTask(this.task.id);
+      next: (updatedTask) => {
+        this.task = updatedTask;
+        this.attachments = updatedTask.attachments || [];
+        this.processing_records = updatedTask.processing_records || [];
+        this.audit_notes = updatedTask.audit_notes || [];
+        this.exception_logs = updatedTask.exception_logs || [];
+        this.version = updatedTask.version;
+        alert(status === 'draft' ? '提交登记成功！' : '重新提交成功！');
       },
     });
   }
@@ -190,14 +199,23 @@ export class TaskDetailComponent implements OnInit {
       decision: data.decision,
       remark: data.remark,
       evidences,
+      registration_reminder: data.registration_reminder,
+      quote_confirm: data.quote_confirm,
+      policy_writeback: data.policy_writeback,
     };
     if (data.decision === 'reject') {
       payload.exception_type = data.exception_type;
       payload.exception_reason = data.exception_reason;
     }
     this.taskService.verifyTask(this.task.id, payload).subscribe({
-      next: () => {
-        this.getTask(this.task.id);
+      next: (updatedTask) => {
+        this.task = updatedTask;
+        this.attachments = updatedTask.attachments || [];
+        this.processing_records = updatedTask.processing_records || [];
+        this.audit_notes = updatedTask.audit_notes || [];
+        this.exception_logs = updatedTask.exception_logs || [];
+        this.version = updatedTask.version;
+        alert(data.decision === 'pass' ? '核验通过，已提交复核归档！' : '已退回补正！');
       },
     });
   }
@@ -210,9 +228,37 @@ export class TaskDetailComponent implements OnInit {
       audit_note: data.audit_note,
       remark: data.remark,
       evidences,
+      registration_reminder: data.registration_reminder,
+      quote_confirm: data.quote_confirm,
+      policy_writeback: data.policy_writeback,
     }).subscribe({
-      next: () => {
-        this.getTask(this.task.id);
+      next: (updatedTask) => {
+        this.task = updatedTask;
+        this.attachments = updatedTask.attachments || [];
+        this.processing_records = updatedTask.processing_records || [];
+        this.audit_notes = updatedTask.audit_notes || [];
+        this.exception_logs = updatedTask.exception_logs || [];
+        this.version = updatedTask.version;
+        alert(data.decision === 'approve' ? '归档通过，任务已办结！' : '已驳回！');
+      },
+    });
+  }
+
+  get canStartVerify(): boolean {
+    return this.isUnderwriter && this.task?.status === 'pending_verify';
+  }
+
+  startVerify(): void {
+    if (!this.canStartVerify) return;
+    this.taskService.startVerifyTask(this.task.id, this.task.version).subscribe({
+      next: (updatedTask) => {
+        this.task = updatedTask;
+        this.attachments = updatedTask.attachments || [];
+        this.processing_records = updatedTask.processing_records || [];
+        this.audit_notes = updatedTask.audit_notes || [];
+        this.exception_logs = updatedTask.exception_logs || [];
+        this.version = updatedTask.version;
+        alert('已开始核验，请填写核验信息！');
       },
     });
   }

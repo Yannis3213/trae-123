@@ -18,6 +18,7 @@ import {
 
 type BatchAction =
   | 'submit'
+  | 'start_verify'
   | 'verify_pass'
   | 'verify_reject'
   | 'archive_approve'
@@ -26,6 +27,7 @@ type BatchAction =
 
 const BATCH_ACTION_LABELS: Record<BatchAction, string> = {
   submit: '批量提交',
+  start_verify: '批量开始核验',
   verify_pass: '批量核验通过',
   verify_reject: '批量退回补正',
   archive_approve: '批量办结',
@@ -253,6 +255,8 @@ export class TaskListComponent implements OnInit {
 
     if (action === 'submit') {
       item.data.assigned_to = task.assigned_to || this.authService.getCurrentUserId() || undefined;
+    }
+    if (action === 'start_verify') {
     }
     if (action === 'verify_pass') {
       item.data.decision = 'pass';

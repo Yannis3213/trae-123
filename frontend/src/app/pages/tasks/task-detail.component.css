@@ -306,6 +306,65 @@
   }
 }
 
+.start-verify-section {
+  margin-bottom: 16px;
+}
+
+.start-verify-card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 32px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+  border: 2px solid #10b981;
+  border-radius: 12px;
+}
+
+.start-verify-icon {
+  font-size: 48px;
+  flex-shrink: 0;
+}
+
+.start-verify-text {
+  flex: 1;
+}
+
+.start-verify-text h3 {
+  margin: 0 0 8px 0;
+  font-size: 20px;
+  color: #065f46;
+  font-weight: 600;
+}
+
+.start-verify-text p {
+  margin: 0;
+  font-size: 14px;
+  color: #047857;
+}
+
+.btn-start-verify {
+  padding: 14px 32px;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4);
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.btn-start-verify:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.5);
+}
+
+.btn-start-verify:active {
+  transform: translateY(0);
+}
+
 @media (max-width: 1200px) {
   .detail-layout {
     grid-template-columns: 1fr;

@@ -14,6 +14,10 @@ import {
   BatchResultItem,
   EvidenceItem,
   ApiResponse,
+  SubmitTaskPayload,
+  VerifyTaskPayload,
+  ArchiveTaskPayload,
+  ResubmitTaskPayload,
 } from '../interfaces/task.interface';
 
 @Injectable({
@@ -54,14 +58,15 @@ export class TaskService {
       .pipe(map((resp) => (resp as ApiResponse<RenewalTask>).data));
   }
 
+  startVerifyTask(id: string, version: number): Observable<RenewalTask> {
+    return this.http
+      .put<ApiResponse<RenewalTask>>(`/api/tasks/${id}/start-verify`, { version })
+      .pipe(map((resp) => (resp as ApiResponse<RenewalTask>).data));
+  }
+
   submitTask(
     id: string,
-    body: {
-      assigned_to: number;
-      version: number;
-      remark?: string;
-      evidences?: EvidenceItem[];
-    }
+    body: SubmitTaskPayload
   ): Observable<RenewalTask> {
     return this.http
       .post<ApiResponse<RenewalTask>>(`/api/tasks/${id}/submit`, body)
@@ -70,14 +75,7 @@ export class TaskService {
 
   verifyTask(
     id: string,
-    body: {
-      version: number;
-      decision: 'pass' | 'reject';
-      remark?: string;
-      exception_type?: string;
-      exception_reason?: string;
-      evidences?: EvidenceItem[];
-    }
+    body: VerifyTaskPayload
   ): Observable<RenewalTask> {
     return this.http
       .put<ApiResponse<RenewalTask>>(`/api/tasks/${id}/verify`, body)
@@ -86,13 +84,7 @@ export class TaskService {
 
   archiveTask(
     id: string,
-    body: {
-      version: number;
-      decision: 'approve' | 'reject';
-      audit_note: string;
-      remark?: string;
-      evidences?: EvidenceItem[];
-    }
+    body: ArchiveTaskPayload
   ): Observable<RenewalTask> {
     return this.http
       .put<ApiResponse<RenewalTask>>(`/api/tasks/${id}/archive`, body)
@@ -101,11 +93,7 @@ export class TaskService {
 
   resubmitTask(
     id: string,
-    body: {
-      version: number;
-      remark?: string;
-      evidences?: EvidenceItem[];
-    }
+    body: ResubmitTaskPayload
   ): Observable<RenewalTask> {
     return this.http
       .put<ApiResponse<RenewalTask>>(`/api/tasks/${id}/resubmit`, body)

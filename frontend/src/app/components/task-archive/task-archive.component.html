@@ -1,53 +1,85 @@
 <div class="archive-container">
   <form [formGroup]="archiveForm" (ngSubmit)="onSubmit()" *ngIf="archiveForm">
-    <div class="section-card reference-card">
+    <div class="section-card reference-card" formGroupName="registration_reminder">
       <div class="section-title">
-        📋 登记信息参考（只读）
+        📋 1. 续保提醒 {{ isEditable ? '(可微调)' : '' }}
       </div>
-
-      <div class="reference-section">
-        <div class="reference-title">1. 续保提醒</div>
-        <div class="reference-grid">
-          <div class="ref-item">
-            <label>提醒日期</label>
-            <div class="ref-value">{{ registrationData.reminder_date || '-' }}</div>
-          </div>
-          <div class="ref-item">
-            <label>提醒渠道</label>
-            <div class="ref-value">{{ registrationData.reminder_channel || '-' }}</div>
-          </div>
-          <div class="ref-item full-width">
-            <label>提醒内容</label>
-            <div class="ref-value">{{ registrationData.reminder_content || '-' }}</div>
-          </div>
+      <div class="reference-grid">
+        <div class="ref-item">
+          <label>提醒日期</label>
+          <input *ngIf="isEditable" type="date" formControlName="reminder_date" />
+          <div *ngIf="!isEditable" class="ref-value">{{ registrationData.reminder_date || '-' }}</div>
+        </div>
+        <div class="ref-item">
+          <label>提醒渠道</label>
+          <input *ngIf="isEditable" type="text" formControlName="reminder_channel" />
+          <div *ngIf="!isEditable" class="ref-value">{{ registrationData.reminder_channel || '-' }}</div>
+        </div>
+        <div class="ref-item full-width">
+          <label>提醒内容</label>
+          <textarea *ngIf="isEditable" formControlName="reminder_content" rows="2"></textarea>
+          <div *ngIf="!isEditable" class="ref-value">{{ registrationData.reminder_content || '-' }}</div>
+        </div>
+        <div class="ref-item full-width">
+          <label>备注</label>
+          <input *ngIf="isEditable" type="text" formControlName="reminder_note" placeholder="备注（可选）" />
+          <div *ngIf="!isEditable" class="ref-value">{{ registrationData.reminder_note || '-' }}</div>
         </div>
       </div>
+    </div>
 
-      <div class="reference-section">
-        <div class="reference-title">2. 报价确认</div>
-        <div class="reference-grid">
-          <div class="ref-item">
-            <label>报价金额</label>
-            <div class="ref-value">¥ {{ quoteData.quote_amount || '-' }}</div>
-          </div>
-          <div class="ref-item">
-            <label>报价日期</label>
-            <div class="ref-value">{{ quoteData.quote_date || '-' }}</div>
-          </div>
+    <div class="section-card reference-card" formGroupName="quote_confirm">
+      <div class="section-title">
+        💰 2. 报价确认 {{ isEditable ? '(可微调)' : '' }}
+      </div>
+      <div class="reference-grid">
+        <div class="ref-item">
+          <label>报价金额</label>
+          <input *ngIf="isEditable" type="text" formControlName="quote_amount" />
+          <div *ngIf="!isEditable" class="ref-value">¥ {{ quoteData.quote_amount || '-' }}</div>
+        </div>
+        <div class="ref-item">
+          <label>报价日期</label>
+          <input *ngIf="isEditable" type="date" formControlName="quote_date" />
+          <div *ngIf="!isEditable" class="ref-value">{{ quoteData.quote_date || '-' }}</div>
+        </div>
+        <div class="ref-item">
+          <label>报价凭证号</label>
+          <input *ngIf="isEditable" type="text" formControlName="quote_document_id" />
+          <div *ngIf="!isEditable" class="ref-value">{{ quoteData.quote_document_id || '-' }}</div>
+        </div>
+        <div class="ref-item full-width">
+          <label>备注</label>
+          <input *ngIf="isEditable" type="text" formControlName="quote_note" placeholder="备注（可选）" />
+          <div *ngIf="!isEditable" class="ref-value">{{ quoteData.quote_note || '-' }}</div>
         </div>
       </div>
+    </div>
 
-      <div class="reference-section">
-        <div class="reference-title">3. 保单回写</div>
-        <div class="reference-grid">
-          <div class="ref-item">
-            <label>新保单号</label>
-            <div class="ref-value">{{ writebackData.policy_no || '-' }}</div>
-          </div>
-          <div class="ref-item">
-            <label>回写日期</label>
-            <div class="ref-value">{{ writebackData.writeback_date || '-' }}</div>
-          </div>
+    <div class="section-card reference-card" formGroupName="policy_writeback">
+      <div class="section-title">
+        📄 3. 保单回写 {{ isEditable ? '(可微调)' : '' }}
+      </div>
+      <div class="reference-grid">
+        <div class="ref-item">
+          <label>新保单号</label>
+          <input *ngIf="isEditable" type="text" formControlName="policy_no" />
+          <div *ngIf="!isEditable" class="ref-value">{{ writebackData.policy_no || '-' }}</div>
+        </div>
+        <div class="ref-item">
+          <label>回写日期</label>
+          <input *ngIf="isEditable" type="date" formControlName="writeback_date" />
+          <div *ngIf="!isEditable" class="ref-value">{{ writebackData.writeback_date || '-' }}</div>
+        </div>
+        <div class="ref-item">
+          <label>保费金额</label>
+          <input *ngIf="isEditable" type="text" formControlName="premium_amount" />
+          <div *ngIf="!isEditable" class="ref-value">¥ {{ writebackData.premium_amount || '-' }}</div>
+        </div>
+        <div class="ref-item full-width">
+          <label>备注</label>
+          <input *ngIf="isEditable" type="text" formControlName="writeback_note" placeholder="备注（可选）" />
+          <div *ngIf="!isEditable" class="ref-value">{{ writebackData.writeback_note || '-' }}</div>
         </div>
       </div>
     </div>

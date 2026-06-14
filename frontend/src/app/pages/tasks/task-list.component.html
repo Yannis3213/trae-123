@@ -96,6 +96,7 @@
     </ng-container>
 
     <ng-container *ngIf="isUnderwriter">
+      <button class="btn btn-primary" (click)="openBatchModal('start_verify')">批量开始核验</button>
       <button class="btn btn-success" (click)="openBatchModal('verify_pass')">批量核验通过</button>
       <button class="btn btn-danger" (click)="openBatchModal('verify_reject')">批量退回补正</button>
     </ng-container>

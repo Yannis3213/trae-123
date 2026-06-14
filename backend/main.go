@@ -62,6 +62,7 @@ func main() {
 			tasks.POST("", middleware.RequireRole(config.RoleManager), taskH.CreateTask)
 			tasks.POST("/:id/submit", middleware.RequireRole(config.RoleManager), taskH.SubmitTask)
 			tasks.PUT("/:id/verify", middleware.RequireRole(config.RoleUnderwriter), taskH.VerifyTask)
+			tasks.PUT("/:id/start-verify", middleware.RequireRole(config.RoleUnderwriter), taskH.StartVerifyTask)
 			tasks.PUT("/:id/archive", middleware.RequireRole(config.RoleAuditor), taskH.ArchiveTask)
 			tasks.PUT("/:id/resubmit", middleware.RequireRole(config.RoleManager), taskH.ResubmitTask)
 			tasks.POST("/:id/notes", middleware.RequireRole(config.RoleAuditor), taskH.AddNote)
