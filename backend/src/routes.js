@@ -139,7 +139,7 @@ app.get('/api/applications/:id', (c) => {
     attachments: attachments.map(x => ({ id:x.id, evidenceType:x.evidence_type, evidenceTypeLabel:EVIDENCE_TYPE_LABELS[x.evidence_type], fileName:x.file_name, fileUrl:x.file_url, fileSize:x.file_size, uploadedBy:x.uploaded_by, uploaderName:x.uploader_name, uploadedAt:x.uploaded_at, remark:x.remark })),
     records: records.map(x => ({ id:x.id, actionType:x.action_type, fromStatus:x.from_status?STATUS_LABELS[x.from_status]:null, toStatus:x.to_status?STATUS_LABELS[x.to_status]:null, operatorId:x.operator_id, operatorName:x.operator_name, operatorRole:x.operator_role, remark:x.remark, operationAt:x.operation_at, batchOperationId:x.batch_operation_id, versionBefore:x.version_before, versionAfter:x.version_after })),
     audits: audits.map(x => ({ id:x.id, content:x.content, noteType:x.note_type, userId:x.user_id, userName:x.user_name, userRole:x.user_role, createdAt:x.created_at })),
-    exceptions: exceptions.map(x => ({ id:x.id, applicationId:x.application_id, batchOperationId:x.batch_operation_id, importBatchId:x.import_batch_id, exceptionType:x.exception_type, detail:x.exception_detail, isResolved:!!x.is_resolved, resolution:x.resolution, createdAt:x.created_at })),
+    exceptions: exceptions.map(x => ({ id:x.id, applicationId:x.application_id, batchOperationId:x.batch_operation_id, importBatchId:x.import_batch_id, exceptionType:x.exception_type, errorCode:x.error_code, detail:x.exception_detail, retryable:!!x.retryable, versionBefore:x.version_before, versionAfter:x.version_after, operatorId:x.operator_id, operatorRole:x.operator_role, isResolved:!!x.is_resolved, resolution:x.resolution, createdAt:x.created_at })),
     evidenceSummary: evSum,
   }});
 });
@@ -149,6 +149,11 @@ function genId(prefix) { return prefix + '_' + Date.now() + '_' + Math.random().
 function addProcessingRecord(db, applicationId, actionType, fromStatus, toStatus, operatorId, operatorRole, remark, vb, va, batchOperationId) {
   const stmt = db.prepare(`INSERT INTO processing_records (id, application_id, action_type, from_status, to_status, operator_id, operator_role, remark, version_before, version_after, batch_operation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   stmt.run(genId('pr'), applicationId, actionType, fromStatus || null, toStatus || null, operatorId, operatorRole, remark || null, vb, va, batchOperationId || null);
+}
+
+function addProcessingException(db, { applicationId, batchOperationId, importBatchId, exceptionType, errorCode, detail, retryable, versionBefore, versionAfter, operatorId, operatorRole }) {
+  const stmt = db.prepare(`INSERT INTO processing_exceptions (id, application_id, batch_operation_id, import_batch_id, exception_type, error_code, exception_detail, retryable, version_before, version_after, operator_id, operator_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  stmt.run(genId('pe'), applicationId || null, batchOperationId || null, importBatchId || null, exceptionType || 'data_conflict', errorCode || null, detail || '', retryable ? 1 : 0, versionBefore ?? null, versionAfter ?? null, operatorId || null, operatorRole || null);
 }
 
 function runTx(db, fn) {
@@ -265,7 +270,7 @@ app.get('/api/batch-operations/:id', (c) => {
   const items = db.prepare('SELECT * FROM batch_operation_items WHERE batch_operation_id = ? ORDER BY created_at').all(id);
   return c.json({ success:true, data:{
     operation: { id:op.id, operationType:op.operation_type, operatorId:op.operator_id, operatorName:op.operator_name, operatorRole:op.operator_role, total:op.total, successCount:op.success_count, failCount:op.fail_count, retryCount:op.retry_count, remark:op.remark, createdAt:op.created_at },
-    items: items.map(i => ({ id:i.id, applicationId:i.application_id, applicationNo:i.application_no, isSuccess:!!i.is_success, errorCode:i.error_code, errorMessage:i.error_message, retryable:!!i.retryable, retried:!!i.retried, versionBefore:i.version_before, versionAfter:i.version_after, createdAt:i.created_at })),
+    items: items.map(i => ({ id:i.id, applicationId:i.application_id, applicationNo:i.application_no, isSuccess:!!i.is_success, errorCode:i.error_code, errorMessage:i.error_message, retryable:!!i.retryable, retried:!!i.retried, versionBefore:i.version_before, versionAfter:i.version_after, operatorId:i.operator_id, operatorRole:i.operator_role, createdAt:i.created_at })),
   }});
 });
 
@@ -281,7 +286,7 @@ app.post('/api/applications/batch-action', async (c) => {
   if (!perm.valid) return c.json({ success:false, error: perm.error }, 403);
 
   const batchOpId = genId('bo');
-  const operationTypeMap = { dispatch:'batch_dispatch', confirm_acceptance:'batch_acceptance', close:'batch_close', verify_dispatch:'batch_verify' };
+  const operationTypeMap = { dispatch:'batch_dispatch', confirm_acceptance:'batch_acceptance', close:'batch_close', verify_dispatch:'batch_verify', assign_handler:'batch_assign' };
   const opType = operationTypeMap[action] || 'batch_verify';
 
   let outerResult;
@@ -301,8 +306,16 @@ app.post('/api/applications/batch-action', async (c) => {
       const app = db.prepare('SELECT * FROM meter_replace_applications WHERE id = ?').get(aid);
       if (!app) {
         failCount++;
-        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, is_success, error_code, error_message, retryable) VALUES (?, ?, ?, 0, 'not_found', '申请不存在', 0)`).run(itemId, batchOpId, aid);
-        results.push({ id: aid, success: false, error: '申请不存在' });
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, 'not_found', '申请不存在', 0, NULL, ?, ?)`).run(itemId, batchOpId, aid, null, userId, role);
+        addProcessingException(db, { applicationId: aid, batchOperationId: batchOpId, exceptionType: 'not_found', errorCode: 'not_found', detail: '申请不存在', retryable: false, operatorId: userId, operatorRole: role });
+        results.push({ id: aid, success: false, code: 'not_found', error: '申请不存在', retryable: false });
+        continue;
+      }
+      if (versionMap[aid] === undefined || versionMap[aid] === null) {
+        failCount++;
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, 'version_missing', '缺少前端提交的版本号', 1, ?, ?, ?)`).run(itemId, batchOpId, aid, app.application_no, app.version, userId, role);
+        addProcessingException(db, { applicationId: aid, batchOperationId: batchOpId, exceptionType: 'version_missing', errorCode: 'version_missing', detail: '缺少前端提交的版本号，请刷新后重试', retryable: true, versionBefore: app.version, operatorId: userId, operatorRole: role });
+        results.push({ id: aid, applicationNo: app.application_no, success: false, code: 'version_missing', error: '缺少前端提交的版本号，请刷新后重试', retryable: true, version: app.version });
         continue;
       }
       const evidenceReqs = requiredEvidenceFor(db, app.current_status, role);
@@ -333,7 +346,7 @@ app.post('/api/applications/batch-action', async (c) => {
 
         applyApplicationUpdates(db, aid, fields, newVersion);
         addProcessingRecord(db, aid, action, fromStatus || currentApp.current_status, toStatus || currentApp.current_status, userId, role, remark || '批量操作', currentApp.version, newVersion, batchOpId);
-        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, version_before, version_after) VALUES (?, ?, ?, ?, 1, ?, ?)`).run(itemId, batchOpId, aid, currentApp.application_no, currentApp.version, newVersion);
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, version_before, version_after, operator_id, operator_role) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`).run(itemId, batchOpId, aid, currentApp.application_no, currentApp.version, newVersion, userId, role);
         return { valid:true, version: newVersion };
       };
 
@@ -346,12 +359,14 @@ app.post('/api/applications/batch-action', async (c) => {
       } else {
         failCount++;
         const retryable = errorCodeToRetryable(r.code);
-        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`).run(itemId, batchOpId, aid, app.application_no, r.code || 'unknown', r.error || '未知错误', retryable ? 1 : 0, app.version);
-        results.push({ id: aid, applicationNo: app.application_no, success: false, code: r.code || 'unknown', error: r.error, retryable });
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`).run(itemId, batchOpId, aid, app.application_no, r.code || 'unknown', r.error || '未知错误', retryable ? 1 : 0, app.version, userId, role);
+        addProcessingException(db, { applicationId: aid, batchOperationId: batchOpId, exceptionType: r.code || 'unknown', errorCode: r.code || 'unknown', detail: r.error || '未知错误', retryable, versionBefore: app.version, operatorId: userId, operatorRole: role });
+        results.push({ id: aid, applicationNo: app.application_no, success: false, code: r.code || 'unknown', error: r.error, retryable, version: app.version });
       }
     } catch (e) {
       failCount++;
-      db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before) VALUES (?, ?, ?, ?, 0, 'exception', ?, 1, ?)`).run(genId('boi'), batchOpId, aid, app?.application_no || aid, e.message, app?.version || null);
+      db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, 'exception', ?, 1, ?, ?, ?)`).run(genId('boi'), batchOpId, aid, app?.application_no || aid, e.message, app?.version || null, userId, role);
+      addProcessingException(db, { applicationId: aid, batchOperationId: batchOpId, exceptionType: 'exception', errorCode: 'exception', detail: e.message, retryable: true, versionBefore: app?.version || null, operatorId: userId, operatorRole: role });
       results.push({ id: aid, applicationNo: app?.application_no || aid, success: false, code: 'exception', error: e.message, retryable: true });
     }
   }
@@ -378,7 +393,7 @@ app.post('/api/batch-operations/:id/retry', async (c) => {
   const failItems = db.prepare(`SELECT * FROM batch_operation_items WHERE batch_operation_id = ? AND is_success = 0 AND retryable = 1 AND retried = 0`).all(batchOpId);
   if (failItems.length === 0) return c.json({ success:true, data: { retryCount:0, message:'无可重试项' }});
 
-  const actionMap = { batch_dispatch:'dispatch', batch_acceptance:'confirm_acceptance', batch_close:'close', batch_verify:'verify_dispatch' };
+  const actionMap = { batch_dispatch:'dispatch', batch_acceptance:'confirm_acceptance', batch_close:'close', batch_verify:'verify_dispatch', batch_assign:'assign_handler' };
   const action = actionMap[parentOp.operation_type] || 'dispatch';
   const retryOpId = genId('bo');
   const results = [];
@@ -394,13 +409,21 @@ app.post('/api/batch-operations/:id/retry', async (c) => {
     try {
       const aid = item.application_id;
       const app = db.prepare('SELECT * FROM meter_replace_applications WHERE id = ?').get(aid);
-      if (!app) { f++; results.push({ id: aid, success:false, error:'申请不存在' }); continue; }
+      if (!app) {
+        f++;
+        const iid = genId('boi');
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, 'not_found', '申请不存在', 0, ?, ?, ?)`).run(iid, retryOpId, aid, null, null, userId, role);
+        addProcessingException(db, { applicationId: aid, batchOperationId: retryOpId, exceptionType: 'not_found', errorCode: 'not_found', detail: '申请不存在', retryable: false, operatorId: userId, operatorRole: role });
+        results.push({ id: aid, success:false, code:'not_found', error:'申请不存在', retryable:false });
+        continue;
+      }
       const evidenceReqs = requiredEvidenceFor(db, app.current_status, role);
       const requireDispatchVerified = action === 'confirm_acceptance';
+      const retryBaseVersion = item.version_before !== null && item.version_before !== undefined ? item.version_before : app.version;
       const tx = () => {
         const ctx = validateOperationContext(db, {
           applicationId: aid, action, fromStatus:null, toStatus:null,
-          version: item.version_before, userId, role,
+          version: retryBaseVersion, userId, role,
           evidenceRequirements: evidenceReqs, requireDispatchVerified,
         }, { batchOperationId: retryOpId });
         if (!ctx.valid) return ctx;
@@ -409,20 +432,30 @@ app.post('/api/batch-operations/:id/retry', async (c) => {
         applyApplicationUpdates(db, aid, {}, nv);
         addProcessingRecord(db, aid, action, ca.current_status, ca.current_status, userId, role, '批量重试', ca.version, nv, retryOpId);
         const newItemId = genId('boi');
-        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, version_before, version_after) VALUES (?, ?, ?, ?, 1, ?, ?)`).run(newItemId, retryOpId, aid, ca.application_no, ca.version, nv);
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, version_before, version_after, operator_id, operator_role) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`).run(newItemId, retryOpId, aid, ca.application_no, ca.version, nv, userId, role);
         return { valid:true };
       };
       let r;
-      try { r = runTx(db, tx); } catch(e) { r = { valid:false, error:e.message }; }
+      try { r = runTx(db, tx); } catch(e) { r = { valid:false, error:e.message, code:'tx_error' }; }
       if (r.valid) {
         s++;
         db.prepare('UPDATE batch_operation_items SET retried = 1 WHERE id = ?').run(item.id);
         results.push({ id: aid, success:true });
       } else {
         f++;
-        results.push({ id: aid, success:false, error: r.error });
+        const retryable = errorCodeToRetryable(r.code);
+        const iid = genId('boi');
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`).run(iid, retryOpId, aid, app.application_no, r.code || 'unknown', r.error || '未知错误', retryable ? 1 : 0, app.version, userId, role);
+        addProcessingException(db, { applicationId: aid, batchOperationId: retryOpId, exceptionType: r.code || 'unknown', errorCode: r.code || 'unknown', detail: r.error || '未知错误', retryable, versionBefore: app.version, operatorId: userId, operatorRole: role });
+        results.push({ id: aid, applicationNo: app.application_no, success:false, code: r.code || 'unknown', error: r.error, retryable });
       }
-    } catch (e) { f++; results.push({ id: item.application_id, success:false, error:e.message }); }
+    } catch (e) {
+      f++;
+      const iid = genId('boi');
+      db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before, operator_id, operator_role) VALUES (?, ?, ?, ?, 0, 'exception', ?, 1, ?, ?, ?)`).run(iid, retryOpId, item.application_id, item.application_no || item.application_id, e.message, item.version_before, userId, role);
+      addProcessingException(db, { applicationId: item.application_id, batchOperationId: retryOpId, exceptionType: 'exception', errorCode: 'exception', detail: e.message, retryable: true, versionBefore: item.version_before, operatorId: userId, operatorRole: role });
+      results.push({ id: item.application_id, applicationNo: item.application_no || item.application_id, success:false, code:'exception', error:e.message, retryable:true });
+    }
   }
   runTx(db, () => {
     db.prepare('UPDATE batch_operations SET success_count = ?, fail_count = ? WHERE id = ?').run(s, f, retryOpId);

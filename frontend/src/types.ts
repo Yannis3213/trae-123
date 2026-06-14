@@ -91,6 +91,8 @@ export interface ProcessingRecord {
   remark?: string;
   operationAt: string;
   batchOperationId?: string;
+  versionBefore?: number;
+  versionAfter?: number;
 }
 
 export interface AuditNote {
@@ -106,7 +108,13 @@ export interface AuditNote {
 export interface ProcessingException {
   id: string;
   exceptionType: string;
+  errorCode?: string;
   detail: string;
+  retryable?: boolean;
+  versionBefore?: number;
+  versionAfter?: number;
+  operatorId?: string;
+  operatorRole?: string;
   isResolved: boolean;
   resolution?: string;
   applicationId?: string;

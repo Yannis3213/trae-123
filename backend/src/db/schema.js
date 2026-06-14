@@ -145,15 +145,24 @@ CREATE TABLE IF NOT EXISTS processing_exceptions (
       'permission_denied',
       'status_conflict',
       'version_conflict',
+      'version_missing',
+      'handler_mismatch',
       'evidence_missing',
       'duplicate_submission',
       'timeout',
       'data_conflict',
       'cover_request',
-      'dispatch_not_verified'
+      'dispatch_not_verified',
+      'not_found'
     )
   ),
   exception_detail TEXT NOT NULL,
+  error_code TEXT,
+  retryable INTEGER NOT NULL DEFAULT 0,
+  version_before INTEGER,
+  version_after INTEGER,
+  operator_id TEXT,
+  operator_role TEXT,
   handler_id TEXT,
   handled_at TEXT,
   resolution TEXT,
@@ -162,12 +171,13 @@ CREATE TABLE IF NOT EXISTS processing_exceptions (
   FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE CASCADE,
   FOREIGN KEY (batch_operation_id) REFERENCES batch_operations(id) ON DELETE CASCADE,
   FOREIGN KEY (import_batch_id) REFERENCES import_batches(id) ON DELETE CASCADE,
+  FOREIGN KEY (operator_id) REFERENCES users(id),
   FOREIGN KEY (handler_id) REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS batch_operations (
   id TEXT PRIMARY KEY,
-  operation_type TEXT NOT NULL CHECK (operation_type IN ('batch_dispatch','batch_acceptance','batch_verify','batch_close','batch_retry')),
+  operation_type TEXT NOT NULL CHECK (operation_type IN ('batch_dispatch','batch_acceptance','batch_verify','batch_close','batch_assign','batch_retry')),
   operator_id TEXT NOT NULL,
   operator_role TEXT NOT NULL,
   total INTEGER NOT NULL DEFAULT 0,
@@ -191,9 +201,12 @@ CREATE TABLE IF NOT EXISTS batch_operation_items (
   retried INTEGER NOT NULL DEFAULT 0,
   version_before INTEGER,
   version_after INTEGER,
+  operator_id TEXT,
+  operator_role TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   FOREIGN KEY (batch_operation_id) REFERENCES batch_operations(id) ON DELETE CASCADE,
-  FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE SET NULL
+  FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE SET NULL,
+  FOREIGN KEY (operator_id) REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS import_batch_results (

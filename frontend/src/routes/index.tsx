@@ -37,6 +37,25 @@ const EV_LABELS: Record<string, string> = {
   other: '其他附件',
 };
 
+const ERROR_CODE_LABELS: Record<string, string> = {
+  not_found: '申请不存在',
+  version_missing: '前端缺少版本号',
+  version_conflict: '版本冲突(数据已被更新)',
+  status_conflict: '状态冲突',
+  permission_denied: '无权限',
+  handler_mismatch: '处理人不匹配',
+  evidence_missing: '缺少必填证据',
+  dispatch_not_verified: '施工派单未核对',
+  tx_error: '事务异常',
+  exception: '系统异常',
+  unknown: '未知错误',
+};
+
+function isRetryableCode(code?: string) {
+  if (!code) return false;
+  return ['version_missing', 'version_conflict', 'handler_mismatch', 'tx_error', 'exception'].includes(code);
+}
+
 function HomePageInner() {
   const { currentUser, impersonatedRole, switchRole, logout } = useAuth();
   const navigate = useNavigate();
@@ -138,11 +157,14 @@ function HomePageInner() {
       toStatus = 'closed';
       action = 'confirm_acceptance';
     }
+    const versionMap: Record<string, number> = {};
+    for (const a of selectedApps) versionMap[a.id] = a.version;
     const res = await api.batchAction({
       ids: Array.from(selectedIds),
       action,
       toStatus,
       fromStatus: batchAction === 'batch_acceptance' ? 'processing' : undefined,
+      versionMap,
       assigneeId: action === 'dispatch' && batchAssignee ? batchAssignee : undefined,
       remark:
         batchRemark ||
@@ -252,6 +274,7 @@ function HomePageInner() {
                         />
                       </th>
                       <th>申请单号</th>
+                      <th style={{ width: 60, textAlign: 'center' }}>版本</th>
                       <th>客户姓名</th>
                       <th>地址</th>
                       <th>旧表号</th>
@@ -281,6 +304,20 @@ function HomePageInner() {
                           />
                         </td>
                         <td style={{ fontWeight: 600, color: '#1d4ed8' }}>{a.applicationNo}</td>
+                        <td style={{ textAlign: 'center', fontFamily: 'monospace', fontSize: 12, color: '#6b7280' }}>
+                          <span
+                            style={{
+                              padding: '1px 8px',
+                              borderRadius: 10,
+                              background: '#eef2ff',
+                              color: '#4338ca',
+                              fontWeight: 600,
+                            }}
+                            title="乐观锁版本号"
+                          >
+                            v{a.version}
+                          </span>
+                        </td>
                         <td>{a.customerName}</td>
                         <td
                           style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis' }}
@@ -576,9 +613,55 @@ function HomePageInner() {
                       <div
                         key={r.id}
                         className={`batch-result-item ${r.success ? 'success' : 'fail'}`}
+                        style={{
+                          flexDirection: 'column',
+                          alignItems: 'stretch',
+                          gap: 4,
+                        }}
                       >
-                        <span>📝 {r.applicationNo || r.id}</span>
-                        <span>{r.success ? '✓ 成功' : `✗ ${r.error}`}</span>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 600 }}>📝 {r.applicationNo || r.id}</span>
+                          <span>
+                            {r.success ? (
+                              <span style={{ color: '#15803d', fontWeight: 600 }}>✓ 成功 · v{r.version}</span>
+                            ) : (
+                              <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                <span
+                                  style={{
+                                    padding: '1px 8px',
+                                    background: '#fee2e2',
+                                    color: '#b91c1c',
+                                    borderRadius: 10,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {ERROR_CODE_LABELS[r.code] || r.code || '失败'}
+                                </span>
+                                {r.retryable && (
+                                  <span
+                                    style={{
+                                      padding: '1px 8px',
+                                      background: '#fef3c7',
+                                      color: '#92400e',
+                                      borderRadius: 10,
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                    }}
+                                    title="刷新后可重试"
+                                  >
+                                    🔄 可重试
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {!r.success && r.error && (
+                          <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5 }}>
+                            原因：{r.error}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
