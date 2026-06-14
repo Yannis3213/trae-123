@@ -12,6 +12,7 @@ import {
   BatchImport,
   BatchSubmitItem,
   BatchResultItem,
+  BatchProcessResult,
   EvidenceItem,
   ApiResponse,
   SubmitTaskPayload,
@@ -100,10 +101,10 @@ export class TaskService {
       .pipe(map((resp) => (resp as ApiResponse<RenewalTask>).data));
   }
 
-  batchProcess(items: BatchSubmitItem[]): Observable<BatchResultItem[]> {
+  batchProcess(items: BatchSubmitItem[]): Observable<BatchProcessResult> {
     return this.http
-      .post<ApiResponse<BatchResultItem[]>>('/api/tasks/batch', { items })
-      .pipe(map((resp) => (resp as ApiResponse<BatchResultItem[]>).data));
+      .post<ApiResponse<BatchProcessResult>>('/api/tasks/batch', { items })
+      .pipe(map((resp) => (resp as ApiResponse<BatchProcessResult>).data));
   }
 
   addNote(id: string, content: string): Observable<AuditNote> {

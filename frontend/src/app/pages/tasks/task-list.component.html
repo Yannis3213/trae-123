@@ -233,12 +233,12 @@
     </div>
     <div class="modal-body">
       <div class="result-summary">
-        共 {{ batchResult.length }} 项，
-        成功 <span class="result-success">{{ batchSuccessCount }}</span>，
-        失败 <span class="result-fail">{{ batchFailCount }}</span>
+        共 {{ batchProcessResult.total_count }} 项，
+        成功 <span class="result-success">{{ batchProcessResult.success_count }}</span>，
+        失败 <span class="result-fail">{{ batchProcessResult.fail_count }}</span>
       </div>
       <ul class="result-list">
-        <li *ngFor="let item of batchResult" class="result-item">
+        <li *ngFor="let item of batchProcessResult.results" class="result-item">
           <span class="result-taskno">{{ item.task_no }}</span>
           <span class="result-status" [ngClass]="item.success ? 'result-success' : 'result-fail'">
             {{ item.success ? '成功' : '失败' }}

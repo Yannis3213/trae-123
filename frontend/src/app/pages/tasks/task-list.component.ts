@@ -13,6 +13,7 @@ import {
   TaskPriority,
   BatchSubmitItem,
   BatchResultItem,
+  BatchProcessResult,
   TaskListParams,
 } from '../../interfaces/task.interface';
 
@@ -57,7 +58,12 @@ export class TaskListComponent implements OnInit {
   batchModal = false;
   batchAction: BatchAction = 'submit';
   batchRemark = '';
-  batchResult: BatchResultItem[] = [];
+  batchProcessResult: BatchProcessResult = {
+    results: [],
+    total_count: 0,
+    success_count: 0,
+    fail_count: 0,
+  };
   batchResultModal = false;
   batchProcessing = false;
 
@@ -230,7 +236,12 @@ export class TaskListComponent implements OnInit {
     }
     this.batchAction = action;
     this.batchRemark = '';
-    this.batchResult = [];
+    this.batchProcessResult = {
+      results: [],
+      total_count: 0,
+      success_count: 0,
+      fail_count: 0,
+    };
     this.batchResultModal = false;
     this.batchModal = true;
   }
@@ -293,9 +304,9 @@ export class TaskListComponent implements OnInit {
     this.batchProcessing = true;
 
     this.taskService.batchProcess(items).subscribe({
-      next: (results: BatchResultItem[]) => {
+      next: (result: BatchProcessResult) => {
         this.batchProcessing = false;
-        this.batchResult = results;
+        this.batchProcessResult = result;
         this.batchModal = false;
         this.batchResultModal = true;
         this.selectedTasks.clear();
@@ -304,7 +315,7 @@ export class TaskListComponent implements OnInit {
       },
       error: (err) => {
         this.batchProcessing = false;
-        this.batchResult = this.tasks
+        const failedItems: BatchResultItem[] = this.tasks
           .filter((t) => this.selectedTasks.has(t.id))
           .map((t) => ({
             task_id: t.id,
@@ -313,6 +324,12 @@ export class TaskListComponent implements OnInit {
             message: err?.error?.message || '处理失败',
             action: this.batchAction,
           }));
+        this.batchProcessResult = {
+          results: failedItems,
+          total_count: failedItems.length,
+          success_count: 0,
+          fail_count: failedItems.length,
+        };
         this.batchModal = false;
         this.batchResultModal = true;
       },
@@ -332,10 +349,10 @@ export class TaskListComponent implements OnInit {
   }
 
   get batchSuccessCount(): number {
-    return this.batchResult.filter((r) => r.success).length;
+    return this.batchProcessResult.success_count;
   }
 
   get batchFailCount(): number {
-    return this.batchResult.filter((r) => !r.success).length;
+    return this.batchProcessResult.fail_count;
   }
 }

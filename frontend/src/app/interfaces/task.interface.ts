@@ -170,6 +170,13 @@ export interface BatchResultItem {
   action: string;
 }
 
+export interface BatchProcessResult {
+  results: BatchResultItem[];
+  total_count: number;
+  success_count: number;
+  fail_count: number;
+}
+
 export interface TaskListParams {
   page?: number;
   page_size?: number;
