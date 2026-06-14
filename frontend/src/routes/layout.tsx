@@ -5,6 +5,7 @@ import {
   useContextProvider,
   useStore,
   useTask$,
+  useVisibleTask$,
   $,
   type Signal,
   useSignal,
@@ -84,7 +85,7 @@ export default component$(() => {
     }),
   });
 
-  useTask$(() => {
+  useVisibleTask$(() => {
     const t = getToken();
     const u = getUser();
     if (t && u) {

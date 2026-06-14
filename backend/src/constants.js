@@ -168,12 +168,7 @@ function getVisibleStatusesByRole(role) {
         'pending_auditor_return',
       ];
     case 'reviewer':
-      return [
-        'pending_reviewer_review',
-        'pending_reviewer_archive',
-        'pending_auditor_verify',
-        'pending_auditor_return',
-      ];
+      return [];
     default:
       return [];
   }

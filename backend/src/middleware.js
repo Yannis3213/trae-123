@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { db } = require('./db');
-const { ROLE_ALLOWED_ACTIONS, isTransitionAllowed, getNextStatus, STAGES } = require('./constants');
+const { ROLE_ALLOWED_ACTIONS, isTransitionAllowed, getNextStatus, STAGES, STATUS_NAMES } = require('./constants');
 
 const JWT_SECRET = 'lab-borrow-secret-key-2026';
 
@@ -51,11 +51,13 @@ function validateOrderVersion(orderId, clientVersion) {
   if (!order) {
     return { ok: false, code: 404, message: `借用单[${orderId}]不存在` };
   }
-  if (order.version !== clientVersion) {
+  if (clientVersion !== undefined && clientVersion !== null && clientVersion !== '' && order.version !== clientVersion) {
     return {
       ok: false,
       code: 409,
+      error_type: 'version_conflict',
       message: `版本冲突：客户端版本v${clientVersion}，服务端最新版本v${order.version}，请刷新后重试`,
+      order: order,
     };
   }
   return { ok: true, order };
@@ -67,6 +69,7 @@ function validateRoleAction(role, action) {
     return {
       ok: false,
       code: 403,
+      error_type: 'role_unauthorized',
       message: `角色越权：当前角色[${role}]无权执行动作[${action}]`,
     };
   }
@@ -78,7 +81,8 @@ function validateStateTransition(fromStatus, action, role) {
     return {
       ok: false,
       code: 409,
-      message: `状态冲突：当前状态[${fromStatus}]下，角色[${role}]无法执行动作[${action}]`,
+      error_type: 'status_conflict',
+      message: `状态冲突：当前状态[${STATUS_NAMES[fromStatus] || fromStatus}]下，角色[${role}]无法执行动作[${action}]`,
     };
   }
   const next = getNextStatus(fromStatus, action);
@@ -86,6 +90,7 @@ function validateStateTransition(fromStatus, action, role) {
     return {
       ok: false,
       code: 422,
+      error_type: 'invalid_transition',
       message: `动作[${action}]未找到有效的下一状态`,
     };
   }
@@ -98,6 +103,7 @@ function validateHandler(order, userId, role) {
     return {
       ok: false,
       code: 403,
+      error_type: 'handler_mismatch',
       message: `处理人越权：当前处理角色应为[${order.current_handler_role}]，当前角色[${role}]无权办理`,
     };
   }
@@ -105,6 +111,7 @@ function validateHandler(order, userId, role) {
     return {
       ok: false,
       code: 403,
+      error_type: 'handler_mismatch',
       message: `处理人越权：该单据已分配给其他处理人办理`,
     };
   }
@@ -115,8 +122,11 @@ function validateEvidence(orderId, action, role) {
   const needMap = {
     submit: 'borrow',
     resubmit: 'borrow',
+    verify_pass: 'borrow',
+    review_pass: 'borrow',
     submit_usage: 'usage',
     submit_return: 'return',
+    archive: 'return',
   };
   const stage = needMap[action];
   if (!stage) return { ok: true };
@@ -129,9 +139,55 @@ function validateEvidence(orderId, action, role) {
       ok: false,
       code: 422,
       message: `缺少必要证据：动作[${action}]需要上传[${stageNames[stage]}]附件`,
+      error_type: 'missing_evidence',
+      evidence_stage: stage,
     };
   }
   return { ok: true, stage };
+}
+
+const OVERDUE_BLOCK_ACTIONS = ['verify_pass', 'review_pass', 'archive', 'submit_return', 'submit_usage'];
+
+function validateOverdue(order, action) {
+  if (order.warning_level === 'overdue' && OVERDUE_BLOCK_ACTIONS.includes(action)) {
+    return {
+      ok: false,
+      code: 422,
+      message: `逾期拦截：该单据已逾期（应于${order.expected_return_date}前归还），请先到详情页补充逾期原因说明附件、添加催还记录后再推进`,
+      error_type: 'overdue_block',
+    };
+  }
+  return { ok: true };
+}
+
+function validateAll(orderId, action, user, clientVersion) {
+  const steps = [];
+  const v = validateOrderVersion(orderId, clientVersion);
+  steps.push({ name: 'version', result: v });
+  if (!v.ok) return { ...v, order: v.order || null };
+
+  const order = v.order;
+  const vr = validateRoleAction(user.role, action);
+  steps.push({ name: 'role', result: vr });
+  if (!vr.ok) return { ...vr, order };
+
+  const vs = validateStateTransition(order.status, action, user.role);
+  steps.push({ name: 'status', result: vs });
+  if (!vs.ok) return { ...vs, order };
+
+  const vh = validateHandler(order, user.id, user.role);
+  steps.push({ name: 'handler', result: vh });
+  if (!vh.ok) return { ...vh, order };
+
+  const ve = validateEvidence(orderId, action, user.role);
+  steps.push({ name: 'evidence', result: ve });
+  if (!ve.ok) return { ...ve, order };
+
+  const vo = validateOverdue(order, action);
+  steps.push({ name: 'overdue', result: vo });
+  if (!vo.ok) return { ...vo, order };
+
+  return { ok: true, order, next: vs.next, evidence_stage: ve.stage || null };
 }
 
 function updateWarningLevels() {
@@ -165,5 +221,7 @@ module.exports = {
   validateStateTransition,
   validateHandler,
   validateEvidence,
+  validateOverdue,
+  validateAll,
   updateWarningLevels,
 };

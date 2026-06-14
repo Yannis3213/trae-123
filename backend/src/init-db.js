@@ -132,7 +132,7 @@ function seed() {
     { id: 'a2', order_id: 'o_normal', stage: 'usage', file_name: '使用登记表_EM001.xlsx', file_url: '/files/usage_001.xlsx', uploaded_by: 'u_registrar' },
     { id: 'a3', order_id: 'o_normal', stage: 'return', file_name: '归还验收单_EM001.pdf', file_url: '/files/return_001.pdf', uploaded_by: 'u_auditor' },
 
-    { id: 'a4', order_id: 'o_missing', stage: 'borrow', file_name: '借用申请单_HPLC023.pdf', file_url: '/files/borrow_002.pdf', uploaded_by: 'u_registrar' },
+    // o_missing: 无附件，模拟"缺材料"状态
 
     { id: 'a5', order_id: 'o_overdue', stage: 'borrow', file_name: '借用申请单_PCR045.pdf', file_url: '/files/borrow_003.pdf', uploaded_by: 'u_registrar' },
     { id: 'a6', order_id: 'o_overdue', stage: 'usage', file_name: '使用登记表_PCR045.xlsx', file_url: '/files/usage_003.xlsx', uploaded_by: 'u_registrar' },

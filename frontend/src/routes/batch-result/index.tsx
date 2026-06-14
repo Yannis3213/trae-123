@@ -30,6 +30,24 @@ export default component$(() => {
     filter.value === 'success' ? list.filter(x => x.success) :
     list.filter(x => !x.success);
 
+  const goDetailWithFail = $((item: any) => {
+    if (!item.success && item.id) {
+      try {
+        sessionStorage.setItem(`batch_fail_${item.id}`, JSON.stringify({
+          reason: item.reason,
+          error_type: item.error_type || null,
+          evidence_stage: item.evidence_stage || null,
+          current_status: item.current_status || null,
+          current_version: item.current_version || null,
+          current_warning: item.current_warning || null,
+          fromBatch: true,
+          batchAction: lastAction.value,
+        }));
+      } catch {}
+    }
+    nav(`/orders/${item.id}`);
+  });
+
   return (
     <AppShell>
       <div class="page-head">
@@ -40,9 +58,8 @@ export default component$(() => {
         <div style={{ display: 'flex', gap: '10px' }}>
           <button onClick$={() => nav('/orders')}>📋 返回单据列表</button>
           <button class="primary" onClick$={() => {
-            // 打开失败的单据详情
             const firstFail = list.find(x => !x.success);
-            if (firstFail) nav(`/orders/${firstFail.id}`);
+            if (firstFail) goDetailWithFail(firstFail);
             else app.showToast('没有失败的单据', 'info');
           }}>
             🔧 处理第一条失败单据
@@ -130,7 +147,7 @@ export default component$(() => {
                       <div
                         class="order-no"
                         style={{ cursor: !item.success ? 'pointer' : 'default', color: !item.success ? '#1e40af' : undefined }}
-                        onClick$={() => !item.success && nav(`/orders/${item.id}`)}
+                        onClick$={() => !item.success && goDetailWithFail(item)}
                       >
                         {item.order_no || `ID: ${item.id}`}
                         {!item.success && <span style={{ marginLeft: '8px', fontSize: '12px' }}>→ 点击去详情补正</span>}

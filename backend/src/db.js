@@ -88,6 +88,8 @@ function initSchema() {
       id TEXT PRIMARY KEY,
       order_id TEXT NOT NULL,
       note TEXT NOT NULL,
+      tag TEXT,
+      exception_reason TEXT,
       created_by TEXT NOT NULL,
       created_at TEXT NOT NULL,
       FOREIGN KEY (order_id) REFERENCES borrow_orders(id) ON DELETE CASCADE,

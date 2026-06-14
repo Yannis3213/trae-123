@@ -12,10 +12,8 @@ const {
   authMiddleware,
   roleMiddleware,
   validateOrderVersion,
-  validateRoleAction,
-  validateStateTransition,
-  validateHandler,
-  validateEvidence,
+  validateAll,
+  validateOverdue,
   updateWarningLevels,
 } = require('./middleware');
 const {
@@ -416,23 +414,23 @@ app.post('/api/orders/:id/action', authMiddleware, (req, res) => {
   const { id } = req.params;
   const { action, comment = '', version, exception_reason = '' } = req.body || {};
 
-  const v = validateOrderVersion(id, version);
-  if (!v.ok) return res.status(v.code).json(v);
+  const va = validateAll(id, action, { id: req.user.id, role: req.user.role, name: req.user.name }, version);
+  if (!va.ok) {
+    const payload = {
+      code: va.code,
+      message: va.message,
+      error_type: va.error_type || null,
+      evidence_stage: va.evidence_stage || null,
+    };
+    if (va.order) {
+      payload.current_status = va.order.status;
+      payload.current_version = va.order.version;
+      payload.order_no = va.order.order_no;
+    }
+    return res.status(va.code || 422).json(payload);
+  }
 
-  const order = v.order;
-  const vr = validateRoleAction(req.user.role, action);
-  if (!vr.ok) return res.status(vr.code).json(vr);
-
-  const vs = validateStateTransition(order.status, action, req.user.role);
-  if (!vs.ok) return res.status(vs.code).json(vs);
-
-  const vh = validateHandler(order, req.user.id, req.user.role);
-  if (!vh.ok) return res.status(vh.code).json(vh);
-
-  const ve = validateEvidence(id, action, req.user.role);
-  if (!ve.ok) return res.status(ve.code).json(ve);
-
-  const next = vs.next;
+  const { order, next } = va;
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
   const newVersion = order.version + 1;
 
@@ -492,50 +490,32 @@ app.post('/api/orders/batch-action', authMiddleware, (req, res) => {
   }
 
   const results = [];
-  const role = req.user.role;
 
   for (const item of ids) {
     const id = typeof item === 'object' ? item.id : item;
     const version = typeof item === 'object' ? item.version : undefined;
 
     try {
-      const order = db.prepare('SELECT * FROM borrow_orders WHERE id = ?').get(id);
-      if (!order) {
-        results.push({ id, success: false, reason: `单据不存在` });
-        continue;
-      }
-
-      if (version !== undefined && order.version !== version) {
-        results.push({
+      const va = validateAll(id, action, { id: req.user.id, role: req.user.role, name: req.user.name }, version);
+      if (!va.ok) {
+        const failItem = {
           id,
           success: false,
-          order_no: order.order_no,
-          reason: `版本冲突：本地v${version}，当前v${order.version}`,
-        });
+          order_no: va.order ? va.order.order_no : (id + '?'),
+          reason: va.message,
+          error_type: va.error_type || null,
+          evidence_stage: va.evidence_stage || null,
+        };
+        if (va.order) {
+          failItem.current_status = va.order.status;
+          failItem.current_version = va.order.version;
+          failItem.current_warning = va.order.warning_level;
+        }
+        results.push(failItem);
         continue;
       }
 
-      const vr = validateRoleAction(role, action);
-      if (!vr.ok) { results.push({ id, success: false, order_no: order.order_no, reason: vr.message }); continue; }
-
-      const vs = validateStateTransition(order.status, action, role);
-      if (!vs.ok) { results.push({ id, success: false, order_no: order.order_no, reason: vs.message }); continue; }
-
-      const vh = validateHandler(order, req.user.id, role);
-      if (!vh.ok) { results.push({ id, success: false, order_no: order.order_no, reason: vh.message }); continue; }
-
-      const ve = validateEvidence(id, action, role);
-      if (!ve.ok) { results.push({ id, success: false, order_no: order.order_no, reason: ve.message }); continue; }
-
-      if (order.warning_level === 'overdue' && (action === 'verify_pass' || action === 'review_pass' || action === 'archive')) {
-        results.push({
-          id, success: false, order_no: order.order_no,
-          reason: `逾期拦截：该单据已逾期，请先到详情页补正逾期原因并附相关说明后再推进`,
-        });
-        continue;
-      }
-
-      const next = vs.next;
+      const { order, next } = va;
       const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
       const newVersion = order.version + 1;
 
@@ -564,12 +544,15 @@ app.post('/api/orders/batch-action', authMiddleware, (req, res) => {
         db.prepare(`
           INSERT INTO processing_records (
             id, order_id, from_status, to_status, action, actor_id, actor_name, actor_role,
-            comment, evidence_stage, created_at, version_after
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            comment, evidence_stage, exception_reason, created_at, version_after
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           'r_' + uuidv4().slice(0, 8), id, order.status, next.to, action,
           req.user.id, req.user.name, req.user.role,
-          comment, stageMap[action] || null, now, newVersion
+          comment || '批量处理', stageMap[action] || null,
+          (action === 'verify_fail' || action === 'review_fail' || action === 'reject_archive')
+            ? (comment || '批量退回') : null,
+          now, newVersion
         );
       });
       tx();
@@ -577,10 +560,21 @@ app.post('/api/orders/batch-action', authMiddleware, (req, res) => {
       results.push({
         id, order_no: order.order_no,
         success: true,
-        reason: `${ACTION_NAMES[action] || action}成功，状态更新为[${STATUS_NAMES[next.to]}]`,
+        new_status: next.to,
+        new_version: newVersion,
+        reason: `${ACTION_NAMES[action] || action}成功，状态更新为[${STATUS_NAMES[next.to]}]（v${order.version}→v${newVersion}）`,
       });
     } catch (e) {
-      results.push({ id, success: false, reason: `系统异常: ${e.message}` });
+      results.push({
+        id, success: false,
+        order_no: id,
+        reason: `系统异常: ${e.message}`,
+        error_type: 'system_error',
+        evidence_stage: null,
+        current_status: null,
+        current_version: null,
+        current_warning: null,
+      });
     }
   }
 
@@ -653,17 +647,18 @@ app.delete('/api/attachments/:id', authMiddleware, (req, res) => {
 
 app.post('/api/orders/:id/notes', authMiddleware, (req, res) => {
   const { id } = req.params;
-  const { note } = req.body || {};
-  if (!note) return res.status(400).json({ code: 400, message: '备注内容必填' });
+  const { content, note, tag, exception_reason } = req.body || {};
+  const text = content || note;
+  if (!text) return res.status(400).json({ code: 400, message: '备注内容必填' });
   const order = db.prepare('SELECT id FROM borrow_orders WHERE id = ?').get(id);
   if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
 
   const noteId = 'n_' + uuidv4().slice(0, 8);
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
   db.prepare(`
-    INSERT INTO audit_notes (id, order_id, note, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(noteId, id, note, req.user.id, now);
+    INSERT INTO audit_notes (id, order_id, note, tag, exception_reason, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(noteId, id, text, tag || null, exception_reason || null, req.user.id, now);
 
   res.json({ code: 0, message: '备注已添加', data: { id: noteId } });
 });

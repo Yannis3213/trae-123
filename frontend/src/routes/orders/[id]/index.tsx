@@ -57,7 +57,22 @@ export default component$(() => {
     const t = getToken();
     if (!t) { nav('/'); return; }
     loadDetail();
+
+    if (typeof window !== 'undefined') {
+      const key = `batch_fail_${id}`;
+      const raw = sessionStorage.getItem(key);
+      if (raw) {
+        try {
+          const info = JSON.parse(raw);
+          batchFailHint.value = info;
+        } catch {}
+        sessionStorage.removeItem(key);
+      }
+    }
   });
+
+  const batchFailHint = useSignal<any>(null);
+  const dismissFailHint = $(() => { batchFailHint.value = null; });
 
   const getAttachs = (stage: 'borrow' | 'usage' | 'return') => {
     return (detail.value?.attachments || []).filter(a => a.stage === stage);
@@ -65,11 +80,41 @@ export default component$(() => {
 
   const hasEvidence = (stage: 'borrow' | 'usage' | 'return') => getAttachs(stage).length > 0;
 
+  const ACTION_EVIDENCE_STAGE: Record<string, 'borrow' | 'usage' | 'return' | null> = {
+    submit: 'borrow',
+    resubmit: 'borrow',
+    correct: null,
+    verify_pass: null,
+    verify_fail: null,
+    review_pass: null,
+    review_fail: null,
+    submit_usage: 'usage',
+    submit_return: 'return',
+    archive: null,
+    reject_archive: null,
+  };
+
+  const STAGE_NAMES: Record<string, string> = {
+    borrow: '借用申请',
+    usage: '使用登记',
+    return: '归还验收',
+  };
+
   const openAction = $((action: string) => {
+    const needStage = ACTION_EVIDENCE_STAGE[action];
+    if (needStage && !hasEvidence(needStage)) {
+      if (confirm(`⚠️ 动作【${action}】需要【${STAGE_NAMES[needStage]}】证据，但当前尚未上传。\n\n是否先跳转到【${STAGE_NAMES[needStage]}】上传区，补完证据后再办理？`)) {
+        openUpload(needStage);
+        actionAfterUpload.value = action;
+      }
+      return;
+    }
     actionModal.value = action;
     actionComment.value = '';
     actionException.value = '';
   });
+
+  const actionAfterUpload = useSignal<string>('');
 
   const submitAction = $(async () => {
     if (!detail.value) return;
@@ -92,7 +137,19 @@ export default component$(() => {
         app.refreshList();
         return;
       } else {
-        app.showToast(r.message || '处理失败', 'error');
+        if ((r as any).error_type === 'missing_evidence' && (r as any).evidence_stage) {
+          const stage = (r as any).evidence_stage as any;
+          actionModal.value = '';
+          app.showToast(`${r.message}，已自动跳转上传`, 'error');
+          openUpload(stage);
+          actionAfterUpload.value = payload.action;
+        } else {
+          let msg = r.message || '处理失败';
+          if ((r as any).current_version && detail.value.order.version !== (r as any).current_version) {
+            msg += `（当前最新版本v${(r as any).current_version}）`;
+          }
+          app.showToast(msg, 'error');
+        }
       }
     } catch (e: any) {
       app.showToast('网络错误', 'error');
@@ -102,7 +159,7 @@ export default component$(() => {
 
   const openUpload = $((stage: 'borrow' | 'usage' | 'return') => {
     uploadStage.value = stage;
-    uploadFileName.value = '';
+    uploadFileName.value = `补录-${STAGE_NAMES[stage]}证据-${dayjs().format('MMDDHHmm')}.pdf`;
     uploadNote.value = '';
     showUpload.value = stage;
   });
@@ -117,9 +174,23 @@ export default component$(() => {
         note: uploadNote.value,
       });
       if (r.code === 0) {
-        app.showToast('附件上传成功', 'success');
+        const stageLabel = STAGE_NAMES[uploadStage.value];
+        app.showToast(`${stageLabel}证据已上传`, 'success');
         showUpload.value = '';
-        loadDetail();
+
+        const pendingAction = actionAfterUpload.value;
+        actionAfterUpload.value = '';
+        await loadDetail();
+
+        if (pendingAction) {
+          setTimeout(() => {
+            if (hasEvidence(ACTION_EVIDENCE_STAGE[pendingAction] as any) || !ACTION_EVIDENCE_STAGE[pendingAction]) {
+              openAction(pendingAction);
+            } else {
+              app.showToast('证据尚未齐，请继续补录', 'info');
+            }
+          }, 300);
+        }
       } else {
         app.showToast(r.message || '上传失败', 'error');
       }
@@ -193,6 +264,42 @@ export default component$(() => {
       </div>
 
       {loading.value && !detail.value && <div class="card"><div class="loading">加载中...</div></div>}
+
+      {batchFailHint.value && (
+        <div class="card" style={{ borderLeft: '4px solid #dc2626', background: '#fff5f5', marginBottom: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+            <div>
+              <h3 style={{ margin: '0 0 8px', fontSize: '15px', color: '#991b1b' }}>
+                🔴 批量处理失败回跳通知
+              </h3>
+              <div style={{ fontSize: '13px', color: '#7f1d1d', marginBottom: '6px' }}>
+                <strong>失败原因：</strong>{batchFailHint.value.reason}
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                最新状态：{batchFailHint.value.current_status || '未知'} · 最新版本：{batchFailHint.value.current_version ? 'v' + batchFailHint.value.current_version : '—'}
+                {batchFailHint.value.current_warning && ` · 预警等级：${batchFailHint.value.current_warning}`}
+                {batchFailHint.value.error_type && ` · 错误类型：${batchFailHint.value.error_type}`}
+              </div>
+              <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {batchFailHint.value.error_type === 'overdue_block' && (
+                  <button class="sm danger" onClick$={() => {
+                    app.showToast('请在下方【审计备注】区域添加催还记录，再到【三阶段证据链】补充逾期说明附件', 'info');
+                  }}>📋 去添加逾期说明和催还记录</button>
+                )}
+                {batchFailHint.value.error_type === 'missing_evidence' && batchFailHint.value.evidence_stage && (
+                  <button class="sm warning" onClick$={() => openUpload(batchFailHint.value.evidence_stage)}>
+                    ⬆️ 去补录【{STAGE_NAMES[batchFailHint.value.evidence_stage]}】证据
+                  </button>
+                )}
+                {(batchFailHint.value.error_type === 'version_conflict' || batchFailHint.value.current_version) && (
+                  <button class="sm primary" onClick$={() => loadDetail()}>🔄 刷新获取最新版本</button>
+                )}
+              </div>
+            </div>
+            <button class="ghost sm" onClick$={dismissFailHint}>✕</button>
+          </div>
+        </div>
+      )}
 
       {detail.value && o && (
         <div class="grid-2">
