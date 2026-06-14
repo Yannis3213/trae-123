@@ -1,0 +1,23 @@
+{
+  "name": "saas-cs-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SaaS客户成功团队-批量导入后校验需求跟踪单系统 前端",
+  "scripts": {
+    "dev": "nuxt dev --port 3008",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview"
+  },
+  "dependencies": {
+    "nuxt": "^3.13.0",
+    "vue": "^3.4.0",
+    "vue-router": "^4.4.0",
+    "pinia": "^2.2.0",
+    "@pinia/nuxt": "^0.5.4",
+    "element-plus": "^2.8.0",
+    "@element-plus/nuxt": "^1.0.10",
+    "dayjs": "^1.11.13",
+    "axios": "^1.7.0"
+  }
+}

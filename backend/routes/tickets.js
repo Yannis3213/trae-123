@@ -1,0 +1,254 @@
+import { db } from '../db.js'
+import { authHook } from '../middleware/auth.js'
+import { genId, now, genTicketCode, checkModuleCompleteness, validateTicketAction } from '../utils.js'
+import { STATUS, ROLES, STATUS_FLOW, MODULE_KEYS, MODULE_LABELS, ROLE_LABELS, STATUS_LABELS } from '../config.js'
+
+export default async function (fastify) {
+  fastify.addHook('preHandler', authHook)
+
+  fastify.get('/api/tickets', async (request) => {
+    const { page = 1, pageSize = 20, status, keyword, role, current_handler, is_overdue } = request.query
+    const user = request.user
+
+    let where = []
+    let params = []
+
+    if (role === 'mine') {
+      where.push('(current_role = ? AND (current_handler IS NULL OR current_handler = ?))')
+      params.push(user.role, user.id)
+    }
+
+    if (status) {
+      where.push('status = ?')
+      params.push(status)
+    }
+    if (is_overdue !== undefined) {
+      where.push('is_overdue = ?')
+      params.push(is_overdue)
+    }
+    if (keyword) {
+      where.push('(code LIKE ? OR title LIKE ? OR customer_name LIKE ?)')
+      const kw = `%${keyword}%`
+      params.push(kw, kw, kw)
+    }
+
+    const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : ''
+    const total = db.prepare(`SELECT COUNT(*) as cnt FROM tickets ${whereSql}`).get(...params).cnt
+    const rows = db.prepare(`SELECT * FROM tickets ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, Number(pageSize), (Number(page) - 1) * Number(pageSize))
+
+    const stats = db.prepare(`
+      SELECT status, COUNT(*) as cnt FROM tickets
+      WHERE current_role = ? OR current_handler = ?
+      GROUP BY status
+    `).all(user.role, user.id)
+    const statMap = Object.fromEntries(stats.map(s => [s.status, s.cnt]))
+
+    return {
+      code: 0,
+      data: {
+        list: rows,
+        total,
+        page: Number(page),
+        pageSize: Number(pageSize),
+        stats: {
+          pending_verify: statMap[STATUS.PENDING_VERIFY] || 0,
+          verify_failed: statMap[STATUS.VERIFY_FAILED] || 0,
+          verify_done: statMap[STATUS.VERIFY_DONE] || 0,
+          total
+        },
+        enums: { STATUS, STATUS_LABELS, ROLES, ROLE_LABELS, MODULE_KEYS, MODULE_LABELS }
+      }
+    }
+  })
+
+  fastify.get('/api/tickets/:id', async (request, reply) => {
+    const { id } = request.params
+    const ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+    if (!ticket) return reply.code(404).send({ code: 404, message: '单据不存在' })
+
+    const modules = db.prepare('SELECT * FROM ticket_modules WHERE ticket_id = ? ORDER BY module_key').all(id)
+    const attachments = db.prepare('SELECT * FROM attachments WHERE ticket_id = ? ORDER BY uploaded_at DESC').all(id)
+    const records = db.prepare('SELECT * FROM process_records WHERE ticket_id = ? ORDER BY created_at DESC').all(id)
+    const notes = db.prepare('SELECT * FROM audit_notes WHERE ticket_id = ? ORDER BY created_at DESC').all(id)
+
+    const handlers = db.prepare("SELECT id, name, role FROM users WHERE role = ?").all(ticket.current_role)
+    const previousOpinion = records.length > 0 ? records[0].opinion : ''
+
+    return {
+      code: 0,
+      data: {
+        ticket,
+        modules,
+        attachments,
+        records,
+        notes,
+        handlers,
+        previousOpinion,
+        enums: { STATUS, STATUS_LABELS, ROLES, ROLE_LABELS, MODULE_KEYS, MODULE_LABELS }
+      }
+    }
+  })
+
+  fastify.post('/api/tickets', async (request) => {
+    const user = request.user
+    const data = request.body
+    const id = genId('t_')
+    const code = genTicketCode()
+    const nowTime = now()
+    db.prepare(`INSERT INTO tickets (id, code, title, customer_name, product_line, priority, status, current_role, current_handler, submitter, version, deadline, created_at, updated_at, is_overdue, feedback_status, review_status, visit_status, exception_reason, import_batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, code, data.title, data.customer_name, data.product_line || 'CRM标准版', data.priority || 'medium',
+      STATUS.PENDING_VERIFY, ROLES.CSM, null, user.id, 1, data.deadline, nowTime, nowTime, 0,
+      'pending', 'pending', 'pending', null, data.import_batch_id || null
+    )
+    const t = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+    return { code: 0, data: t }
+  })
+
+  fastify.put('/api/tickets/:id/modules', async (request) => {
+    const { id } = request.params
+    const { modules } = request.body
+    const user = request.user
+    const tx = db.transaction(() => {
+      for (const m of modules) {
+        const existing = db.prepare('SELECT id FROM ticket_modules WHERE ticket_id = ? AND module_key = ?').get(id, m.module_key)
+        if (existing) {
+          db.prepare('UPDATE ticket_modules SET content = ?, evidence = ?, status = ?, updated_at = ? WHERE id = ?').run(m.content || null, m.evidence || null, m.status || 'pending', now(), existing.id)
+        } else {
+          db.prepare('INSERT INTO ticket_modules (id, ticket_id, module_key, content, evidence, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(genId('m_'), id, m.module_key, m.content || null, m.evidence || null, m.status || 'pending', now(), now())
+        }
+        const statusField = `${m.module_key}_status`
+        db.prepare(`UPDATE tickets SET ${statusField} = ?, updated_at = ? WHERE id = ?`).run(m.status || 'pending', now(), id)
+      }
+    })
+    tx()
+    return { code: 0, message: '模块数据已更新' }
+  })
+
+  fastify.post('/api/tickets/:id/action', async (request, reply) => {
+    const { id } = request.params
+    const payload = request.body
+    const user = request.user
+
+    const ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+    const validation = validateTicketAction(ticket, user, payload)
+    if (!validation.ok) {
+      const recordId = genId('pr_')
+      db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        recordId, id, user.id, user.name, user.role, ticket.status, ticket.status, payload.action || 'exception',
+        payload.opinion || null, 1, validation.errors.join('；'), ticket.version, now()
+      )
+      db.prepare('UPDATE tickets SET exception_reason = ?, updated_at = ? WHERE id = ?').run(validation.errors.join('；'), now(), id)
+      return reply.code(400).send({ code: 400, message: validation.errors.join('；'), errors: validation.errors })
+    }
+
+    const flow = STATUS_FLOW[user.role]
+    let newStatus = ticket.status
+    let newRole = ticket.current_role
+    let newHandler = payload.next_handler || null
+
+    if (payload.action === 'pass' || payload.action === 'submit') {
+      if (flow.nextRole) {
+        newRole = flow.nextRole
+      }
+    } else if (payload.action === 'complete') {
+      newStatus = STATUS.VERIFY_DONE
+      newRole = null
+      newHandler = null
+    } else if (payload.action === 'reject') {
+      newStatus = STATUS.VERIFY_FAILED
+      newRole = ROLES.CONSULTANT
+      newHandler = null
+    } else if (payload.action === 'return') {
+      newStatus = STATUS.VERIFY_FAILED
+      newRole = ROLES.CSM
+      newHandler = ticket.submitter
+    }
+
+    const newVersion = ticket.version + 1
+    const tx = db.transaction(() => {
+      db.prepare('UPDATE tickets SET status = ?, current_role = ?, current_handler = ?, version = ?, updated_at = ?, exception_reason = NULL WHERE id = ?').run(
+        newStatus, newRole, newHandler, newVersion, now(), id
+      )
+      db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        genId('pr_'), id, user.id, user.name, user.role, ticket.status, newStatus, payload.action,
+        payload.opinion || null, 0, null, newVersion, now()
+      )
+    })
+    tx()
+
+    return { code: 0, message: '操作成功', data: { status: newStatus, version: newVersion } }
+  })
+
+  fastify.post('/api/tickets/:id/notes', async (request) => {
+    const { id } = request.params
+    const { content } = request.body
+    const user = request.user
+    const nid = genId('n_')
+    db.prepare('INSERT INTO audit_notes (id, ticket_id, author_id, author_name, content, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      nid, id, user.id, user.name, content, now()
+    )
+    return { code: 0, data: { id: nid } }
+  })
+
+  fastify.post('/api/tickets/batch-action', async (request) => {
+    const { ids, action, opinion, next_handler } = request.body
+    const user = request.user
+    const results = []
+
+    for (const id of ids) {
+      try {
+        const ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+        const validation = validateTicketAction(ticket, user, { action, version: ticket.version })
+        if (!validation.ok) {
+          results.push({ id, code: ticket?.code, success: false, reason: validation.errors.join('；') })
+          db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+            genId('pr_'), id, user.id, user.name, user.role, ticket.status, ticket.status, 'batch_' + action,
+            opinion || null, 1, validation.errors.join('；'), ticket.version, now()
+          )
+          continue
+        }
+
+        const flow = STATUS_FLOW[user.role]
+        let newStatus = ticket.status
+        let newRole = ticket.current_role
+        let newHandler = next_handler || null
+
+        if (action === 'pass' || action === 'submit') {
+          if (flow.nextRole) newRole = flow.nextRole
+        } else if (action === 'complete') {
+          newStatus = STATUS.VERIFY_DONE
+          newRole = null
+          newHandler = null
+        } else if (action === 'reject') {
+          newStatus = STATUS.VERIFY_FAILED
+          newRole = ROLES.CONSULTANT
+        }
+
+        const newVersion = ticket.version + 1
+        const tx = db.transaction(() => {
+          db.prepare('UPDATE tickets SET status = ?, current_role = ?, current_handler = ?, version = ?, updated_at = ?, exception_reason = NULL WHERE id = ?').run(
+            newStatus, newRole, newHandler, newVersion, now(), id
+          )
+          db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+            genId('pr_'), id, user.id, user.name, user.role, ticket.status, newStatus, 'batch_' + action,
+            opinion || null, 0, null, newVersion, now()
+          )
+        })
+        tx()
+        results.push({ id, code: ticket.code, success: true, reason: '' })
+      } catch (e) {
+        results.push({ id, success: false, reason: e.message })
+      }
+    }
+
+    return {
+      code: 0,
+      data: {
+        total: ids.length,
+        success: results.filter(r => r.success).length,
+        failed: results.filter(r => !r.success).length,
+        results
+      }
+    }
+  })
+}
