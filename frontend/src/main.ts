@@ -44,6 +44,10 @@ export class AppRoot extends LitElement {
     this.user = user;
   }
 
+  handleUserUpdated(e: CustomEvent<UserInfo>) {
+    this.user = e.detail;
+  }
+
   handleLogout() {
     localStorage.removeItem('auth_token');
     this.user = null;
@@ -58,6 +62,6 @@ export class AppRoot extends LitElement {
       return html`<login-page @login=${this.handleLogin}></login-page>`;
     }
 
-    return html`<app-layout .user=${this.user} @logout=${this.handleLogout}></app-layout>`;
+    return html`<app-layout .user=${this.user} @logout=${this.handleLogout} @user-updated=${this.handleUserUpdated}></app-layout>`;
   }
 }

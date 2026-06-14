@@ -41,7 +41,7 @@ export class LoginPage extends LitElement {
 
   quickLogin(username: string) {
     this.username = username;
-    this.password = 'test123';
+    this.password = 'password123';
   }
 
   render() {
@@ -86,7 +86,7 @@ export class LoginPage extends LitElement {
           </form>
 
           <div class="demo-accounts">
-            <strong>演示账号（密码均为 test123）：</strong>
+            <strong>演示账号（密码均为 password123）：</strong>
             <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
               <button type="button" class="btn btn-sm btn-secondary" @click=${() => this.quickLogin('planner')}>
                 生产计划员

@@ -10,6 +10,8 @@ import type {
   CreateOrderRequest,
 } from './types';
 
+export type { UserInfo, CreateOrderRequest };
+
 const API_BASE = '/api';
 
 function getToken(): string | null {
@@ -120,15 +122,3 @@ export const api = {
     return handleResponse<StatisticsSummary>(response);
   },
 };
-
-export interface CreateOrderRequest {
-  title: string;
-  description?: string;
-  equipment_code: string;
-  equipment_name: string;
-  priority: string;
-  deadline: string;
-  responsible_person: string;
-  work_type: string;
-  abnormal_tags?: string[];
-}

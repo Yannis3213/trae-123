@@ -3,12 +3,22 @@ use crate::db::calculate_overdue;
 use crate::errors::AppError;
 use crate::models::*;
 use crate::services::{batch_process_orders, create_order, process_order};
-use poem::session::Session;
+use poem::Result as PoemResult;
 use poem_openapi::{
     param::Query, payload::Json, OpenApi, Tags,
 };
 use sqlx::SqlitePool;
 use std::sync::Arc;
+
+trait MapToPoemError<T> {
+    fn map_poem_err(self) -> PoemResult<T>;
+}
+
+impl<T, E: Into<AppError>> MapToPoemError<T> for std::result::Result<T, E> {
+    fn map_poem_err(self) -> PoemResult<T> {
+        self.map_err(|e| poem::Error::from(e.into()))
+    }
+}
 
 #[derive(Tags)]
 enum ApiTags {
@@ -24,22 +34,23 @@ pub struct ApiHandler {
 
 #[OpenApi]
 impl ApiHandler {
-    #[oai(path = "/api/auth/login", method = "post", tag = "ApiTags::Auth")]
-    async fn login(&self, req: Json<LoginRequest>) -> Result<Json<LoginResponse>, AppError> {
-        let user = sqlx::query_as!(
+    #[oai(path = "/auth/login", method = "post", tag = "ApiTags::Auth")]
+    async fn login(&self, req: Json<LoginRequest>) -> PoemResult<Json<LoginResponse>> {
+        let user = sqlx::query_as_unchecked!(
             User,
             "SELECT * FROM users WHERE username = ?",
             req.0.username
         )
         .fetch_optional(&*self.pool)
-        .await?
+        .await
+        .map_poem_err()?
         .ok_or_else(|| AppError::AuthError("用户名或密码错误".to_string()))?;
 
         let is_valid = bcrypt::verify(&req.0.password, &user.password_hash)
             .unwrap_or(false);
 
         if !is_valid {
-            return Err(AppError::AuthError("用户名或密码错误".to_string()));
+            return Err(poem::Error::from(AppError::AuthError("用户名或密码错误".to_string())));
         }
 
         let user_info = UserInfo {
@@ -54,8 +65,8 @@ impl ApiHandler {
         Ok(Json(LoginResponse { token, user: user_info }))
     }
 
-    #[oai(path = "/api/auth/me", method = "get", tag = "ApiTags::Auth")]
-    async fn get_me(&self, auth: BearerAuth) -> Result<Json<UserInfo>, AppError> {
+    #[oai(path = "/auth/me", method = "get", tag = "ApiTags::Auth")]
+    async fn get_me(&self, auth: BearerAuth) -> PoemResult<Json<UserInfo>> {
         let claims = &auth.0;
         Ok(Json(UserInfo {
             id: claims.user_id,
@@ -65,7 +76,7 @@ impl ApiHandler {
         }))
     }
 
-    #[oai(path = "/api/orders", method = "get", tag = "ApiTags::InspectionOrders")]
+    #[oai(path = "/orders", method = "get", tag = "ApiTags::InspectionOrders")]
     async fn list_orders(
         &self,
         auth: BearerAuth,
@@ -76,8 +87,8 @@ impl ApiHandler {
         work_type: Query<Option<String>>,
         keyword: Query<Option<String>>,
         overdue_status: Query<Option<String>>,
-    ) -> Result<Json<OrderListResponse>, AppError> {
-        let claims = &auth.0;
+    ) -> PoemResult<Json<OrderListResponse>> {
+        let _claims = &auth.0;
         let page = page.0.unwrap_or(1).max(1);
         let page_size = page_size.0.unwrap_or(20).min(100);
         let offset = (page - 1) * page_size;
@@ -111,13 +122,15 @@ impl ApiHandler {
 
         let total: i64 = sqlx::query_scalar(&count_sql)
             .fetch_one(&*self.pool)
-            .await?;
+            .await
+        .map_poem_err()?;
 
         let orders: Vec<InspectionOrder> = sqlx::query_as(&sql)
             .bind(page_size)
             .bind(offset)
             .fetch_all(&*self.pool)
-            .await?;
+            .await
+        .map_poem_err()?;
 
         let mut items = Vec::new();
         for order in orders {
@@ -150,47 +163,51 @@ impl ApiHandler {
         }))
     }
 
-    #[oai(path = "/api/orders/:id", method = "get", tag = "ApiTags::InspectionOrders")]
+    #[oai(path = "/orders/:id", method = "get", tag = "ApiTags::InspectionOrders")]
     async fn get_order_detail(
         &self,
         auth: BearerAuth,
         id: poem_openapi::param::Path<i64>,
-    ) -> Result<Json<InspectionOrderDetail>, AppError> {
+    ) -> PoemResult<Json<InspectionOrderDetail>> {
         let _claims = &auth.0;
-        let order = sqlx::query_as!(
+        let order = sqlx::query_as_unchecked!(
             InspectionOrder,
             "SELECT * FROM inspection_orders WHERE id = ?",
             id.0
         )
         .fetch_optional(&*self.pool)
-        .await?
+        .await
+        .map_poem_err()?
         .ok_or_else(|| AppError::NotFound("单据不存在".to_string()))?;
 
         let (os, od) = calculate_overdue(order.deadline);
 
-        let attachments = sqlx::query_as!(
+        let attachments = sqlx::query_as_unchecked!(
             Attachment,
-            "SELECT * FROM attachments WHERE order_id = ? ORDER BY created_at DESC",
+            "SELECT * FROM attachments WHERE order_id = ? ORDER BY uploaded_at DESC",
             id.0
         )
         .fetch_all(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
-        let processing_records = sqlx::query_as!(
+        let processing_records = sqlx::query_as_unchecked!(
             ProcessingRecord,
             "SELECT * FROM processing_records WHERE order_id = ? ORDER BY created_at ASC",
             id.0
         )
         .fetch_all(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
-        let abnormal_logs = sqlx::query_as!(
+        let abnormal_logs = sqlx::query_as_unchecked!(
             AbnormalLog,
-            "SELECT * FROM abnormal_logs WHERE order_id = ? ORDER BY created_at DESC",
+            "SELECT * FROM abnormal_logs WHERE order_id = ? ORDER BY detected_at DESC",
             id.0
         )
         .fetch_all(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
         Ok(Json(InspectionOrderDetail {
             base: order,
@@ -202,69 +219,76 @@ impl ApiHandler {
         }))
     }
 
-    #[oai(path = "/api/orders", method = "post", tag = "ApiTags::InspectionOrders")]
+    #[oai(path = "/orders", method = "post", tag = "ApiTags::InspectionOrders")]
     async fn create_order(
         &self,
         auth: BearerAuth,
         req: Json<CreateOrderRequest>,
-    ) -> Result<Json<i64>, AppError> {
+    ) -> PoemResult<Json<i64>> {
         let claims = &auth.0;
-        let order_id = create_order(&*self.pool, claims, &req.0).await?;
+        let order_id = create_order(&*self.pool, claims, &req.0).await
+        .map_poem_err()?;
         Ok(Json(order_id))
     }
 
-    #[oai(path = "/api/orders/process", method = "post", tag = "ApiTags::InspectionOrders")]
+    #[oai(path = "/orders/process", method = "post", tag = "ApiTags::InspectionOrders")]
     async fn process_order(
         &self,
         auth: BearerAuth,
         req: Json<ProcessOrderRequest>,
-    ) -> Result<Json<serde_json::Value>, AppError> {
+    ) -> PoemResult<Json<serde_json::Value>> {
         let claims = &auth.0;
-        process_order(&*self.pool, claims, &req.0).await?;
+        process_order(&*self.pool, claims, &req.0).await
+        .map_poem_err()?;
         Ok(Json(serde_json::json!({"success": true, "message": "处理成功"})))
     }
 
-    #[oai(path = "/api/orders/batch-process", method = "post", tag = "ApiTags::InspectionOrders")]
+    #[oai(path = "/orders/batch-process", method = "post", tag = "ApiTags::InspectionOrders")]
     async fn batch_process(
         &self,
         auth: BearerAuth,
         req: Json<BatchProcessRequest>,
-    ) -> Result<Json<BatchProcessResponse>, AppError> {
+    ) -> PoemResult<Json<BatchProcessResponse>> {
         let claims = &auth.0;
-        let result = batch_process_orders(&*self.pool, claims, &req.0).await?;
+        let result = batch_process_orders(&*self.pool, claims, &req.0).await
+        .map_poem_err()?;
         Ok(Json(result))
     }
 
-    #[oai(path = "/api/statistics/summary", method = "get", tag = "ApiTags::Statistics")]
+    #[oai(path = "/statistics/summary", method = "get", tag = "ApiTags::Statistics")]
     async fn get_statistics(
         &self,
         auth: BearerAuth,
-    ) -> Result<Json<serde_json::Value>, AppError> {
+    ) -> PoemResult<Json<serde_json::Value>> {
         let _claims = &auth.0;
 
         let pending_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM inspection_orders WHERE status = 'pending_dispatch'"
         )
         .fetch_one(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
         let processing_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM inspection_orders WHERE status = 'processing'"
         )
         .fetch_one(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
         let closed_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM inspection_orders WHERE status = 'closed'"
         )
         .fetch_one(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
         let orders: Vec<InspectionOrder> = sqlx::query_as(
             "SELECT * FROM inspection_orders"
         )
         .fetch_all(&*self.pool)
-        .await?;
+        .await
+        .map_poem_err()?;
 
         let mut overdue_count = 0;
         let mut urgent_count = 0;

@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state, property } from 'lit/decorators.js';
+import { api } from '../api';
 import type { UserInfo } from '../types';
 import './order-list';
 import './order-detail';
@@ -61,20 +62,39 @@ export class AppLayout extends LitElement {
     this.refreshTrigger++;
   }
 
-  switchRole(role: 'planner' | 'foreman' | 'manager') {
-    const roleMap: Record<string, { username: string; name: string }> = {
-      planner: { username: 'planner', name: '张三（生产计划员）' },
-      foreman: { username: 'foreman', name: '李四（车间主任）' },
-      manager: { username: 'manager', name: '王五（厂务经理）' },
-    };
-    const info = roleMap[role];
-    this.user = {
-      id: this.user.id,
-      username: info.username,
-      role,
-      name: info.name,
-    };
-    this.refreshTrigger++;
+  @state() switchingRole = false;
+
+  async switchRole(role: 'planner' | 'foreman' | 'manager') {
+    if (this.switchingRole) return;
+    this.switchingRole = true;
+
+    try {
+      const roleCredentials: Record<string, { username: string; password: string }> = {
+        planner: { username: 'planner', password: 'password123' },
+        foreman: { username: 'foreman', password: 'password123' },
+        manager: { username: 'manager', password: 'password123' },
+      };
+      const creds = roleCredentials[role];
+      const resp = await api.login(creds.username, creds.password);
+
+      localStorage.setItem('auth_token', resp.token);
+      localStorage.setItem('user_info', JSON.stringify(resp.user));
+
+      this.user = resp.user;
+      this.selectedOrderId = null;
+      this.currentPage = 'list';
+      this.refreshTrigger++;
+      
+      this.dispatchEvent(new CustomEvent('user-updated', {
+        detail: resp.user,
+        bubbles: true,
+        composed: true,
+      }));
+    } catch (err: any) {
+      console.error('角色切换失败:', err);
+    } finally {
+      this.switchingRole = false;
+    }
   }
 
   renderHeader() {

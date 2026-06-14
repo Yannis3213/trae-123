@@ -62,6 +62,7 @@ export interface ProcessingRecord {
   status_from?: string;
   status_to: string;
   handler_role: string;
+  handler_username: string;
   handler_name: string;
   result?: string;
   return_reason?: string;
@@ -132,4 +133,16 @@ export interface StatisticsSummary {
   overdue: number;
   urgent: number;
   total: number;
+}
+
+export interface CreateOrderRequest {
+  title: string;
+  description?: string;
+  equipment_code: string;
+  equipment_name: string;
+  priority: string;
+  deadline: string;
+  responsible_person: string;
+  work_type: string;
+  abnormal_tags?: string[];
 }

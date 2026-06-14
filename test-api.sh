@@ -23,7 +23,7 @@ login() {
         -H "Content-Type: application/json" \
         -d "{\"username\":\"$username\",\"password\":\"$password\"}")
     
-    local token=$(echo "$response" | grep -o '"access_token":"[^"]*"' | cut -d'"' -f4)
+    local token=$(echo "$response" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
     
     if [ -n "$token" ]; then
         TOKENS[$username]=$token

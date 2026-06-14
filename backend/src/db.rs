@@ -29,8 +29,8 @@ pub async fn init_db(config: &Config) -> Result<SqlitePool, AppError> {
     Ok(pool)
 }
 
-pub fn calculate_overdue(deadline: chrono::DateTime<chrono::Utc>) -> (String, i32) {
-    let now = chrono::Utc::now();
+pub fn calculate_overdue(deadline: chrono::NaiveDateTime) -> (String, i32) {
+    let now = chrono::Utc::now().naive_utc();
     let diff = deadline - now;
     let days = diff.num_days();
 

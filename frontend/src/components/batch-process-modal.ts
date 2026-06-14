@@ -52,6 +52,15 @@ export class BatchProcessModal extends LitElement {
     return map[status] || status;
   }
 
+  getHandlerName(username?: string) {
+    const map: Record<string, string> = {
+      planner: '张三（生产计划员）',
+      foreman: '李四（车间主任）',
+      manager: '王五（厂务经理）',
+    };
+    return username ? (map[username] || username) : '-';
+  }
+
   getAvailableActions(): { value: string; label: string; needsCorrection: boolean }[] {
     const { role } = this.user;
     const actions: { value: string; label: string; needsCorrection: boolean }[] = [];

@@ -93,6 +93,16 @@ export class OrderDetail extends LitElement {
     return map[role] || role;
   }
 
+  getHandlerName(username?: string) {
+    const map: Record<string, string> = {
+      planner: '张三（生产计划员）',
+      foreman: '李四（车间主任）',
+      manager: '王五（厂务经理）',
+      system: '系统',
+    };
+    return username ? (map[username] || username) : '-';
+  }
+
   formatDate(dateStr: string) {
     return new Date(dateStr).toLocaleString('zh-CN', {
       year: 'numeric',
@@ -263,11 +273,11 @@ export class OrderDetail extends LitElement {
               </div>
               <div class="detail-item">
                 <span class="label">当前处理人</span>
-                <span class="value">${base.current_handler || '-'}</span>
+                <span class="value">${this.getHandlerName(base.current_handler)}</span>
               </div>
               <div class="detail-item">
                 <span class="label">创建人</span>
-                <span class="value">${base.created_by}</span>
+                <span class="value">${this.getHandlerName(base.created_by)}</span>
               </div>
               <div class="detail-item">
                 <span class="label">截止时间</span>
@@ -445,7 +455,7 @@ export class OrderDetail extends LitElement {
                         【${log.abnormal_type}】${log.description}
                       </div>
                       <div class="text-secondary" style="font-size: 12px; margin-top: 4px;">
-                        ${log.detected_by ? `检测人：${log.detected_by} · ` : ''}
+                        ${log.detected_by ? `检测人：${this.getHandlerName(log.detected_by)} · ` : ''}
                         ${this.formatDate(log.detected_at)}
                         ${log.resolved === 1 ? ' · 已处理' : ' · 待处理'}
                       </div>

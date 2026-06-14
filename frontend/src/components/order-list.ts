@@ -81,6 +81,15 @@ export class OrderList extends LitElement {
     return map[priority] || priority;
   }
 
+  getHandlerName(username?: string) {
+    const map: Record<string, string> = {
+      planner: '张三（生产计划员）',
+      foreman: '李四（车间主任）',
+      manager: '王五（厂务经理）',
+    };
+    return username ? (map[username] || username) : '-';
+  }
+
   getWorkTypeText(type: string) {
     const map: Record<string, string> = {
       inspection: '设备点检',
@@ -393,7 +402,7 @@ export class OrderList extends LitElement {
                   </span>
                 </td>
                 <td>${order.base.responsible_person}</td>
-                <td>${order.base.current_handler || '-'}</td>
+                <td>${this.getHandlerName(order.base.current_handler)}</td>
                 <td>${this.formatDeadline(order.base.deadline, order.overdue_status, order.overdue_days)}</td>
                 <td>
                   <span class="badge overdue-${order.overdue_status}">

@@ -28,16 +28,17 @@ impl OrderService {
     pub fn validate_status_transition(
         current_status: &str,
         action: &str,
-        expected_handler: &str,
+        current_handler: &str,
         current_user: &str,
-    ) -> Result<(String, String), AppError> {
-        let (status_from, status_to) = match (current_status, action) {
-            ("pending_dispatch", "dispatch") => ("pending_dispatch", "processing"),
-            ("pending_dispatch", "return") => ("pending_dispatch", "returned"),
-            ("processing", "process") => ("processing", "closed"),
-            ("processing", "return") => ("processing", "returned"),
-            ("closed", "review") => ("closed", "closed"),
-            ("returned", "dispatch") => ("returned", "processing"),
+    ) -> Result<(String, String, String), AppError> {
+        let (status_from, status_to, next_handler) = match (current_status, action) {
+            ("pending_dispatch", "dispatch") => ("pending_dispatch", "processing", "foreman"),
+            ("pending_dispatch", "return") => ("pending_dispatch", "returned", "planner"),
+            ("returned", "dispatch") => ("returned", "processing", "foreman"),
+            ("processing", "process") => ("processing", "processing", "manager"),
+            ("processing", "return") => ("processing", "returned", "planner"),
+            ("processing", "review") => ("processing", "closed", "manager"),
+            ("closed", "review") => ("closed", "closed", "manager"),
             _ => {
                 return Err(AppError::StatusConflict(format!(
                     "状态{}不允许执行操作{}", current_status, action
@@ -45,13 +46,17 @@ impl OrderService {
             }
         };
 
-        if expected_handler.trim() != current_user {
+        if current_handler.trim() != current_user {
             return Err(AppError::PermissionDenied(format!(
-                "当前处理人应为{}，但操作用户为{}", expected_handler, current_user
+                "当前处理人应为{}，但操作用户为{}", current_handler, current_user
             )));
         }
 
-        Ok((status_from.to_string(), status_to.to_string()))
+        Ok((
+            status_from.to_string(),
+            status_to.to_string(),
+            next_handler.to_string(),
+        ))
     }
 
     pub fn validate_required_fields(
@@ -119,7 +124,7 @@ pub async fn create_order(
 
     let mut tx = pool.begin().await?;
 
-    let result = sqlx::query!(
+    let result = sqlx::query_unchecked!(
         r#"
         INSERT INTO inspection_orders 
         (order_no, title, description, equipment_code, equipment_name, priority, 
@@ -134,7 +139,7 @@ pub async fn create_order(
         req.priority,
         req.deadline,
         req.responsible_person,
-        req.responsible_person,
+        "planner",
         claims.username,
         abnormal_tags,
         req.work_type
@@ -144,18 +149,21 @@ pub async fn create_order(
 
     let order_id = result.last_insert_rowid();
 
-    sqlx::query!(
+    let record_result = Some("创建设备点检单");
+    let record_desc = req.description.as_deref();
+    sqlx::query_unchecked!(
         r#"
         INSERT INTO processing_records 
         (order_id, order_version, action, status_to, handler_role, 
-        handler_name, result, audit_remark, evidence_required, has_evidence)
-        VALUES (?, 1, 'create', 'pending_dispatch', ?, ?, ?, ?, 0, 1)
+        handler_username, handler_name, result, audit_remark, evidence_required, has_evidence)
+        VALUES (?, 1, 'create', 'pending_dispatch', ?, ?, ?, ?, ?, 0, 1)
         "#,
         order_id,
         claims.role,
+        claims.username,
         claims.name,
-        Some("创建设备点检单"),
-        req.description.as_deref(),
+        record_result,
+        record_desc,
     )
     .execute(&mut *tx)
     .await?;
@@ -171,7 +179,7 @@ pub async fn process_order(
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await?;
 
-    let order = sqlx::query_as!(
+    let order = sqlx::query_as_unchecked!(
         InspectionOrder,
         "SELECT * FROM inspection_orders WHERE id = ?",
         req.order_id
@@ -188,14 +196,14 @@ pub async fn process_order(
     OrderService::validate_role_permission(&claims.role, &req.action)?;
 
     let expected_handler = order.current_handler.clone().unwrap_or_default();
-    let (status_from, status_to) = OrderService::validate_status_transition(
+    let (status_from, status_to, next_handler) = OrderService::validate_status_transition(
         &order.status,
         &req.action,
         &expected_handler,
         &claims.username,
     )?;
 
-    let last_record = sqlx::query_as!(
+    let last_record = sqlx::query_as_unchecked!(
         ProcessingRecord,
         "SELECT * FROM processing_records WHERE order_id = ? ORDER BY id DESC LIMIT 1",
         req.order_id
@@ -207,7 +215,7 @@ pub async fn process_order(
 
     if req.action == "return" {
         if let Some(last) = &last_record {
-            if last.handler_name == claims.name {
+            if last.handler_username == claims.username {
                 return Err(AppError::BusinessError("不能退回自己处理的单据".to_string()));
             }
         }
@@ -223,9 +231,9 @@ pub async fn process_order(
     )?;
 
     let new_version = order.current_version + 1;
-    let manager_username = "manager".to_string();
+    let next_handler_val = Some(next_handler.as_str());
 
-    sqlx::query!(
+    sqlx::query_unchecked!(
         r#"
         UPDATE inspection_orders 
         SET status = ?, current_version = ?, current_handler = ?, updated_at = CURRENT_TIMESTAMP
@@ -233,40 +241,38 @@ pub async fn process_order(
         "#,
         status_to,
         new_version,
-        match req.action.as_str() {
-            "dispatch" => Some(order.responsible_person.clone()),
-            "process" => Some(manager_username),
-            "review" => order.current_handler.clone(),
-            "return" => Some(order.created_by.clone()),
-            _ => order.current_handler.clone(),
-        },
+        next_handler_val,
         req.order_id,
         req.current_version
     )
     .execute(&mut *tx)
     .await?;
 
-    let record_id = sqlx::query!(
+    let status_from_val = Some(status_from.as_str());
+    let has_evidence_val = req.has_evidence.unwrap_or(false) as i32;
+
+    let record_id = sqlx::query_unchecked!(
         r#"
         INSERT INTO processing_records 
         (order_id, order_version, action, status_from, status_to, handler_role, 
-        handler_name, result, return_reason, correction_reason, audit_remark, 
+        handler_username, handler_name, result, return_reason, correction_reason, audit_remark, 
         evidence_required, has_evidence, abnormal_reason)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
         req.order_id,
         new_version,
         req.action,
-        Some(status_from),
+        status_from_val,
         status_to,
         claims.role,
+        claims.username,
         claims.name,
         req.result,
         req.return_reason,
         req.correction_reason,
         req.audit_remark,
         evidence_required,
-        req.has_evidence.unwrap_or(false) as i32,
+        has_evidence_val,
         req.evidence_note,
     )
     .execute(&mut *tx)
@@ -281,7 +287,11 @@ pub async fn process_order(
             "responsible_person": &order.responsible_person
         }).to_string();
 
-        sqlx::query!(
+        let desc = format!("逾期{}天处理，责任人：{}", overdue_days, order.responsible_person);
+        let detected_by_val = "system";
+        let evidence_val = Some(evidence_json.as_str());
+
+        sqlx::query_unchecked!(
             r#"
             INSERT INTO abnormal_logs 
             (order_id, record_id, abnormal_type, description, detected_by, evidence_data)
@@ -289,9 +299,9 @@ pub async fn process_order(
             "#,
             req.order_id,
             record_id,
-            format!("逾期{}天处理，责任人：{}", overdue_days, order.responsible_person),
-            "system",
-            Some(evidence_json),
+            desc,
+            detected_by_val,
+            evidence_val,
         )
         .execute(&mut *tx)
         .await?;
@@ -311,7 +321,7 @@ pub async fn batch_process_orders(
     let mut failure_count = 0;
 
     for action_req in &req.actions {
-        let order = sqlx::query_as!(
+        let order = sqlx::query_as_unchecked!(
             InspectionOrder,
             "SELECT * FROM inspection_orders WHERE id = ?",
             action_req.order_id
@@ -401,11 +411,11 @@ async fn process_single_in_tx(
     OrderService::validate_role_permission(&claims.role, &req.action)?;
 
     let expected_handler = order.current_handler.clone().unwrap_or_default();
-    let (status_from, status_to) = OrderService::validate_status_transition(
+    let (status_from, status_to, next_handler) = OrderService::validate_status_transition(
         &order.status, &req.action, &expected_handler, &claims.username,
     )?;
 
-    let last_record = sqlx::query_as!(
+    let last_record = sqlx::query_as_unchecked!(
         ProcessingRecord,
         "SELECT * FROM processing_records WHERE order_id = ? ORDER BY id DESC LIMIT 1",
         req.order_id
@@ -432,9 +442,9 @@ async fn process_single_in_tx(
     }
 
     let new_version = order.current_version + 1;
-    let manager_username = "manager".to_string();
+    let next_handler_val = Some(next_handler.as_str());
 
-    sqlx::query!(
+    sqlx::query_unchecked!(
         r#"
         UPDATE inspection_orders 
         SET status = ?, current_version = ?, current_handler = ?, updated_at = CURRENT_TIMESTAMP
@@ -442,38 +452,38 @@ async fn process_single_in_tx(
         "#,
         status_to,
         new_version,
-        match req.action.as_str() {
-            "dispatch" => Some(order.responsible_person.clone()),
-            "process" => Some(manager_username),
-            _ => order.current_handler.clone(),
-        },
+        next_handler_val,
         req.order_id,
         req.current_version
     )
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query!(
+    let status_from_val = Some(status_from.as_str());
+    let has_evidence_val = req.has_evidence.unwrap_or(false) as i32;
+
+    sqlx::query_unchecked!(
         r#"
         INSERT INTO processing_records 
         (order_id, order_version, action, status_from, status_to, handler_role, 
-        handler_name, result, return_reason, correction_reason, audit_remark, 
+        handler_username, handler_name, result, return_reason, correction_reason, audit_remark, 
         evidence_required, has_evidence)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
         req.order_id,
         new_version,
         req.action,
-        Some(status_from),
+        status_from_val,
         status_to,
         claims.role,
+        claims.username,
         claims.name,
         req.result,
         req.return_reason,
         req.correction_reason,
         req.audit_remark,
         evidence_required,
-        req.has_evidence.unwrap_or(false) as i32,
+        has_evidence_val,
     )
     .execute(&mut *tx)
     .await?;

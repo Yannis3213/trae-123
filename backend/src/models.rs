@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::NaiveDateTime;
 use poem_openapi::Object;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -11,7 +11,7 @@ pub struct User {
     pub password_hash: String,
     pub role: String,
     pub name: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: NaiveDateTime,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Object)]
@@ -44,13 +44,13 @@ pub struct InspectionOrder {
     pub equipment_name: String,
     pub priority: String,
     pub status: String,
-    pub deadline: DateTime<Utc>,
+    pub deadline: NaiveDateTime,
     pub responsible_person: String,
     pub current_handler: Option<String>,
     pub current_version: i32,
     pub created_by: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: NaiveDateTime,
+    pub updated_at: NaiveDateTime,
     pub abnormal_tags: String,
     pub work_type: String,
 }
@@ -73,7 +73,7 @@ pub struct CreateOrderRequest {
     pub equipment_code: String,
     pub equipment_name: String,
     pub priority: String,
-    pub deadline: DateTime<Utc>,
+    pub deadline: NaiveDateTime,
     pub responsible_person: String,
     pub work_type: String,
     pub abnormal_tags: Option<Vec<String>>,
@@ -122,7 +122,7 @@ pub struct Attachment {
     pub file_path: String,
     pub file_size: i64,
     pub uploaded_by: String,
-    pub uploaded_at: DateTime<Utc>,
+    pub uploaded_at: NaiveDateTime,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Object, FromRow)]
@@ -134,6 +134,7 @@ pub struct ProcessingRecord {
     pub status_from: Option<String>,
     pub status_to: String,
     pub handler_role: String,
+    pub handler_username: String,
     pub handler_name: String,
     pub result: Option<String>,
     pub return_reason: Option<String>,
@@ -142,7 +143,7 @@ pub struct ProcessingRecord {
     pub evidence_required: i32,
     pub has_evidence: i32,
     pub abnormal_reason: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: NaiveDateTime,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Object, FromRow)]
@@ -152,7 +153,7 @@ pub struct AuditRemark {
     pub record_id: i64,
     pub remark: String,
     pub created_by: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: NaiveDateTime,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Object, FromRow)]
@@ -164,7 +165,7 @@ pub struct AbnormalLog {
     pub description: String,
     pub evidence_data: Option<String>,
     pub detected_by: Option<String>,
-    pub detected_at: DateTime<Utc>,
+    pub detected_at: NaiveDateTime,
     pub resolved: i32,
 }
 

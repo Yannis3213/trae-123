@@ -1,5 +1,5 @@
 use poem::Error;
-use poem_openapi::payload::Json;
+use poem::http::StatusCode;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -46,10 +46,10 @@ impl From<AppError> for Error {
             AppError::BusinessError(msg) => (400, msg.clone()),
         };
 
-        let status = poem::http::StatusCode::from_u16(code as u16)
-            .unwrap_or(poem::http::StatusCode::INTERNAL_SERVER_ERROR);
+        let status = StatusCode::from_u16(code as u16)
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
-        poem::Error::from_response(
+        Error::from_response(
             poem::Response::builder()
                 .status(status)
                 .body(poem::Body::from_json(&ErrorResponse {
