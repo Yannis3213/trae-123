@@ -69,21 +69,22 @@ export class CkRecordList extends LitElement {
 
   private async handleBatchAction() {
     if (!this.batchAction || this.selectedIds.size === 0) return
+    const actionToExecute = this.batchAction
     this.batchLoading = true
     this.batchResult = null
     try {
       const result = await api.records.batchAction(
         Array.from(this.selectedIds),
-        this.batchAction as any,
+        actionToExecute as any,
         this.batchRemark || undefined,
       )
-      this.batchResult = result
+      this.batchResult = { ...result, action: actionToExecute }
       this.selectedIds = new Set()
       this.batchAction = ''
       this.batchRemark = ''
       this.loadRecords()
     } catch (err: any) {
-      this.batchResult = { error: err.message }
+      this.batchResult = { error: err.message, action: actionToExecute }
     } finally {
       this.batchLoading = false
     }
@@ -180,9 +181,12 @@ export class CkRecordList extends LitElement {
           <div class="card">
             <div class="alert ${this.batchResult.error ? 'alert-error' : 'alert-success'}">
               ${this.batchResult.error
-                ? this.batchResult.error
+                ? html`
+                    <span class="tag" style="margin-right:8px;">${this.batchActionLabel(this.batchResult.action)}</span>
+                    ${this.batchResult.error}
+                  `
                 : html`
-                    <span class="tag" style="margin-right:8px;">${this.batchActionLabel(this.batchAction)}</span>
+                    <span class="tag" style="margin-right:8px;">${this.batchActionLabel(this.batchResult.action)}</span>
                     批量操作完成：成功 ${this.batchResult.successCount} 条，失败 ${this.batchResult.failCount} 条，共 ${this.batchResult.total} 条
                     ${this.batchResult.batchAuditId ? html`<span style="margin-left:12px;font-size:12px;color:var(--text-secondary);">审计号: ${this.batchResult.batchAuditId.slice(0, 8)}...</span>` : ''}
                   `}

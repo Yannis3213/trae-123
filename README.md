@@ -131,9 +131,13 @@ npm run dev
 
 `operation_type` 仅允许：**submit / return / archive / qc_approve / forward_manager**
 
-- **文员**: submit（批量提交复核）
-- **品控**: qc_approve / forward_manager / return
-- **经理**: archive / return
+| 后端枚举值 | 前端中文案 | 角色 | 说明 |
+|-----------|-----------|------|------|
+| submit | 批量提交 | 文员 | 批量提交复核 |
+| qc_approve | 批量品控通过 | 品控 | 批量通过品控审核 |
+| forward_manager | 批量转交经理 | 品控 | 批量转交经理审批 |
+| return | 批量退回 | 品控/经理 | 批量退回补正 |
+| archive | 批量归档 | 经理 | 批量最终归档 |
 
 ### 事务边界（同成同败）
 

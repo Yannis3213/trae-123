@@ -194,14 +194,19 @@ function seed() {
   ]
 
   // 给每条 demo 指定谁处理
+  const clerkId = userIdMap['production_clerk']
+  const qcId = userIdMap['qc_supervisor']
+  const mgrId = userIdMap['production_manager']
+  const recordIdMap: Record<string, string> = {}
+
   for (const d of demos) {
     const id = uuid()
-    const createdBy = userIdMap['production_clerk']
+    const createdBy = clerkId
     let assignedTo: string | null = null
     if (d.assigned_to_role) {
       assignedTo = userIdMap[d.assigned_to_role] || null
     } else if (d.assigned_role === 'production_clerk') {
-      assignedTo = userIdMap['production_clerk']
+      assignedTo = clerkId
     }
 
     // 构造sla_deadline
@@ -248,9 +253,6 @@ function seed() {
     }
 
     // 操作日志
-    const clerkId = userIdMap['production_clerk']
-    const qcId = userIdMap['qc_supervisor']
-    const mgrId = userIdMap['production_manager']
     let logVersion = 1
 
     insertLog.run(
@@ -295,7 +297,7 @@ function seed() {
       )
     }
 
-  // 附件
+    // 附件
     for (const a of d.attachments) {
       insertAttach.run(
         uuid(), id, a.name, a.type, a.size, a.evidence, userIdMap[a.by], nowStr(),
@@ -305,7 +307,7 @@ function seed() {
     recordIdMap[d.batch_no] = id
   }
 
-  // ===== 批量审计演示数据 =====
+  // ===== 批量审计演示数据（5种动作全覆盖）=====
   const insBatchAudit = db.prepare(`
     INSERT INTO batch_audit_records
       (id, operation_type, total_count, success_count, fail_count, operator_id, operator_role, remark, created_at)
@@ -317,28 +319,44 @@ function seed() {
     VALUES (?, ?, ?, ?, ?)
   `)
 
-  // 批次A：品控批量品控通过（qc_approve），成功1条失败1条
-  const batchA = uuid()
-  insBatchAudit.run(batchA, 'qc_approve', 2, 1, 1, qcId, 'qc_supervisor',
-    '演示：批量品控通过', nowStr(pastTime))
-  insBatchAuditDtl.run(uuid(), batchA, recordIdMap['LS-2026-001'], 'success', null)
-  insBatchAuditDtl.run(uuid(), batchA, recordIdMap['LS-2026-002'], 'failed',
-    '状态 draft 不可品控审核')
-
-  // 批次B：文员批量提交（submit），全部成功
-  const batchB = uuid()
-  insBatchAudit.run(batchB, 'submit', 2, 2, 0, clerkId, 'production_clerk',
+  // 1. submit：文员批量提交（全部成功）
+  const batchSubmit = uuid()
+  insBatchAudit.run(batchSubmit, 'submit', 2, 2, 0, clerkId, 'production_clerk',
     '演示：批量提交复核', nowStr(pastTime))
-  insBatchAuditDtl.run(uuid(), batchB, recordIdMap['LS-2026-001'], 'success', null)
-  insBatchAuditDtl.run(uuid(), batchB, recordIdMap['LS-2026-006'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchSubmit, recordIdMap['LS-2026-002'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchSubmit, recordIdMap['LS-2026-004'], 'success', null)
 
-  // 批次C：经理批量退回（return），1条成功
-  const batchC = uuid()
-  insBatchAudit.run(batchC, 'return', 1, 1, 0, mgrId, 'production_manager',
+  // 2. qc_approve：品控批量品控通过（部分成功部分失败）
+  const batchQc = uuid()
+  insBatchAudit.run(batchQc, 'qc_approve', 3, 1, 2, qcId, 'qc_supervisor',
+    '演示：批量品控通过', nowStr(pastTime))
+  insBatchAuditDtl.run(uuid(), batchQc, recordIdMap['LS-2026-001'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchQc, recordIdMap['LS-2026-002'], 'failed',
+    '状态 draft 不可品控审核')
+  insBatchAuditDtl.run(uuid(), batchQc, recordIdMap['LS-2026-005'], 'failed',
+    '阶段 manager_approval 不可品控审核')
+
+  // 3. forward_manager：品控批量转交经理（1条成功）
+  const batchFwd = uuid()
+  insBatchAudit.run(batchFwd, 'forward_manager', 1, 1, 0, qcId, 'qc_supervisor',
+    '演示：批量转交经理', nowStr(pastTime))
+  insBatchAuditDtl.run(uuid(), batchFwd, recordIdMap['LS-2026-001'], 'success', null)
+
+  // 4. return：经理批量退回（1条成功1条失败）
+  const batchRet = uuid()
+  insBatchAudit.run(batchRet, 'return', 2, 1, 1, mgrId, 'production_manager',
     '演示：经理批量退回补正', nowStr(pastTime))
-  insBatchAuditDtl.run(uuid(), batchC, recordIdMap['LS-2026-004'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchRet, recordIdMap['LS-2026-001'], 'success', null)
+  insBatchAuditDtl.run(uuid(), batchRet, recordIdMap['LS-2026-002'], 'failed',
+    '状态 draft 不可退回')
 
-  console.log(`已创建 3 条批量审计演示记录（qc_approve/submit/return 三种动作）`)
+  // 5. archive：经理批量归档（1条成功）
+  const batchArc = uuid()
+  insBatchAudit.run(batchArc, 'archive', 1, 1, 0, mgrId, 'production_manager',
+    '演示：批量归档', nowStr(pastTime))
+  insBatchAuditDtl.run(uuid(), batchArc, recordIdMap['LS-2026-005'], 'success', null)
+
+  console.log(`已创建 5 条批量审计演示记录（${['submit','qc_approve','forward_manager','return','archive'].join('/')} 5动作全覆盖）`)
 
   console.log(`已创建 ${demos.length} 条穿透测试单据（5类场景+对照归档）`)
   console.log('  LS-2026-001 正常流转(品控审核中)')
