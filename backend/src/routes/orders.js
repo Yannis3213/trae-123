@@ -3,11 +3,13 @@ import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import {
   validateRole,
+  validateRoleAny,
   validateOrderStatus,
   validateVersion,
   validateHandler,
   checkDeadlineStatus,
   checkEvidenceCompletion,
+  getTimeoutResponsible,
   statusLabel,
   priorityLabel,
   logException,
@@ -47,6 +49,7 @@ export default async function orderRoutes(fastify) {
     const result = orders.map(order => {
       const deadlineInfo = checkDeadlineStatus(order);
       const evidenceInfo = checkEvidenceCompletion(order);
+      const timeoutInfo = getTimeoutResponsible(order);
       return {
         ...order,
         status_label: statusLabel(order.status),
@@ -55,25 +58,23 @@ export default async function orderRoutes(fastify) {
         deadline_label: deadlineInfo.label,
         evidence_complete: evidenceInfo.complete,
         evidence_missing: evidenceInfo.missing,
-        evidence_message: evidenceInfo.message
+        evidence_message: evidenceInfo.message,
+        timeout_responsible: timeoutInfo.responsible,
+        timeout_handler_name: timeoutInfo.handler_name,
+        timeout_reason: timeoutInfo.reason
       };
     });
 
     let filtered = result;
     if (deadline_level) {
-      if (deadline_level === 'overdue') {
-        filtered = result.filter(o => o.deadline_level === 'overdue');
-      } else if (deadline_level === 'urgent') {
-        filtered = result.filter(o => o.deadline_level === 'urgent');
-      } else if (deadline_level === 'normal') {
-        filtered = result.filter(o => o.deadline_level === 'normal');
-      }
+      filtered = result.filter(o => o.deadline_level === deadline_level);
     }
 
     const stats = {
       total: filtered.length,
       draft: filtered.filter(o => o.status === STATUS.DRAFT).length,
       pending_review: filtered.filter(o => o.status === STATUS.PENDING_REVIEW).length,
+      pending_confirm: filtered.filter(o => o.status === STATUS.PENDING_CONFIRM).length,
       archived: filtered.filter(o => o.status === STATUS.ARCHIVED).length,
       overdue: filtered.filter(o => o.deadline_level === 'overdue').length,
       urgent: filtered.filter(o => o.deadline_level === 'urgent').length,
@@ -101,6 +102,7 @@ export default async function orderRoutes(fastify) {
         byStatus: {
           draft: enriched.filter(o => o.status === STATUS.DRAFT).length,
           pending_review: enriched.filter(o => o.status === STATUS.PENDING_REVIEW).length,
+          pending_confirm: enriched.filter(o => o.status === STATUS.PENDING_CONFIRM).length,
           archived: enriched.filter(o => o.status === STATUS.ARCHIVED).length
         },
         byDeadline: {
@@ -126,6 +128,7 @@ export default async function orderRoutes(fastify) {
 
     const deadlineInfo = checkDeadlineStatus(order);
     const evidenceInfo = checkEvidenceCompletion(order);
+    const timeoutInfo = getTimeoutResponsible(order);
 
     return {
       code: 0,
@@ -138,6 +141,9 @@ export default async function orderRoutes(fastify) {
         evidence_complete: evidenceInfo.complete,
         evidence_missing: evidenceInfo.missing,
         evidence_message: evidenceInfo.message,
+        timeout_responsible: timeoutInfo.responsible,
+        timeout_handler_name: timeoutInfo.handler_name,
+        timeout_reason: timeoutInfo.reason,
         attachments,
         processing_records: records.map(r => ({
           ...r,
@@ -176,8 +182,8 @@ export default async function orderRoutes(fastify) {
         status, priority, created_by, created_by_name, current_handler,
         current_handler_name, deadline, version,
         inspection_evidence_count, hazard_evidence_count, rectification_evidence_count,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, ?)
+        correction_count, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, 0, ?, ?)
     `).run(
       id, orderNo, title, facilityName, facilityLocation, description || '',
       STATUS.DRAFT, priority || 'normal', createdBy, user.name, createdBy, user.name,
@@ -196,6 +202,86 @@ export default async function orderRoutes(fastify) {
       message: '创建成功',
       data: { id, order_no: orderNo }
     };
+  });
+
+  fastify.put('/orders/:id/correct-save', async (request, reply) => {
+    const { userId, version, title, facilityName, facilityLocation, description, priority, deadline } = request.body;
+    const orderId = request.params.id;
+
+    const order = db.prepare('SELECT * FROM inspection_orders WHERE id = ?').get(orderId);
+    if (!order) {
+      reply.code(404);
+      return { code: 1, message: '巡检单不存在' };
+    }
+
+    const roleCheck = validateRole(userId, ROLES.TICKET_CLERK);
+    if (!roleCheck.valid) {
+      logException('unauthorized_correct', roleCheck.reason, { orderId, operatorId: userId });
+      reply.code(403);
+      return { code: 1, message: roleCheck.reason };
+    }
+
+    const statusCheck = validateOrderStatus(order, STATUS.DRAFT);
+    if (!statusCheck.valid) {
+      logException('status_conflict', statusCheck.reason, { orderId, operatorId: userId });
+      reply.code(409);
+      return { code: 1, message: statusCheck.reason };
+    }
+
+    const versionCheck = validateVersion(order, version);
+    if (!versionCheck.valid) {
+      logException('version_conflict', versionCheck.reason, { orderId, operatorId: userId });
+      reply.code(409);
+      return { code: 1, message: versionCheck.reason };
+    }
+
+    const handlerCheck = validateHandler(order, userId);
+    if (!handlerCheck.valid) {
+      logException('handler_mismatch', handlerCheck.reason, { orderId, operatorId: userId });
+      reply.code(403);
+      return { code: 1, message: handlerCheck.reason };
+    }
+
+    const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
+
+    const updates = [];
+    const values = [];
+
+    if (title !== undefined) { updates.push('title = ?'); values.push(title); }
+    if (facilityName !== undefined) { updates.push('facility_name = ?'); values.push(facilityName); }
+    if (facilityLocation !== undefined) { updates.push('facility_location = ?'); values.push(facilityLocation); }
+    if (description !== undefined) { updates.push('description = ?'); values.push(description); }
+    if (priority !== undefined) { updates.push('priority = ?'); values.push(priority); }
+    if (deadline !== undefined) { updates.push('deadline = ?'); values.push(deadline); }
+
+    updates.push('version = version + 1');
+    updates.push('correction_count = correction_count + 1');
+    updates.push('updated_at = ?');
+    values.push(now);
+    values.push(orderId);
+    values.push(version);
+
+    db.prepare(`UPDATE inspection_orders SET ${updates.join(', ')} WHERE id = ? AND version = ?`).run(...values);
+
+    const remarkParts = [];
+    if (title !== undefined) remarkParts.push('标题');
+    if (facilityName !== undefined) remarkParts.push('设施名称');
+    if (description !== undefined) remarkParts.push('描述');
+    if (priority !== undefined) remarkParts.push('优先级');
+    if (deadline !== undefined) remarkParts.push('截止日期');
+    const remark = remarkParts.length > 0 ? `补正保存：更新${remarkParts.join('、')}` : '补正保存';
+
+    db.prepare(`
+      INSERT INTO processing_records (
+        id, order_id, action, from_status, to_status,
+        operator_id, operator_name, operator_role, remark, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      uuidv4(), orderId, 'correct_save', STATUS.DRAFT, STATUS.DRAFT,
+      userId, roleCheck.user.name, ROLES.TICKET_CLERK, remark, now
+    );
+
+    return { code: 0, message: '补正保存成功' };
   });
 
   fastify.put('/orders/:id/submit', async (request, reply) => {
@@ -251,6 +337,7 @@ export default async function orderRoutes(fastify) {
       WHERE id = ? AND version = ?
     `).run(STATUS.PENDING_REVIEW, dispatchUser.id, dispatchUser.name, now, orderId, version);
 
+    const isResubmit = order.correction_count > 0;
     db.prepare(`
       INSERT INTO processing_records (
         id, order_id, action, from_status, to_status,
@@ -259,7 +346,7 @@ export default async function orderRoutes(fastify) {
     `).run(
       uuidv4(), orderId, 'submit', STATUS.DRAFT, STATUS.PENDING_REVIEW,
       userId, roleCheck.user.name, ROLES.TICKET_CLERK,
-      '提交巡检单，申请现场调度复核', now
+      isResubmit ? '补正后重新提交，申请现场调度复核' : '提交巡检单，申请现场调度复核', now
     );
 
     return { code: 0, message: '提交成功，已进入待复核队列' };
@@ -305,7 +392,7 @@ export default async function orderRoutes(fastify) {
 
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
 
-    if (action === 'reject') {
+    if (action === 'reject' || action === 'return') {
       db.prepare(`
         UPDATE inspection_orders
         SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
@@ -318,7 +405,7 @@ export default async function orderRoutes(fastify) {
           operator_id, operator_name, operator_role, remark, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        uuidv4(), orderId, 'reject', STATUS.PENDING_REVIEW, STATUS.DRAFT,
+        uuidv4(), orderId, 'return', STATUS.PENDING_REVIEW, STATUS.DRAFT,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
         remark || '退回补正', now
       );
@@ -335,9 +422,14 @@ export default async function orderRoutes(fastify) {
 
     if (action === 'pass') {
       if (order.hazard_evidence_count > 0 && order.rectification_evidence_count === 0) {
-        logException('missing_evidence', '复核失败：存在隐患但缺少整改复查证据', { orderId, operatorId: userId });
+        const timeoutInfo = getTimeoutResponsible(order);
+        logException('missing_evidence', '复核失败：存在隐患但缺少整改复查证据', {
+          orderId, operatorId: userId,
+          timeoutHandlerId: timeoutInfo.handler_id,
+          timeoutHandlerName: timeoutInfo.handler_name
+        });
         reply.code(400);
-        return { code: 1, message: '资料缺失：存在隐患记录但缺少整改复查证据，无法归档' };
+        return { code: 1, message: '资料缺失：存在隐患记录但缺少整改复查证据，无法通过复核' };
       }
 
       const managerUser = db.prepare("SELECT * FROM users WHERE role = 'scenic_manager' LIMIT 1").get();
@@ -346,7 +438,7 @@ export default async function orderRoutes(fastify) {
         UPDATE inspection_orders
         SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
         WHERE id = ? AND version = ?
-      `).run(STATUS.ARCHIVED, managerUser.id, managerUser.name, now, orderId, version);
+      `).run(STATUS.PENDING_CONFIRM, managerUser.id, managerUser.name, now, orderId, version);
 
       db.prepare(`
         INSERT INTO processing_records (
@@ -354,9 +446,9 @@ export default async function orderRoutes(fastify) {
           operator_id, operator_name, operator_role, remark, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        uuidv4(), orderId, 'review_pass', STATUS.PENDING_REVIEW, STATUS.ARCHIVED,
+        uuidv4(), orderId, 'review_pass', STATUS.PENDING_REVIEW, STATUS.PENDING_CONFIRM,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
-        remark || '复核通过，已归档', now
+        remark || '复核通过，待经理确认', now
       );
 
       if (remark) {
@@ -366,15 +458,15 @@ export default async function orderRoutes(fastify) {
         `).run(uuidv4(), orderId, remark, userId, roleCheck.user.name, now);
       }
 
-      return { code: 0, message: '复核通过，已归档' };
+      return { code: 0, message: '复核通过，已提交经理确认' };
     }
 
     reply.code(400);
     return { code: 1, message: '无效的操作类型' };
   });
 
-  fastify.put('/orders/:id/return', async (request, reply) => {
-    const { userId, version, remark } = request.body;
+  fastify.put('/orders/:id/manager-confirm', async (request, reply) => {
+    const { userId, version, remark, action } = request.body;
     const orderId = request.params.id;
 
     const order = db.prepare('SELECT * FROM inspection_orders WHERE id = ?').get(orderId);
@@ -383,14 +475,14 @@ export default async function orderRoutes(fastify) {
       return { code: 1, message: '巡检单不存在' };
     }
 
-    const roleCheck = validateRole(userId, ROLES.SITE_DISPATCHER);
+    const roleCheck = validateRole(userId, ROLES.SCENIC_MANAGER);
     if (!roleCheck.valid) {
-      logException('unauthorized_return', roleCheck.reason, { orderId, operatorId: userId });
+      logException('unauthorized_confirm', roleCheck.reason, { orderId, operatorId: userId });
       reply.code(403);
       return { code: 1, message: roleCheck.reason };
     }
 
-    const statusCheck = validateOrderStatus(order, STATUS.PENDING_REVIEW);
+    const statusCheck = validateOrderStatus(order, STATUS.PENDING_CONFIRM);
     if (!statusCheck.valid) {
       logException('status_conflict', statusCheck.reason, { orderId, operatorId: userId });
       reply.code(409);
@@ -413,35 +505,81 @@ export default async function orderRoutes(fastify) {
 
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
 
-    db.prepare(`
-      UPDATE inspection_orders
-      SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
-      WHERE id = ? AND version = ?
-    `).run(STATUS.DRAFT, order.created_by, order.created_by_name, now, orderId, version);
+    if (action === 'reject') {
+      const dispatchUser = db.prepare("SELECT * FROM users WHERE role = 'site_dispatcher' LIMIT 1").get();
 
-    db.prepare(`
-      INSERT INTO processing_records (
-        id, order_id, action, from_status, to_status,
-        operator_id, operator_name, operator_role, remark, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      uuidv4(), orderId, 'return', STATUS.PENDING_REVIEW, STATUS.DRAFT,
-      userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
-      remark || '退回补正', now
-    );
-
-    if (remark) {
       db.prepare(`
-        INSERT INTO audit_notes (id, order_id, content, operator_id, operator_name, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(uuidv4(), orderId, remark, userId, roleCheck.user.name, now);
+        UPDATE inspection_orders
+        SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
+        WHERE id = ? AND version = ?
+      `).run(STATUS.PENDING_REVIEW, dispatchUser.id, dispatchUser.name, now, orderId, version);
+
+      db.prepare(`
+        INSERT INTO processing_records (
+          id, order_id, action, from_status, to_status,
+          operator_id, operator_name, operator_role, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        uuidv4(), orderId, 'manager_reject', STATUS.PENDING_CONFIRM, STATUS.PENDING_REVIEW,
+        userId, roleCheck.user.name, ROLES.SCENIC_MANAGER,
+        remark || '经理退回，需重新复核', now
+      );
+
+      if (remark) {
+        db.prepare(`
+          INSERT INTO audit_notes (id, order_id, content, operator_id, operator_name, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(uuidv4(), orderId, remark, userId, roleCheck.user.name, now);
+      }
+
+      return { code: 0, message: '已退回重新复核' };
     }
 
-    return { code: 0, message: '已退回补正' };
+    if (action === 'confirm') {
+      if (order.hazard_evidence_count > 0 && order.rectification_evidence_count === 0) {
+        const timeoutInfo = getTimeoutResponsible(order);
+        logException('missing_evidence', '确认归档失败：存在隐患但缺少整改复查证据', {
+          orderId, operatorId: userId,
+          timeoutHandlerId: timeoutInfo.handler_id,
+          timeoutHandlerName: timeoutInfo.handler_name
+        });
+        reply.code(400);
+        return { code: 1, message: '资料缺失：存在隐患记录但缺少整改复查证据，无法确认归档' };
+      }
+
+      db.prepare(`
+        UPDATE inspection_orders
+        SET status = ?, version = version + 1, updated_at = ?
+        WHERE id = ? AND version = ?
+      `).run(STATUS.ARCHIVED, now, orderId, version);
+
+      db.prepare(`
+        INSERT INTO processing_records (
+          id, order_id, action, from_status, to_status,
+          operator_id, operator_name, operator_role, remark, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        uuidv4(), orderId, 'manager_confirm', STATUS.PENDING_CONFIRM, STATUS.ARCHIVED,
+        userId, roleCheck.user.name, ROLES.SCENIC_MANAGER,
+        remark || '经理确认归档', now
+      );
+
+      if (remark) {
+        db.prepare(`
+          INSERT INTO audit_notes (id, order_id, content, operator_id, operator_name, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(uuidv4(), orderId, remark, userId, roleCheck.user.name, now);
+      }
+
+      return { code: 0, message: '确认归档成功' };
+    }
+
+    reply.code(400);
+    return { code: 1, message: '无效的操作类型' };
   });
 
   fastify.post('/orders/batch-review', async (request, reply) => {
-    const { userIds, orderIds, action, userId } = request.body;
+    const { orderIds, action, userId, versions } = request.body;
 
     const batchId = uuidv4();
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -454,6 +592,7 @@ export default async function orderRoutes(fastify) {
     }
 
     const results = [];
+    const versionMap = versions || {};
 
     for (const orderId of orderIds) {
       const order = db.prepare('SELECT * FROM inspection_orders WHERE id = ?').get(orderId);
@@ -465,55 +604,61 @@ export default async function orderRoutes(fastify) {
       }
 
       if (order.status !== STATUS.PENDING_REVIEW) {
-        results.push({ orderId, success: false, reason: `状态冲突：当前为「${statusLabel(order.status)}」，非待复核状态` });
+        results.push({ orderId, orderNo: order.order_no, title: order.title, success: false, reason: `状态冲突：当前为「${statusLabel(order.status)}」，非待复核状态` });
         logException('batch_status_conflict', `状态冲突：${order.status}`, { orderId, batchId, operatorId: userId });
         continue;
       }
 
       if (order.current_handler !== userId) {
-        results.push({ orderId, success: false, reason: '越权推进：非当前处理人' });
+        results.push({ orderId, orderNo: order.order_no, title: order.title, success: false, reason: '越权推进：非当前处理人' });
         logException('batch_handler_mismatch', '非当前处理人', { orderId, batchId, operatorId: userId });
+        continue;
+      }
+
+      const submittedVersion = versionMap[orderId] || order.version;
+      if (order.version !== submittedVersion) {
+        results.push({ orderId, orderNo: order.order_no, title: order.title, success: false, reason: `版本冲突：当前 v${order.version}，提交 v${submittedVersion}` });
+        logException('batch_version_conflict', `版本冲突`, { orderId, batchId, operatorId: userId });
         continue;
       }
 
       if (action === 'pass') {
         if (order.hazard_evidence_count > 0 && order.rectification_evidence_count === 0) {
-          results.push({ orderId, success: false, reason: '资料缺失：存在隐患但缺少整改复查证据' });
+          results.push({ orderId, orderNo: order.order_no, title: order.title, success: false, reason: '资料缺失：存在隐患但缺少整改复查证据' });
           logException('batch_missing_evidence', '缺整改复查证据', { orderId, batchId, operatorId: userId });
           continue;
         }
 
         const deadlineInfo = checkDeadlineStatus(order);
         if (deadlineInfo.level === 'overdue') {
-          results.push({ orderId, success: false, reason: `超期未处理：已逾期 ${deadlineInfo.days} 天，需先处理逾期` });
-          logException('batch_overdue', `逾期 ${deadlineInfo.days} 天`, { orderId, batchId, operatorId: userId });
+          const timeoutInfo = getTimeoutResponsible(order);
+          results.push({ orderId, orderNo: order.order_no, title: order.title, success: false, reason: `超期未处理：已逾期 ${deadlineInfo.days} 天（责任人：${timeoutInfo.handler_name}）` });
+          logException('batch_overdue', `逾期 ${deadlineInfo.days} 天`, {
+            orderId, batchId, operatorId: userId,
+            timeoutHandlerId: timeoutInfo.handler_id,
+            timeoutHandlerName: timeoutInfo.handler_name
+          });
           continue;
         }
       }
-
-      const targetStatus = action === 'pass' ? STATUS.ARCHIVED : STATUS.DRAFT;
-      const actionText = action === 'pass' ? 'batch_review_pass' : 'batch_return';
-
-      db.prepare(`
-        UPDATE inspection_orders
-        SET status = ?, version = version + 1, updated_at = ?
-        WHERE id = ?
-      `).run(targetStatus, now, orderId);
 
       if (action === 'pass') {
         const managerUser = db.prepare("SELECT * FROM users WHERE role = 'scenic_manager' LIMIT 1").get();
         db.prepare(`
           UPDATE inspection_orders
-          SET current_handler = ?, current_handler_name = ?
+          SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
           WHERE id = ?
-        `).run(managerUser.id, managerUser.name, orderId);
+        `).run(STATUS.PENDING_CONFIRM, managerUser.id, managerUser.name, now, orderId);
       } else {
         db.prepare(`
           UPDATE inspection_orders
-          SET current_handler = ?, current_handler_name = ?
+          SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
           WHERE id = ?
-        `).run(order.created_by, order.created_by_name, orderId);
+        `).run(STATUS.DRAFT, order.created_by, order.created_by_name, now, orderId);
       }
+
+      const targetStatus = action === 'pass' ? STATUS.PENDING_CONFIRM : STATUS.DRAFT;
+      const actionText = action === 'pass' ? 'batch_review_pass' : 'batch_return';
 
       db.prepare(`
         INSERT INTO processing_records (
@@ -523,7 +668,7 @@ export default async function orderRoutes(fastify) {
       `).run(
         uuidv4(), orderId, actionText, STATUS.PENDING_REVIEW, targetStatus,
         userId, roleCheck.user.name, ROLES.SITE_DISPATCHER,
-        action === 'pass' ? '批量复核通过' : '批量退回补正', now
+        action === 'pass' ? '批量复核通过，待经理确认' : '批量退回补正', now
       );
 
       results.push({
@@ -531,7 +676,7 @@ export default async function orderRoutes(fastify) {
         orderNo: order.order_no,
         title: order.title,
         success: true,
-        reason: action === 'pass' ? '复核通过，已归档' : '已退回补正'
+        reason: action === 'pass' ? '复核通过，待经理确认' : '已退回补正'
       });
     }
 

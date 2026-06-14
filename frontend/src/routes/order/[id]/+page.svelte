@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { currentUser, apiGet, apiPut, apiPost } from '$lib/store.js';
+  import { currentUser, apiGet, apiPut, apiPost, apiDelete } from '$lib/store.js';
 
   let order = null;
   let loading = true;
@@ -12,6 +12,17 @@
   let actionRemark = '';
   let auditNote = '';
   let errorMsg = '';
+
+  let uploadType = 'inspection';
+  let uploadName = '';
+  let uploadUrl = '';
+
+  let editTitle = '';
+  let editDescription = '';
+  let editPriority = 'medium';
+  let editDeadline = '';
+  let editFacilityName = '';
+  let showEditForm = false;
 
   $: user = $currentUser;
   $: orderId = $page.params.id;
@@ -23,6 +34,13 @@
       const res = await apiGet(`/orders/${orderId}`);
       if (res.code === 0) {
         order = res.data;
+        if (showEditForm && order) {
+          editTitle = order.title;
+          editDescription = order.description || '';
+          editPriority = order.priority;
+          editDeadline = order.deadline || '';
+          editFacilityName = order.facility_name || '';
+        }
       } else {
         errorMsg = res.message;
       }
@@ -61,6 +79,12 @@
       body = { ...body, action: 'pass' };
     } else if (actionType === 'return') {
       url = `/orders/${orderId}/return`;
+    } else if (actionType === 'confirm') {
+      url = `/orders/${orderId}/manager-confirm`;
+      body = { userId: user.id, version: order.version, action: 'confirm', remark: actionRemark };
+    } else if (actionType === 'reject') {
+      url = `/orders/${orderId}/manager-confirm`;
+      body = { userId: user.id, version: order.version, action: 'reject', remark: actionRemark };
     }
 
     const res = await apiPut(url, body);
@@ -87,9 +111,69 @@
     }
   }
 
+  async function uploadAttachment() {
+    if (!uploadName.trim() || !user) return;
+
+    const res = await apiPost(`/orders/${orderId}/attachments`, {
+      type: uploadType,
+      name: uploadName,
+      url: uploadUrl,
+      uploadedBy: user.id,
+      orderVersion: order.version
+    });
+
+    if (res.code === 0) {
+      uploadName = '';
+      uploadUrl = '';
+      loadDetail();
+    }
+  }
+
+  async function deleteAttachment(att) {
+    if (!confirm(`确定要删除附件「${att.name}」吗？`)) return;
+
+    const res = await apiDelete(`/attachments/${att.id}?userId=${user.id}&orderVersion=${order.version}`);
+
+    if (res.code === 0) {
+      loadDetail();
+    }
+  }
+
+  function openEditForm() {
+    if (!order) return;
+    editTitle = order.title;
+    editDescription = order.description || '';
+    editPriority = order.priority;
+    editDeadline = order.deadline || '';
+    editFacilityName = order.facility_name || '';
+    showEditForm = true;
+  }
+
+  async function submitCorrectSave() {
+    if (!user) return;
+
+    const res = await apiPut(`/orders/${orderId}/correct-save`, {
+      userId: user.id,
+      version: order.version,
+      title: editTitle,
+      facilityName: editFacilityName,
+      description: editDescription,
+      priority: editPriority,
+      deadline: editDeadline
+    });
+
+    if (res.code === 0) {
+      showEditForm = false;
+      loadDetail();
+    } else {
+      errorMsg = res.message;
+    }
+  }
+
   function getStatusTagClass(status) {
     if (status === 'draft') return 'tag-draft';
     if (status === 'pending_review') return 'tag-pending';
+    if (status === 'pending_confirm') return 'tag-confirm';
     if (status === 'archived') return 'tag-archived';
     return '';
   }
@@ -112,6 +196,14 @@
 
   function canReview() {
     return user?.role === 'site_dispatcher' && order?.status === 'pending_review' && order?.current_handler === user.id;
+  }
+
+  function canConfirm() {
+    return user?.role === 'scenic_manager' && order?.status === 'pending_confirm' && order?.current_handler === user.id;
+  }
+
+  function canCorrect() {
+    return user?.role === 'ticket_clerk' && order?.status === 'draft' && order?.correction_count > 0 && order?.current_handler === user.id;
   }
 
   function getAttachmentTypeName(type) {
@@ -179,6 +271,12 @@
           </div>
         </div>
 
+        {#if order.timeout_responsible}
+          <div class="alert alert-timeout mb-16">
+            <strong>⏰ 超时责任：</strong>{order.timeout_reason || '该工单已超时，请关注处理进度'}
+          </div>
+        {/if}
+
         {#if !order.evidence_complete}
           <div class="alert alert-error mb-16">
             <strong>⚠️ 资料缺失：</strong>{order.evidence_message}
@@ -196,6 +294,49 @@
         {:else if order.deadline_level === 'urgent'}
           <div class="alert alert-warning mb-16">
             <strong>🟡 临期：</strong>该巡检单即将到期，请及时处理
+          </div>
+        {/if}
+
+        {#if canCorrect() && !showEditForm}
+          <div class="alert alert-warning mb-16">
+            <strong>📝 需要补正：</strong>该工单被退回补正 {order.correction_count} 次，请修改后重新提交
+            <button class="btn btn-warning btn-sm mt-8" on:click={openEditForm}>开始补正编辑</button>
+          </div>
+        {/if}
+
+        {#if showEditForm}
+          <div class="card mb-16 edit-form-card">
+            <h3>补正编辑</h3>
+            <div class="form-item">
+              <label class="form-label">工单标题</label>
+              <input class="w-full" type="text" bind:value={editTitle} />
+            </div>
+            <div class="form-item">
+              <label class="form-label">设施名称</label>
+              <input class="w-full" type="text" bind:value={editFacilityName} />
+            </div>
+            <div class="form-item">
+              <label class="form-label">巡检描述</label>
+              <textarea class="w-full" rows="3" bind:value={editDescription}></textarea>
+            </div>
+            <div class="form-row">
+              <div class="form-item form-item-half">
+                <label class="form-label">优先级</label>
+                <select class="w-full" bind:value={editPriority}>
+                  <option value="high">高</option>
+                  <option value="medium">中</option>
+                  <option value="low">低</option>
+                </select>
+              </div>
+              <div class="form-item form-item-half">
+                <label class="form-label">截止日期</label>
+                <input class="w-full" type="date" bind:value={editDeadline} />
+              </div>
+            </div>
+            <div class="edit-form-actions">
+              <button class="btn btn-default" on:click={() => showEditForm = false}>取消</button>
+              <button class="btn btn-primary" on:click={submitCorrectSave}>保存补正</button>
+            </div>
           </div>
         {/if}
 
@@ -292,6 +433,33 @@
 
         {#if activeTab === 'evidence'}
           <div class="card">
+            <div class="upload-form">
+              <h3>上传证据</h3>
+              <div class="form-row">
+                <div class="form-item form-item-third">
+                  <label class="form-label">证据类型</label>
+                  <select class="w-full" bind:value={uploadType}>
+                    <option value="inspection">设施巡检</option>
+                    <option value="hazard">隐患上报</option>
+                    <option value="rectification">整改复查</option>
+                  </select>
+                </div>
+                <div class="form-item form-item-third">
+                  <label class="form-label">证据名称</label>
+                  <input class="w-full" type="text" bind:value={uploadName} placeholder="输入证据名称" />
+                </div>
+                <div class="form-item form-item-third">
+                  <label class="form-label">证据链接</label>
+                  <input class="w-full" type="text" bind:value={uploadUrl} placeholder="输入URL（可选）" />
+                </div>
+              </div>
+              <div class="upload-actions">
+                <button class="btn btn-primary btn-sm" on:click={uploadAttachment} disabled={!uploadName.trim()}>
+                  📤 上传证据
+                </button>
+              </div>
+            </div>
+
             <div class="evidence-groups">
               <div class="evidence-group">
                 <h3>📋 设施巡检证据 ({order.inspection_evidence_count})</h3>
@@ -304,6 +472,7 @@
                         <span class="att-icon">📄</span>
                         <span class="att-name">{att.name}</span>
                         <span class="att-time text-muted fs-12">{att.uploaded_at}</span>
+                        <button class="btn-delete" on:click={() => deleteAttachment(att)}>🗑️</button>
                       </div>
                     {/each}
                   </div>
@@ -321,6 +490,7 @@
                         <span class="att-icon">📄</span>
                         <span class="att-name">{att.name}</span>
                         <span class="att-time text-muted fs-12">{att.uploaded_at}</span>
+                        <button class="btn-delete" on:click={() => deleteAttachment(att)}>🗑️</button>
                       </div>
                     {/each}
                   </div>
@@ -340,6 +510,7 @@
                         <span class="att-icon">📄</span>
                         <span class="att-name">{att.name}</span>
                         <span class="att-time text-muted fs-12">{att.uploaded_at}</span>
+                        <button class="btn-delete" on:click={() => deleteAttachment(att)}>🗑️</button>
                       </div>
                     {/each}
                   </div>
@@ -366,6 +537,9 @@
                         {record.action === 'return' && '退回补正'}
                         {record.action === 'batch_review_pass' && '批量复核通过'}
                         {record.action === 'batch_return' && '批量退回'}
+                        {record.action === 'correct_save' && '补正保存'}
+                        {record.action === 'manager_confirm' && '经理确认归档'}
+                        {record.action === 'manager_reject' && '经理退回复核'}
                       </span>
                       <span class="tag {getStatusTagClass(record.to_status)}">{record.to_status_label}</span>
                     </div>
@@ -446,12 +620,16 @@
         <div class="card action-card">
           <h3>办理操作</h3>
 
-          {#if canSubmit()}
+          {#if canSubmit() && !showEditForm}
             <button class="btn btn-primary w-full mb-12" on:click={() => openAction('submit')}>
               📤 提交巡检单
             </button>
             <div class="text-muted fs-12">
               提交后将进入「待复核」状态，由现场调度处理
+            </div>
+          {:else if canCorrect() && !showEditForm}
+            <div class="alert alert-warning mb-12">
+              需要补正后才能提交
             </div>
           {:else if canReview()}
             <button class="btn btn-success w-full mb-12" on:click={() => openAction('pass')}>
@@ -461,9 +639,21 @@
               ↩️ 退回补正
             </button>
             <div class="text-muted fs-12">
-              复核通过后将进入「已归档」状态
+              复核通过后将进入「待确认」状态，由景区经理确认
               <br />
               退回后返回票务专员处修改
+            </div>
+          {:else if canConfirm()}
+            <button class="btn btn-success w-full mb-12" on:click={() => openAction('confirm')}>
+              ✅ 确认归档
+            </button>
+            <button class="btn btn-warning w-full mb-12" on:click={() => openAction('reject')}>
+              ↩️ 退回复核
+            </button>
+            <div class="text-muted fs-12">
+              确认归档后工单将正式归档
+              <br />
+              退回复核后将返回现场调度处
             </div>
           {:else if order.status === 'archived'}
             <div class="alert alert-success">
@@ -528,6 +718,8 @@
             {actionType === 'submit' && '提交巡检单'}
             {actionType === 'pass' && '复核通过'}
             {actionType === 'return' && '退回补正'}
+            {actionType === 'confirm' && '确认归档'}
+            {actionType === 'reject' && '退回复核'}
           </span>
           <button class="close-btn" on:click={() => showActionModal = false}>×</button>
         </div>
@@ -544,7 +736,7 @@
               <strong>注意：</strong>提交前请确保已上传必要的设施巡检证据
             </div>
           {:else if actionType === 'pass'}
-            <p>确定要复核通过并归档该巡检单吗？</p>
+            <p>确定要复核通过该巡检单吗？复核后将进入「待确认」状态，由景区经理确认。</p>
             {#if order?.hazard_evidence_count > 0 && order?.rectification_evidence_count === 0}
               <div class="alert alert-error mt-12">
                 <strong>⚠️ 资料缺失：</strong>存在隐患记录但缺少整改复查证据，无法归档
@@ -556,11 +748,23 @@
               <label class="form-label">退回原因</label>
               <textarea class="w-full" rows="3" bind:value={actionRemark} placeholder="请输入退回原因..."></textarea>
             </div>
+          {:else if actionType === 'confirm'}
+            <p>确定要确认归档该巡检单吗？归档后将不可修改。</p>
+            <div class="form-item mt-12">
+              <label class="form-label">备注（可选）</label>
+              <textarea class="w-full" rows="3" bind:value={actionRemark} placeholder="输入备注..."></textarea>
+            </div>
+          {:else if actionType === 'reject'}
+            <p>确定要将该巡检单退回复核吗？退回后将返回现场调度处。</p>
+            <div class="form-item mt-12">
+              <label class="form-label">退回原因</label>
+              <textarea class="w-full" rows="3" bind:value={actionRemark} placeholder="请输入退回原因..."></textarea>
+            </div>
           {/if}
         </div>
         <div class="modal-footer">
           <button class="btn btn-default" on:click={() => showActionModal = false}>取消</button>
-          <button class="btn {actionType === 'return' ? 'btn-warning' : 'btn-primary'}" on:click={submitAction}>
+          <button class="btn {actionType === 'return' || actionType === 'reject' ? 'btn-warning' : 'btn-primary'}" on:click={submitAction}>
             确认
           </button>
         </div>
@@ -774,6 +978,91 @@
   .att-name {
     flex: 1;
     font-size: 13px;
+  }
+
+  .btn-delete {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 16px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    transition: background 0.2s;
+  }
+
+  .btn-delete:hover {
+    background: #fff1f0;
+  }
+
+  .upload-form {
+    margin-bottom: 24px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid #f0f0f0;
+  }
+
+  .upload-form h3 {
+    font-size: 15px;
+    margin-bottom: 12px;
+    color: #333;
+  }
+
+  .upload-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+  }
+
+  .form-row {
+    display: flex;
+    gap: 12px;
+  }
+
+  .form-item-third {
+    flex: 1;
+  }
+
+  .form-item-half {
+    flex: 1;
+  }
+
+  .form-item {
+    margin-bottom: 12px;
+  }
+
+  .form-label {
+    display: block;
+    font-size: 13px;
+    color: #666;
+    margin-bottom: 4px;
+  }
+
+  .edit-form-card {
+    border: 2px solid #faad14;
+  }
+
+  .edit-form-card h3 {
+    font-size: 15px;
+    margin-bottom: 16px;
+    color: #faad14;
+  }
+
+  .edit-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .alert-timeout {
+    background: #fff7e6;
+    border: 1px solid #ffd591;
+    color: #d46b08;
+  }
+
+  .tag-confirm {
+    background: #e6f7ff;
+    color: #1890ff;
+    border: 1px solid #91d5ff;
   }
 
   .timeline {

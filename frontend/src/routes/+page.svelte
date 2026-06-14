@@ -70,6 +70,9 @@
     } else if (tab === 'pending') {
       filters.status = 'pending_review';
       filters.deadline_level = '';
+    } else if (tab === 'confirm') {
+      filters.status = 'pending_confirm';
+      filters.deadline_level = '';
     } else if (tab === 'archived') {
       filters.status = 'archived';
       filters.deadline_level = '';
@@ -111,10 +114,18 @@
   async function handleBatch(action) {
     if (selectedOrders.size === 0) return;
 
+    let versions = {};
+    for (let o of orders) {
+      if (selectedOrders.has(o.id)) {
+        versions[o.id] = o.version;
+      }
+    }
+
     const res = await apiPost('/orders/batch-review', {
       orderIds: Array.from(selectedOrders),
       action: action,
-      userId: user.id
+      userId: user.id,
+      versions
     });
 
     batchResult = res.data;
@@ -154,6 +165,7 @@
   function getStatusTagClass(status) {
     if (status === 'draft') return 'tag-draft';
     if (status === 'pending_review') return 'tag-pending';
+    if (status === 'pending_confirm') return 'tag-confirm';
     if (status === 'archived') return 'tag-archived';
     return '';
   }
@@ -200,6 +212,10 @@
     <div class="stat-card" class:active={activeTab === 'pending'} on:click={() => handleTabChange('pending')}>
       <div class="number" style="color: #fa8c16">{stats?.pending_review || 0}</div>
       <div class="label">待复核</div>
+    </div>
+    <div class="stat-card" class:active={activeTab === 'confirm'} on:click={() => handleTabChange('confirm')}>
+      <div class="number" style="color: #722ed1">{stats?.pending_confirm || 0}</div>
+      <div class="label">待确认</div>
     </div>
     <div class="stat-card" class:active={activeTab === 'archived'} on:click={() => handleTabChange('archived')}>
       <div class="number" style="color: #52c41a">{stats?.archived || 0}</div>
@@ -263,7 +279,7 @@
               {#each orders as order}
                 <tr on:dblclick={() => openDetail(order.id)}>
                   <td>
-                    {#if user?.role === 'site_dispatcher' && order.status === 'pending_review'}
+                    {#if user?.role === 'site_dispatcher' && (order.status === 'pending_review' || order.status === 'pending_confirm')}
                       <input type="checkbox" checked={selectedOrders.has(order.id)} on:click={(e) => e.stopPropagation()} on:change={() => toggleSelect(order.id)} />
                     {/if}
                   </td>
@@ -280,6 +296,9 @@
                     <span class="tag {getDeadlineTagClass(order.deadline_level)}">
                       {order.deadline_label} · {order.deadline}
                     </span>
+                    {#if order.timeout_responsible}
+                      <div class="timeout-indicator">🔴 已超时</div>
+                    {/if}
                   </td>
                   <td>{order.current_handler_name}</td>
                   <td>
@@ -371,6 +390,10 @@
           <div class="legend-item">
             <span class="tag tag-pending">待复核</span>
             <span class="text-muted">现场调度处理中</span>
+          </div>
+          <div class="legend-item">
+            <span class="tag tag-confirm">待确认</span>
+            <span class="text-muted">景区经理确认中</span>
           </div>
           <div class="legend-item">
             <span class="tag tag-archived">已归档</span>
@@ -510,7 +533,7 @@
 
   .stats-row {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(7, 1fr);
     gap: 16px;
     margin-bottom: 20px;
   }
@@ -601,6 +624,13 @@
 
   .evidence-warning {
     margin-top: 6px;
+  }
+
+  .timeout-indicator {
+    font-size: 11px;
+    color: #ff4d4f;
+    margin-top: 4px;
+    line-height: 1;
   }
 
   .panel-title {
@@ -807,5 +837,11 @@
     background: #f6ffed;
     color: #52c41a;
     border: 1px solid #b7eb8f;
+  }
+
+  .tag-confirm {
+    background: #f9f0ff;
+    color: #722ed1;
+    border: 1px solid #d3adf7;
   }
 </style>
