@@ -74,8 +74,11 @@ export const useApi = () => {
 
     queueSummary: () => request('/applications/queues/summary'),
 
-    precheckWorkflow: (id: number, action: string, version: number) =>
-      request(`/applications/${id}/check?action=${encodeURIComponent(action)}&version=${version}`, { method: 'POST' }),
+    precheckWorkflow: (id: number, action: string, version: number, status?: string) => {
+      const qp: string[] = [`action=${encodeURIComponent(action)}`, `version=${version}`]
+      if (status) qp.push(`status=${encodeURIComponent(status)}`)
+      return request(`/applications/${id}/check?${qp.join('&')}`, { method: 'POST' })
+    },
 
     listConflicts: (appId: number) => request(`/applications/${appId}/conflicts`),
 

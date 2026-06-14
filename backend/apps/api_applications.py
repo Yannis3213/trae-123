@@ -188,12 +188,16 @@ def get_application(request, application_id: int):
 
 
 @api.post("{application_id}/check", response={200: CheckResultOut, 404: ErrorOut})
-def pre_check(request, application_id: int, action: str, version: int):
+def pre_check(request, application_id: int, action: str, version: int, status: str = ""):
     user = _get_user(request)
     try:
         app = ExtensionApplication.objects.get(id=application_id)
     except ExtensionApplication.DoesNotExist:
         return 404, {"detail": "申请不存在", "error_type": "status"}
+    submitted_version = version
+    submitted_status = status
+    actual_version = app.version
+    actual_status = app.status
     if action not in VALID_ACTIONS.get(user.role if user else "", []):
         return {
             "handler": False, "handler_detail": f"角色无权执行[{action}]",
@@ -202,16 +206,33 @@ def pre_check(request, application_id: int, action: str, version: int):
             "evidence": True, "evidence_detail": "",
             "time_limit": True, "time_limit_detail": "",
             "ledger": True, "ledger_detail": "",
+            "submitted_version": submitted_version,
+            "submitted_status": submitted_status,
+            "actual_version": actual_version,
+            "actual_status": actual_status,
         }
     all_pass, check_result, passed, failed = run_all_checks(user, app, action, version)
-    return {
+    result = {
         "handler": check_result["handler"], "handler_detail": check_result["handler_detail"],
         "status": check_result["status"], "status_detail": check_result["status_detail"],
         "version": check_result["version"], "version_detail": check_result["version_detail"],
         "evidence": check_result["evidence"], "evidence_detail": check_result["evidence_detail"],
         "time_limit": check_result["time_limit"], "time_limit_detail": check_result["time_limit_detail"],
         "ledger": check_result["ledger"], "ledger_detail": check_result["ledger_detail"],
+        "submitted_version": submitted_version,
+        "submitted_status": submitted_status,
+        "actual_version": actual_version,
+        "actual_status": actual_status,
     }
+    if submitted_status and submitted_status != actual_status:
+        result["status"] = False
+        extra = f"（页面状态[{submitted_status}]与后端[{actual_status}]不一致，请刷新后重试）"
+        result["status_detail"] = (result["status_detail"] + extra) if result["status_detail"] else extra
+    if submitted_version and submitted_version != actual_version:
+        result["version"] = False
+        extra = f"（页面版本v{submitted_version}与后端v{actual_version}不一致，请刷新后重试）"
+        result["version_detail"] = (result["version_detail"] + extra) if result["version_detail"] else extra
+    return result
 
 
 @api.post("", response={201: ApplicationOut, 400: ErrorOut, 403: ErrorOut})
@@ -345,13 +366,37 @@ def workflow_action(request, application_id: int, payload: WorkflowActionIn):
     except ExtensionApplication.DoesNotExist:
         return 404, {"detail": "申请不存在", "error_type": "status"}
 
+    submitted_version = payload.version
+    submitted_status = payload.status or ""
+    actual_version = app.version
+    actual_status = app.status
+
     action = payload.action
     if action not in VALID_ACTIONS.get(user.role, []):
         return 403, {"detail": f"角色[{user.get_role_display()}]无权执行[{action}]操作", "error_type": "permission"}
     if action not in ACTION_STATUS_MAP:
         return 400, {"detail": f"无效操作: {action}", "error_type": "status"}
 
-    all_pass, check_result, passed, failed = run_all_checks(user, app, action, payload.version)
+    all_pass, check_result, passed, failed = run_all_checks(user, app, action, submitted_version)
+    if submitted_status and submitted_status != actual_status:
+        all_pass = False
+        extra = f"页面状态[{submitted_status}]与后端实际[{actual_status}]不一致，请刷新后重试"
+        failed["status"] = extra + ("; " + failed["status"] if failed.get("status") else "")
+        check_result["status"] = False
+        check_result["status_detail"] = (check_result["status_detail"] + "; " if check_result.get("status_detail") else "") + extra
+    if submitted_version and submitted_version != actual_version:
+        all_pass = False
+        extra = f"页面版本v{submitted_version}与后端实际v{actual_version}不一致，请刷新后重试"
+        failed["version"] = extra + ("; " + failed["version"] if failed.get("version") else "")
+        check_result["version"] = False
+        check_result["version_detail"] = (check_result["version_detail"] + "; " if check_result.get("version_detail") else "") + extra
+
+    check_result_out = dict(check_result)
+    check_result_out["submitted_version"] = submitted_version
+    check_result_out["submitted_status"] = submitted_status
+    check_result_out["actual_version"] = actual_version
+    check_result_out["actual_status"] = actual_status
+
     if not all_pass:
         create_exception_reasons(app, failed, user)
         err_msg = first_error_message(failed)
@@ -395,7 +440,7 @@ def workflow_action(request, application_id: int, payload: WorkflowActionIn):
         return code, {
             "detail": err_msg,
             "error_type": err_type,
-            "check": check_result,
+            "check": check_result_out,
             "material_errors": mat_errs,
             "permission_errors": perm_errs,
             "time_limit_errors": tl_errs,
@@ -410,7 +455,10 @@ def workflow_action(request, application_id: int, payload: WorkflowActionIn):
     app.status = to_status
     prev_handler_id = app.current_handler_id
     next_handler = determine_next_handler(action, app, user)
-    app.current_handler = next_handler
+    if action == "approve":
+        pass
+    else:
+        app.current_handler = next_handler
 
     if action == "submit":
         app.deadline_review = calc_deadline("review")
@@ -454,9 +502,11 @@ def workflow_action(request, application_id: int, payload: WorkflowActionIn):
             complete_duty_queue(prev_user, app)
         except User.DoesNotExist:
             pass
-    if next_handler and next_handler.id != user.id:
-        queue_type = "my_todo"
-        assign_duty_queue(next_handler, app, queue_type)
+    if action == "approve":
+        for du in User.objects.all():
+            complete_duty_queue(du, app)
+    elif next_handler and next_handler.id != user.id:
+        assign_duty_queue(next_handler, app, "my_todo")
 
     return _app_to_out(app, user)
 

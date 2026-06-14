@@ -381,7 +381,12 @@ const loadData = async () => {
 
 const quickAction = async (app: any, act: any) => {
   if (confirm(`确认对 [${app.application_no}] 执行 [${act.label}] ?`)) {
-    const { error } = await api.workflowAction(app.id, { action: act.action, version: app.version, remark: '列表快速办理' })
+    const { error } = await api.workflowAction(app.id, {
+      action: act.action,
+      version: app.version,
+      status: app.status,
+      remark: '列表快速办理',
+    })
     if (error) {
       const msg = [
         ...(error.material_errors || []).map((e: any) => '[材料]' + (e.detail || e)),
@@ -421,9 +426,13 @@ const closeBatchModal = () => {
 const runPrecheck = async () => {
   batchPrecheckLoading.value = true
   batchError.value = ''
+  const snaps = applications.value
+    .filter((a: any) => selectedIds.value.includes(a.id))
+    .map((a: any) => ({ application_id: a.id, version: a.version, status: a.status }))
   const { data, error } = await api.batchPrecheck({
     application_ids: selectedIds.value,
     action: batchAction.value,
+    application_snapshots: snaps,
   })
   batchPrecheckLoading.value = false
   if (error) { batchError.value = error.detail || '预检失败'; return }
@@ -439,10 +448,14 @@ const handleBatch = async () => {
   batchExecuteLoading.value = true
   batchError.value = ''
   batchResults.value = []
+  const snaps = applications.value
+    .filter((a: any) => selectedIds.value.includes(a.id))
+    .map((a: any) => ({ application_id: a.id, version: a.version, status: a.status }))
   const { data, error } = await api.batchProcess({
     application_ids: selectedIds.value,
     action: batchAction.value,
     remark: batchRemark.value,
+    application_snapshots: snaps,
   })
   batchExecuteLoading.value = false
   if (error) { batchError.value = error.detail || '批量处理失败'; return }

@@ -135,7 +135,20 @@ class ApplicationFilterIn(Schema):
 class WorkflowActionIn(Schema):
     action: str
     version: int
+    status: str = ""
     remark: str = ""
+
+
+class BatchCheckAppSnapshot(Schema):
+    application_id: int
+    version: int = 0
+    status: str = ""
+
+
+class BatchProcessAppSnapshot(Schema):
+    application_id: int
+    version: int = 0
+    status: str = ""
 
 
 class CheckResultOut(Schema):
@@ -151,6 +164,10 @@ class CheckResultOut(Schema):
     time_limit_detail: str = ""
     ledger: bool = True
     ledger_detail: str = ""
+    submitted_version: int = 0
+    submitted_status: str = ""
+    actual_version: int = 0
+    actual_status: str = ""
 
 
 class WorkflowErrorOut(Schema):
@@ -246,11 +263,13 @@ class BatchProcessIn(Schema):
     application_ids: list[int]
     action: str
     remark: str = ""
+    application_snapshots: list[BatchProcessAppSnapshot] = []
 
 
 class BatchCheckIn(Schema):
     application_ids: list[int]
     action: str
+    application_snapshots: list[BatchCheckAppSnapshot] = []
 
 
 class BatchCheckItemOut(Schema):
@@ -268,6 +287,10 @@ class BatchCheckItemOut(Schema):
     permission_errors: list = []
     time_limit_errors: list = []
     status_errors: list = []
+    submitted_version: int = 0
+    submitted_status: str = ""
+    actual_version: int = 0
+    actual_status: str = ""
 
 
 class BatchCheckOut(Schema):
@@ -281,6 +304,7 @@ class BatchResultOut(Schema):
     id: int
     batch_no: str
     application_no: str
+    action: str = ""
     success: bool
     error_type: str
     error_detail: str
@@ -292,6 +316,8 @@ class BatchResultOut(Schema):
     version_after: int = 0
     created_at: datetime
     retry_of_id: Optional[int] = None
+    processing_record_id: Optional[int] = None
+    operator_name: str = ""
 
 
 class BatchResultListOut(Schema):

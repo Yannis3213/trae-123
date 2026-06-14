@@ -561,7 +561,7 @@ const runPrecheck = async (act: any) => {
   precheckLoading.value = true
   precheckResult.value = null
   showPrecheckModal.value = true
-  const { data, error } = await api.precheckWorkflow(appId.value, act.action, app.value.version)
+  const { data, error } = await api.precheckWorkflow(appId.value, act.action, app.value.version, app.value.status)
   precheckLoading.value = false
   if (error) { precheckResult.value = { handler: false, handler_detail: error.detail || '预检请求失败' }; return }
   precheckResult.value = data
@@ -578,6 +578,7 @@ const executeAction = async (act: any) => {
   const { data, error } = await api.workflowAction(appId.value, {
     action: act.action,
     version: app.value.version,
+    status: app.value.status,
     remark: workflowRemark.value,
   })
   if (error) {

@@ -343,9 +343,13 @@ const handleBatchPrecheck = async () => {
   precheckResults.value = []
   processError.value = ''
   processSuccess.value = ''
+  const snaps = batchApps.value
+    .filter((a: any) => selectedIds.value.includes(a.id))
+    .map((a: any) => ({ application_id: a.id, version: a.version, status: a.status }))
   const { data, error } = await api.batchPrecheck({
     application_ids: selectedIds.value,
     action: batchAction.value,
+    application_snapshots: snaps,
   })
   precheckLoading.value = false
   if (error) { processError.value = error.detail || '批量预检失败'; return }
@@ -360,10 +364,14 @@ const handleBatchProcess = async () => {
   processSuccess.value = ''
   batchResults.value = []
   precheckResults.value = []
+  const snaps = batchApps.value
+    .filter((a: any) => selectedIds.value.includes(a.id))
+    .map((a: any) => ({ application_id: a.id, version: a.version, status: a.status }))
   const { data, error } = await api.batchProcess({
     application_ids: selectedIds.value,
     action: batchAction.value,
     remark: batchRemark.value,
+    application_snapshots: snaps,
   })
   processLoading.value = false
   if (error) { processError.value = error.detail || '批量处理失败'; return }

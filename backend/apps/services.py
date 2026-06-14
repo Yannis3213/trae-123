@@ -121,13 +121,15 @@ def calc_diff(old_snapshot, new_snapshot):
     return diff
 
 
-def check_handler(user, app):
+def check_handler(user, app, action=None):
     if not user:
         return False, "未登录用户"
     if not app.current_handler:
         return True, ""
     if app.current_handler_id == user.id:
         return True, ""
+    if action == "approve":
+        return False, f"复核归档必须由当前处理人[{app.current_handler.display_name or app.current_handler.username}]操作，不允许交叉办理"
     if user.role == Role.REVIEW_SUPERVISOR and app.current_handler.role == Role.REVIEW_SUPERVISOR:
         return True, "同岗位审核主管可交叉处理"
     if user.role == Role.REVIEW_MANAGER and app.current_handler.role == Role.REVIEW_MANAGER:
@@ -212,7 +214,7 @@ def run_all_checks(user, app, action, submitted_version):
         "time_limit": True, "time_limit_detail": "",
         "ledger": True, "ledger_detail": "",
     }
-    ok, detail = check_handler(user, app)
+    ok, detail = check_handler(user, app, action)
     result["handler"] = ok
     result["handler_detail"] = detail
     ok, detail = check_status(app, action)
@@ -279,8 +281,12 @@ def determine_next_handler(action, app, current_user):
         return app.created_by
     if action == "submit":
         return User.objects.filter(role=Role.REVIEW_SUPERVISOR).first()
-    if action == "approve":
+    if action == "review":
         return User.objects.filter(role=Role.REVIEW_MANAGER).first()
+    if action == "correct":
+        return current_user
+    if action == "approve":
+        return None
     return current_user
 
 

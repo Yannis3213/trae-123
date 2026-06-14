@@ -168,6 +168,7 @@ class BatchResult(models.Model):
     batch_no = models.CharField(max_length=50)
     application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, null=True, blank=True, related_name="batch_results")
     application_no = models.CharField(max_length=50, default="")
+    action = models.CharField(max_length=30, default="")
     success = models.BooleanField(default=False)
     error_type = models.CharField(max_length=30, blank=True, default="")
     error_detail = models.TextField(blank=True, default="")
