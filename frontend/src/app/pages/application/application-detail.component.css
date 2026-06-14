@@ -1,0 +1,167 @@
+.application-detail-container {
+  background: #f0f2f5;
+  min-height: calc(100vh - 64px);
+}
+
+.status-tag-large {
+  font-size: 14px;
+  padding: 2px 12px;
+  height: auto;
+  line-height: 22px;
+}
+
+.priority-tag {
+  margin-left: 16px;
+}
+
+.content-wrapper {
+  padding: 24px;
+  padding-top: 8px;
+}
+
+.tab-content {
+  padding-top: 16px;
+}
+
+.info-card {
+  margin-bottom: 24px;
+}
+
+.info-card:last-child {
+  margin-bottom: 0;
+}
+
+.text-content {
+  margin: 0;
+  padding: 8px 12px;
+  background: #fafafa;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.6;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.overdue-text {
+  color: #ff4d4f;
+  font-weight: 500;
+}
+
+.filter-bar {
+  margin: 16px 0;
+}
+
+.timeline-card {
+  margin-left: 12px;
+  border-radius: 4px;
+}
+
+.timeline-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.timeline-header .operator {
+  font-size: 14px;
+}
+
+.timeline-header .timeline-time {
+  margin-left: auto;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.timeline-body .status-flow,
+.timeline-body .remark,
+.timeline-body .fail-reason {
+  padding: 4px 0;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.timeline-body .remark {
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.fail-reason {
+  background: #fff1f0;
+  padding: 8px 12px !important;
+  border-radius: 4px;
+  border-left: 3px solid #ff4d4f;
+  margin-top: 8px;
+}
+
+.section-block {
+  padding: 4px 0;
+}
+
+.section-block h4 {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.85);
+}
+
+.correction-form .correction-input {
+  border-color: #fa8c16 !important;
+}
+
+::ng-deep .ant-input.correction-input,
+::ng-deep .ant-select.correction-input .ant-select-selector {
+  border-color: #fa8c16 !important;
+  box-shadow: 0 0 0 2px rgba(250, 140, 22, 0.1);
+}
+
+::ng-deep .ant-input.correction-input:focus,
+::ng-deep .ant-select.correction-input .ant-select-selector:focus {
+  box-shadow: 0 0 0 2px rgba(250, 140, 22, 0.2);
+}
+
+.attachment-section {
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: 4px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.attachment-group {
+  margin-bottom: 16px;
+}
+
+.attachment-group:last-child {
+  margin-bottom: 0;
+}
+
+.attachment-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+
+.loading-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 500px;
+}
+
+::ng-deep .ant-tabs-nav {
+  background: #fff;
+  padding-left: 16px;
+  padding-right: 16px;
+  border-radius: 4px 4px 0 0;
+  margin: 0 !important;
+}
+
+::ng-deep .ant-descriptions-item-label {
+  width: 140px;
+  background: #fafafa;
+}

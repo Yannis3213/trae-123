@@ -1,0 +1,240 @@
+<div class="application-list-container">
+  <nz-page-header nzTitle="发布申请列表">
+    <nz-page-header-extra>
+      <button nz-button nzType="primary" (click)="onCreate()">
+        <i nz-icon nzType="plus"></i>新建申请
+      </button>
+    </nz-page-header-extra>
+  </nz-page-header>
+
+  <div class="content-wrapper">
+    <nz-tabset [nzSelectedIndex]="0" (nzSelectedIndexChange)="onTabChange($event)" nzSize="large">
+      <nz-tab *ngFor="let tab of queueTabs" [nzTitle]="tab.label"></nz-tab>
+    </nz-tabset>
+
+    <nz-card class="filter-card" nzBordered>
+      <form nz-form [formGroup]="searchForm" nzLayout="inline" class="filter-form">
+        <nz-form-item>
+          <nz-form-label>申请单号</nz-form-label>
+          <nz-form-control>
+            <input nz-input formControlName="applicationNo" placeholder="请输入申请单号" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>项目名称</nz-form-label>
+          <nz-form-control>
+            <input nz-input formControlName="projectName" placeholder="请输入项目名称" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>外包单位</nz-form-label>
+          <nz-form-control>
+            <input nz-input formControlName="outsourcingCompany" placeholder="请输入外包单位" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>状态</nz-form-label>
+          <nz-form-control>
+            <nz-select formControlName="status" style="width: 150px">
+              <nz-option *ngFor="let opt of statusOptions" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>优先级</nz-form-label>
+          <nz-form-control>
+            <nz-select formControlName="priority" style="width: 120px">
+              <nz-option *ngFor="let opt of priorityOptions" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>是否超期</nz-form-label>
+          <nz-form-control>
+            <nz-switch formControlName="isOverdue"></nz-switch>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>创建时间</nz-form-label>
+          <nz-form-control>
+            <nz-range-picker [(ngModel)]="dateRange" style="width: 300px"></nz-range-picker>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-control>
+            <button nz-button nzType="primary" (click)="onSearch()">
+              <i nz-icon nzType="search"></i>查询
+            </button>
+            <button nz-button style="margin-left: 8px" (click)="onReset()">
+              <i nz-icon nzType="reload"></i>重置
+            </button>
+          </nz-form-control>
+        </nz-form-item>
+      </form>
+    </nz-card>
+
+    <nz-card class="batch-card" *ngIf="checkedIds.size > 0" nzBordered>
+      <div class="batch-actions">
+        <label nz-checkbox
+          [ngModel]="allChecked"
+          [nzIndeterminate]="indeterminate"
+          (ngModelChange)="onAllChecked($event)">
+          已选 <strong>{{ checkedIds.size }}</strong> 项
+        </label>
+        <div class="batch-btns">
+          <button nz-button nzType="primary" (click)="onBatchApprove()">
+            <i nz-icon nzType="check"></i>批量办理
+          </button>
+          <button nz-button nzDanger (click)="onBatchReject()">
+            <i nz-icon nzType="close"></i>批量退回
+          </button>
+          <button nz-button (click)="onBatchExport()">
+            <i nz-icon nzType="export"></i>批量导出
+          </button>
+        </div>
+      </div>
+    </nz-card>
+
+    <nz-card class="table-card" nzBordered>
+      <nz-table
+        #basicTable
+        [nzData]="dataSet"
+        [nzLoading]="loading"
+        [nzPageIndex]="pageIndex"
+        [nzPageSize]="pageSize"
+        [nzTotal]="total"
+        [nzFrontPagination]="false"
+        [nzShowSizeChanger]="true"
+        [nzShowQuickJumper]="true"
+        [nzShowTotal]="totalTemplate"
+        (nzQueryParams)="onQueryParamsChange($event)">
+        <thead>
+          <tr>
+            <th nzWidth="50px" class="checkbox-col">
+              <label nz-checkbox
+                [ngModel]="allChecked"
+                [nzIndeterminate]="indeterminate"
+                (ngModelChange)="onAllChecked($event)"></label>
+            </th>
+            <th>申请单号</th>
+            <th>项目名称</th>
+            <th>外包单位</th>
+            <th>版本号</th>
+            <th nzWidth="100px">状态</th>
+            <th nzWidth="80px">优先级</th>
+            <th nzWidth="170px">截止时间</th>
+            <th nzWidth="100px">处理人</th>
+            <th nzWidth="170px">创建时间</th>
+            <th nzWidth="200px">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let data of basicTable.data" (click)="onRowClick(data)" class="data-row">
+            <td class="checkbox-col" (click)="$event.stopPropagation()">
+              <label nz-checkbox
+                [ngModel]="checkedIds.has(data.id)"
+                (ngModelChange)="onItemChecked(data.id, $event)"></label>
+            </td>
+            <td>
+              <a (click)="$event.stopPropagation(); onView(data.id)">{{ data.applicationNo }}</a>
+            </td>
+            <td>{{ data.projectName }}</td>
+            <td>{{ data.outsourcingCompany }}</td>
+            <td>{{ data.versionNo }}</td>
+            <td>
+              <nz-tag [nzColor]="getStatusColor(data.status, data.isOverdue)">
+                {{ getStatusLabel(data.status) }}
+                <span *ngIf="data.isOverdue && data.status !== 'completed'" style="margin-left: 4px;">(超期)</span>
+              </nz-tag>
+            </td>
+            <td>
+              <nz-tag [nzColor]="getPriorityColor(data.priority)">
+                {{ getPriorityLabel(data.priority) }}
+              </nz-tag>
+            </td>
+            <td [ngClass]="getDeadlineClass(data)">{{ data.deadline }}</td>
+            <td>{{ data.handlerName || '-' }}</td>
+            <td>{{ data.createdAt }}</td>
+            <td (click)="$event.stopPropagation()">
+              <a (click)="onView(data.id)">详情</a>
+              <ng-container *ngIf="canShowCorrection(data)">
+                <nz-divider nzType="vertical"></nz-divider>
+                <a (click)="onCorrection(data.id)">补正</a>
+              </ng-container>
+              <ng-container *ngIf="canShowApprove(data)">
+                <nz-divider nzType="vertical"></nz-divider>
+                <a (click)="onApprove(data.id)">办理</a>
+                <nz-divider nzType="vertical"></nz-divider>
+                <a style="color: #ff4d4f" (click)="onReject(data.id)">退回</a>
+              </ng-container>
+            </td>
+          </tr>
+        </tbody>
+        <ng-template #totalTemplate let-total>
+          共 {{ total }} 条
+        </ng-template>
+      </nz-table>
+    </nz-card>
+  </div>
+
+  <nz-modal
+    [(nzVisible)]="approveModalVisible"
+    nzTitle="办理确认"
+    (nzOnOk)="handleApproveOk()"
+    (nzOnCancel)="handleApproveCancel()"
+    [nzOkLoading]="approveLoading"
+    nzOkText="确认办理"
+    nzCancelText="取消">
+    <div *ngIf="approveModalVisible">
+      <p>确认办理选中的 <strong>{{ batchApproveIds.length }}</strong> 条申请？</p>
+      <div nz-form-item>
+        <label nz-form-label>备注</label>
+        <nz-form-control>
+          <textarea
+            nz-input
+            rows="3"
+            [(ngModel)]="approveRemark"
+            placeholder="请输入办理备注（可选）"></textarea>
+        </nz-form-control>
+      </div>
+    </div>
+  </nz-modal>
+
+  <nz-modal
+    [(nzVisible)]="rejectModalVisible"
+    nzTitle="退回申请"
+    (nzOnOk)="handleRejectOk()"
+    (nzOnCancel)="handleRejectCancel()"
+    [nzOkLoading]="rejectLoading"
+    nzOkText="确认退回"
+    nzCancelText="取消"
+    nzOkDanger>
+    <div *ngIf="rejectModalVisible">
+      <p>确认退回选中的 <strong>{{ batchRejectIds.length }}</strong> 条申请？</p>
+      <form nz-form [formGroup]="rejectForm">
+        <nz-form-item>
+          <nz-form-label nzRequired>退回方式</nz-form-label>
+          <nz-form-control>
+            <nz-radio-group formControlName="rejectType">
+              <label nz-radio nzValue="return_correction">退回补正</label>
+              <label nz-radio nzValue="return_refill">退回重填</label>
+            </nz-radio-group>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label nzRequired>退回原因</nz-form-label>
+          <nz-form-control
+            nzHasFeedback
+            [nzValidateStatus]="rejectForm.get('reason')?.dirty && rejectForm.get('reason')?.invalid ? 'error' : ''"
+            [nzErrorTip]="'请输入退回原因'">
+            <textarea
+              nz-input
+              rows="4"
+              formControlName="reason"
+              placeholder="请详细说明退回原因"></textarea>
+          </nz-form-control>
+        </nz-form-item>
+      </form>
+    </div>
+  </nz-modal>
+</div>

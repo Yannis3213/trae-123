@@ -1,0 +1,76 @@
+.application-create-container {
+  padding: 0;
+}
+
+.application-form {
+  padding: 24px;
+  background: #f0f2f5;
+  min-height: calc(100vh - 120px);
+}
+
+.section-card {
+  margin-bottom: 24px;
+}
+
+.section-card:last-child {
+  margin-bottom: 0;
+}
+
+.attachment-group {
+  margin-bottom: 20px;
+}
+
+.attachment-group:last-child {
+  margin-bottom: 0;
+}
+
+.attachment-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.85);
+}
+
+.correction-label {
+  color: #d4380d;
+}
+
+.correction-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  padding: 0 6px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  background: #fff2e8;
+  color: #fa8c16;
+  border: 1px solid #ffd591;
+  border-radius: 2px;
+  margin-left: 4px;
+}
+
+.correction-input {
+  border-color: #fa8c16 !important;
+  box-shadow: 0 0 0 2px rgba(250, 140, 22, 0.1);
+}
+
+.loading-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 400px;
+}
+
+::ng-deep .ant-input.correction-input,
+::ng-deep .ant-select.correction-input .ant-select-selector {
+  border-color: #fa8c16 !important;
+}
+
+::ng-deep .ant-input.correction-input:focus,
+::ng-deep .ant-select.correction-input .ant-select-selector:focus {
+  box-shadow: 0 0 0 2px rgba(250, 140, 22, 0.2);
+}

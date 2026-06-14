@@ -1,0 +1,682 @@
+<div class="application-detail-container" *ngIf="!loading && currentApplication; else loadingTpl">
+  <nz-page-header
+    [nzTitle]="currentApplication.applicationNo"
+    nzBackIcon
+    (nzBack)="onBack()">
+    <nz-page-header-subtitle>
+      <span class="priority-tag">
+        <nz-tag [nzColor]="getPriorityColor(currentApplication.priority)">
+          {{ getPriorityLabel(currentApplication.priority) }}优先级
+        </nz-tag>
+      </span>
+      <span style="margin-left: 12px;">
+        <nz-tag
+          [nzColor]="getStatusColor(currentApplication.status, currentApplication.isOverdue)"
+          class="status-tag-large">
+          {{ getStatusLabel(currentApplication.status) }}
+          <span *ngIf="getIsOverdue()" style="margin-left: 6px;">(超期)</span>
+        </nz-tag>
+      </span>
+    </nz-page-header-subtitle>
+    <nz-page-header-extra>
+      <button nz-button (click)="onBack()">返回列表</button>
+      <ng-container *ngIf="canShowCorrection()">
+        <button nz-button nzType="primary" (click)="openCorrectionModal()">
+          <i nz-icon nzType="edit"></i>补正
+        </button>
+      </ng-container>
+      <ng-container *ngIf="canShowApprove()">
+        <button nz-button nzType="primary" (click)="openApproveModal()">
+          <i nz-icon nzType="check"></i>办理
+        </button>
+      </ng-container>
+      <ng-container *ngIf="canShowReject()">
+        <button nz-button nzDanger (click)="openRejectModal()">
+          <i nz-icon nzType="close"></i>退回
+        </button>
+      </ng-container>
+    </nz-page-header-extra>
+  </nz-page-header>
+
+  <div class="content-wrapper">
+    <nz-tabset [(nzSelectedIndex)]="currentTabIndex" nzSize="large">
+      <nz-tab nzTitle="基本信息">
+        <div class="tab-content">
+          <nz-card nzTitle="基本信息" class="info-card" nzBordered>
+            <nz-descriptions nzBordered [nzColumn]="2">
+              <nz-descriptions-item nzTitle="申请单号">{{ currentApplication.applicationNo }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="项目名称">{{ currentApplication.projectName }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="外包单位">{{ currentApplication.outsourcingCompany }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="版本号">{{ currentApplication.versionNo }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="计划上线时间">{{ currentApplication.plannedLaunchTime }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="优先级">
+                <nz-tag [nzColor]="getPriorityColor(currentApplication.priority)">
+                  {{ getPriorityLabel(currentApplication.priority) }}
+                </nz-tag>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="截止时间" [nzSpan]="1">
+                <span [ngClass]="getDeadlineClass()">{{ currentApplication.deadline }}</span>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="状态" [nzSpan]="1">
+                <nz-tag [nzColor]="getStatusColor(currentApplication.status, currentApplication.isOverdue)">
+                  {{ getStatusLabel(currentApplication.status) }}
+                </nz-tag>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="必填附件清单" [nzSpan]="2">
+                <nz-tag
+                  *ngFor="let type of currentApplication.requiredAttachments"
+                  nzColor="blue"
+                  style="margin-right: 8px;">
+                  {{ getAttachmentTypeLabel(type) }}
+                </nz-tag>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="处理人" [nzSpan]="1">
+                {{ currentApplication.handlerName || '-' }}
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="发起人" [nzSpan]="1">
+                {{ currentApplication.createdByName }}
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="创建时间" [nzSpan]="1">
+                {{ currentApplication.createdAt }}
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="更新时间" [nzSpan]="1">
+                {{ currentApplication.updatedAt }}
+              </nz-descriptions-item>
+            </nz-descriptions>
+          </nz-card>
+
+          <nz-card nzTitle="版本发布" class="info-card" nzBordered>
+            <nz-descriptions nzBordered [nzColumn]="1">
+              <nz-descriptions-item nzTitle="变更内容">
+                <pre class="text-content">{{ currentApplication.changeContent }}</pre>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="测试报告说明">
+                <pre class="text-content">{{ currentApplication.testReportDescription }}</pre>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="风险评估">
+                <pre class="text-content">{{ currentApplication.riskAssessment }}</pre>
+              </nz-descriptions-item>
+            </nz-descriptions>
+          </nz-card>
+
+          <nz-card nzTitle="回滚预案" class="info-card" nzBordered>
+            <nz-descriptions nzBordered [nzColumn]="2">
+              <nz-descriptions-item nzTitle="回滚负责人">{{ currentApplication.rollbackOwner }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="回滚验证方式">{{ currentApplication.rollbackVerifyMethod }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="回滚步骤" [nzSpan]="2">
+                <pre class="text-content">{{ currentApplication.rollbackSteps }}</pre>
+              </nz-descriptions-item>
+            </nz-descriptions>
+          </nz-card>
+
+          <nz-card *ngIf="currentApplication.status === 'completed'" nzTitle="上线复盘" class="info-card" nzBordered>
+            <nz-descriptions nzBordered [nzColumn]="1">
+              <nz-descriptions-item nzTitle="遇到问题">
+                <pre class="text-content">{{ currentApplication.encounteredProblems || '-' }}</pre>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="解决方案">
+                <pre class="text-content">{{ currentApplication.solutions || '-' }}</pre>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="改进措施">
+                <pre class="text-content">{{ currentApplication.improvementMeasures || '-' }}</pre>
+              </nz-descriptions-item>
+            </nz-descriptions>
+          </nz-card>
+        </div>
+      </nz-tab>
+
+      <nz-tab nzTitle="附件材料">
+        <div class="tab-content">
+          <nz-card nzBordered>
+            <nz-alert
+              *ngIf="currentApplication.requiredAttachments.some(t => isMissingRequiredAttachment(t))"
+              nzType="warning"
+              nzShowIcon
+              nzTitle="存在缺失的必填附件"
+              [nzDescription]="missingAttachmentsDesc">
+              <ng-template #missingAttachmentsDesc>
+                <span *ngFor="let type of currentApplication.requiredAttachments; let last = last">
+                  <span *ngIf="isMissingRequiredAttachment(type)" style="color: #ff4d4f;">
+                    <i nz-icon nzType="exclamation-circle" nzTheme="fill" style="margin-right: 4px;"></i>
+                    {{ getAttachmentTypeLabel(type) }}<ng-container *ngIf="!last">、</ng-container>
+                  </span>
+                </span>
+              </ng-template>
+            </nz-alert>
+
+            <div class="filter-bar">
+              <nz-select
+                [(ngModel)]="attachmentFilterType"
+                (ngModelChange)="onAttachmentFilterChange()"
+                style="width: 200px;">
+                <nz-option *ngFor="let opt of attachmentTypeOptions" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+              </nz-select>
+            </div>
+
+            <nz-table
+              #attachmentTable
+              [nzData]="getFilteredAttachments()"
+              [nzFrontPagination]="false"
+              [nzShowPagination]="false">
+              <thead>
+                <tr>
+                  <th nzWidth="80px">类型</th>
+                  <th>附件名称</th>
+                  <th nzWidth="120px">上传人</th>
+                  <th nzWidth="180px">上传时间</th>
+                  <th nzWidth="150px">状态</th>
+                  <th nzWidth="100px">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let att of attachmentTable.data">
+                  <td>
+                    <span>
+                      {{ getAttachmentTypeLabel(att.type) }}
+                      <span *ngIf="isMissingRequiredAttachment(att.type)" style="color: #ff4d4f;">
+                        <i nz-icon nzType="exclamation-circle" nzTheme="fill" title="该类型必填附件缺失"></i>
+                      </span>
+                    </span>
+                  </td>
+                  <td>
+                    <a (click)="downloadAttachment(att)">{{ att.name }}</a>
+                    <nz-tag
+                      *ngIf="isRequiredAttachment(att.type)"
+                      nzColor="red"
+                      style="margin-left: 8px;">必填</nz-tag>
+                  </td>
+                  <td>{{ att.uploadedBy || '-' }}</td>
+                  <td>{{ att.uploadedAt || '-' }}</td>
+                  <td>
+                    <nz-tag nzColor="green">已上传</nz-tag>
+                  </td>
+                  <td>
+                    <a (click)="downloadAttachment(att)">下载</a>
+                  </td>
+                </tr>
+              </tbody>
+            </nz-table>
+
+            <nz-empty
+              *ngIf="getFilteredAttachments().length === 0"
+              nzNotFoundDescription="暂无附件"></nz-empty>
+          </nz-card>
+        </div>
+      </nz-tab>
+
+      <nz-tab nzTitle="办理流程">
+        <div class="tab-content">
+          <nz-card nzBordered>
+            <nz-timeline>
+              <nz-timeline-item
+                *ngFor="let record of currentApplication.processRecords"
+                [nzColor]="getActionColor(record.action)">
+                <nz-timeline-tick>
+                  <i nz-icon [nzType]="record.action === 'fail' ? 'close-circle' : (record.action === 'complete' ? 'check-circle' : 'clock-circle')"></i>
+                </nz-timeline-tick>
+                <nz-card nzSize="small" class="timeline-card">
+                  <div class="timeline-header">
+                    <span class="operator">
+                      <strong>{{ record.operatorName }}</strong>
+                    </span>
+                    <nz-tag [nzColor]="getActionColor(record.action)">
+                      {{ getActionLabel(record.action) }}
+                    </nz-tag>
+                    <span class="timeline-time">{{ record.createdAt }}</span>
+                  </div>
+                  <div class="timeline-body">
+                    <div *ngIf="record.prevStatus || record.nextStatus" class="status-flow">
+                      <span>状态：</span>
+                      <nz-tag *ngIf="record.prevStatus" [nzColor]="STATUS_COLORS[record.prevStatus]">
+                        {{ getStatusLabel(record.prevStatus) }}
+                      </nz-tag>
+                      <i nz-icon nzType="arrow-right" style="margin: 0 8px;"></i>
+                      <nz-tag *ngIf="record.nextStatus" [nzColor]="STATUS_COLORS[record.nextStatus]">
+                        {{ getStatusLabel(record.nextStatus) }}
+                      </nz-tag>
+                    </div>
+                    <div *ngIf="record.remark" class="remark">
+                      <span>备注：</span>{{ record.remark }}
+                    </div>
+                    <div *ngIf="record.failReason" class="fail-reason">
+                      <span style="color: #ff4d4f;"><i nz-icon nzType="warning" style="margin-right: 4px;"></i>失败原因：</span>
+                      <span style="color: #ff4d4f;">{{ record.failReason }}</span>
+                    </div>
+                  </div>
+                </nz-card>
+              </nz-timeline-item>
+            </nz-timeline>
+            <nz-empty
+              *ngIf="currentApplication.processRecords?.length === 0"
+              nzNotFoundDescription="暂无办理记录"></nz-empty>
+          </nz-card>
+        </div>
+      </nz-tab>
+
+      <nz-tab nzTitle="审计轨迹">
+        <div class="tab-content">
+          <nz-card nzBordered>
+            <nz-table
+              #auditTable
+              [nzData]="currentApplication.auditLogs"
+              [nzFrontPagination]="false"
+              [nzPageSize]="50"
+              [nzShowSizeChanger]="true">
+              <thead>
+                <tr>
+                  <th>操作时间</th>
+                  <th>操作人</th>
+                  <th>动作类型</th>
+                  <th>前状态</th>
+                  <th>后状态</th>
+                  <th>失败原因</th>
+                  <th>IP地址</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let log of auditTable.data">
+                  <td>{{ log.createdAt }}</td>
+                  <td>{{ log.operatorName }}</td>
+                  <td>
+                    <nz-tag [nzColor]="getActionColor(log.actionType)">
+                      {{ getActionLabel(log.actionType) }}
+                    </nz-tag>
+                  </td>
+                  <td>
+                    <nz-tag *ngIf="log.prevStatus" [nzColor]="STATUS_COLORS[log.prevStatus]">
+                      {{ getStatusLabel(log.prevStatus) }}
+                    </nz-tag>
+                    <span *ngIf="!log.prevStatus">-</span>
+                  </td>
+                  <td>
+                    <nz-tag *ngIf="log.nextStatus" [nzColor]="STATUS_COLORS[log.nextStatus]">
+                      {{ getStatusLabel(log.nextStatus) }}
+                    </nz-tag>
+                    <span *ngIf="!log.nextStatus">-</span>
+                  </td>
+                  <td>
+                    <span *ngIf="log.failReason" style="color: #ff4d4f;">{{ log.failReason }}</span>
+                    <span *ngIf="!log.failReason">-</span>
+                  </td>
+                  <td>{{ log.ipAddress || '-' }}</td>
+                </tr>
+              </tbody>
+            </nz-table>
+            <nz-empty
+              *ngIf="currentApplication.auditLogs?.length === 0"
+              nzNotFoundDescription="暂无审计日志"></nz-empty>
+          </nz-card>
+        </div>
+      </nz-tab>
+
+      <nz-tab nzTitle="批量结果" *ngIf="hasBatchInfo">
+        <div class="tab-content">
+          <nz-card *ngIf="currentApplication.batchImport" nzTitle="所属导入批次" class="info-card" nzBordered>
+            <nz-descriptions nzBordered [nzColumn]="2">
+              <nz-descriptions-item nzTitle="批次编号">
+                {{ currentApplication.batchImport.batchId }}
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="批次名称">
+                {{ currentApplication.batchImport.batchName }}
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="总条数">
+                {{ currentApplication.batchImport.totalCount }}
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="成功/失败">
+                <nz-tag nzColor="green">成功 {{ currentApplication.batchImport.successCount }}</nz-tag>
+                <nz-tag nzColor="red" style="margin-left: 8px;">失败 {{ currentApplication.batchImport.failCount }}</nz-tag>
+              </nz-descriptions-item>
+            </nz-descriptions>
+
+            <nz-divider nzText="导入结果明细"></nz-divider>
+            <nz-table
+              [nzData]="currentApplication.batchImport.items"
+              [nzFrontPagination]="false"
+              [nzShowPagination]="false"
+              nzSize="small">
+              <thead>
+                <tr>
+                  <th>行号</th>
+                  <th>申请单号</th>
+                  <th>项目名称</th>
+                  <th>结果</th>
+                  <th>错误信息</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let item of currentApplication.batchImport.items">
+                  <td>{{ item.rowIndex }}</td>
+                  <td>{{ item.applicationNo || '-' }}</td>
+                  <td>{{ item.projectName }}</td>
+                  <td>
+                    <nz-tag [nzColor]="item.success ? 'green' : 'red'">
+                      {{ item.success ? '成功' : '失败' }}
+                    </nz-tag>
+                  </td>
+                  <td>{{ item.errorMessage || '-' }}</td>
+                </tr>
+              </tbody>
+            </nz-table>
+          </nz-card>
+
+          <nz-card
+            *ngFor="let batch of currentApplication.batchProcesses"
+            [nzTitle]="'批量处理批次 - ' + getActionLabel(batch.action)"
+            class="info-card"
+            nzBordered>
+            <nz-descriptions nzBordered [nzColumn]="2">
+              <nz-descriptions-item nzTitle="批次编号">{{ batch.batchId }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="批次名称">{{ batch.batchName }}</nz-descriptions-item>
+              <nz-descriptions-item nzTitle="操作类型">
+                <nz-tag [nzColor]="getActionColor(batch.action)">
+                  {{ getActionLabel(batch.action) }}
+                </nz-tag>
+              </nz-descriptions-item>
+              <nz-descriptions-item nzTitle="成功/失败">
+                <nz-tag nzColor="green">成功 {{ batch.successCount }}</nz-tag>
+                <nz-tag nzColor="red" style="margin-left: 8px;">失败 {{ batch.failCount }}</nz-tag>
+              </nz-descriptions-item>
+            </nz-descriptions>
+
+            <nz-divider nzText="处理结果明细"></nz-divider>
+            <nz-table
+              [nzData]="batch.items"
+              [nzFrontPagination]="false"
+              [nzShowPagination]="false"
+              nzSize="small">
+              <thead>
+                <tr>
+                  <th>申请单号</th>
+                  <th>项目名称</th>
+                  <th>结果</th>
+                  <th>错误信息</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let item of batch.items">
+                  <td>
+                    <a (click)="router.navigate(['/application', item.applicationId])">
+                      {{ item.applicationNo }}
+                    </a>
+                  </td>
+                  <td>{{ item.projectName }}</td>
+                  <td>
+                    <nz-tag [nzColor]="item.success ? 'green' : 'red'">
+                      {{ item.success ? '成功' : '失败' }}
+                    </nz-tag>
+                  </td>
+                  <td>{{ item.errorMessage || '-' }}</td>
+                </tr>
+              </tbody>
+            </nz-table>
+          </nz-card>
+
+          <nz-card
+            *ngIf="!hasBatchInfo"
+            nzBordered
+            nzBodyStyle="text-align: center;">
+            <nz-empty nzNotFoundDescription="暂无批量结果信息"></nz-empty>
+          </nz-card>
+        </div>
+      </nz-tab>
+    </nz-tabset>
+  </div>
+
+  <nz-modal
+    [(nzVisible)]="approveModalVisible"
+    nzTitle="办理确认"
+    (nzOnOk)="handleApproveOk()"
+    (nzOnCancel)="handleApproveCancel()"
+    [nzOkLoading]="approveLoading"
+    nzOkText="确认办理"
+    nzCancelText="取消"
+    nzWidth="560px">
+    <div *ngIf="approveModalVisible">
+      <nz-alert
+        nzType="info"
+        nzShowIcon
+        nzMessage="办理后将提交进入下一流程"
+        style="margin-bottom: 16px;"></nz-alert>
+
+      <div class="section-block">
+        <h4 style="margin-bottom: 12px;">必填附件检查</h4>
+        <nz-list nzBordered nzSize="small">
+          <nz-list-item *ngFor="let item of attachmentCheckList">
+            <span>{{ item.label }}</span>
+            <nz-tag [nzColor]="item.uploaded ? 'green' : 'red'">
+              <i *ngIf="item.uploaded" nz-icon nzType="check"></i>
+              <i *ngIf="!item.uploaded" nz-icon nzType="close"></i>
+              {{ item.uploaded ? '已上传' : '缺少' }}
+            </nz-tag>
+          </nz-list-item>
+        </nz-list>
+      </div>
+
+      <div class="section-block" style="margin-top: 16px;">
+        <form nz-form [formGroup]="approveForm">
+          <nz-form-item>
+            <nz-form-label>办理备注</nz-form-label>
+            <nz-form-control>
+              <textarea
+                nz-input
+                rows="3"
+                formControlName="remark"
+                placeholder="请输入办理备注（可选）"></textarea>
+            </nz-form-control>
+          </nz-form-item>
+        </form>
+      </div>
+    </div>
+  </nz-modal>
+
+  <nz-modal
+    [(nzVisible)]="rejectModalVisible"
+    nzTitle="退回申请"
+    (nzOnOk)="handleRejectOk()"
+    (nzOnCancel)="handleRejectCancel()"
+    [nzOkLoading]="rejectLoading"
+    nzOkText="确认退回"
+    nzCancelText="取消"
+    nzOkDanger
+    nzWidth="560px">
+    <div *ngIf="rejectModalVisible">
+      <form nz-form [formGroup]="rejectForm">
+        <nz-form-item>
+          <nz-form-label nzRequired>退回方式</nz-form-label>
+          <nz-form-control>
+            <nz-radio-group formControlName="rejectType">
+              <label nz-radio nzValue="return_correction">退回补正（指定字段修改后重新提交）</label>
+              <label nz-radio nzValue="return_refill">退回重填（所有内容需要重新填写）</label>
+            </nz-radio-group>
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label nzRequired>
+            <span style="color: #ff4d4f;">*</span>退回原因
+          </nz-form-label>
+          <nz-form-control
+            nzHasFeedback
+            [nzValidateStatus]="rejectForm.get('reason')?.dirty && rejectForm.get('reason')?.invalid ? 'error' : ''"
+            [nzErrorTip]="'请输入退回原因'">
+            <textarea
+              nz-input
+              rows="5"
+              formControlName="reason"
+              placeholder="请详细说明退回原因"></textarea>
+          </nz-form-control>
+        </nz-form-item>
+      </form>
+    </div>
+  </nz-modal>
+
+  <nz-modal
+    [(nzVisible)]="correctionModalVisible"
+    nzTitle="补正申请"
+    (nzOnOk)="handleCorrectionOk()"
+    (nzOnCancel)="handleCorrectionCancel()"
+    [nzOkLoading]="correctionLoading"
+    nzOkText="提交补正"
+    nzCancelText="取消"
+    nzWidth="720px">
+    <div *ngIf="correctionModalVisible">
+      <nz-alert
+        nzType="warning"
+        nzShowIcon
+        nzMessage="请补正以下高亮标记的字段"
+        style="margin-bottom: 16px;"></nz-alert>
+
+      <form nz-form [formGroup]="correctionForm" class="correction-form">
+        <ng-container *ngIf="needCorrectionFields.includes('projectName')">
+          <nz-form-item>
+            <nz-form-label nzRequired>项目名称</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入项目名称'">
+              <input nz-input formControlName="projectName" class="correction-input" />
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('outsourcingCompany')">
+          <nz-form-item>
+            <nz-form-label nzRequired>外包单位</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入外包单位'">
+              <input nz-input formControlName="outsourcingCompany" class="correction-input" />
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('versionNo')">
+          <nz-form-item>
+            <nz-form-label nzRequired>版本号</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入版本号'">
+              <input nz-input formControlName="versionNo" class="correction-input" />
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('plannedLaunchTime')">
+          <nz-form-item>
+            <nz-form-label nzRequired>计划上线时间</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请选择计划上线时间'">
+              <nz-date-picker formControlName="plannedLaunchTime" class="correction-input" style="width: 100%;" nzShowTime></nz-date-picker>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('priority')">
+          <nz-form-item>
+            <nz-form-label nzRequired>优先级</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请选择优先级'">
+              <nz-select formControlName="priority" class="correction-input" style="width: 100%;">
+                <nz-option *ngFor="let opt of [
+                  {value: 'low', label: '低'},
+                  {value: 'medium', label: '中'},
+                  {value: 'high', label: '高'},
+                  {value: 'urgent', label: '紧急'}
+                ]" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+              </nz-select>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('deadline')">
+          <nz-form-item>
+            <nz-form-label nzRequired>截止时间</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请选择截止时间'">
+              <nz-date-picker formControlName="deadline" class="correction-input" style="width: 100%;" nzShowTime></nz-date-picker>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('requiredAttachments')">
+          <nz-form-item>
+            <nz-form-label nzRequired>必填附件清单</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请选择必填附件清单'">
+              <nz-select
+                formControlName="requiredAttachments"
+                nzMode="multiple"
+                class="correction-input"
+                style="width: 100%;">
+                <nz-option *ngFor="let opt of attachmentTypeOptions.slice(1)" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+              </nz-select>
+            </nz-form-control>
+          </nz-form-item>
+
+          <div class="attachment-section">
+            <h4 style="margin-bottom: 12px; color: #d4380d;">
+              <i nz-icon nzType="paper-clip" style="margin-right: 4px;"></i>
+              上传缺失的附件
+            </h4>
+            <div *ngFor="let type of correctionAttachmentTypeList" class="attachment-group">
+              <div class="attachment-group-title">
+                <span>{{ getAttachmentTypeLabel(type) }}</span>
+                <nz-tag
+                  *ngIf="correctionForm.value.requiredAttachments?.includes(type)"
+                  nzColor="red">必填</nz-tag>
+                <span *ngIf="!isAttachmentUploaded(type)" style="color: #ff4d4f; margin-left: 8px;">
+                  <i nz-icon nzType="exclamation-circle"></i> 缺失
+                </span>
+              </div>
+              <nz-upload
+                nzMultiple
+                [nzFileList]="correctionFileListMap[type]"
+                [nzBeforeUpload]="(file) => beforeCorrectionUpload(file, type)"
+                (nzRemove)="handleCorrectionRemove($event, type)">
+                <button nz-button nzType="dashed">
+                  <i nz-icon nzType="upload"></i>上传{{ getAttachmentTypeLabel(type) }}
+                </button>
+              </nz-upload>
+            </div>
+          </div>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('changeContent')">
+          <nz-form-item>
+            <nz-form-label nzRequired>变更内容</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入变更内容'">
+              <textarea nz-input rows="4" formControlName="changeContent" class="correction-input"></textarea>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('testReportDescription')">
+          <nz-form-item>
+            <nz-form-label nzRequired>测试报告说明</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入测试报告说明'">
+              <textarea nz-input rows="3" formControlName="testReportDescription" class="correction-input"></textarea>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('riskAssessment')">
+          <nz-form-item>
+            <nz-form-label nzRequired>风险评估</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入风险评估'">
+              <textarea nz-input rows="3" formControlName="riskAssessment" class="correction-input"></textarea>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('rollbackSteps')">
+          <nz-form-item>
+            <nz-form-label nzRequired>回滚步骤</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入回滚步骤'">
+              <textarea nz-input rows="4" formControlName="rollbackSteps" class="correction-input"></textarea>
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('rollbackOwner')">
+          <nz-form-item>
+            <nz-form-label nzRequired>回滚负责人</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入回滚负责人'">
+              <input nz-input formControlName="rollbackOwner" class="correction-input" />
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+        <ng-container *ngIf="needCorrectionFields.includes('rollbackVerifyMethod')">
+          <nz-form-item>
+            <nz-form-label nzRequired>回滚验证方式</nz-form-label>
+            <nz-form-control nzHasFeedback [nzErrorTip]="'请输入回滚验证方式'">
+              <input nz-input formControlName="rollbackVerifyMethod" class="correction-input" />
+            </nz-form-control>
+          </nz-form-item>
+        </ng-container>
+      </form>
+    </div>
+  </nz-modal>
+</div>
+
+<ng-template #loadingTpl>
+  <div class="loading-wrapper">
+    <nz-spin nzSize="large"></nz-spin>
+  </div>
+</ng-template>

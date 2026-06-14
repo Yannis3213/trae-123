@@ -1,0 +1,231 @@
+<div class="batch-import-container">
+  <nz-alert
+    *ngIf="!canAccess"
+    nzType="error"
+    nzMessage="权限不足"
+    nzDescription="当前用户角色无权访问批量导入功能，仅 registrar 角色可见。"
+    nzShowIcon
+    style="margin-bottom: 16px;"
+  ></nz-alert>
+
+  <ng-container *ngIf="canAccess">
+    <nz-tabset [nzTabIndex]="activeTabIndex" (nzSelectedIndexChange)="activeTabIndex = $event">
+      <nz-tab nzTitle="在线导入">
+        <div class="section">
+          <div class="action-bar">
+            <div class="upload-area">
+              <nz-upload
+                nzType="select"
+                [nzMultiple]="false"
+                nzAccept=".xlsx,.xls,.csv"
+                [nzBeforeUpload]="beforeUpload"
+                [nzCustomRequest]="customRequest"
+                (nzChange)="handleChange"
+                [nzFileList]="fileList"
+                [nzDisabled]="uploading"
+              >
+                <button nz-button nzType="primary" [nzLoading]="uploading">
+                  <i nz-icon nzType="upload"></i>
+                  {{ uploading ? '上传中...' : '选择文件上传' }}
+                </button>
+                <ng-template #nzTip>
+                  <div class="ant-upload__tip">
+                    支持 .xlsx/.xls/.csv 格式，单文件不超过10MB
+                  </div>
+                </ng-template>
+              </nz-upload>
+
+              <nz-progress
+                *ngIf="uploading"
+                [nzPercent]="uploadPercent"
+                [nzShowInfo]="true"
+                style="margin-top: 16px; width: 300px;"
+              ></nz-progress>
+            </div>
+
+            <button nz-button nzType="default" (click)="downloadTemplate()">
+              <i nz-icon nzType="download"></i>
+              下载导入模板
+            </button>
+          </div>
+        </div>
+
+        <div *ngIf="importResult" class="section result-section">
+          <nz-card nzTitle="批次信息" class="info-card">
+            <div nz-row [nzGutter]="24">
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">批次号：</span>{{ importResult.batchNo }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">来源文件：</span>{{ importResult.sourceFile }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">导入时间：</span>{{ importResult.importTime }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">导入人：</span>{{ importResult.operator }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">导入总数：</span>
+                  <nz-tag nzColor="blue">{{ importResult.totalCount }}</nz-tag>
+                </div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item">
+                  <span class="label">成功/失败：</span>
+                  <nz-tag nzColor="green">{{ importResult.successCount }} 成功</nz-tag>
+                  <nz-tag nzColor="red" style="margin-left: 8px;">{{ importResult.failureCount }} 失败</nz-tag>
+                </div>
+              </div>
+            </div>
+          </nz-card>
+
+          <nz-card nzTitle="差异摘要" class="summary-card" style="margin-top: 16px;">
+            <div nz-row [nzGutter]="24">
+              <div nz-col [nzSpan]="8">
+                <nz-statistic
+                  [nzValue]="importResult.summary.duplicateBlocked"
+                  nzTitle="重复回填拦截数"
+                  [nzValueStyle]="{ color: '#f5222d' }"
+                ></nz-statistic>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <nz-statistic
+                  [nzValue]="importResult.summary.onlineOfflineConflict"
+                  nzTitle="线上线下冲突数"
+                  [nzValueStyle]="{ color: '#f5222d' }"
+                ></nz-statistic>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <nz-statistic
+                  [nzValue]="importResult.summary.overrideBlocked"
+                  nzTitle="覆盖请求拦截数"
+                  [nzValueStyle]="{ color: '#f5222d' }"
+                ></nz-statistic>
+              </div>
+            </div>
+          </nz-card>
+
+          <nz-card nzTitle="逐条结果" style="margin-top: 16px;">
+            <nz-table
+              #importResultTable
+              [nzData]="importResult.items"
+              [nzPageSize]="10"
+              [nzScroll]="{ x: '1000px' }"
+              nzBordered
+            >
+              <thead>
+                <tr>
+                  <th nzWidth="80px">行号</th>
+                  <th nzWidth="180px">申请单号</th>
+                  <th>项目名称</th>
+                  <th nzWidth="120px">是否成功</th>
+                  <th nzWidth="120px">冲突类型</th>
+                  <th>失败原因</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let item of importResultTable.data">
+                  <td>{{ item.rowNo }}</td>
+                  <td>{{ item.applicationNo }}</td>
+                  <td>{{ item.projectName }}</td>
+                  <td>
+                    <nz-badge
+                      [nzStatus]="item.success ? 'success' : 'error'"
+                      [nzText]="item.success ? '成功' : '失败'"
+                    ></nz-badge>
+                  </td>
+                  <td>{{ getConflictTypeText(item.conflictType) }}</td>
+                  <td [style.color]="item.failureReason ? '#f5222d' : 'inherit'">
+                    {{ item.failureReason || '-' }}
+                  </td>
+                </tr>
+              </tbody>
+            </nz-table>
+          </nz-card>
+        </div>
+      </nz-tab>
+
+      <nz-tab nzTitle="离线台账">
+        <nz-table
+          #offlineTable
+          [nzData]="offlineLedgerList"
+          [nzPageSize]="10"
+          nzBordered
+        >
+          <thead>
+            <tr>
+              <th>批次号</th>
+              <th>来源文件</th>
+              <th>总数/成功/失败</th>
+              <th>导入人</th>
+              <th>导入时间</th>
+              <th nzWidth="120px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let record of offlineTable.data">
+              <td>{{ record.batchNo }}</td>
+              <td>{{ record.source }}</td>
+              <td>
+                <nz-tag nzColor="blue">{{ record.totalCount }}</nz-tag>
+                <nz-tag nzColor="green" style="margin-left: 4px;">{{ record.successCount }}</nz-tag>
+                <nz-tag nzColor="red" style="margin-left: 4px;">{{ record.failureCount }}</nz-tag>
+              </td>
+              <td>{{ record.operator }}</td>
+              <td>{{ record.importTime }}</td>
+              <td>
+                <a (click)="viewDetail(record)">查看明细</a>
+              </td>
+            </tr>
+          </tbody>
+        </nz-table>
+      </nz-tab>
+    </nz-tabset>
+
+    <nz-modal
+      [(nzVisible)]="detailVisible"
+      nzTitle="{{ detailTitle }}"
+      (nzOnCancel)="closeDetail"
+      nzWidth="90%"
+      [nzFooter]="null"
+    >
+      <ng-container *nzModalContent>
+        <nz-table
+          #detailTable
+          [nzData]="detailData"
+          [nzPageSize]="10"
+          nzBordered
+        >
+          <thead>
+            <tr>
+              <th nzWidth="80px">行号</th>
+              <th nzWidth="180px">申请单号</th>
+              <th>项目名称</th>
+              <th nzWidth="120px">是否成功</th>
+              <th nzWidth="120px">冲突类型</th>
+              <th>失败原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of detailTable.data">
+              <td>{{ item.rowNo }}</td>
+              <td>{{ item.applicationNo }}</td>
+              <td>{{ item.projectName }}</td>
+              <td>
+                <nz-badge
+                  [nzStatus]="item.success ? 'success' : 'error'"
+                  [nzText]="item.success ? '成功' : '失败'"
+                ></nz-badge>
+              </td>
+              <td>{{ getConflictTypeText(item.conflictType) }}</td>
+              <td [style.color]="item.failureReason ? '#f5222d' : 'inherit'">
+                {{ item.failureReason || '-' }}
+              </td>
+            </tr>
+          </tbody>
+        </nz-table>
+      </ng-container>
+    </nz-modal>
+  </ng-container>
+</div>

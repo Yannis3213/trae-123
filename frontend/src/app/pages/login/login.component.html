@@ -1,0 +1,82 @@
+<div class="login-wrap">
+  <div class="login-container">
+    <div class="login-left">
+      <div class="brand">
+        <div class="logo">🚀</div>
+        <h1>发布管理系统</h1>
+        <p class="subtitle">Release Application Management Platform</p>
+      </div>
+      <div class="features">
+        <div class="feature-item">
+          <span nz-icon nzType="audit" nzTheme="outline"></span>
+          <div>
+            <h4>全流程审核</h4>
+            <p>多级审批，规范发布流程</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <span nz-icon nzType="team" nzTheme="outline"></span>
+          <div>
+            <h4>角色权限</h4>
+            <p>精细化权限控制</p>
+          </div>
+        </div>
+        <div class="feature-item">
+          <span nz-icon nzType="file-excel" nzTheme="outline"></span>
+          <div>
+            <h4>批量导入导出</h4>
+            <p>高效数据管理</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="login-right">
+      <div class="form-wrap">
+        <h2 class="form-title">用户登录</h2>
+        <form nz-form [formGroup]="loginForm" (ngSubmit)="submit()" novalidate>
+          <nz-form-item>
+            <nz-form-label [nzSpan]="24" nzFor="username">用户名</nz-form-label>
+            <nz-form-control [nzSpan]="24" nzErrorTip="请输入用户名">
+              <nz-input-group nzPrefixIcon="user">
+                <input formControlName="username" nz-input placeholder="请输入用户名" id="username" name="username" />
+              </nz-input-group>
+            </nz-form-control>
+          </nz-form-item>
+          <nz-form-item>
+            <nz-form-label [nzSpan]="24" nzFor="password">密码</nz-form-label>
+            <nz-form-control [nzSpan]="24" nzErrorTip="密码至少6位">
+              <nz-input-group nzPrefixIcon="lock">
+                <input formControlName="password" nz-input type="password" placeholder="请输入密码" id="password" name="password" />
+              </nz-input-group>
+            </nz-form-control>
+          </nz-form-item>
+          <button nz-button nzType="primary" nzBlock [nzLoading]="loading" type="submit" class="login-btn">
+            登录
+          </button>
+        </form>
+
+        <div class="demo-section">
+          <div class="demo-title">
+            <span nz-icon nzType="experiment"></span>
+            演示账号（点击快速登录）
+          </div>
+          <div class="demo-grid">
+            <button
+              *ngFor="let acc of demoAccounts"
+              nz-button
+              nzSize="small"
+              type="button"
+              class="demo-btn"
+              (click)="quickLogin(acc.username, acc.password)"
+            >
+              <span class="demo-role">{{ roleDisplayNames[acc.role] }}</span>
+              <span class="demo-name">{{ acc.name }}</span>
+            </button>
+          </div>
+          <div class="demo-hint">默认密码：123456</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,104 @@
+<nz-layout class="app-layout">
+  <nz-sider
+    nzCollapsible
+    [(nzCollapsed)]="collapsed"
+    nzBreakpoint="lg"
+    [nzCollapsedWidth]="68"
+    nzTheme="dark"
+    class="app-sider"
+  >
+    <div class="logo-wrap">
+      <div class="logo-inner">
+        <span class="logo-icon">🚀</span>
+        <span *ngIf="!collapsed" class="logo-text">发布管理</span>
+      </div>
+    </div>
+    <ul nz-menu nzTheme="dark" nzMode="inline" [nzInlineCollapsed]="collapsed" nzRouterLinkActive="active-link">
+      <ng-container *ngFor="let menu of menus">
+        <li
+          nz-menu-item
+          nzMatchRouter
+          nzMatchRouterExact
+          (click)="collapsed = false"
+        >
+          <span nz-icon [nzType]="menu.icon"></span>
+          <span>{{ menu.title }}</span>
+          <a [routerLink]="menu.route" class="menu-router"></a>
+        </li>
+      </ng-container>
+    </ul>
+  </nz-sider>
+
+  <nz-layout>
+    <nz-header class="app-header">
+      <div class="header-left">
+        <button
+          nz-button
+          nzType="text"
+          (click)="collapsed = !collapsed"
+          class="collapse-btn"
+          nz-tooltip
+          nzTooltipTitle="收起/展开菜单"
+        >
+          <span nz-icon [nzType]="collapsed ? 'menu-unfold' : 'menu-fold'"></span>
+        </button>
+        <div class="breadcrumb-area">
+          <nz-breadcrumb>
+            <nz-breadcrumb-item>
+              <span nz-icon nzType="home" style="margin-right:4px;"></span>首页
+            </nz-breadcrumb-item>
+          </nz-breadcrumb>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <div class="date-display">
+          <span nz-icon nzType="calendar"></span>
+          {{ today | date: 'yyyy-MM-dd EEEE' }}
+        </div>
+
+        <nz-dropdown nzPlacement="bottomRight">
+          <div class="user-info" nz-dropdown>
+            <nz-avatar [nzSize]="32" nzIcon="user" class="user-avatar" [style.background]="'#1677ff'"></nz-avatar>
+            <div class="user-text">
+              <div class="user-name">{{ user?.name || '未登录' }}</div>
+              <div class="user-role">{{ user ? roleDisplayNames[user.role] : '-' }}</div>
+            </div>
+            <span nz-icon nzType="down" class="down-arrow"></span>
+          </div>
+          <ul nz-menu>
+            <li nz-menu-divider></li>
+            <li nz-submenu [nzTitle]="'切换角色'">
+              <ul>
+                <ng-container *ngFor="let acc of demoAccounts; index as i">
+                  <li
+                    nz-menu-item
+                    (click)="handleSwitchRole(i)"
+                    [nzDisabled]="user?.username === acc.username"
+                  >
+                    <span nz-icon nzType="user-switch" *ngIf="user?.username !== acc.username" style="margin-right:6px;"></span>
+                    <span nz-icon nzType="check" *ngIf="user?.username === acc.username" style="margin-right:6px;color:#52c41a;"></span>
+                    {{ roleDisplayNames[acc.role] }} - {{ acc.name }}
+                  </li>
+                </ng-container>
+              </ul>
+            </li>
+            <li nz-menu-divider></li>
+            <li nz-menu-item (click)="logout()">
+              <span nz-icon nzType="logout" style="margin-right:6px;"></span>
+              退出登录
+            </li>
+          </ul>
+        </nz-dropdown>
+      </div>
+    </nz-header>
+
+    <nz-content class="app-content">
+      <router-outlet></router-outlet>
+    </nz-content>
+
+    <nz-footer class="app-footer">
+      Release Application Management Platform ©{{ today.getFullYear() }} - 版本管理与发布审核系统
+    </nz-footer>
+  </nz-layout>
+</nz-layout>

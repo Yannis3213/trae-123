@@ -1,0 +1,72 @@
+.application-list-container {
+  background: #f0f2f5;
+  min-height: calc(100vh - 64px);
+}
+
+.content-wrapper {
+  padding: 24px;
+}
+
+.filter-card {
+  margin-bottom: 16px;
+}
+
+.filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.filter-form nz-form-item {
+  margin-bottom: 8px;
+}
+
+.batch-card {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+}
+
+.batch-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.batch-btns {
+  display: flex;
+  gap: 12px;
+}
+
+.table-card {
+  margin-bottom: 24px;
+}
+
+.data-row {
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.data-row:hover {
+  background-color: #fafafa;
+}
+
+.checkbox-col {
+  padding-left: 16px !important;
+}
+
+.overdue-text {
+  color: #ff4d4f;
+  font-weight: 500;
+}
+
+::ng-deep .ant-table-tbody > tr > td {
+  padding: 12px 16px;
+}
+
+::ng-deep .ant-tabs {
+  background: #fff;
+  padding: 0 16px;
+  border-radius: 4px;
+  margin-bottom: 16px;
+}

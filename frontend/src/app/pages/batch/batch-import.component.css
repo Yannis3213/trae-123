@@ -1,0 +1,62 @@
+.batch-import-container {
+  padding: 24px;
+  background: #fff;
+  min-height: 100vh;
+}
+
+.section {
+  margin-bottom: 24px;
+}
+
+.action-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.upload-area {
+  flex: 1;
+  min-width: 300px;
+}
+
+.result-section {
+  animation: fadeIn 0.3s ease-in;
+}
+
+.info-card .info-item {
+  padding: 8px 0;
+  font-size: 14px;
+}
+
+.info-card .label {
+  color: #8c8c8c;
+  margin-right: 8px;
+}
+
+.summary-card {
+  text-align: center;
+}
+
+.summary-card .ant-statistic-content {
+  font-size: 28px !important;
+  font-weight: 600;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ant-upload__tip {
+  color: #666;
+  font-size: 12px;
+  margin-top: 8px;
+}

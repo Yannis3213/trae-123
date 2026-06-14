@@ -1,0 +1,198 @@
+<div class="dashboard-wrap" [class.loading]="loading">
+  <div class="welcome-bar" *ngIf="user">
+    <div class="welcome-info">
+      <h2>
+        你好，<span class="user-name">{{ user.name }}</span>
+        <nz-tag [nzColor]="'blue'" class="role-tag">
+          <span nz-icon nzType="safety-certificate" style="margin-right:4px;"></span>
+          {{ statusDisplayNames ? '' : '' }}{{ user.roleInfo?.name || '' }}
+        </nz-tag>
+      </h2>
+      <p class="welcome-sub">欢迎回到发布管理系统，您有 <b>{{ stats?.pendingMine || 0 }}</b> 条待处理事项</p>
+    </div>
+    <div class="welcome-actions">
+      <button nz-button nzType="primary" (click)="goList()" *ngIf="stats && stats.pendingMine > 0">
+        <span nz-icon nzType="rocket" style="margin-right:6px;"></span>立即处理
+      </button>
+      <button nz-button (click)="loadData()">
+        <span nz-icon nzType="reload" [nzSpin]="loading" style="margin-right:6px;"></span>刷新
+      </button>
+    </div>
+  </div>
+
+  <div class="stat-grid">
+    <div
+      class="stat-card"
+      *ngFor="let card of statCards"
+      [style.borderLeftColor]="card.border"
+      (click)="card.title !== '超期数' ? goList() : goList('overdue')"
+    >
+      <div class="stat-icon" [style.background]="card.bg" [style.color]="card.color">
+        <span nz-icon [nzType]="card.icon" nzTheme="outline"></span>
+      </div>
+      <div class="stat-body">
+        <div class="stat-title">{{ card.title }}</div>
+        <div class="stat-value" [style.color]="card.color">{{ card.value }}</div>
+      </div>
+      <span class="stat-arrow" nz-icon nzType="right" nzTheme="outline"></span>
+    </div>
+  </div>
+
+  <div class="row-grid">
+    <div class="col-main">
+      <nz-card class="dashboard-card" nzBorderless>
+        <nz-card-tab>
+          <nz-tabset nzSize="small">
+            <nz-tab nzTitle="项目助理队列"></nz-tab>
+          </nz-tabset>
+        </nz-card-tab>
+        <ng-container *ngIf="stats && stats.pmAssistantQueue.length; else emptyTpl">
+          <nz-table [nzData]="stats.pmAssistantQueue" [nzSize]="'small'" [nzShowPagination]="false" nzTableLayout="fixed">
+            <thead>
+              <tr>
+                <th style="width:180px;">申请编号</th>
+                <th>项目名称</th>
+                <th style="width:120px;">优先级</th>
+                <th style="width:140px;">截止日期</th>
+                <th style="width:100px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let item of stats.pmAssistantQueue">
+                <td class="no-cell">{{ item.applyNo }}</td>
+                <td class="ellipsis" [nzTitle]="item.projectName">{{ item.projectName }}</td>
+                <td>
+                  <span class="priority-tag {{ getPriorityTagClass(item.priority) }}">
+                    {{ priorityDisplayNames[item.priority] || item.priority }}
+                  </span>
+                </td>
+                <td class="{{ item.isOverdue ? 'overdue' : '' }}">{{ formatDate(item.deadline) }}</td>
+                <td>
+                  <a (click)="goDetail(item.id)">查看</a>
+                </td>
+              </tr>
+            </tbody>
+          </nz-table>
+        </ng-container>
+      </nz-card>
+
+      <nz-card class="dashboard-card" nzBorderless>
+        <nz-card-tab>
+          <nz-tabset nzSize="small">
+            <nz-tab nzTitle="开发负责人队列"></nz-tab>
+          </nz-tabset>
+        </nz-card-tab>
+        <ng-container *ngIf="stats && stats.devLeadQueue.length; else emptyTpl">
+          <nz-table [nzData]="stats.devLeadQueue" [nzSize]="'small'" [nzShowPagination]="false" nzTableLayout="fixed">
+            <thead>
+              <tr>
+                <th style="width:180px;">申请编号</th>
+                <th>项目名称</th>
+                <th style="width:120px;">优先级</th>
+                <th style="width:140px;">截止日期</th>
+                <th style="width:100px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let item of stats.devLeadQueue">
+                <td class="no-cell">{{ item.applyNo }}</td>
+                <td class="ellipsis" [nzTitle]="item.projectName">{{ item.projectName }}</td>
+                <td>
+                  <span class="priority-tag {{ getPriorityTagClass(item.priority) }}">
+                    {{ priorityDisplayNames[item.priority] || item.priority }}
+                  </span>
+                </td>
+                <td class="{{ item.isOverdue ? 'overdue' : '' }}">{{ formatDate(item.deadline) }}</td>
+                <td>
+                  <a (click)="goDetail(item.id)">查看</a>
+                </td>
+              </tr>
+            </tbody>
+          </nz-table>
+        </ng-container>
+      </nz-card>
+
+      <nz-card class="dashboard-card" nzBorderless>
+        <nz-card-tab>
+          <nz-tabset nzSize="small">
+            <nz-tab nzTitle="交付经理队列"></nz-tab>
+          </nz-tabset>
+        </nz-card-tab>
+        <ng-container *ngIf="stats && stats.deliveryMgrQueue.length; else emptyTpl">
+          <nz-table [nzData]="stats.deliveryMgrQueue" [nzSize]="'small'" [nzShowPagination]="false" nzTableLayout="fixed">
+            <thead>
+              <tr>
+                <th style="width:180px;">申请编号</th>
+                <th>项目名称</th>
+                <th style="width:120px;">优先级</th>
+                <th style="width:140px;">截止日期</th>
+                <th style="width:100px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let item of stats.deliveryMgrQueue">
+                <td class="no-cell">{{ item.applyNo }}</td>
+                <td class="ellipsis" [nzTitle]="item.projectName">{{ item.projectName }}</td>
+                <td>
+                  <span class="priority-tag {{ getPriorityTagClass(item.priority) }}">
+                    {{ priorityDisplayNames[item.priority] || item.priority }}
+                  </span>
+                </td>
+                <td class="{{ item.isOverdue ? 'overdue' : '' }}">{{ formatDate(item.deadline) }}</td>
+                <td>
+                  <a (click)="goDetail(item.id)">查看</a>
+                </td>
+              </tr>
+            </tbody>
+          </nz-table>
+        </ng-container>
+      </nz-card>
+    </div>
+
+    <div class="col-side">
+      <nz-card class="dashboard-card" nzTitle="状态分布" nzBorderless>
+        <ng-container *ngIf="stats && stats.statusDistribution.length; else emptyTpl">
+          <div class="dist-header">
+            <span>共 <b>{{ statusDistributionTotal }}</b> 条申请</span>
+          </div>
+          <ul class="dist-list">
+            <li *ngFor="let s of stats.statusDistribution" class="dist-item" *ngIf="s.count > 0">
+              <div class="dist-top">
+                <span class="dist-name">{{ s.name }}</span>
+                <span class="dist-count">{{ s.count }} 条 ({{ getStatusPercent(s.count) }}%)</span>
+              </div>
+              <div class="dist-bar-wrap">
+                <div class="dist-bar" [style.width.%]="getStatusPercent(s.count)" [style.background]="barColor(s.status)"></div>
+              </div>
+            </li>
+          </ul>
+        </ng-container>
+      </nz-card>
+
+      <nz-card class="dashboard-card" nzTitle="快捷操作" nzBorderless>
+        <div class="quick-grid">
+          <button class="quick-btn" nz-button (click)="goList()">
+            <span nz-icon nzType="file-search"></span>
+            <span>申请列表</span>
+          </button>
+          <button class="quick-btn" nz-button (click)="router.navigate(['/applications/new'])" *ngIf="user?.role === 'registrar'">
+            <span nz-icon nzType="plus-circle"></span>
+            <span>新建申请</span>
+          </button>
+          <button class="quick-btn" nz-button (click)="router.navigate(['/audit'])">
+            <span nz-icon nzType="audit"></span>
+            <span>审计查询</span>
+          </button>
+          <button class="quick-btn" nz-button (click)="router.navigate(['/export'])">
+            <span nz-icon nzType="export"></span>
+            <span>数据导出</span>
+          </button>
+        </div>
+      </nz-card>
+    </div>
+  </div>
+
+  <ng-template #emptyTpl>
+    <nz-empty [nzNotFoundImage]="'simple'" nzNotFoundContent="暂无数据"></nz-empty>
+  </ng-template>
+</div>

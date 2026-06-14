@@ -1,0 +1,65 @@
+.batch-process-container {
+  padding: 24px;
+  background: #fff;
+  min-height: 100vh;
+}
+
+.section {
+  margin-bottom: 24px;
+}
+
+.select-section {
+  margin-bottom: 24px;
+}
+
+.selected-summary {
+  margin-top: 16px;
+  padding: 12px;
+  background: #fafafa;
+  border-radius: 4px;
+  border: 1px dashed #d9d9d9;
+}
+
+.summary-header {
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.summary-header .count {
+  font-weight: 500;
+}
+
+.selected-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.operation-section {
+  margin-bottom: 24px;
+}
+
+.result-section {
+  animation: fadeIn 0.3s ease-in;
+}
+
+.info-item {
+  padding: 8px 0;
+  font-size: 14px;
+}
+
+.info-item .label {
+  color: #8c8c8c;
+  margin-right: 8px;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

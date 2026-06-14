@@ -1,0 +1,231 @@
+<div class="audit-list-container">
+  <nz-alert
+    *ngIf="!canAccess"
+    nzType="error"
+    nzMessage="请先登录"
+    nzDescription="审计查询功能需要登录后使用。"
+    nzShowIcon
+    style="margin-bottom: 16px;"
+  ></nz-alert>
+
+  <ng-container *ngIf="canAccess">
+    <nz-card class="filter-card">
+      <form nz-form [nzLayout]="'inline'">
+        <div nz-row [nzGutter]="[16, 16]">
+          <div nz-col [nzSpan]="6">
+            <nz-form-item>
+              <nz-form-label>申请单号</nz-form-label>
+              <nz-form-control>
+                <input
+                  nz-input
+                  placeholder="输入申请单号"
+                  [(ngModel)]="filterForm.applicationNo"
+                  name="applicationNo"
+                />
+              </nz-form-control>
+            </nz-form-item>
+          </div>
+          <div nz-col [nzSpan]="6">
+            <nz-form-item>
+              <nz-form-label>项目名称</nz-form-label>
+              <nz-form-control>
+                <input
+                  nz-input
+                  placeholder="模糊搜索项目名称"
+                  [(ngModel)]="filterForm.projectName"
+                  name="projectName"
+                />
+              </nz-form-control>
+            </nz-form-item>
+          </div>
+          <div nz-col [nzSpan]="6">
+            <nz-form-item>
+              <nz-form-label>操作人</nz-form-label>
+              <nz-form-control>
+                <nz-select
+                  style="width: 100%"
+                  nzAllowClear
+                  nzPlaceHolder="选择操作人"
+                  [(ngModel)]="filterForm.operator"
+                  name="operator"
+                >
+                  <nz-option
+                    *ngFor="let opt of operatorOptions"
+                    [nzLabel]="opt.label"
+                    [nzValue]="opt.value"
+                  ></nz-option>
+                </nz-select>
+              </nz-form-control>
+            </nz-form-item>
+          </div>
+          <div nz-col [nzSpan]="6">
+            <nz-form-item>
+              <nz-form-label>动作类型</nz-form-label>
+              <nz-form-control>
+                <nz-select
+                  style="width: 100%"
+                  nzAllowClear
+                  nzPlaceHolder="选择动作类型"
+                  [(ngModel)]="filterForm.actionType"
+                  name="actionType"
+                >
+                  <nz-option
+                    *ngFor="let opt of actionTypeOptions"
+                    [nzLabel]="opt.label"
+                    [nzValue]="opt.value"
+                  ></nz-option>
+                </nz-select>
+              </nz-form-control>
+            </nz-form-item>
+          </div>
+          <div nz-col [nzSpan]="12">
+            <nz-form-item>
+              <nz-form-label>操作时间范围</nz-form-label>
+              <nz-form-control>
+                <nz-range-picker
+                  style="width: 100%"
+                  [(ngModel)]="filterForm.dateRange"
+                  name="dateRange"
+                ></nz-range-picker>
+              </nz-form-control>
+            </nz-form-item>
+          </div>
+          <div nz-col [nzSpan]="12" style="text-align: right;">
+            <button nz-button nzType="default" (click)="resetFilter()">
+              <i nz-icon nzType="reload"></i>
+              重置
+            </button>
+            <button
+              nz-button
+              nzType="primary"
+              (click)="applyFilter()"
+              style="margin-left: 8px;"
+            >
+              <i nz-icon nzType="search"></i>
+              查询
+            </button>
+          </div>
+        </div>
+      </form>
+    </nz-card>
+
+    <nz-card style="margin-top: 16px;">
+      <nz-table
+        #auditTable
+        [nzData]="filteredData"
+        [nzLoading]="loading"
+        [nzPageIndex]="pageIndex"
+        [nzPageSize]="pageSize"
+        [nzTotal]="total"
+        [(nzPageIndex)]="pageIndex"
+        [(nzPageSize)]="pageSize"
+        nzBordered
+        [nzScroll]="{ x: '1200px' }"
+      >
+        <thead>
+          <tr>
+            <th nzWidth="170px">操作时间</th>
+            <th nzWidth="100px">操作人</th>
+            <th nzWidth="110px">动作类型</th>
+            <th nzWidth="160px">关联申请单号</th>
+            <th nzWidth="100px">前状态</th>
+            <th nzWidth="100px">后状态</th>
+            <th>失败原因</th>
+            <th nzWidth="140px">IP地址</th>
+            <th nzWidth="100px">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let data of auditTable.data">
+            <td>{{ data.operateTime }}</td>
+            <td>{{ data.operator }}</td>
+            <td>
+              <nz-tag [nzColor]="getActionTypeColor(data.actionType)">
+                {{ getActionTypeText(data.actionType) }}
+              </nz-tag>
+            </td>
+            <td>
+              <a (click)="goToApplicationDetail(data.applicationNo)" style="color: #1890ff;">
+                {{ data.applicationNo }}
+              </a>
+            </td>
+            <td>{{ data.beforeStatus || '-' }}</td>
+            <td>{{ data.afterStatus || '-' }}</td>
+            <td [style.color]="data.failureReason ? '#f5222d' : 'inherit'">
+              {{ data.failureReason || '-' }}
+            </td>
+            <td>
+              <code style="background: #f5f5f5; padding: 2px 6px; border-radius: 3px;">
+                {{ data.ipAddress }}
+              </code>
+            </td>
+            <td>
+              <a (click)="openDetail(data)">详情</a>
+            </td>
+          </tr>
+        </tbody>
+      </nz-table>
+    </nz-card>
+
+    <nz-modal
+      [(nzVisible)]="detailVisible"
+      nzTitle="审计详情"
+      (nzOnCancel)="closeDetail()"
+      nzWidth="85%"
+      nzOkText="关闭"
+      (nzOnOk)="closeDetail()"
+    >
+      <ng-container *nzModalContent>
+        <nz-descriptions nzTitle="基本信息" nzBordered [nzColumn]="2" style="margin-bottom: 16px;">
+          <nz-descriptions-item nzTitle="操作时间">{{ detailRecord?.operateTime }}</nz-descriptions-item>
+          <nz-descriptions-item nzTitle="操作人">{{ detailRecord?.operator }}</nz-descriptions-item>
+          <nz-descriptions-item nzTitle="动作类型">
+            <nz-tag [nzColor]="getActionTypeColor(detailRecord?.actionType!)">
+              {{ getActionTypeText(detailRecord?.actionType!) }}
+            </nz-tag>
+          </nz-descriptions-item>
+          <nz-descriptions-item nzTitle="关联申请单号">{{ detailRecord?.applicationNo }}</nz-descriptions-item>
+          <nz-descriptions-item nzTitle="IP地址">
+            <code>{{ detailRecord?.ipAddress }}</code>
+          </nz-descriptions-item>
+          <nz-descriptions-item nzTitle="操作结果">
+            <nz-badge
+              [nzStatus]="detailRecord?.failureReason ? 'error' : 'success'"
+              [nzText]="detailRecord?.failureReason ? '失败' : '成功'"
+            ></nz-badge>
+          </nz-descriptions-item>
+          <nz-descriptions-item nzTitle="前状态">{{ detailRecord?.beforeStatus || '-' }}</nz-descriptions-item>
+          <nz-descriptions-item nzTitle="后状态">{{ detailRecord?.afterStatus || '-' }}</nz-descriptions-item>
+          <nz-descriptions-item nzTitle="失败原因" *ngIf="detailRecord?.failureReason" [nzSpan]="2">
+            <span style="color: #f5222d;">{{ detailRecord?.failureReason }}</span>
+          </nz-descriptions-item>
+        </nz-descriptions>
+
+        <nz-divider nzText="字段变更对比"></nz-divider>
+
+        <nz-row [nzGutter]="16">
+          <nz-col [nzSpan]="12">
+            <div class="diff-panel">
+              <div class="diff-panel-header old">
+                <i nz-icon nzType="minus-circle"></i> 旧值 (Before)
+              </div>
+              <div class="diff-panel-body">
+                <pre class="json-view">{{ formatJson(detailRecord?.oldValues) }}</pre>
+              </div>
+            </div>
+          </nz-col>
+          <nz-col [nzSpan]="12">
+            <div class="diff-panel">
+              <div class="diff-panel-header new">
+                <i nz-icon nzType="plus-circle"></i> 新值 (After)
+              </div>
+              <div class="diff-panel-body">
+                <pre class="json-view">{{ formatJson(detailRecord?.newValues) }}</pre>
+              </div>
+            </div>
+          </nz-col>
+        </nz-row>
+      </ng-container>
+    </nz-modal>
+  </ng-container>
+</div>

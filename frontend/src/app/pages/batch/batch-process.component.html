@@ -1,0 +1,285 @@
+<div class="batch-process-container">
+  <nz-alert
+    *ngIf="!canAccess"
+    nzType="error"
+    nzMessage="权限不足"
+    nzDescription="当前用户角色无权访问批量处理功能。"
+    nzShowIcon
+    style="margin-bottom: 16px;"
+  ></nz-alert>
+
+  <ng-container *ngIf="canAccess">
+    <nz-tabset [nzTabIndex]="activeTabIndex" (nzSelectedIndexChange)="activeTabIndex = $event">
+      <nz-tab nzTitle="批量处理">
+        <div class="section select-section">
+          <nz-card nzTitle="选择申请单">
+            <nz-tabset [nzTabIndex]="selectTabIndex" (nzSelectedIndexChange)="onSelectTabChange($event)">
+              <nz-tab nzTitle="按列表勾选">
+                <div class="embedded-list">
+                  <app-application-list #appListRef></app-application-list>
+                  <div style="margin-top: 12px; text-align: right;">
+                    <button nz-button nzType="default" (click)="syncFromApplicationList()">
+                      <i nz-icon nzType="sync"></i>
+                      同步选择结果
+                    </button>
+                  </div>
+                </div>
+              </nz-tab>
+
+              <nz-tab nzTitle="按申请单号输入">
+                <nz-textarea-count>
+                  <textarea
+                    rows="8"
+                    nz-input
+                    [(ngModel)]="inputAppNos"
+                    (ngModelChange)="onInputAppNosChange()"
+                    placeholder="每行输入一个申请单号，支持粘贴，例如：&#10;APP-2026-00001&#10;APP-2026-00002&#10;APP-2026-00003"
+                  ></textarea>
+                </nz-textarea-count>
+                <div style="margin-top: 8px; color: #8c8c8c; font-size: 12px;">
+                  已识别 <strong>{{ parsedAppNos.length }}</strong> 个有效申请单号
+                </div>
+              </nz-tab>
+            </nz-tabset>
+
+            <div class="selected-summary" *ngIf="selectedApps.length > 0">
+              <div class="summary-header">
+                <span class="count">
+                  已选择 <nz-tag nzColor="blue">{{ selectedApps.length }}</nz-tag> 条
+                </span>
+              </div>
+              <div class="selected-tags">
+                <nz-tag
+                  *ngFor="let app of selectedApps"
+                  nzMode="closeable"
+                  nzColor="processing"
+                  (nzOnClose)="removeSelectedApp(app.applicationNo)"
+                  style="margin-bottom: 4px;"
+                >
+                  {{ app.applicationNo }}
+                </nz-tag>
+              </div>
+            </div>
+            <div class="selected-summary" *ngIf="selectedApps.length === 0" style="color: #8c8c8c;">
+              暂无选中的申请单
+            </div>
+          </nz-card>
+        </div>
+
+        <div class="section operation-section">
+          <nz-card nzTitle="操作配置">
+            <div nz-row [nzGutter]="24">
+              <div nz-col [nzSpan]="12">
+                <nz-form-item>
+                  <nz-form-label nzRequired>操作类型</nz-form-label>
+                  <nz-form-control>
+                    <nz-radio-group [(ngModel)]="operationType" (ngModelChange)="onOperationTypeChange()">
+                      <label
+                        nz-radio
+                        *ngFor="let opt of operationOptions"
+                        nzValue="{{ opt.value }}"
+                        [nzDisabled]="opt.disabled"
+                      >
+                        {{ opt.label }}
+                        <span *ngIf="opt.disabled" style="color: #bfbfbf; font-size: 12px;">
+                          (仅 reviewer/auditor 可用)
+                        </span>
+                      </label>
+                    </nz-radio-group>
+                  </nz-form-control>
+                </nz-form-item>
+              </div>
+              <div nz-col [nzSpan]="12">
+                <nz-form-item>
+                  <nz-form-label>备注</nz-form-label>
+                  <nz-form-control>
+                    <textarea
+                      rows="3"
+                      nz-input
+                      [(ngModel)]="operationRemark"
+                      maxlength="200"
+                      placeholder="请输入操作备注（选填）"
+                    ></textarea>
+                  </nz-form-control>
+                </nz-form-item>
+              </div>
+            </div>
+
+            <div style="text-align: right; margin-top: 16px;">
+              <button
+                nz-button
+                nzType="primary"
+                [nzLoading]="processing"
+                (click)="startProcess()"
+                [disabled]="selectedApps.length === 0"
+              >
+                <i nz-icon nzType="play-circle"></i>
+                开始处理
+              </button>
+            </div>
+          </nz-card>
+        </div>
+
+        <div *ngIf="processResult" class="section result-section">
+          <nz-card nzTitle="处理结果">
+            <div nz-row [nzGutter]="24" style="margin-bottom: 16px;">
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">批次号：</span>{{ processResult.batchNo }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">操作类型：</span>{{ processResult.operationTypeName }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">操作时间：</span>{{ processResult.operateTime }}</div>
+              </div>
+              <div nz-col [nzSpan]="8">
+                <div class="info-item"><span class="label">操作人：</span>{{ processResult.operator }}</div>
+              </div>
+              <div nz-col [nzSpan]="16">
+                <div class="info-item">
+                  <span class="label">总数/成功/失败：</span>
+                  <nz-tag nzColor="blue">{{ processResult.totalCount }}</nz-tag>
+                  <nz-tag nzColor="green" style="margin-left: 4px;">{{ processResult.successCount }}</nz-tag>
+                  <nz-tag nzColor="red" style="margin-left: 4px;">{{ processResult.failureCount }}</nz-tag>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-bottom: 16px;">
+              <button
+                *ngIf="processResult.failureCount > 0"
+                nz-button
+                nzType="default"
+                (click)="retryFailed()"
+              >
+                <i nz-icon nzType="reload"></i>
+                失败重试 ({{ processResult.failureCount }} 条)
+              </button>
+            </div>
+
+            <nz-table
+              #resultTable
+              [nzData]="processResult.items"
+              [nzPageSize]="10"
+              nzBordered
+              [nzScroll]="{ x: '1000px' }"
+            >
+              <thead>
+                <tr>
+                  <th nzWidth="160px">申请单号</th>
+                  <th>项目名称</th>
+                  <th nzWidth="100px">原状态</th>
+                  <th nzWidth="100px">目标状态</th>
+                  <th nzWidth="100px">是否成功</th>
+                  <th>失败原因</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let item of resultTable.data">
+                  <td>{{ item.applicationNo }}</td>
+                  <td>{{ item.projectName }}</td>
+                  <td>{{ item.originalStatus }}</td>
+                  <td>{{ item.targetStatus }}</td>
+                  <td>
+                    <nz-badge
+                      [nzStatus]="item.success ? 'success' : 'error'"
+                      [nzText]="item.success ? '成功' : '失败'"
+                    ></nz-badge>
+                  </td>
+                  <td [style.color]="item.failureReason ? '#f5222d' : 'inherit'">
+                    {{ item.failureReason || '-' }}
+                  </td>
+                </tr>
+              </tbody>
+            </nz-table>
+          </nz-card>
+        </div>
+      </nz-tab>
+
+      <nz-tab nzTitle="历史批量处理">
+        <nz-table
+          #historyTable
+          [nzData]="historyList"
+          [nzPageSize]="10"
+          nzBordered
+        >
+          <thead>
+            <tr>
+              <th>批次号</th>
+              <th>操作类型</th>
+              <th>总数/成功/失败</th>
+              <th>操作人</th>
+              <th>操作时间</th>
+              <th nzWidth="120px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let record of historyTable.data">
+              <td>{{ record.batchNo }}</td>
+              <td>
+                <nz-tag [nzColor]="record.operationType === 'complete' ? 'green' : record.operationType === 'return' ? 'orange' : 'blue'">
+                  {{ record.operationTypeName }}
+                </nz-tag>
+              </td>
+              <td>
+                <nz-tag nzColor="blue">{{ record.totalCount }}</nz-tag>
+                <nz-tag nzColor="green" style="margin-left: 4px;">{{ record.successCount }}</nz-tag>
+                <nz-tag nzColor="red" style="margin-left: 4px;">{{ record.failureCount }}</nz-tag>
+              </td>
+              <td>{{ record.operator }}</td>
+              <td>{{ record.operateTime }}</td>
+              <td>
+                <a (click)="viewDetail(record)">查看明细</a>
+              </td>
+            </tr>
+          </tbody>
+        </nz-table>
+      </nz-tab>
+    </nz-tabset>
+
+    <nz-modal
+      [(nzVisible)]="detailVisible"
+      nzTitle="{{ detailTitle }}"
+      (nzOnCancel)="closeDetail()"
+      nzWidth="90%"
+      [nzFooter]="null"
+    >
+      <ng-container *nzModalContent>
+        <nz-table
+          #detailTable
+          [nzData]="detailData"
+          [nzPageSize]="10"
+          nzBordered
+        >
+          <thead>
+            <tr>
+              <th nzWidth="160px">申请单号</th>
+              <th>项目名称</th>
+              <th nzWidth="100px">原状态</th>
+              <th nzWidth="100px">目标状态</th>
+              <th nzWidth="100px">是否成功</th>
+              <th>失败原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of detailTable.data">
+              <td>{{ item.applicationNo }}</td>
+              <td>{{ item.projectName }}</td>
+              <td>{{ item.originalStatus }}</td>
+              <td>{{ item.targetStatus }}</td>
+              <td>
+                <nz-badge
+                  [nzStatus]="item.success ? 'success' : 'error'"
+                  [nzText]="item.success ? '成功' : '失败'"
+                ></nz-badge>
+              </td>
+              <td [style.color]="item.failureReason ? '#f5222d' : 'inherit'">
+                {{ item.failureReason || '-' }}
+              </td>
+            </tr>
+          </tbody>
+        </nz-table>
+      </ng-container>
+    </nz-modal>
+  </ng-container>
+</div>

@@ -1,0 +1,332 @@
+<div class="application-create-container" *ngIf="!loading; else loadingTpl">
+  <nz-page-header [nzTitle]="getPageTitle()" nzBackIcon (nzBack)="onCancel()">
+    <nz-page-header-extra>
+      <button nz-button (click)="onCancel()">取消</button>
+      <button *ngIf="applicationId" nz-button (click)="onSaveDraft()" [disabled]="submitting">保存草稿</button>
+      <button nz-button nzType="primary" (click)="onSubmit()" [nzLoading]="submitting" [disabled]="submitting">
+        {{ getSubmitBtnText() }}
+      </button>
+    </nz-page-header-extra>
+  </nz-page-header>
+
+  <form nz-form [formGroup]="form" class="application-form">
+    <nz-card nzTitle="基本信息" class="section-card" nzBordered>
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>申请单号</nz-form-label>
+            <nz-form-control [nzSpan]="18">
+              <input nz-input formControlName="applicationNo" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('projectName')}">
+                {{ getCorrectionLabel('projectName') }}
+                <span *ngIf="isCorrectionField('projectName')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请输入项目名称'">
+              <input nz-input formControlName="projectName"
+                [ngClass]="{'correction-input': isCorrectionField('projectName')}" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('outsourcingCompany')}">
+                {{ getCorrectionLabel('outsourcingCompany') }}
+                <span *ngIf="isCorrectionField('outsourcingCompany')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请输入外包单位'">
+              <input nz-input formControlName="outsourcingCompany"
+                [ngClass]="{'correction-input': isCorrectionField('outsourcingCompany')}" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('versionNo')}">
+                {{ getCorrectionLabel('versionNo') }}
+                <span *ngIf="isCorrectionField('versionNo')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请输入版本号'">
+              <input nz-input formControlName="versionNo"
+                [ngClass]="{'correction-input': isCorrectionField('versionNo')}" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('plannedLaunchTime')}">
+                {{ getCorrectionLabel('plannedLaunchTime') }}
+                <span *ngIf="isCorrectionField('plannedLaunchTime')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请选择计划上线时间'">
+              <nz-date-picker formControlName="plannedLaunchTime"
+                [ngClass]="{'correction-input': isCorrectionField('plannedLaunchTime')}"
+                style="width: 100%" nzShowTime></nz-date-picker>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('priority')}">
+                {{ getCorrectionLabel('priority') }}
+                <span *ngIf="isCorrectionField('priority')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请选择优先级'">
+              <nz-select formControlName="priority"
+                [ngClass]="{'correction-input': isCorrectionField('priority')}"
+                style="width: 100%">
+                <nz-option *ngFor="let opt of priorityOptions" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+              </nz-select>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('deadline')}">
+                {{ getCorrectionLabel('deadline') }}
+                <span *ngIf="isCorrectionField('deadline')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请选择截止时间'">
+              <nz-date-picker formControlName="deadline"
+                [ngClass]="{'correction-input': isCorrectionField('deadline')}"
+                style="width: 100%" nzShowTime></nz-date-picker>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('requiredAttachments')}">
+                {{ getCorrectionLabel('requiredAttachments') }}
+                <span *ngIf="isCorrectionField('requiredAttachments')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请选择必填附件清单'">
+              <nz-select
+                formControlName="requiredAttachments"
+                nzMode="multiple"
+                [ngClass]="{'correction-input': isCorrectionField('requiredAttachments')}"
+                style="width: 100%">
+                <nz-option *ngFor="let opt of attachmentTypeOptions" [nzValue]="opt.value" [nzLabel]="opt.label"></nz-option>
+              </nz-select>
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+    </nz-card>
+
+    <nz-card nzTitle="版本发布" class="section-card" nzBordered>
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3" nzRequired>
+          <span [ngClass]="{'correction-label': isCorrectionField('changeContent')}">
+            {{ getCorrectionLabel('changeContent') }}
+            <span *ngIf="isCorrectionField('changeContent')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21" nzHasFeedback [nzErrorTip]="'请输入变更内容'">
+          <textarea
+            nz-input
+            rows="4"
+            formControlName="changeContent"
+            [ngClass]="{'correction-input': isCorrectionField('changeContent')}"
+            placeholder="请详细描述本次版本变更内容"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3" nzRequired>
+          <span [ngClass]="{'correction-label': isCorrectionField('testReportDescription')}">
+            {{ getCorrectionLabel('testReportDescription') }}
+            <span *ngIf="isCorrectionField('testReportDescription')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21" nzHasFeedback [nzErrorTip]="'请输入测试报告说明'">
+          <textarea
+            nz-input
+            rows="3"
+            formControlName="testReportDescription"
+            [ngClass]="{'correction-input': isCorrectionField('testReportDescription')}"
+            placeholder="请输入测试报告说明"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3" nzRequired>
+          <span [ngClass]="{'correction-label': isCorrectionField('riskAssessment')}">
+            {{ getCorrectionLabel('riskAssessment') }}
+            <span *ngIf="isCorrectionField('riskAssessment')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21" nzHasFeedback [nzErrorTip]="'请输入风险评估'">
+          <textarea
+            nz-input
+            rows="3"
+            formControlName="riskAssessment"
+            [ngClass]="{'correction-input': isCorrectionField('riskAssessment')}"
+            placeholder="请描述发布风险及应对措施"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+    </nz-card>
+
+    <nz-card nzTitle="回滚预案" class="section-card" nzBordered>
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3" nzRequired>
+          <span [ngClass]="{'correction-label': isCorrectionField('rollbackSteps')}">
+            {{ getCorrectionLabel('rollbackSteps') }}
+            <span *ngIf="isCorrectionField('rollbackSteps')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21" nzHasFeedback [nzErrorTip]="'请输入回滚步骤'">
+          <textarea
+            nz-input
+            rows="4"
+            formControlName="rollbackSteps"
+            [ngClass]="{'correction-input': isCorrectionField('rollbackSteps')}"
+            placeholder="请详细描述回滚步骤"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+
+      <div nz-row [nzGutter]="24">
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('rollbackOwner')}">
+                {{ getCorrectionLabel('rollbackOwner') }}
+                <span *ngIf="isCorrectionField('rollbackOwner')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请输入回滚负责人'">
+              <input nz-input formControlName="rollbackOwner"
+                [ngClass]="{'correction-input': isCorrectionField('rollbackOwner')}" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+        <div nz-col [nzSpan]="12">
+          <nz-form-item>
+            <nz-form-label [nzSpan]="6" nzRequired>
+              <span [ngClass]="{'correction-label': isCorrectionField('rollbackVerifyMethod')}">
+                {{ getCorrectionLabel('rollbackVerifyMethod') }}
+                <span *ngIf="isCorrectionField('rollbackVerifyMethod')" class="correction-badge">待补正</span>
+              </span>
+            </nz-form-label>
+            <nz-form-control [nzSpan]="18" nzHasFeedback [nzErrorTip]="'请输入回滚验证方式'">
+              <input nz-input formControlName="rollbackVerifyMethod"
+                [ngClass]="{'correction-input': isCorrectionField('rollbackVerifyMethod')}" />
+            </nz-form-control>
+          </nz-form-item>
+        </div>
+      </div>
+    </nz-card>
+
+    <nz-card *ngIf="showReviewSection()" nzTitle="上线复盘" class="section-card" nzBordered>
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3">
+          <span [ngClass]="{'correction-label': isCorrectionField('encounteredProblems')}">
+            {{ getCorrectionLabel('encounteredProblems') }}
+            <span *ngIf="isCorrectionField('encounteredProblems')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21">
+          <textarea
+            nz-input
+            rows="3"
+            formControlName="encounteredProblems"
+            [ngClass]="{'correction-input': isCorrectionField('encounteredProblems')}"
+            placeholder="请描述上线过程中遇到的问题"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3">
+          <span [ngClass]="{'correction-label': isCorrectionField('solutions')}">
+            {{ getCorrectionLabel('solutions') }}
+            <span *ngIf="isCorrectionField('solutions')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21">
+          <textarea
+            nz-input
+            rows="3"
+            formControlName="solutions"
+            [ngClass]="{'correction-input': isCorrectionField('solutions')}"
+            placeholder="请描述问题的解决方案"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+
+      <nz-form-item>
+        <nz-form-label [nzSpan]="3">
+          <span [ngClass]="{'correction-label': isCorrectionField('improvementMeasures')}">
+            {{ getCorrectionLabel('improvementMeasures') }}
+            <span *ngIf="isCorrectionField('improvementMeasures')" class="correction-badge">待补正</span>
+          </span>
+        </nz-form-label>
+        <nz-form-control [nzSpan]="21">
+          <textarea
+            nz-input
+            rows="3"
+            formControlName="improvementMeasures"
+            [ngClass]="{'correction-input': isCorrectionField('improvementMeasures')}"
+            placeholder="请描述后续改进措施"></textarea>
+        </nz-form-control>
+      </nz-form-item>
+    </nz-card>
+
+    <nz-card nzTitle="附件上传" class="section-card" nzBordered>
+      <nz-alert
+        *ngIf="mode === 'create'"
+        nzType="info"
+        nzMessage="请先保存申请后再上传附件"
+        style="margin-bottom: 16px;"></nz-alert>
+      <div *ngFor="let type of attachmentTypeList" class="attachment-group">
+        <div class="attachment-group-title">
+          <span>{{ ATTACHMENT_TYPE_LABELS[type] }}</span>
+          <nz-tag
+            *ngIf="form.get('requiredAttachments')?.value?.includes(type)"
+            nzColor="red">必填</nz-tag>
+        </div>
+        <nz-upload
+          nzMultiple
+          [nzDisabled]="mode === 'create'"
+          [nzFileList]="fileListMap[type]"
+          [nzBeforeUpload]="(file: NzUploadFile) => beforeUpload(file, type)"
+          (nzRemove)="handleRemove($event, type)">
+          <button nz-button nzType="dashed" [disabled]="mode === 'create'">
+            <i nz-icon nzType="upload"></i>
+            点击上传{{ ATTACHMENT_TYPE_LABELS[type] }}
+          </button>
+        </nz-upload>
+      </div>
+    </nz-card>
+  </form>
+</div>
+
+<ng-template #loadingTpl>
+  <div class="loading-wrapper">
+    <nz-spin nzSize="large"></nz-spin>
+  </div>
+</ng-template>
