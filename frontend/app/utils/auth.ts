@@ -1,46 +1,56 @@
-import type { Role, User, RecordStatus, AuditStatus } from "./types";
+import type { Role, RecordStatus, AuditStatus, User } from "./types";
 
 export function setToken(token: string): void {
-  if (typeof window !== "undefined") {
+  if (typeof window === "undefined") return;
+  try {
     localStorage.setItem("token", token);
-  }
+  } catch (_) {}
 }
 
 export function getToken(): string | null {
-  if (typeof window !== "undefined") {
+  if (typeof window === "undefined") return null;
+  try {
     return localStorage.getItem("token");
+  } catch (_) {
+    return null;
   }
-  return null;
 }
 
 export function removeToken(): void {
-  if (typeof window !== "undefined") {
+  if (typeof window === "undefined") return;
+  try {
     localStorage.removeItem("token");
-  }
+    localStorage.removeItem("user");
+  } catch (_) {}
 }
 
 export function setUser(user: User): void {
-  if (typeof window !== "undefined") {
+  if (typeof window === "undefined") return;
+  try {
     localStorage.setItem("user", JSON.stringify(user));
-  }
+  } catch (_) {}
 }
 
 export function getUser(): User | null {
-  if (typeof window !== "undefined") {
+  if (typeof window === "undefined") return null;
+  try {
     const userStr = localStorage.getItem("user");
-    if (userStr) {
-      try {
-        return JSON.parse(userStr);
-      } catch {
-        return null;
-      }
-    }
-  }
+    if (userStr) return JSON.parse(userStr);
+  } catch (_) {}
   return null;
 }
 
 export function isAuthenticated(): boolean {
   return !!getToken();
+}
+
+export function clearLocalAuth(): void {
+  removeToken();
+}
+
+export function setLocalAuth(token: string, user: User): void {
+  setToken(token);
+  setUser(user);
 }
 
 export type StatusAction = {
@@ -65,6 +75,7 @@ const TRANSITION_RULES: TransitionRule[] = [
   { from: "pending_confirm", to: ["confirm_pass", "confirm_reject", "abnormal"], role: "manager" },
   { from: "confirm_reject", to: ["pending_confirm", "abnormal"], role: "vet" },
   { from: "abnormal", to: ["pending_submit", "pending_verify"], role: "manager" },
+  { from: "confirm_pass", to: ["abnormal"], role: "manager" },
 ];
 
 export function canTransition(status: RecordStatus, target: RecordStatus, role: Role): boolean {
@@ -77,11 +88,11 @@ const ACTION_LABELS: Partial<Record<RecordStatus, string>> = {
   pending_verify: "提交核验",
   vet_pass: "核验通过",
   verify_reject: "核验退回",
-  pending_confirm: "提交确认",
+  pending_confirm: "进入待确认",
   confirm_pass: "确认通过",
   confirm_reject: "确认退回",
   abnormal: "标记异常",
-  pending_submit: "重提提交",
+  pending_submit: "重新提交",
 };
 
 const DEFAULT_AUDIT: Partial<Record<RecordStatus, AuditStatus>> = {
@@ -96,10 +107,9 @@ const DEFAULT_AUDIT: Partial<Record<RecordStatus, AuditStatus>> = {
 };
 
 export function getStatusActions(status: RecordStatus, role: Role): StatusAction[] {
-  const rule = TRANSITION_RULES.find((r) => r.from === status && r.role === role);
-  if (!rule) return [];
-
-  return rule.to.map((target) => {
+  const rules = TRANSITION_RULES.find((r) => r.from === status && r.role === role);
+  if (!rules) return [];
+  return rules.to.map((target) => {
     const isReject = target.includes("reject");
     const isAbnormal = target === "abnormal";
     return {
@@ -114,7 +124,7 @@ export function getStatusActions(status: RecordStatus, role: Role): StatusAction
 
 export const ROLE_LABEL: Record<Role, string> = {
   breeder: "饲养员",
-  vet: "兽医",
+  vet: "兽医主管",
   manager: "场长",
 };
 
