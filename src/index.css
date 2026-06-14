@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .badge-待提交 {
+    @apply bg-blue-100 text-blue-800;
+  }
+  .badge-审核中 {
+    @apply bg-amber-100 text-amber-800;
+  }
+  .badge-已退回 {
+    @apply bg-red-100 text-red-800;
+  }
+  .badge-重新提交 {
+    @apply bg-purple-100 text-purple-800;
+  }
+  .badge-复核中 {
+    @apply bg-teal-100 text-teal-800;
+  }
+  .badge-已归档 {
+    @apply bg-green-100 text-green-800;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a1a1a1;
+}
+
+.sidebar-item {
+  @apply flex items-center gap-3 px-4 py-3 rounded-lg text-gray-600 transition-all duration-200 cursor-pointer;
+}
+
+.sidebar-item:hover {
+  @apply bg-primary-50 text-primary-600;
+}
+
+.sidebar-item.active {
+  @apply bg-primary-600 text-white shadow-md;
+}
+
+body {
+  font-family: 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+  margin: 0;
+  padding: 0;
+}
