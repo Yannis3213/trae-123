@@ -109,10 +109,6 @@ func calcWarningLevel(deadline time.Time) config.WarningLevel {
 	return config.WarningNormal
 }
 
-type rowScanner interface {
-	Scan(dest ...interface{}) error
-}
-
 func scanInspectionBase(sc rowScanner) (models.FirstInspection, error) {
 	var insp models.FirstInspection
 	var deadline sql.NullTime
@@ -234,6 +230,12 @@ func loadAssociations(insp *models.FirstInspection) {
 	}
 }
 
+func getUserByID(id string) (string, error) {
+	var name string
+	err := database.DB.QueryRow("SELECT real_name FROM users WHERE id = ?", id).Scan(&name)
+	return name, err
+}
+
 func CreateInspection(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.GetCurrentUser(r)
 	if user.Role != config.RoleMaterialStaff {
@@ -249,49 +251,103 @@ func CreateInspection(w http.ResponseWriter, r *http.Request) {
 		middleware.JSONResponse(w, http.StatusBadRequest, "物料编码、物料名称、批次号必填", nil)
 		return
 	}
+
 	id := uuid.New().String()
 	no := "FJ" + time.Now().Format("20060102") + "-" + uuid.New().String()[:6]
 	deadline := insp.Deadline
 	if deadline.IsZero() {
 		deadline = time.Now().Add(48 * time.Hour)
 	}
+
+	var handlerID, handlerName string
+	if insp.CurrentHandlerID != "" {
+		name, err := getUserByID(insp.CurrentHandlerID)
+		if err == nil {
+			handlerID = insp.CurrentHandlerID
+			handlerName = name
+		}
+	} else {
+		row := database.DB.QueryRow("SELECT id, real_name FROM users WHERE role = ? ORDER BY create_at LIMIT 1", config.RoleQualityEngineer)
+		var uid, uname string
+		if err := row.Scan(&uid, &uname); err == nil {
+			handlerID = uid
+			handlerName = uname
+		}
+	}
+
 	tx, _ := database.DB.Begin()
 	_, err := tx.Exec(`
 		INSERT INTO first_inspections
 		(id, inspection_no, material_code, material_name, spec, batch_no, quantity, production_line, work_order_no,
-		 status, initiator_id, initiator_name, initiate_time, deadline, version)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+		 status, current_handler_id, current_handler, initiator_id, initiator_name, initiate_time, deadline, version)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, no, insp.MaterialCode, insp.MaterialName, insp.Spec, insp.BatchNo,
 		insp.Quantity, insp.ProductionLine, insp.WorkOrderNo, config.StatusPendingVerify,
-		user.ID, user.RealName, time.Now(), deadline,
+		handlerID, handlerName, user.ID, user.RealName, time.Now(), deadline, 1,
 	)
 	if err != nil {
 		tx.Rollback()
 		middleware.JSONResponse(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
+
+	var hID sql.NullString
+	var hName sql.NullString
+	if handlerID != "" {
+		hID = sql.NullString{String: handlerID, Valid: true}
+		hName = sql.NullString{String: handlerName, Valid: true}
+	}
+	dl := sql.NullTime{Time: deadline, Valid: true}
 	_, err = tx.Exec(`
 		INSERT INTO process_records
-		(id, inspection_id, action, from_status, to_status, operator_id, operator_name, operator_role, process_opinion, create_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		(id, inspection_id, action, from_status, to_status, operator_id, operator_name, operator_role, process_opinion, deadline, handler_id, handler_name, create_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		uuid.New().String(), id, "initiate", "", config.StatusPendingVerify,
-		user.ID, user.RealName, user.Role, "物料员发起首检登记", time.Now(),
+		user.ID, user.RealName, user.Role, "物料员发起首检登记",
+		dl, hID, hName, time.Now(),
 	)
 	if err != nil {
 		tx.Rollback()
 		middleware.JSONResponse(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
+
 	for _, att := range insp.Attachments {
+		if att.FileName == "" {
+			continue
+		}
 		aid := uuid.New().String()
+		url := att.FileURL
+		if url == "" {
+			url = "/uploads/" + aid + "-" + att.FileName
+		}
+		evType := att.EvidenceType
+		if evType == "" {
+			evType = "evidence_other"
+		}
 		_, err = tx.Exec(`
 			INSERT INTO attachments(id, inspection_id, file_name, file_type, file_size, file_url, uploaded_by, evidence_type)
 			VALUES (?,?,?,?,?,?,?,?)`,
-			aid, id, att.FileName, att.FileType, att.FileSize, att.FileURL, user.ID, att.EvidenceType,
+			aid, id, att.FileName, att.FileType, att.FileSize, url, user.ID, evType,
 		)
 	}
+
+	if insp.DefectDescription != "" || insp.InspectionResult != "" {
+		_, err = tx.Exec(
+			`UPDATE first_inspections SET inspection_result = ?, defect_description = ? WHERE id = ?`,
+			insp.InspectionResult, insp.DefectDescription, id,
+		)
+	}
+
 	tx.Commit()
-	middleware.JSONResponse(w, http.StatusCreated, "登记成功", map[string]string{"id": id, "inspection_no": no})
+	middleware.JSONResponse(w, http.StatusCreated, "登记成功", map[string]interface{}{
+		"id":                 id,
+		"inspection_no":      no,
+		"current_handler_id": handlerID,
+		"current_handler":    handlerName,
+		"deadline":           deadline,
+		"version":            1,
+	})
 }
 
 func ListInspections(w http.ResponseWriter, r *http.Request) {
@@ -304,11 +360,7 @@ func ListInspections(w http.ResponseWriter, r *http.Request) {
 	handlerID := query.Get("handler_id")
 	materialCode := query.Get("material_code")
 	prodLine := query.Get("production_line")
-
-	var myHandler string
-	if user.Role == config.RoleQualityEngineer || user.Role == config.RoleProductionMgr {
-		myHandler = user.ID
-	}
+	scope := query.Get("scope")
 
 	sql := `SELECT id, inspection_no, material_code, material_name, spec, batch_no, quantity, production_line,
 		work_order_no, status, current_handler_id, current_handler, initiator_id, initiator_name, initiate_time,
@@ -335,9 +387,9 @@ func ListInspections(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if keyword != "" {
-		sql += " AND (inspection_no LIKE ? OR material_name LIKE ? OR batch_no LIKE ?)"
+		sql += " AND (inspection_no LIKE ? OR material_name LIKE ? OR batch_no LIKE ? OR material_code LIKE ?)"
 		k := "%" + keyword + "%"
-		args = append(args, k, k, k)
+		args = append(args, k, k, k, k)
 	}
 	if initiatorID != "" {
 		sql += " AND initiator_id = ?"
@@ -346,9 +398,16 @@ func ListInspections(w http.ResponseWriter, r *http.Request) {
 	if handlerID != "" {
 		sql += " AND current_handler_id = ?"
 		args = append(args, handlerID)
-	} else if myHandler != "" {
-		sql += " AND (current_handler_id = ? OR status = 'pending_verify')"
-		args = append(args, myHandler)
+	}
+	if scope == "my" {
+		switch user.Role {
+		case config.RoleMaterialStaff:
+			sql += " AND initiator_id = ?"
+			args = append(args, user.ID)
+		case config.RoleQualityEngineer, config.RoleProductionMgr:
+			sql += " AND current_handler_id = ?"
+			args = append(args, user.ID)
+		}
 	}
 	if materialCode != "" {
 		sql += " AND material_code LIKE ?"
@@ -412,6 +471,10 @@ func GetInspection(w http.ResponseWriter, r *http.Request) {
 	middleware.JSONResponse(w, http.StatusOK, "success", insp)
 }
 
+type rowScanner interface {
+	Scan(dest ...interface{}) error
+}
+
 func validateTransition(user models.User, currentStatus config.InspectionStatus, action string) (config.InspectionStatus, bool) {
 	switch action {
 	case "submit_verify":
@@ -460,12 +523,39 @@ func validateTransition(user models.User, currentStatus config.InspectionStatus,
 	return "", false
 }
 
-func countRequiredEvidence(status config.InspectionStatus, action string) bool {
+func needEvidence(action string) bool {
 	switch action {
-	case "process_verify", "reject_verify":
+	case "process_verify", "reject_verify", "confirm_archive", "reject_archive":
 		return true
 	}
 	return false
+}
+
+func actionLabel(a string) string {
+	switch a {
+	case "initiate":
+		return "发起登记"
+	case "submit_verify":
+		return "提交核验"
+	case "process_verify":
+		return "核验通过"
+	case "reject_verify":
+		return "核验驳回"
+	case "confirm_archive":
+		return "确认归档"
+	case "reject_archive":
+		return "退回补正"
+	case "reassign":
+		return "转派处理"
+	}
+	return a
+}
+
+type processResult struct {
+	Success bool
+	Message string
+	ID      string
+	No      string
 }
 
 func ProcessInspection(w http.ResponseWriter, r *http.Request) {
@@ -476,81 +566,136 @@ func ProcessInspection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := doProcess(user, req)
-	if result.Success {
-		middleware.JSONResponse(w, http.StatusOK, result.Message, nil)
-	} else {
-		middleware.JSONResponse(w, http.StatusBadRequest, result.Message, nil)
+	code := http.StatusOK
+	if !result.Success {
+		code = http.StatusBadRequest
 	}
-}
-
-type processResult struct {
-	Success bool
-	Message string
-	ID      string
-	No      string
+	middleware.JSONResponse(w, code, result.Message, map[string]interface{}{
+		"id":            result.ID,
+		"inspection_no": result.No,
+		"success":       result.Success,
+	})
 }
 
 func doProcess(user models.User, req models.ProcessRequest) processResult {
 	if req.InspectionID == "" {
 		return processResult{false, "缺少首检记录ID", "", ""}
 	}
-	tx, _ := database.DB.Begin()
+
+	db := database.DB
 	var (
 		status       config.InspectionStatus
 		version      int
 		handlerID    sql.NullString
 		inspectionNo string
+		deadlineDB   time.Time
 	)
-	err := tx.QueryRow(`SELECT status, version, current_handler_id, inspection_no FROM first_inspections WHERE id = ?`,
-		req.InspectionID).Scan(&status, &version, &handlerID, &inspectionNo)
+	err := db.QueryRow(`SELECT status, version, current_handler_id, inspection_no, deadline FROM first_inspections WHERE id = ?`,
+		req.InspectionID).Scan(&status, &version, &handlerID, &inspectionNo, &deadlineDB)
 	if err != nil {
-		tx.Rollback()
 		return processResult{false, "首检记录不存在", req.InspectionID, ""}
 	}
+
+	isOverdue := time.Now().After(deadlineDB)
+
+	// 版本校验
 	if req.Version > 0 && req.Version != version {
-		tx.Rollback()
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "版本冲突：该记录已被他人处理，请刷新后重试", "VER_CONFLICT", "版本冲突/旧版本")
 		return processResult{false, "版本冲突：该记录已被他人处理，请刷新后重试", req.InspectionID, inspectionNo}
 	}
+
+	// 越权校验：非处理人不能操作（生产经理可越级）
 	if handlerID.Valid && handlerID.String != "" && handlerID.String != user.ID && req.Action != "reassign" {
 		if user.Role != config.RoleProductionMgr {
-			tx.Rollback()
+			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "越权操作：该记录当前处理人不是您", "AUTH_DENIED", "越权/非处理人")
 			return processResult{false, "越权操作：该记录当前处理人不是您", req.InspectionID, inspectionNo}
 		}
 	}
+
+	// 角色+状态 校验
 	newStatus, allowed := validateTransition(user, status, req.Action)
 	if !allowed {
-		tx.Rollback()
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "状态冲突或权限不足：当前状态不允许此操作", "STATE_CONFLICT", "状态冲突/角色不符")
 		return processResult{false, "状态冲突或权限不足：当前状态不允许此操作", req.InspectionID, inspectionNo}
 	}
+
+	// 处理意见必填
 	if req.ProcessOpinion == "" {
-		tx.Rollback()
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "处理意见必填", "MISSING_OPINION", "缺少必填字段")
 		return processResult{false, "处理意见必填", req.InspectionID, inspectionNo}
 	}
-	if countRequiredEvidence(status, req.Action) && len(req.EvidenceIDs) == 0 {
-		tx.Rollback()
+
+	// 证据校验
+	if needEvidence(req.Action) && len(req.EvidenceIDs) == 0 {
+		writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status, "缺少核验证据：请上传必要的附件凭证", "MISSING_EVIDENCE", "缺证据/缺材料")
 		return processResult{false, "缺少核验证据：请上传必要的附件凭证", req.InspectionID, inspectionNo}
 	}
 
-	var handlerName string
-	var hid sql.NullString
-	if req.HandlerID != "" {
-		database.DB.QueryRow("SELECT real_name FROM users WHERE id = ?", req.HandlerID).Scan(&handlerName)
-		hid = sql.NullString{String: req.HandlerID, Valid: true}
-	}
-	var deadline sql.NullTime
-	if req.Deadline != "" {
-		if t, err := time.Parse(time.RFC3339, req.Deadline); err == nil {
-			deadline = sql.NullTime{Time: t, Valid: true}
+	// 逾期处理拦截：已逾期且为批量推进类动作，单独提示但允许生产经理特批
+	if isOverdue && req.Action != "submit_verify" && req.Action != "reject_verify" && req.Action != "reject_archive" {
+		// 逾期单不能走 核验通过/确认归档 等「放行」动作，需先补正
+		if req.Action == "process_verify" || req.Action == "confirm_archive" {
+			// 品质工程师逾期放行 或 生产经理逾期归档 都拦截，需先申请补正
+			writeFailRecord(req.InspectionID, inspectionNo, user, req.Action, status,
+				"已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批",
+				"OVERDUE_BLOCK", "超时/逾期")
+			return processResult{false, "已逾期单据不可直接放行，请退回补正或标注异常原因后逐条特批", req.InspectionID, inspectionNo}
 		}
 	}
-	hasException := len(req.ExceptionCodes) > 0 || req.ExceptionDesc != ""
 
-	_, err = tx.Exec(`UPDATE first_inspections SET status = ?, version = version + 1, current_handler_id = ?, current_handler = ?,
-		update_at = ?, deadline = COALESCE(?, deadline), is_archived = CASE WHEN ? = 'archived' THEN 1 ELSE is_archived END,
-		archived_at = CASE WHEN ? = 'archived' THEN ? ELSE archived_at END
+	// === 以上校验通过，执行正式流转 ===
+	tx, _ := database.DB.Begin()
+
+	var nextHandlerID, nextHandlerName string
+	if req.HandlerID != "" {
+		if name, err := getUserByID(req.HandlerID); err == nil {
+			nextHandlerID = req.HandlerID
+			nextHandlerName = name
+		}
+	} else {
+		nextHandlerID, nextHandlerName = autoNextHandler(req.Action, status, req.InspectionID)
+	}
+
+	var nextHID sql.NullString
+	var nextHName sql.NullString
+	if nextHandlerID != "" {
+		nextHID = sql.NullString{String: nextHandlerID, Valid: true}
+		nextHName = sql.NullString{String: nextHandlerName, Valid: true}
+	}
+
+	var newDeadline sql.NullTime
+	if req.Deadline != "" {
+		if t, err := time.Parse(time.RFC3339, req.Deadline); err == nil {
+			newDeadline = sql.NullTime{Time: t, Valid: true}
+		}
+	}
+
+	hasException := len(req.ExceptionCodes) > 0 || req.ExceptionDesc != ""
+	isReject := req.Action == "reject_verify" || req.Action == "reject_archive"
+	if isReject {
+		hasException = true
+	}
+
+	now := time.Now()
+	isArchived := newStatus == config.StatusArchived
+
+	_, err = tx.Exec(`UPDATE first_inspections SET
+		status = ?,
+		version = version + 1,
+		current_handler_id = ?,
+		current_handler = ?,
+		update_at = ?,
+		deadline = COALESCE(?, deadline),
+		is_archived = CASE WHEN ? = 1 THEN 1 ELSE is_archived END,
+		archived_at = CASE WHEN ? = 1 THEN ? ELSE archived_at END,
+		inspection_result = CASE WHEN ? = 'process_verify' AND inspection_result IS NULL THEN '合格' ELSE inspection_result END
 		WHERE id = ? AND version = ?`,
-		newStatus, hid, handlerName, time.Now(), deadline, newStatus, newStatus,
-		func() *time.Time { t := time.Now(); return &t }(),
+		newStatus,
+		nextHID, nextHName,
+		now,
+		newDeadline,
+		isArchived, isArchived, now,
+		req.Action,
 		req.InspectionID, version,
 	)
 	if err != nil {
@@ -565,37 +710,104 @@ func doProcess(user models.User, req models.ProcessRequest) processResult {
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		uuid.New().String(), req.InspectionID, req.Action, status, newStatus,
 		user.ID, user.RealName, user.Role, req.ProcessOpinion,
-		deadline, hid, handlerName, time.Now(), hasException, req.ExceptionDesc,
+		newDeadline, nextHID, nextHName, now, hasException, req.ExceptionDesc,
 	)
 	if err != nil {
 		tx.Rollback()
 		return processResult{false, "写入处理记录失败", req.InspectionID, inspectionNo}
 	}
+
 	if req.AuditRemark != "" {
 		_, err = tx.Exec(`INSERT INTO audit_remarks(id, inspection_id, remark, operator_id, operator_name, create_at)
 			VALUES (?,?,?,?,?,?)`,
-			uuid.New().String(), req.InspectionID, req.AuditRemark, user.ID, user.RealName, time.Now(),
+			uuid.New().String(), req.InspectionID, req.AuditRemark, user.ID, user.RealName, now,
 		)
 	}
+
 	if hasException {
-		codes := req.ExceptionCodes
-		if len(codes) == 0 {
-			codes = []string{"MANUAL"}
-		}
+		var code string
+		var desc string
 		category := "异常"
-		desc := req.ExceptionDesc
-		if desc == "" {
-			desc = "处理过程中发现异常，已记录"
+		if isReject {
+			code = "REJECT_" + string(user.Role)
+			category = "退回补正"
+			desc = req.ProcessOpinion
+			if req.ExceptionDesc != "" {
+				desc = req.ExceptionDesc
+			}
+		} else {
+			if len(req.ExceptionCodes) > 0 {
+				code = req.ExceptionCodes[0]
+			} else {
+				code = "MANUAL"
+			}
+			desc = req.ExceptionDesc
+			if desc == "" {
+				desc = "处理过程中发现异常，已记录"
+			}
 		}
-		for _, code := range codes {
-			_, err = tx.Exec(`INSERT INTO exception_reasons(id, inspection_id, reason_code, reason_desc, category, reported_by, reported_at)
-				VALUES (?,?,?,?,?,?,?)`,
-				uuid.New().String(), req.InspectionID, code, desc, category, user.ID, time.Now(),
-			)
-		}
+		_, err = tx.Exec(`INSERT INTO exception_reasons(id, inspection_id, reason_code, reason_desc, category, reported_by, reported_at)
+			VALUES (?,?,?,?,?,?,?)`,
+			uuid.New().String(), req.InspectionID, code, desc, category, user.ID, now,
+		)
 	}
+
+	if isReject {
+		// 退回补正动作，追加一条更明确的异常记录
+		_, err = tx.Exec(`INSERT INTO exception_reasons(id, inspection_id, reason_code, reason_desc, category, reported_by, reported_at)
+			VALUES (?,?,?,?,?,?,?)`,
+			uuid.New().String(), req.InspectionID, "RECTIFY_REQUIRED",
+			req.Action+" 退回，需补正："+req.ProcessOpinion,
+			"补正/整改", user.ID, now,
+		)
+	}
+
 	tx.Commit()
 	return processResult{true, "处理成功", req.InspectionID, inspectionNo}
+}
+
+func writeFailRecord(inspID, inspNo string, user models.User, action string, fromStatus config.InspectionStatus, msg, code, category string) {
+	now := time.Now()
+	database.DB.Exec(`INSERT INTO process_records
+		(id, inspection_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 process_opinion, create_at, exception_flag, exception_desc)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		uuid.New().String(), inspID, action+"_fail", fromStatus, fromStatus,
+		user.ID, user.RealName, user.Role, "【失败尝试】"+msg,
+		now, true, msg,
+	)
+	database.DB.Exec(`INSERT INTO exception_reasons(id, inspection_id, reason_code, reason_desc, category, reported_by, reported_at)
+		VALUES (?,?,?,?,?,?,?)`,
+		uuid.New().String(), inspID, code, msg, category, user.ID, now,
+	)
+}
+
+func autoNextHandler(action string, fromStatus config.InspectionStatus, inspID string) (string, string) {
+	var targetRole config.Role
+	switch action {
+	case "initiate", "submit_verify":
+		targetRole = config.RoleQualityEngineer
+	case "process_verify":
+		targetRole = config.RoleProductionMgr
+	case "reject_verify", "reject_archive":
+		// 退回给发起人
+		var initiatorID, initiatorName string
+		row := database.DB.QueryRow("SELECT initiator_id, initiator_name FROM first_inspections WHERE id = ?", inspID)
+		if err := row.Scan(&initiatorID, &initiatorName); err == nil {
+			return initiatorID, initiatorName
+		}
+		return "", ""
+	case "confirm_archive":
+		return "", ""
+	default:
+		return "", ""
+	}
+	var uid, uname string
+	row := database.DB.QueryRow("SELECT id, real_name FROM users WHERE role = ? ORDER BY create_at LIMIT 1", targetRole)
+	if err := row.Scan(&uid, &uname); err != nil {
+		return "", ""
+	}
+	return uid, uname
 }
 
 func BatchProcess(w http.ResponseWriter, r *http.Request) {
@@ -610,24 +822,21 @@ func BatchProcess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := models.BatchProcessResult{Items: make([]models.BatchProcessResultItem, 0, len(req.Items))}
-	for _, item := range req.Items {
+	for i := range req.Items {
+		item := &req.Items[i]
 		if item.Action == "" {
 			item.Action = req.Action
 		}
 		if item.ProcessOpinion == "" {
 			item.ProcessOpinion = req.CommonOp
 		}
-		pr := doProcess(user, item)
-		it := models.BatchProcessResultItem{
+		pr := doProcess(user, *item)
+		result.Items = append(result.Items, models.BatchProcessResultItem{
 			InspectionID: pr.ID,
 			InspectionNo: pr.No,
 			Success:      pr.Success,
 			Message:      pr.Message,
-		}
-		if it.InspectionID == "" {
-			it.InspectionID = item.InspectionID
-		}
-		result.Items = append(result.Items, it)
+		})
 		if pr.Success {
 			result.SuccessCount++
 		} else {
@@ -648,41 +857,76 @@ func GetStatistics(w http.ResponseWriter, r *http.Request) {
 		Overdue     int64 `json:"overdue"`
 		Approaching int64 `json:"approaching"`
 		MyPending   int64 `json:"my_pending"`
+		MyInitiated int64 `json:"my_initiated"`
 	}
 	var s stat
+	now := time.Now()
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections").Scan(&s.Total)
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE status='pending_verify'").Scan(&s.Pending)
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE status='verify_failed'").Scan(&s.Failed)
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE status='verify_completed'").Scan(&s.Completed)
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE status='archived'").Scan(&s.Archived)
-	now := time.Now()
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE deadline < ? AND status != 'archived'", now).Scan(&s.Overdue)
 	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE deadline >= ? AND deadline < ? AND status != 'archived'",
 		now, now.Add(24*time.Hour)).Scan(&s.Approaching)
-	database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE current_handler_id = ? AND status != 'archived'", user.ID).Scan(&s.MyPending)
+
+	switch user.Role {
+	case config.RoleMaterialStaff:
+		database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE initiator_id = ? AND status != 'archived'", user.ID).Scan(&s.MyInitiated)
+		database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE initiator_id = ? AND status = 'verify_failed'", user.ID).Scan(&s.MyPending)
+	case config.RoleQualityEngineer, config.RoleProductionMgr:
+		database.DB.QueryRow("SELECT COUNT(*) FROM first_inspections WHERE current_handler_id = ? AND status != 'archived'", user.ID).Scan(&s.MyPending)
+	}
+
 	middleware.JSONResponse(w, http.StatusOK, "success", s)
+}
+
+type UploadAttachmentRequest struct {
+	InspectionID string `json:"inspection_id"`
+	FileName     string `json:"file_name"`
+	FileType     string `json:"file_type"`
+	EvidenceType string `json:"evidence_type"`
 }
 
 func UploadAttachment(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.GetCurrentUser(r)
-	inspID := r.FormValue("inspection_id")
-	fileName := r.FormValue("file_name")
-	evidenceType := r.FormValue("evidence_type")
-	if inspID == "" || fileName == "" {
+	var req UploadAttachmentRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		middleware.JSONResponse(w, http.StatusBadRequest, "请求格式错误", nil)
+		return
+	}
+	if req.InspectionID == "" || req.FileName == "" {
 		middleware.JSONResponse(w, http.StatusBadRequest, "参数不全", nil)
 		return
 	}
 	id := uuid.New().String()
-	url := "/uploads/" + id + "-" + fileName
+	url := "/uploads/" + id + "-" + req.FileName
+	evidenceType := req.EvidenceType
+	if evidenceType == "" {
+		evidenceType = "evidence_other"
+	}
 	_, err := database.DB.Exec(`INSERT INTO attachments(id, inspection_id, file_name, file_type, file_size, file_url, uploaded_by, evidence_type)
 		VALUES (?,?,?,?,?,?,?,?)`,
-		id, inspID, fileName, r.FormValue("file_type"), 0, url, user.ID, evidenceType,
+		id, req.InspectionID, req.FileName, req.FileType, 0, url, user.ID, evidenceType,
 	)
 	if err != nil {
 		middleware.JSONResponse(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
+
+	database.DB.Exec(`INSERT INTO process_records
+		(id, inspection_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 process_opinion, create_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		uuid.New().String(), req.InspectionID, "add_evidence",
+		"", "",
+		user.ID, user.RealName, user.Role,
+		"登记凭证："+req.FileName+"（"+evidenceType+"）",
+		time.Now(),
+	)
+
 	middleware.JSONResponse(w, http.StatusOK, "上传成功", models.Attachment{
-		ID: id, FileName: fileName, FileURL: url, EvidenceType: evidenceType, UploadedBy: user.ID, UploadedAt: time.Now(),
+		ID: id, FileName: req.FileName, FileURL: url, EvidenceType: evidenceType,
+		UploadedBy: user.ID, UploadedAt: time.Now(),
 	})
 }

@@ -7,9 +7,10 @@ import {
   formatDate,
   deadlineDiff,
   getStoredUser,
+  listUsers,
 } from '~/api';
 import type { FirstInspection, ProcessRequest, User, InspectionStatus, WarningLevel } from '~/types';
-import { STATUS_LABEL, STATUS_COLOR, WARNING_LABEL, WARNING_COLOR } from '~/types';
+import { STATUS_LABEL, STATUS_COLOR, WARNING_LABEL, WARNING_COLOR, ROLE_LABEL } from '~/types';
 
 export default component$(() => {
   const nav = useNavigate();
@@ -23,6 +24,7 @@ export default component$(() => {
   const fStatus = useSignal<string>('pending_verify');
   const fWarning = useSignal<string>('');
   const fKeyword = useSignal<string>('');
+  const fScope = useSignal<string>('my');
 
   const selected = useSignal<Record<string, boolean>>({});
   const processModalOpen = useSignal(false);
@@ -33,13 +35,24 @@ export default component$(() => {
   const processRemark = useSignal('');
   const processException = useSignal('');
   const processEvidence = useSignal<string[]>([]);
+  const processHandlerID = useSignal('');
+  const processDeadline = useSignal('');
   const batchAction = useSignal('process_verify');
   const batchOpinion = useSignal('');
   const batchResult = useSignal<{ success_count: number; fail_count: number; items: { inspection_id: string; inspection_no: string; success: boolean; message: string }[] } | null>(null);
   const toast = useSignal<{ type: string; msg: string } | null>(null);
 
+  const prodMgrUsers = useSignal<User[]>([]);
+  const qualityUsers = useSignal<User[]>([]);
+
   useVisibleTask$(async () => {
     user.value = getStoredUser();
+    const [pm, qe] = await Promise.all([
+      listUsers('production_manager'),
+      listUsers('quality_engineer'),
+    ]);
+    if (pm.code === 200 && pm.data) prodMgrUsers.value = pm.data;
+    if (qe.code === 200 && qe.data) qualityUsers.value = qe.data;
     await fetchList();
   });
 
@@ -55,11 +68,12 @@ export default component$(() => {
         status: fStatus.value || undefined,
         warning_level: fWarning.value || undefined,
         keyword: fKeyword.value || undefined,
+        scope: fScope.value || undefined,
         page: page.value,
         size: size.value,
       });
       if (res.code === 200 && res.data) {
-        list.value = res.data.list.filter((i) => i.status === 'pending_verify' || i.status === 'verify_failed');
+        list.value = res.data.list;
         total.value = res.data.total;
       }
     } finally {
@@ -90,6 +104,8 @@ export default component$(() => {
     processRemark.value = '';
     processException.value = '';
     processEvidence.value = [];
+    processHandlerID.value = '';
+    processDeadline.value = '';
     processModalOpen.value = true;
   });
 
@@ -101,6 +117,10 @@ export default component$(() => {
       showToast('error', '请至少勾选一个核验证据');
       return;
     }
+    let handlerID = processHandlerID.value;
+    if (processAction.value === 'process_verify' && !handlerID && prodMgrUsers.value.length > 0) {
+      handlerID = prodMgrUsers.value[0].id;
+    }
     const payload: ProcessRequest = {
       inspection_id: processItem.value.id,
       action: processAction.value,
@@ -109,6 +129,8 @@ export default component$(() => {
       exception_desc: processException.value || undefined,
       evidence_ids: processEvidence.value,
       version: processItem.value.version,
+      handler_id: handlerID || undefined,
+      deadline: processDeadline.value ? new Date(processDeadline.value).toISOString() : undefined,
     };
     const res = await processInspection(payload);
     if (res.code === 200) {
@@ -161,6 +183,13 @@ export default component$(() => {
       </div>
       <div class="card">
         <div class="filter-bar">
+          <div class="item">
+            <label>范围：</label>
+            <select value={fScope.value} onChange$={(e) => (fScope.value = (e.target as HTMLSelectElement).value)}>
+              <option value="my">我的待办</option>
+              <option value="">全部</option>
+            </select>
+          </div>
           <div class="item">
             <label>状态：</label>
             <select value={fStatus.value} onChange$={(e) => (fStatus.value = (e.target as HTMLSelectElement).value)}>
@@ -241,7 +270,8 @@ export default component$(() => {
                     {insp.status === 'pending_verify' && (
                       <>
                         <button class="btn btn-sm btn-success" onClick$={() => openProcess(insp, 'process_verify')}>通过</button>
-                        <button class="btn btn-sm btn-danger" onClick$={() => openProcess(insp, 'reject_verify')}>驳回</button>                      </>
+                        <button class="btn btn-sm btn-danger" onClick$={() => openProcess(insp, 'reject_verify')}>驳回</button>
+                      </>
                     )}
                   </td>
                 </tr>
@@ -300,6 +330,25 @@ export default component$(() => {
                   </div>
                 </div>
               )}
+              {processAction.value === 'process_verify' && (
+                <div class="form-grid">
+                  <div class="form-row">
+                    <label>下一处理人（生产经理）</label>
+                    <select value={processHandlerID.value} onChange$={(e) => (processHandlerID.value = (e.target as HTMLSelectElement).value)}>
+                      <option value="">-- 自动指派 --</option>
+                      {prodMgrUsers.value.map((u) => <option key={u.id} value={u.id}>{u.real_name}（{ROLE_LABEL[u.role]}）</option>)}
+                    </select>
+                  </div>
+                  <div class="form-row">
+                    <label>截止时间（可选）</label>
+                    <input
+                      type="datetime-local"
+                      value={processDeadline.value}
+                      onInput$={(e) => (processDeadline.value = (e.target as HTMLInputElement).value)}
+                    />
+                  </div>
+                </div>
+              )}
               <div class="form-row">
                 <label>异常原因（若有）</label>
                 <textarea rows={2} value={processException.value} onInput$={(e) => (processException.value = (e.target as HTMLTextAreaElement).value)} />
@@ -337,7 +386,7 @@ export default component$(() => {
                 <textarea rows={3} value={batchOpinion.value} onInput$={(e) => (batchOpinion.value = (e.target as HTMLTextAreaElement).value)} />
               </div>
               <div style="background:#fff7e6;padding:10px 14px;border-radius:4px;font-size:12px;color:#8c6d1f;">
-                ⚠️ 批量核验会逐条拦截：状态非 pending_verify、版本冲突、缺证据、越权都会失败，结果逐条列出。
+                ⚠️ 批量核验会逐条拦截：状态非 pending_verify、版本冲突、缺证据、越权、逾期都会失败，结果逐条列出。
               </div>
               {batchResult.value && (
                 <div class="batch-result">

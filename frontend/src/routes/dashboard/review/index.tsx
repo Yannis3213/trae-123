@@ -7,9 +7,10 @@ import {
   formatDate,
   deadlineDiff,
   getStoredUser,
+  listUsers,
 } from '~/api';
 import type { FirstInspection, ProcessRequest, User, InspectionStatus, WarningLevel } from '~/types';
-import { STATUS_LABEL, STATUS_COLOR, WARNING_LABEL, WARNING_COLOR } from '~/types';
+import { STATUS_LABEL, STATUS_COLOR, WARNING_LABEL, WARNING_COLOR, ROLE_LABEL } from '~/types';
 
 export default component$(() => {
   const nav = useNavigate();
@@ -23,6 +24,7 @@ export default component$(() => {
   const fStatus = useSignal<string>('verify_completed');
   const fWarning = useSignal<string>('');
   const fKeyword = useSignal<string>('');
+  const fScope = useSignal<string>('my');
 
   const selected = useSignal<Record<string, boolean>>({});
   const processModalOpen = useSignal(false);
@@ -33,13 +35,23 @@ export default component$(() => {
   const processRemark = useSignal('');
   const processException = useSignal('');
   const processEvidence = useSignal<string[]>([]);
+  const processHandlerID = useSignal('');
   const batchAction = useSignal('confirm_archive');
   const batchOpinion = useSignal('');
   const batchResult = useSignal<{ success_count: number; fail_count: number; items: { inspection_id: string; inspection_no: string; success: boolean; message: string }[] } | null>(null);
   const toast = useSignal<{ type: string; msg: string } | null>(null);
 
+  const materialUsers = useSignal<User[]>([]);
+  const qualityUsers = useSignal<User[]>([]);
+
   useVisibleTask$(async () => {
     user.value = getStoredUser();
+    const [mat, qe] = await Promise.all([
+      listUsers('material_staff'),
+      listUsers('quality_engineer'),
+    ]);
+    if (mat.code === 200 && mat.data) materialUsers.value = mat.data;
+    if (qe.code === 200 && qe.data) qualityUsers.value = qe.data;
     await fetchList();
   });
 
@@ -55,6 +67,7 @@ export default component$(() => {
         status: fStatus.value || undefined,
         warning_level: fWarning.value || undefined,
         keyword: fKeyword.value || undefined,
+        scope: fScope.value || undefined,
         page: page.value,
         size: size.value,
       });
@@ -90,12 +103,23 @@ export default component$(() => {
     processRemark.value = '';
     processException.value = '';
     processEvidence.value = [];
+    processHandlerID.value = '';
     processModalOpen.value = true;
   });
 
   const submitProcess = $(async () => {
     if (!processItem.value) return;
     if (!processOpinion.value.trim()) { showToast('error', '处理意见必填'); return; }
+    const needEvidence = processAction.value === 'confirm_archive' || processAction.value === 'reject_archive';
+    if (needEvidence && processEvidence.value.length === 0 && processItem.value.attachments && processItem.value.attachments.length > 0) {
+      // 提示但不强制阻止，后端会校验
+    }
+    let handlerID = processHandlerID.value;
+    if (processAction.value === 'reject_archive') {
+      if (!handlerID && processItem.value) {
+        handlerID = processItem.value.initiator_id;
+      }
+    }
     const payload: ProcessRequest = {
       inspection_id: processItem.value.id,
       action: processAction.value,
@@ -104,6 +128,7 @@ export default component$(() => {
       exception_desc: processException.value || undefined,
       evidence_ids: processEvidence.value,
       version: processItem.value.version,
+      handler_id: handlerID || undefined,
     };
     const res = await processInspection(payload);
     if (res.code === 200) {
@@ -156,6 +181,13 @@ export default component$(() => {
       </div>
       <div class="card">
         <div class="filter-bar">
+          <div class="item">
+            <label>范围：</label>
+            <select value={fScope.value} onChange$={(e) => (fScope.value = (e.target as HTMLSelectElement).value)}>
+              <option value="my">我的待办</option>
+              <option value="">全部</option>
+            </select>
+          </div>
           <div class="item">
             <label>状态：</label>
             <select value={fStatus.value} onChange$={(e) => (fStatus.value = (e.target as HTMLSelectElement).value)}>
@@ -275,6 +307,36 @@ export default component$(() => {
                 <label>复核意见 <span style="color:#ff4d4f;">*</span></label>
                 <textarea rows={3} value={processOpinion.value} onInput$={(e) => (processOpinion.value = (e.target as HTMLTextAreaElement).value)} />
               </div>
+              {processItem.value.attachments && processItem.value.attachments.length > 0 && (
+                <div class="form-row">
+                  <label>勾选复核证据</label>
+                  <div class="attachment-list">
+                    {processItem.value.attachments.map((a) => (
+                      <label key={a.id} class="attachment-item">
+                        <input
+                          type="checkbox"
+                          checked={processEvidence.value.includes(a.id)}
+                          onChange$={() => {
+                            processEvidence.value = processEvidence.value.includes(a.id)
+                              ? processEvidence.value.filter((x) => x !== a.id)
+                              : [...processEvidence.value, a.id];
+                          }}
+                        />
+                        📎 {a.file_name}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {processAction.value === 'reject_archive' && (
+                <div class="form-row">
+                  <label>退回处理人</label>
+                  <select value={processHandlerID.value} onChange$={(e) => (processHandlerID.value = (e.target as HTMLSelectElement).value)}>
+                    <option value="">-- 退回发起人 --</option>
+                    {materialUsers.value.map((u) => <option key={u.id} value={u.id}>{u.real_name}（{ROLE_LABEL[u.role]}）</option>)}
+                  </select>
+                </div>
+              )}
               <div class="form-row">
                 <label>异常/补正原因（若有）</label>
                 <textarea rows={2} value={processException.value} onInput$={(e) => (processException.value = (e.target as HTMLTextAreaElement).value)} />
@@ -312,7 +374,7 @@ export default component$(() => {
                 <textarea rows={3} value={batchOpinion.value} onInput$={(e) => (batchOpinion.value = (e.target as HTMLTextAreaElement).value)} />
               </div>
               <div style="background:#fff7e6;padding:10px 14px;border-radius:4px;font-size:12px;color:#8c6d1f;">
-                ⚠️ 逾期或状态冲突的记录将逐条拦截失败，不会整批放行。
+                ⚠️ 逾期或状态冲突的记录将逐条拦截失败，不会整批放行。每条失败都会在详情页留下补正动作和异常原因。
               </div>
               {batchResult.value && (
                 <div class="batch-result">
