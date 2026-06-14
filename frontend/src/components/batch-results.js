@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit';
-import { api, formatDateTime, STATUS_MAP, TRANSFER_TYPES, formatDate, ROLES } from '../api.js';
+import { api, formatDateTime, STATUS_MAP, TRANSFER_TYPES, formatDate, ROLES, getHandlerName } from '../api.js';
 
 export class BatchResults extends LitElement {
   static styles = css`
@@ -689,7 +689,7 @@ export class BatchResults extends LitElement {
                                 </td>
                                 <td>
                                   ${item.status === 'success'
-                                    ? html`<span class="success-reason">✓ ${item.successReason || '处理成功'}</span>`
+                                    ? html`<span class="success-reason">✓ ${item.successReason || '处理成功'}${item.nextHandlerName ? html`<span style="color:#8c8c8c;font-size:11px;"> → ${item.nextHandlerName}</span>` : ''}</span>`
                                     : item.status === 'failed'
                                     ? html`<span class="error-reason">✗ ${item.errorReason || '未知错误'}</span>`
                                     : html`<span style="color:#faad14;">处理中</span>`}

@@ -157,14 +157,19 @@ export const PRIORITY_MAP = {
 
 export const formatDate = (dateStr) => {
   if (!dateStr) return '';
-  const date = new Date(dateStr);
-  return date.toLocaleDateString('zh-CN');
+  const d = new Date(dateStr);
+  return d.toLocaleDateString('zh-CN');
 };
 
 export const formatDateTime = (dateStr) => {
   if (!dateStr) return '';
-  const date = new Date(dateStr);
-  return date.toLocaleString('zh-CN');
+  const d = new Date(dateStr);
+  return d.toLocaleString('zh-CN');
+};
+
+export const getHandlerName = (handlerKey) => {
+  if (!handlerKey) return '-';
+  return ROLES[handlerKey]?.name || handlerKey;
 };
 
 export const getStatusBadge = (status) => {

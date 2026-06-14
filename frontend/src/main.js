@@ -179,12 +179,17 @@ class AppRoot extends LitElement {
     const role = this.currentUser?.role;
     let budgetCheckResult = '';
     let salaryAdjustmentRemark = '';
+    let confirmationRemark = '';
 
     if (role === 'compensation') {
       budgetCheckResult = prompt('请输入预算校验结果（预算内/预算外-已审批/预算外-待审批）：', '预算内');
       if (!budgetCheckResult) return;
       salaryAdjustmentRemark = prompt('请输入薪酬调整说明：', '按标准薪酬体系调整');
       if (!salaryAdjustmentRemark) return;
+    }
+
+    if (role === 'hrbp') {
+      confirmationRemark = prompt('请输入生效确认备注：', '确认无误，同步生效');
     }
 
     const remark = prompt(`请输入批量处理备注（共 ${ids.length} 条）：`, '批量处理');
@@ -195,6 +200,7 @@ class AppRoot extends LitElement {
         transferIDs: ids,
         budgetCheckResult,
         salaryAdjustmentRemark,
+        confirmationRemark,
         remark,
       });
       alert(`批量处理完成！成功：${result.successCount} 条，失败：${result.failCount} 条`);

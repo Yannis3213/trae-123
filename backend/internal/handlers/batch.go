@@ -167,7 +167,7 @@ func BatchImport(c echo.Context) error {
 
 			_, err = tx.Exec(insertTransferSQL, transferID, batchID, employeeID, employeeName,
 				department, transferType, oldPosition, newPosition, oldSalary, newSalary,
-				effectiveDate, deadline, models.StatusPending, priority, userName, userName,
+				effectiveDate, deadline, models.StatusPending, priority, userName, models.RolePersonnel,
 				1, now.Format(time.RFC3339), now.Format(time.RFC3339), req.Source, sourceBatchNo,
 				req.LedgerBatchNo, isOverdue, isMissing, exceptionTags)
 			if err != nil {
@@ -300,8 +300,9 @@ func BatchProcess(c echo.Context) error {
 			continue
 		}
 
-		if currentHandler != "" && currentHandler != userName {
-			result["errorReason"] = fmt.Sprintf("当前处理人为[%s]，您无权办理", currentHandler)
+		if currentHandler != "" && currentHandler != role {
+			result["errorReason"] = fmt.Sprintf("当前处理人为[%s]，您[%s]无权办理",
+				getRoleHandler(currentHandler), getRoleHandler(role))
 			failCount++
 			results = append(results, result)
 			continue
@@ -478,6 +479,8 @@ func BatchProcess(c echo.Context) error {
 		result["status"] = nextStatus
 		result["statusText"] = getStatusDisplayName(nextStatus)
 		result["version"] = newVersion
+		result["nextHandler"] = nextHandler
+		result["nextHandlerName"] = getRoleHandler(nextHandler)
 		successCount++
 		results = append(results, result)
 	}
@@ -725,7 +728,7 @@ func BatchRetry(c echo.Context) error {
 
 		_, err = tx.Exec(insertTransferSQL, transferID, req.BatchID, employeeID, employeeName,
 			department, transferType, oldPosition, newPosition, oldSalary, newSalary,
-			effectiveDate, deadline, models.StatusPending, priority, userName, userName,
+			effectiveDate, deadline, models.StatusPending, priority, userName, models.RolePersonnel,
 			1, now.Format(time.RFC3339), now.Format(time.RFC3339), "batch_retry")
 		if err != nil {
 			tx.Rollback()

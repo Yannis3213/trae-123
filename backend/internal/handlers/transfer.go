@@ -229,7 +229,7 @@ func CreateTransfer(c echo.Context) error {
 	t.Version = 1
 	t.CreatedAt = now
 	t.UpdatedAt = now
-	t.CurrentHandler = userName
+	t.CurrentHandler = models.RolePersonnel
 	t.ResponsiblePerson = userName
 
 	if t.Priority == "" {
@@ -427,9 +427,9 @@ func ProcessTransfer(c echo.Context) error {
 			"当前角色["+getRoleHandler(role)+"]无权处理状态为["+getStatusDisplayName(currentStatus)+"]的申请")
 	}
 
-	if currentHandler != "" && currentHandler != userName {
+	if currentHandler != "" && currentHandler != role {
 		return errorResponse(c, http.StatusForbidden,
-			"当前处理人为["+currentHandler+"]，您无权办理此申请")
+			"当前处理人为["+getRoleHandler(currentHandler)+"]，您["+getRoleHandler(role)+"]无权办理此申请")
 	}
 
 	if isBudgetCheckStep(role, currentStatus) {
@@ -576,11 +576,12 @@ func ProcessTransfer(c echo.Context) error {
 	}
 
 	return successResponse(c, map[string]interface{}{
-		"id":        id,
-		"status":    nextStatus,
-		"statusText": getStatusDisplayName(nextStatus),
-		"version":   newVersion,
-		"handler":   userName,
+		"id":             id,
+		"status":         nextStatus,
+		"statusText":     getStatusDisplayName(nextStatus),
+		"version":        newVersion,
+		"nextHandler":    nextHandler,
+		"nextHandlerName": getRoleHandler(nextHandler),
 	})
 }
 
@@ -650,7 +651,7 @@ func ReturnTransfer(c echo.Context) error {
 		WHERE id = ? AND version = ?`
 
 	_, err = tx.Exec(updateSQL, returnToStatus, req.ReturnReason, req.CorrectionReason,
-		userName, now.Format(time.RFC3339), newVersion, id, currentVersion)
+		models.RolePersonnel, now.Format(time.RFC3339), newVersion, id, currentVersion)
 	if err != nil {
 		return errorResponse(c, http.StatusInternalServerError, "更新状态失败: "+err.Error())
 	}

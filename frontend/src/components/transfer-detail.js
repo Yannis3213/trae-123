@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit';
-import { api, STATUS_MAP, TRANSFER_TYPES, PRIORITY_MAP, ROLES, formatDate, formatDateTime } from '../api.js';
+import { api, STATUS_MAP, TRANSFER_TYPES, PRIORITY_MAP, ROLES, formatDate, formatDateTime, getHandlerName } from '../api.js';
 
 export class TransferDetail extends LitElement {
   static styles = css`
@@ -405,7 +405,11 @@ export class TransferDetail extends LitElement {
           </div>
           <div class="info-item">
             <span class="info-label">当前处理人</span>
-            <span class="info-value">${t.currentHandler || '-'}</span>
+            <span class="info-value">
+              <span style="display:inline-block;padding:1px 8px;border-radius:10px;background:${ROLES[t.currentHandler]?.color || '#8c8c8c'}20;color:${ROLES[t.currentHandler]?.color || '#8c8c8c'};font-size:12px;">
+                ${getHandlerName(t.currentHandler)}
+              </span>
+            </span>
           </div>
           <div class="info-item">
             <span class="info-label">创建时间</span>

@@ -164,13 +164,14 @@ type BatchImportRequest struct {
 }
 
 type BatchProcessRequest struct {
-	BatchID              string   `json:"batchId"`
-	TransferIDs          []string `json:"transferIds"`
-	Action               string   `json:"action"`
-	Result               string   `json:"result,omitempty"`
-	Remark               string   `json:"remark,omitempty"`
-	BudgetCheckResult    string   `json:"budgetCheckResult,omitempty"`
-	SalaryAdjustmentRemark string `json:"salaryAdjustmentRemark,omitempty"`
+	BatchID                string   `json:"batchId"`
+	TransferIDs            []string `json:"transferIds"`
+	Action                 string   `json:"action"`
+	Result                 string   `json:"result,omitempty"`
+	Remark                 string   `json:"remark,omitempty"`
+	BudgetCheckResult      string   `json:"budgetCheckResult,omitempty"`
+	SalaryAdjustmentRemark string   `json:"salaryAdjustmentRemark,omitempty"`
+	ConfirmationRemark     string   `json:"confirmationRemark,omitempty"`
 }
 
 type BatchRetryRequest struct {

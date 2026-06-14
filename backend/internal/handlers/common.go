@@ -93,6 +93,9 @@ func canProcess(role string, status string) bool {
 }
 
 func getNextStatus(role string, currentStatus string) string {
+	if currentStatus == models.StatusReturned && role == models.RolePersonnel {
+		return models.StatusApproved
+	}
 	if currentStatus == models.StatusReturned {
 		return models.StatusPending
 	}
@@ -117,14 +120,17 @@ func isFinalSyncStep(role string, currentStatus string) bool {
 }
 
 func getNextHandler(role string, currentStatus string) string {
+	if currentStatus == models.StatusReturned && role == models.RolePersonnel {
+		return models.RoleCompensation
+	}
 	if currentStatus == models.StatusReturned {
-		return ""
+		return models.RolePersonnel
 	}
 	switch role {
 	case models.RolePersonnel:
-		return "薪酬主管"
+		return models.RoleCompensation
 	case models.RoleCompensation:
-		return "HRBP负责人"
+		return models.RoleHRBP
 	case models.RoleHRBP:
 		return ""
 	default:

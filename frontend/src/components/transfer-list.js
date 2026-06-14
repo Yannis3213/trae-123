@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit';
-import { api, STATUS_MAP, TRANSFER_TYPES, PRIORITY_MAP, formatDate, formatDateTime } from '../api.js';
+import { api, STATUS_MAP, TRANSFER_TYPES, PRIORITY_MAP, formatDate, formatDateTime, getHandlerName } from '../api.js';
 
 export class TransferList extends LitElement {
   static styles = css`
@@ -433,7 +433,7 @@ export class TransferList extends LitElement {
                         <td>${this.getStatusBadge(t.status)}</td>
                         <td>${t.responsiblePerson || '-'}</td>
                         <td>
-                          <div class="handler-name">${t.currentHandler || '-'}</div>
+                          <div class="handler-name">${getHandlerName(t.currentHandler)}</div>
                         </td>
                         <td class="deadline ${this.isOverdue(t) ? 'overdue' : ''}">
                           ${t.deadline ? formatDate(t.deadline) : '-'}
