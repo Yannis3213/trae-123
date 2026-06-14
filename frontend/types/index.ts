@@ -193,6 +193,32 @@ export interface RecordCreateRequest {
   abnormal_level?: string;
 }
 
+export interface ExceptionCauseCreateRequest {
+  order_id: number;
+  record_id: number;
+  cause_type: string;
+  description: string;
+}
+
+export interface RectificationTrackingCreateRequest {
+  order_id: number;
+  record_id: number;
+  tracking_step: string;
+  action_description: string;
+  evidence_required: number;
+}
+
+export interface AttachmentCreateRequest {
+  order_id: number;
+  record_id?: number;
+  tracking_id?: number;
+  file_name: string;
+  file_path: string;
+  file_type: string;
+  file_size: number;
+  evidence_type?: string;
+}
+
 export interface StatisticsResponse {
   to_confirm: number;
   abnormal: number;

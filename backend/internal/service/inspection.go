@@ -536,6 +536,59 @@ func UpdateOrder(req *models.OrderUpdateRequest, user *middleware.UserContext) (
 	return GetOrderByID(req.ID)
 }
 
+func validateAllChecks(order *models.InspectionOrder, action string, user *middleware.UserContext) error {
+	now := time.Now()
+
+	switch action {
+	case "submit", "re_submit":
+		if err := validateInspectionMaterial(order); err != nil {
+			return err
+		}
+		if err := validateExceptionDeadline(order, now); err != nil {
+			return err
+		}
+
+	case "approve":
+		if err := validateInspectionMaterial(order); err != nil {
+			return err
+		}
+		if order.ExceptionCount > 0 {
+			if err := validateExceptionDeadline(order, now); err != nil {
+				return err
+			}
+			if err := validateRectificationEvidence(order); err != nil {
+				return err
+			}
+		}
+
+	case "rectify_complete":
+		if err := validateInspectionMaterial(order); err != nil {
+			return err
+		}
+		if err := validateRectificationEvidence(order); err != nil {
+			return err
+		}
+		if err := validateRectificationDeadline(order, now); err != nil {
+			return err
+		}
+
+	case "confirm":
+		if err := validateInspectionMaterial(order); err != nil {
+			return err
+		}
+		if order.ExceptionCount > 0 {
+			if err := validateExceptionDeadline(order, now); err != nil {
+				return err
+			}
+			if err := validateRectificationEvidence(order); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
 func OrderAction(req *models.OrderActionRequest, user *middleware.UserContext) (*models.InspectionOrder, error) {
 	order, err := GetOrderByID(req.ID)
 	if err != nil {
@@ -565,26 +618,8 @@ func OrderAction(req *models.OrderActionRequest, user *middleware.UserContext) (
 			fmt.Sprintf("当前处理人: %s", order.CurrentHandler))
 	}
 
-	if req.Action == "submit" || req.Action == "re_submit" {
-		if err := validateInspectionMaterial(order); err != nil {
-			return nil, err
-		}
-	}
-
-	now := time.Now()
-	if req.Action == "submit" || req.Action == "confirm" {
-		if err := validateExceptionDeadline(order, now); err != nil {
-			return nil, err
-		}
-	}
-
-	if req.Action == "rectify_complete" {
-		if err := validateRectificationEvidence(order); err != nil {
-			return nil, err
-		}
-		if err := validateRectificationDeadline(order, now); err != nil {
-			return nil, err
-		}
+	if err := validateAllChecks(order, req.Action, user); err != nil {
+		return nil, err
 	}
 
 	tx, err := database.DB.Begin()
@@ -724,18 +759,10 @@ func BatchAction(req *models.BatchActionRequest, user *middleware.UserContext) (
 
 		order, err := GetOrderByID(id)
 		if err != nil {
+			e := mapError(err)
 			itemResult.Success = false
-			itemResult.Message = mapError(err).Message
-			itemResult.Code = mapError(err).Code
-			failCount++
-			results = append(results, itemResult)
-			continue
-		}
-
-		if order.Version != req.Version {
-			itemResult.Success = false
-			itemResult.Message = "版本不匹配"
-			itemResult.Code = "VERSION_MISMATCH"
+			itemResult.Message = e.Message
+			itemResult.Code = e.Code
 			failCount++
 			results = append(results, itemResult)
 			continue
@@ -743,7 +770,7 @@ func BatchAction(req *models.BatchActionRequest, user *middleware.UserContext) (
 
 		if order.CurrentHandler != user.RealName {
 			itemResult.Success = false
-			itemResult.Message = "该单据当前处理人不是您"
+			itemResult.Message = fmt.Sprintf("当前处理人: %s，不是您", order.CurrentHandler)
 			itemResult.Code = "NOT_ASSIGNED_TO_YOU"
 			failCount++
 			results = append(results, itemResult)
@@ -752,9 +779,10 @@ func BatchAction(req *models.BatchActionRequest, user *middleware.UserContext) (
 
 		targetStatus, err := getTargetStatus(order.Status, req.Action)
 		if err != nil {
+			e := mapError(err)
 			itemResult.Success = false
-			itemResult.Message = mapError(err).Message
-			itemResult.Code = mapError(err).Code
+			itemResult.Message = e.Message
+			itemResult.Code = e.Code
 			failCount++
 			results = append(results, itemResult)
 			continue
@@ -762,46 +790,36 @@ func BatchAction(req *models.BatchActionRequest, user *middleware.UserContext) (
 
 		if !validateTransition(order.Status, targetStatus, user.Role) {
 			itemResult.Success = false
-			itemResult.Message = "无权限执行此操作"
+			itemResult.Message = fmt.Sprintf("角色 %s 无权从 %s 转换到 %s", user.Role, order.Status, targetStatus)
 			itemResult.Code = "PERMISSION_DENIED"
 			failCount++
 			results = append(results, itemResult)
 			continue
 		}
 
-		if req.Action == "submit" || req.Action == "confirm" {
-			if err := validateInspectionMaterial(order); err != nil {
-				itemResult.Success = false
-				itemResult.Message = mapError(err).Message
-				itemResult.Code = mapError(err).Code
-				failCount++
-				results = append(results, itemResult)
-				continue
-			}
-
-			now := time.Now()
-			if err := validateExceptionDeadline(order, now); err != nil {
-				itemResult.Success = false
-				itemResult.Message = mapError(err).Message
-				itemResult.Code = mapError(err).Code
-				failCount++
-				results = append(results, itemResult)
-				continue
-			}
+		if err := validateAllChecks(order, req.Action, user); err != nil {
+			e := mapError(err)
+			itemResult.Success = false
+			itemResult.Message = e.Message
+			itemResult.Code = e.Code
+			failCount++
+			results = append(results, itemResult)
+			continue
 		}
 
 		actionReq := &models.OrderActionRequest{
 			ID:      id,
-			Version: req.Version,
+			Version: order.Version,
 			Action:  req.Action,
 			Remark:  req.Remark,
 		}
 
 		_, err = OrderAction(actionReq, user)
 		if err != nil {
+			e := mapError(err)
 			itemResult.Success = false
-			itemResult.Message = mapError(err).Message
-			itemResult.Code = mapError(err).Code
+			itemResult.Message = e.Message
+			itemResult.Code = e.Code
 			failCount++
 		} else {
 			itemResult.Success = true
@@ -1031,4 +1049,186 @@ func GetAllOrdersForDirectAPITest() ([]models.InspectionOrder, error) {
 		orders = append(orders, order)
 	}
 	return orders, nil
+}
+
+func AddExceptionCause(req *models.ExceptionCauseCreateRequest, user *middleware.UserContext) (*models.ExceptionCause, error) {
+	order, err := GetOrderByID(req.OrderID)
+	if err != nil {
+		return nil, err
+	}
+
+	if order.CreatedBy != user.Username && order.CurrentHandler != user.RealName {
+		return nil, NewError("PERMISSION_DENIED", "无权限添加异常原因", "只有创建人或当前处理人可以添加")
+	}
+
+	var recordExists bool
+	err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ? AND record_type = 'exception'`, req.RecordID, req.OrderID).Scan(&recordExists)
+	if err != nil || !recordExists {
+		return nil, NewError("INVALID_RECORD", "异常记录不存在", fmt.Sprintf("记录ID: %d", req.RecordID))
+	}
+
+	result, err := database.DB.Exec(`
+		INSERT INTO exception_causes (record_id, cause_type, description, created_by)
+		VALUES (?, ?, ?, ?)
+	`, req.RecordID, req.CauseType, req.Description, user.Username)
+	if err != nil {
+		return nil, err
+	}
+
+	id, _ := result.LastInsertId()
+
+	_, err = database.DB.Exec(`
+		INSERT INTO processing_records (order_id, action, operator, remark, version)
+		VALUES (?, ?, ?, ?, ?)
+	`, req.OrderID, "添加异常原因", user.RealName, fmt.Sprintf("添加异常原因: %s - %s", req.CauseType, req.Description), order.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = database.DB.Exec(`
+		INSERT INTO audit_notes (order_id, note_type, content, noted_by)
+		VALUES (?, ?, ?, ?)
+	`, req.OrderID, "exception_cause", fmt.Sprintf("异常原因: %s - %s", req.CauseType, req.Description), user.RealName)
+	if err != nil {
+		return nil, err
+	}
+
+	var cause models.ExceptionCause
+	database.DB.QueryRow(`SELECT id, record_id, cause_type, description, created_by, created_at FROM exception_causes WHERE id = ?`, id).
+		Scan(&cause.ID, &cause.RecordID, &cause.CauseType, &cause.Description, &cause.CreatedBy, &cause.CreatedAt)
+
+	return &cause, nil
+}
+
+func AddRectificationTracking(req *models.RectificationTrackingCreateRequest, user *middleware.UserContext) (*models.RectificationTracking, error) {
+	order, err := GetOrderByID(req.OrderID)
+	if err != nil {
+		return nil, err
+	}
+
+	if order.CreatedBy != user.Username && order.CurrentHandler != user.RealName {
+		return nil, NewError("PERMISSION_DENIED", "无权限添加整改跟踪", "只有创建人或当前处理人可以添加")
+	}
+
+	var recordExists bool
+	err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordExists)
+	if err != nil || !recordExists {
+		return nil, NewError("INVALID_RECORD", "巡检记录不存在", fmt.Sprintf("记录ID: %d", req.RecordID))
+	}
+
+	now := time.Now()
+	result, err := database.DB.Exec(`
+		INSERT INTO rectification_trackings (order_id, record_id, tracking_step, action_description, operator, operate_at, evidence_required, evidence_provided, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'pending')
+	`, req.OrderID, req.RecordID, req.TrackingStep, req.ActionDescription, user.RealName, now, req.EvidenceRequired)
+	if err != nil {
+		return nil, err
+	}
+
+	id, _ := result.LastInsertId()
+
+	_, err = database.DB.Exec(`
+		INSERT INTO processing_records (order_id, action, operator, remark, version)
+		VALUES (?, ?, ?, ?, ?)
+	`, req.OrderID, "添加整改跟踪", user.RealName, fmt.Sprintf("整改步骤: %s", req.TrackingStep), order.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	var tracking models.RectificationTracking
+	database.DB.QueryRow(`
+		SELECT id, order_id, record_id, tracking_step, action_description, operator, operate_at, evidence_required, evidence_provided, status, created_at
+		FROM rectification_trackings WHERE id = ?
+	`, id).Scan(&tracking.ID, &tracking.OrderID, &tracking.RecordID, &tracking.TrackingStep, &tracking.ActionDescription,
+		&tracking.Operator, &tracking.OperateAt, &tracking.EvidenceRequired, &tracking.EvidenceProvided, &tracking.Status, &tracking.CreatedAt)
+
+	return &tracking, nil
+}
+
+func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserContext) (*models.Attachment, error) {
+	order, err := GetOrderByID(req.OrderID)
+	if err != nil {
+		return nil, err
+	}
+
+	if order.CreatedBy != user.Username && order.CurrentHandler != user.RealName {
+		return nil, NewError("PERMISSION_DENIED", "无权限上传附件", "只有创建人或当前处理人可以上传")
+	}
+
+	var recordIDPtr, trackingIDPtr *int
+	if req.RecordID > 0 {
+		recordIDPtr = &req.RecordID
+	}
+	if req.TrackingID > 0 {
+		trackingIDPtr = &req.TrackingID
+	}
+
+	var evidenceTypePtr *string
+	if req.EvidenceType != "" {
+		evidenceTypePtr = &req.EvidenceType
+	}
+
+	result, err := database.DB.Exec(`
+		INSERT INTO attachments (order_id, record_id, tracking_id, file_name, file_path, file_type, file_size, evidence_type, uploaded_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, req.OrderID, recordIDPtr, trackingIDPtr, req.FileName, req.FilePath, req.FileType, req.FileSize, evidenceTypePtr, user.Username)
+	if err != nil {
+		return nil, err
+	}
+
+	id, _ := result.LastInsertId()
+
+	evidenceLabel := ""
+	if req.EvidenceType != "" {
+		evidenceLabel = fmt.Sprintf(" [%s]", req.EvidenceType)
+	}
+	_, err = database.DB.Exec(`
+		INSERT INTO processing_records (order_id, action, operator, remark, version)
+		VALUES (?, ?, ?, ?, ?)
+	`, req.OrderID, "上传附件", user.RealName, fmt.Sprintf("上传附件: %s%s", req.FileName, evidenceLabel), order.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	isEvidence := req.EvidenceType == "after_repair" || req.EvidenceType == "acceptance" || req.EvidenceType == "rectification_report"
+	if isEvidence {
+		_, err = tx.Exec(`
+			UPDATE inspection_orders
+			SET rectification_evidence_count = rectification_evidence_count + 1, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ?
+		`, req.OrderID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if req.TrackingID > 0 {
+		_, err = tx.Exec(`
+			UPDATE rectification_trackings
+			SET evidence_provided = evidence_provided + 1
+			WHERE id = ?
+		`, req.TrackingID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	var att models.Attachment
+	database.DB.QueryRow(`
+		SELECT id, order_id, record_id, tracking_id, file_name, file_path, file_type, file_size, evidence_type, uploaded_by, uploaded_at
+		FROM attachments WHERE id = ?
+	`, id).Scan(&att.ID, &att.OrderID, &att.RecordID, &att.TrackingID, &att.FileName, &att.FilePath,
+		&att.FileType, &att.FileSize, &att.EvidenceType, &att.UploadedBy, &att.UploadedAt)
+
+	return &att, nil
 }

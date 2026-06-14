@@ -292,3 +292,123 @@ func (h *InspectionHandler) TestGetAllOrders(c echo.Context) error {
 
 	return c.JSON(http.StatusOK, orders)
 }
+
+func (h *InspectionHandler) AddExceptionCause(c echo.Context) error {
+	user := middleware.GetUser(c)
+
+	var req models.ExceptionCauseCreateRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Code:    "INVALID_REQUEST",
+			Message: "请求参数错误",
+		})
+	}
+
+	if req.OrderID == 0 || req.RecordID == 0 || req.CauseType == "" || req.Description == "" {
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Code:    "MISSING_PARAMS",
+			Message: "订单ID、记录ID、原因类型、描述不能为空",
+		})
+	}
+
+	cause, err := service.AddExceptionCause(&req, user)
+	if err != nil {
+		if e, ok := err.(*service.ErrorWithCode); ok {
+			status := http.StatusBadRequest
+			if e.Code == "PERMISSION_DENIED" {
+				status = http.StatusForbidden
+			}
+			return c.JSON(status, models.ErrorResponse{
+				Code:    e.Code,
+				Message: e.Message,
+				Details: e.Details,
+			})
+		}
+		return c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Code:    "ADD_CAUSE_FAILED",
+			Message: "添加异常原因失败",
+		})
+	}
+
+	return c.JSON(http.StatusCreated, cause)
+}
+
+func (h *InspectionHandler) AddRectificationTracking(c echo.Context) error {
+	user := middleware.GetUser(c)
+
+	var req models.RectificationTrackingCreateRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Code:    "INVALID_REQUEST",
+			Message: "请求参数错误",
+		})
+	}
+
+	if req.OrderID == 0 || req.RecordID == 0 || req.TrackingStep == "" || req.ActionDescription == "" {
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Code:    "MISSING_PARAMS",
+			Message: "订单ID、记录ID、跟踪步骤、操作描述不能为空",
+		})
+	}
+
+	tracking, err := service.AddRectificationTracking(&req, user)
+	if err != nil {
+		if e, ok := err.(*service.ErrorWithCode); ok {
+			status := http.StatusBadRequest
+			if e.Code == "PERMISSION_DENIED" {
+				status = http.StatusForbidden
+			}
+			return c.JSON(status, models.ErrorResponse{
+				Code:    e.Code,
+				Message: e.Message,
+				Details: e.Details,
+			})
+		}
+		return c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Code:    "ADD_TRACKING_FAILED",
+			Message: "添加整改跟踪失败",
+		})
+	}
+
+	return c.JSON(http.StatusCreated, tracking)
+}
+
+func (h *InspectionHandler) AddAttachment(c echo.Context) error {
+	user := middleware.GetUser(c)
+
+	var req models.AttachmentCreateRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Code:    "INVALID_REQUEST",
+			Message: "请求参数错误",
+		})
+	}
+
+	if req.OrderID == 0 || req.FileName == "" || req.FilePath == "" || req.FileType == "" {
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Code:    "MISSING_PARAMS",
+			Message: "订单ID、文件名、文件路径、文件类型不能为空",
+		})
+	}
+
+	att, err := service.AddAttachment(&req, user)
+	if err != nil {
+		if e, ok := err.(*service.ErrorWithCode); ok {
+			status := http.StatusBadRequest
+			if e.Code == "PERMISSION_DENIED" {
+				status = http.StatusForbidden
+			}
+			return c.JSON(status, models.ErrorResponse{
+				Code:    e.Code,
+				Message: e.Message,
+				Details: e.Details,
+			})
+		}
+		return c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Code:    "ADD_ATTACHMENT_FAILED",
+			Message: "上传附件失败",
+		})
+	}
+
+	return c.JSON(http.StatusCreated, att)
+}

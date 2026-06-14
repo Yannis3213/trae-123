@@ -198,6 +198,32 @@ type RecordCreateRequest struct {
 	AbnormalLevel string `json:"abnormal_level,omitempty"`
 }
 
+type ExceptionCauseCreateRequest struct {
+	OrderID     int    `json:"order_id"`
+	RecordID    int    `json:"record_id"`
+	CauseType   string `json:"cause_type"`
+	Description string `json:"description"`
+}
+
+type RectificationTrackingCreateRequest struct {
+	OrderID           int    `json:"order_id"`
+	RecordID          int    `json:"record_id"`
+	TrackingStep      string `json:"tracking_step"`
+	ActionDescription string `json:"action_description"`
+	EvidenceRequired  int    `json:"evidence_required"`
+}
+
+type AttachmentCreateRequest struct {
+	OrderID      int    `json:"order_id"`
+	RecordID     int    `json:"record_id,omitempty"`
+	TrackingID   int    `json:"tracking_id,omitempty"`
+	FileName     string `json:"file_name"`
+	FilePath     string `json:"file_path"`
+	FileType     string `json:"file_type"`
+	FileSize     int    `json:"file_size"`
+	EvidenceType string `json:"evidence_type,omitempty"`
+}
+
 type StatisticsResponse struct {
 	ToConfirm int64 `json:"to_confirm"`
 	Abnormal  int64 `json:"abnormal"`

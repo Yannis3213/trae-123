@@ -51,6 +51,9 @@ func main() {
 	orders.POST("/action", inspectionHandler.Action)
 	orders.POST("/batch-action", inspectionHandler.BatchAction)
 	orders.POST("/records", inspectionHandler.AddRecord)
+	orders.POST("/exception-causes", inspectionHandler.AddExceptionCause)
+	orders.POST("/rectification-trackings", inspectionHandler.AddRectificationTracking)
+	orders.POST("/attachments", inspectionHandler.AddAttachment)
 
 	log.Printf("Server starting on port %s", Port)
 	log.Printf("Frontend URL: http://localhost:3009")
