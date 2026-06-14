@@ -1,12 +1,16 @@
 import json
+import os
+import glob
+import shutil
 from datetime import datetime, timedelta
 from typing import Optional
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse, FileResponse
 from starlette.routing import Route, Mount
 from starlette.requests import Request
+from starlette.datastructures import UploadFile
 
 from .database import get_db
 from .auth import (
@@ -394,6 +398,7 @@ async def batch_transition(request: Request):
         return JSONResponse({"success": False, "error": "请求格式错误"}, status_code=400)
 
     ids = body.get("ids", [])
+    versions = body.get("versions", {})
     target_status = body.get("target_status")
     action = body.get("action", "批量状态变更")
     note = body.get("note", "")
@@ -404,6 +409,8 @@ async def batch_transition(request: Request):
     if target_status not in STATUS_LABELS:
         return JSONResponse({"success": False, "error": "目标状态无效", "exception_type": "status"}, status_code=400)
 
+    batch_uuid = f"BULK-{datetime.now().strftime('%Y%m%d%H%M%S')}-{int(ids[0]) if ids else '0'}"
+
     results = []
     with get_db() as conn:
         for rid in ids:
@@ -411,28 +418,62 @@ async def batch_transition(request: Request):
                 "SELECT * FROM review_records WHERE id = ?", (rid,)
             ).fetchone()
             if not row:
-                results.append({"id": rid, "success": False, "error": "记录不存在", "exception_type": "status"})
+                results.append({"id": rid, "success": False, "error": "记录不存在",
+                                "exception_type": "status", "exception_type_label": "状态问题",
+                                "permission_ok": True, "status_ok": False,
+                                "timeline_ok": True, "material_ok": True})
+                conn.execute(
+                    """INSERT INTO processing_logs
+                       (record_id, action, from_status, to_status, operator, operator_role, result,
+                        exception_type, exception_reason, note)
+                       VALUES (?, ?, NULL, NULL, ?, ?, 'failed', 'status', '记录不存在', ?)""",
+                    (rid, f"[批量] {action} [{batch_uuid}]", user["username"], user["role"],
+                     f"批量操作ID: {batch_uuid}"),
+                )
                 continue
             record = row_to_dict(row)
 
-            ok, err = validate_version(record, body.get(f"version_{rid}", record["version"]))
+            submitted_version = versions.get(str(rid), versions.get(f"version_{rid}", record["version"]))
+            ok, err = validate_version(record, submitted_version)
             if not ok:
-                log_action(conn, rid, action, record["status"], record["status"], user, "failed",
-                           exception_type="status", exception_reason=err)
+                log_action(conn, rid, f"[批量] {action} [{batch_uuid}]",
+                           record["status"], record["status"], user, "failed",
+                           exception_type="status", exception_reason=err,
+                           note=f"批量操作ID: {batch_uuid}")
                 results.append({"id": rid, "record_no": record["record_no"], "success": False,
                                 "error": err, "exception_type": "status",
-                                "exception_type_label": "状态问题"})
+                                "exception_type_label": "状态问题",
+                                "permission_ok": True, "status_ok": False,
+                                "timeline_ok": True, "material_ok": True})
                 continue
 
+            permission_ok = True
+            status_ok = True
+            timeline_ok = True
+            material_ok = True
             ok, exc_type, exc_reason = validate_transition(record, target_status, user, evidence)
+
+            if exc_type == "permission":
+                permission_ok = False
+            elif exc_type == "status":
+                status_ok = False
+            elif exc_type == "timeline":
+                timeline_ok = False
+            elif exc_type == "material":
+                material_ok = False
+
             if not ok:
-                log_action(conn, rid, action, record["status"], record["status"], user, "failed",
+                log_action(conn, rid, f"[批量] {action} [{batch_uuid}]",
+                           record["status"], record["status"], user, "failed",
                            exception_type=exc_type, exception_reason=exc_reason,
-                           evidence="、".join(evidence) if evidence else None, note=note)
+                           evidence="、".join(evidence) if evidence else None,
+                           note=f"批量操作ID: {batch_uuid} | {note}")
                 results.append({"id": rid, "record_no": record["record_no"], "success": False,
                                 "error": f"[{EXCEPTION_TYPES.get(exc_type, '')}] {exc_reason}",
                                 "exception_type": exc_type,
-                                "exception_type_label": EXCEPTION_TYPES.get(exc_type, "")})
+                                "exception_type_label": EXCEPTION_TYPES.get(exc_type, ""),
+                                "permission_ok": permission_ok, "status_ok": status_ok,
+                                "timeline_ok": timeline_ok, "material_ok": material_ok})
                 continue
 
             handler_map = {
@@ -458,16 +499,26 @@ async def batch_transition(request: Request):
                 [target_status, next_handler, *exc_params, rid],
             )
             log_action(
-                conn, rid, action, record["status"], target_status, user, "success",
-                evidence="、".join(evidence) if evidence else None, note=note,
+                conn, rid, f"[批量] {action} [{batch_uuid}]",
+                record["status"], target_status, user, "success",
+                evidence="、".join(evidence) if evidence else None,
+                note=f"批量操作ID: {batch_uuid} | {note}",
             )
+            if note:
+                conn.execute(
+                    "INSERT INTO audit_notes (record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)",
+                    (rid, f"[批量操作] {note}", user["username"], user["role"]),
+                )
             results.append({"id": rid, "record_no": record["record_no"], "success": True,
-                            "next_handler": next_handler})
+                            "next_handler": next_handler,
+                            "permission_ok": True, "status_ok": True,
+                            "timeline_ok": True, "material_ok": True})
 
     success_count = sum(1 for r in results if r["success"])
     failed_count = len(results) - success_count
     return JSONResponse({
         "success": True,
+        "batch_uuid": batch_uuid,
         "summary": {"total": len(results), "success": success_count, "failed": failed_count},
         "results": results,
     })
@@ -484,73 +535,166 @@ async def import_batch(request: Request):
 
     records_data = body.get("records", [])
     source = body.get("source", "离线台账导入")
-    batch_no = body.get("batch_no") or f"BATCH-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    batch_no_input = body.get("batch_no")
+    reuse_mode = body.get("reuse_mode", "new")  # new: 新建批次号 / append: 追加到已有批次
 
     if not records_data:
         return JSONResponse({"success": False, "error": "导入数据为空"}, status_code=400)
 
     results = []
     with get_db() as conn:
-        cur_batch = conn.execute(
-            "INSERT INTO import_batches (batch_no, source, total_count, imported_by) VALUES (?, ?, ?, ?)",
-            (batch_no, source, len(records_data), user["username"]),
-        )
-        batch_id = cur_batch.lastrowid
+        batch_no = batch_no_input
+        batch_id = None
+        is_append = False
 
-        for idx, data in enumerate(records_data):
-            record_no = data.get("record_no") or f"FJ{datetime.now().strftime('%Y%m%d%H%M%S')}{idx:03d}"
+        if batch_no_input:
+            existing_batch = conn.execute(
+                "SELECT * FROM import_batches WHERE batch_no = ?", (batch_no_input,)
+            ).fetchone()
+            if existing_batch:
+                if reuse_mode == "append":
+                    is_append = True
+                    batch_id = existing_batch["id"]
+                    batch_no = batch_no_input
+                elif reuse_mode == "new":
+                    date_str = datetime.now().strftime("%Y%m%d")
+                    seq = 1
+                    while True:
+                        candidate = f"{batch_no_input}-{seq:02d}" if not batch_no_input.startswith("BATCH-") else f"BATCH-{date_str}-{seq:02d}"
+                        exists = conn.execute(
+                            "SELECT id FROM import_batches WHERE batch_no = ?", (candidate,)
+                        ).fetchone()
+                        if not exists:
+                            batch_no = candidate
+                            break
+                        seq += 1
+                        if seq > 99:
+                            break
+                else:
+                    return JSONResponse({"success": False, "error": f"批次号 {batch_no_input} 已存在，请选择 reuse_mode (append/new)",
+                                         "exception_type": "status", "existing_batch": dict(existing_batch)}, status_code=409)
+
+        if not batch_no:
+            date_str = datetime.now().strftime("%Y%m%d")
+            seq = 1
+            while True:
+                candidate = f"BATCH-{date_str}-{seq:02d}"
+                exists = conn.execute(
+                    "SELECT id FROM import_batches WHERE batch_no = ?", (candidate,)
+                ).fetchone()
+                if not exists:
+                    batch_no = candidate
+                    break
+                seq += 1
+                if seq > 99:
+                    break
+
+        if not is_append:
+            cur_batch = conn.execute(
+                "INSERT INTO import_batches (batch_no, source, total_count, imported_by, remark) VALUES (?, ?, ?, ?, ?)",
+                (batch_no, source, len(records_data), user["username"],
+                 body.get("remark", f"来源: {source}, 模式: {'追加' if is_append else '新建'}")),
+            )
+            batch_id = cur_batch.lastrowid
+        else:
+            conn.execute(
+                "UPDATE import_batches SET total_count = total_count + ?, imported_at = CURRENT_TIMESTAMP, remark = COALESCE(remark, '') || ? WHERE id = ?",
+                (len(records_data), f" | 追加 {len(records_data)} 条（{datetime.now().strftime('%Y-%m-%d %H:%M')}）", batch_id),
+            )
+
+        import_offset = conn.execute(
+            "SELECT COUNT(*) as cnt FROM import_batch_items WHERE batch_id = ?", (batch_id,)
+        ).fetchone()["cnt"] if is_append else 0
+
+        for idx_in_req, data in enumerate(records_data):
+            absolute_row_idx = import_offset + idx_in_req
+            record_no = data.get("record_no") or f"FJ{datetime.now().strftime('%Y%m%d%H%M%S')}{absolute_row_idx:03d}"
+            sample_code = data.get("sample_code", "")
+            sample_name = data.get("sample_name", "")
+
             required = ["sample_name", "sample_code", "inspection_type", "original_result"]
             missing = [f for f in required if not data.get(f)]
-            if missing:
+
+            def insert_batch_item(status, err_msg, rec_id=None, extra_data=None):
+                item_data = {
+                    "row_idx": absolute_row_idx,
+                    "record_no": record_no,
+                    "sample_code": sample_code,
+                    "sample_name": sample_name,
+                    "raw_data": data,
+                    "reuse_mode": reuse_mode,
+                    "overwrite": data.get("overwrite", False),
+                    **(extra_data or {}),
+                }
                 conn.execute(
-                    "INSERT INTO import_batch_items (batch_id, row_data, status, error_message) VALUES (?, ?, ?, ?)",
-                    (batch_id, json.dumps(data, ensure_ascii=False), "failed", f"缺少必填字段: {', '.join(missing)}"),
+                    """INSERT INTO import_batch_items
+                       (batch_id, record_id, row_data, status, error_message, record_no, sample_code, row_idx)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (batch_id, rec_id, json.dumps(item_data, ensure_ascii=False),
+                     status, err_msg, record_no, sample_code, absolute_row_idx),
                 )
-                results.append({"row": idx, "success": False, "record_no": record_no,
-                                "error": f"缺少必填字段: {', '.join(missing)}", "exception_type": "material"})
+
+            if missing:
+                err_msg = f"缺少必填字段: {', '.join(missing)}"
+                insert_batch_item("failed", err_msg)
+                results.append({"row": absolute_row_idx, "success": False, "record_no": record_no,
+                                "sample_code": sample_code, "error": err_msg, "exception_type": "material",
+                                "material_ok": False, "permission_ok": True, "status_ok": True})
                 continue
 
-            existing = conn.execute(
-                "SELECT id FROM review_records WHERE record_no = ?", (record_no,)
+            existing_by_no = conn.execute(
+                "SELECT id, record_no, batch_no, status FROM review_records WHERE record_no = ?", (record_no,)
             ).fetchone()
-            conflict_reason = None
-            if existing:
+
+            if existing_by_no:
                 if data.get("overwrite") is True:
                     conn.execute(
-                        "UPDATE review_records SET sample_name=?, sample_code=?, applicant=?, inspection_type=?, original_result=?, version=version+1 WHERE id=?",
+                        """UPDATE review_records
+                           SET sample_name=?, sample_code=?, applicant=?, inspection_type=?, original_result=?,
+                               version=version+1, updated_at=CURRENT_TIMESTAMP, remark=COALESCE(remark, '') || ?
+                           WHERE id=?""",
                         (data["sample_name"], data["sample_code"], data.get("applicant", ""),
-                         data["inspection_type"], data["original_result"], existing["id"]),
+                         data["inspection_type"], data["original_result"],
+                         f" | 批次 {batch_no} 覆盖更新（{datetime.now().strftime('%Y-%m-%d %H:%M')}）",
+                         existing_by_no["id"]),
                     )
-                    conn.execute(
-                        "INSERT INTO import_batch_items (batch_id, record_id, row_data, status, error_message) VALUES (?, ?, ?, ?, ?)",
-                        (batch_id, existing["id"], json.dumps(data, ensure_ascii=False), "success", "覆盖导入"),
-                    )
-                    results.append({"row": idx, "success": True, "record_no": record_no, "note": "覆盖已存在记录"})
+                    log_action(conn, existing_by_no["id"], "批量导入-覆盖更新",
+                               existing_by_no["status"], existing_by_no["status"], user, "success",
+                               note=f"批次: {batch_no}, 覆盖记录: {record_no}")
+                    insert_batch_item("success", f"覆盖已有记录（原批次: {existing_by_no['batch_no']}）",
+                                      existing_by_no["id"], {"action": "overwrite", "old_batch": existing_by_no["batch_no"]})
+                    results.append({"row": absolute_row_idx, "success": True, "record_no": record_no,
+                                    "sample_code": sample_code, "id": existing_by_no["id"],
+                                    "note": f"覆盖已存在记录（原批次: {existing_by_no['batch_no']}）",
+                                    "action": "overwrite"})
                     continue
                 else:
-                    conflict_reason = f"记录编号 {record_no} 已存在（可开启覆盖模式强制更新）"
-                    conn.execute(
-                        "INSERT INTO import_batch_items (batch_id, row_data, status, error_message) VALUES (?, ?, ?, ?)",
-                        (batch_id, json.dumps(data, ensure_ascii=False), "duplicate", conflict_reason),
-                    )
-                    results.append({"row": idx, "success": False, "record_no": record_no,
-                                    "error": conflict_reason, "exception_type": "status"})
+                    err_msg = f"记录编号 {record_no} 已存在（原批次: {existing_by_no['batch_no']}, 状态: {existing_by_no['status']}），可开启覆盖模式强制更新"
+                    insert_batch_item("duplicate", err_msg, None,
+                                      {"conflict_type": "record_no", "conflict_with": existing_by_no["record_no"],
+                                       "old_batch": existing_by_no["batch_no"], "old_status": existing_by_no["status"]})
+                    results.append({"row": absolute_row_idx, "success": False, "record_no": record_no,
+                                    "sample_code": sample_code, "error": err_msg, "exception_type": "status",
+                                    "conflict_type": "record_no", "conflict_with": existing_by_no["record_no"],
+                                    "material_ok": True, "permission_ok": True, "status_ok": False})
                     continue
 
-            if data.get("sample_code"):
-                dup_code = conn.execute(
-                    "SELECT id, record_no FROM review_records WHERE sample_code = ? AND status != 'reviewed'",
-                    (data["sample_code"],)
-                ).fetchone()
-                if dup_code:
-                    conflict_reason = f"样品编号 {data['sample_code']} 与在办记录 {dup_code['record_no']} 冲突（线上线下冲突）"
-                    conn.execute(
-                        "INSERT INTO import_batch_items (batch_id, row_data, status, error_message) VALUES (?, ?, ?, ?)",
-                        (batch_id, json.dumps(data, ensure_ascii=False), "conflict", conflict_reason),
-                    )
-                    results.append({"row": idx, "success": False, "record_no": record_no,
-                                    "error": conflict_reason, "exception_type": "status"})
-                    continue
+            conflict_by_code = conn.execute(
+                """SELECT id, record_no, batch_no, status
+                   FROM review_records
+                   WHERE sample_code = ? AND status != 'reviewed' AND record_no != ?""",
+                (sample_code, record_no),
+            ).fetchone()
+            if conflict_by_code:
+                err_msg = f"样品编号 {sample_code} 与在办记录 {conflict_by_code['record_no']}（批次 {conflict_by_code['batch_no']}）线上线下冲突"
+                insert_batch_item("conflict", err_msg, None,
+                                  {"conflict_type": "sample_code", "conflict_with": conflict_by_code["record_no"],
+                                   "conflict_batch": conflict_by_code["batch_no"], "conflict_status": conflict_by_code["status"]})
+                results.append({"row": absolute_row_idx, "success": False, "record_no": record_no,
+                                "sample_code": sample_code, "error": err_msg, "exception_type": "status",
+                                "conflict_type": "sample_code", "conflict_with": conflict_by_code["record_no"],
+                                "material_ok": True, "permission_ok": True, "status_ok": False})
+                continue
 
             deadline = data.get("deadline") or (datetime.now() + timedelta(days=7)).isoformat()
             cur = conn.execute(
@@ -569,24 +713,29 @@ async def import_batch(request: Request):
                 ),
             )
             record_id = cur.lastrowid
-            log_action(conn, record_id, "批量导入创建", None, "pending", user, "success",
-                       note=f"来源: {source}, 批次: {batch_no}")
-            conn.execute(
-                "INSERT INTO import_batch_items (batch_id, record_id, row_data, status) VALUES (?, ?, ?, ?)",
-                (batch_id, record_id, json.dumps(data, ensure_ascii=False), "success"),
-            )
-            results.append({"row": idx, "success": True, "record_no": record_no, "id": record_id})
+            log_action(conn, record_id, "批量导入创建" if not is_append else "批量导入追加",
+                       None, "pending", user, "success",
+                       note=f"来源: {source}, 批次: {batch_no}, 行号: {absolute_row_idx}")
+            insert_batch_item("success", None, record_id, {"action": "insert"})
+            results.append({"row": absolute_row_idx, "success": True, "record_no": record_no,
+                            "sample_code": sample_code, "id": record_id, "action": "insert"})
 
         success_count = sum(1 for r in results if r["success"])
         failed_count = len(results) - success_count
         conn.execute(
-            "UPDATE import_batches SET success_count = ?, failed_count = ? WHERE id = ?",
-            (success_count, failed_count, batch_id),
+            """UPDATE import_batches
+               SET success_count = (SELECT COUNT(*) FROM import_batch_items WHERE batch_id = ? AND status = 'success'),
+                   failed_count = (SELECT COUNT(*) FROM import_batch_items WHERE batch_id = ? AND status IN ('failed', 'duplicate', 'conflict'))
+               WHERE id = ?""",
+            (batch_id, batch_id, batch_id),
         )
 
     return JSONResponse({
         "success": True,
         "batch_no": batch_no,
+        "batch_id": batch_id,
+        "is_append": is_append,
+        "reuse_mode": reuse_mode,
         "summary": {"total": len(results), "success": success_count, "failed": failed_count},
         "results": results,
     })
@@ -665,6 +814,204 @@ async def add_audit_note(request: Request):
     return JSONResponse({"success": True})
 
 
+ATTACHMENT_UPLOAD_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data",
+    "attachments",
+)
+
+
+def _ensure_upload_dir():
+    os.makedirs(ATTACHMENT_UPLOAD_DIR, exist_ok=True)
+    with get_db() as conn:
+        try:
+            conn.execute("ALTER TABLE attachments ADD COLUMN category TEXT DEFAULT 'material'")
+        except Exception:
+            pass
+        try:
+            conn.execute("ALTER TABLE import_batch_items ADD COLUMN record_no TEXT")
+        except Exception:
+            pass
+        try:
+            conn.execute("ALTER TABLE import_batch_items ADD COLUMN sample_code TEXT")
+        except Exception:
+            pass
+        try:
+            conn.execute("ALTER TABLE import_batch_items ADD COLUMN row_idx INTEGER")
+        except Exception:
+            pass
+
+
+def _refresh_materials_status(conn, record_id: int, user: dict) -> tuple:
+    rows = conn.execute(
+        "SELECT * FROM attachments WHERE record_id = ?", (record_id,)
+    ).fetchall()
+    atts = [{"filename": r["filename"], "category": r["category"]} for r in rows]
+    complete, missing = check_materials_complete(atts)
+    conn.execute(
+        "UPDATE review_records SET materials_complete = ?, missing_materials = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (1 if complete else 0, missing if not complete else None, record_id),
+    )
+    return complete, missing, atts
+
+
+async def upload_attachment(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({"success": False, "error": "未登录"}, status_code=401)
+    record_id = request.path_params.get("id")
+
+    try:
+        form = await request.form()
+    except Exception as e:
+        return JSONResponse({"success": False, "error": f"表单解析失败: {e}"}, status_code=400)
+
+    category = form.get("category", "material")
+    note = form.get("note", "")
+    files = form.getlist("files")
+
+    if category not in ("material", "evidence"):
+        return JSONResponse({"success": False, "error": "附件分类只能是 material 或 evidence", "exception_type": "status"}, status_code=400)
+    if not files:
+        return JSONResponse({"success": False, "error": "未选择文件", "exception_type": "material"}, status_code=400)
+
+    _ensure_upload_dir()
+
+    results = []
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM review_records WHERE id = ?", (record_id,)
+        ).fetchone()
+        if not row:
+            return JSONResponse({"success": False, "error": "记录不存在"}, status_code=404)
+        record = row_to_dict(row)
+
+        if row["status"] == "reviewed":
+            return JSONResponse({"success": False, "error": "已复查记录不可修改附件", "exception_type": "status"}, status_code=400)
+
+        if user["role"] == "engineer" and row["current_handler"] != user["username"] and category != "evidence":
+            return JSONResponse({"success": False, "error": "越权操作：仅可上传证据附件", "exception_type": "permission"}, status_code=403)
+
+        if user["role"] == "director" and category != "evidence":
+            return JSONResponse({"success": False, "error": "实验室主任仅可上传证据附件", "exception_type": "permission"}, status_code=403)
+
+        for file_item in files:
+            if isinstance(file_item, str):
+                continue
+            f: UploadFile = file_item
+            file_size = 0
+            safe_filename = f"{record_id}_{datetime.now().strftime('%Y%m%d%H%M%S')}_{os.path.basename(f.filename or 'file')}"
+            file_path = os.path.join(ATTACHMENT_UPLOAD_DIR, safe_filename)
+            try:
+                with open(file_path, "wb") as out:
+                    while True:
+                        chunk = await f.read(8192)
+                        if not chunk:
+                            break
+                        file_size += len(chunk)
+                        out.write(chunk)
+            except Exception as e:
+                results.append({"filename": f.filename, "success": False, "error": f"写入失败: {e}"})
+                continue
+
+            cur = conn.execute(
+                """INSERT INTO attachments
+                   (record_id, filename, file_type, file_size, category, uploaded_by)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (record_id, f.filename, f.content_type, file_size, category, user["username"]),
+            )
+            att_id = cur.lastrowid
+            results.append({"id": att_id, "filename": f.filename, "success": True,
+                            "file_size": file_size, "category": category})
+
+            action_label = "补充材料" if category == "material" else "上传证据"
+            log_action(
+                conn, record_id, action_label,
+                record["status"], record["status"], user, "success",
+                evidence=f.filename if category == "evidence" else None,
+                note=f"附件: {f.filename}, 分类: {category}" + (f" | {note}" if note else ""),
+            )
+
+        audit_note = ""
+        if category == "material":
+            audit_note += f"[补充材料] 上传 {len([r for r in results if r['success']])} 个材料"
+        else:
+            audit_note += f"[证据附件] 上传 {len([r for r in results if r['success']])} 个证据"
+        if note:
+            audit_note += f" | {note}"
+        conn.execute(
+            "INSERT INTO audit_notes (record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)",
+            (record_id, audit_note, user["username"], user["role"]),
+        )
+
+        complete, missing, atts = _refresh_materials_status(conn, record_id, user)
+
+    success_count = sum(1 for r in results if r["success"])
+    failed_count = len(results) - success_count
+
+    return JSONResponse({
+        "success": success_count > 0,
+        "summary": {"total": len(results), "success": success_count, "failed": failed_count},
+        "materials_complete": complete,
+        "missing_materials": missing,
+        "results": results,
+    })
+
+
+async def delete_attachment(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({"success": False, "error": "未登录"}, status_code=401)
+    record_id = request.path_params.get("id")
+    attachment_id = request.path_params.get("att_id")
+
+    with get_db() as conn:
+        rec_row = conn.execute(
+            "SELECT * FROM review_records WHERE id = ?", (record_id,)
+        ).fetchone()
+        if not rec_row:
+            return JSONResponse({"success": False, "error": "记录不存在"}, status_code=404)
+        if rec_row["status"] == "reviewed":
+            return JSONResponse({"success": False, "error": "已复查记录不可删除附件", "exception_type": "status"}, status_code=400)
+
+        att_row = conn.execute(
+            "SELECT * FROM attachments WHERE id = ? AND record_id = ?", (attachment_id, record_id)
+        ).fetchone()
+        if not att_row:
+            return JSONResponse({"success": False, "error": "附件不存在"}, status_code=404)
+
+        if att_row["uploaded_by"] != user["username"] and user["role"] != "receiver":
+            return JSONResponse({"success": False, "error": "仅上传者或收样员可删除附件", "exception_type": "permission"}, status_code=403)
+
+        conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
+
+        file_path = os.path.join(ATTACHMENT_UPLOAD_DIR, f"{record_id}_*_{os.path.basename(att_row['filename'])}")
+        try:
+            for fp in glob.glob(file_path):
+                os.remove(fp)
+        except Exception:
+            pass
+
+        action_label = "删除材料" if att_row["category"] == "material" else "删除证据"
+        log_action(
+            conn, record_id, action_label,
+            rec_row["status"], rec_row["status"], user, "success",
+            note=f"附件: {att_row['filename']}, 分类: {att_row['category']}",
+        )
+        conn.execute(
+            "INSERT INTO audit_notes (record_id, note, operator, operator_role) VALUES (?, ?, ?, ?)",
+            (record_id, f"[{action_label}] {att_row['filename']}", user["username"], user["role"]),
+        )
+
+        complete, missing, atts = _refresh_materials_status(conn, record_id, user)
+
+    return JSONResponse({
+        "success": True,
+        "materials_complete": complete,
+        "missing_materials": missing,
+    })
+
+
 middleware = [
     Middleware(
         CORSMiddleware,
@@ -691,6 +1038,8 @@ routes = [
     Route("/api/records/{id:int}/transition", transition_status, methods=["POST"]),
     Route("/api/records/batch-transition", batch_transition, methods=["POST"]),
     Route("/api/records/{id:int}/audit-notes", add_audit_note, methods=["POST"]),
+    Route("/api/records/{id:int}/attachments", upload_attachment, methods=["POST"]),
+    Route("/api/records/{id:int}/attachments/{att_id:int}", delete_attachment, methods=["DELETE"]),
     Route("/api/import", import_batch, methods=["POST"]),
     Route("/api/batches", list_batches, methods=["GET"]),
     Route("/api/statistics", get_statistics, methods=["GET"]),

@@ -1,7 +1,7 @@
 import { createSignal, For, Show, onMount } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import Layout from "~/components/Layout";
-import { apiRequest, useAuth } from "~/api";
+import { apiRequest, useAuth, onRefresh } from "~/api";
 
 interface BatchItem {
   id: number;
@@ -28,6 +28,16 @@ export default function Batches() {
       return;
     }
     load();
+
+    onRefresh("batches", () => {
+      load();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    });
   });
 
   async function load() {

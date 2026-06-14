@@ -5,8 +5,10 @@ export interface TransitionModalProps {
   mode: "single" | "bulk";
   singleRecord?: any;
   selectedIds?: number[];
+  selectedVersions?: Record<number, number>;
   onClose: () => void;
   onSuccess: () => void;
+  onRetryFailed?: (failed: any[]) => void;
 }
 
 interface BulkResult {
@@ -93,20 +95,16 @@ export function TransitionModal(props: TransitionModalProps) {
         }]);
       }
     } else {
-      const versionMap: Record<number, number> = {};
-      (props.selectedIds || []).forEach((id) => {
-        // 前端无法获取所有选中行的version，后端会做校验，这里默认传1让后端返回错误
-        versionMap[`version_${id}`] = 1;
-      });
+      const versions = props.selectedVersions || {};
       const res = await apiRequest("/api/records/batch-transition", {
         method: "POST",
         body: JSON.stringify({
           ids: props.selectedIds || [],
+          versions: versions,
           target_status: targetStatus(),
           action: action(),
           note: note(),
           evidence: evidenceList,
-          ...versionMap,
         }),
       });
       setLoading(false);
@@ -190,6 +188,13 @@ export function TransitionModal(props: TransitionModalProps) {
         <Show when={bulkResults().length > 0}>
           <div>
             <div style="font-size:13px; font-weight:600; margin-bottom:6px">操作结果明细：</div>
+            <div style="font-size:11px; color:#6b7280; margin-bottom:4px">
+              四维校验：
+              <span class="exc-tag exc-permission">权限</span>
+              <span class="exc-tag exc-status">状态</span>
+              <span class="exc-tag exc-timeline">时限</span>
+              <span class="exc-tag exc-material">材料</span>
+            </div>
             <div class="bulk-result">
               <For each={bulkResults()}>
                 {(item) => (
@@ -199,6 +204,14 @@ export function TransitionModal(props: TransitionModalProps) {
                       <span style="margin-left:6px; color:#6b7280; font-size:11px">
                         {item.record_no || `#${item.id}`}
                       </span>
+                      <Show when={!item.success}>
+                        <span style="margin-left:6px; font-size:11px">
+                          <span style={`color:${item.permission_ok ? '#16a34a' : '#dc2626'}`}>权</span>
+                          <span style={`color:${item.status_ok ? '#16a34a' : '#dc2626'}; margin-left:3px`}>态</span>
+                          <span style={`color:${item.timeline_ok ? '#16a34a' : '#dc2626'}; margin-left:3px`}>限</span>
+                          <span style={`color:${item.material_ok ? '#16a34a' : '#dc2626'}; margin-left:3px`}>料</span>
+                        </span>
+                      </Show>
                     </div>
                     <div class="error-msg">
                       <Show when={item.exception_type}>
@@ -217,6 +230,20 @@ export function TransitionModal(props: TransitionModalProps) {
           <button class="btn" onClick={props.onClose} disabled={loading()}>
             {done() ? "关闭" : "取消"}
           </button>
+          <Show when={done() && bulkResults().some((r) => !r.success) && props.onRetryFailed && props.mode === "bulk"}>
+            <button
+              class="btn btn-warn"
+              onClick={() => {
+                const failed = bulkResults()
+                  .filter((r) => !r.success)
+                  .map((r) => ({ id: r.id, record_no: r.record_no, version: (r as any).version || 1 }));
+                props.onRetryFailed!(failed);
+              }}
+              disabled={loading()}
+            >
+              重试失败项 ({bulkResults().filter((r) => !r.success).length})
+            </button>
+          </Show>
           <button class="btn btn-primary" onClick={handleSubmit} disabled={loading() || done()}>
             {loading() ? "处理中..." : "确认提交"}
           </button>

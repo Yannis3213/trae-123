@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     filename TEXT NOT NULL,
     file_type TEXT,
     file_size INTEGER,
+    category TEXT DEFAULT 'material' CHECK (category IN ('material', 'evidence')),
     uploaded_by TEXT,
     uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (record_id) REFERENCES review_records(id) ON DELETE CASCADE

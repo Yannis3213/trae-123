@@ -1,7 +1,7 @@
 import { createSignal, For, Show, onMount } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import Layout from "~/components/Layout";
-import { apiRequest, useAuth } from "~/api";
+import { apiRequest, useAuth, emitRefresh, onRefresh } from "~/api";
 
 interface ImportItem {
   record_no?: string;
@@ -114,6 +114,7 @@ export default function ImportPage() {
     setLoading(false);
     if (res.success && res.data) {
       setResult(res.data);
+      emitRefresh("both");
     } else {
       setError(res.error || "导入失败");
     }

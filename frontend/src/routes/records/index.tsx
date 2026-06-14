@@ -1,7 +1,7 @@
 import { createSignal, For, Show, onMount } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import Layout from "~/components/Layout";
-import { apiRequest, useAuth } from "~/api";
+import { apiRequest, useAuth, onRefresh } from "~/api";
 import { TransitionModal } from "~/components/TransitionModal";
 import { CreateRecordModal } from "~/components/CreateRecordModal";
 
@@ -38,11 +38,13 @@ export default function Records() {
   const [exceptionType, setExceptionType] = createSignal("");
   const [batchNo, setBatchNo] = createSignal("");
   const [selected, setSelected] = createSignal<Set<number>>(new Set());
+  const [selectedVersions, setSelectedVersions] = createSignal<Record<number, number>>({});
   const [showTransition, setShowTransition] = createSignal<boolean>(false);
   const [showCreate, setShowCreate] = createSignal<boolean>(false);
   const [bulkMode, setBulkMode] = createSignal<boolean>(false);
   const [transitionTarget, setTransitionTarget] = createSignal<"single" | "bulk">("single");
   const [singleRecord, setSingleRecord] = createSignal<RecordItem | null>(null);
+  const [retryItems, setRetryItems] = createSignal<any[]>([]);
 
   onMount(() => {
     if (!auth.user()) {
@@ -50,6 +52,16 @@ export default function Records() {
       return;
     }
     loadRecords();
+
+    onRefresh("records", () => {
+      loadRecords();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        loadRecords();
+      }
+    });
   });
 
   async function loadRecords() {
@@ -65,17 +77,30 @@ export default function Records() {
   }
 
   function toggleSelect(id: number) {
+    const rec = records().find((r) => r.id === id);
     const next = new Set(selected());
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    const nextVersions = { ...selectedVersions() };
+    if (next.has(id)) {
+      next.delete(id);
+      delete nextVersions[id];
+    } else {
+      next.add(id);
+      if (rec) nextVersions[id] = rec.version;
+    }
     setSelected(next);
+    setSelectedVersions(nextVersions);
   }
 
   function toggleSelectAll() {
     if (selected().size === records().length) {
       setSelected(new Set());
+      setSelectedVersions({});
     } else {
-      setSelected(new Set(records().map((r) => r.id)));
+      const next = new Set(records().map((r) => r.id));
+      const nextVersions: Record<number, number> = {};
+      records().forEach((r) => { nextVersions[r.id] = r.version; });
+      setSelected(next);
+      setSelectedVersions(nextVersions);
     }
   }
 
@@ -222,15 +247,31 @@ export default function Records() {
           mode={transitionTarget()}
           singleRecord={singleRecord()}
           selectedIds={Array.from(selected())}
+          selectedVersions={selectedVersions()}
           onClose={() => {
             setShowTransition(false);
             setSingleRecord(null);
+            setRetryItems([]);
           }}
           onSuccess={() => {
             setShowTransition(false);
             setSingleRecord(null);
             setSelected(new Set());
+            setSelectedVersions({});
+            setRetryItems([]);
             loadRecords();
+          }}
+          onRetryFailed={(failed) => {
+            setRetryItems(failed);
+            const nextSelected = new Set<number>();
+            const nextVersions: Record<number, number> = {};
+            failed.forEach((f: any) => {
+              nextSelected.add(f.id);
+              nextVersions[f.id] = f.version;
+            });
+            setSelected(nextSelected);
+            setSelectedVersions(nextVersions);
+            setTransitionTarget("bulk");
           }}
         />
       </Show>

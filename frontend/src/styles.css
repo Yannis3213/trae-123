@@ -658,3 +658,35 @@ tbody tr:hover {
   font-weight: 600;
   font-size: 11px;
 }
+
+.btn-close-small {
+  background: none;
+  border: none;
+  color: #9ca3af;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 4px;
+  margin-left: 2px;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-close-small:hover:not(:disabled) {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.btn-close-small:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.section-title {
+  position: relative;
+  padding-right: 220px;
+}

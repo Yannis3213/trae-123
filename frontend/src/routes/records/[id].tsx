@@ -1,7 +1,7 @@
 import { createSignal, For, Show, onMount } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import Layout from "~/components/Layout";
-import { apiRequest, useAuth } from "~/api";
+import { apiRequest, apiFormRequest, useAuth, emitRefresh } from "~/api";
 import { TransitionModal } from "~/components/TransitionModal";
 import { EditRecordModal } from "~/components/EditRecordModal";
 
@@ -46,8 +46,32 @@ export default function RecordDetail() {
   const [showEdit, setShowEdit] = createSignal(false);
   const [newNote, setNewNote] = createSignal("");
   const [noteError, setNoteError] = createSignal("");
+  const [uploading, setUploading] = createSignal<string>("");
+  const materialRef = document.createElement("input");
+  const evidenceRef = document.createElement("input");
 
   onMount(() => {
+    materialRef.type = "file";
+    materialRef.multiple = true;
+    evidenceRef.type = "file";
+    evidenceRef.multiple = true;
+
+    materialRef.addEventListener("change", async (e) => {
+      const files = (e.target as HTMLInputElement).files;
+      if (files && files.length > 0) {
+        await uploadAttachments(files, "material");
+        materialRef.value = "";
+      }
+    });
+
+    evidenceRef.addEventListener("change", async (e) => {
+      const files = (e.target as HTMLInputElement).files;
+      if (files && files.length > 0) {
+        await uploadAttachments(files, "evidence");
+        evidenceRef.value = "";
+      }
+    });
+
     if (!auth.user()) {
       nav("/login");
       return;
@@ -82,6 +106,43 @@ export default function RecordDetail() {
     } else {
       setNoteError(res.error || "添加失败");
     }
+  }
+
+  async function uploadAttachments(files: FileList, category: "material" | "evidence") {
+    const r = record();
+    if (!r) return;
+    setUploading(category);
+    try {
+      const formData = new FormData();
+      for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+      }
+      formData.append("category", category);
+      formData.append("note", `上传${category === "material" ? "材料" : "证据"}，共${files.length}个`);
+      const res = await apiFormRequest(`/api/records/${r.id}/attachments`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.success) {
+        alert(`上传失败: ${res.error}`);
+      }
+      loadRecord();
+      emitRefresh("both");
+    } catch (e: any) {
+      console.error("上传失败", e);
+      alert(`上传失败: ${e.message || "未知错误"}`);
+    } finally {
+      setUploading("");
+    }
+  }
+
+  async function deleteAttachment(attId: number) {
+    const r = record();
+    if (!r) return;
+    if (!confirm("确定删除该附件？删除后材料完整性将重新计算")) return;
+    await apiRequest(`/api/records/${r.id}/attachments/${attId}`, { method: "DELETE" });
+    loadRecord();
+    emitRefresh("both");
   }
 
   function canTransition() {
@@ -227,24 +288,95 @@ export default function RecordDetail() {
                 </div>
               </div>
 
-              <h3 class="section-title">附件材料</h3>
-              <Show when={r.attachments.length > 0}>
-                <div class="attachment-list">
-                  <For each={r.attachments}>
-                    {(att) => (
-                      <span class="attachment-item">
-                        📄 {att.filename}
-                        <span style="color:#9ca3af; margin-left:4px; font-size:11px">
-                          {att.uploaded_by} · {fmtDate(att.uploaded_at)}
-                        </span>
-                      </span>
-                    )}
-                  </For>
+              <h3 class="section-title">
+                材料附件
+                <span style="float:right; display:flex; gap:6px">
+                  <button
+                    class="btn btn-primary"
+                    onClick={() => materialRef.click()}
+                    disabled={uploading() === "material" || r.status === "reviewed"}
+                  >
+                    {uploading() === "material" ? "上传中..." : "+ 补充材料"}
+                  </button>
+                  <button
+                    class="btn btn-warn"
+                    onClick={() => evidenceRef.click()}
+                    disabled={uploading() === "evidence" || r.status === "reviewed"}
+                  >
+                    {uploading() === "evidence" ? "上传中..." : "+ 上传证据"}
+                  </button>
+                </span>
+              </h3>
+
+              <Show when={r.missing_materials}>
+                <div class="alert alert-warn" style="margin-bottom:10px">
+                  ⚠️ 材料不完整，缺少：{r.missing_materials}
                 </div>
               </Show>
-              <Show when={r.attachments.length === 0}>
-                <div style="color:#9ca3af; font-size:13px">暂无附件</div>
-              </Show>
+
+              <div style="margin-bottom:10px">
+                <div style="font-size:13px; font-weight:600; margin-bottom:4px; color:#6b7280">📋 申请材料（category: material）</div>
+                <Show when={r.attachments.filter((a: any) => a.category === "material").length > 0}>
+                  <div class="attachment-list">
+                    <For each={r.attachments.filter((a: any) => a.category === "material")}>
+                      {(att) => (
+                        <span class="attachment-item">
+                          📄 {att.filename}
+                          <span style="color:#9ca3af; margin-left:4px; font-size:11px">
+                            {att.uploaded_by} · {fmtDate(att.uploaded_at)}
+                          </span>
+                          <button
+                            class="btn-close-small"
+                            title="删除"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteAttachment(att.id);
+                            }}
+                            disabled={r.status === "reviewed"}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                <Show when={r.attachments.filter((a: any) => a.category === "material").length === 0}>
+                  <div style="color:#9ca3af; font-size:13px">暂无材料附件</div>
+                </Show>
+              </div>
+
+              <div>
+                <div style="font-size:13px; font-weight:600; margin-bottom:4px; color:#6b7280">🔬 检测证据（category: evidence）</div>
+                <Show when={r.attachments.filter((a: any) => a.category === "evidence").length > 0}>
+                  <div class="attachment-list">
+                    <For each={r.attachments.filter((a: any) => a.category === "evidence")}>
+                      {(att) => (
+                        <span class="attachment-item">
+                          🔬 {att.filename}
+                          <span style="color:#9ca3af; margin-left:4px; font-size:11px">
+                            {att.uploaded_by} · {fmtDate(att.uploaded_at)}
+                          </span>
+                          <button
+                            class="btn-close-small"
+                            title="删除"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteAttachment(att.id);
+                            }}
+                            disabled={r.status === "reviewed"}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                <Show when={r.attachments.filter((a: any) => a.category === "evidence").length === 0}>
+                  <div style="color:#9ca3af; font-size:13px">暂无证据附件</div>
+                </Show>
+              </div>
 
               <h3 class="section-title">审计备注</h3>
               <div style="margin-bottom:12px">
