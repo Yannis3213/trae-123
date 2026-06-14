@@ -148,13 +148,32 @@ function validateEvidence(orderId, action, role) {
 
 const OVERDUE_BLOCK_ACTIONS = ['verify_pass', 'review_pass', 'archive', 'submit_return', 'submit_usage'];
 
+function checkOverdueFixed(orderId) {
+  const hasAttach = db.prepare(
+    'SELECT COUNT(*) as cnt FROM attachments WHERE order_id = ? AND stage = ?'
+  ).get(orderId, 'overdue').cnt > 0;
+  const hasNote = db.prepare(
+    'SELECT COUNT(*) as cnt FROM audit_notes WHERE order_id = ? AND tag = ?'
+  ).get(orderId, 'overdue_reminder').cnt > 0;
+  return { has_attachment: hasAttach, has_reminder_note: hasNote, fixed: hasAttach && hasNote };
+}
+
 function validateOverdue(order, action) {
   if (order.warning_level === 'overdue' && OVERDUE_BLOCK_ACTIONS.includes(action)) {
+    const fixed = checkOverdueFixed(order.id);
+    if (fixed.fixed) {
+      return { ok: true, overdue_fixed: true };
+    }
+    const missing = [];
+    if (!fixed.has_attachment) missing.push('逾期说明附件');
+    if (!fixed.has_reminder_note) missing.push('催还记录备注');
     return {
       ok: false,
       code: 422,
-      message: `逾期拦截：该单据已逾期（应于${order.expected_return_date}前归还），请先到详情页补充逾期原因说明附件、添加催还记录后再推进`,
+      message: `逾期拦截：该单据已逾期（应于${order.expected_return_date}前归还），请先补充以下材料：${missing.join('、')}`,
       error_type: 'overdue_block',
+      missing_items: missing,
+      overdue_status: fixed,
     };
   }
   return { ok: true };
@@ -224,4 +243,5 @@ module.exports = {
   validateOverdue,
   validateAll,
   updateWarningLevels,
+  checkOverdueFixed,
 };

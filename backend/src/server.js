@@ -15,6 +15,7 @@ const {
   validateAll,
   validateOverdue,
   updateWarningLevels,
+  checkOverdueFixed,
 } = require('./middleware');
 const {
   ROLE_NAMES,
@@ -95,6 +96,7 @@ function getFullOrder(id) {
     })),
     notes,
     creator,
+    overdue_status: checkOverdueFixed(id),
   };
 }
 
@@ -593,14 +595,24 @@ app.post('/api/orders/batch-action', authMiddleware, (req, res) => {
   });
 });
 
+function updateOverdueFixed(orderId) {
+  const fixed = checkOverdueFixed(orderId);
+  db.prepare('UPDATE borrow_orders SET overdue_fixed = ?, updated_at = ? WHERE id = ?').run(
+    fixed.fixed ? 1 : 0,
+    dayjs().format('YYYY-MM-DD HH:mm:ss'),
+    orderId
+  );
+  return fixed;
+}
+
 app.post('/api/orders/:id/attachments', authMiddleware, (req, res) => {
   const { id } = req.params;
   const { stage, file_name, file_content_base64, note = '' } = req.body || {};
   if (!stage || !file_name) {
     return res.status(400).json({ code: 400, message: 'stage和file_name必填' });
   }
-  if (!['borrow', 'usage', 'return'].includes(stage)) {
-    return res.status(400).json({ code: 400, message: 'stage必须是borrow/usage/return' });
+  if (!['borrow', 'usage', 'return', 'overdue'].includes(stage)) {
+    return res.status(400).json({ code: 400, message: 'stage必须是borrow/usage/return/overdue' });
   }
 
   const order = db.prepare('SELECT id, status, created_by FROM borrow_orders WHERE id = ?').get(id);
@@ -615,6 +627,9 @@ app.post('/api/orders/:id/attachments', authMiddleware, (req, res) => {
   if (stage === 'return' && req.user.role !== 'auditor') {
     return res.status(403).json({ code: 403, message: '仅审核主管可上传归还验收附件' });
   }
+  if (stage === 'overdue' && !['auditor', 'reviewer'].includes(req.user.role)) {
+    return res.status(403).json({ code: 403, message: '仅审核主管或复核负责人可上传逾期说明附件' });
+  }
 
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
   const fileUrl = file_content_base64
@@ -626,6 +641,10 @@ app.post('/api/orders/:id/attachments', authMiddleware, (req, res) => {
     INSERT INTO attachments (id, order_id, stage, file_name, file_type, file_url, uploaded_by, uploaded_at, note)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(attachId, id, stage, file_name, 'application/pdf', fileUrl, req.user.id, now, note);
+
+  if (stage === 'overdue') {
+    updateOverdueFixed(id);
+  }
 
   const attach = db.prepare('SELECT * FROM attachments WHERE id = ?').get(attachId);
   res.json({ code: 0, message: '附件上传成功', data: attach });
@@ -642,6 +661,9 @@ app.delete('/api/attachments/:id', authMiddleware, (req, res) => {
     return res.status(409).json({ code: 409, message: '单据已完成，附件不可删除' });
   }
   db.prepare('DELETE FROM attachments WHERE id = ?').run(req.params.id);
+  if (attach.stage === 'overdue') {
+    updateOverdueFixed(attach.order_id);
+  }
   res.json({ code: 0, message: '附件已删除' });
 });
 
@@ -659,6 +681,10 @@ app.post('/api/orders/:id/notes', authMiddleware, (req, res) => {
     INSERT INTO audit_notes (id, order_id, note, tag, exception_reason, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(noteId, id, text, tag || null, exception_reason || null, req.user.id, now);
+
+  if (tag === 'overdue_reminder') {
+    updateOverdueFixed(id);
+  }
 
   res.json({ code: 0, message: '备注已添加', data: { id: noteId } });
 });

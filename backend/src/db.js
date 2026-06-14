@@ -49,13 +49,14 @@ function initSchema() {
       overdue_reason TEXT,
       is_overdue INTEGER DEFAULT 0,
       warning_level TEXT DEFAULT 'normal' CHECK(warning_level IN ('normal','warning','overdue')),
+      overdue_fixed INTEGER DEFAULT 0,
       FOREIGN KEY (created_by) REFERENCES users(id)
     );
 
     CREATE TABLE IF NOT EXISTS attachments (
       id TEXT PRIMARY KEY,
       order_id TEXT NOT NULL,
-      stage TEXT NOT NULL CHECK(stage IN ('borrow','usage','return')),
+      stage TEXT NOT NULL CHECK(stage IN ('borrow','usage','return','overdue')),
       file_name TEXT NOT NULL,
       file_type TEXT,
       file_url TEXT NOT NULL,
@@ -76,7 +77,7 @@ function initSchema() {
       actor_name TEXT NOT NULL,
       actor_role TEXT NOT NULL,
       comment TEXT,
-      evidence_stage TEXT CHECK(evidence_stage IN ('borrow','usage','return')),
+      evidence_stage TEXT CHECK(evidence_stage IN ('borrow','usage','return','overdue')),
       exception_reason TEXT,
       created_at TEXT NOT NULL,
       version_after INTEGER NOT NULL,

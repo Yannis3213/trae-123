@@ -114,15 +114,15 @@ function seed() {
       id, order_no, applicant, department, instrument_name, instrument_model,
       serial_no, quantity, purpose, borrow_date, expected_return_date,
       status, current_handler_role, current_handler_id, created_by,
-      created_at, updated_at, version, is_overdue, warning_level, overdue_reason
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      created_at, updated_at, version, is_overdue, warning_level, overdue_reason, overdue_fixed
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const o of orders) {
     insertOrder.run(
       o.id, o.order_no, o.applicant, o.department, o.instrument_name, o.instrument_model,
       o.serial_no, o.quantity, o.purpose, o.borrow_date, o.expected_return_date,
       o.status, o.current_handler_role, o.current_handler_id, o.created_by,
-      now, now, o.version, o.is_overdue || 0, o.warning_level, o.overdue_reason || null
+      now, now, o.version, o.is_overdue || 0, o.warning_level, o.overdue_reason || null, 0
     );
   }
   console.log('✅ 仪器借用单初始化完成');
@@ -221,17 +221,17 @@ function seed() {
   console.log('✅ 处理记录初始化完成');
 
   const auditNotes = [
-    { id: 'n1', order_id: 'o_normal', note: '高值精密仪器，使用过程需重点关注', created_by: 'u_reviewer' },
-    { id: 'n2', order_id: 'o_overdue', note: '已逾期5天，需立即催还并记录原因', created_by: 'u_auditor' },
-    { id: 'n3', order_id: 'o_returned', note: '状态冲突记录：退回后需补正附件', created_by: 'u_reviewer' },
+    { id: 'n1', order_id: 'o_normal', note: '高值精密仪器，使用过程需重点关注', created_by: 'u_reviewer', tag: null, exception_reason: null },
+    { id: 'n2', order_id: 'o_overdue', note: '已逾期5天，需立即催还并记录原因', created_by: 'u_auditor', tag: null, exception_reason: null },
+    { id: 'n3', order_id: 'o_returned', note: '状态冲突记录：退回后需补正附件', created_by: 'u_reviewer', tag: null, exception_reason: null },
   ];
 
   const insertNote = db.prepare(`
-    INSERT INTO audit_notes (id, order_id, note, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO audit_notes (id, order_id, note, tag, exception_reason, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   for (const n of auditNotes) {
-    insertNote.run(n.id, n.order_id, n.note, n.created_by, now);
+    insertNote.run(n.id, n.order_id, n.note, n.tag || null, n.exception_reason || null, n.created_by, now);
   }
   console.log('✅ 审计备注初始化完成');
 

@@ -65,18 +65,21 @@ const STAGES = {
   BORROW: 'borrow',
   USAGE: 'usage',
   RETURN: 'return',
+  OVERDUE: 'overdue',
 };
 
 const STAGE_NAMES = {
   borrow: '仪器借用',
   usage: '使用登记',
   return: '归还验收',
+  overdue: '逾期补正',
 };
 
 const STAGE_REQUIRED_ATTACHMENTS = {
   borrow: '借用申请单',
   usage: '使用登记记录',
   return: '归还验收凭证',
+  overdue: '逾期说明附件',
 };
 
 const ACTIONS = {
