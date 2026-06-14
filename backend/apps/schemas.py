@@ -314,6 +314,10 @@ class BatchResultOut(Schema):
     status_errors: list = []
     version_before: int = 0
     version_after: int = 0
+    submitted_version: int = 0
+    submitted_status: str = ""
+    actual_version: int = 0
+    actual_status: str = ""
     created_at: datetime
     retry_of_id: Optional[int] = None
     processing_record_id: Optional[int] = None

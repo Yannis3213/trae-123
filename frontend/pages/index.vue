@@ -243,6 +243,18 @@
                   v{{ r.version_before }}→v{{ r.version_after }}
                 </span>
               </div>
+              <div v-if="r.submitted_version || r.submitted_status || r.actual_version || r.actual_status" class="snap-bar">
+                <span class="snap-label">📸 快照</span>
+                <span class="snap-kv" :class="{'snap-diff': r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version}">
+                  页面 v{{ r.submitted_version || '?' }}
+                  <template v-if="r.actual_version"> → 实际 v{{ r.actual_version }}</template>
+                </span>
+                <span class="snap-kv" :class="{'snap-diff': r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status}">
+                  页面「{{ r.submitted_status || '?' }}」
+                  <template v-if="r.actual_status"> → 实际「{{ r.actual_status }}」</template>
+                </span>
+                <span v-if="(r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version) || (r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status)" class="pill pill-mini pill-danger snap-conflict">⚠️ 版本/状态冲突</span>
+              </div>
               <template v-if="!r.success">
                 <div v-if="(r.material_errors || []).length" class="err-group err-material">
                   <span class="err-label">材料:</span>
@@ -560,4 +572,11 @@ watch(() => auth.value.user, () => {
 .result-item.fail { border-color: #fecaca; background: #fff7f7; }
 .result-head { font-size: 13px; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
 .pill-mini { padding: 2px 8px; border-radius: 10px; font-size: 11px; background: #e0e7ff; color: #3730a3; }
+.pill-danger { background: #fee2e2; color: #991b1b; }
+
+.snap-bar { margin-top: 4px 0 4px; padding: 4px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.snap-label { font-weight: 600; color: #475569; }
+.snap-kv { padding: 1px 6px; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; }
+.snap-kv.snap-diff { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 600; }
+.snap-conflict { margin-left: auto; }
 </style>

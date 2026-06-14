@@ -150,6 +150,18 @@
                 <button class="btn btn-outline btn-sm" @click="retryOne(r.id)">重试该条</button>
               </div>
             </div>
+            <div v-if="r.submitted_version || r.submitted_status || r.actual_version || r.actual_status" class="snap-bar">
+              <span class="snap-label">📸 快照</span>
+              <span class="snap-kv" :class="{'snap-diff': r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version}">
+                页面 v{{ r.submitted_version || '?' }}
+                <template v-if="r.actual_version"> → 实际 v{{ r.actual_version }}</template>
+              </span>
+              <span class="snap-kv" :class="{'snap-diff': r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status}">
+                页面「{{ r.submitted_status || '?' }}」
+                <template v-if="r.actual_status"> → 实际「{{ r.actual_status }}」</template>
+              </span>
+              <span v-if="(r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version) || (r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status)" class="pill pill-mini pill-danger snap-conflict">⚠️ 版本/状态冲突</span>
+            </div>
             <div v-if="!r.success" class="result-body">
               <div style="margin-bottom:4px;font-size:12px;color:#6b7280">{{ r.error_detail || r.detail }}</div>
               <div v-if="(r.material_errors || []).length" class="err-group err-material">
@@ -204,6 +216,18 @@
               <span style="font-size:12px;color:#6b7280">{{ formatTime(r.created_at) }}</span>
               <button v-if="!r.success" class="btn btn-outline btn-sm" @click="retryOne(r.id)">重试</button>
             </div>
+          </div>
+          <div v-if="r.submitted_version || r.submitted_status || r.actual_version || r.actual_status" class="snap-bar">
+            <span class="snap-label">📸 快照</span>
+            <span class="snap-kv" :class="{'snap-diff': r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version}">
+              页面 v{{ r.submitted_version || '?' }}
+              <template v-if="r.actual_version"> → 实际 v{{ r.actual_version }}</template>
+            </span>
+            <span class="snap-kv" :class="{'snap-diff': r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status}">
+              页面「{{ r.submitted_status || '?' }}」
+              <template v-if="r.actual_status"> → 实际「{{ r.actual_status }}」</template>
+            </span>
+            <span v-if="(r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version) || (r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status)" class="pill pill-mini pill-danger snap-conflict">⚠️ 版本/状态冲突</span>
           </div>
           <div v-if="!r.success" class="result-body">
             <div v-if="(r.material_errors || []).length" class="err-group err-material">
@@ -493,4 +517,10 @@ onMounted(() => {
 .result-item.fail { border-color: #fecaca; background: linear-gradient(90deg, #fff7f7, #fff); }
 .result-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .result-body { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #e5e7eb; display: flex; flex-direction: column; gap: 4px; }
+
+.snap-bar { margin-top: 8px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.snap-label { font-weight: 600; color: #475569; }
+.snap-kv { padding: 2px 8px; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; }
+.snap-kv.snap-diff { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 600; }
+.snap-conflict { margin-left: auto; }
 </style>

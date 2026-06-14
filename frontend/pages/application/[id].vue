@@ -129,6 +129,18 @@
 
       <div v-if="workflowErrorBlock" class="workflow-error">
         <h4><span class="badge badge-danger">操作被拒</span> {{ workflowErrorBlock.detail }}</h4>
+        <div v-if="workflowErrorBlock.check && (workflowErrorBlock.check.submitted_version || workflowErrorBlock.check.submitted_status || workflowErrorBlock.check.actual_version || workflowErrorBlock.check.actual_status)" class="snap-bar">
+          <span class="snap-label">📸 快照</span>
+          <span class="snap-kv" :class="{'snap-diff': workflowErrorBlock.check.submitted_version && workflowErrorBlock.check.actual_version && workflowErrorBlock.check.submitted_version !== workflowErrorBlock.check.actual_version}">
+            页面 v{{ workflowErrorBlock.check.submitted_version || '?' }}
+            <template v-if="workflowErrorBlock.check.actual_version"> → 实际 v{{ workflowErrorBlock.check.actual_version }}</template>
+          </span>
+          <span class="snap-kv" :class="{'snap-diff': workflowErrorBlock.check.submitted_status && workflowErrorBlock.check.actual_status && workflowErrorBlock.check.submitted_status !== workflowErrorBlock.check.actual_status}">
+            页面「{{ workflowErrorBlock.check.submitted_status || '?' }}」
+            <template v-if="workflowErrorBlock.check.actual_status"> → 实际「{{ workflowErrorBlock.check.actual_status }}」</template>
+          </span>
+          <span v-if="(workflowErrorBlock.check.submitted_version && workflowErrorBlock.check.actual_version && workflowErrorBlock.check.submitted_version !== workflowErrorBlock.check.actual_version) || (workflowErrorBlock.check.submitted_status && workflowErrorBlock.check.actual_status && workflowErrorBlock.check.submitted_status !== workflowErrorBlock.check.actual_status)" class="pill pill-mini pill-danger snap-conflict">⚠️ 版本/状态冲突</span>
+        </div>
         <div v-if="(workflowErrorBlock.material_errors || []).length" class="err-group err-material">
           <span class="err-label">材料问题:</span>
           <ul><li v-for="(e, i) in workflowErrorBlock.material_errors" :key="i">{{ e.detail || e }}</li></ul>
@@ -588,7 +600,7 @@ const executeAction = async (act: any) => {
   }
   app.value = data
   workflowRemark.value = ''
-  await Promise.all([loadRecords(), loadExceptions()])
+  await Promise.all([loadRecords(), loadExceptions(), loadNotes()])
 }
 
 const handleAddAttachment = async () => {
@@ -748,4 +760,19 @@ onMounted(async () => {
 @media (max-width: 640px) {
   .precheck-modal .precheck-grid { grid-template-columns: 1fr 1fr; }
 }
+
+.snap-bar { margin-top: 8px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.snap-label { font-weight: 600; color: #475569; }
+.snap-kv { padding: 2px 8px; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; }
+.snap-kv.snap-diff { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 600; }
+.snap-conflict { margin-left: auto; }
+
+.err-group { margin-top: 6px; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+.err-group.err-material { background: #f0f9ff; border-left: 3px solid #0284c7; }
+.err-group.err-permission { background: #faf5ff; border-left: 3px solid #9333ea; }
+.err-group.err-timelimit { background: #fffbeb; border-left: 3px solid #d97706; }
+.err-group.err-status { background: #fef2f2; border-left: 3px solid #dc2626; }
+.err-label { font-weight: 600; margin-right: 6px; }
+.err-group ul { margin: 2px 0 0; padding-left: 16px; }
+.err-group li { color: #374151; margin-bottom: 1px; }
 </style>

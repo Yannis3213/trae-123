@@ -52,6 +52,32 @@ def _get_user(request):
         return None
 
 
+def _batch_result_to_out(r):
+    return {
+        "id": r.id,
+        "batch_no": r.batch_no,
+        "application_no": r.application_no,
+        "action": r.action or "",
+        "success": r.success,
+        "error_type": r.error_type,
+        "error_detail": r.error_detail,
+        "material_errors": r.material_errors or [],
+        "permission_errors": r.permission_errors or [],
+        "time_limit_errors": r.time_limit_errors or [],
+        "status_errors": r.status_errors or [],
+        "version_before": r.version_before,
+        "version_after": r.version_after,
+        "submitted_version": r.submitted_version or 0,
+        "submitted_status": r.submitted_status or "",
+        "actual_version": r.actual_version or 0,
+        "actual_status": r.actual_status or "",
+        "created_at": r.created_at,
+        "retry_of_id": r.retry_of_id,
+        "processing_record_id": r.processing_record_id,
+        "operator_name": r.operator.display_name if r.operator else "",
+    }
+
+
 def _precheck_one(user, app, action, submitted_version=None, submitted_status=None):
     result = {
         "handler": True, "handler_detail": "",
@@ -291,9 +317,13 @@ def batch_process(request, payload: BatchProcessIn):
                 status_errors=st,
                 version_before=app.version,
                 version_after=app.version,
+                submitted_version=check["submitted_version"],
+                submitted_status=check["submitted_status"],
+                actual_version=check["actual_version"],
+                actual_status=check["actual_status"],
+                processing_record=record,
                 operator=user,
             )
-            processing_record_ids[br.id] = record.id
             results.append(br)
             continue
 
@@ -373,34 +403,17 @@ def batch_process(request, payload: BatchProcessIn):
             status_errors=[],
             version_before=version_before,
             version_after=app.version,
+            submitted_version=check["submitted_version"],
+            submitted_status=check["submitted_status"],
+            actual_version=check["actual_version"],
+            actual_status=check["actual_status"],
+            processing_record=record,
             operator=user,
         )
-        processing_record_ids[br.id] = record.id
         results.append(br)
 
     return {
-        "items": [
-            {
-                "id": r.id,
-                "batch_no": r.batch_no,
-                "application_no": r.application_no,
-                "action": r.action or action,
-                "success": r.success,
-                "error_type": r.error_type,
-                "error_detail": r.error_detail,
-                "material_errors": r.material_errors or [],
-                "permission_errors": r.permission_errors or [],
-                "time_limit_errors": r.time_limit_errors or [],
-                "status_errors": r.status_errors or [],
-                "version_before": r.version_before,
-                "version_after": r.version_after,
-                "created_at": r.created_at,
-                "retry_of_id": r.retry_of_id,
-                "processing_record_id": processing_record_ids.get(r.id),
-                "operator_name": user.display_name,
-            }
-            for r in results
-        ],
+        "items": [_batch_result_to_out(r) for r in results],
         "total": len(results),
     }
 
@@ -411,7 +424,7 @@ def retry_batch_result(request, batch_result_id: int):
     if not user:
         return 403, {"detail": "未登录", "error_type": "permission"}
     try:
-        old_result = BatchResult.objects.get(id=batch_result_id)
+        old_result = BatchResult.objects.select_related("application", "operator").get(id=batch_result_id)
     except BatchResult.DoesNotExist:
         return 404, {"detail": "批量记录不存在", "error_type": "status"}
     if old_result.success:
@@ -424,6 +437,8 @@ def retry_batch_result(request, batch_result_id: int):
         if not fallbacks:
             return 403, {"detail": f"角色[{user.get_role_display()}]无可用批量动作", "error_type": "permission"}
         action_to_use = fallbacks[0]
+    snap_version = old_result.submitted_version or old_result.version_before or None
+    snap_status = old_result.submitted_status or ""
     try:
         resp = batch_process(
             request,
@@ -431,49 +446,22 @@ def retry_batch_result(request, batch_result_id: int):
                 application_ids=[old_result.application_id],
                 action=action_to_use,
                 remark=f"重试#{batch_result_id}(原动作:{old_result.action or 'unknown'})",
-                application_snapshots=[],
+                application_snapshots=[{
+                    "application_id": old_result.application_id,
+                    "version": snap_version or 0,
+                    "status": snap_status or "",
+                }],
             ),
         )
-        items = []
-        record_id = None
-        if isinstance(resp, tuple) and len(resp) >= 2:
-            payload = resp[1] if len(resp) == 2 else resp
-            if hasattr(payload, "items"):
-                items = payload.get("items", []) if isinstance(payload, dict) else []
-            elif isinstance(payload, dict):
-                items = payload.get("items", [])
-        if not items:
-            return 500, {"detail": "重试未返回结果", "error_type": "status"}
-        r = items[0]
-        try:
-            latest = BatchResult.objects.filter(application_id=old_result.application_id).order_by("-id").first()
-            if latest and latest.id != old_result.id:
-                latest.retry_of = old_result
-                if not latest.action:
-                    latest.action = action_to_use
-                latest.save()
-                r = {
-                    "id": latest.id,
-                    "batch_no": latest.batch_no,
-                    "application_no": latest.application_no,
-                    "action": latest.action or action_to_use,
-                    "success": latest.success,
-                    "error_type": latest.error_type,
-                    "error_detail": latest.error_detail,
-                    "material_errors": latest.material_errors or [],
-                    "permission_errors": latest.permission_errors or [],
-                    "time_limit_errors": latest.time_limit_errors or [],
-                    "status_errors": latest.status_errors or [],
-                    "version_before": latest.version_before,
-                    "version_after": latest.version_after,
-                    "created_at": latest.created_at,
-                    "retry_of_id": old_result.id,
-                    "processing_record_id": None,
-                    "operator_name": latest.operator.display_name if latest.operator else "",
-                }
-        except Exception:
-            pass
-        return 200, r
+        latest = BatchResult.objects.filter(application_id=old_result.application_id).order_by("-id").first()
+        if latest and latest.id != old_result.id:
+            latest.retry_of = old_result
+            if not latest.action:
+                latest.action = action_to_use
+            latest.save()
+            latest.refresh_from_db()
+            return 200, _batch_result_to_out(latest)
+        return 500, {"detail": "重试未生成新记录", "error_type": "status"}
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -482,35 +470,14 @@ def retry_batch_result(request, batch_result_id: int):
 
 @api.get("results", response=BatchResultListOut)
 def list_batch_results(request, batch_no: str = None, page: int = 1, page_size: int = 50):
-    qs = BatchResult.objects.select_related("operator").all()
+    qs = BatchResult.objects.select_related("operator", "processing_record").all()
     if batch_no:
         qs = qs.filter(batch_no=batch_no)
     total = qs.count()
     start = (page - 1) * page_size
     items = qs[start:start + page_size]
     return {
-        "items": [
-            {
-                "id": r.id,
-                "batch_no": r.batch_no,
-                "application_no": r.application_no,
-                "action": r.action or "",
-                "success": r.success,
-                "error_type": r.error_type,
-                "error_detail": r.error_detail,
-                "material_errors": r.material_errors or [],
-                "permission_errors": r.permission_errors or [],
-                "time_limit_errors": r.time_limit_errors or [],
-                "status_errors": r.status_errors or [],
-                "version_before": r.version_before,
-                "version_after": r.version_after,
-                "created_at": r.created_at,
-                "retry_of_id": r.retry_of_id,
-                "processing_record_id": None,
-                "operator_name": r.operator.display_name if r.operator else "",
-            }
-            for r in items
-        ],
+        "items": [_batch_result_to_out(r) for r in items],
         "total": total,
     }
 
