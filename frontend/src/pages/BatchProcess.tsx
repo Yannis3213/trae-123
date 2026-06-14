@@ -262,7 +262,7 @@ export default function BatchProcess({ user, refreshKey }: Props) {
               {results.map((r, idx) => (
                 <div key={idx} className={`batch-result ${r.success ? 'success' : 'failed'}`}>
                   <strong>{r.order_no}</strong> (ID: {r.order_id}):
-                  {r.success ? ' 处理成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.error_message}`}
+                  {r.success ? ' 处理成功' : ` ${r.error_code ? `[${r.error_code}] ` : ''}${r.message}`}
                 </div>
               ))}
             </div>
@@ -283,6 +283,7 @@ export default function BatchProcess({ user, refreshKey }: Props) {
                 <tr>
                   <th>操作时间</th>
                   <th>操作人</th>
+                  <th>角色</th>
                   <th>操作类型</th>
                   <th>数量</th>
                   <th>成功/失败</th>
@@ -294,6 +295,13 @@ export default function BatchProcess({ user, refreshKey }: Props) {
                   <tr key={idx}>
                     <td>{dayjs(log.created_at).format('MM-DD HH:mm:ss')}</td>
                     <td>{log.operator_name}</td>
+                    <td>
+                      {log.operator_role === 'registrar' && '售后登记员'}
+                      {log.operator_role === 'auditor' && '审核主管'}
+                      {log.operator_role === 'reviewer' && '复核负责人'}
+                      {log.operator_role === 'admin' && '管理员'}
+                      {!log.operator_role && '-'}
+                    </td>
                     <td>
                       {log.action === 'accept' && '批量接单'}
                       {log.action === 'process' && '批量核验'}

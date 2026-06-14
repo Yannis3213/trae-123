@@ -65,7 +65,7 @@ func BatchProcess(c echo.Context) error {
 			em := "售后处理单不存在"
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			results = append(results, result)
 			continue
 		}
@@ -75,7 +75,7 @@ func BatchProcess(c echo.Context) error {
 			em := "查询失败: " + err.Error()
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			results = append(results, result)
 			continue
 		}
@@ -90,7 +90,7 @@ func BatchProcess(c echo.Context) error {
 			em := fmt.Sprintf("状态冲突/版本冲突：当前版本 v%d，提交版本 v%d 已过期", o.Version, expectedVersion)
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			results = append(results, result)
 			continue
 		}
@@ -101,7 +101,7 @@ func BatchProcess(c echo.Context) error {
 			em := "超期未处理：此单已超期"
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			results = append(results, result)
 			continue
 		}
@@ -120,7 +120,7 @@ func BatchProcess(c echo.Context) error {
 				em := fmt.Sprintf("越权操作：角色[%s]无权执行接单操作", user.Role)
 				result.Success = false
 				result.ErrorCode = &ec
-				result.ErrorMessage = &em
+				result.Message = &em
 				results = append(results, result)
 				continue
 			}
@@ -140,7 +140,7 @@ func BatchProcess(c echo.Context) error {
 				em := fmt.Sprintf("状态冲突：当前状态[%s]不允许接单操作", o.Status)
 				result.Success = false
 				result.ErrorCode = &ec
-				result.ErrorMessage = &em
+				result.Message = &em
 				results = append(results, result)
 				continue
 			}
@@ -151,7 +151,7 @@ func BatchProcess(c echo.Context) error {
 				em := fmt.Sprintf("越权操作：角色[%s]无权执行核验操作", user.Role)
 				result.Success = false
 				result.ErrorCode = &ec
-				result.ErrorMessage = &em
+				result.Message = &em
 				results = append(results, result)
 				continue
 			}
@@ -162,7 +162,7 @@ func BatchProcess(c echo.Context) error {
 					em := "缺少必要证据：批量核验必须提供证据材料"
 					result.Success = false
 					result.ErrorCode = &ec
-					result.ErrorMessage = &em
+					result.Message = &em
 					results = append(results, result)
 					continue
 				}
@@ -177,7 +177,7 @@ func BatchProcess(c echo.Context) error {
 				em := fmt.Sprintf("状态冲突：当前状态[%s]不允许核验操作", o.Status)
 				result.Success = false
 				result.ErrorCode = &ec
-				result.ErrorMessage = &em
+				result.Message = &em
 				results = append(results, result)
 				continue
 			}
@@ -188,7 +188,7 @@ func BatchProcess(c echo.Context) error {
 				em := fmt.Sprintf("越权操作：角色[%s]无权执行复核操作", user.Role)
 				result.Success = false
 				result.ErrorCode = &ec
-				result.ErrorMessage = &em
+				result.Message = &em
 				results = append(results, result)
 				continue
 			}
@@ -199,7 +199,7 @@ func BatchProcess(c echo.Context) error {
 					em := "缺少必要证据：批量复核通过必须验证证据材料"
 					result.Success = false
 					result.ErrorCode = &ec
-					result.ErrorMessage = &em
+					result.Message = &em
 					results = append(results, result)
 					continue
 				}
@@ -214,7 +214,7 @@ func BatchProcess(c echo.Context) error {
 				em := fmt.Sprintf("状态冲突：当前状态[%s]不允许复核操作", o.Status)
 				result.Success = false
 				result.ErrorCode = &ec
-				result.ErrorMessage = &em
+				result.Message = &em
 				results = append(results, result)
 				continue
 			}
@@ -227,7 +227,7 @@ func BatchProcess(c echo.Context) error {
 				user.Role, o.Status, req.Action)
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			results = append(results, result)
 			continue
 		}
@@ -245,7 +245,7 @@ func BatchProcess(c echo.Context) error {
 			em := "更新失败: " + err.Error()
 			result.Success = false
 			result.ErrorCode = &ec
-			result.ErrorMessage = &em
+			result.Message = &em
 			results = append(results, result)
 			continue
 		}
@@ -254,11 +254,11 @@ func BatchProcess(c echo.Context) error {
 			requiredEvidence, req.EvidenceFiles, req.Remark, newVersion)
 
 		_, _ = tx.Exec(`
-			INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO audit_notes (id, order_id, note_type, content, operator_id, operator_name, operator_role, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`, "an_"+uuid.New().String()[:8], orderID, models.AuditNoteComment,
 			fmt.Sprintf("%s执行%s: %s", user.Name, actionName, req.Remark),
-			user.ID, user.Name, now,
+			user.ID, user.Name, user.Role, now,
 		)
 
 		if newStatus == models.StatusReviewPassed {
@@ -282,7 +282,7 @@ func BatchProcess(c echo.Context) error {
 
 func GetBatchAuditLog(c echo.Context) error {
 	rows, err := db.DB.Query(`
-		SELECT id, action, operator_id, operator_name, total_count, success_count, failed_count, remark, created_at
+		SELECT id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at
 		FROM batch_audit_log ORDER BY created_at DESC
 	`)
 	if err != nil {
@@ -292,17 +292,18 @@ func GetBatchAuditLog(c echo.Context) error {
 
 	var logs []map[string]interface{}
 	for rows.Next() {
-		var id, action, operatorID, operatorName string
+		var id, action, operatorID, operatorName, operatorRole string
 		var totalCount, successCount, failedCount int
 		var remark sql.NullString
 		var createdAt time.Time
-		rows.Scan(&id, &action, &operatorID, &operatorName, &totalCount, &successCount, &failedCount, &remark, &createdAt)
+		rows.Scan(&id, &action, &operatorID, &operatorName, &operatorRole, &totalCount, &successCount, &failedCount, &remark, &createdAt)
 		r := remark.String
 		logs = append(logs, map[string]interface{}{
 			"id":            id,
 			"action":        action,
 			"operator_id":   operatorID,
 			"operator_name": operatorName,
+			"operator_role": operatorRole,
 			"total_count":   totalCount,
 			"success_count": successCount,
 			"failed_count":  failedCount,
@@ -316,7 +317,7 @@ func GetBatchAuditLog(c echo.Context) error {
 func addBatchAuditLogTx(tx *sql.Tx, action string, user *models.User, total, success, failed int, remark string) {
 	_, _ = tx.Exec(`
 		INSERT INTO batch_audit_log
-		(id, action, operator_id, operator_name, total_count, success_count, failed_count, remark, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "bal_"+uuid.New().String()[:8], action, user.ID, user.Name, total, success, failed, remark, time.Now())
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, "bal_"+uuid.New().String()[:8], action, user.ID, user.Name, user.Role, total, success, failed, remark, time.Now())
 }

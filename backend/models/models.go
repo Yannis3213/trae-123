@@ -144,11 +144,11 @@ type ImportResult struct {
 }
 
 type BatchProcessResult struct {
-	OrderID      string  `json:"order_id"`
-	OrderNo      string  `json:"order_no"`
-	Success      bool    `json:"success"`
-	ErrorCode    *string `json:"error_code,omitempty"`
-	ErrorMessage *string `json:"error_message,omitempty"`
+	OrderID   string  `json:"order_id"`
+	OrderNo   string  `json:"order_no"`
+	Success   bool    `json:"success"`
+	ErrorCode *string `json:"error_code,omitempty"`
+	Message   *string `json:"message,omitempty"`
 }
 
 type ApiResponse struct {

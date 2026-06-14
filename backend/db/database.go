@@ -145,6 +145,7 @@ func createTables() error {
 			action TEXT NOT NULL,
 			operator_id TEXT NOT NULL,
 			operator_name TEXT NOT NULL,
+			operator_role TEXT NOT NULL DEFAULT '',
 			total_count INTEGER NOT NULL DEFAULT 0,
 			success_count INTEGER NOT NULL DEFAULT 0,
 			failed_count INTEGER NOT NULL DEFAULT 0,
@@ -513,6 +514,24 @@ func seedDemoData() error {
 	}
 
 	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_registrar_retry_1", "o_status_conflict",
+		"补正重试", "returned", "returned",
+		"u_registrar", "张登记", "registrar",
+		`["hospital_certificate","allergy_photo"]`,
+		`["hospital_certificate","allergy_photo"]`,
+		"已补充医院诊断证明和过敏部位照片，等待审核主管重新核验",
+		2, now.Add(-2*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
 		INSERT INTO audit_notes
 		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -624,6 +643,79 @@ func seedDemoData() error {
 		if err != nil {
 			return err
 		}
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO audit_notes
+		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"an_review_passed_1", "o_review_passed",
+		"u_reviewer", "王复核", "reviewer",
+		"success", "复核通过：退货物流单号 SF1234567890 已验证签收，退款 129.00 元已核准",
+		now.Add(-24*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO audit_notes
+		(id, order_id, operator_id, operator_name, operator_role, note_type, content, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"an_registrar_retry_1", "o_status_conflict",
+		"u_registrar", "张登记", "registrar",
+		"normal", "补正重试：已补充医院诊断证明和过敏部位照片，等待重新核验",
+		now.Add(-2*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO batch_audit_log
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"bal_import_1", "import",
+		"u_registrar", "张登记", "registrar",
+		5, 3, 2,
+		"批量导入演示样例：1月15日直播售后台账.xlsx，3条成功2条失败（缺字段/重复导入）",
+		now.Add(-6*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO batch_audit_log
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"bal_review_1", "review",
+		"u_reviewer", "王复核", "reviewer",
+		3, 2, 1,
+		"批量复核验收：2条通过1条因缺物流凭证失败（MISSING_EVIDENCE）",
+		now.Add(-20*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO batch_audit_log
+		(id, action, operator_id, operator_name, operator_role, total_count, success_count, failed_count, remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"bal_accept_1", "accept",
+		"u_auditor", "李审核", "auditor",
+		4, 3, 1,
+		"批量接单：3条成功1条因越权被拒绝（UNAUTHORIZED）",
+		now.Add(-15*time.Hour),
+	)
+	if err != nil {
+		return err
 	}
 
 	return nil

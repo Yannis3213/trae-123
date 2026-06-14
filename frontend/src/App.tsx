@@ -1,5 +1,6 @@
 import { Router } from 'preact-router'
-import { useState, useEffect, createContext } from 'preact'
+import { createContext } from 'preact'
+import { useState, useEffect } from 'preact/hooks'
 import type { User, Role } from './types'
 import { RoleLabel } from './types'
 import { authApi } from './api'

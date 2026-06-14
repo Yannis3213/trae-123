@@ -113,7 +113,7 @@ export interface BatchProcessResult {
   order_no: string
   success: boolean
   error_code?: string
-  error_message?: string
+  message?: string
 }
 
 export interface ApiResponse<T> {
