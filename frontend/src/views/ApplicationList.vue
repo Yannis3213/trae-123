@@ -53,7 +53,7 @@
 
         <el-form-item label="状态">
           <el-checkbox-group v-model="filterForm.statusList" class="status-check-group">
-            <el-checkbox label="draft">草稿</el-checkbox>
+            <el-checkbox label="pending_submit">待提交</el-checkbox>
             <el-checkbox label="pending_accept">待接单</el-checkbox>
             <el-checkbox label="accepted">处理中</el-checkbox>
             <el-checkbox label="verified">待复核</el-checkbox>
@@ -87,9 +87,9 @@
         stripe
       >
         <el-table-column type="selection" width="50" />
-        <el-table-column label="申请编号" width="140" prop="id" fixed="left">
+        <el-table-column label="申请编号" width="140" prop="code" fixed="left">
           <template #default="{ row }">
-            <span class="app-id-text">{{ row.id }}</span>
+            <span class="app-id-text">{{ row.code }}</span>
           </template>
         </el-table-column>
         <el-table-column label="学生信息" width="180">
@@ -126,14 +126,19 @@
             <DeadlineTag :deadline="row.deadline" />
           </template>
         </el-table-column>
-        <el-table-column label="责任人" width="110">
+        <el-table-column label="创建人" width="110">
           <template #default="{ row }">
-            {{ row.assignee?.name || row.assigneeName || row.owner || '-' }}
+            {{ row.creator?.name || '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="班主任" width="110">
+          <template #default="{ row }">
+            {{ row.assignee?.name || '-' }}
           </template>
         </el-table-column>
         <el-table-column label="创建时间" width="170">
           <template #default="{ row }">
-            {{ row.createdAt ? String(row.createdAt).slice(0, 16).replace('T', ' ') : '-' }}
+            {{ String(row.createdAt || '').slice(0, 16).replace('T', ' ') || '-' }}
           </template>
         </el-table-column>
         <el-table-column label="操作" width="180" fixed="right">
@@ -226,8 +231,8 @@
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="课程类型" prop="course">
-                <el-select v-model="createForm.course" placeholder="请选择课程" style="width: 100%">
+              <el-form-item label="课程类型" prop="courseType">
+                <el-select v-model="createForm.courseType" placeholder="请选择课程" style="width: 100%">
                   <el-option label="语文" value="语文" />
                   <el-option label="数学" value="数学" />
                   <el-option label="英语" value="英语" />
@@ -346,7 +351,7 @@ const createFormRef = ref(null)
 const createForm = reactive({
   studentName: '',
   grade: '',
-  course: '',
+  courseType: '',
   assigneeId: '',
   priority: 'medium',
   deadline: '',
@@ -356,7 +361,7 @@ const createForm = reactive({
 const createRules = {
   studentName: [{ required: true, message: '请输入学生姓名', trigger: 'blur' }],
   grade: [{ required: true, message: '请选择年级', trigger: 'change' }],
-  course: [{ required: true, message: '请选择课程', trigger: 'change' }],
+  courseType: [{ required: true, message: '请选择课程', trigger: 'change' }],
   priority: [{ required: true, message: '请选择优先级', trigger: 'change' }],
   deadline: [{ required: true, message: '请选择截止日期', trigger: 'change' }]
 }
@@ -381,7 +386,7 @@ const getAvatarColor = (name) => {
 
 const canEdit = (row) => {
   return userStore.currentRole === ROLE_TYPES.TEACHER_AFFAIRS &&
-    ['draft', 'returned'].includes(row.status)
+    ['pending_submit', 'returned'].includes(row.status)
 }
 
 const fetchTeachers = async () => {
@@ -491,7 +496,7 @@ const openCreateDialog = () => {
   Object.assign(createForm, {
     studentName: '',
     grade: '',
-    course: '',
+    courseType: '',
     assigneeId: '',
     priority: 'medium',
     deadline: '',
@@ -511,7 +516,7 @@ const handleCreateSubmit = async () => {
     const payload = {
       studentName: createForm.studentName,
       grade: createForm.grade,
-      courseType: createForm.course,
+      courseType: createForm.courseType,
       assigneeId: createForm.assigneeId,
       priority: createForm.priority,
       deadline: createForm.deadline,

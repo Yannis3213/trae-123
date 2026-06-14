@@ -38,19 +38,19 @@
               </h4>
               <el-descriptions :column="3" border size="default">
                 <el-descriptions-item label="申请编号">
-                  <el-tag type="info">{{ application.id || '-' }}</el-tag>
+                  <el-tag type="info">{{ application.code || '-' }}</el-tag>
                 </el-descriptions-item>
                 <el-descriptions-item label="学生姓名">
                   {{ application.studentName || '-' }}
                 </el-descriptions-item>
-                <el-descriptions-item label="年级班级">
-                  {{ application.grade }} {{ application.className }}
+                <el-descriptions-item label="年级">
+                  {{ application.grade || '-' }}
                 </el-descriptions-item>
-                <el-descriptions-item label="课程">{{ application.course || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="课程">{{ application.courseType || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="申请类型">
                   {{ application.type === 'leave_makeup' ? '请假补课' : '课时核销' }}
                 </el-descriptions-item>
-                <el-descriptions-item label="责任人">{{ application.owner || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="班主任">{{ application.assignee?.name || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="请假课时">{{ application.leaveHours || 0 }} 课时</el-descriptions-item>
                 <el-descriptions-item label="补课课时">{{ application.makeupHours || 0 }} 课时</el-descriptions-item>
                 <el-descriptions-item label="创建时间">{{ application.createTime || '-' }}</el-descriptions-item>
@@ -206,7 +206,7 @@ const activeTab = ref('register')
 const currentStep = computed(() => {
   if (props.application.status === 'archived') return 3
   if (props.application.status === 'verified' || props.application.verified) return 2
-  if (['pending', 'processing', 'draft'].includes(props.application.status)) return 1
+  if (['pending', 'processing', 'pending_submit'].includes(props.application.status)) return 1
   return 0
 })
 

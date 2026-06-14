@@ -80,4 +80,9 @@ export class ChangeStatusDto {
   @IsOptional()
   @IsString()
   makeUpProof?: string;
+
+  @ApiProperty({ description: '异常类别（material/permission/time/status）', required: false })
+  @IsOptional()
+  @IsString()
+  exceptionType?: string;
 }

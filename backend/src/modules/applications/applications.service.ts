@@ -8,7 +8,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, FindOptionsWhere, Like, In, Between } from 'typeorm';
+import { Repository, FindOptionsWhere, Like, In, Between, DataSource } from 'typeorm';
 import {
   MakeUpApplication,
   ApplicationStatus,
@@ -29,12 +29,23 @@ import { ChangeStatusDto } from './dto/change-status.dto';
 
 export class BusinessValidationException extends HttpException {
   category: string;
-  constructor(message: string, category: string) {
+  detail: any;
+  constructor(
+    message: string,
+    category: string,
+    detail?: { field?: string; expected?: any; actual?: any },
+  ) {
     super(
-      { message, category, error: 'Business Validation Error' },
+      {
+        category,
+        message,
+        code: 'VALIDATION_ERROR',
+        detail: detail || null,
+      },
       HttpStatus.BAD_REQUEST,
     );
     this.category = category;
+    this.detail = detail;
   }
 }
 
@@ -83,6 +94,7 @@ export class ApplicationsService {
     private exceptionRecordsRepository: Repository<ExceptionRecord>,
     @InjectRepository(User)
     private usersRepository: Repository<User>,
+    private dataSource: DataSource,
   ) {}
 
   private generateCode(): string {
@@ -101,6 +113,24 @@ export class ApplicationsService {
       );
     }
     return user.role;
+  }
+
+  private async getFullApplication(id: number): Promise<MakeUpApplication> {
+    return this.applicationsRepository.findOne({
+      where: { id },
+      relations: [
+        'creator',
+        'assignee',
+        'verifier',
+        'processRecords',
+        'processRecords.operator',
+        'attachments',
+        'exceptionRecords',
+        'exceptionRecords.operator',
+        'auditLogs',
+        'auditLogs.operator',
+      ],
+    });
   }
 
   private isDeadlineOverdue(deadline: string): boolean {
@@ -302,6 +332,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '版本冲突，当前数据已被他人修改，请刷新后重试',
         ExceptionCategory.STATUS,
+        { field: 'version', expected: version, actual: application.version },
       );
     }
 
@@ -309,52 +340,89 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '已归档状态不可变更',
         ExceptionCategory.STATUS,
+        { field: 'status', expected: '非归档状态', actual: fromStatus },
       );
     }
     if (fromStatus === ApplicationStatus.REJECTED) {
       throw new BusinessValidationException(
         '已驳回状态不可变更',
         ExceptionCategory.STATUS,
+        { field: 'status', expected: '非驳回状态', actual: fromStatus },
       );
     }
 
     const operatorRole = await this.getUserRole(operatorId);
 
+    let returnBackTo: ApplicationStatus | undefined;
+    let exceptionCategoryForRecord: ExceptionCategory | undefined;
+
     if (toStatus === ApplicationStatus.RETURNED) {
-      return this.handleReturn(application, changeStatusDto, operatorRole);
+      returnBackTo = this.validateReturnPermission(application, changeStatusDto, operatorRole);
+      exceptionCategoryForRecord = this.classifyReturnReason(changeStatusDto.remark);
+    } else if (toStatus === ApplicationStatus.REJECTED) {
+      this.validateRejectPermission(changeStatusDto, operatorRole);
+      exceptionCategoryForRecord = this.classifyReturnReason(changeStatusDto.remark);
+    } else {
+      const expectedNext = STATUS_FLOW_MAP[fromStatus];
+      if (toStatus !== expectedNext) {
+        throw new BusinessValidationException(
+          `非法状态流转：不允许从 ${fromStatus} 跳转到 ${toStatus}，正确的下一状态应为 ${expectedNext || '无'}`,
+          ExceptionCategory.STATUS,
+          { field: 'status', expected: expectedNext, actual: toStatus },
+        );
+      }
+
+      switch (toStatus) {
+        case ApplicationStatus.PENDING_ACCEPT:
+          this.validatePendingSubmitToPendingAccept(application, changeStatusDto, operatorRole);
+          break;
+        case ApplicationStatus.ACCEPTED:
+          this.validatePendingAcceptToAccepted(application, changeStatusDto, operatorRole);
+          break;
+        case ApplicationStatus.VERIFIED:
+          this.validateAcceptedToVerified(application, changeStatusDto, operatorRole);
+          break;
+        case ApplicationStatus.ARCHIVED:
+          this.validateVerifiedToArchived(application, changeStatusDto, operatorRole);
+          break;
+      }
     }
 
-    if (toStatus === ApplicationStatus.REJECTED) {
-      return this.handleReject(application, changeStatusDto, operatorRole);
-    }
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    const expectedNext = STATUS_FLOW_MAP[fromStatus];
-    if (toStatus !== expectedNext) {
-      throw new BusinessValidationException(
-        `非法状态流转：不允许从 ${fromStatus} 跳转到 ${toStatus}，正确的下一状态应为 ${expectedNext || '无'}`,
-        ExceptionCategory.STATUS,
+    try {
+      let effectiveDto = changeStatusDto;
+      if ((toStatus === ApplicationStatus.RETURNED || toStatus === ApplicationStatus.REJECTED) && exceptionCategoryForRecord) {
+        effectiveDto = {
+          ...changeStatusDto,
+          exceptionType: changeStatusDto.exceptionType || exceptionCategoryForRecord,
+        };
+      }
+
+      await this.executeStatusChangeInTx(
+        queryRunner,
+        application,
+        effectiveDto,
+        fromStatus,
+        toStatus,
+        operatorRole,
+        returnBackTo,
       );
-    }
 
-    switch (toStatus) {
-      case ApplicationStatus.PENDING_ACCEPT:
-        await this.validatePendingSubmitToPendingAccept(application, changeStatusDto, operatorRole);
-        break;
-      case ApplicationStatus.ACCEPTED:
-        await this.validatePendingAcceptToAccepted(application, changeStatusDto, operatorRole);
-        break;
-      case ApplicationStatus.VERIFIED:
-        await this.validateAcceptedToVerified(application, changeStatusDto, operatorRole);
-        break;
-      case ApplicationStatus.ARCHIVED:
-        await this.validateVerifiedToArchived(application, changeStatusDto, operatorRole);
-        break;
-    }
+      await queryRunner.commitTransaction();
 
-    return this.executeStatusChange(application, changeStatusDto, fromStatus, toStatus);
+      return this.getFullApplication(id);
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
   }
 
-  private async validatePendingSubmitToPendingAccept(
+  private validatePendingSubmitToPendingAccept(
     application: MakeUpApplication,
     dto: ChangeStatusDto,
     operatorRole: UserRole,
@@ -363,12 +431,14 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `权限不足：提交申请需要 teacher_affairs 角色，当前角色为 ${operatorRole}`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorRole', expected: UserRole.TEACHER_AFFAIRS, actual: operatorRole },
       );
     }
     if (application.creatorId !== dto.operatorId) {
       throw new BusinessValidationException(
         `权限不足：只有创建者本人(Id=${application.creatorId})才能提交申请`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorId', expected: application.creatorId, actual: dto.operatorId },
       );
     }
 
@@ -378,6 +448,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '材料校验失败：需要材料齐全(materialComplete=true)，或需要附件时已上传附件(attachmentRequired=true 且 hasAttachment=true)',
         ExceptionCategory.MATERIAL,
+        { field: 'materialComplete/hasAttachment', expected: true, actual: false },
       );
     }
 
@@ -385,11 +456,12 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `时间校验失败：截止日期 ${application.deadline} 已过期`,
         ExceptionCategory.TIME,
+        { field: 'deadline', expected: `>= ${new Date().toISOString().slice(0, 10)}`, actual: application.deadline },
       );
     }
   }
 
-  private async validatePendingAcceptToAccepted(
+  private validatePendingAcceptToAccepted(
     application: MakeUpApplication,
     dto: ChangeStatusDto,
     operatorRole: UserRole,
@@ -398,18 +470,21 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `权限不足：接单需要 class_teacher 角色，当前角色为 ${operatorRole}`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorRole', expected: UserRole.CLASS_TEACHER, actual: operatorRole },
       );
     }
     if (!application.assigneeId) {
       throw new BusinessValidationException(
         '权限校验失败：该申请尚未指派班主任(assigneeId为空)',
         ExceptionCategory.PERMISSION,
+        { field: 'assigneeId', expected: '非空', actual: application.assigneeId },
       );
     }
     if (application.assigneeId !== dto.operatorId) {
       throw new BusinessValidationException(
         `权限不足：只有被指派的班主任(Id=${application.assigneeId})才能接单`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorId', expected: application.assigneeId, actual: dto.operatorId },
       );
     }
 
@@ -417,11 +492,12 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `时间校验失败：截止日期 ${application.deadline} 已过期`,
         ExceptionCategory.TIME,
+        { field: 'deadline', expected: `>= ${new Date().toISOString().slice(0, 10)}`, actual: application.deadline },
       );
     }
   }
 
-  private async validateAcceptedToVerified(
+  private validateAcceptedToVerified(
     application: MakeUpApplication,
     dto: ChangeStatusDto,
     operatorRole: UserRole,
@@ -430,12 +506,14 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `权限不足：核实需要 class_teacher 角色，当前角色为 ${operatorRole}`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorRole', expected: UserRole.CLASS_TEACHER, actual: operatorRole },
       );
     }
     if (application.assigneeId !== dto.operatorId) {
       throw new BusinessValidationException(
         `权限不足：只有被指派的班主任(Id=${application.assigneeId})才能核实`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorId', expected: application.assigneeId, actual: dto.operatorId },
       );
     }
 
@@ -445,6 +523,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '材料校验失败：必须提供请假证明(leaveProof)或补课完成凭证(makeUpProof)',
         ExceptionCategory.MATERIAL,
+        { field: 'leaveProof/makeUpProof', expected: '至少一个非空', actual: '均为空' },
       );
     }
 
@@ -452,6 +531,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '材料校验失败：家长确认(parentConfirm=true)为必填项',
         ExceptionCategory.MATERIAL,
+        { field: 'parentConfirm', expected: true, actual: dto.parentConfirm },
       );
     }
 
@@ -459,6 +539,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '材料校验失败：课时核销数量(hoursUsed>0)为必填项',
         ExceptionCategory.MATERIAL,
+        { field: 'hoursUsed', expected: '> 0', actual: dto.hoursUsed },
       );
     }
 
@@ -466,11 +547,12 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `时间校验失败：截止日期 ${application.deadline} 已过期`,
         ExceptionCategory.TIME,
+        { field: 'deadline', expected: `>= ${new Date().toISOString().slice(0, 10)}`, actual: application.deadline },
       );
     }
   }
 
-  private async validateVerifiedToArchived(
+  private validateVerifiedToArchived(
     application: MakeUpApplication,
     dto: ChangeStatusDto,
     operatorRole: UserRole,
@@ -479,18 +561,21 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `权限不足：归档需要 principal 角色，当前角色为 ${operatorRole}`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorRole', expected: UserRole.PRINCIPAL, actual: operatorRole },
       );
     }
     if (!application.verifierId) {
       throw new BusinessValidationException(
         '权限校验失败：该申请尚未指派校长(verifierId为空)',
         ExceptionCategory.PERMISSION,
+        { field: 'verifierId', expected: '非空', actual: application.verifierId },
       );
     }
     if (application.verifierId !== dto.operatorId) {
       throw new BusinessValidationException(
         `权限不足：只有被指派的校长(Id=${application.verifierId})才能归档`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorId', expected: application.verifierId, actual: dto.operatorId },
       );
     }
 
@@ -498,15 +583,16 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `时间校验失败：截止日期 ${application.deadline} 已过期`,
         ExceptionCategory.TIME,
+        { field: 'deadline', expected: `>= ${new Date().toISOString().slice(0, 10)}`, actual: application.deadline },
       );
     }
   }
 
-  private async handleReturn(
+  private validateReturnPermission(
     application: MakeUpApplication,
     dto: ChangeStatusDto,
     operatorRole: UserRole,
-  ) {
+  ): ApplicationStatus {
     const fromStatus = application.status;
     const backTo = RETURN_BACK_MAP[fromStatus];
 
@@ -514,6 +600,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `状态流转错误：当前状态 ${fromStatus} 无法退回`,
         ExceptionCategory.STATUS,
+        { field: 'status', expected: '可退回状态', actual: fromStatus },
       );
     }
 
@@ -522,6 +609,7 @@ export class ApplicationsService {
         throw new BusinessValidationException(
           `权限不足：退回待提交需要 class_teacher 角色，当前角色为 ${operatorRole}`,
           ExceptionCategory.PERMISSION,
+          { field: 'operatorRole', expected: UserRole.CLASS_TEACHER, actual: operatorRole },
         );
       }
     } else if (fromStatus === ApplicationStatus.ACCEPTED) {
@@ -529,6 +617,7 @@ export class ApplicationsService {
         throw new BusinessValidationException(
           `权限不足：退回待接单需要 class_teacher 角色，当前角色为 ${operatorRole}`,
           ExceptionCategory.PERMISSION,
+          { field: 'operatorRole', expected: UserRole.CLASS_TEACHER, actual: operatorRole },
         );
       }
     } else if (fromStatus === ApplicationStatus.VERIFIED) {
@@ -536,6 +625,7 @@ export class ApplicationsService {
         throw new BusinessValidationException(
           `权限不足：退回已接单需要 principal 角色，当前角色为 ${operatorRole}`,
           ExceptionCategory.PERMISSION,
+          { field: 'operatorRole', expected: UserRole.PRINCIPAL, actual: operatorRole },
         );
       }
     }
@@ -544,24 +634,14 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '材料校验失败：退回原因(remark)为必填项',
         ExceptionCategory.MATERIAL,
+        { field: 'remark', expected: '非空字符串', actual: dto.remark },
       );
     }
 
-    const category = this.classifyReturnReason(dto.remark);
-    await this.exceptionRecordsRepository.save({
-      applicationId: application.id,
-      operatorId: dto.operatorId,
-      category,
-      reason: dto.remark,
-      resolved: false,
-      createdAt: new Date(),
-    });
-
-    return this.executeStatusChange(application, dto, fromStatus, ApplicationStatus.RETURNED, backTo);
+    return backTo;
   }
 
-  private async handleReject(
-    application: MakeUpApplication,
+  private validateRejectPermission(
     dto: ChangeStatusDto,
     operatorRole: UserRole,
   ) {
@@ -569,6 +649,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `权限不足：驳回需要 teacher_affairs 或 principal 角色，当前角色为 ${operatorRole}`,
         ExceptionCategory.PERMISSION,
+        { field: 'operatorRole', expected: 'teacher_affairs | principal', actual: operatorRole },
       );
     }
 
@@ -576,29 +657,22 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '材料校验失败：驳回原因(remark)为必填项',
         ExceptionCategory.MATERIAL,
+        { field: 'remark', expected: '非空字符串', actual: dto.remark },
       );
     }
-
-    const category = this.classifyReturnReason(dto.remark);
-    await this.exceptionRecordsRepository.save({
-      applicationId: application.id,
-      operatorId: dto.operatorId,
-      category,
-      reason: dto.remark,
-      resolved: false,
-      createdAt: new Date(),
-    });
-
-    return this.executeStatusChange(application, dto, application.status, ApplicationStatus.REJECTED);
   }
 
-  private async executeStatusChange(
+  private async executeStatusChangeInTx(
+    queryRunner: any,
     application: MakeUpApplication,
     dto: ChangeStatusDto,
     fromStatus: ApplicationStatus,
     toStatus: ApplicationStatus,
+    operatorRole: UserRole,
     returnBackTo?: ApplicationStatus,
   ) {
+    const beforeVersion = application.version;
+
     application.status = toStatus;
     application.version = application.version + 1;
 
@@ -615,77 +689,139 @@ export class ApplicationsService {
       application.hasAttachment = dto.hasAttachment;
     }
 
-    const saved = await this.applicationsRepository.save(application);
-
-    const extraData: Record<string, any> = {};
+    const evidenceObj: Record<string, any> = {};
+    if (dto.leaveProof !== undefined) {
+      application.leaveProof = dto.leaveProof;
+      evidenceObj.leaveProof = dto.leaveProof;
+    }
+    if (dto.makeUpProof !== undefined) {
+      application.makeUpProof = dto.makeUpProof;
+      evidenceObj.makeUpProof = dto.makeUpProof;
+    }
     if (dto.hoursUsed !== undefined && dto.hoursUsed !== null) {
-      extraData.hoursUsed = dto.hoursUsed;
-      extraData.hoursDeducted = dto.hoursUsed;
+      application.hoursUsed = dto.hoursUsed;
+      evidenceObj.hoursUsed = dto.hoursUsed;
     }
     if (dto.parentConfirm !== undefined) {
-      extraData.parentConfirm = dto.parentConfirm;
+      application.parentConfirm = dto.parentConfirm;
+      evidenceObj.parentConfirm = dto.parentConfirm;
     }
-    if (dto.leaveProof) {
-      extraData.leaveProof = dto.leaveProof;
-    }
-    if (dto.makeUpProof) {
-      extraData.makeUpProof = dto.makeUpProof;
-    }
+
+    const savedApp = await queryRunner.manager.save(application);
+
+    const extraData: Record<string, any> = {
+      operatorRole,
+      beforeVersion,
+      afterVersion: savedApp.version,
+      evidence: evidenceObj,
+    };
     if (returnBackTo) {
       extraData.returnBackTo = returnBackTo;
     }
 
-    let evidence = dto.evidence || '';
-    const proofs = [];
-    if (dto.leaveProof) proofs.push(`请假证明: ${dto.leaveProof}`);
-    if (dto.makeUpProof) proofs.push(`补课凭证: ${dto.makeUpProof}`);
-    if (proofs.length > 0 && !evidence) {
-      evidence = proofs.join('; ');
+    let evidenceStr = dto.evidence || '';
+    if (Object.keys(evidenceObj).length > 0) {
+      evidenceStr = JSON.stringify(evidenceObj);
     }
 
-    await this.processRecordsRepository.save({
+    const processRecord = queryRunner.manager.create(ProcessRecord, {
       applicationId: application.id,
       operatorId: dto.operatorId,
       action: dto.action || 'STATUS_CHANGE',
       fromStatus,
       toStatus,
       remark: dto.remark,
-      evidence,
-      extraData: Object.keys(extraData).length > 0 ? extraData : null,
+      evidence: evidenceStr || null,
+      extraData,
     });
+    await queryRunner.manager.save(processRecord);
 
-    await this.auditLogsRepository.save({
+    if (dto.exceptionType) {
+      const validCategories = [
+        ExceptionCategory.MATERIAL,
+        ExceptionCategory.PERMISSION,
+        ExceptionCategory.TIME,
+        ExceptionCategory.STATUS,
+      ];
+      const category = validCategories.includes(dto.exceptionType as any)
+        ? (dto.exceptionType as ExceptionCategory)
+        : ExceptionCategory.STATUS;
+      const exceptionRecord = queryRunner.manager.create(ExceptionRecord, {
+        applicationId: application.id,
+        operatorId: dto.operatorId,
+        category,
+        reason: dto.remark || dto.exceptionType,
+        resolved: false,
+        createdAt: new Date(),
+      });
+      await queryRunner.manager.save(exceptionRecord);
+    }
+
+    const auditLog = queryRunner.manager.create(AuditLog, {
       applicationId: application.id,
       operatorId: dto.operatorId,
       action: 'STATUS_CHANGE',
       detail: `状态变更: ${fromStatus} -> ${toStatus}${dto.remark ? '，备注: ' + dto.remark : ''}${dto.hoursUsed ? `，课时核销: ${dto.hoursUsed}` : ''}`,
     });
+    await queryRunner.manager.save(auditLog);
 
-    return saved;
+    return savedApp;
   }
 
   async batchProcess(
     idList: number[],
     dto: ChangeStatusDto,
   ) {
-    const success: Array<{ id: number; code: string; message: string }> = [];
-    const failed: Array<{ id: number; code: string; errorCategory: string; errorMessage: string }> = [];
+    const batchId = Date.now();
+    const success: Array<{ id: number; code: string; message: string; status?: string; version?: number }> = [];
+    const failed: Array<{ id: number; code?: string; errorCategory: string; errorMessage: string; detail?: any }> = [];
 
     for (const id of idList) {
       try {
+        const app = await this.applicationsRepository.findOne({ where: { id } });
+        if (!app) {
+          failed.push({
+            id,
+            errorCategory: 'status',
+            errorMessage: '申请不存在',
+          });
+          continue;
+        }
+
         const result = await this.changeStatus(id, dto);
+
+        const processRecord = this.processRecordsRepository.create({
+          applicationId: id,
+          operatorId: dto.operatorId,
+          action: 'BATCH_PROCESS',
+          remark: `批量操作 batchId=${batchId}，状态变更成功`,
+        });
+        await this.processRecordsRepository.save(processRecord);
+
+        const auditLog = this.auditLogsRepository.create({
+          applicationId: id,
+          operatorId: dto.operatorId,
+          action: 'BATCH_PROCESS',
+          detail: JSON.stringify({ batchId, status: result.status, version: result.version }),
+        });
+        await this.auditLogsRepository.save(auditLog);
+
         success.push({
           id,
           code: 'SUCCESS',
           message: `申请 ${result.code} 状态变更成功`,
+          status: result.status,
+          version: result.version,
         });
       } catch (error) {
         let errorCategory = ExceptionCategory.STATUS;
         let errorMessage = '未知错误';
+        let detail: any = null;
 
         if (error instanceof BusinessValidationException) {
           errorCategory = error.category as ExceptionCategory;
           errorMessage = error.message;
+          detail = error.detail;
         } else if (error instanceof NotFoundException) {
           errorCategory = ExceptionCategory.STATUS;
           errorMessage = error.message;
@@ -705,6 +841,9 @@ export class ApplicationsService {
           } else if (typeof resp === 'string') {
             errorMessage = resp;
           }
+          if (typeof resp === 'object' && resp.detail) {
+            detail = resp.detail;
+          }
         } else if (error instanceof Error) {
           errorMessage = error.message;
         }
@@ -714,6 +853,7 @@ export class ApplicationsService {
           code: 'FAILED',
           errorCategory,
           errorMessage,
+          detail,
         });
       }
     }
@@ -726,8 +866,12 @@ export class ApplicationsService {
     today.setHours(0, 0, 0, 0);
     const todayStr = today.toISOString().slice(0, 10);
 
+    const operator = await this.usersRepository.findOne({ where: { id: operatorId } });
+    const operatorName = operator ? operator.name : '未知用户';
+
     const overdueApps = await this.applicationsRepository
       .createQueryBuilder('app')
+      .leftJoinAndSelect('app.assignee', 'assignee')
       .where('app.status IN (:...statuses)', {
         statuses: [ApplicationStatus.PENDING_ACCEPT, ApplicationStatus.ACCEPTED],
       })
@@ -740,11 +884,24 @@ export class ApplicationsService {
       return {
         id: app.id,
         code: 'BLOCKED',
-        currentStatus: app.status,
+        status: app.status,
+        assigneeName: app.assignee ? app.assignee.name : '未指派',
         daysOverdue: days,
-        blockedReason: `状态逾期拦截：该申请已逾期${days}天，请先处理时限问题再推进`,
+        deadline: app.deadline,
+        blockedReason: `状态逾期拦截：已逾期${days}天，请先处理时限问题再推进`,
+        operatorId,
+        operatorName,
       };
     });
+
+    for (const item of result) {
+      await this.auditLogsRepository.save({
+        applicationId: item.id,
+        operatorId,
+        action: '逾期扫描拦截',
+        detail: item.blockedReason,
+      });
+    }
 
     await this.auditLogsRepository.save({
       applicationId: null,
@@ -822,7 +979,7 @@ export class ApplicationsService {
     };
   }
 
-  async resubmit(id: number, dto: ChangeStatusDto) {
+  async resubmitApplication(id: number, dto: ChangeStatusDto & { [key: string]: any }) {
     const application = await this.applicationsRepository.findOne({
       where: { id },
     });
@@ -834,6 +991,7 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         '版本冲突，当前数据已被他人修改，请刷新后重试',
         ExceptionCategory.STATUS,
+        { field: 'version', expected: dto.version, actual: application.version },
       );
     }
 
@@ -841,61 +999,79 @@ export class ApplicationsService {
       throw new BusinessValidationException(
         `状态错误：只有退回状态(returned)才能重新提交，当前状态为 ${application.status}`,
         ExceptionCategory.STATUS,
+        { field: 'status', expected: ApplicationStatus.RETURNED, actual: application.status },
+      );
+    }
+
+    if (application.creatorId !== dto.operatorId) {
+      throw new BusinessValidationException(
+        `权限不足：只有创建者本人(Id=${application.creatorId})才能重新提交`,
+        ExceptionCategory.PERMISSION,
+        { field: 'operatorId', expected: application.creatorId, actual: dto.operatorId },
       );
     }
 
     const operatorRole = await this.getUserRole(dto.operatorId);
-    const lastReturnRecord = await this.processRecordsRepository.findOne({
-      where: {
-        applicationId: id,
-        toStatus: ApplicationStatus.RETURNED,
-      },
-      order: { createdAt: 'DESC' },
-    });
+    const targetStatus = ApplicationStatus.PENDING_ACCEPT;
 
-    let targetStatus: ApplicationStatus;
-    if (lastReturnRecord && lastReturnRecord.extraData && (lastReturnRecord.extraData as any).returnBackTo) {
-      targetStatus = (lastReturnRecord.extraData as any).returnBackTo;
-    } else {
-      targetStatus = ApplicationStatus.PENDING_ACCEPT;
-    }
+    this.validatePendingSubmitToPendingAccept(application, dto, operatorRole);
 
-    if (targetStatus === ApplicationStatus.PENDING_ACCEPT) {
-      await this.validatePendingSubmitToPendingAccept(application, dto, operatorRole);
-    } else if (targetStatus === ApplicationStatus.ACCEPTED) {
-      if (!application.assigneeId || application.assigneeId !== dto.operatorId) {
-        throw new BusinessValidationException(
-          '权限校验失败：重新提交到待接单状态需要原处理班主任操作',
-          ExceptionCategory.PERMISSION,
-        );
-      }
-      if (this.isDeadlineOverdue(application.deadline)) {
-        throw new BusinessValidationException(
-          `时间校验失败：截止日期 ${application.deadline} 已过期`,
-          ExceptionCategory.TIME,
-        );
-      }
-    } else if (targetStatus === ApplicationStatus.VERIFIED) {
-      if (!application.verifierId || application.verifierId !== dto.operatorId) {
-        throw new BusinessValidationException(
-          '权限校验失败：重新提交到已接单状态需要原处理校长操作',
-          ExceptionCategory.PERMISSION,
-        );
-      }
-      if (this.isDeadlineOverdue(application.deadline)) {
-        throw new BusinessValidationException(
-          `时间校验失败：截止日期 ${application.deadline} 已过期`,
-          ExceptionCategory.TIME,
-        );
+    const updatableFields = [
+      'studentName', 'grade', 'courseType', 'originalDate', 'makeUpDate',
+      'startTime', 'endTime', 'reason', 'priority', 'deadline',
+      'leaveProof', 'makeUpProof', 'hoursUsed', 'parentConfirm',
+      'materialComplete', 'hasAttachment',
+    ];
+    for (const field of updatableFields) {
+      if (dto[field] !== undefined) {
+        (application as any)[field] = dto[field];
       }
     }
 
-    return this.executeStatusChange(
-      application,
-      dto,
-      ApplicationStatus.RETURNED,
-      targetStatus,
-    );
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const resubmitDto: ChangeStatusDto = {
+        ...dto,
+        action: 'RESUBMIT',
+        status: targetStatus,
+      };
+
+      await this.executeStatusChangeInTx(
+        queryRunner,
+        application,
+        resubmitDto,
+        ApplicationStatus.RETURNED,
+        targetStatus,
+        operatorRole,
+      );
+
+      if (dto.remark && dto.remark.trim() !== '') {
+        const unresolvedExceptions = await queryRunner.manager.find(ExceptionRecord, {
+          where: { applicationId: id, resolved: false },
+        });
+        for (const ex of unresolvedExceptions) {
+          ex.resolved = true;
+          ex.resolvedAt = new Date();
+          await queryRunner.manager.save(ex);
+        }
+      }
+
+      await queryRunner.commitTransaction();
+
+      return this.getFullApplication(id);
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  }
+
+  async resubmit(id: number, dto: ChangeStatusDto & { [key: string]: any }) {
+    return this.resubmitApplication(id, dto);
   }
 
   async addAttachment(

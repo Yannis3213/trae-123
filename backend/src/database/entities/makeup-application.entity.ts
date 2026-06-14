@@ -51,15 +51,15 @@ export class MakeUpApplication {
   grade: string;
 
   @ApiProperty({ description: '课程类型' })
-  @Column()
+  @Column({ name: 'courseType' })
   courseType: string;
 
   @ApiProperty({ description: '原上课日期' })
-  @Column({ type: 'date' })
+  @Column({ type: 'date', name: 'originalDate' })
   originalDate: string;
 
   @ApiProperty({ description: '补课日期' })
-  @Column({ type: 'date' })
+  @Column({ type: 'date', name: 'makeUpDate' })
   makeUpDate: string;
 
   @ApiProperty({ description: '开始时间' })
@@ -145,6 +145,22 @@ export class MakeUpApplication {
   @ApiProperty({ description: '是否有附件' })
   @Column({ default: false })
   hasAttachment: boolean;
+
+  @ApiProperty({ description: '请假证明材料' })
+  @Column({ nullable: true, length: 2000 })
+  leaveProof: string;
+
+  @ApiProperty({ description: '补课完成凭证' })
+  @Column({ nullable: true, length: 2000 })
+  makeUpProof: string;
+
+  @ApiProperty({ description: '课时核销数量' })
+  @Column({ type: 'float', nullable: true, default: 0 })
+  hoursUsed: number;
+
+  @ApiProperty({ description: '家长是否确认' })
+  @Column({ default: false })
+  parentConfirm: boolean;
 
   @ApiProperty({ description: '创建时间' })
   @CreateDateColumn()

@@ -53,6 +53,10 @@ CREATE TABLE IF NOT EXISTS makeup_applications (
   materialComplete INTEGER DEFAULT 0,
   attachmentRequired INTEGER DEFAULT 0,
   hasAttachment INTEGER DEFAULT 0,
+  leaveProof TEXT,
+  makeUpProof TEXT,
+  hoursUsed REAL DEFAULT 0,
+  parentConfirm INTEGER DEFAULT 0,
   createdAt TEXT,
   updatedAt TEXT,
   deletedAt TEXT
@@ -78,7 +82,7 @@ CREATE TABLE IF NOT EXISTS process_records (
   toStatus TEXT,
   remark TEXT,
   evidence TEXT,
-  extra_data TEXT,
+  extraData TEXT,
   createdAt TEXT
 );
 
@@ -172,23 +176,24 @@ const insertApp = db.prepare(`
     id, code, studentName, grade, courseType, originalDate, makeUpDate,
     startTime, endTime, reason, status, priority, deadline,
     assigneeId, creatorId, verifierId, version, materialComplete,
-    attachmentRequired, hasAttachment, createdAt, updatedAt
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    attachmentRequired, hasAttachment, leaveProof, makeUpProof, hoursUsed, parentConfirm,
+    createdAt, updatedAt
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 const apps = [
-  [1, 'BK202606010001', '张三', '一年级', '语文', fmtDate(addDays(now, -20)), fmtDate(addDays(now, -15)), '08:30', '10:00', '因感冒发烧请假一周，需补语文第一单元课程', 'archived', 'high', fmtDate(addDays(now, -10)), 2, 1, 5, 1, 1, 1, 1, fmtDateTime(addDays(now, -20)), fmtDateTime(addDays(now, -8))],
-  [2, 'BK202606010002', '李四', '二年级', '数学', fmtDate(addDays(now, -12)), fmtDate(addDays(now, -5)), '14:00', '15:30', '参加区数学竞赛缺课，需补应用题专题', 'verified', 'medium', fmtDate(addDays(now, -2)), 3, 1, 5, 1, 1, 1, 1, fmtDateTime(addDays(now, -12)), fmtDateTime(addDays(now, -3))],
-  [3, 'BK202606010003', '王五', '三年级', '英语', fmtDate(addDays(now, -8)), fmtDate(addDays(now, -1)), '09:00', '10:30', '家中有事请假，需补英语单词和句型练习', 'accepted', 'medium', fmtDate(addDays(now, 2)), 4, 1, null, 1, 1, 1, 1, fmtDateTime(addDays(now, -8)), fmtDateTime(addDays(now, -1))],
-  [4, 'BK202606010004', '赵六', '四年级', '物理', fmtDate(addDays(now, -5)), fmtDate(addDays(now, 5)), '10:00', '11:30', '运动会受伤请假，需补物理力学基础', 'pending_submit', 'high', fmtDate(addDays(now, 8)), 2, 1, null, 1, 0, 1, 0, fmtDateTime(addDays(now, -5)), fmtDateTime(addDays(now, -5))],
-  [5, 'BK202606010005', '钱七', '五年级', '化学', fmtDate(addDays(now, -10)), fmtDate(addDays(now, -3)), '15:00', '16:30', '发烧请假需补化学实验课', 'returned', 'low', fmtDate(addDays(now, -5)), 3, 1, 5, 2, 0, 1, 0, fmtDateTime(addDays(now, -10)), fmtDateTime(addDays(now, -6))],
-  [6, 'BK202606010006', '孙八', '六年级', '语文', fmtDate(addDays(now, -6)), fmtDate(addDays(now, 3)), '08:30', '10:00', '外婆去世请假一周，需补语文文言文', 'accepted', 'high', fmtDate(addDays(now, 4)), 4, 1, null, 2, 0, 0, 0, fmtDateTime(addDays(now, -6)), fmtDateTime(addDays(now, 2))],
-  [7, 'BK202606010007', '周九', '一年级', '数学', fmtDate(addDays(now, -15)), fmtDate(addDays(now, 1)), '09:00', '10:30', '随父母外出旅游请假，需补数学加减法', 'pending_accept', 'medium', fmtDate(addDays(now, -4)), 2, 1, null, 1, 1, 0, 1, fmtDateTime(addDays(now, -15)), fmtDateTime(addDays(now, -12))],
-  [8, 'BK202606010008', '吴十', '二年级', '英语', fmtDate(addDays(now, -18)), fmtDate(addDays(now, -2)), '14:00', '15:30', '生病住院请假，需补英语阅读', 'accepted', 'high', fmtDate(addDays(now, -6)), 2, 1, null, 1, 1, 0, 1, fmtDateTime(addDays(now, -18)), fmtDateTime(addDays(now, -14))],
-  [9, 'BK202606010009', '郑十一', '三年级', '数学', fmtDate(addDays(now, -7)), fmtDate(addDays(now, 4)), '10:00', '11:30', '参加文艺汇演请假，需补数学几何', 'pending_accept', 'low', fmtDate(addDays(now, 1)), 3, 1, null, 1, 1, 0, 1, fmtDateTime(addDays(now, -7)), fmtDateTime(addDays(now, -5))],
-  [10, 'BK202606010010', '王十二', '四年级', '英语', fmtDate(addDays(now, -13)), fmtDate(addDays(now, -4)), '08:30', '10:00', '发烧请假，需补英语语法', 'returned', 'medium', fmtDate(addDays(now, -3)), 4, 1, 5, 3, 1, 1, 1, fmtDateTime(addDays(now, -13)), fmtDateTime(addDays(now, -2))],
-  [11, 'BK202606010011', '冯十三', '五年级', '物理', fmtDate(addDays(now, -9)), fmtDate(addDays(now, 2)), '15:00', '16:30', '家中有事请假，需补物理电路', 'pending_accept', 'high', fmtDate(addDays(now, 6)), 3, 1, null, 2, 1, 1, 1, fmtDateTime(addDays(now, -9)), fmtDateTime(addDays(now, -4))],
-  [12, 'BK202606010012', '陈十四', '六年级', '化学', fmtDate(addDays(now, -11)), fmtDate(addDays(now, -1)), '09:00', '10:30', '参加科技比赛请假，需补化学方程式', 'rejected', 'low', fmtDate(addDays(now, -1)), 4, 1, 5, 2, 1, 0, 0, fmtDateTime(addDays(now, -11)), fmtDateTime(addDays(now, -7))],
+  [1, 'BK202606010001', '张三', '一年级', '语文', fmtDate(addDays(now, -20)), fmtDate(addDays(now, -15)), '08:30', '10:00', '因感冒发烧请假一周，需补语文第一单元课程', 'archived', 'high', fmtDate(addDays(now, -10)), 2, 1, 5, 1, 1, 1, 1, '请假证明-张三.pdf', '补课凭证-张三.jpg', 2, 1, fmtDateTime(addDays(now, -20)), fmtDateTime(addDays(now, -8))],
+  [2, 'BK202606010002', '李四', '二年级', '数学', fmtDate(addDays(now, -12)), fmtDate(addDays(now, -5)), '14:00', '15:30', '参加区数学竞赛缺课，需补应用题专题', 'verified', 'medium', fmtDate(addDays(now, -2)), 3, 1, 5, 1, 1, 1, 1, '参赛证明-李四.pdf', '补课记录-李四.docx', 2, 1, fmtDateTime(addDays(now, -12)), fmtDateTime(addDays(now, -3))],
+  [3, 'BK202606010003', '王五', '三年级', '英语', fmtDate(addDays(now, -8)), fmtDate(addDays(now, -1)), '09:00', '10:30', '家中有事请假，需补英语单词和句型练习', 'accepted', 'medium', fmtDate(addDays(now, 2)), 4, 1, null, 1, 1, 1, 1, '请假条-王五.pdf', null, 2, 0, fmtDateTime(addDays(now, -8)), fmtDateTime(addDays(now, -1))],
+  [4, 'BK202606010004', '赵六', '四年级', '物理', fmtDate(addDays(now, -5)), fmtDate(addDays(now, 5)), '10:00', '11:30', '运动会受伤请假，需补物理力学基础', 'pending_submit', 'high', fmtDate(addDays(now, 8)), 2, 1, null, 1, 0, 1, 0, null, null, 0, 0, fmtDateTime(addDays(now, -5)), fmtDateTime(addDays(now, -5))],
+  [5, 'BK202606010005', '钱七', '五年级', '化学', fmtDate(addDays(now, -10)), fmtDate(addDays(now, -3)), '15:00', '16:30', '发烧请假需补化学实验课', 'returned', 'low', fmtDate(addDays(now, -5)), 3, 1, 5, 2, 0, 1, 0, null, null, 0, 0, fmtDateTime(addDays(now, -10)), fmtDateTime(addDays(now, -6))],
+  [6, 'BK202606010006', '孙八', '六年级', '语文', fmtDate(addDays(now, -6)), fmtDate(addDays(now, 3)), '08:30', '10:00', '外婆去世请假一周，需补语文文言文', 'accepted', 'high', fmtDate(addDays(now, 4)), 4, 1, null, 2, 0, 0, 0, null, null, 2, 0, fmtDateTime(addDays(now, -6)), fmtDateTime(addDays(now, 2))],
+  [7, 'BK202606010007', '周九', '一年级', '数学', fmtDate(addDays(now, -15)), fmtDate(addDays(now, 1)), '09:00', '10:30', '随父母外出旅游请假，需补数学加减法', 'pending_accept', 'medium', fmtDate(addDays(now, -4)), 2, 1, null, 1, 1, 0, 1, '旅游请假说明.pdf', null, 2, 0, fmtDateTime(addDays(now, -15)), fmtDateTime(addDays(now, -12))],
+  [8, 'BK202606010008', '吴十', '二年级', '英语', fmtDate(addDays(now, -18)), fmtDate(addDays(now, -2)), '14:00', '15:30', '生病住院请假，需补英语阅读', 'accepted', 'high', fmtDate(addDays(now, -6)), 2, 1, null, 1, 1, 0, 1, '住院证明.pdf', null, 2, 0, fmtDateTime(addDays(now, -18)), fmtDateTime(addDays(now, -14))],
+  [9, 'BK202606010009', '郑十一', '三年级', '数学', fmtDate(addDays(now, -7)), fmtDate(addDays(now, 4)), '10:00', '11:30', '参加文艺汇演请假，需补数学几何', 'pending_accept', 'low', fmtDate(addDays(now, 1)), 3, 1, null, 1, 1, 0, 1, '汇演请假条.pdf', null, 2, 0, fmtDateTime(addDays(now, -7)), fmtDateTime(addDays(now, -5))],
+  [10, 'BK202606010010', '王十二', '四年级', '英语', fmtDate(addDays(now, -13)), fmtDate(addDays(now, -4)), '08:30', '10:00', '发烧请假，需补英语语法', 'returned', 'medium', fmtDate(addDays(now, -3)), 4, 1, 5, 3, 1, 1, 1, '发烧证明.pdf', '补课初版记录.docx', 2, 1, fmtDateTime(addDays(now, -13)), fmtDateTime(addDays(now, -2))],
+  [11, 'BK202606010011', '冯十三', '五年级', '物理', fmtDate(addDays(now, -9)), fmtDate(addDays(now, 2)), '15:00', '16:30', '家中有事请假，需补物理电路', 'pending_accept', 'high', fmtDate(addDays(now, 6)), 3, 1, null, 2, 1, 1, 1, '事假说明.pdf', null, 2, 0, fmtDateTime(addDays(now, -9)), fmtDateTime(addDays(now, -4))],
+  [12, 'BK202606010012', '陈十四', '六年级', '化学', fmtDate(addDays(now, -11)), fmtDate(addDays(now, -1)), '09:00', '10:30', '参加科技比赛请假，需补化学方程式', 'rejected', 'low', fmtDate(addDays(now, -1)), 4, 1, 5, 2, 1, 0, 0, '参赛证明.pdf', null, 0, 0, fmtDateTime(addDays(now, -11)), fmtDateTime(addDays(now, -7))],
 ];
 
 const insertAppsTx = db.transaction((list) => {
@@ -218,7 +223,7 @@ console.log('[INIT] 已插入 6 条附件数据');
 
 console.log('[INIT] 开始插入过程记录和审计日志...');
 const insertProc = db.prepare(`
-  INSERT INTO process_records (id, applicationId, operatorId, action, fromStatus, toStatus, remark, evidence, extra_data, createdAt)
+  INSERT INTO process_records (id, applicationId, operatorId, action, fromStatus, toStatus, remark, evidence, extraData, createdAt)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const insertAudit = db.prepare(`

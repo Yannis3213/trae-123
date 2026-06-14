@@ -12,8 +12,8 @@
         />
       </el-form-item>
 
-      <el-form-item label="责任人" v-if="showOwner">
-        <el-select v-model="form.owner" placeholder="全部" clearable style="width: 140px">
+      <el-form-item label="班主任" v-if="showOwner">
+        <el-select v-model="form.assigneeId" placeholder="全部" clearable style="width: 140px">
           <el-option
             v-for="item in ownerOptions"
             :key="item.value"
@@ -94,7 +94,7 @@ const statusOptions = STATUS_LABELS
 
 const form = reactive({
   keyword: '',
-  owner: '',
+  assigneeId: '',
   priority: '',
   status: '',
   deadlineRange: [],

@@ -1,27 +1,19 @@
 import { get } from '@/utils/request'
 
-export const getOverview = () => {
-  return get('/statistics/overview')
-}
+export const getOverview = () => get('/statistics/overview')
+export const getStatusDistribution = () => get('/statistics/distribution/status')
+export const getCourseTypeDistribution = () => get('/statistics/distribution/course-type')
+export const getGradeDistribution = () => get('/statistics/distribution/grade')
+export const getPriorityDistribution = () => get('/statistics/distribution/priority')
+export const getTrend = (params) => get('/statistics/trend', params)
+export const getHandlerEfficiencyRanking = () => get('/statistics/handler-efficiency')
 
 export const getTrendData = (params) => {
   return get('/statistics/trend', params)
 }
 
-export const getStatusDistribution = () => {
-  return get('/statistics/status-distribution')
-}
-
-export const getPriorityDistribution = () => {
-  return get('/statistics/priority-distribution')
-}
-
 export const getCourseDistribution = () => {
   return get('/statistics/course-distribution')
-}
-
-export const getGradeDistribution = () => {
-  return get('/statistics/grade-distribution')
 }
 
 export const getOwnerRanking = (params) => {

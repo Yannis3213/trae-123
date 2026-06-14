@@ -32,11 +32,12 @@
         </el-form-item>
         <el-form-item label="操作人">
           <el-select v-model="filters.operator" placeholder="全部" clearable style="width: 140px">
-            <el-option label="张老师" value="张老师" />
-            <el-option label="李老师" value="李老师" />
-            <el-option label="王老师" value="王老师" />
-            <el-option label="刘老师" value="刘老师" />
-            <el-option label="王校长" value="王校长" />
+            <el-option
+              v-for="op in operatorOptions"
+              :key="op.value"
+              :label="op.label"
+              :value="op.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="时间范围">
@@ -231,7 +232,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -246,7 +247,10 @@ import {
   Upload,
   RefreshRight
 } from '@element-plus/icons-vue'
-import { STATUS_LABELS } from '@/stores/application'
+import { getProcessRecords, getAuditLogs } from '@/api/process'
+import { getUserList } from '@/api/users'
+import { getApplicationList } from '@/api/applications'
+import { APPLICATION_STATUS, STATUS_LABELS } from '@/stores/application'
 
 const router = useRouter()
 
@@ -255,6 +259,9 @@ const loading = ref(false)
 const detailVisible = ref(false)
 const currentRecord = ref(null)
 const pagination = reactive({ page: 1, pageSize: 20 })
+const operatorOptions = ref([])
+const allRecords = ref([])
+const totalCount = ref(0)
 
 const filters = reactive({
   actionType: '',
@@ -263,88 +270,73 @@ const filters = reactive({
   keyword: ''
 })
 
-const mockRecords = [
-  {
-    id: 1, time: '2024-06-14 10:32:15', applicationId: 'MA20240004', studentName: '陈思雨',
-    actionType: 'create', content: '创建补课申请：退课核销剩余课时',
-    statusBefore: null, statusAfter: 'pending',
-    operator: '张老师', ip: '192.168.1.101', browser: 'Chrome 120',
-    remark: ''
-  },
-  {
-    id: 2, time: '2024-06-13 15:48:22', applicationId: 'MA20240003', studentName: '赵强',
-    actionType: 'verify', content: '班主任核验通过：请假事实确认',
-    statusBefore: 'processing', statusAfter: 'verified',
-    operator: '刘老师', ip: '192.168.1.105', browser: 'Safari 17',
-    remark: '核实家长请假信息属实，补课安排合理'
-  },
-  {
-    id: 3, time: '2024-06-13 14:20:18', applicationId: 'MA20240002', studentName: '王小花',
-    actionType: 'upload', content: '上传凭证：转校证明.pdf',
-    statusBefore: 'pending', statusAfter: 'pending',
-    operator: '李老师', ip: '192.168.1.103', browser: 'Edge 120',
-    remark: ''
-  },
-  {
-    id: 4, time: '2024-06-12 16:55:40', applicationId: 'MA20240003', studentName: '赵强',
-    actionType: 'status', content: '状态修改：提交处理',
-    statusBefore: 'draft', statusAfter: 'pending',
-    operator: '王老师', ip: '192.168.1.104', browser: 'Chrome 119',
-    remark: ''
-  },
-  {
-    id: 5, time: '2024-06-12 10:15:33', applicationId: 'MA20240001', studentName: '李明',
-    actionType: 'archive', content: '复核完成，正式归档',
-    statusBefore: 'verified', statusAfter: 'archived',
-    operator: '王校长', ip: '192.168.1.1', browser: 'Chrome 120',
-    remark: '流程规范，资料齐全，同意归档'
-  },
-  {
-    id: 6, time: '2024-06-11 09:30:12', applicationId: 'MA20240001', studentName: '李明',
-    actionType: 'verify', content: '家长确认签字完成',
-    statusBefore: 'processing', statusAfter: 'verified',
-    operator: '刘老师', ip: '192.168.1.105', browser: 'Safari 17',
-    remark: ''
-  },
-  {
-    id: 7, time: '2024-06-10 14:22:08', applicationId: 'MA20240002', studentName: '王小花',
-    actionType: 'status', content: '进入处理流程',
-    statusBefore: 'pending', statusAfter: 'processing',
-    operator: '李老师', ip: '192.168.1.103', browser: 'Edge 120',
-    remark: ''
-  },
-  {
-    id: 8, time: '2024-06-10 09:30:00', applicationId: 'MA20240001', studentName: '李明',
-    actionType: 'create', content: '创建申请：生病请假需补课',
-    statusBefore: null, statusAfter: 'draft',
-    operator: '张老师', ip: '192.168.1.101', browser: 'Chrome 120',
-    remark: ''
+const fetchRecords = async () => {
+  loading.value = true
+  try {
+    const [recordsRes, auditRes, usersRes, appsRes] = await Promise.all([
+      getProcessRecords({ page: pagination.page, pageSize: pagination.pageSize }),
+      getAuditLogs({ page: 1, pageSize: 500 }),
+      getUserList().catch(() => ({list: []})),
+      getApplicationList({ pageSize: 500 }).catch(() => ({list: []}))
+    ])
+    const list = recordsRes?.data?.list || recordsRes?.list || recordsRes || []
+    const apps = appsRes?.data?.list || appsRes?.list || appsRes || []
+    const users = usersRes?.data?.list || usersRes?.list || usersRes || []
+    allRecords.value = list.map(r => {
+      const app = apps.find(a => a.id === r.applicationId) || {}
+      const op = users.find(u => u.id === r.operatorId) || {}
+      return {
+        id: r.id,
+        time: String(r.createdAt || '').slice(0,16).replace('T',' '),
+        applicationId: app.code || r.applicationId,
+        applicationRawId: r.applicationId,
+        studentName: app.studentName || '-',
+        actionType: r.action || (r.fromStatus && r.toStatus ? 'status' : r.actionType || 'create'),
+        content: r.remark || r.evidence || r.content || '-',
+        statusBefore: r.fromStatus, statusAfter: r.toStatus,
+        operator: op.name || op.username || '-',
+        operatorRawId: r.operatorId,
+        ip: r.ip || '-',
+        remark: r.remark || ''
+      }
+    })
+    totalCount.value = (recordsRes?.data?.total || recordsRes?.total || allRecords.value.length)
+  } catch (e) {
+    console.error('获取处理记录失败', e)
+    allRecords.value = []
+    totalCount.value = 0
+  } finally {
+    loading.value = false
   }
-]
+}
 
-const allRecords = ref([...mockRecords])
+const fetchOperators = async () => {
+  try {
+    const res = await getUserList()
+    const list = res?.data?.list || res?.list || res || []
+    operatorOptions.value = list.map(u => ({ value: u.id, label: u.name || u.username }))
+  } catch (e) {
+    operatorOptions.value = []
+  }
+}
 
 const filteredRecords = computed(() => {
   let list = [...allRecords.value]
-
   if (filters.actionType) {
     list = list.filter(r => r.actionType === filters.actionType)
   }
   if (filters.operator) {
-    list = list.filter(r => r.operator === filters.operator)
+    list = list.filter(r => r.operatorRawId == filters.operator || r.operator.includes(filters.operator))
   }
   if (filters.keyword) {
     const kw = filters.keyword.toLowerCase()
     list = list.filter(r =>
-      r.applicationId.toLowerCase().includes(kw) ||
-      r.studentName.toLowerCase().includes(kw)
+      String(r.applicationId || '').toLowerCase().includes(kw) ||
+      String(r.studentName || '').toLowerCase().includes(kw)
     )
   }
-
   return list
 })
-
-const totalCount = computed(() => filteredRecords.value.length)
 
 const avatarColors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#8e44ad']
 
@@ -389,7 +381,8 @@ const getTimelineIcon = (type) => {
 const getStatusLabel = (status) => STATUS_LABELS[status] || '-'
 
 const handleSearch = () => {
-  ElMessage.success('搜索完成')
+  pagination.page = 1
+  fetchRecords()
 }
 
 const handleReset = () => {
@@ -397,6 +390,8 @@ const handleReset = () => {
   filters.operator = ''
   filters.dateRange = []
   filters.keyword = ''
+  pagination.page = 1
+  fetchRecords()
 }
 
 const handleExport = () => {
@@ -404,13 +399,21 @@ const handleExport = () => {
 }
 
 const goToDetail = (row) => {
-  router.push(`/applications/${row.applicationId}`)
+  router.push(`/applications/${row.applicationRawId || row.applicationId}`)
 }
 
 const showDetail = (row) => {
   currentRecord.value = row
   detailVisible.value = true
 }
+
+watch(() => pagination.page, () => fetchRecords())
+watch(() => pagination.pageSize, () => { pagination.page = 1; fetchRecords() })
+
+onMounted(() => {
+  fetchRecords()
+  fetchOperators()
+})
 </script>
 
 <style scoped lang="scss">

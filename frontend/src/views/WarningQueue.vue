@@ -124,7 +124,7 @@
           <div class="warning-main">
             <div class="warning-header-row">
               <div class="id-cell">
-                <el-tag type="info" effect="plain" round class="id-tag">{{ item.id }}</el-tag>
+                <el-tag type="info" effect="plain" round class="id-tag">{{ item.code }}</el-tag>
                 <PriorityTag :priority="item.priority" />
                 <StatusBadge :status="item.status" size="small" />
                 <el-tag
@@ -146,9 +146,9 @@
                 <div class="student-detail">
                   <div class="student-name">{{ item.studentName || '-' }}</div>
                   <div class="student-sub">
-                    <span>{{ item.grade || '-' }} {{ item.className || '' }}</span>
+                    <span>{{ item.grade || '-' }}</span>
                     <el-divider direction="vertical" />
-                    <span>{{ item.course || '-' }}</span>
+                    <span>{{ item.courseType || '-' }}</span>
                     <el-divider direction="vertical" />
                     <span>{{ item.type === 'hour_writeoff' ? '课时核销' : '请假补课' }}</span>
                   </div>
@@ -159,14 +159,13 @@
                 <div class="info-cell">
                   <div class="info-label">课时</div>
                   <div class="info-value">
-                    {{ item.type === 'leave_makeup' ? `请假${item.leaveHours || 0}h / ` : '' }}
-                    补课{{ item.makeupHours || item.hoursUsed || 0 }}h
+                    {{ item.hoursUsed || 0 }}h
                   </div>
                 </div>
                 <div class="info-cell">
-                  <div class="info-label">责任人</div>
+                  <div class="info-label">班主任</div>
                   <div class="info-value">
-                    {{ item.assigneeName || item.owner || '待指派' }}
+                    {{ item.assignee?.name || '待指派' }}
                   </div>
                 </div>
                 <div class="info-cell">
@@ -212,7 +211,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
@@ -230,7 +229,7 @@ import {
   WarningFilled,
   Clock
 } from '@element-plus/icons-vue'
-import { getOverdueWarnings, getApproachingWarnings, getWarningList } from '@/api/warnings'
+import { getOverdueWarnings, getApproachingWarnings } from '@/api/warnings'
 import { getApplicationList } from '@/api/applications'
 import PriorityTag from '@/components/PriorityTag.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -243,107 +242,39 @@ const quickFilter = ref('')
 const overdueList = ref([])
 const approachingList = ref([])
 const normalList = ref([])
+const filteredWarnings = ref([])
 
-const decorateWithLevel = (list, levelOverride = null) => {
-  return list.map(item => {
-    let level = levelOverride
-    let remainingText = ''
-    let diffDays = 0
-
-    if (!level) {
-      const now = dayjs().startOf('day')
-      const dead = dayjs(item.deadline).startOf('day')
-      diffDays = dead.diff(now, 'day')
-
-      if (diffDays < 0) {
-        level = 'overdue'
-      } else if (diffDays <= 3) {
-        level = 'warning'
-      } else {
-        level = 'normal'
-      }
-    } else {
-      const now = dayjs().startOf('day')
-      const dead = dayjs(item.deadline).startOf('day')
-      diffDays = dead.diff(now, 'day')
-    }
-
-    if (level === 'overdue') {
-      remainingText = `逾期${Math.abs(diffDays)}天`
-    } else if (diffDays === 0) {
-      remainingText = '今日截止'
-    } else if (diffDays === 1) {
-      remainingText = '明日截止'
-    } else if (diffDays > 0) {
-      remainingText = `剩${diffDays}天`
-    } else {
-      remainingText = `逾期${Math.abs(diffDays)}天`
-    }
-
-    return {
-      ...item,
-      level,
-      remainingText,
-      diffDays
-    }
-  })
-}
-
-const fetchWarnings = async () => {
-  loading.value = true
-  try {
-    const [overdueRes, approachingRes, allRes] = await Promise.all([
-      getOverdueWarnings(),
-      getApproachingWarnings({ days: 3 }),
-      getApplicationList({ pageSize: 1000 })
-    ])
-
-    const overdueData = overdueRes.data || overdueRes.result || overdueRes
-    const approachingData = approachingRes.data || approachingRes.result || approachingRes
-    const allData = allRes.data || allRes.result || allRes
-
-    const overdueRaw = Array.isArray(overdueData) ? overdueData : (overdueData.list || overdueData.records || [])
-    const approachingRaw = Array.isArray(approachingData) ? approachingData : (approachingData.list || approachingData.records || [])
-    const allRaw = Array.isArray(allData) ? allData : (allData.list || allData.records || allData.rows || [])
-
-    overdueList.value = decorateWithLevel(overdueRaw, 'overdue')
-
-    const overdueIds = new Set(overdueRaw.map(i => i.id))
-    const filteredApproaching = approachingRaw.filter(i => !overdueIds.has(i.id))
-    approachingList.value = decorateWithLevel(filteredApproaching, 'warning')
-
-    const warningIds = new Set([...overdueRaw, ...approachingRaw].map(i => i.id))
-    const normalRaw = allRaw.filter(item => {
-      if (!item.deadline || warningIds.has(item.id)) return false
-      if (['archived', 'rejected', 'cancelled'].includes(item.status)) return false
-      const now = dayjs().startOf('day')
-      const dead = dayjs(item.deadline).startOf('day')
-      return dead.diff(now, 'day') > 3
-    })
-    normalList.value = decorateWithLevel(normalRaw)
-  } catch (err) {
-    console.error('获取预警数据失败', err)
-    overdueList.value = []
-    approachingList.value = []
-    normalList.value = []
-  } finally {
-    loading.value = false
+const decorate = (item) => {
+  const deadline = dayjs(item.deadline)
+  const now = dayjs()
+  const diffDays = deadline.diff(now, 'day')
+  let level = 'normal'
+  let remainingText = `剩余 ${diffDays} 天`
+  if (diffDays < 0) {
+    level = 'overdue'
+    remainingText = `已逾期 ${Math.abs(diffDays)} 天`
+  } else if (diffDays <= 3) {
+    level = 'warning'
+    remainingText = `剩 ${diffDays} 天（临期）`
+  }
+  return {
+    ...item,
+    level,
+    remainingDays: diffDays,
+    diffDays,
+    remainingText
   }
 }
 
-const allWarnings = computed(() => [
-  ...overdueList.value,
-  ...approachingList.value,
-  ...normalList.value
-])
-
-const filteredWarnings = computed(() => {
-  let list = allWarnings.value
-
+const applyFilter = () => {
+  let list = [
+    ...overdueList.value,
+    ...approachingList.value,
+    ...normalList.value
+  ]
   if (warningLevel.value !== 'all') {
     list = list.filter(i => i.level === warningLevel.value)
   }
-
   if (quickFilter.value) {
     const today = dayjs().startOf('day')
     list = list.filter(i => {
@@ -358,26 +289,59 @@ const filteredWarnings = computed(() => {
       return true
     })
   }
+  filteredWarnings.value = list.sort((a, b) => a.diffDays - b.diffDays)
+}
 
-  return list.sort((a, b) => a.diffDays - b.diffDays)
-})
+const fetchAllWarnings = async () => {
+  loading.value = true
+  try {
+    const [overdueRes, approachingRes, allRes] = await Promise.all([
+      getOverdueWarnings({ page: 1, pageSize: 100 }),
+      getApproachingWarnings({ days: 3 }),
+      getApplicationList({ page: 1, pageSize: 500 })
+    ])
+    const overdue = overdueRes?.data?.list || overdueRes?.list || overdueRes || []
+    const approaching = approachingRes?.data?.list || approachingRes?.list || approachingRes || []
+    const allList = allRes?.data?.list || allRes?.list || allRes || []
+    overdueList.value = overdue.map(decorate)
+    approachingList.value = approaching.map(decorate)
+    const odIds = new Set(overdueList.value.map(i => i.id))
+    const apIds = new Set(approachingList.value.map(i => i.id))
+    normalList.value = allList
+      .filter(i => !odIds.has(i.id) && !apIds.has(i.id) && !['archived','rejected'].includes(i.status))
+      .map(decorate)
+    applyFilter()
+  } catch (e) {
+    console.error('获取预警失败', e)
+    overdueList.value = []
+    approachingList.value = []
+    normalList.value = []
+    filteredWarnings.value = []
+  } finally {
+    loading.value = false
+  }
+}
 
 const filterByType = (type) => {
   warningLevel.value = type
 }
 
+watch([warningLevel, quickFilter], () => {
+  applyFilter()
+})
+
 const refreshData = () => {
-  fetchWarnings()
+  fetchAllWarnings()
   ElMessage.success('数据已刷新')
 }
 
 const goToDetail = (item) => {
-  router.push(`/applications/${item.id}`)
+  router.push(`/applications/${item.code || item.id}`)
 }
 
 const handleRemind = (item) => {
   ElMessageBox.confirm(
-    `确认向「${item.assigneeName || item.owner || '责任人'}」发送催办通知？`,
+    `确认向「${item.assignee?.name || '责任人'}」发送催办通知？`,
     '催办确认',
     {
       type: 'warning',
@@ -385,13 +349,13 @@ const handleRemind = (item) => {
       cancelButtonText: '取消'
     }
   ).then(() => {
-    ElMessage.success(`已向「${item.assigneeName || item.owner || '责任人'}」发送催办通知`)
+    ElMessage.success(`已向「${item.assignee?.name || '责任人'}」发送催办通知`)
   }).catch(() => {})
 }
 
 const handleOverdueProcess = (item) => {
   ElMessageBox.prompt(
-    `请填写时限问题处理说明：\n${item.id} - ${item.studentName}\n已逾期 ${Math.abs(item.diffDays)} 天`,
+    `请填写时限问题处理说明：\n${item.code || item.id} - ${item.studentName}\n已逾期 ${Math.abs(item.diffDays || item.remainingDays || 0)} 天`,
     '时限问题处理',
     {
       confirmButtonText: '提交处理',
@@ -402,7 +366,7 @@ const handleOverdueProcess = (item) => {
     }
   ).then(({ value }) => {
     ElMessage.success('时限问题处理记录已提交，校长将收到通知')
-    router.push(`/applications/${item.id}`)
+    router.push(`/applications/${item.code || item.id}`)
   }).catch(() => {})
 }
 
@@ -426,7 +390,7 @@ const handleBatchRemind = () => {
 }
 
 onMounted(() => {
-  fetchWarnings()
+  fetchAllWarnings()
 })
 </script>
 

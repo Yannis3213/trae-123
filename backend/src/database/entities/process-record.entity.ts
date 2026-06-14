@@ -60,7 +60,7 @@ export class ProcessRecord {
   evidence: string;
 
   @ApiProperty({ description: '额外数据（JSON格式）' })
-  @Column({ type: 'json', nullable: true })
+  @Column({ type: 'simple-json', nullable: true, name: 'extraData' })
   extraData: Record<string, any>;
 
   @ApiProperty({ description: '创建时间' })

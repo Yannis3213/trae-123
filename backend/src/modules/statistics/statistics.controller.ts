@@ -63,4 +63,22 @@ export class StatisticsController {
   getGradeDistribution() {
     return this.statisticsService.getGradeDistribution();
   }
+
+  @Get('distribution/priority')
+  @ApiOperation({ summary: '获取优先级分布' })
+  getPriorityDistribution() {
+    return this.statisticsService.getPriorityDistribution();
+  }
+
+  @Get('trend')
+  @ApiOperation({ summary: '获取 N 天处理趋势' })
+  getTrend(@Query('days') days?: number) {
+    return this.statisticsService.getTrend(days ? parseInt(String(days), 10) : 30);
+  }
+
+  @Get('handler-efficiency')
+  @ApiOperation({ summary: '获取各处理人效率排行' })
+  getHandlerEfficiencyRanking() {
+    return this.statisticsService.getHandlerEfficiencyRanking();
+  }
 }

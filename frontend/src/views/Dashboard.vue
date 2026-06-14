@@ -52,7 +52,7 @@
           >
             <el-table-column label="申请编号" width="130">
               <template #default="{ row }">
-                <span class="app-id">{{ row.id }}</span>
+                <span class="app-id">{{ row.code }}</span>
               </template>
             </el-table-column>
             <el-table-column label="学生姓名" width="120">
@@ -106,7 +106,7 @@
               <div class="rule-content">
                 <div class="flow-list">
                   <div class="flow-item pending">
-                    <b>draft 草稿</b>
+                    <b>pending_submit 待提交</b>
                     <el-icon><ArrowRight /></el-icon>
                     <span>教务老师创建申请，尚未提交</span>
                   </div>

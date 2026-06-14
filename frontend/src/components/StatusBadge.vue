@@ -47,7 +47,7 @@ const props = defineProps({
 const statusLabel = computed(() => STATUS_LABELS[props.status] || '未知状态')
 
 const iconMap = {
-  [APPLICATION_STATUS.DRAFT]: Edit,
+  [APPLICATION_STATUS.PENDING_SUBMIT]: Edit,
   [APPLICATION_STATUS.PENDING_ACCEPT]: Clock,
   [APPLICATION_STATUS.ACCEPTED]: Loading,
   [APPLICATION_STATUS.VERIFIED]: CircleCheck,
@@ -60,7 +60,7 @@ const statusIcon = computed(() => iconMap[props.status] || Edit)
 
 const tagType = computed(() => {
   const typeMap = {
-    [APPLICATION_STATUS.DRAFT]: 'info',
+    [APPLICATION_STATUS.PENDING_SUBMIT]: 'info',
     [APPLICATION_STATUS.PENDING_ACCEPT]: 'warning',
     [APPLICATION_STATUS.ACCEPTED]: 'primary',
     [APPLICATION_STATUS.VERIFIED]: 'success',
@@ -83,7 +83,7 @@ const tagType = computed(() => {
     font-size: 12px;
   }
 
-  &.status-draft {
+  &.status-pending_submit {
     --el-tag-bg-color: #f4f4f5;
     --el-tag-text-color: #909399;
     --el-tag-border-color: #d3d4d6;

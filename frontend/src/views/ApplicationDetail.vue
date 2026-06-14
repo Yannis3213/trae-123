@@ -9,7 +9,7 @@
           <h2 class="page-title">
             申请详情
             <el-tag type="info" effect="plain" round class="id-tag">
-              {{ application?.id || '-' }}
+              {{ application?.code || '-' }}
             </el-tag>
             <el-tag type="info" effect="dark" round class="version-tag" v-if="application">
               v{{ currentVersion }}
@@ -70,7 +70,7 @@
               </el-col>
               <el-col :span="12">
                 <el-form-item label="课程类型">
-                  <el-select v-model="formData.course" placeholder="请选择课程" style="width: 100%">
+                  <el-select v-model="formData.courseType" placeholder="请选择课程" style="width: 100%">
                     <el-option label="语文" value="语文" />
                     <el-option label="数学" value="数学" />
                     <el-option label="英语" value="英语" />
@@ -102,7 +102,7 @@
               <el-col :span="12">
                 <el-form-item label="补课日期">
                   <el-date-picker
-                    v-model="formData.makeupDate"
+                    v-model="formData.makeUpDate"
                     type="date"
                     value-format="YYYY-MM-DD"
                     style="width: 100%"
@@ -199,7 +199,7 @@
               <el-col :span="24">
                 <el-form-item label="补课完成凭证">
                   <el-input
-                    v-model="formData.makeupProof"
+                    v-model="formData.makeUpProof"
                     type="textarea"
                     :rows="2"
                     placeholder="请填写补课时间、补课内容、补课老师确认等"
@@ -262,7 +262,7 @@
           <el-descriptions :column="2" border class="review-desc">
             <el-descriptions-item label="学生姓名">{{ application?.studentName || '-' }}</el-descriptions-item>
             <el-descriptions-item label="年级">{{ application?.grade || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="课程">{{ application?.course || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="课程">{{ application?.courseType || '-' }}</el-descriptions-item>
             <el-descriptions-item label="课时核销">{{ application?.hoursUsed || 0 }} 课时</el-descriptions-item>
             <el-descriptions-item label="请假证明">
               <span :class="application?.leaveProof ? '' : 'text-warning'">
@@ -270,8 +270,8 @@
               </span>
             </el-descriptions-item>
             <el-descriptions-item label="补课凭证">
-              <span :class="application?.makeupProof ? '' : 'text-warning'">
-                {{ application?.makeupProof ? '已填写' : '未填写' }}
+              <span :class="application?.makeUpProof ? '' : 'text-warning'">
+                {{ application?.makeUpProof ? '已填写' : '未填写' }}
               </span>
             </el-descriptions-item>
             <el-descriptions-item label="家长确认">
@@ -309,16 +309,16 @@
             <el-timeline-item
               v-for="(log, index) in processRecords"
               :key="log.id || index"
-              :timestamp="log.createTime || log.time"
+              :timestamp="log.createdAt?.slice(0,16).replace('T',' ') || log.createTime || log.time"
               placement="top"
               :type="mapRecordType(log)"
               :hollow="index === 0"
             >
               <el-card shadow="never" class="log-card">
                 <div class="log-header">
-                  <span class="log-user">{{ log.operatorName || log.user || '系统' }}</span>
+                  <span class="log-user">{{ log.operator?.name || log.operatorName || '系统' }}</span>
                   <el-tag size="small" :type="mapRecordType(log)" effect="light">
-                    {{ log.action || log.operation || '操作' }}
+                    {{ log.action || '操作' }}
                   </el-tag>
                 </div>
                 <div class="log-content">{{ log.content || log.remark || '-' }}</div>
@@ -339,13 +339,13 @@
           <div class="exception-list">
             <div v-for="(ex, idx) in exceptions" :key="ex.id || idx" class="exception-item">
               <div class="exception-header">
-                <el-tag :type="mapExceptionType(ex.type)" size="small" effect="light">
-                  {{ mapExceptionLabel(ex.type) }}
+                <el-tag :type="mapExceptionType(ex.category)" size="small" effect="light">
+                  {{ mapExceptionLabel(ex.category) }}
                 </el-tag>
                 <span class="exception-time">{{ ex.createTime || ex.time }}</span>
               </div>
-              <div class="exception-remark">{{ ex.remark || ex.reason || '未填写原因' }}</div>
-              <div class="exception-operator">操作人：{{ ex.operatorName || ex.operator || '系统' }}</div>
+              <div class="exception-remark">{{ ex.reason || ex.remark || '未填写原因' }}</div>
+              <div class="exception-operator">操作人：{{ ex.operator?.name || ex.operatorName || '系统' }}</div>
             </div>
             <el-empty v-if="exceptions.length === 0" description="暂无异常记录" :image-size="80">
               <template #image>
@@ -365,18 +365,18 @@
               <div class="person-label">创建人</div>
               <div class="person-value">
                 <el-avatar :size="28" style="background: #409eff;">
-                  {{ (application?.creatorName || application?.owner || userStore.currentUser.name || '张').charAt(0) }}
+                  {{ (application?.creator?.name || userStore.currentUser.name || '张').charAt(0) }}
                 </el-avatar>
-                <span>{{ application?.creatorName || application?.owner || userStore.currentUser.name || '-' }}</span>
+                <span>{{ application?.creator?.name || userStore.currentUser.name || '-' }}</span>
               </div>
             </div>
             <div class="person-item">
               <div class="person-label">班主任</div>
               <div class="person-value">
                 <el-avatar :size="28" style="background: #67c23a;">
-                  {{ (application?.assigneeName || '刘').charAt(0) }}
+                  {{ (application?.assignee?.name || '刘').charAt(0) }}
                 </el-avatar>
-                <span>{{ application?.assigneeName || '-' }}</span>
+                <span>{{ application?.assignee?.name || '-' }}</span>
                 <el-tag
                   v-if="['accepted', 'verified', 'archived'].includes(application?.status)"
                   size="small"
@@ -488,17 +488,17 @@ const currentVersion = ref(1)
 const formData = reactive({
   studentName: '',
   grade: '',
-  course: '',
+  courseType: '',
   priority: 'medium',
   originalDate: '',
-  makeupDate: '',
+  makeUpDate: '',
   startTime: '',
   endTime: '',
   deadline: '',
   assigneeId: '',
   reason: '',
   leaveProof: '',
-  makeupProof: '',
+  makeUpProof: '',
   hoursUsed: 0,
   parentConfirm: false
 })
@@ -517,7 +517,7 @@ const activeStep = computed(() => {
   const status = application.value?.status
   if (!status) return 0
   const map = {
-    draft: 0,
+    pending_submit: 0,
     pending_accept: 1,
     accepted: 2,
     verified: 3,
@@ -547,7 +547,7 @@ const isModuleEditable = (moduleNum) => {
   const role = userStore.currentRole
   const status = application.value?.status
   if (moduleNum === 1) {
-    return role === ROLE_TYPES.TEACHER_AFFAIRS && ['draft', 'returned'].includes(status)
+    return role === ROLE_TYPES.TEACHER_AFFAIRS && ['pending_submit', 'returned'].includes(status)
   }
   if (moduleNum === 2) {
     return role === ROLE_TYPES.CLASS_TEACHER && ['pending_accept', 'accepted'].includes(status)
@@ -609,17 +609,17 @@ const fetchDetail = async () => {
     Object.assign(formData, {
       studentName: data.studentName || '',
       grade: data.grade || '',
-      course: data.course || '',
+      courseType: data.courseType || '',
       priority: data.priority || 'medium',
       originalDate: data.originalDate || '',
-      makeupDate: data.makeupDate || '',
+      makeUpDate: data.makeUpDate || '',
       startTime: data.startTime || '',
       endTime: data.endTime || '',
       deadline: data.deadline || '',
       assigneeId: data.assigneeId || '',
       reason: data.reason || '',
       leaveProof: data.leaveProof || '',
-      makeupProof: data.makeupProof || '',
+      makeUpProof: data.makeUpProof || '',
       hoursUsed: data.hoursUsed || 0,
       parentConfirm: !!data.parentConfirm
     })
@@ -666,8 +666,21 @@ const handlePrint = () => window.print()
 const handleSaveModuleOne = async () => {
   try {
     const id = route.params.id
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
     await updateApplication(id, {
-      ...formData,
+      studentName: formData.studentName,
+      grade: formData.grade,
+      courseType: formData.courseType,
+      priority: formData.priority,
+      originalDate: formData.originalDate,
+      makeUpDate: formData.makeUpDate,
+      startTime: formData.startTime,
+      endTime: formData.endTime,
+      deadline: formData.deadline,
+      assigneeId: formData.assigneeId,
+      reason: formData.reason,
+      operatorId,
       version: currentVersion.value
     })
     ElMessage.success('保存成功')
@@ -685,9 +698,23 @@ const handleResubmit = async () => {
       cancelButtonText: '取消'
     })
     const id = route.params.id
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
     await resubmitApplication(id, {
-      ...formData,
-      version: currentVersion.value
+      operatorId,
+      version: currentVersion.value,
+      remark: '教务重新提交',
+      studentName: formData.studentName,
+      grade: formData.grade,
+      courseType: formData.courseType,
+      priority: formData.priority,
+      originalDate: formData.originalDate,
+      makeUpDate: formData.makeUpDate,
+      startTime: formData.startTime,
+      endTime: formData.endTime,
+      deadline: formData.deadline,
+      assigneeId: formData.assigneeId,
+      reason: formData.reason
     })
     ElMessage.success('重新提交成功')
     refreshAll()
@@ -701,12 +728,15 @@ const handleResubmit = async () => {
 const handleSaveModuleTwo = async () => {
   try {
     const id = route.params.id
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
     await updateApplication(id, {
       leaveProof: formData.leaveProof,
-      makeupProof: formData.makeupProof,
+      makeUpProof: formData.makeUpProof,
       hoursUsed: formData.hoursUsed,
       parentConfirm: formData.parentConfirm,
       parentSignFiles: parentSignFiles.value,
+      operatorId,
       version: currentVersion.value
     })
     ElMessage.success('核验信息已暂存')
@@ -718,59 +748,86 @@ const handleSaveModuleTwo = async () => {
 
 const handleAccept = async () => {
   try {
+    await ElMessageBox.confirm('确认接单？接单后由您负责核验。', '接单确认', {
+      type: 'warning', confirmButtonText: '确认接单', cancelButtonText: '取消'
+    })
     const id = route.params.id
-    await updateApplicationStatus(id, 'accepted', '班主任接单', currentVersion.value)
-    ElMessage.success('接单成功，请开始核验')
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    const res = await updateApplicationStatus(id, {
+      status: 'accepted',
+      operatorId,
+      version: currentVersion.value,
+      remark: `${userStore.currentUser?.name || '班主任'}接单`,
+      leaveProof: formData.leaveProof || undefined,
+      makeUpProof: formData.makeUpProof || undefined,
+      parentConfirm: formData.parentConfirm,
+      hoursUsed: formData.hoursUsed || undefined
+    })
+    ElMessage.success(res?.message || '接单成功')
     refreshAll()
   } catch (err) {
-    console.error('接单失败', err)
+    if (err !== 'cancel') {
+      console.error('接单失败', err)
+      if (err?.response?.data?.message) ElMessage.error(err.response.data.message)
+      else if (err?.message) ElMessage.error(err.message)
+    }
   }
 }
 
 const handleVerifyPass = async () => {
   try {
-    if (!formData.parentConfirm) {
-      ElMessage.warning('请先完成家长确认')
-      return
-    }
-    await ElMessageBox.confirm('确认核验通过？通过后将提交校长复核。', '核验确认', {
-      type: 'warning',
-      confirmButtonText: '确认通过',
-      cancelButtonText: '取消'
+    if (!formData.parentConfirm) { ElMessage.warning('请先完成家长确认'); return }
+    if (!formData.leaveProof && !formData.makeUpProof) { ElMessage.warning('请至少填写请假证明或补课凭证'); return }
+    if (!formData.hoursUsed || formData.hoursUsed <= 0) { ElMessage.warning('请填写课时核销数量'); return }
+    await ElMessageBox.confirm('确认核验通过？通过后将提交校长复核归档。', '核验确认', {
+      type: 'warning', confirmButtonText: '确认通过', cancelButtonText: '取消'
     })
     const id = route.params.id
-    await updateApplication(id, {
-      leaveProof: formData.leaveProof,
-      makeupProof: formData.makeupProof,
-      hoursUsed: formData.hoursUsed,
-      parentConfirm: formData.parentConfirm,
-      parentSignFiles: parentSignFiles.value,
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    const res = await updateApplicationStatus(id, {
       status: 'verified',
-      version: currentVersion.value
+      operatorId,
+      version: currentVersion.value,
+      leaveProof: formData.leaveProof,
+      makeUpProof: formData.makeUpProof,
+      parentConfirm: formData.parentConfirm,
+      hoursUsed: formData.hoursUsed,
+      remark: `核验通过，材料齐全：${formData.leaveProof ? '请假证明；' : ''}${formData.makeUpProof ? '补课凭证；' : ''}已核销${formData.hoursUsed}课时`
     })
-    ElMessage.success('核验通过，已提交校长复核')
+    ElMessage.success(res?.message || '核验通过，已提交校长复核')
     refreshAll()
   } catch (err) {
     if (err !== 'cancel') {
       console.error('核验失败', err)
+      if (err?.response?.data?.message) ElMessage.error(`[${err.response.data.category || '错误'}] ${err.response.data.message}`)
+      else if (err?.message) ElMessage.error(err.message)
     }
   }
 }
 
 const handleReviewPass = async () => {
   try {
-    await ElMessageBox.confirm('确认复核通过并归档？此操作将完成流程。', '复核归档确认', {
-      type: 'warning',
-      confirmButtonText: '确认归档',
-      cancelButtonText: '取消'
+    await ElMessageBox.confirm('确认复核通过并归档？此操作将完成全流程不可恢复。', '复核归档确认', {
+      type: 'warning', confirmButtonText: '确认归档', cancelButtonText: '取消'
     })
     const id = route.params.id
-    await updateApplicationStatus(id, 'archived', '校长复核通过，归档完成', currentVersion.value)
-    ElMessage.success('复核通过，已归档')
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    const res = await updateApplicationStatus(id, {
+      status: 'archived',
+      operatorId,
+      version: currentVersion.value,
+      remark: '校长复核通过，流程完成归档'
+    })
+    ElMessage.success(res?.message || '复核通过，已归档')
     refreshAll()
   } catch (err) {
     if (err !== 'cancel') {
       console.error('归档失败', err)
+      if (err?.response?.data?.message) ElMessage.error(`[${err.response.data.category || '错误'}] ${err.response.data.message}`)
+      else if (err?.message) ElMessage.error(err.message)
     }
   }
 }
@@ -789,12 +846,22 @@ const handleReject = async () => {
       }
     )
     const id = route.params.id
-    await updateApplicationStatus(id, 'rejected', remark, currentVersion.value)
-    ElMessage.success('已驳回，流程结束')
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    const res = await updateApplicationStatus(id, {
+      status: 'rejected',
+      operatorId,
+      version: currentVersion.value,
+      remark: `驳回原因：${remark}`,
+      exceptionType: 'status'
+    })
+    ElMessage.success(res?.message || '已驳回，流程结束')
     refreshAll()
   } catch (err) {
     if (err !== 'cancel' && err !== false) {
       console.error('驳回失败', err)
+      if (err?.response?.data?.message) ElMessage.error(`[${err.response.data.category || '错误'}] ${err.response.data.message}`)
+      else if (err?.message) ElMessage.error(err.message)
     }
   }
 }
@@ -807,23 +874,27 @@ const openReturnDialog = (moduleNum) => {
 }
 
 const handleConfirmReturn = async () => {
-  if (!returnForm.remark) {
-    ElMessage.warning('请填写退回原因')
-    return
-  }
+  if (!returnForm.remark) { ElMessage.warning('请填写退回原因'); return }
+  if (!returnForm.type) { ElMessage.warning('请选择异常分类'); return }
   try {
     const id = route.params.id
-    await updateApplication(id, {
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    const res = await updateApplicationStatus(id, {
       status: 'returned',
-      exceptionType: returnForm.type,
-      returnRemark: returnForm.remark,
-      version: currentVersion.value
+      operatorId,
+      version: currentVersion.value,
+      remark: `退回原因（${mapExceptionLabel(returnForm.type)}）：${returnForm.remark}`,
+      exceptionType: returnForm.type
     })
+    ElMessage.success(res?.message || '退回成功')
     returnDialogVisible.value = false
-    ElMessage.success('已退回，等待教务老师修改')
+    returnForm.remark = ''
     refreshAll()
   } catch (err) {
     console.error('退回失败', err)
+    if (err?.response?.data?.message) ElMessage.error(`[${err.response.data.category || '错误'}] ${err.response.data.message}`)
+    else if (err?.message) ElMessage.error(err.message)
   }
 }
 

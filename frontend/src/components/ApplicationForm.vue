@@ -39,8 +39,8 @@
 
       <el-row :gutter="24">
         <el-col :span="8">
-          <el-form-item label="课程" prop="course">
-            <el-select v-model="form.course" placeholder="请选择课程" style="width: 100%">
+          <el-form-item label="课程" prop="courseType">
+            <el-select v-model="form.courseType" placeholder="请选择课程" style="width: 100%">
               <el-option v-for="c in courseOptions" :key="c" :label="c" :value="c" />
             </el-select>
           </el-form-item>
@@ -122,8 +122,8 @@
 
       <el-row :gutter="24">
         <el-col :span="8">
-          <el-form-item label="责任人" prop="owner">
-            <el-select v-model="form.owner" placeholder="选择责任人" style="width: 100%">
+          <el-form-item label="班主任" prop="assigneeId">
+            <el-select v-model="form.assigneeId" placeholder="选择班主任" style="width: 100%">
               <el-option label="张老师" value="张老师" />
               <el-option label="李老师" value="李老师" />
               <el-option label="王老师" value="王老师" />
@@ -179,14 +179,14 @@ const defaultForm = {
   studentName: '',
   grade: '',
   className: '',
-  course: '',
+  courseType: '',
   type: 'leave_makeup',
   priority: 'medium',
   leaveHours: 0,
   makeupHours: 0,
   deadline: dayjs().add(7, 'day').format('YYYY-MM-DD'),
   reason: '',
-  owner: '',
+  assigneeId: '',
   headTeacher: ''
 }
 
@@ -206,18 +206,18 @@ const rules = {
   studentName: [{ required: true, message: '请输入学生姓名', trigger: 'blur' }],
   grade: [{ required: true, message: '请选择年级', trigger: 'change' }],
   className: [{ required: true, message: '请输入班级', trigger: 'blur' }],
-  course: [{ required: true, message: '请选择课程', trigger: 'change' }],
+  courseType: [{ required: true, message: '请选择课程', trigger: 'change' }],
   type: [{ required: true, message: '请选择申请类型', trigger: 'change' }],
   priority: [{ required: true, message: '请选择优先级', trigger: 'change' }],
   deadline: [{ required: true, message: '请选择截止日期', trigger: 'change' }],
   reason: [{ required: true, message: '请填写申请事由', trigger: 'blur' }],
-  owner: [{ required: true, message: '请选择责任人', trigger: 'change' }]
+  assigneeId: [{ required: true, message: '请选择班主任', trigger: 'change' }]
 }
 
 const handleSaveDraft = async () => {
   try {
     await formRef.value?.validate()
-    emit('save', { ...form, status: 'draft' })
+    emit('save', { ...form, status: 'pending_submit' })
     ElMessage.success('草稿已保存')
   } catch {
     ElMessage.warning('请完善必填信息')

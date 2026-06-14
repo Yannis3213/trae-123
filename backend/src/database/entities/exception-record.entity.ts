@@ -50,6 +50,7 @@ export class ExceptionRecord {
   @Column({
     type: 'simple-enum',
     enum: ExceptionCategory,
+    name: 'category',
   })
   category: ExceptionCategory;
 
