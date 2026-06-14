@@ -3,9 +3,10 @@ use argon2::password_hash::{rand_core::OsRng, SaltString};
 use sqlx::SqlitePool;
 use crate::models::audit::{AuditLog, AuditLogInfo};
 use crate::models::attachment::{Attachment, AttachmentInfo};
+use crate::models::batch_process::{BatchProcessItem, BatchProcessRecord};
 use crate::models::document::{DocDetail, DocListResponse, DocQueryParams, DocumentInspection};
 use crate::models::ledger::OfflineLedger;
-use crate::models::response::{DashboardSummary, EvidenceSummary};
+use crate::models::response::{DashboardSummary, EvidenceDocRef, EvidenceSummary};
 use crate::models::user::{User, UserInfo};
 use anyhow::Result;
 
@@ -164,11 +165,31 @@ impl Repository {
         Ok(result.rows_affected() > 0)
     }
 
-    pub async fn list_documents(&self, params: &DocQueryParams, _role: &str, _user_id: &str) -> Result<DocListResponse> {
+    pub async fn list_documents(&self, params: &DocQueryParams, role: &str, user_id: &str) -> Result<DocListResponse> {
         let mut where_parts: Vec<String> = Vec::new();
 
+        match role {
+            "客户经理" => {
+                where_parts.push(format!("(created_by = '{}' OR (status = '待补录' AND current_handler = '{}'))", user_id.replace("'", "''"), user_id.replace("'", "''")));
+                where_parts.push("status != '已复查'".to_string());
+            }
+            "运营主管" => {
+                where_parts.push("handler_role = '运营主管'".to_string());
+                where_parts.push("status IN ('待确认', '异常', '待补录')".to_string());
+            }
+            "支行行长" => {
+                where_parts.push("handler_role = '支行行长'".to_string());
+                where_parts.push("status IN ('待复核', '已复查')".to_string());
+            }
+            _ => {}
+        }
+
         if let Some(status) = &params.status {
-            where_parts.push(format!("status = '{}'", status.replace("'", "''")));
+            if status == "待确认" {
+                where_parts.push("status IN ('待确认', '待补录', '待复核')".to_string());
+            } else {
+                where_parts.push(format!("status = '{}'", status.replace("'", "''")));
+            }
         }
         if let Some(keyword) = &params.keyword {
             let kw = keyword.replace("'", "''");
@@ -387,34 +408,46 @@ impl Repository {
         Ok(count > 0)
     }
 
-    pub async fn get_dashboard_summary(&self, _role: &str, _user_id: &str) -> Result<DashboardSummary> {
-        let pending_confirm: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM document_inspections WHERE status = '待确认'"
-        )
+    pub async fn get_dashboard_summary(&self, role: &str, user_id: &str) -> Result<DashboardSummary> {
+        let base_filter = match role {
+            "客户经理" => format!("((created_by = '{}' OR (status = '待补录' AND current_handler = '{}')) AND status != '已复查')", user_id.replace("'", "''"), user_id.replace("'", "''")),
+            "运营主管" => "handler_role = '运营主管' AND status IN ('待确认', '异常', '待补录')".to_string(),
+            "支行行长" => "handler_role = '支行行长' AND status IN ('待复核', '已复查')".to_string(),
+            _ => "1=1".to_string(),
+        };
+
+        let pending_confirm: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM document_inspections WHERE {} AND status IN ('待确认', '待补录', '待复核')",
+            base_filter
+        ))
         .fetch_one(&self.pool)
         .await?;
 
-        let exception: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM document_inspections WHERE status = '异常'"
-        )
+        let exception: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM document_inspections WHERE {} AND status = '异常'",
+            base_filter
+        ))
         .fetch_one(&self.pool)
         .await?;
 
-        let reviewed: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM document_inspections WHERE status = '已复查'"
-        )
+        let reviewed: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM document_inspections WHERE {} AND status = '已复查'",
+            base_filter
+        ))
         .fetch_one(&self.pool)
         .await?;
 
-        let overdue: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM document_inspections WHERE overdue_flag = 1 AND status != '已复查'"
-        )
+        let overdue: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM document_inspections WHERE {} AND overdue_flag = 1 AND status != '已复查'",
+            base_filter
+        ))
         .fetch_one(&self.pool)
         .await?;
 
-        let missing_docs: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM document_inspections WHERE missing_docs IS NOT NULL AND missing_docs != '' AND status != '已复查'"
-        )
+        let missing_docs: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM document_inspections WHERE {} AND missing_docs IS NOT NULL AND missing_docs != '' AND status != '已复查'",
+            base_filter
+        ))
         .fetch_one(&self.pool)
         .await?;
 
@@ -427,29 +460,155 @@ impl Repository {
         })
     }
 
+    async fn get_evidence_docs_by_type(&self, evidence_type: &str) -> Result<Vec<EvidenceDocRef>> {
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT DISTINCT d.id, d.doc_no, d.customer_name, d.status
+             FROM document_inspections d
+             INNER JOIN attachments a ON a.doc_id = d.id
+             WHERE a.evidence_type = ?
+             ORDER BY d.updated_at DESC
+             LIMIT 20"
+        )
+        .bind(evidence_type)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows.into_iter().map(|(id, doc_no, customer_name, status)| EvidenceDocRef {
+            doc_id: id,
+            doc_no,
+            customer_name,
+            status,
+        }).collect())
+    }
+
     pub async fn get_evidence_summary(&self) -> Result<EvidenceSummary> {
         let corporate_docs: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM attachments WHERE evidence_type = '对公资料'"
         )
         .fetch_one(&self.pool)
         .await?;
+        let corporate_doc_list = self.get_evidence_docs_by_type("对公资料").await?;
 
         let annual_reminders: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM attachments WHERE evidence_type = '年检提醒'"
         )
         .fetch_one(&self.pool)
         .await?;
+        let annual_reminder_list = self.get_evidence_docs_by_type("年检提醒").await?;
 
         let correction_archives: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM attachments WHERE evidence_type = '补正归档'"
         )
         .fetch_one(&self.pool)
         .await?;
+        let correction_archive_list = self.get_evidence_docs_by_type("补正归档").await?;
 
         Ok(EvidenceSummary {
             corporate_docs,
+            corporate_doc_list,
             annual_reminders,
+            annual_reminder_list,
             correction_archives,
+            correction_archive_list,
         })
+    }
+
+    pub async fn find_user_by_role(&self, role: &str) -> Result<Option<String>> {
+        let user_id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE role = ? LIMIT 1"
+        )
+        .bind(role)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(user_id)
+    }
+
+    pub async fn create_batch_process_record(&self, record: &BatchProcessRecord) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO batch_process_records (
+                id, batch_no, action, total_count, success_count, fail_count,
+                operator_id, remark, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(&record.id)
+        .bind(&record.batch_no)
+        .bind(&record.action)
+        .bind(record.total_count)
+        .bind(record.success_count)
+        .bind(record.fail_count)
+        .bind(&record.operator_id)
+        .bind(&record.remark)
+        .bind(&record.created_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn create_batch_process_item(&self, item: &BatchProcessItem) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO batch_process_items (
+                id, batch_id, doc_id, doc_no, success, reason, retry_count, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(&item.id)
+        .bind(&item.batch_id)
+        .bind(&item.doc_id)
+        .bind(&item.doc_no)
+        .bind(item.success)
+        .bind(&item.reason)
+        .bind(item.retry_count)
+        .bind(&item.created_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn get_ledgers_by_doc(&self, doc_id: &str) -> Result<Vec<OfflineLedger>> {
+        let ledgers: Vec<OfflineLedger> = sqlx::query_as(
+            "SELECT * FROM offline_ledgers WHERE doc_id = ? ORDER BY imported_at DESC"
+        )
+        .bind(doc_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ledgers)
+    }
+
+    pub async fn get_ledger_by_batch_and_doc(&self, batch_no: &str, doc_id: Option<&str>) -> Result<Option<OfflineLedger>> {
+        let ledger = match doc_id {
+            Some(did) => sqlx::query_as::<_, OfflineLedger>(
+                "SELECT * FROM offline_ledgers WHERE batch_no = ? AND doc_id = ?"
+            )
+            .bind(batch_no)
+            .bind(did)
+            .fetch_optional(&self.pool)
+            .await?,
+            None => sqlx::query_as::<_, OfflineLedger>(
+                "SELECT * FROM offline_ledgers WHERE batch_no = ? AND doc_id IS NULL"
+            )
+            .bind(batch_no)
+            .fetch_optional(&self.pool)
+            .await?,
+        };
+        Ok(ledger)
+    }
+
+    pub async fn list_failed_batch_items(&self, batch_id: &str) -> Result<Vec<BatchProcessItem>> {
+        let items: Vec<BatchProcessItem> = sqlx::query_as(
+            "SELECT * FROM batch_process_items WHERE batch_id = ? AND success = 0"
+        )
+        .bind(batch_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(items)
+    }
+
+    pub async fn increment_batch_item_retry(&self, item_id: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE batch_process_items SET retry_count = retry_count + 1 WHERE id = ?"
+        )
+        .bind(item_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 }

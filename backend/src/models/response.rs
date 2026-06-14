@@ -43,8 +43,19 @@ pub struct DashboardSummary {
 }
 
 #[derive(Debug, Serialize)]
+pub struct EvidenceDocRef {
+    pub doc_id: String,
+    pub doc_no: String,
+    pub customer_name: String,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct EvidenceSummary {
     pub corporate_docs: i64,
+    pub corporate_doc_list: Vec<EvidenceDocRef>,
     pub annual_reminders: i64,
+    pub annual_reminder_list: Vec<EvidenceDocRef>,
     pub correction_archives: i64,
+    pub correction_archive_list: Vec<EvidenceDocRef>,
 }

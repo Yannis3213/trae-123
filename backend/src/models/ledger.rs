@@ -22,6 +22,8 @@ pub struct ImportLedgerRequest {
     pub source: String,
     pub content: String,
     pub diff_info: Option<String>,
+    #[serde(default)]
+    pub allow_overwrite: bool,
 }
 
 impl OfflineLedger {

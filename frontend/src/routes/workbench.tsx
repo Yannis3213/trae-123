@@ -160,7 +160,18 @@ export default function Workbench() {
       <div class="dashboard-layout">
         <div>
           <div class="panel">
-            <div class="panel-title">资料年检单队列</div>
+            <div class="panel-title">
+              资料年检单队列
+              <span class="queue-role-badge">
+                {(() => {
+                  const r = user()?.role;
+                  if (r === "客户经理") return "职责：建单·补录";
+                  if (r === "运营主管") return "职责：推进·标记异常·补录";
+                  if (r === "支行行长") return "职责：复核·退回";
+                  return r || "";
+                })()}
+              </span>
+            </div>
 
             <div class="tabs">
               <For each={TABS}>
@@ -320,49 +331,85 @@ export default function Workbench() {
 
         <div class="side-panel">
           <div class="panel">
-            <div class="panel-title">证据摘要</div>
+            <div class="panel-title">
+              证据摘要
+              <span style="font-size:12px;color:var(--gray-500);font-weight:400;margin-left:8px">
+                （当前角色：{user()?.role}）
+              </span>
+            </div>
             <div
               class="evidence-card"
-              onClick={() => {
-                setKeyword("对公资料");
-                setTimeout(loadData, 0);
-              }}
             >
               <div class="evidence-card-header">
                 <span class="evidence-card-title">📄 对公资料</span>
                 <span class="evidence-card-count">{evidence()?.corporate_docs ?? 0}</span>
               </div>
               <div class="evidence-card-desc">客户提交的对公基础资料档案</div>
+              <Show when={(evidence()?.corporate_doc_list ?? []).length > 0}>
+                <div class="evidence-doc-list">
+                  <For each={evidence()?.corporate_doc_list ?? []}>
+                    {(d) => (
+                      <div
+                        class="evidence-doc-link"
+                        onClick={() => openDetail(d.doc_id)}
+                      >
+                        <span>{d.doc_no}</span>
+                        <span style="color:var(--gray-500);font-size:11px">{d.customer_name}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </div>
             <div style="height:12px" />
             <div
               class="evidence-card"
-              onClick={() => {
-                setActiveTab("待确认");
-                setKeyword("年检提醒");
-                setTimeout(loadData, 0);
-              }}
             >
               <div class="evidence-card-header">
                 <span class="evidence-card-title">⏰ 年检提醒</span>
                 <span class="evidence-card-count">{evidence()?.annual_reminders ?? 0}</span>
               </div>
               <div class="evidence-card-desc">已下发的年检逾期提醒与通知书</div>
+              <Show when={(evidence()?.annual_reminder_list ?? []).length > 0}>
+                <div class="evidence-doc-list">
+                  <For each={evidence()?.annual_reminder_list ?? []}>
+                    {(d) => (
+                      <div
+                        class="evidence-doc-link"
+                        onClick={() => openDetail(d.doc_id)}
+                      >
+                        <span>{d.doc_no}</span>
+                        <span style="color:var(--gray-500);font-size:11px">{d.customer_name}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </div>
             <div style="height:12px" />
             <div
               class="evidence-card"
-              onClick={() => {
-                setActiveTab("异常");
-                setKeyword("补正");
-                setTimeout(loadData, 0);
-              }}
             >
               <div class="evidence-card-header">
                 <span class="evidence-card-title">📋 补正归档</span>
                 <span class="evidence-card-count">{evidence()?.correction_archives ?? 0}</span>
               </div>
               <div class="evidence-card-desc">退回补正材料及审核意见书</div>
+              <Show when={(evidence()?.correction_archive_list ?? []).length > 0}>
+                <div class="evidence-doc-list">
+                  <For each={evidence()?.correction_archive_list ?? []}>
+                    {(d) => (
+                      <div
+                        class="evidence-doc-link"
+                        onClick={() => openDetail(d.doc_id)}
+                      >
+                        <span>{d.doc_no}</span>
+                        <span style="color:var(--gray-500);font-size:11px">{d.customer_name}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </div>
           </div>
 

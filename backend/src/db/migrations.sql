@@ -85,6 +85,35 @@ CREATE TABLE IF NOT EXISTS batch_imports (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS batch_process_records (
+    id TEXT PRIMARY KEY,
+    batch_no TEXT UNIQUE NOT NULL,
+    action TEXT NOT NULL,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    operator_id TEXT NOT NULL,
+    remark TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS batch_process_items (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    doc_no TEXT NOT NULL,
+    success INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (batch_id) REFERENCES batch_process_records(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_process_items(batch_id);
+CREATE INDEX IF NOT EXISTS idx_batch_items_doc ON batch_process_items(doc_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_offline_ledgers_batch_doc ON offline_ledgers(batch_no, doc_id);
+
 CREATE INDEX IF NOT EXISTS idx_docs_status ON document_inspections(status);
 CREATE INDEX IF NOT EXISTS idx_docs_handler ON document_inspections(current_handler);
 CREATE INDEX IF NOT EXISTS idx_audit_doc ON audit_logs(doc_id);

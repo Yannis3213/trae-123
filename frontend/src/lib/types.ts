@@ -78,10 +78,20 @@ export interface DashboardSummary {
   missing_docs: number;
 }
 
+export interface EvidenceDocRef {
+  doc_id: string;
+  doc_no: string;
+  customer_name: string;
+  status: string;
+}
+
 export interface EvidenceSummary {
   corporate_docs: number;
+  corporate_doc_list: EvidenceDocRef[];
   annual_reminders: number;
+  annual_reminder_list: EvidenceDocRef[];
   correction_archives: number;
+  correction_archive_list: EvidenceDocRef[];
 }
 
 export interface ProcessDocRequest {

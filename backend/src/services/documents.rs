@@ -1,6 +1,7 @@
 use crate::db::repository::Repository;
 use crate::models::audit::AuditLog;
 use crate::models::attachment::{Attachment, UploadAttachmentRequest};
+use crate::models::batch_process::{BatchProcessItem, BatchProcessRecord};
 use crate::models::document::{
     BatchProcessRequest, BatchProcessResponse, BatchProcessResultItem, CreateDocRequest,
     DocDetail, DocListResponse, DocQueryParams, DocumentInspection, ProcessDocRequest,
@@ -11,6 +12,17 @@ use crate::services::auth::get_user_id_from_extensions;
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use chrono::NaiveDateTime;
 use std::collections::HashMap;
+
+fn determine_next_handler(role: &str, status: &str, created_by: &str) -> (String, String) {
+    let handler_role = match status {
+        "待补录" => "客户经理",
+        "待复核" => "支行行长",
+        "异常" | "待确认" => "运营主管",
+        "已复查" => "运营主管",
+        _ => "运营主管",
+    }.to_string();
+    (handler_role, created_by.to_string())
+}
 
 fn validate_role_action(role: &str, action: &str, current_status: &str, target_status: Option<&str>) -> Result<(), String> {
     match role {
@@ -28,8 +40,8 @@ fn validate_role_action(role: &str, action: &str, current_status: &str, target_s
                 return Err(format!("运营主管无权限执行「{}」操作", action));
             }
             if let Some(ts) = target_status {
-                if ts == "待复核" || ts == "已复查" {
-                    return Err("运营主管无权限推进至复核或复查状态".to_string());
+                if ts == "已复查" {
+                    return Err("运营主管无权限推进至复查状态".to_string());
                 }
             }
         }
@@ -63,12 +75,12 @@ fn validate_status_transition(from: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn determine_next_handler_role(action: &str, target_status: &str) -> String {
+fn determine_next_handler_role(_action: &str, target_status: &str) -> String {
     match target_status {
         "待补录" => "客户经理".to_string(),
         "待复核" => "支行行长".to_string(),
+        "已复查" => "支行行长".to_string(),
         "异常" | "待确认" => "运营主管".to_string(),
-        "已复查" => "运营主管".to_string(),
         _ => "运营主管".to_string(),
     }
 }
@@ -90,7 +102,7 @@ pub async fn create_document(
     let now = chrono::Utc::now().naive_utc();
     let doc_no = format!("NJ{}{:06}", now.format("%Y%m%d%H%M%S"), rand::random::<u32>() % 100000);
 
-    let doc = DocumentInspection::new(
+    let mut doc = DocumentInspection::new(
         doc_no,
         body.customer_name.clone(),
         body.customer_no.clone(),
@@ -100,6 +112,10 @@ pub async fn create_document(
         body.deadline,
         body.remark.clone(),
     );
+
+    if let Ok(Some(handler_id)) = repo.find_user_by_role("运营主管").await {
+        doc.current_handler = Some(handler_id);
+    }
 
     let doc_id = doc.id.clone();
     let doc_no = doc.doc_no.clone();
@@ -237,6 +253,17 @@ async fn process_single(
     new_doc.status = target_status.clone();
     new_doc.handler_role = determine_next_handler_role(&item.action, &target_status);
 
+    if target_status == "已复查" {
+        new_doc.current_handler = None;
+    } else if target_status == "待补录" {
+        new_doc.current_handler = Some(doc.created_by.clone());
+    } else {
+        let next_role = determine_next_handler_role(&item.action, &target_status);
+        if let Ok(Some(uid)) = repo.find_user_by_role(&next_role).await {
+            new_doc.current_handler = Some(uid);
+        }
+    }
+
     if item.exception_reason.is_some() {
         new_doc.exception_reason = item.exception_reason.clone();
     }
@@ -251,10 +278,6 @@ async fn process_single(
     }
     if let Some(ev) = &item.evidence_ids {
         new_doc.evidence_ids = Some(ev.join(","));
-    }
-
-    if target_status == "已复查" {
-        new_doc.current_handler = None;
     }
 
     let updated = repo.update_document_version_checked(&new_doc, old_version).await
@@ -311,9 +334,13 @@ pub async fn batch_process_documents(
         Err(e) => return HttpResponse::Unauthorized().json(ApiResponse::<()>::error(401, &e.to_string())),
     };
 
+    let now = chrono::Utc::now().naive_utc();
+    let batch_no = format!("BATCH{}{:06}", now.format("%Y%m%d%H%M%S"), rand::random::<u32>() % 100000);
+
     let mut results: Vec<BatchProcessResultItem> = Vec::new();
     let mut success_count = 0usize;
     let mut fail_count = 0usize;
+    let mut items_to_persist: Vec<BatchProcessItem> = Vec::new();
 
     for item in &body.items {
         let doc_no = repo.get_document(&item.doc_id).await
@@ -331,6 +358,14 @@ pub async fn batch_process_documents(
                     success: true,
                     reason: None,
                 });
+                items_to_persist.push(BatchProcessItem::new(
+                    String::new(),
+                    item.doc_id.clone(),
+                    doc_no,
+                    true,
+                    None,
+                    0,
+                ));
             }
             Err(e) => {
                 fail_count += 1;
@@ -338,11 +373,47 @@ pub async fn batch_process_documents(
                     doc_id: item.doc_id.clone(),
                     doc_no: doc_no.clone(),
                     success: false,
-                    reason: Some(e),
+                    reason: Some(e.clone()),
                 });
+                items_to_persist.push(BatchProcessItem::new(
+                    String::new(),
+                    item.doc_id.clone(),
+                    doc_no,
+                    false,
+                    Some(e),
+                    0,
+                ));
             }
         }
     }
+
+    let record = BatchProcessRecord::new(
+        batch_no,
+        results.first().map(|r| r.doc_no.clone()).unwrap_or_else(|| "批量处理".to_string()).chars().take(2).collect::<String>() + &role,
+        body.items.len() as i32,
+        success_count as i32,
+        fail_count as i32,
+        user_id.clone(),
+        body.items.first().and_then(|i| i.remark.clone()),
+    );
+
+    let batch_id = record.id.clone();
+    let _ = repo.create_batch_process_record(&record).await;
+
+    for mut item in items_to_persist {
+        item.batch_id = batch_id.clone();
+        let _ = repo.create_batch_process_item(&item).await;
+    }
+
+    let _ = repo.create_audit_log(&AuditLog::new(
+        None,
+        user_id,
+        format!("批量处理({}条)", body.items.len()),
+        None,
+        None,
+        Some(format!("成功 {} 条，失败 {} 条，批次号 {}", success_count, fail_count, record.batch_no)),
+        None,
+    )).await;
 
     let resp = BatchProcessResponse {
         total: body.items.len(),
@@ -352,6 +423,137 @@ pub async fn batch_process_documents(
     };
 
     HttpResponse::Ok().json(ApiResponse::success(resp))
+}
+
+pub async fn list_batch_records(
+    req: HttpRequest,
+    repo: web::Data<Repository>,
+) -> impl Responder {
+    let _ = match get_user_id_from_extensions(&req) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::Unauthorized().json(ApiResponse::<()>::error(401, &e.to_string())),
+    };
+
+    let records: Vec<BatchProcessRecord> = match sqlx::query_as::<_, BatchProcessRecord>(
+        "SELECT * FROM batch_process_records ORDER BY created_at DESC LIMIT 50"
+    )
+    .fetch_all(&repo.pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error(500, &e.to_string())),
+    };
+
+    HttpResponse::Ok().json(ApiResponse::success(records))
+}
+
+pub async fn get_batch_items(
+    req: HttpRequest,
+    repo: web::Data<Repository>,
+    path: web::Path<String>,
+) -> impl Responder {
+    let _ = match get_user_id_from_extensions(&req) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::Unauthorized().json(ApiResponse::<()>::error(401, &e.to_string())),
+    };
+
+    let batch_id = path.into_inner();
+    let items: Vec<BatchProcessItem> = match sqlx::query_as::<_, BatchProcessItem>(
+        "SELECT * FROM batch_process_items WHERE batch_id = ? ORDER BY created_at DESC"
+    )
+    .bind(&batch_id)
+    .fetch_all(&repo.pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error(500, &e.to_string())),
+    };
+
+    HttpResponse::Ok().json(ApiResponse::success(items))
+}
+
+pub async fn retry_batch_failed(
+    req: HttpRequest,
+    repo: web::Data<Repository>,
+    body: web::Json<crate::models::batch_process::RetryBatchRequest>,
+) -> impl Responder {
+    let (user_id, username, role) = match get_user_id_from_extensions(&req) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::Unauthorized().json(ApiResponse::<()>::error(401, &e.to_string())),
+    };
+
+    let failed = match repo.list_failed_batch_items(&body.batch_id).await {
+        Ok(items) => items,
+        Err(e) => return HttpResponse::InternalServerError().json(ApiResponse::<()>::error(500, &e.to_string())),
+    };
+
+    if failed.is_empty() {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(400, "该批次没有失败项可重试"));
+    }
+
+    let mut retry_results: Vec<BatchProcessResultItem> = Vec::new();
+    let mut success_count = 0usize;
+    let mut fail_count = 0usize;
+
+    for item in failed {
+        let doc = match repo.get_document(&item.doc_id).await {
+            Ok(Some(d)) => d,
+            _ => {
+                fail_count += 1;
+                retry_results.push(BatchProcessResultItem {
+                    doc_id: item.doc_id.clone(),
+                    doc_no: item.doc_no.clone(),
+                    success: false,
+                    reason: Some("单据不存在".to_string()),
+                });
+                continue;
+            }
+        };
+
+        let req_item = ProcessDocRequest {
+            doc_id: item.doc_id.clone(),
+            action: "重试".to_string(),
+            target_status: None,
+            exception_reason: None,
+            next_action: None,
+            missing_docs: None,
+            remark: body.remark.clone(),
+            evidence_ids: None,
+            version: doc.version,
+        };
+
+        let _ = repo.increment_batch_item_retry(&item.id).await;
+
+        match process_single(&repo, &user_id, &username, &role, &req_item).await {
+            Ok(()) => {
+                success_count += 1;
+                retry_results.push(BatchProcessResultItem {
+                    doc_id: item.doc_id.clone(),
+                    doc_no: item.doc_no.clone(),
+                    success: true,
+                    reason: None,
+                });
+            }
+            Err(e) => {
+                fail_count += 1;
+                retry_results.push(BatchProcessResultItem {
+                    doc_id: item.doc_id.clone(),
+                    doc_no: item.doc_no.clone(),
+                    success: false,
+                    reason: Some(e),
+                });
+            }
+        }
+    }
+
+    let resp = BatchProcessResponse {
+        total: retry_results.len(),
+        success_count,
+        fail_count,
+        items: retry_results,
+    };
+
+    HttpResponse::Ok().json(ApiResponse::success_with_msg(resp, "重试完成"))
 }
 
 pub async fn upload_attachment(
@@ -389,6 +591,56 @@ pub async fn import_ledger(
         Err(e) => return HttpResponse::Unauthorized().json(ApiResponse::<()>::error(401, &e.to_string())),
     };
 
+    let allowed_sources = vec![
+        "线下柜面导入", "历史系统迁移", "银行核心系统",
+        "外部系统对接", "Excel批量导入", "客户经理补录"
+    ];
+    if !allowed_sources.iter().any(|s| body.source.contains(s) || body.source == *s) {
+        return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+            400,
+            &format!("来源「{}」不合法，允许的来源：{}", body.source, allowed_sources.join("、"))
+        ));
+    }
+
+    if let Ok(Some(existing)) = repo.get_ledger_by_batch_and_doc(&body.batch_no, body.doc_id.as_deref()).await {
+        if existing.content != body.content && !body.allow_overwrite {
+            return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+                400,
+                "同一批次号已存在不同内容，覆盖请求已被拦截。如确认覆盖请设置 allow_overwrite=true"
+            ));
+        }
+        if body.source != existing.source && body.diff_info.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+                400,
+                "来源变更（线上线下冲突）：必须填写差异信息说明"
+            ));
+        }
+        if body.allow_overwrite && existing.content != body.content {
+            return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+                400,
+                "检测到重复回填且内容不同：为避免数据不一致，覆盖请求已被拒绝"
+            ));
+        }
+    }
+
+    if let Some(ref doc_id) = body.doc_id {
+        if let Ok(Some(doc)) = repo.get_document(doc_id).await {
+            if let Ok(ledgers) = repo.get_ledgers_by_doc(doc_id).await {
+                if let Some(last) = ledgers.first() {
+                    if doc.updated_at > last.imported_at {
+                        let diff = body.diff_info.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                        if !diff {
+                            return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
+                                400,
+                                "线上线下冲突：单据在线下台账导入后有线上更新，必须填写差异说明"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if let Ok(true) = repo.check_duplicate_ledger(&body.batch_no, body.doc_id.as_deref()).await {
         return HttpResponse::BadRequest().json(ApiResponse::<()>::error(
             400,
@@ -417,7 +669,7 @@ pub async fn import_ledger(
             None,
             None,
             Some(format!("批次号 {}，来源 {}", body.batch_no, body.source)),
-            None,
+            body.diff_info.clone(),
         );
         let _ = repo.create_audit_log(&log).await;
     }

@@ -1,0 +1,93 @@
+use serde::{Deserialize, Serialize};
+use chrono::NaiveDateTime;
+use sqlx::FromRow;
+use uuid::Uuid;
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
+pub struct BatchProcessRecord {
+    pub id: String,
+    pub batch_no: String,
+    pub action: String,
+    pub total_count: i32,
+    pub success_count: i32,
+    pub fail_count: i32,
+    pub operator_id: String,
+    pub remark: Option<String>,
+    pub created_at: NaiveDateTime,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
+pub struct BatchProcessItem {
+    pub id: String,
+    pub batch_id: String,
+    pub doc_id: String,
+    pub doc_no: String,
+    pub success: i32,
+    pub reason: Option<String>,
+    pub retry_count: i32,
+    pub created_at: NaiveDateTime,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BatchProcessItemInfo {
+    pub id: String,
+    pub batch_id: String,
+    pub doc_id: String,
+    pub doc_no: String,
+    pub success: bool,
+    pub reason: Option<String>,
+    pub retry_count: i32,
+    pub created_at: NaiveDateTime,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RetryBatchRequest {
+    pub batch_id: String,
+    pub remark: Option<String>,
+}
+
+impl BatchProcessRecord {
+    pub fn new(
+        batch_no: String,
+        action: String,
+        total_count: i32,
+        success_count: i32,
+        fail_count: i32,
+        operator_id: String,
+        remark: Option<String>,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            batch_no,
+            action,
+            total_count,
+            success_count,
+            fail_count,
+            operator_id,
+            remark,
+            created_at: chrono::Utc::now().naive_utc(),
+        }
+    }
+}
+
+impl BatchProcessItem {
+    pub fn new(
+        batch_id: String,
+        doc_id: String,
+        doc_no: String,
+        success: bool,
+        reason: Option<String>,
+        retry_count: i32,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            batch_id,
+            doc_id,
+            doc_no,
+            success: if success { 1 } else { 0 },
+            reason,
+            retry_count,
+            created_at: chrono::Utc::now().naive_utc(),
+        }
+    }
+}
