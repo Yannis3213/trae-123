@@ -354,26 +354,69 @@ async def transition_order(
         raise PermissionDeniedException(msg)
 
     target_status = data.to_status
+    error_messages = []
+
     if target_status:
         valid, msg = validate_state_transition(order, target_status, user.role)
         if not valid:
-            raise HTTPException(status_code=400, detail=msg)
+            error_messages.append(msg)
 
-    if target_status == OrderStatus.PROCESSING and order.status == OrderStatus.PENDING_ASSIGNMENT:
+    from_status = order.status
+
+    if (target_status == OrderStatus.PROCESSING and from_status == OrderStatus.PENDING_ASSIGNMENT) or target_status == OrderStatus.CLOSED:
+        has_unresolved_exceptions = db.query(ExceptionReason).filter(
+            ExceptionReason.order_id == order.id,
+            ExceptionReason.resolved == False
+        ).first() is not None
+        
+        if (order.exception_tag or has_unresolved_exceptions) and not data.correction_note and not error_messages:
+            tag_value = order.exception_tag.value if order.exception_tag else '未解决的异常记录'
+            error_messages.append(f"单据存在异常（{tag_value}），必须提交补正说明才能继续")
+
+    if target_status == OrderStatus.PROCESSING and order.status == OrderStatus.PENDING_ASSIGNMENT and not error_messages:
         valid, msg = is_correction_complete(db, order)
         if not valid:
-            raise HTTPException(status_code=400, detail=msg)
+            error_messages.append(msg)
 
-    if target_status and target_status != order.status:
+    if target_status and target_status != order.status and not error_messages:
         valid, msg, missing = check_required_attachments(order, target_status, user.role)
         if not valid:
-            raise HTTPException(status_code=400, detail=msg)
+            error_messages.append(msg)
 
     warning_level = calculate_warning_level(order.deadline, order.status if not target_status else target_status)
     if warning_level == WarningLevel.OVERDUE and target_status != OrderStatus.PENDING_ASSIGNMENT:
-        raise HTTPException(status_code=400, detail="单据已逾期，必须先退回补正，不能直接推进")
+        error_messages.append("单据已逾期，必须先退回补正，不能直接推进")
 
-    from_status = order.status
+    if error_messages:
+        error_detail = "; ".join(error_messages)
+
+        record = ProcessingRecord(
+            order_id=order.id,
+            node=order.current_node,
+            action=f"{data.action}被拦截",
+            from_status=from_status,
+            to_status=target_status,
+            handler=user.full_name,
+            handler_role=user.role,
+            exception_tag=order.exception_tag,
+            result=f"操作被拦截，原因: {error_detail}"
+        )
+        order.processing_records.append(record)
+
+        audit_remark = AuditRemark(
+            order_id=order.id,
+            remark=f"操作被拦截：{error_detail}",
+            created_by=user.full_name,
+            created_by_role=user.role
+        )
+        order.audit_remarks.append(audit_remark)
+
+        order.version += 1
+        db.commit()
+        db.refresh(order)
+
+        raise HTTPException(status_code=400, detail=error_detail)
+
     old_node = order.current_node
 
     if target_status:
@@ -563,6 +606,16 @@ async def batch_process_orders(
             valid, msg = validate_state_transition(order, target_status, user.role)
             if not valid:
                 error_messages.append(msg)
+
+        if (target_status == OrderStatus.PROCESSING and order.status == OrderStatus.PENDING_ASSIGNMENT) or target_status == OrderStatus.CLOSED:
+            has_unresolved_exceptions = db.query(ExceptionReason).filter(
+                ExceptionReason.order_id == order.id,
+                ExceptionReason.resolved == False
+            ).first() is not None
+            
+            if (order.exception_tag or has_unresolved_exceptions) and not item.correction_note and not error_messages:
+                tag_value = order.exception_tag.value if order.exception_tag else '未解决的异常记录'
+                error_messages.append(f"单据存在异常（{tag_value}），必须提交补正说明才能继续")
 
         if target_status == OrderStatus.PROCESSING and order.status == OrderStatus.PENDING_ASSIGNMENT:
             valid, msg = is_correction_complete(db, order)

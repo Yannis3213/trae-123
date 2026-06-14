@@ -48,6 +48,14 @@ export default component$(() => {
   const batchReturnReason = useSignal('');
   const batchCorrectionNote = useSignal('');
 
+  const showQuickActionModal = useSignal(false);
+  const quickActionOrder = useSignal<ColdChainOutboundOrder | null>(null);
+  const quickActionType = useSignal<'assign' | 'advance' | 'close'>('assign');
+  const quickActionLoading = useSignal(false);
+  const quickCorrectionNote = useSignal('');
+  const quickProcessingResult = useSignal('');
+  const quickNextHandler = useSignal('');
+
   const error = useSignal('');
   const successMessage = useSignal('');
 
@@ -194,36 +202,58 @@ export default component$(() => {
     }
   });
 
-  const quickAction = $(async (order: ColdChainOutboundOrder, action: string) => {
+  const quickAction = $(async (order: ColdChainOutboundOrder, action: 'assign' | 'advance' | 'close') => {
+    quickActionOrder.value = order;
+    quickActionType.value = action;
+    quickCorrectionNote.value = '';
+    quickProcessingResult.value = '';
+    quickNextHandler.value = '';
+    
+    if (action === 'assign') {
+      quickNextHandler.value = '李主管';
+    } else if (action === 'advance') {
+      quickNextHandler.value = order.current_node === '出库复核' ? '李主管' : '王经理';
+    }
+    
+    showQuickActionModal.value = true;
+  });
+
+  const executeQuickAction = $(async () => {
+    if (!quickActionOrder.value) return;
+
+    quickActionLoading.value = true;
     error.value = '';
-    successMessage.value = '';
 
     try {
+      const order = quickActionOrder.value;
       let request: OrderTransitionRequest;
 
-      if (action === 'assign') {
+      if (quickActionType.value === 'assign') {
         request = {
           order_id: order.id,
           current_version: order.version,
           action: '派发',
           to_status: '处理中',
-          next_handler: '李主管',
+          next_handler: quickNextHandler.value || '李主管',
+          correction_note: quickCorrectionNote.value || undefined,
         };
-      } else if (action === 'advance') {
+      } else if (quickActionType.value === 'advance') {
         request = {
           order_id: order.id,
           current_version: order.version,
           action: '推进节点',
           to_status: '处理中',
-          next_handler: order.current_node === '出库复核' ? '李主管' : '王经理',
+          next_handler: quickNextHandler.value || (order.current_node === '出库复核' ? '李主管' : '王经理'),
+          processing_result: quickProcessingResult.value || undefined,
         };
-      } else if (action === 'close') {
+      } else if (quickActionType.value === 'close') {
         request = {
           order_id: order.id,
           current_version: order.version,
           action: '关闭',
           to_status: '已关闭',
-          processing_result: '复核通过，单据关闭',
+          processing_result: quickProcessingResult.value || '复核通过，单据关闭',
+          correction_note: quickCorrectionNote.value || undefined,
         };
       } else {
         return;
@@ -231,10 +261,13 @@ export default component$(() => {
 
       await ordersApi.transition(request);
       successMessage.value = '操作成功';
+      showQuickActionModal.value = false;
       await loadData();
       setTimeout(() => (successMessage.value = ''), 2000);
     } catch (e: any) {
       error.value = e.message || '操作失败';
+    } finally {
+      quickActionLoading.value = false;
     }
   });
 
@@ -283,6 +316,16 @@ export default component$(() => {
   const canReturn = (order: ColdChainOutboundOrder) => {
     if (!currentUser.value) return false;
     return order.status !== '已关闭';
+  };
+
+  const hasSelectedException = () => {
+    for (const id of selectedIds.value) {
+      const order = orders.value.find((o) => o.id === id);
+      if (order && order.exception_tag) {
+        return true;
+      }
+    }
+    return false;
   };
 
   if (loading.value && !orders.value.length) {
@@ -763,7 +806,10 @@ export default component$(() => {
                     <div class="form-group">
                       <label class="form-label">
                         补正说明 / 异常解决结论
-                        {batchAction.value === 'process' && (
+                        {hasSelectedException() && (
+                          <span class="text-danger"> *</span>
+                        )}
+                        {batchAction.value === 'process' && !hasSelectedException() && (
                           <span class="text-gray" style={{ fontSize: '12px', marginLeft: '8px' }}>
                             （可选，用于记录补正或异常解决的详细说明）
                           </span>
@@ -775,10 +821,15 @@ export default component$(() => {
                         onInput$={(e) => (batchCorrectionNote.value = (e.target as HTMLTextAreaElement).value)}
                         placeholder={
                           batchAction.value === 'close'
-                            ? '请输入复核意见或异常解决说明（可选）'
-                            : '请填写补正说明和异常解决结论（可选）'
+                            ? '请输入复核意见或异常解决说明'
+                            : '请填写补正说明和异常解决结论'
                         }
                       />
+                      {hasSelectedException() && (
+                        <div class="text-sm text-danger" style={{ marginTop: '4px' }}>
+                          选中的单据中存在异常标签，请填写补正说明
+                        </div>
+                      )}
                     </div>
                   )}
                   <div class="alert alert-warning" style={{ marginTop: '16px' }}>
@@ -800,7 +851,11 @@ export default component$(() => {
                   <button
                     class="btn btn-primary"
                     onClick$={executeBatchAction}
-                    disabled={batchLoading.value}
+                    disabled={
+                      batchLoading.value ||
+                      (batchAction.value === 'return' && !batchReturnReason.value.trim()) ||
+                      ((batchAction.value === 'process' || batchAction.value === 'close') && hasSelectedException() && !batchCorrectionNote.value.trim())
+                    }
                   >
                     {batchLoading.value ? '处理中...' : '确认执行'}
                   </button>
@@ -816,6 +871,144 @@ export default component$(() => {
                   确定
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showQuickActionModal.value && quickActionOrder.value && (
+        <div class="modal-overlay" onClick$={() => !quickActionLoading.value && (showQuickActionModal.value = false)}>
+          <div class="modal" onClick$={(e) => e.stopPropagation()}>
+            <div class="modal-header">
+              <div class="modal-title">
+                {quickActionType.value === 'assign' && '派发单据'}
+                {quickActionType.value === 'advance' && '推进节点'}
+                {quickActionType.value === 'close' && '关闭单据'}
+              </div>
+              <button
+                class="btn btn-default btn-sm"
+                onClick$={() => (showQuickActionModal.value = false)}
+                disabled={quickActionLoading.value}
+              >
+                ×
+              </button>
+            </div>
+            <div class="modal-body">
+              <div class="mb-4">
+                <strong>单据：</strong>{quickActionOrder.value.order_no}
+                <br />
+                <strong>当前状态：</strong>
+                <span
+                  style={{
+                    color: StatusColors[quickActionOrder.value.status],
+                    marginLeft: '4px',
+                  }}
+                >
+                  {quickActionOrder.value.status}
+                </span>
+                <br />
+                <strong>当前节点：</strong>{quickActionOrder.value.current_node}
+                {quickActionOrder.value.exception_tag && (
+                  <>
+                    <br />
+                    <strong>异常标签：</strong>
+                    <span
+                      class="tag"
+                      style={{
+                        marginLeft: '4px',
+                        backgroundColor: `${ExceptionTagColors[quickActionOrder.value.exception_tag]}20`,
+                        color: ExceptionTagColors[quickActionOrder.value.exception_tag],
+                        border: `1px solid ${ExceptionTagColors[quickActionOrder.value.exception_tag]}`,
+                      }}
+                    >
+                      {quickActionOrder.value.exception_tag}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {quickActionType.value === 'assign' && (
+                <div class="form-group">
+                  <label class="form-label">下一处理人</label>
+                  <select
+                    class="form-select"
+                    value={quickNextHandler.value}
+                    onChange$={(e) => (quickNextHandler.value = (e.target as HTMLSelectElement).value)}
+                  >
+                    <option value="">请选择</option>
+                    <option value="李主管">李主管（温控主管）</option>
+                    <option value="王经理">王经理（仓储经理）</option>
+                  </select>
+                </div>
+              )}
+
+              {(quickActionType.value === 'advance' || quickActionType.value === 'close') && (
+                <div class="form-group">
+                  <label class="form-label">处理结果</label>
+                  <textarea
+                    class="form-textarea"
+                    value={quickProcessingResult.value}
+                    onInput$={(e) => (quickProcessingResult.value = (e.target as HTMLTextAreaElement).value)}
+                    placeholder={quickActionType.value === 'close' ? '请输入复核意见' : '请输入处理结果（可选）'}
+                  />
+                </div>
+              )}
+
+              {(quickActionType.value === 'assign' || quickActionType.value === 'close') && (
+                <div class="form-group">
+                  <label class="form-label">
+                    补正说明 / 异常解决结论
+                    {quickActionOrder.value.exception_tag && (
+                      <span class="text-danger"> *</span>
+                    )}
+                  </label>
+                  <textarea
+                    class="form-textarea"
+                    value={quickCorrectionNote.value}
+                    onInput$={(e) => (quickCorrectionNote.value = (e.target as HTMLTextAreaElement).value)}
+                    placeholder={
+                      quickActionType.value === 'close'
+                        ? '请输入复核意见或异常解决说明'
+                        : '请填写补正说明和异常解决结论'
+                    }
+                  />
+                  {quickActionOrder.value.exception_tag && (
+                    <div class="text-sm text-danger" style={{ marginTop: '4px' }}>
+                      当前单据存在异常标签（{quickActionOrder.value.exception_tag}），请填写补正说明
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div class="alert alert-warning">
+                <strong>注意：</strong>
+                <ul style={{ marginLeft: '20px', marginTop: '8px' }}>
+                  <li>系统将核对当前角色、当前状态和必填附件</li>
+                  <li>逾期或缺资料的单据会被拦截，继续留在待处理列表</li>
+                  <li>版本号不一致的提交将被拒绝（防止重复提交）</li>
+                </ul>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button
+                class="btn btn-default"
+                onClick$={() => (showQuickActionModal.value = false)}
+                disabled={quickActionLoading.value}
+              >
+                取消
+              </button>
+              <button
+                class="btn btn-primary"
+                onClick$={executeQuickAction}
+                disabled={
+                  quickActionLoading.value ||
+                  (quickActionType.value === 'assign' && !quickNextHandler.value) ||
+                  (quickActionType.value === 'assign' && quickActionOrder.value.exception_tag && !quickCorrectionNote.value.trim()) ||
+                  (quickActionType.value === 'close' && quickActionOrder.value.exception_tag && !quickCorrectionNote.value.trim())
+                }
+              >
+                {quickActionLoading.value ? '处理中...' : '确认'}
+              </button>
             </div>
           </div>
         </div>

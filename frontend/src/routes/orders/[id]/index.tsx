@@ -732,6 +732,20 @@ export default component$(() => {
                           </span>
                         </div>
                       )}
+                      {record.exception_tag && (
+                        <div style={{ marginBottom: '4px' }}>
+                          <span
+                            class="tag"
+                            style={{
+                              backgroundColor: `${ExceptionTagColors[record.exception_tag]}20`,
+                              color: ExceptionTagColors[record.exception_tag],
+                              border: `1px solid ${ExceptionTagColors[record.exception_tag]}`,
+                            }}
+                          >
+                            {record.exception_tag}
+                          </span>
+                        </div>
+                      )}
                       {record.processing_result && (
                         <div class="text-sm" style={{ marginBottom: '4px' }}>
                           <strong>处理结果：</strong>{record.processing_result}
@@ -743,7 +757,9 @@ export default component$(() => {
                         </div>
                       )}
                       {record.result && !record.processing_result && !record.return_reason && (
-                        <div class="text-sm text-gray">{record.result}</div>
+                        <div class={record.action.includes('拦截') || record.action.includes('失败') ? 'text-sm text-danger' : 'text-sm text-gray'}>
+                          {record.result}
+                        </div>
                       )}
                     </div>
                   </div>
