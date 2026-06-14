@@ -201,9 +201,11 @@ export class ApplicationsService {
   }
 
   async findAll(query: QueryApplicationsDto) {
-    const where: FindOptionsWhere<MakeUpApplication> = {};
+    const where: any = {};
 
-    if (query.status) {
+    if (query.statusList && query.statusList.length > 0) {
+      where.status = In(query.statusList);
+    } else if (query.status) {
       where.status = query.status;
     }
     if (query.priority) {
@@ -228,6 +230,14 @@ export class ApplicationsService {
       where.verifierId = query.verifierId;
     }
 
+    if (query.deadlineStart && query.deadlineEnd) {
+      where.deadline = Between(query.deadlineStart, query.deadlineEnd);
+    } else if (query.deadlineStart) {
+      where.deadline = Between(query.deadlineStart, '9999-12-31');
+    } else if (query.deadlineEnd) {
+      where.deadline = Between('1970-01-01', query.deadlineEnd);
+    }
+
     const page = query.page || 1;
     const pageSize = query.pageSize || 10;
     const skip = (page - 1) * pageSize;
@@ -237,15 +247,10 @@ export class ApplicationsService {
       order: { createdAt: 'DESC' },
       skip,
       take: pageSize,
-      relations: ['creator', 'assignee', 'verifier', 'attachments'],
+      relations: ['creator', 'assignee'],
     });
 
-    return {
-      list,
-      total,
-      page,
-      pageSize,
-    };
+    return { list, total, page, pageSize };
   }
 
   async findOne(id: number) {
@@ -771,87 +776,75 @@ export class ApplicationsService {
   async batchProcess(
     idList: number[],
     dto: ChangeStatusDto,
-    items?: Array<{ id: number; version: number }>,
+    items?: any[],
   ) {
-    const batchId = Date.now();
-    const success: Array<{ id: number; code: string; message: string; status?: string; version?: number }> = [];
-    const failed: Array<{ id: number; code?: string; errorCategory: string; errorMessage: string; detail?: any }> = [];
+    const success: Array<{
+      id: number; code?: string; message: string; status?: string; version?: number;
+    }> = [];
+    const failed: Array<{
+      id: number; code?: string; errorCategory: string; errorMessage: string; detail?: any;
+    }> = [];
+
+    const itemsMap = new Map<number, any>();
+    if (items && items.length > 0) {
+      for (const item of items) itemsMap.set(item.id, item);
+    }
+    if ((!idList || idList.length === 0) && items && items.length > 0) {
+      idList = items.map(i => i.id);
+    }
 
     for (const id of idList) {
       try {
-        const perItemDto = { ...dto };
-        if (items && items.length > 0) {
-          const itemVersion = items.find(it => it.id === id);
-          if (itemVersion) {
-            perItemDto.version = itemVersion.version;
+        const perItem = itemsMap.get(id);
+        const mergedDto: ChangeStatusDto = { ...dto };
+
+        if (perItem) {
+          if (perItem.status) mergedDto.status = perItem.status as any;
+          if (perItem.version) mergedDto.version = perItem.version;
+          if (perItem.leaveProof) mergedDto.leaveProof = perItem.leaveProof;
+          if (perItem.makeUpProof) mergedDto.makeUpProof = perItem.makeUpProof;
+          if (perItem.parentConfirm !== undefined) mergedDto.parentConfirm = perItem.parentConfirm;
+          if (perItem.hoursUsed !== undefined) mergedDto.hoursUsed = perItem.hoursUsed;
+          if (perItem.remark) mergedDto.remark = perItem.remark;
+          if (perItem.exceptionType) mergedDto.exceptionType = perItem.exceptionType;
+          if (perItem.evidence && typeof perItem.evidence === 'object') {
+            mergedDto.evidence = JSON.stringify(perItem.evidence);
+          } else if (perItem.evidence && typeof perItem.evidence === 'string') {
+            mergedDto.evidence = perItem.evidence;
           }
+          if (!mergedDto.operatorId && dto.operatorId) mergedDto.operatorId = dto.operatorId;
         }
+        if (!mergedDto.version) mergedDto.version = 1;
+        if (!mergedDto.operatorId && dto.operatorId) mergedDto.operatorId = dto.operatorId;
 
-        const result = await this.changeStatus(id, perItemDto);
-
-        const processRecord = this.processRecordsRepository.create({
-          applicationId: id,
-          operatorId: dto.operatorId,
-          action: 'BATCH_PROCESS',
-          remark: `批量操作 batchId=${batchId}，状态变更成功`,
-        });
-        await this.processRecordsRepository.save(processRecord);
-
-        const auditLog = this.auditLogsRepository.create({
-          applicationId: id,
-          operatorId: dto.operatorId,
-          action: 'BATCH_PROCESS',
-          detail: JSON.stringify({ batchId, status: result.status, version: result.version }),
-        });
-        await this.auditLogsRepository.save(auditLog);
+        const result = await this.changeStatus(id, mergedDto);
 
         success.push({
           id,
-          code: result.code || 'SUCCESS',
-          message: `申请 ${result.code || id} 状态变更成功`,
+          code: result.code,
+          message: `申请 ${result.code} 状态变更为 ${result.status}`,
           status: result.status,
           version: result.version,
         });
-      } catch (error) {
-        let errorCategory = ExceptionCategory.STATUS;
-        let errorMessage = '未知错误';
+      } catch (error: any) {
+        let errorCategory = 'status';
+        let errorMessage = error?.message || '未知错误';
         let detail: any = null;
+        let appCode: string | undefined;
 
-        if (error instanceof BusinessValidationException) {
-          errorCategory = error.category as ExceptionCategory;
-          errorMessage = error.message;
-          detail = error.detail;
-        } else if (error instanceof NotFoundException) {
-          errorCategory = ExceptionCategory.STATUS;
-          errorMessage = error.message;
-        } else if (error instanceof ConflictException) {
-          errorCategory = ExceptionCategory.STATUS;
-          errorMessage = error.message;
-        } else if (error instanceof ForbiddenException) {
-          errorCategory = ExceptionCategory.PERMISSION;
-          errorMessage = error.message;
-        } else if (error instanceof HttpException) {
-          const resp = error.getResponse() as any;
-          if (typeof resp === 'object' && resp.category) {
-            errorCategory = resp.category;
-          }
-          if (typeof resp === 'object' && resp.message) {
-            errorMessage = Array.isArray(resp.message) ? resp.message.join(', ') : resp.message;
-          } else if (typeof resp === 'string') {
-            errorMessage = resp;
-          }
-          if (typeof resp === 'object' && resp.detail) {
-            detail = resp.detail;
-          }
+        try {
+          const app = await this.applicationsRepository.findOne({ where: { id } });
+          if (app) appCode = app.code;
+        } catch { /* ignore */ }
+
+        const body = error?.response;
+        if (body && typeof body === 'object') {
+          if (body.category) errorCategory = body.category;
+          if (body.message) errorMessage = body.message;
+          if (body.detail) detail = body.detail;
         } else if (error instanceof Error) {
           errorMessage = error.message;
         }
-
-        let appCode: string | undefined;
-        try {
-          const app = await this.applicationsRepository.findOne({ where: { id } });
-          appCode = app?.code;
-        } catch {}
 
         failed.push({
           id,
@@ -863,7 +856,7 @@ export class ApplicationsService {
       }
     }
 
-    return { success, failed };
+    return { success, failed, total: idList.length };
   }
 
   async batchAdvanceOverdue(operatorId: number) {

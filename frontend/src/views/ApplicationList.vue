@@ -312,7 +312,7 @@ import {
 import {
   getApplicationList,
   createApplication,
-  updateApplicationStatus,
+  batchProcess,
   batchAdvanceOverdue,
   exportApplications
 } from '@/api/applications'
@@ -407,6 +407,9 @@ const buildParams = () => {
   }
   if (filterForm.assigneeId) params.assigneeId = filterForm.assigneeId
   if (filterForm.priority) params.priority = filterForm.priority
+  if (filterForm.statusList && filterForm.statusList.length > 0) {
+    params.statusList = filterForm.statusList.join(',')
+  }
   if (filterForm.deadlineRange && filterForm.deadlineRange.length === 2) {
     params.deadlineStart = filterForm.deadlineRange[0]
     params.deadlineEnd = filterForm.deadlineRange[1]
@@ -427,11 +430,7 @@ const fetchList = async () => {
       total = data.length
     } else {
       list = data.list || data.records || data.rows || []
-      total = data.total || data.totalCount || 0
-    }
-    if (filterForm.statusList && filterForm.statusList.length > 0) {
-      list = list.filter(item => filterForm.statusList.includes(item.status))
-      total = list.length
+      total = typeof data.total === 'number' ? data.total : (data.totalCount || list.length)
     }
     tableData.value = list
     totalCount.value = total
@@ -542,35 +541,56 @@ const handleCreateSubmit = async () => {
   }
 }
 
+const classifyExceptionFromReason = (reason) => {
+  const r = (reason || '').toLowerCase()
+  if (r.includes('材料') || r.includes('证据') || r.includes('附件') || r.includes('凭证') || r.includes('证明') || r.includes('签字')) {
+    return 'material'
+  }
+  if (r.includes('权限') || r.includes('角色') || r.includes('无权') || r.includes('越权')) {
+    return 'permission'
+  }
+  if (r.includes('时间') || r.includes('逾期') || r.includes('截止') || r.includes('期限') || r.includes('超时')) {
+    return 'time'
+  }
+  return 'status'
+}
+
 const handleBatchAccept = async () => {
   if (selectedCount.value === 0) return
   batchLoading.value = true
   try {
     const operatorId = userStore.currentUser?.id
     if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
-    let successCount = 0
-    let failCount = 0
-    const failMessages = []
-    for (const row of selectedRows.value) {
-      try {
-        await updateApplicationStatus(row.id, {
-          status: 'accepted',
-          operatorId,
-          version: row.version || 1,
-          remark: '批量接单'
-        })
-        successCount++
-      } catch (err) {
-        failCount++
-        const msg = err?.response?.data?.message || err?.message || '未知错误'
-        const category = err?.response?.data?.category || 'status'
-        failMessages.push(`${row.code}: [${category}] ${msg}`)
-      }
+    
+    const idList = selectedRows.value.map(r => r.id)
+    const items = selectedRows.value.map(r => ({
+      id: r.id,
+      version: r.version || 1,
+      leaveProof: r.leaveProof || undefined,
+      makeUpProof: r.makeUpProof || undefined,
+      parentConfirm: r.parentConfirm,
+      hoursUsed: r.hoursUsed || undefined
+    }))
+    const operatorData = {
+      status: 'accepted',
+      operatorId,
+      version: 1,
+      remark: '批量接单'
     }
-    if (successCount > 0) ElMessage.success(`成功接单 ${successCount} 条`)
-    if (failCount > 0) {
-      failMessages.slice(0, 3).forEach(m => ElMessage.error(m))
-      if (failMessages.length > 3) ElMessage.warning(`...还有 ${failMessages.length - 3} 条失败`)
+    const res = await batchProcess({ idList, operatorData, items })
+    const success = res?.success || []
+    const failed = res?.failed || []
+    
+    if (success.length > 0) {
+      ElMessage.success(`✅ 成功接单 ${success.length} 条：${success.map(s=>s.code).join(', ')}`)
+    }
+    if (failed.length > 0) {
+      failed.slice(0, 4).forEach(f => {
+        ElMessage.error(`❌ [${f.code || f.id}] ${f.errorCategory}：${f.errorMessage}`)
+      })
+      if (failed.length > 4) {
+        ElMessage.warning(`...还有 ${failed.length - 4} 条未显示`)
+      }
     }
     handleClearSelection()
     fetchList()
@@ -592,37 +612,41 @@ const handleBatchReturn = async () => {
         confirmButtonText: '确认退回',
         cancelButtonText: '取消',
         inputType: 'textarea',
-        inputPlaceholder: '请输入退回原因',
+        inputPlaceholder: '请输入退回原因（系统将自动分类）',
         inputValidator: (v) => !!v || '请填写退回原因'
       }
     )
     batchLoading.value = true
     const operatorId = userStore.currentUser?.id
     if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
-    let successCount = 0
-    let failCount = 0
-    const failMessages = []
-    for (const row of selectedRows.value) {
-      try {
-        await updateApplicationStatus(row.id, {
-          status: 'returned',
-          operatorId,
-          version: row.version || 1,
-          remark: reason,
-          exceptionType: 'status'
-        })
-        successCount++
-      } catch (err) {
-        failCount++
-        const msg = err?.response?.data?.message || err?.message || '未知错误'
-        const category = err?.response?.data?.category || 'status'
-        failMessages.push(`${row.code}: [${category}] ${msg}`)
-      }
+    
+    const idList = selectedRows.value.map(r => r.id)
+    const items = selectedRows.value.map(r => ({
+      id: r.id,
+      version: r.version || 1,
+      exceptionType: classifyExceptionFromReason(reason)
+    }))
+    const operatorData = {
+      status: 'returned',
+      operatorId,
+      version: 1,
+      remark: reason,
+      exceptionType: classifyExceptionFromReason(reason)
     }
-    if (successCount > 0) ElMessage.success(`成功退回 ${successCount} 条`)
-    if (failCount > 0) {
-      failMessages.slice(0, 3).forEach(m => ElMessage.error(m))
-      if (failMessages.length > 3) ElMessage.warning(`...还有 ${failMessages.length - 3} 条失败`)
+    const res = await batchProcess({ idList, operatorData, items })
+    const success = res?.success || []
+    const failed = res?.failed || []
+    
+    if (success.length > 0) {
+      ElMessage.success(`✅ 成功退回 ${success.length} 条：${success.map(s=>s.code).join(', ')}`)
+    }
+    if (failed.length > 0) {
+      failed.slice(0, 4).forEach(f => {
+        ElMessage.error(`❌ [${f.code || f.id}] ${f.errorCategory}：${f.errorMessage}`)
+      })
+      if (failed.length > 4) {
+        ElMessage.warning(`...还有 ${failed.length - 4} 条未显示`)
+      }
     }
     handleClearSelection()
     fetchList()

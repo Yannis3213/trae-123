@@ -1,5 +1,5 @@
-import { IsOptional, IsEnum, IsInt, IsString, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsOptional, IsEnum, IsInt, IsString, Min, IsArray } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   ApplicationStatus,
@@ -7,10 +7,22 @@ import {
 } from '../../../database/entities/makeup-application.entity';
 
 export class QueryApplicationsDto {
-  @ApiProperty({ description: '状态', enum: ApplicationStatus, required: false })
+  @ApiProperty({ description: '单状态筛选', enum: ApplicationStatus, required: false })
   @IsOptional()
   @IsEnum(ApplicationStatus)
   status?: ApplicationStatus;
+
+  @ApiProperty({ description: '多状态列表筛选（优先级高于 status），传数组或逗号分隔字符串', type: [String], required: false })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (Array.isArray(value)) return value;
+    if (typeof value === 'string' && value.trim()) {
+      return value.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    return value;
+  })
+  @IsArray()
+  statusList?: ApplicationStatus[];
 
   @ApiProperty({ description: '优先级', enum: ApplicationPriority, required: false })
   @IsOptional()
@@ -49,6 +61,16 @@ export class QueryApplicationsDto {
   @Type(() => Number)
   @IsInt()
   verifierId?: number;
+
+  @ApiProperty({ description: '截止日期起（YYYY-MM-DD）', required: false })
+  @IsOptional()
+  @IsString()
+  deadlineStart?: string;
+
+  @ApiProperty({ description: '截止日期止（YYYY-MM-DD）', required: false })
+  @IsOptional()
+  @IsString()
+  deadlineEnd?: string;
 
   @ApiProperty({ description: '页码', required: false, default: 1 })
   @IsOptional()

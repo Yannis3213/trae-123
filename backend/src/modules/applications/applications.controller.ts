@@ -10,7 +10,7 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery, ApiBody } from '@nestjs/swagger';
-import { IsOptional, IsArray, IsInt, ValidateNested } from 'class-validator';
+import { IsOptional, IsArray, IsInt, ValidateNested, IsString, IsObject, IsBoolean, IsNumber } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApplicationsService } from './applications.service';
 import { CreateApplicationDto } from './dto/create-application.dto';
@@ -18,6 +18,46 @@ import { UpdateApplicationDto } from './dto/update-application.dto';
 import { QueryApplicationsDto } from './dto/query-applications.dto';
 import { ChangeStatusDto } from './dto/change-status.dto';
 import { ApplicationStatus, ApplicationPriority } from '../../database/entities/makeup-application.entity';
+
+class BatchProcessItemDto {
+  @IsInt()
+  id: number;
+
+  @IsInt()
+  version: number;
+
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @IsOptional()
+  @IsString()
+  leaveProof?: string;
+
+  @IsOptional()
+  @IsString()
+  makeUpProof?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  parentConfirm?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  hoursUsed?: number;
+
+  @IsOptional()
+  @IsString()
+  remark?: string;
+
+  @IsOptional()
+  @IsString()
+  exceptionType?: string;
+
+  @IsOptional()
+  @IsObject()
+  evidence?: Record<string, any>;
+}
 
 class BatchProcessDto {
   @IsOptional()
@@ -39,7 +79,9 @@ class BatchProcessDto {
 
   @IsOptional()
   @IsArray()
-  items?: Array<{ id: number; version: number }>;
+  @ValidateNested({ each: true })
+  @Type(() => BatchProcessItemDto)
+  items?: BatchProcessItemDto[];
 }
 
 @ApiTags('applications')
@@ -103,7 +145,7 @@ export class ApplicationsController {
         ids: { type: 'array', items: { type: 'number' }, description: '申请ID列表（与idList二选一）' },
         operatorData: { $ref: '#/components/schemas/ChangeStatusDto', description: '操作数据' },
         operatorId: { type: 'number', description: '操作人ID（可替代operatorData中的operatorId）' },
-        items: { type: 'array', items: { type: 'object', properties: { id: { type: 'number' }, version: { type: 'number' } } }, description: '逐条版本号' },
+        items: { type: 'array', items: { type: 'object', properties: { id: { type: 'number' }, version: { type: 'number' }, status: { type: 'string' }, leaveProof: { type: 'string' }, makeUpProof: { type: 'string' }, parentConfirm: { type: 'boolean' }, hoursUsed: { type: 'number' }, remark: { type: 'string' }, exceptionType: { type: 'string' }, evidence: { type: 'object' } } }, description: '逐条处理数据（可覆盖operatorData' },
       },
     },
   })

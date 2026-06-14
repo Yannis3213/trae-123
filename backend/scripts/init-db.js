@@ -192,7 +192,7 @@ const apps = [
   [8, 'BK202606010008', '吴十', '二年级', '英语', fmtDate(addDays(now, -18)), fmtDate(addDays(now, -2)), '14:00', '15:30', '生病住院请假，需补英语阅读', 'accepted', 'high', fmtDate(addDays(now, -6)), 2, 1, null, 1, 1, 0, 1, '住院证明.pdf', null, 2, 0, fmtDateTime(addDays(now, -18)), fmtDateTime(addDays(now, -14))],
   [9, 'BK202606010009', '郑十一', '三年级', '数学', fmtDate(addDays(now, -7)), fmtDate(addDays(now, 4)), '10:00', '11:30', '参加文艺汇演请假，需补数学几何', 'pending_accept', 'low', fmtDate(addDays(now, 1)), 3, 1, null, 1, 1, 0, 1, '汇演请假条.pdf', null, 2, 0, fmtDateTime(addDays(now, -7)), fmtDateTime(addDays(now, -5))],
   [10, 'BK202606010010', '王十二', '四年级', '英语', fmtDate(addDays(now, -13)), fmtDate(addDays(now, -4)), '08:30', '10:00', '发烧请假，需补英语语法', 'returned', 'medium', fmtDate(addDays(now, -3)), 4, 1, 5, 3, 1, 1, 1, '发烧证明.pdf', '补课初版记录.docx', 2, 1, fmtDateTime(addDays(now, -13)), fmtDateTime(addDays(now, -2))],
-  [11, 'BK202606010011', '冯十三', '五年级', '物理', fmtDate(addDays(now, -9)), fmtDate(addDays(now, 2)), '15:00', '16:30', '家中有事请假，需补物理电路', 'pending_accept', 'high', fmtDate(addDays(now, 6)), 3, 1, null, 2, 1, 1, 1, '事假说明.pdf', null, 2, 0, fmtDateTime(addDays(now, -9)), fmtDateTime(addDays(now, -4))],
+  [11, 'BK202606010011', '冯十三', '五年级', '物理', fmtDate(addDays(now, -9)), fmtDate(addDays(now, 2)), '15:00', '16:30', '家中有事请假，需补物理电路', 'pending_accept', 'high', fmtDate(addDays(now, 6)), 3, 1, null, 2, 1, 1, 1, '事假说明.pdf', null, 0, 0, fmtDateTime(addDays(now, -9)), fmtDateTime(addDays(now, -4))],
   [12, 'BK202606010012', '陈十四', '六年级', '化学', fmtDate(addDays(now, -11)), fmtDate(addDays(now, -1)), '09:00', '10:30', '参加科技比赛请假，需补化学方程式', 'rejected', 'low', fmtDate(addDays(now, -1)), 4, 1, 5, 2, 1, 0, 0, '参赛证明.pdf', null, 0, 0, fmtDateTime(addDays(now, -11)), fmtDateTime(addDays(now, -7))],
 ];
 
@@ -214,6 +214,12 @@ const attachments = [
   [4, 2, '参赛证明-李四.pdf', 'application/pdf', 512000, 1, fmtDateTime(addDays(now, -12)), '区数学竞赛参赛通知书'],
   [5, 2, '补课记录-李四.docx', 'application/docx', 128000, 3, fmtDateTime(addDays(now, -5)), '补课期间的课堂记录和作业'],
   [6, 3, '请假条-王五.pdf', 'application/pdf', 198000, 1, fmtDateTime(addDays(now, -8)), '家长手写请假条扫描件'],
+  [7, 4, '家长签字确认模板-赵六.pdf', 'application/pdf', 312000, 1, fmtDateTime(addDays(now, -3)), '待补：家长未签字，缺少此附件'],
+  [8, 5, '发烧诊断证明-钱七.pdf', 'application/pdf', 480000, 3, fmtDateTime(addDays(now, -4)), '核验退回时发现缺少，需要补充原件'],
+  [9, 5, '补课说明-钱七.docx', 'application/docx', 86000, 3, fmtDateTime(addDays(now, -4)), '补课记录草稿，未完成家长确认'],
+  [10, 6, '请假条-孙八.pdf', 'application/pdf', 188000, 1, fmtDateTime(addDays(now, -6)), '家长手写请假条扫描'],
+  [11, 6, '文言文补课讲义-孙八.docx', 'application/docx', 320000, 4, fmtDateTime(addDays(now, -1)), '正在核验，待家长确认签字'],
+  [12, 7, '旅游请假说明-周九.pdf', 'application/pdf', 218000, 1, fmtDateTime(addDays(now, -15)), '请假已验证，等待接单处理'],
 ];
 const insertAttsTx = db.transaction((list) => {
   for (const a of list) insertAtt.run(...a);
@@ -295,6 +301,16 @@ addProcess(12, 1, 'CREATE', null, 'pending_submit', '创建补课申请 BK202606
 addProcess(12, 1, 'SUBMIT', 'pending_submit', 'pending_accept', '提交至王班主任', null, null);
 addProcess(12, 4, 'CONFLICT', 'pending_accept', 'rejected', '驳回申请：状态冲突，检测到同一申请被多人同时推进操作，版本不一致', '状态冲突/版本冲突', null);
 
+// === 材料/时限/权限类异常的过程记录留痕 ===
+addProcess(4, 1, 'MATERIAL_CHECK', 'pending_submit', 'pending_submit', '材料审核：缺少家长签字附件-赵六，标记材料不完整，请补充后提交', '缺少附件：家长确认书', { missingAttachment: 'parentSign', category: 'material' });
+addProcess(5, 3, 'RETURN_WITH_REASON', 'pending_accept', 'returned', '李班主任核验退回：缺少请假证明材料（材料类异常），需补充医院诊断证明原件', '材料：缺少医院诊断证明', { category: 'material', returnedBy: 3 });
+addProcess(6, 4, 'MATERIAL_INCOMPLETE', 'accepted', 'accepted', '王班主任核验中发现缺少课时核销和家长确认，需要家长签字确认后再推进', '待确认：家长确认书+课时核销单', { category: 'material', missing: ['parentConfirm', 'leaveProof'] });
+addProcess(7, 2, 'OVERDUE_ALERT', 'pending_accept', 'pending_accept', '时限预警：BK202606010007 截止日期6月10日，已逾期4天，张班主任未处理', '时限：已逾期4天', { category: 'time', daysOverdue: 4 });
+addProcess(8, 2, 'OVERDUE_ALERT', 'accepted', 'accepted', '时限预警：BK202606010008 截止日期6月8日，已逾期6天，张班主任已接单但未完成核验', '时限：已逾期6天，待核验', { category: 'time', daysOverdue: 6 });
+addProcess(9, 3, 'APPROACHING_ALERT', 'pending_accept', 'pending_accept', '临期提醒：BK202606010009 截止日期6月15日，仅剩1天，请尽快处理', '时限：临期1天', { category: 'time', daysRemaining: 1 });
+addProcess(11, 2, 'PERMISSION_DENIED', 'pending_accept', 'pending_accept', '权限检测：张班主任尝试操作非本人负责申请（实际为李班主任责任人），越权操作已拦截', '越权：操作人≠责任人', { category: 'permission', expectedOperatorId: 3, actualOperatorId: 2 });
+addProcess(12, 4, 'STATUS_CONFLICT', 'pending_accept', 'rejected', '状态冲突驳回：版本不一致，检测到同一申请 BK202606010012 被多人同时推进（version冲突）', '状态冲突：乐观锁 version 不匹配', { category: 'status', version: 2, action: 'rejected' });
+
 console.log(`[INIT] 已插入 ${procId - 1} 条过程记录和 ${auditId - 1} 条审计日志`);
 
 console.log('[INIT] 开始插入异常记录...');
@@ -323,7 +339,7 @@ const insertStat = db.prepare(`
   INSERT INTO statistics (id, date, total, completed, pending, rejected, overdue)
   VALUES (?, ?, ?, ?, ?, ?, ?)
 `);
-insertStat.run(1, '2026-06-14', 12, 1, 10, 1, 4);
+insertStat.run(1, '2026-06-14', 12, 2, 8, 1, 4);
 console.log('[INIT] 已插入 1 条当日统计数据');
 
 console.log('');
