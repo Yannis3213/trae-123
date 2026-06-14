@@ -29,6 +29,7 @@ def batch_transition(data: BatchAction, user_id: int = Query(...)):
     results = []
     conn = get_db()
     try:
+        versions = data.versions if data.versions else {}
         for app_id in data.application_ids:
             try:
                 app = conn.execute(
@@ -41,7 +42,20 @@ def batch_transition(data: BatchAction, user_id: int = Query(...)):
                     continue
 
                 app_dict = dict(app)
-                version = data.versions.get(str(app_id)) if data.versions else app_dict["version"]
+                key = str(app_id)
+                if key not in versions:
+                    results.append(BatchResultItem(
+                        application_id=app_id, success=False,
+                        reason="状态问题：缺少版本号，请刷新页面后重试"
+                    ))
+                    continue
+                version = versions[key]
+                if version != app_dict["version"]:
+                    results.append(BatchResultItem(
+                        application_id=app_id, success=False,
+                        reason=f"状态问题：版本冲突，当前版本为 {app_dict['version']}，提交版本为 {version}，请刷新页面后重试"
+                    ))
+                    continue
 
                 result = validate_and_prepare_transition(
                     conn, app_dict, user, data.action, version

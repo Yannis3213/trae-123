@@ -1,10 +1,10 @@
 import { json } from "@remix-run/node";
-import { useLoaderData, useOutletContext } from "@remix-run/react";
+import { useLoaderData, useOutletContext, useRevalidator } from "@remix-run/react";
 import { useState } from "react";
 import type { VisaApplication, User, BatchResultItem } from "~/lib/types";
 import { STATUS_LABELS, PRIORITY_LABELS, ROLE_LABELS } from "~/lib/types";
 
-const BACKEND_URL = "http://localhost:8101";
+const BACKEND_URL = "http://localhost:81010";
 
 export async function loader({ request }: { request: Request }) {
   const url = new URL(request.url);
@@ -21,6 +21,7 @@ export async function loader({ request }: { request: Request }) {
 export default function BatchProcess() {
   const { applications } = useLoaderData<typeof loader>();
   const { currentUser } = useOutletContext<{ currentUser: User | null }>();
+  const revalidator = useRevalidator();
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [batchAction, setBatchAction] = useState("");
   const [batchComment, setBatchComment] = useState("");
@@ -67,6 +68,15 @@ export default function BatchProcess() {
     return Array.from(actions);
   };
 
+  const buildVersions = () => {
+    const versions: Record<string, number> = {};
+    selectedIds.forEach((id) => {
+      const app = applications.find((a) => a.id === id);
+      if (app) versions[String(id)] = app.version;
+    });
+    return versions;
+  };
+
   const handleBatchAction = async () => {
     if (!currentUser || selectedIds.length === 0 || !batchAction) return;
     setLoading(true);
@@ -82,6 +92,7 @@ export default function BatchProcess() {
             application_ids: selectedIds,
             action: batchAction,
             comment: batchComment,
+            versions: buildVersions(),
           }),
         }
       );
@@ -90,6 +101,10 @@ export default function BatchProcess() {
         setError(data.detail || "批量操作失败");
       } else {
         setBatchResults(data.results);
+        const hasSuccess = data.results.some((r: BatchResultItem) => r.success);
+        if (hasSuccess) {
+          revalidator.revalidate();
+        }
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -113,6 +128,10 @@ export default function BatchProcess() {
         setError(data.detail || "操作失败");
       } else {
         setBatchResults(data.results);
+        const hasSuccess = data.results.some((r: BatchResultItem) => r.success);
+        if (hasSuccess) {
+          revalidator.revalidate();
+        }
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -136,6 +155,11 @@ export default function BatchProcess() {
     };
     return map[status] || "bg-gray-100 text-gray-800";
   };
+
+  const isResultSuccessful = (id: number) =>
+    batchResults?.find((r) => r.application_id === id)?.success;
+  const getResultReason = (id: number) =>
+    batchResults?.find((r) => r.application_id === id)?.reason;
 
   return (
     <div className="space-y-6">
@@ -191,7 +215,12 @@ export default function BatchProcess() {
 
       {batchResults && (
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-          <h3 className="text-sm font-medium text-gray-700 mb-3">批量处理结果</h3>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-medium text-gray-700">批量处理结果</h3>
+            <span className="text-xs text-gray-500">
+              成功 {batchResults.filter(r => r.success).length} / 共 {batchResults.length} 条
+            </span>
+          </div>
           <div className="space-y-2">
             {batchResults.map((r) => (
               <div
@@ -223,8 +252,11 @@ export default function BatchProcess() {
                     className="rounded border-gray-300"
                   />
                 </th>
+                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">#</th>
+                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">版本</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">申请人</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">目的地</th>
+                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">当前处理</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">优先级</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">状态</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">截止时间</th>
@@ -241,8 +273,17 @@ export default function BatchProcess() {
                       className="rounded border-gray-300"
                     />
                   </td>
+                  <td className="px-4 py-3 text-xs text-gray-500">#{app.id}</td>
+                  <td className="px-4 py-3">
+                    <span className="text-xs inline-flex items-center px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono">
+                      v{app.version}
+                    </span>
+                  </td>
                   <td className="px-4 py-3 text-sm font-medium text-gray-900">{app.applicant_name}</td>
                   <td className="px-4 py-3 text-sm text-gray-600">{app.destination_country || "-"}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">
+                    {app.current_handler_role ? ROLE_LABELS[app.current_handler_role] || app.current_handler_role : "-"}
+                  </td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                       app.priority === "urgent" ? "bg-red-500 text-white" :
@@ -256,9 +297,17 @@ export default function BatchProcess() {
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(app.status)}`}>
                       {STATUS_LABELS[app.status] || app.status}
+                      {batchResults && isResultSuccessful(app.id) && (
+                        <span className="ml-1 text-green-600">✓</span>
+                      )}
                     </span>
+                    {batchResults && !isResultSuccessful(app.id) && getResultReason(app.id) && selectedIds.includes(app.id) && (
+                      <div className="mt-1 text-xs text-red-600">{getResultReason(app.id)}</div>
+                    )}
                   </td>
-                  <td className="px-4 py-3 text-sm text-gray-900">{app.deadline}</td>
+                  <td className={`px-4 py-3 text-sm ${new Date(app.deadline) < new Date() ? "text-red-600 font-bold" : "text-gray-900"}`}>
+                    {app.deadline}
+                  </td>
                 </tr>
               ))}
             </tbody>

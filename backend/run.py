@@ -1,14 +1,5 @@
 import os
 import sys
-import socket
-
-_orig_getaddrinfo = socket.getaddrinfo
-def _patched_getaddrinfo(host, port, *args, **kwargs):
-    try:
-        return _orig_getaddrinfo(host, port, *args, **kwargs)
-    except socket.gaierror:
-        return _orig_getaddrinfo("127.0.0.1", port, *args, **kwargs)
-socket.getaddrinfo = _patched_getaddrinfo
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -56,4 +47,4 @@ def health():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8101)
+    uvicorn.run(app, host="0.0.0.0", port=81010)

@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import type { ApplicationDetail, User, VisaApplication } from "~/lib/types";
 import { STATUS_LABELS, ROLE_LABELS, PRIORITY_LABELS, MATERIAL_STATUS_LABELS, EXCEPTION_LABELS } from "~/lib/types";
 
-const BACKEND_URL = "http://localhost:8101";
+const BACKEND_URL = "http://localhost:81010";
 
 export async function loader({ params, request }: { params: { id: string }; request: Request }) {
   const url = new URL(request.url);

@@ -150,6 +150,6 @@ npm run dev
 ## 端口说明
 
 - 前端开发服务器：http://localhost:31010
-- 后端 API 服务器：http://localhost:8101
+- 后端 API 服务器：http://localhost:81010
 - CORS 白名单：http://localhost:31010
-- 前端 Vite 代理：/api → http://localhost:8101
+- 前端 Vite 代理：/api → http://localhost:81010
