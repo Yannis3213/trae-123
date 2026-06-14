@@ -260,11 +260,23 @@ Body: { "id": 1, "version": 1, "action": "submit", "remark": "..." }
 
 # 批量操作
 POST /api/orders/batch-action
-Body: { "ids": [1,2,3], "version": 1, "action": "approve", "remark": "..." }
+Body: { "items": [{"id":1,"version":1},{"id":2,"version":3}], "action": "approve", "remark": "..." }
 
 # 添加记录
 POST /api/orders/records
 Body: { "order_id": 1, "record_type": "inspection", "content": "...", "location": "..." }
+
+# 添加异常原因（record_id 必须是异常记录）
+POST /api/orders/exception-causes
+Body: { "order_id": 1, "record_id": 5, "cause_type": "natural_wear", "description": "..." }
+
+# 添加整改跟踪（record_id 必须是异常记录）
+POST /api/orders/rectification-trackings
+Body: { "order_id": 1, "record_id": 5, "tracking_step": "现场整改", "action_description": "...", "evidence_required": 2 }
+
+# 上传附件（evidence_type 须匹配 record_id 的 record_type）
+POST /api/orders/attachments
+Body: { "order_id": 1, "record_id": 5, "tracking_id": 0, "file_name": "整改后照片.jpg", "file_path": "/data/attachments/INSP-2026-0001/整改后照片.jpg", "file_type": "image/jpeg", "file_size": 1024000, "evidence_type": "after_repair" }
 ```
 
 ### Action 操作类型
@@ -296,6 +308,10 @@ Body: { "order_id": 1, "record_type": "inspection", "content": "...", "location"
 | `MISSING_RECTIFICATION_EVIDENCE` | 400 | 缺少整改证据 |
 | `EXCEPTION_OVERDUE` | 400 | 异常上报已逾期 |
 | `RECTIFICATION_OVERDUE` | 400 | 整改已逾期 |
+| `INVALID_RECORD` | 400 | 关联记录不存在或不属于该单据 |
+| `INVALID_TRACKING` | 400 | 关联整改跟踪不存在或不属于该单据 |
+| `INVALID_RECORD_TYPE` | 400 | 记录类型不匹配（如异常原因只能挂异常记录，整改跟踪只能挂异常记录，证据类型须匹配记录类型） |
+| `TRACKING_RECORD_MISMATCH` | 400 | 整改跟踪与关联记录不匹配 |
 | `INVALID_CREDENTIALS` | 401 | 用户名或密码错误 |
 
 ## 数据库表结构

@@ -58,6 +58,8 @@ export default function OrderDetailPage() {
   const [attachmentFileName, setAttachmentFileName] = useState('');
   const [attachmentEvidenceType, setAttachmentEvidenceType] = useState('');
 
+  const [attachmentRecordType, setAttachmentRecordType] = useState<string>('');
+
   const fetchDetail = useCallback(async () => {
     try {
       const res = await api.get<OrderDetailResponse>(`/orders/${orderId}`);
@@ -112,6 +114,16 @@ export default function OrderDetailPage() {
     return actions;
   };
 
+  const showErrorWithCode = (err: any, fallback: string) => {
+    const errData: ErrorResponse = err.response?.data;
+    if (errData) {
+      const codePrefix = errData.code ? `[${errData.code}] ` : '';
+      setError(`${codePrefix}${errData.message}${errData.details ? ` - ${errData.details}` : ''}`);
+    } else {
+      setError(fallback);
+    }
+  };
+
   const handleAction = async () => {
     if (!selectedAction || !detail) return;
     clearMessages();
@@ -124,9 +136,7 @@ export default function OrderDetailPage() {
       showSuccess('操作成功');
       fetchDetail();
     } catch (err: any) {
-      const errData: ErrorResponse = err.response?.data;
-      if (errData) setError(`${errData.message}${errData.details ? ` - ${errData.details}` : ''}`);
-      else setError('操作失败');
+      showErrorWithCode(err, '操作失败');
     }
   };
 
@@ -141,9 +151,7 @@ export default function OrderDetailPage() {
       showSuccess('记录添加成功');
       fetchDetail();
     } catch (err: any) {
-      const errData: ErrorResponse = err.response?.data;
-      if (errData) setError(`${errData.message}${errData.details ? ` - ${errData.details}` : ''}`);
-      else setError('添加记录失败');
+      showErrorWithCode(err, '添加记录失败');
     }
   };
 
@@ -158,9 +166,7 @@ export default function OrderDetailPage() {
       showSuccess('异常原因添加成功');
       fetchDetail();
     } catch (err: any) {
-      const errData: ErrorResponse = err.response?.data;
-      if (errData) setError(`${errData.message}${errData.details ? ` - ${errData.details}` : ''}`);
-      else setError('添加异常原因失败');
+      showErrorWithCode(err, '添加异常原因失败');
     }
   };
 
@@ -175,9 +181,7 @@ export default function OrderDetailPage() {
       showSuccess('整改跟踪添加成功');
       fetchDetail();
     } catch (err: any) {
-      const errData: ErrorResponse = err.response?.data;
-      if (errData) setError(`${errData.message}${errData.details ? ` - ${errData.details}` : ''}`);
-      else setError('添加整改跟踪失败');
+      showErrorWithCode(err, '添加整改跟踪失败');
     }
   };
 
@@ -201,9 +205,7 @@ export default function OrderDetailPage() {
       showSuccess('附件上传成功');
       fetchDetail();
     } catch (err: any) {
-      const errData: ErrorResponse = err.response?.data;
-      if (errData) setError(`${errData.message}${errData.details ? ` - ${errData.details}` : ''}`);
-      else setError('上传附件失败');
+      showErrorWithCode(err, '上传附件失败');
     }
   };
 
@@ -352,7 +354,7 @@ export default function OrderDetailPage() {
                             <p className="text-xs text-gray-400 mt-2">记录人：{record.created_by} · {record.created_at}</p>
                           </div>
                           {canAddRecord() && (
-                            <button className="text-xs text-primary-600 hover:underline ml-4" onClick={() => { setAttachmentRecordId(record.id); setAttachmentTrackingId(0); setAttachmentEvidenceType('inspection_material'); setShowAttachmentModal(true); }}>📎 附件</button>
+                            <button className="text-xs text-primary-600 hover:underline ml-4" onClick={() => { setAttachmentRecordId(record.id); setAttachmentTrackingId(0); setAttachmentRecordType('inspection'); setAttachmentEvidenceType('inspection_material'); setShowAttachmentModal(true); }}>📎 附件</button>
                           )}
                         </div>
                         {recAtts.length > 0 && (
@@ -402,7 +404,11 @@ export default function OrderDetailPage() {
                               </div>
                             )}
                             {canAddRecord() && (
-                              <button className="mt-2 text-xs text-orange-600 hover:underline" onClick={() => { setCauseRecordId(record.id); setShowCauseModal(true); }}>+ 添加异常原因</button>
+                              <div className="mt-2 flex items-center space-x-3">
+                                <button className="text-xs text-orange-600 hover:underline" onClick={() => { setCauseRecordId(record.id); setShowCauseModal(true); }}>+ 添加异常原因</button>
+                                <button className="text-xs text-blue-600 hover:underline" onClick={() => { setTrackingRecordId(record.id); setShowTrackingModal(true); }}>+ 整改跟踪</button>
+                                <button className="text-xs text-primary-600 hover:underline" onClick={() => { setAttachmentRecordId(record.id); setAttachmentTrackingId(0); setAttachmentRecordType('exception'); setAttachmentEvidenceType('before_repair'); setShowAttachmentModal(true); }}>📎 附件</button>
+                              </div>
                             )}
 
                             {recAtts.length > 0 && (
@@ -453,7 +459,7 @@ export default function OrderDetailPage() {
                                 </div>
                               )}
                               {canAddRecord() && tracking.evidence_provided < tracking.evidence_required && (
-                                <button className="mt-2 text-xs text-blue-600 hover:underline" onClick={() => { setAttachmentTrackingId(tracking.id); setAttachmentRecordId(tracking.record_id); setAttachmentEvidenceType('after_repair'); setShowAttachmentModal(true); }}>📎 上传整改证据</button>
+                                <button className="mt-2 text-xs text-blue-600 hover:underline" onClick={() => { setAttachmentTrackingId(tracking.id); setAttachmentRecordId(tracking.record_id); setAttachmentRecordType('exception'); setAttachmentEvidenceType('after_repair'); setShowAttachmentModal(true); }}>📎 上传整改证据</button>
                               )}
                             </div>
                           </div>
@@ -485,8 +491,7 @@ export default function OrderDetailPage() {
                           </div>
                           {canAddRecord() && (
                             <div className="flex flex-col space-y-1 ml-4">
-                              <button className="text-xs text-green-600 hover:underline" onClick={() => { setTrackingRecordId(record.id); setShowTrackingModal(true); }}>+ 整改步骤</button>
-                              <button className="text-xs text-primary-600 hover:underline" onClick={() => { setAttachmentRecordId(record.id); setAttachmentTrackingId(0); setAttachmentEvidenceType('rectification_report'); setShowAttachmentModal(true); }}>📎 附件</button>
+                              <button className="text-xs text-primary-600 hover:underline" onClick={() => { setAttachmentRecordId(record.id); setAttachmentTrackingId(0); setAttachmentRecordType('rectification'); setAttachmentEvidenceType('rectification_report'); setShowAttachmentModal(true); }}>📎 附件</button>
                             </div>
                           )}
                         </div>
@@ -503,7 +508,7 @@ export default function OrderDetailPage() {
         <div className="card">
           <div className="card-header flex items-center justify-between">
             <h3 className="font-semibold">附件证据总览</h3>
-            {canAddRecord() && <button className="btn btn-secondary text-sm" onClick={() => { setAttachmentRecordId(0); setAttachmentTrackingId(0); setAttachmentEvidenceType(''); setShowAttachmentModal(true); }}>+ 上传附件</button>}
+            {canAddRecord() && <button className="btn btn-secondary text-sm" onClick={() => { setAttachmentRecordId(0); setAttachmentTrackingId(0); setAttachmentRecordType(''); setAttachmentEvidenceType(''); setShowAttachmentModal(true); }}>+ 上传附件</button>}
           </div>
           <div className="card-body">
             {detail.attachments.length === 0 ? (
@@ -679,14 +684,37 @@ export default function OrderDetailPage() {
             <div className="card-header"><h3 className="text-lg font-semibold">上传附件证据</h3></div>
             <div className="card-body space-y-4">
               <div><label className="label">文件名 *</label><input type="text" className="input" value={attachmentFileName} onChange={(e) => setAttachmentFileName(e.target.value)} placeholder="例如：整改前照片.jpg、验收报告.pdf" /></div>
-              <div><label className="label">证据类型</label><select className="select" value={attachmentEvidenceType} onChange={(e) => setAttachmentEvidenceType(e.target.value)}>
-                <option value="">通用附件</option>
-                <option value="inspection_material">巡检材料</option>
-                <option value="before_repair">整改前照片</option>
-                <option value="after_repair">整改后照片</option>
-                <option value="rectification_report">整改报告</option>
-                <option value="acceptance">验收报告</option>
-              </select></div>
+              <div>
+                <label className="label">证据类型</label>
+                <select className="select" value={attachmentEvidenceType} onChange={(e) => setAttachmentEvidenceType(e.target.value)}>
+                  <option value="">通用附件</option>
+                  {attachmentRecordType === 'inspection' && <option value="inspection_material">巡检材料</option>}
+                  {attachmentRecordType === 'exception' && (
+                    <>
+                      <option value="before_repair">整改前照片</option>
+                      <option value="after_repair">整改后照片</option>
+                      <option value="rectification_report">整改报告</option>
+                      <option value="acceptance">验收报告</option>
+                    </>
+                  )}
+                  {attachmentRecordType === 'rectification' && (
+                    <>
+                      <option value="rectification_report">整改报告</option>
+                      <option value="acceptance">验收报告</option>
+                    </>
+                  )}
+                  {!attachmentRecordType && (
+                    <>
+                      <option value="inspection_material">巡检材料</option>
+                      <option value="before_repair">整改前照片</option>
+                      <option value="after_repair">整改后照片</option>
+                      <option value="rectification_report">整改报告</option>
+                      <option value="acceptance">验收报告</option>
+                    </>
+                  )}
+                </select>
+              </div>
+              {attachmentRecordType && <div className="p-2 bg-blue-50 rounded text-sm text-blue-700">当前关联记录类型：{attachmentRecordType === 'inspection' ? '巡检' : attachmentRecordType === 'exception' ? '异常' : '整改'}，证据类型须匹配</div>}
               {attachmentRecordId > 0 && <div className="p-2 bg-gray-50 rounded text-sm text-gray-600">关联记录ID: {attachmentRecordId}</div>}
               {attachmentTrackingId > 0 && <div className="p-2 bg-blue-50 rounded text-sm text-blue-600">关联整改跟踪ID: {attachmentTrackingId}</div>}
               <div className="flex justify-end space-x-3 pt-4">

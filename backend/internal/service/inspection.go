@@ -1135,10 +1135,16 @@ func AddRectificationTracking(req *models.RectificationTrackingCreateRequest, us
 		return nil, NewError("PERMISSION_DENIED", "无权限添加整改跟踪", "只有创建人或当前处理人可以添加")
 	}
 
-	var recordExists bool
-	err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordExists)
-	if err != nil || !recordExists {
+	var recordType string
+	err = database.DB.QueryRow(`SELECT record_type FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordType)
+	if err == sql.ErrNoRows {
 		return nil, NewError("INVALID_RECORD", "巡检记录不存在或不属于该单据", fmt.Sprintf("记录ID: %d", req.RecordID))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if recordType != "exception" {
+		return nil, NewError("INVALID_RECORD_TYPE", "整改跟踪只能关联异常记录", fmt.Sprintf("记录ID %d 的类型为 %s，需要 exception", req.RecordID, recordType))
 	}
 
 	tx, err := database.DB.Begin()
@@ -1190,25 +1196,46 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 		return nil, NewError("PERMISSION_DENIED", "无权限上传附件", "只有创建人或当前处理人可以上传")
 	}
 
+	var recordType string
 	if req.RecordID > 0 {
-		var exists bool
-		err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&exists)
+		err = database.DB.QueryRow(`SELECT record_type FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordType)
+		if err == sql.ErrNoRows {
+			return nil, NewError("INVALID_RECORD", "关联记录不存在或不属于该单据", fmt.Sprintf("记录ID: %d", req.RecordID))
+		}
 		if err != nil {
 			return nil, err
 		}
-		if !exists {
-			return nil, NewError("INVALID_RECORD", "关联记录不存在或不属于该单据", fmt.Sprintf("记录ID: %d", req.RecordID))
+
+		switch req.EvidenceType {
+		case "inspection_material":
+			if recordType != "inspection" {
+				return nil, NewError("INVALID_RECORD_TYPE", "巡检材料只能关联巡检记录", fmt.Sprintf("记录ID %d 的类型为 %s，需要 inspection", req.RecordID, recordType))
+			}
+		case "before_repair", "after_repair":
+			if recordType != "exception" {
+				return nil, NewError("INVALID_RECORD_TYPE", "整改前后照片只能关联异常记录", fmt.Sprintf("记录ID %d 的类型为 %s，需要 exception", req.RecordID, recordType))
+			}
+		case "rectification_report", "acceptance":
+			if recordType != "rectification" && recordType != "exception" {
+				return nil, NewError("INVALID_RECORD_TYPE", "整改报告/验收报告只能关联整改或异常记录", fmt.Sprintf("记录ID %d 的类型为 %s，需要 rectification 或 exception", req.RecordID, recordType))
+			}
 		}
 	}
 
 	if req.TrackingID > 0 {
-		var exists bool
-		err = database.DB.QueryRow(`SELECT COUNT(*) > 0 FROM rectification_trackings WHERE id = ? AND order_id = ?`, req.TrackingID, req.OrderID).Scan(&exists)
+		var trackingRecordID int
+		err = database.DB.QueryRow(`SELECT record_id FROM rectification_trackings WHERE id = ? AND order_id = ?`, req.TrackingID, req.OrderID).Scan(&trackingRecordID)
+		if err == sql.ErrNoRows {
+			return nil, NewError("INVALID_TRACKING", "关联整改跟踪不存在或不属于该单据", fmt.Sprintf("跟踪ID: %d", req.TrackingID))
+		}
 		if err != nil {
 			return nil, err
 		}
-		if !exists {
-			return nil, NewError("INVALID_TRACKING", "关联整改跟踪不存在或不属于该单据", fmt.Sprintf("跟踪ID: %d", req.TrackingID))
+		if req.RecordID > 0 && trackingRecordID != req.RecordID {
+			return nil, NewError("TRACKING_RECORD_MISMATCH", "整改跟踪与记录不匹配", fmt.Sprintf("跟踪ID %d 属于记录ID %d，请求记录ID %d", req.TrackingID, trackingRecordID, req.RecordID))
+		}
+		if req.RecordID == 0 {
+			req.RecordID = trackingRecordID
 		}
 	}
 

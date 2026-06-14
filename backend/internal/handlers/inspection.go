@@ -365,7 +365,7 @@ func (h *InspectionHandler) AddRectificationTracking(c echo.Context) error {
 				status = http.StatusNotFound
 			case "PERMISSION_DENIED":
 				status = http.StatusForbidden
-			case "INVALID_RECORD":
+			case "INVALID_RECORD", "INVALID_RECORD_TYPE":
 				status = http.StatusBadRequest
 			}
 			return c.JSON(status, models.ErrorResponse{
@@ -410,7 +410,7 @@ func (h *InspectionHandler) AddAttachment(c echo.Context) error {
 				status = http.StatusNotFound
 			case "PERMISSION_DENIED":
 				status = http.StatusForbidden
-			case "INVALID_RECORD", "INVALID_TRACKING":
+			case "INVALID_RECORD", "INVALID_TRACKING", "INVALID_RECORD_TYPE", "TRACKING_RECORD_MISMATCH":
 				status = http.StatusBadRequest
 			}
 			return c.JSON(status, models.ErrorResponse{
