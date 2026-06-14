@@ -340,6 +340,11 @@ export interface BatchPassData {
   remark?: string;
 }
 
+export interface BatchReviewData {
+  recordIds: number[];
+  remark?: string;
+}
+
 export interface BatchRejectData {
   recordIds: number[];
   exceptionType: string;

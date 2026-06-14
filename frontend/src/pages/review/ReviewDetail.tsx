@@ -28,7 +28,6 @@ import type {
   HarvestRecord,
   HarvestStatus,
   ProcessingLog,
-  Attachment,
   AuditNote,
   ExceptionReason,
   ExceptionTypeEnum,
@@ -43,10 +42,13 @@ import {
   getHarvestLogs,
   getAuditNotes,
   reviewHarvest,
-  rejectHarvest,
+  reviewRejectHarvest,
   getExceptionReasons,
 } from '@/api/harvest';
 import EvidenceUploader from '@/components/EvidenceUploader';
+import ExceptionReasonSelector, {
+  type ExceptionReasonFormValues,
+} from '@/components/ExceptionReasonSelector';
 import { useUserStore } from '@/store/userStore';
 import dayjs from 'dayjs';
 
@@ -63,7 +65,9 @@ const ReviewDetail = () => {
   const [exceptionReasons, setExceptionReasons] = useState<ExceptionReason[]>([]);
   const [loading, setLoading] = useState(false);
   const [returnModalVisible, setReturnModalVisible] = useState(false);
-  const [returnForm] = Form.useForm();
+  const [passModalVisible, setPassModalVisible] = useState(false);
+  const [passForm] = Form.useForm();
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (id) {
@@ -114,54 +118,82 @@ const ReviewDetail = () => {
     }
   };
 
-  const handlePass = () => {
-    Modal.confirm({
-      title: '确认复核通过',
-      content: '确定复核通过这条采收记录吗？',
-      onOk: async () => {
-        try {
-          await reviewHarvest(Number(id), '复核通过');
-          message.success('复核通过');
-          loadDetail();
-          loadLogs();
-        } catch (error) {
-          console.error('复核通过失败:', error);
-        }
-      },
-    });
+  const handlePassClick = () => {
+    passForm.resetFields();
+    setPassModalVisible(true);
   };
 
-  const handleReturn = () => {
+  const handlePassConfirm = async () => {
+    try {
+      const values = await passForm.validateFields();
+      setSubmitting(true);
+      await reviewHarvest(Number(id), values.remark);
+      message.success('复核通过');
+      setPassModalVisible(false);
+      loadDetail();
+      loadLogs();
+    } catch (error) {
+      if ((error as any)?.errorFields) {
+        return;
+      }
+      console.error('复核通过失败:', error);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReturnClick = () => {
     setReturnModalVisible(true);
   };
 
-  const handleReturnConfirm = async () => {
+  const handleReturnConfirm = async (values: ExceptionReasonFormValues) => {
+    setSubmitting(true);
     try {
-      const values = await returnForm.validateFields();
-      await rejectHarvest(Number(id), 'OTHER', '复核退回', values.remark);
+      await reviewRejectHarvest(
+        Number(id),
+        values.exceptionType,
+        values.reason,
+        values.remark
+      );
       message.success('已退回');
       setReturnModalVisible(false);
-      returnForm.resetFields();
       loadDetail();
       loadLogs();
       loadExceptionReasons();
     } catch (error) {
       console.error('退回失败:', error);
+    } finally {
+      setSubmitting(false);
     }
+  };
+
+  const getExceptionTypeColor = (type: ExceptionTypeEnum): string => {
+    const colorMap: Record<string, string> = {
+      LACK_OF_MATERIAL: 'red',
+      OVERDUE: 'orange',
+      QUALITY: 'red',
+      MATERIAL: 'orange',
+      TIME: 'orange',
+      STATUS_CONFLICT: 'red',
+      OTHER: 'default',
+    };
+    return colorMap[type] || 'default';
   };
 
   const exceptionReasonColumns: ColumnsType<ExceptionReason> = [
     {
-      title: '异常类型',
+      title: '类型',
       dataIndex: 'type',
       key: 'type',
       width: 120,
       render: (val: ExceptionTypeEnum) => (
-        <Tag color="red">{ExceptionTypeLabelMap[val] || val}</Tag>
+        <Tag color={getExceptionTypeColor(val)}>
+          {ExceptionTypeLabelMap[val] || val}
+        </Tag>
       ),
     },
     {
-      title: '原因描述',
+      title: '原因',
       dataIndex: 'reason',
       key: 'reason',
     },
@@ -179,13 +211,47 @@ const ReviewDetail = () => {
       render: (val) => val || '-',
     },
     {
-      title: '记录时间',
+      title: '时间',
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 160,
       render: (val) => dayjs(val).format('YYYY-MM-DD HH:mm:ss'),
     },
   ];
+
+  const renderProcessingLogItem = (record: ProcessingLog) => {
+    const fromStatus = record.fromStatus
+      ? HarvestStatusMap[record.fromStatus as HarvestStatus] || record.fromStatus
+      : '-';
+    const toStatus = HarvestStatusMap[record.toStatus as HarvestStatus] || record.toStatus;
+
+    return (
+      <div>
+        <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
+          {record.action}
+        </p>
+        <p style={{ color: '#666', marginBottom: 4 }}>
+          操作人：{record.operatorName}
+        </p>
+        {record.fromStatus && (
+          <p style={{ color: '#999', marginBottom: 4 }}>
+            状态变更：{fromStatus} → {toStatus}
+          </p>
+        )}
+        {record.remark && (
+          <p style={{ color: '#999', marginBottom: 4 }}>备注：{record.remark}</p>
+        )}
+        {record.evidenceIds && record.evidenceIds.length > 0 && (
+          <p style={{ color: '#1890ff', marginBottom: 4 }}>
+            关联证据 {record.evidenceIds.length} 个
+          </p>
+        )}
+        <p style={{ color: '#999', fontSize: 12 }}>
+          {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+        </p>
+      </div>
+    );
+  };
 
   if (!detail) return null;
 
@@ -205,10 +271,18 @@ const ReviewDetail = () => {
           <Space>
             {canOperate && (
               <>
-                <Button type="primary" icon={<CheckOutlined />} onClick={handlePass}>
+                <Button
+                  type="primary"
+                  icon={<CheckOutlined />}
+                  onClick={handlePassClick}
+                >
                   复核通过
                 </Button>
-                <Button danger icon={<RollbackOutlined />} onClick={handleReturn}>
+                <Button
+                  danger
+                  icon={<RollbackOutlined />}
+                  onClick={handleReturnClick}
+                >
                   退回
                 </Button>
               </>
@@ -249,37 +323,18 @@ const ReviewDetail = () => {
 
         <Tabs defaultActiveKey="records">
           <TabPane tab="处理记录" key="records">
-            <Timeline
-              items={logs.map((record) => ({
-                color: 'blue',
-                children: (
-                  <div>
-                    <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
-                      {record.action}
-                    </p>
-                    <p style={{ color: '#666', marginBottom: 4 }}>
-                      {record.operatorName}
-                    </p>
-                    {record.fromStatus && (
-                      <p style={{ color: '#999', marginBottom: 4 }}>
-                        状态：{record.fromStatus} → {record.toStatus}
-                      </p>
-                    )}
-                    {record.remark && (
-                      <p style={{ color: '#999' }}>备注：{record.remark}</p>
-                    )}
-                    {record.evidenceIds && record.evidenceIds.length > 0 && (
-                      <p style={{ color: '#999' }}>
-                        关联证据ID：{record.evidenceIds.join(', ')}
-                      </p>
-                    )}
-                    <p style={{ color: '#999', fontSize: 12 }}>
-                      {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
-                    </p>
-                  </div>
-                ),
-              }))}
-            />
+            {logs.length > 0 ? (
+              <Timeline
+                items={logs.map((record) => ({
+                  color: 'blue',
+                  children: renderProcessingLogItem(record),
+                }))}
+              />
+            ) : (
+              <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>
+                暂无处理记录
+              </div>
+            )}
           </TabPane>
           <TabPane
             tab={
@@ -346,27 +401,39 @@ const ReviewDetail = () => {
       </Card>
 
       <Modal
-        title="退回"
-        open={returnModalVisible}
-        onOk={handleReturnConfirm}
-        onCancel={() => {
-          setReturnModalVisible(false);
-          returnForm.resetFields();
-        }}
-        okText="确认退回"
+        title="复核通过确认"
+        open={passModalVisible}
+        onOk={handlePassConfirm}
+        onCancel={() => setPassModalVisible(false)}
+        okText="确认复核通过"
         cancelText="取消"
+        confirmLoading={submitting}
         width={500}
       >
-        <Form form={returnForm} layout="vertical">
+        <Form form={passForm} layout="vertical">
           <Form.Item
-            label="退回原因"
+            label="复核备注"
             name="remark"
-            rules={[{ required: true, message: '请填写退回原因' }]}
+            rules={[{ max: 200, message: '备注不能超过200个字符' }]}
           >
-            <TextArea rows={4} placeholder="请详细说明退回原因" />
+            <TextArea
+              rows={3}
+              placeholder="请填写复核备注（选填）"
+              showCount
+              maxLength={200}
+            />
           </Form.Item>
         </Form>
       </Modal>
+
+      <ExceptionReasonSelector
+        open={returnModalVisible}
+        title="复核退回"
+        okText="确认退回"
+        onOk={handleReturnConfirm}
+        onCancel={() => setReturnModalVisible(false)}
+        confirmLoading={submitting}
+      />
     </div>
   );
 };

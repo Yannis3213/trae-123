@@ -7,18 +7,32 @@ import {
   Tag,
   Card,
   Space,
-  Checkbox,
   Modal,
   Form,
   message,
+  Descriptions,
 } from 'antd';
 import { SearchOutlined, EyeOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
-import type { HarvestRecord, HarvestStatus } from '@/types';
-import { HarvestStatusMap, HarvestStatusColor } from '@/types';
-import { getHarvestList, reviewHarvest, rejectHarvest } from '@/api/harvest';
-import { batchChangeStatus } from '@/api/import';
+import type {
+  HarvestRecord,
+  HarvestStatus,
+  BatchOperationResult,
+} from '@/types';
+import {
+  HarvestStatusMap,
+  HarvestStatusColor,
+} from '@/types';
+import {
+  getHarvestList,
+  batchReview,
+  batchReviewReject,
+} from '@/api/harvest';
+import ExceptionReasonSelector, {
+  type ExceptionReasonFormValues,
+} from '@/components/ExceptionReasonSelector';
+import dayjs from 'dayjs';
 
 const { Search } = Input;
 const { TabPane } = Tabs;
@@ -32,10 +46,12 @@ const ReviewList = () => {
   const [keyword, setKeyword] = useState('');
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
-  const [returnModalVisible, setReturnModalVisible] = useState(false);
-  const [returnForm] = Form.useForm();
-  const [batchModalVisible, setBatchModalVisible] = useState(false);
-  const [batchType, setBatchType] = useState('');
+  const [batchPassModalVisible, setBatchPassModalVisible] = useState(false);
+  const [batchReturnModalVisible, setBatchReturnModalVisible] = useState(false);
+  const [resultModalVisible, setResultModalVisible] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchOperationResult | null>(null);
+  const [batchPassForm] = Form.useForm();
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -56,7 +72,7 @@ const ReviewList = () => {
       });
       let list = result.list;
       if (activeTab === 'reviewed') {
-        list = list.filter(item => item.status === 'REVIEWED' || item.status === 'ARCHIVED');
+        list = list.filter((item) => item.status === 'REVIEWED' || item.status === 'ARCHIVED');
       }
       setData(list);
       setPagination((prev) => ({ ...prev, total: result.total }));
@@ -65,6 +81,17 @@ const ReviewList = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const isAbnormalStatus = (status: HarvestStatus): boolean => {
+    return ['LACK_OF_MATERIAL', 'OVERDUE', 'RETURNED'].includes(status);
+  };
+
+  const getStatusTagColor = (status: HarvestStatus): string => {
+    if (isAbnormalStatus(status)) {
+      return status === 'OVERDUE' ? 'orange' : 'red';
+    }
+    return HarvestStatusColor[status];
   };
 
   const columns: ColumnsType<HarvestRecord> = [
@@ -117,7 +144,15 @@ const ReviewList = () => {
       key: 'status',
       width: 110,
       render: (val: HarvestStatus) => (
-        <Tag color={HarvestStatusColor[val]}>{HarvestStatusMap[val]}</Tag>
+        <Tag
+          color={getStatusTagColor(val)}
+          style={{
+            fontWeight: isAbnormalStatus(val) ? 'bold' : 'normal',
+          }}
+        >
+          {isAbnormalStatus(val) && '⚠️ '}
+          {HarvestStatusMap[val]}
+        </Tag>
       ),
     },
     {
@@ -127,7 +162,12 @@ const ReviewList = () => {
       fixed: 'right',
       render: (_, record) => (
         <Space size="small">
-          <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => navigate(`/review/${record.id}`)}>
+          <Button
+            type="link"
+            size="small"
+            icon={<EyeOutlined />}
+            onClick={() => navigate(`/review/${record.id}`)}
+          >
             详情
           </Button>
         </Space>
@@ -140,8 +180,32 @@ const ReviewList = () => {
       message.warning('请先选择记录');
       return;
     }
-    setBatchType('pass');
-    setBatchModalVisible(true);
+    batchPassForm.resetFields();
+    setBatchPassModalVisible(true);
+  };
+
+  const handleBatchPassConfirm = async () => {
+    try {
+      const values = await batchPassForm.validateFields();
+      const ids = selectedRowKeys.map(Number);
+      setSubmitting(true);
+      const result = await batchReview({
+        recordIds: ids,
+        remark: values.remark,
+      });
+      setBatchResult(result);
+      setBatchPassModalVisible(false);
+      setResultModalVisible(true);
+      setSelectedRowKeys([]);
+      loadData();
+    } catch (error) {
+      if ((error as any)?.errorFields) {
+        return;
+      }
+      console.error('批量复核通过失败:', error);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleBatchReturn = () => {
@@ -149,44 +213,105 @@ const ReviewList = () => {
       message.warning('请先选择记录');
       return;
     }
-    setReturnModalVisible(true);
+    setBatchReturnModalVisible(true);
   };
 
-  const handleBatchConfirm = async () => {
+  const handleBatchReturnConfirm = async (values: ExceptionReasonFormValues) => {
     try {
       const ids = selectedRowKeys.map(Number);
-      await batchChangeStatus(ids, 'REVIEWED', '批量复核通过');
-      message.success(`批量复核通过成功：${selectedRowKeys.length} 条记录`);
-      setBatchModalVisible(false);
+      setSubmitting(true);
+      const result = await batchReviewReject({
+        recordIds: ids,
+        exceptionType: values.exceptionType,
+        reason: values.reason,
+        remark: values.remark,
+      });
+      setBatchResult(result);
+      setBatchReturnModalVisible(false);
+      setResultModalVisible(true);
       setSelectedRowKeys([]);
       loadData();
     } catch (error) {
-      console.error('批量操作失败:', error);
-    }
-  };
-
-  const handleReturnConfirm = async () => {
-    try {
-      const values = await returnForm.validateFields();
-      const ids = selectedRowKeys.map(Number);
-      if (ids.length === 1) {
-        await rejectHarvest(ids[0], 'OTHER', '复核退回', values.remark);
-      } else {
-        await batchChangeStatus(ids, 'RETURNED', values.remark);
-      }
-      message.success('退回成功');
-      setReturnModalVisible(false);
-      returnForm.resetFields();
-      setSelectedRowKeys([]);
-      loadData();
-    } catch (error) {
-      console.error('退回失败:', error);
+      console.error('批量退回失败:', error);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const rowSelection = {
     selectedRowKeys,
     onChange: (keys) => setSelectedRowKeys(keys),
+    getCheckboxProps: (record: HarvestRecord) => ({
+      disabled: record.status !== 'PASSED',
+    }),
+  };
+
+  const renderResultDetail = () => {
+    if (!batchResult) return null;
+
+    return (
+      <div>
+        <Descriptions bordered column={2} size="small" style={{ marginBottom: 16 }}>
+          <Descriptions.Item label="总记录数">{batchResult.total}</Descriptions.Item>
+          <Descriptions.Item label="成功数量">
+            <span style={{ color: '#52c41a', fontWeight: 'bold' }}>
+              {batchResult.successCount}
+            </span>
+          </Descriptions.Item>
+          <Descriptions.Item label="失败数量">
+            <span style={{ color: '#ff4d4f', fontWeight: 'bold' }}>
+              {batchResult.failCount}
+            </span>
+          </Descriptions.Item>
+          <Descriptions.Item label="成功率">
+            {batchResult.total > 0
+              ? ((batchResult.successCount / batchResult.total) * 100).toFixed(1) + '%'
+              : '-'}
+          </Descriptions.Item>
+        </Descriptions>
+
+        <div style={{ maxHeight: 400, overflowY: 'auto' }}>
+          {batchResult.results.map((item, index) => (
+            <Card
+              key={index}
+              size="small"
+              style={{
+                marginBottom: 8,
+                borderLeft: `4px solid ${item.success ? '#52c41a' : '#ff4d4f'}`,
+              }}
+            >
+              <Space direction="vertical" size="small" style={{ width: '100%' }}>
+                <Space>
+                  <Tag color={item.success ? 'green' : 'red'}>
+                    {item.success ? '成功' : '失败'}
+                  </Tag>
+                  <span style={{ fontWeight: 'bold' }}>
+                    记录ID: {item.recordId}
+                  </span>
+                </Space>
+                {item.fromStatus && item.toStatus && (
+                  <span style={{ color: '#666', fontSize: 12 }}>
+                    状态变更: {HarvestStatusMap[item.fromStatus as HarvestStatus] || item.fromStatus}{' '}
+                    →{' '}
+                    {HarvestStatusMap[item.toStatus as HarvestStatus] || item.toStatus}
+                  </span>
+                )}
+                {item.message && (
+                  <span
+                    style={{
+                      color: item.success ? '#52c41a' : '#ff4d4f',
+                      fontSize: 12,
+                    }}
+                  >
+                    {item.message}
+                  </span>
+                )}
+              </Space>
+            </Card>
+          ))}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -230,7 +355,8 @@ const ReviewList = () => {
                 ...pagination,
                 showSizeChanger: true,
                 showTotal: (total) => `共 ${total} 条记录`,
-                onChange: (page, pageSize) => setPagination({ ...pagination, current: page, pageSize }),
+                onChange: (page, pageSize) =>
+                  setPagination({ ...pagination, current: page, pageSize }),
               }}
               scroll={{ x: 1000 }}
             />
@@ -245,7 +371,8 @@ const ReviewList = () => {
                 ...pagination,
                 showSizeChanger: true,
                 showTotal: (total) => `共 ${total} 条记录`,
-                onChange: (page, pageSize) => setPagination({ ...pagination, current: page, pageSize }),
+                onChange: (page, pageSize) =>
+                  setPagination({ ...pagination, current: page, pageSize }),
               }}
               scroll={{ x: 1000 }}
             />
@@ -255,35 +382,52 @@ const ReviewList = () => {
 
       <Modal
         title="批量复核通过"
-        open={batchModalVisible}
-        onOk={handleBatchConfirm}
-        onCancel={() => setBatchModalVisible(false)}
+        open={batchPassModalVisible}
+        onOk={handleBatchPassConfirm}
+        onCancel={() => setBatchPassModalVisible(false)}
         okText="确认"
         cancelText="取消"
+        confirmLoading={submitting}
+        width={500}
       >
-        <p>确定要对选中的 {selectedRowKeys.length} 条记录执行复核通过操作吗？</p>
-      </Modal>
-
-      <Modal
-        title="退回"
-        open={returnModalVisible}
-        onOk={handleReturnConfirm}
-        onCancel={() => {
-          setReturnModalVisible(false);
-          returnForm.resetFields();
-        }}
-        okText="确认退回"
-        cancelText="取消"
-      >
-        <Form form={returnForm} layout="vertical">
+        <p style={{ marginBottom: 16 }}>
+          确定要对选中的 <strong>{selectedRowKeys.length}</strong> 条记录执行复核通过操作吗？
+        </p>
+        <Form form={batchPassForm} layout="vertical">
           <Form.Item
-            label="退回原因"
+            label="复核备注"
             name="remark"
-            rules={[{ required: true, message: '请填写退回原因' }]}
+            rules={[{ max: 200, message: '备注不能超过200个字符' }]}
           >
-            <TextArea rows={4} placeholder="请详细说明退回原因" />
+            <TextArea
+              rows={3}
+              placeholder="请填写复核备注（选填）"
+              showCount
+              maxLength={200}
+            />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <ExceptionReasonSelector
+        open={batchReturnModalVisible}
+        title="批量退回"
+        okText="确认退回"
+        onOk={handleBatchReturnConfirm}
+        onCancel={() => setBatchReturnModalVisible(false)}
+        confirmLoading={submitting}
+      />
+
+      <Modal
+        title="批量操作结果"
+        open={resultModalVisible}
+        onOk={() => setResultModalVisible(false)}
+        onCancel={() => setResultModalVisible(false)}
+        okText="确定"
+        cancelButtonProps={{ style: { display: 'none' } }}
+        width={600}
+      >
+        {renderResultDetail()}
       </Modal>
     </div>
   );

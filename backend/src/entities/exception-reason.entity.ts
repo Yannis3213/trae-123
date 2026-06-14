@@ -45,6 +45,12 @@ export class ExceptionReason {
   @Column()
   operatorId: number;
 
+  @Column({ nullable: true })
+  operatorName?: string;
+
+  @Column({ type: 'text', nullable: true })
+  remark?: string;
+
   @CreateDateColumn()
   createdAt: Date;
 }

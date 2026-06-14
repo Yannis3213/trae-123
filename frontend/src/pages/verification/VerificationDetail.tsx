@@ -28,7 +28,6 @@ import type {
   HarvestRecord,
   HarvestStatus,
   ProcessingLog,
-  Attachment,
   AuditNote,
   ExceptionReason,
   ExceptionTypeEnum,
@@ -222,18 +221,33 @@ const VerificationDetail = () => {
     }
   };
 
+  const getExceptionTypeColor = (type: ExceptionTypeEnum): string => {
+    const colorMap: Record<string, string> = {
+      LACK_OF_MATERIAL: 'red',
+      OVERDUE: 'orange',
+      QUALITY: 'red',
+      MATERIAL: 'orange',
+      TIME: 'orange',
+      STATUS_CONFLICT: 'red',
+      OTHER: 'default',
+    };
+    return colorMap[type] || 'default';
+  };
+
   const exceptionReasonColumns: ColumnsType<ExceptionReason> = [
     {
-      title: '异常类型',
+      title: '类型',
       dataIndex: 'type',
       key: 'type',
       width: 120,
       render: (val: ExceptionTypeEnum) => (
-        <Tag color="red">{ExceptionTypeLabelMap[val] || val}</Tag>
+        <Tag color={getExceptionTypeColor(val)}>
+          {ExceptionTypeLabelMap[val] || val}
+        </Tag>
       ),
     },
     {
-      title: '原因描述',
+      title: '原因',
       dataIndex: 'reason',
       key: 'reason',
     },
@@ -251,13 +265,47 @@ const VerificationDetail = () => {
       render: (val) => val || '-',
     },
     {
-      title: '记录时间',
+      title: '时间',
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 160,
       render: (val) => dayjs(val).format('YYYY-MM-DD HH:mm:ss'),
     },
   ];
+
+  const renderProcessingLogItem = (record: ProcessingLog) => {
+    const fromStatus = record.fromStatus
+      ? HarvestStatusMap[record.fromStatus as HarvestStatus] || record.fromStatus
+      : '-';
+    const toStatus = HarvestStatusMap[record.toStatus as HarvestStatus] || record.toStatus;
+
+    return (
+      <div>
+        <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
+          {record.action}
+        </p>
+        <p style={{ color: '#666', marginBottom: 4 }}>
+          操作人：{record.operatorName}
+        </p>
+        {record.fromStatus && (
+          <p style={{ color: '#999', marginBottom: 4 }}>
+            状态变更：{fromStatus} → {toStatus}
+          </p>
+        )}
+        {record.remark && (
+          <p style={{ color: '#999', marginBottom: 4 }}>备注：{record.remark}</p>
+        )}
+        {record.evidenceIds && record.evidenceIds.length > 0 && (
+          <p style={{ color: '#1890ff', marginBottom: 4 }}>
+            关联证据 {record.evidenceIds.length} 个
+          </p>
+        )}
+        <p style={{ color: '#999', fontSize: 12 }}>
+          {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+        </p>
+      </div>
+    );
+  };
 
   if (!detail) return null;
 
@@ -343,37 +391,18 @@ const VerificationDetail = () => {
 
         <Tabs defaultActiveKey="records">
           <TabPane tab="处理记录" key="records">
-            <Timeline
-              items={logs.map((record) => ({
-                color: 'blue',
-                children: (
-                  <div>
-                    <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
-                      {record.action}
-                    </p>
-                    <p style={{ color: '#666', marginBottom: 4 }}>
-                      {record.operatorName}
-                    </p>
-                    {record.fromStatus && (
-                      <p style={{ color: '#999', marginBottom: 4 }}>
-                        状态：{record.fromStatus} → {record.toStatus}
-                      </p>
-                    )}
-                    {record.remark && (
-                      <p style={{ color: '#999' }}>备注：{record.remark}</p>
-                    )}
-                    {record.evidenceIds && record.evidenceIds.length > 0 && (
-                      <p style={{ color: '#999' }}>
-                        关联证据ID：{record.evidenceIds.join(', ')}
-                      </p>
-                    )}
-                    <p style={{ color: '#999', fontSize: 12 }}>
-                      {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
-                    </p>
-                  </div>
-                ),
-              }))}
-            />
+            {logs.length > 0 ? (
+              <Timeline
+                items={logs.map((record) => ({
+                  color: 'blue',
+                  children: renderProcessingLogItem(record),
+                }))}
+              />
+            ) : (
+              <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>
+                暂无处理记录
+              </div>
+            )}
           </TabPane>
           <TabPane
             tab={

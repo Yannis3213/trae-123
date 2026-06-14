@@ -28,6 +28,7 @@ import { MarkAbnormalDto } from './dto/mark-abnormal.dto';
 import { BatchAcceptDto } from './dto/batch-accept.dto';
 import { BatchPassDto } from './dto/batch-pass.dto';
 import { BatchRejectDto } from './dto/batch-reject.dto';
+import { BatchReviewDto } from './dto/batch-review.dto';
 
 @Injectable()
 export class HarvestService {
@@ -258,6 +259,8 @@ export class HarvestService {
       type: dto.exceptionType,
       reason: dto.reason,
       operatorId: user.id,
+      operatorName: user.name,
+      remark: dto.remark,
     });
     await this.exceptionReasonRepository.save(exceptionReason);
 
@@ -295,6 +298,50 @@ export class HarvestService {
     const updated = await this.harvestRepository.save(record);
 
     await this.createLog(id, '复核通过', fromStatus, updated.status, user.id, user.name, dto.remark || '主任复核通过');
+
+    return updated;
+  }
+
+  async reviewReject(id: number, dto: RejectHarvestDto, user: User) {
+    if (user.role !== UserRole.DIRECTOR) {
+      throw new ForbiddenException('只有合作社主任可以退回');
+    }
+
+    const record = await this.harvestRepository.findOne({ where: { id } });
+    if (!record) {
+      throw new NotFoundException('采收记录不存在');
+    }
+
+    if (record.status !== HarvestStatus.PASSED) {
+      throw new BadRequestException('当前状态不允许复核退回');
+    }
+
+    const fromStatus = record.status;
+    record.status = HarvestStatus.RETURNED;
+    record.currentHandler = record.createdBy;
+    record.version += 1;
+
+    const updated = await this.harvestRepository.save(record);
+
+    const exceptionReason = this.exceptionReasonRepository.create({
+      recordId: id,
+      type: dto.exceptionType,
+      reason: dto.reason,
+      operatorId: user.id,
+      operatorName: user.name,
+      remark: dto.remark,
+    });
+    await this.exceptionReasonRepository.save(exceptionReason);
+
+    await this.createLog(
+      id,
+      '复核退回',
+      fromStatus,
+      updated.status,
+      user.id,
+      user.name,
+      dto.remark || `${ExceptionTypeLabel[dto.exceptionType]}: ${dto.reason}`,
+    );
 
     return updated;
   }
@@ -541,6 +588,8 @@ export class HarvestService {
       type: dto.exceptionType,
       reason: dto.reason,
       operatorId: user.id,
+      operatorName: user.name,
+      remark: dto.remark,
     });
     await this.exceptionReasonRepository.save(exceptionReason);
 
@@ -719,12 +768,137 @@ export class HarvestService {
           type: dto.exceptionType,
           reason: dto.reason,
           operatorId: user.id,
+          operatorName: user.name,
+          remark: dto.remark,
         });
         await this.exceptionReasonRepository.save(exceptionReason);
 
         await this.createLog(
           recordId,
           '批量退回',
+          fromStatus,
+          updated.status,
+          user.id,
+          user.name,
+          dto.remark || `${ExceptionTypeLabel[dto.exceptionType]}: ${dto.reason}`,
+        );
+
+        successCount++;
+        results.push({ recordId, success: true, recordNo: record.recordNo });
+      } catch (e) {
+        failCount++;
+        results.push({ recordId, success: false, message: e.message || '处理失败' });
+      }
+    }
+
+    return {
+      total: dto.recordIds.length,
+      successCount,
+      failCount,
+      results,
+    };
+  }
+
+  async batchReview(dto: BatchReviewDto, user: User) {
+    if (user.role !== UserRole.DIRECTOR) {
+      throw new ForbiddenException('只有合作社主任可以批量复核');
+    }
+
+    const results = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const recordId of dto.recordIds) {
+      try {
+        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        if (!record) {
+          failCount++;
+          results.push({ recordId, success: false, message: '采收记录不存在' });
+          continue;
+        }
+
+        if (record.status !== HarvestStatus.PASSED) {
+          failCount++;
+          results.push({ recordId, success: false, message: '当前状态不允许复核', recordNo: record.recordNo });
+          continue;
+        }
+
+        const fromStatus = record.status;
+        record.status = HarvestStatus.REVIEWED;
+        record.version += 1;
+
+        const updated = await this.harvestRepository.save(record);
+
+        await this.createLog(
+          recordId,
+          '批量复核通过',
+          fromStatus,
+          updated.status,
+          user.id,
+          user.name,
+          dto.remark || '批量复核通过',
+        );
+
+        successCount++;
+        results.push({ recordId, success: true, recordNo: record.recordNo });
+      } catch (e) {
+        failCount++;
+        results.push({ recordId, success: false, message: e.message || '处理失败' });
+      }
+    }
+
+    return {
+      total: dto.recordIds.length,
+      successCount,
+      failCount,
+      results,
+    };
+  }
+
+  async batchReviewReject(dto: BatchRejectDto, user: User) {
+    if (user.role !== UserRole.DIRECTOR) {
+      throw new ForbiddenException('只有合作社主任可以批量复核退回');
+    }
+
+    const results = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const recordId of dto.recordIds) {
+      try {
+        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        if (!record) {
+          failCount++;
+          results.push({ recordId, success: false, message: '采收记录不存在' });
+          continue;
+        }
+
+        if (record.status !== HarvestStatus.PASSED) {
+          failCount++;
+          results.push({ recordId, success: false, message: '当前状态不允许复核退回', recordNo: record.recordNo });
+          continue;
+        }
+
+        const fromStatus = record.status;
+        record.status = HarvestStatus.RETURNED;
+        record.currentHandler = record.createdBy;
+        record.version += 1;
+
+        const updated = await this.harvestRepository.save(record);
+
+        const exceptionReason = this.exceptionReasonRepository.create({
+          recordId,
+          type: dto.exceptionType,
+          reason: dto.reason,
+          operatorId: user.id,
+          operatorName: user.name,
+          remark: dto.remark,
+        });
+        await this.exceptionReasonRepository.save(exceptionReason);
+
+        await this.createLog(
+          recordId,
+          '批量复核退回',
           fromStatus,
           updated.status,
           user.id,

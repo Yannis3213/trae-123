@@ -11,6 +11,8 @@ import {
   Divider,
   message,
   Table,
+  Form,
+  Input,
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -18,6 +20,7 @@ import {
   RedoOutlined,
   PaperClipOutlined,
   ExclamationCircleOutlined,
+  PlusOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
@@ -25,7 +28,6 @@ import type {
   HarvestRecord,
   HarvestStatus,
   ProcessingLog,
-  Attachment,
   AuditNote,
   ExceptionReason,
   ExceptionTypeEnum,
@@ -39,18 +41,19 @@ import {
   getHarvestDetail,
   getHarvestLogs,
   getAuditNotes,
-  acceptHarvest,
-  passHarvest,
-  rejectHarvest,
-  reviewHarvest,
+  addAuditNote,
   resubmitHarvest,
   getExceptionReasons,
 } from '@/api/harvest';
 import EvidenceUploader from '@/components/EvidenceUploader';
+import ExceptionReasonSelector, {
+  type ExceptionReasonFormValues,
+} from '@/components/ExceptionReasonSelector';
 import { useUserStore } from '@/store/userStore';
 import dayjs from 'dayjs';
 
 const { TabPane } = Tabs;
+const { TextArea } = Input;
 
 const HarvestDetail = () => {
   const navigate = useNavigate();
@@ -61,6 +64,10 @@ const HarvestDetail = () => {
   const [auditNotes, setAuditNotes] = useState<AuditNote[]>([]);
   const [exceptionReasons, setExceptionReasons] = useState<ExceptionReason[]>([]);
   const [loading, setLoading] = useState(false);
+  const [resubmitModalVisible, setResubmitModalVisible] = useState(false);
+  const [addNoteForm] = Form.useForm();
+  const [addingNote, setAddingNote] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (id) {
@@ -111,86 +118,71 @@ const HarvestDetail = () => {
     }
   };
 
-  const handleResubmit = async () => {
+  const handleResubmitClick = () => {
+    setResubmitModalVisible(true);
+  };
+
+  const handleResubmitConfirm = async (values: ExceptionReasonFormValues) => {
+    setSubmitting(true);
     try {
-      await resubmitHarvest(Number(id), '重新提交');
+      await resubmitHarvest(Number(id), values.remark);
       message.success('重新提交成功');
+      setResubmitModalVisible(false);
       loadDetail();
       loadLogs();
+      loadExceptionReasons();
     } catch (error) {
       console.error('重新提交失败:', error);
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleAccept = async () => {
+  const handleAddNote = async () => {
     try {
-      await acceptHarvest(Number(id));
-      message.success('接单成功');
-      loadDetail();
-      loadLogs();
+      const values = await addNoteForm.validateFields();
+      setAddingNote(true);
+      await addAuditNote(Number(id), values.note);
+      message.success('备注添加成功');
+      addNoteForm.resetFields();
+      loadAuditNotes();
     } catch (error) {
-      console.error('接单失败:', error);
+      if ((error as any)?.errorFields) {
+        return;
+      }
+      console.error('添加备注失败:', error);
+    } finally {
+      setAddingNote(false);
     }
   };
 
-  const handlePass = async () => {
-    try {
-      await passHarvest(Number(id), [], '验收通过');
-      message.success('验收通过');
-      loadDetail();
-      loadLogs();
-    } catch (error) {
-      console.error('验收通过失败:', error);
-    }
-  };
-
-  const handleReturn = async () => {
-    try {
-      await rejectHarvest(Number(id), 'OTHER', '退回补正', '请补充材料');
-      message.success('已退回');
-      loadDetail();
-      loadLogs();
-      loadExceptionReasons();
-    } catch (error) {
-      console.error('退回失败:', error);
-    }
-  };
-
-  const handleReviewPass = async () => {
-    try {
-      await reviewHarvest(Number(id), '复核通过');
-      message.success('复核通过');
-      loadDetail();
-      loadLogs();
-    } catch (error) {
-      console.error('复核通过失败:', error);
-    }
-  };
-
-  const handleReviewReturn = async () => {
-    try {
-      await rejectHarvest(Number(id), 'OTHER', '复核退回', '请重新核查');
-      message.success('已退回');
-      loadDetail();
-      loadLogs();
-      loadExceptionReasons();
-    } catch (error) {
-      console.error('复核退回失败:', error);
-    }
+  const getExceptionTypeColor = (type: ExceptionTypeEnum): string => {
+    const colorMap: Record<string, string> = {
+      LACK_OF_MATERIAL: 'red',
+      OVERDUE: 'orange',
+      QUALITY: 'red',
+      MATERIAL: 'orange',
+      TIME: 'orange',
+      STATUS_CONFLICT: 'red',
+      OTHER: 'default',
+    };
+    return colorMap[type] || 'default';
   };
 
   const exceptionReasonColumns: ColumnsType<ExceptionReason> = [
     {
-      title: '异常类型',
+      title: '类型',
       dataIndex: 'type',
       key: 'type',
       width: 120,
       render: (val: ExceptionTypeEnum) => (
-        <Tag color="red">{ExceptionTypeLabelMap[val] || val}</Tag>
+        <Tag color={getExceptionTypeColor(val)}>
+          {ExceptionTypeLabelMap[val] || val}
+        </Tag>
       ),
     },
     {
-      title: '原因描述',
+      title: '原因',
       dataIndex: 'reason',
       key: 'reason',
     },
@@ -208,7 +200,7 @@ const HarvestDetail = () => {
       render: (val) => val || '-',
     },
     {
-      title: '记录时间',
+      title: '时间',
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 160,
@@ -216,75 +208,45 @@ const HarvestDetail = () => {
     },
   ];
 
+  const renderProcessingLogItem = (record: ProcessingLog) => {
+    const fromStatus = record.fromStatus
+      ? HarvestStatusMap[record.fromStatus as HarvestStatus] || record.fromStatus
+      : '-';
+    const toStatus = HarvestStatusMap[record.toStatus as HarvestStatus] || record.toStatus;
+
+    return (
+      <div>
+        <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
+          {record.action}
+        </p>
+        <p style={{ color: '#666', marginBottom: 4 }}>
+          操作人：{record.operatorName}
+        </p>
+        {record.fromStatus && (
+          <p style={{ color: '#999', marginBottom: 4 }}>
+            状态变更：{fromStatus} → {toStatus}
+          </p>
+        )}
+        {record.remark && (
+          <p style={{ color: '#999', marginBottom: 4 }}>备注：{record.remark}</p>
+        )}
+        {record.evidenceIds && record.evidenceIds.length > 0 && (
+          <p style={{ color: '#1890ff', marginBottom: 4 }}>
+            关联证据 {record.evidenceIds.length} 个
+          </p>
+        )}
+        <p style={{ color: '#999', fontSize: 12 }}>
+          {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+        </p>
+      </div>
+    );
+  };
+
   if (!detail) return null;
 
-  const renderActions = () => {
-    const role = user?.role;
-    const status = detail.status;
-
-    if (role === 'FIELD_ADMIN') {
-      if (status === 'RETURNED') {
-        return (
-          <>
-            <Button type="primary" icon={<EditOutlined />} onClick={() => navigate(`/harvest/edit/${detail.id}`)}>
-              编辑
-            </Button>
-            <Button icon={<RedoOutlined />} onClick={handleResubmit}>
-              重新提交
-            </Button>
-          </>
-        );
-      }
-      if (status === 'PENDING') {
-        return (
-          <Button icon={<EditOutlined />} onClick={() => navigate(`/harvest/edit/${detail.id}`)}>
-            编辑
-          </Button>
-        );
-      }
-    }
-
-    if (role === 'AGRONOMIST') {
-      if (status === 'PENDING') {
-        return (
-          <>
-            <Button type="primary" onClick={handleAccept}>
-              接单
-            </Button>
-          </>
-        );
-      }
-      if (status === 'ACCEPTED') {
-        return (
-          <>
-            <Button type="primary" onClick={handlePass}>
-              验收通过
-            </Button>
-            <Button danger onClick={handleReturn}>
-              退回
-            </Button>
-          </>
-        );
-      }
-    }
-
-    if (role === 'DIRECTOR') {
-      if (status === 'PASSED') {
-        return (
-          <>
-            <Button type="primary" onClick={handleReviewPass}>
-              复核通过
-            </Button>
-            <Button danger onClick={handleReviewReturn}>
-              退回
-            </Button>
-          </>
-        );
-      }
-    }
-
-    return null;
-  };
+  const isCreator = user?.name === detail.createdBy;
+  const canResubmit = detail.status === 'RETURNED' && isCreator && user?.role === 'FIELD_ADMIN';
+  const canEdit = (detail.status === 'PENDING' || detail.status === 'RETURNED') && isCreator && user?.role === 'FIELD_ADMIN';
 
   return (
     <div>
@@ -298,7 +260,20 @@ const HarvestDetail = () => {
         title="采收记录详情"
         extra={
           <Space>
-            {renderActions()}
+            {canEdit && (
+              <Button
+                type="primary"
+                icon={<EditOutlined />}
+                onClick={() => navigate(`/harvest/edit/${detail.id}`)}
+              >
+                编辑
+              </Button>
+            )}
+            {canResubmit && (
+              <Button icon={<RedoOutlined />} onClick={handleResubmitClick}>
+                重新提交
+              </Button>
+            )}
           </Space>
         }
         loading={loading}
@@ -335,35 +310,18 @@ const HarvestDetail = () => {
 
         <Tabs defaultActiveKey="records">
           <TabPane tab="处理记录" key="records">
-            <Timeline
-              items={logs.map((record) => ({
-                color: 'blue',
-                children: (
-                  <div>
-                    <p style={{ fontWeight: 'bold', marginBottom: 4 }}>
-                      {record.action}
-                    </p>
-                    <p style={{ color: '#666', marginBottom: 4 }}>
-                      {record.operatorName}
-                    </p>
-                    {record.fromStatus && (
-                      <p style={{ color: '#999', marginBottom: 4 }}>
-                        状态：{record.fromStatus} → {record.toStatus}
-                      </p>
-                    )}
-                    {record.remark && <p style={{ color: '#999' }}>备注：{record.remark}</p>}
-                    {record.evidenceIds && record.evidenceIds.length > 0 && (
-                      <p style={{ color: '#999' }}>
-                        关联证据ID：{record.evidenceIds.join(', ')}
-                      </p>
-                    )}
-                    <p style={{ color: '#999', fontSize: 12 }}>
-                      {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
-                    </p>
-                  </div>
-                ),
-              }))}
-            />
+            {logs.length > 0 ? (
+              <Timeline
+                items={logs.map((record) => ({
+                  color: 'blue',
+                  children: renderProcessingLogItem(record),
+                }))}
+              />
+            ) : (
+              <div style={{ textAlign: 'center', padding: 40, color: '#999' }}>
+                暂无处理记录
+              </div>
+            )}
           </TabPane>
           <TabPane
             tab={
@@ -398,6 +356,43 @@ const HarvestDetail = () => {
             />
           </TabPane>
           <TabPane tab="审计备注" key="audit">
+            <Card
+              size="small"
+              style={{ marginBottom: 16 }}
+              title={
+                <Space>
+                  <PlusOutlined />
+                  <span>添加备注</span>
+                </Space>
+              }
+            >
+              <Form form={addNoteForm} layout="vertical">
+                <Form.Item
+                  name="note"
+                  rules={[
+                    { required: true, message: '请输入备注内容' },
+                    { min: 2, message: '备注内容至少2个字符' },
+                    { max: 500, message: '备注内容不能超过500个字符' },
+                  ]}
+                >
+                  <TextArea
+                    rows={3}
+                    placeholder="请输入审计备注内容"
+                    showCount
+                    maxLength={500}
+                  />
+                </Form.Item>
+                <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
+                  <Button
+                    type="primary"
+                    onClick={handleAddNote}
+                    loading={addingNote}
+                  >
+                    提交备注
+                  </Button>
+                </Form.Item>
+              </Form>
+            </Card>
             {auditNotes.length > 0 ? (
               <List
                 dataSource={auditNotes}
@@ -425,6 +420,15 @@ const HarvestDetail = () => {
           </TabPane>
         </Tabs>
       </Card>
+
+      <ExceptionReasonSelector
+        open={resubmitModalVisible}
+        title="重新提交"
+        okText="确认提交"
+        onOk={handleResubmitConfirm}
+        onCancel={() => setResubmitModalVisible(false)}
+        confirmLoading={submitting}
+      />
     </div>
   );
 };

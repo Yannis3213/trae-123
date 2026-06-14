@@ -13,12 +13,54 @@ import { MarkAbnormalDto } from './dto/mark-abnormal.dto';
 import { BatchAcceptDto } from './dto/batch-accept.dto';
 import { BatchPassDto } from './dto/batch-pass.dto';
 import { BatchRejectDto } from './dto/batch-reject.dto';
+import { BatchReviewDto } from './dto/batch-review.dto';
 import { CurrentUser, Roles, Public } from '../../common';
 import { User, UserRole } from '../../entities';
 
 @Controller('harvest')
 export class HarvestController {
   constructor(private readonly harvestService: HarvestService) {}
+
+  @Get('statistics')
+  getStatistics(@CurrentUser() user: User) {
+    return this.harvestService.getStatistics(user);
+  }
+
+  @Get('exception-types')
+  @Public()
+  getExceptionTypes() {
+    return this.harvestService.getExceptionTypes();
+  }
+
+  @Post('batch-accept')
+  @Roles(UserRole.AGRONOMIST)
+  batchAccept(@Body() dto: BatchAcceptDto, @CurrentUser() user: User) {
+    return this.harvestService.batchAccept(dto, user);
+  }
+
+  @Post('batch-pass')
+  @Roles(UserRole.AGRONOMIST)
+  batchPass(@Body() dto: BatchPassDto, @CurrentUser() user: User) {
+    return this.harvestService.batchPass(dto, user);
+  }
+
+  @Post('batch-reject')
+  @Roles(UserRole.AGRONOMIST)
+  batchReject(@Body() dto: BatchRejectDto, @CurrentUser() user: User) {
+    return this.harvestService.batchReject(dto, user);
+  }
+
+  @Post('batch-review')
+  @Roles(UserRole.DIRECTOR)
+  batchReview(@Body() dto: BatchReviewDto, @CurrentUser() user: User) {
+    return this.harvestService.batchReview(dto, user);
+  }
+
+  @Post('batch-review-reject')
+  @Roles(UserRole.DIRECTOR)
+  batchReviewReject(@Body() dto: BatchRejectDto, @CurrentUser() user: User) {
+    return this.harvestService.batchReviewReject(dto, user);
+  }
 
   @Get()
   findAll(@Query() query: QueryHarvestDto, @CurrentUser() user: User) {
@@ -82,6 +124,16 @@ export class HarvestController {
     return this.harvestService.review(id, dto, user);
   }
 
+  @Post(':id/review-reject')
+  @Roles(UserRole.DIRECTOR)
+  reviewReject(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RejectHarvestDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.harvestService.reviewReject(id, dto, user);
+  }
+
   @Post(':id/resubmit')
   @Roles(UserRole.FIELD_ADMIN)
   resubmit(
@@ -109,35 +161,6 @@ export class HarvestController {
     @CurrentUser() user: User,
   ) {
     return this.harvestService.addAuditNote(id, dto, user);
-  }
-
-  @Get('statistics')
-  getStatistics(@CurrentUser() user: User) {
-    return this.harvestService.getStatistics(user);
-  }
-
-  @Get('exception-types')
-  @Public()
-  getExceptionTypes() {
-    return this.harvestService.getExceptionTypes();
-  }
-
-  @Post('batch-accept')
-  @Roles(UserRole.AGRONOMIST)
-  batchAccept(@Body() dto: BatchAcceptDto, @CurrentUser() user: User) {
-    return this.harvestService.batchAccept(dto, user);
-  }
-
-  @Post('batch-pass')
-  @Roles(UserRole.AGRONOMIST)
-  batchPass(@Body() dto: BatchPassDto, @CurrentUser() user: User) {
-    return this.harvestService.batchPass(dto, user);
-  }
-
-  @Post('batch-reject')
-  @Roles(UserRole.AGRONOMIST)
-  batchReject(@Body() dto: BatchRejectDto, @CurrentUser() user: User) {
-    return this.harvestService.batchReject(dto, user);
   }
 
   @Get(':id/attachments')

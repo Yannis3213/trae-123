@@ -13,6 +13,7 @@ import type {
   MarkAbnormalData,
   BatchPassData,
   BatchRejectData,
+  BatchReviewData,
 } from '@/types';
 
 export const getHarvestList = (params: HarvestQueryParams) => {
@@ -106,4 +107,25 @@ export const batchPass = (data: BatchPassData) => {
 
 export const batchReject = (data: BatchRejectData) => {
   return request.post<BatchOperationResult, BatchOperationResult>('/harvest/batch-reject', data);
+};
+
+export const reviewRejectHarvest = (
+  id: number,
+  exceptionType: string,
+  reason: string,
+  remark?: string,
+) => {
+  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${id}/review-reject`, {
+    exceptionType,
+    reason,
+    remark,
+  });
+};
+
+export const batchReview = (data: BatchReviewData) => {
+  return request.post<BatchOperationResult, BatchOperationResult>('/harvest/batch-review', data);
+};
+
+export const batchReviewReject = (data: BatchRejectData) => {
+  return request.post<BatchOperationResult, BatchOperationResult>('/harvest/batch-review-reject', data);
 };
