@@ -199,11 +199,24 @@ impl Service {
 
         if role != order.current_role {
             return Err(ProcessError {
-                code: "NOT_CURRENT_HANDLER".to_string(),
-                message: "Not current handler role".to_string(),
+                code: "ROLE_UNAUTHORIZED".to_string(),
+                message: "Role not authorized for current step".to_string(),
                 detail: format!(
-                    "User {} with role '{}' is not the current handler role '{}'",
+                    "User {} with role '{}' is not in the current handler role '{}'",
                     user_id, role, order.current_role
+                ),
+                current_status: order.status.clone(),
+                current_version: order.version,
+            });
+        }
+
+        if order.current_handler != user_id {
+            return Err(ProcessError {
+                code: "NOT_CURRENT_HANDLER".to_string(),
+                message: "Not the assigned handler".to_string(),
+                detail: format!(
+                    "User {} is not the current handler '{}'",
+                    user_id, order.current_handler
                 ),
                 current_status: order.status.clone(),
                 current_version: order.version,
@@ -539,6 +552,36 @@ impl Service {
                 }
                 Err(e) => {
                     fail_count += 1;
+                    let note = AuditNote {
+                        id: Uuid::new_v4().to_string(),
+                        order_id: oid.clone(),
+                        content: format!(
+                            "批量处理失败: {}, 错误码: {}, 来源: 批量{}",
+                            e.message,
+                            e.code,
+                            req.action
+                        ),
+                        operator: user_id.to_string(),
+                        role: role.to_string(),
+                        created_at: Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    };
+                    let _ = Repository::create_audit_note(pool, &note).await;
+
+                    let proc_record = ProcessRecord {
+                        id: Uuid::new_v4().to_string(),
+                        order_id: oid.clone(),
+                        role: role.to_string(),
+                        handler: user_id.to_string(),
+                        action: format!("batch_{}_fail", req.action),
+                        from_status: order.status.clone(),
+                        to_status: order.status.clone(),
+                        version_from: order.version,
+                        version_to: order.version,
+                        remark: format!("批量处理失败: {} [重试来源: 批量{}]", e.message, req.action),
+                        created_at: Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    };
+                    let _ = Repository::create_process_record(pool, &proc_record).await;
+
                     results.push(BatchProcessResult {
                         order_id: oid.clone(),
                         order_no: order.order_no.clone(),
@@ -645,9 +688,9 @@ impl Service {
                     row_index: idx as i32,
                     order_no,
                     success: 0,
-                    conflict_type: Some(conflict_type),
-                    error: Some(error),
-                    differences,
+                    conflict_type: Some(conflict_type.clone()),
+                    error: Some(error.clone()),
+                    differences: differences.clone(),
                 };
                 Repository::create_import_result(pool, &result)
                     .await
@@ -655,6 +698,21 @@ impl Service {
                         code: "DB_ERROR".to_string(),
                         message: e.to_string(),
                     })?;
+
+                let audit_note = AuditNote {
+                    id: Uuid::new_v4().to_string(),
+                    order_id: ex.id.clone(),
+                    content: format!(
+                        "导入冲突: 批次号 {}, 类型: {}, 差异: {}",
+                        batch_no,
+                        conflict_type,
+                        differences.clone().unwrap_or_else(|| "无".to_string())
+                    ),
+                    operator: user_id.to_string(),
+                    role: "inspector".to_string(),
+                    created_at: now_str.clone(),
+                };
+                let _ = Repository::create_audit_note(pool, &audit_note).await;
 
                 results.push(ImportResultItem {
                     row_index: idx,
@@ -690,6 +748,40 @@ impl Service {
                 match Repository::create_order(pool, &order).await {
                     Ok(_) => {
                         success_count += 1;
+
+                        let proc_record = ProcessRecord {
+                            id: Uuid::new_v4().to_string(),
+                            order_id: id.clone(),
+                            role: "inspector".to_string(),
+                            handler: user_id.to_string(),
+                            action: "import".to_string(),
+                            from_status: "".to_string(),
+                            to_status: "pending_review".to_string(),
+                            version_from: 0,
+                            version_to: 1,
+                            remark: format!(
+                                "导入批次: {}, 来源: {}",
+                                batch_no,
+                                req.source
+                            ),
+                            created_at: now_str.clone(),
+                        };
+                        let _ = Repository::create_process_record(pool, &proc_record).await;
+
+                        let audit_note = AuditNote {
+                            id: Uuid::new_v4().to_string(),
+                            order_id: id.clone(),
+                            content: format!(
+                                "批量导入创建，批次号: {}，来源: {}",
+                                batch_no,
+                                req.source
+                            ),
+                            operator: user_id.to_string(),
+                            role: "inspector".to_string(),
+                            created_at: now_str.clone(),
+                        };
+                        let _ = Repository::create_audit_note(pool, &audit_note).await;
+
                         let result = ImportResult {
                             id: Uuid::new_v4().to_string(),
                             batch_id: batch_id.clone(),

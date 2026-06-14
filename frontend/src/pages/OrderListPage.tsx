@@ -27,12 +27,13 @@ const statusTabs: { key: OrderStatus | 'all'; label: string }[] = [
 
 export function OrderListPage() {
   const navigate = useNavigate()
-  const { currentRole, selectedOrderIds, toggleOrderSelection, setSelectedOrderIds, clearSelection } = useAppStore()
+  const { currentRole, currentUserId, selectedOrderIds, toggleOrderSelection, setSelectedOrderIds, clearSelection } = useAppStore()
 
   const [orders, setOrders] = useState<ReplacementOrder[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all')
+  const [viewMode, setViewMode] = useState<'todo' | 'all'>('todo')
   const [keyword, setKeyword] = useState('')
   const [loading, setLoading] = useState(true)
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -58,18 +59,20 @@ export function OrderListPage() {
     try {
       const res = await api.listOrders({
         status: statusFilter === 'all' ? undefined : statusFilter,
+        role: viewMode === 'todo' ? currentRole : undefined,
         keyword: keyword || undefined,
         page,
         page_size: pageSize,
       })
       setOrders(res.data)
       setTotal(res.total)
+      clearSelection()
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '加载失败')
     } finally {
       setLoading(false)
     }
-  }, [statusFilter, keyword, page])
+  }, [statusFilter, keyword, page, currentRole, viewMode, clearSelection])
 
   useEffect(() => {
     fetchOrders()
@@ -77,7 +80,7 @@ export function OrderListPage() {
 
   useEffect(() => {
     setPage(1)
-  }, [statusFilter, keyword])
+  }, [statusFilter, keyword, viewMode, currentRole])
 
   const totalCounts = orders.length
 
@@ -200,25 +203,49 @@ export function OrderListPage() {
         </div>
       )}
 
-      <div className="flex items-center gap-1 mb-4 border-b border-slate-200">
-        {statusTabs.map((tab) => (
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-1 border-b border-slate-200">
+          {statusTabs.map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setStatusFilter(tab.key)}
+              className={`px-4 py-2.5 text-sm font-medium border-b-2 transition ${
+                statusFilter === tab.key
+                  ? 'border-amber-500 text-amber-600'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {tab.label}
+              {tab.key !== 'all' && totalCounts > 0 && statusFilter === tab.key && (
+                <span className="ml-1.5 px-1.5 py-0.5 bg-slate-200 rounded-full text-xs text-slate-600">
+                  {total}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
           <button
-            key={tab.key}
-            onClick={() => setStatusFilter(tab.key)}
-            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition ${
-              statusFilter === tab.key
-                ? 'border-amber-500 text-amber-600'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
+            onClick={() => setViewMode('todo')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition ${
+              viewMode === 'todo'
+                ? 'bg-white text-slate-800 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
             }`}
           >
-            {tab.label}
-            {tab.key !== 'all' && totalCounts > 0 && statusFilter === tab.key && (
-              <span className="ml-1.5 px-1.5 py-0.5 bg-slate-200 rounded-full text-xs text-slate-600">
-                {total}
-              </span>
-            )}
+            我的待办
           </button>
-        ))}
+          <button
+            onClick={() => setViewMode('all')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition ${
+              viewMode === 'all'
+                ? 'bg-white text-slate-800 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            全部
+          </button>
+        </div>
       </div>
 
       <div className="mb-4">
@@ -298,7 +325,16 @@ export function OrderListPage() {
                   <td className="px-3 py-3 text-center">
                     <StatusBadge status={order.status} />
                   </td>
-                  <td className="px-3 py-3 text-sm text-slate-600">{order.current_handler}</td>
+                  <td className="px-3 py-3 text-sm text-slate-600">
+                    <div className="flex items-center gap-1.5">
+                      {order.current_handler}
+                      {order.current_handler === currentUserId && (
+                        <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">
+                          我
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="px-3 py-3 text-sm text-slate-500">{order.created_at}</td>
                   <td className="px-3 py-3 text-center">
                     {order.has_exception === 1 && (

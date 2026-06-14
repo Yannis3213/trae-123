@@ -22,7 +22,7 @@ import {
 export function OrderDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { currentRole } = useAppStore()
+  const { currentRole, currentUserId } = useAppStore()
 
   const [detail, setDetail] = useState<OrderDetail | null>(null)
   const [loading, setLoading] = useState(true)
@@ -110,11 +110,14 @@ export function OrderDetailPage() {
     )
   }
 
-  const canResubmit = currentRole === 'inspector' && detail.status === 'returned' && detail.current_handler === useAppStore.getState().currentUserId
-  const canApprove = currentRole === 'engineer' && detail.status === 'pending_review'
-  const canReturnFromPending = currentRole === 'engineer' && detail.status === 'pending_review'
-  const canSync = currentRole === 'manager' && detail.status === 'approved'
-  const canReturnFromApproved = currentRole === 'manager' && detail.status === 'approved'
+  const isCurrentHandler = detail.current_role === currentRole && detail.current_handler === currentUserId
+
+  const canResubmit = isCurrentHandler && detail.status === 'returned' && currentRole === 'inspector'
+  const canApprove = isCurrentHandler && detail.status === 'pending_review' && currentRole === 'engineer'
+  const canReturnFromPending = isCurrentHandler && detail.status === 'pending_review' && currentRole === 'engineer'
+  const canSync = isCurrentHandler && detail.status === 'approved' && currentRole === 'manager'
+  const canReturnFromApproved = isCurrentHandler && detail.status === 'approved' && currentRole === 'manager'
+  const hasAction = canResubmit || canApprove || canReturnFromPending || canSync || canReturnFromApproved
 
   return (
     <div className="p-6 pb-28">
@@ -170,7 +173,15 @@ export function OrderDetailPage() {
           </div>
           <div>
             <label className="text-xs text-slate-500">当前处理人</label>
-            <p className="text-sm text-slate-800">{detail.current_handler}</p>
+            <p className="text-sm text-slate-800 flex items-center gap-1.5">
+              {detail.current_handler}
+              {isCurrentHandler && (
+                <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">
+                  我
+                </span>
+              )}
+              <span className="text-slate-400 text-xs">({detail.current_role})</span>
+            </p>
           </div>
           <div className="col-span-2 md:col-span-3">
             <label className="text-xs text-slate-500">更换原因</label>
@@ -311,7 +322,7 @@ export function OrderDetailPage() {
         </div>
       </div>
 
-      {(canResubmit || canApprove || canReturnFromPending || canSync || canReturnFromApproved) && (
+      {hasAction && (
         <div className="fixed bottom-0 left-60 right-0 bg-white border-t border-slate-200 px-6 py-4 flex items-center gap-4 shadow-lg z-40">
           <input
             placeholder="备注..."
