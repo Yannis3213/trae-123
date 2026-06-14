@@ -243,16 +243,20 @@ async def get_bill(bill_id: int, request: Request, session: AsyncSession = Depen
     new_due = _compute_due_status(bill.due_date)
     if new_due != bill.due_status:
         bill.due_status = new_due
-        await session.commit()
+        await session.flush()
 
+    return await _get_full_bill_out(bill, session)
+
+
+async def _get_full_bill_out(bill: RentBill, session: AsyncSession) -> RentBillOut:
     attachments_result = await session.execute(
-        select(Attachment).where(Attachment.bill_id == bill_id)
+        select(Attachment).where(Attachment.bill_id == bill.id)
     )
     records_result = await session.execute(
-        select(ProcessingRecord).where(ProcessingRecord.bill_id == bill_id).order_by(ProcessingRecord.created_at.desc())
+        select(ProcessingRecord).where(ProcessingRecord.bill_id == bill.id).order_by(ProcessingRecord.created_at.desc())
     )
     notes_result = await session.execute(
-        select(AuditNote).where(AuditNote.bill_id == bill_id).order_by(AuditNote.created_at.desc())
+        select(AuditNote).where(AuditNote.bill_id == bill.id).order_by(AuditNote.created_at.desc())
     )
 
     return RentBillOut(
@@ -330,18 +334,29 @@ async def create_bill(data: RentBillCreate, request: Request, session: AsyncSess
     session.add(bill)
     await session.flush()
 
-    return RentBillOut(
-        id=bill.id, bill_no=bill.bill_no, tenant_name=bill.tenant_name,
-        room_no=bill.room_no, bill_type=bill.bill_type, amount=bill.amount,
-        period_start=bill.period_start, period_end=bill.period_end,
-        due_date=bill.due_date, status=bill.status, due_status=bill.due_status,
-        current_handler=bill.current_handler, current_handler_role=bill.current_handler_role,
-        version=bill.version, evidence_contract=bill.evidence_contract,
-        evidence_payment=bill.evidence_payment, evidence_receipt=bill.evidence_receipt,
-        evidence_identity=bill.evidence_identity, anomaly_reason=bill.anomaly_reason,
-        created_at=bill.created_at, updated_at=bill.updated_at,
-        attachments=[], processing_records=[], audit_notes=[],
+    record = ProcessingRecord(
+        bill_id=bill.id,
+        handler_name=user,
+        handler_role=role,
+        action="create",
+        from_status=None,
+        to_status=BillStatus.PENDING_CORRECTION,
+        remark="账单登记创建",
+        anomaly_reason=None,
+        version_at_action=bill.version,
     )
+    session.add(record)
+
+    note = AuditNote(
+        bill_id=bill.id,
+        author_name=user,
+        author_role=role,
+        content=f"租金账单登记创建，单号：{bill_no}，金额：¥{data.amount:.2f}",
+    )
+    session.add(note)
+
+    await session.flush()
+    return await _get_full_bill_out(bill, session)
 
 
 @post("/api/bills/{bill_id:int}/process", status_code=200)
@@ -430,20 +445,41 @@ async def process_bill(bill_id: int, data: ProcessAction, request: Request, sess
         version_at_action=bill.version,
     )
     session.add(record)
-    await session.flush()
 
-    return RentBillOut(
-        id=bill.id, bill_no=bill.bill_no, tenant_name=bill.tenant_name,
-        room_no=bill.room_no, bill_type=bill.bill_type, amount=bill.amount,
-        period_start=bill.period_start, period_end=bill.period_end,
-        due_date=bill.due_date, status=bill.status, due_status=bill.due_status,
-        current_handler=bill.current_handler, current_handler_role=bill.current_handler_role,
-        version=bill.version, evidence_contract=bill.evidence_contract,
-        evidence_payment=bill.evidence_payment, evidence_receipt=bill.evidence_receipt,
-        evidence_identity=bill.evidence_identity, anomaly_reason=bill.anomaly_reason,
-        created_at=bill.created_at, updated_at=bill.updated_at,
-        attachments=[], processing_records=[], audit_notes=[],
+    action_labels = {
+        "submit": "提交处理",
+        "verify": "核验通过",
+        "approve": "复核归档",
+        "return": "退回补正",
+        "reject": "退回",
+        "resubmit": "重新补正",
+        "batch_process": "批量处理",
+    }
+    status_labels = {
+        BillStatus.PENDING_CORRECTION: "待补正",
+        BillStatus.PROCESSING: "处理中",
+        BillStatus.UNDER_REVIEW: "复核中",
+        BillStatus.COMPLETED: "办结",
+        BillStatus.REJECTED: "已退回",
+    }
+    label = action_labels.get(data.action, data.action)
+    from_l = status_labels.get(old_status, old_status.value if old_status else "无")
+    to_l = status_labels.get(data.to_status, data.to_status.value)
+    note_content = f"{label}：{from_l} → {to_l}"
+    if data.remark:
+        note_content += f"，备注：{data.remark}"
+    if data.anomaly_reason:
+        note_content += f"，异常：{data.anomaly_reason}"
+    note = AuditNote(
+        bill_id=bill.id,
+        author_name=user,
+        author_role=role,
+        content=note_content,
     )
+    session.add(note)
+
+    await session.flush()
+    return await _get_full_bill_out(bill, session)
 
 
 @post("/api/bills/batch-process", status_code=200)
@@ -557,6 +593,28 @@ async def batch_process(data: BatchProcessRequest, request: Request, session: As
             )
             session.add(record)
 
+            batch_status_labels = {
+                BillStatus.PENDING_CORRECTION: "待补正",
+                BillStatus.PROCESSING: "处理中",
+                BillStatus.UNDER_REVIEW: "复核中",
+                BillStatus.COMPLETED: "办结",
+                BillStatus.REJECTED: "已退回",
+            }
+            from_l = batch_status_labels.get(old_status, old_status.value)
+            to_l = batch_status_labels.get(action.to_status, action.to_status.value)
+            note_content = f"批量处理：{from_l} → {to_l}"
+            if action.remark:
+                note_content += f"，备注：{action.remark}"
+            if action.anomaly_reason:
+                note_content += f"，异常：{action.anomaly_reason}"
+            batch_note = AuditNote(
+                bill_id=bill.id,
+                author_name=user,
+                author_role=role,
+                content=note_content,
+            )
+            session.add(batch_note)
+
             results.append(BatchProcessResultItem(
                 bill_id=action.bill_id, bill_no=bill.bill_no, success=True,
                 new_status=bill.status, new_version=bill.version,
@@ -580,7 +638,7 @@ async def batch_process(data: BatchProcessRequest, request: Request, session: As
 
 
 @post("/api/bills/{bill_id:int}/attachments", status_code=201)
-async def add_attachment(bill_id: int, data: AttachmentCreate, request: Request, session: AsyncSession = Dependency()) -> AttachmentOut:
+async def add_attachment(bill_id: int, data: AttachmentCreate, request: Request, session: AsyncSession = Dependency()) -> RentBillOut:
     user, role = _get_headers(request)
     result = await session.execute(select(RentBill).where(RentBill.id == bill_id))
     bill = result.scalar_one_or_none()
@@ -596,6 +654,13 @@ async def add_attachment(bill_id: int, data: AttachmentCreate, request: Request,
     )
     session.add(att)
 
+    evidence_names = {
+        "contract": "租赁合同",
+        "payment": "缴费凭证",
+        "receipt": "收据",
+        "identity": "身份证明",
+    }
+    ev_name = evidence_names.get(data.evidence_type, "其他")
     if data.evidence_type == "contract":
         bill.evidence_contract = True
     elif data.evidence_type == "payment":
@@ -606,17 +671,21 @@ async def add_attachment(bill_id: int, data: AttachmentCreate, request: Request,
         bill.evidence_identity = True
 
     bill.updated_at = datetime.utcnow()
-    await session.flush()
 
-    return AttachmentOut(
-        id=att.id, bill_id=att.bill_id, filename=att.filename,
-        file_type=att.file_type, evidence_type=att.evidence_type,
-        uploaded_by=att.uploaded_by, uploaded_at=att.uploaded_at,
+    note = AuditNote(
+        bill_id=bill_id,
+        author_name=user,
+        author_role=role,
+        content=f"上传附件：{data.filename}，补充{ev_name}证据链",
     )
+    session.add(note)
+
+    await session.flush()
+    return await _get_full_bill_out(bill, session)
 
 
 @post("/api/bills/{bill_id:int}/audit-notes", status_code=201)
-async def add_audit_note(bill_id: int, data: AuditNoteCreate, request: Request, session: AsyncSession = Dependency()) -> AuditNoteOut:
+async def add_audit_note(bill_id: int, data: AuditNoteCreate, request: Request, session: AsyncSession = Dependency()) -> RentBillOut:
     user, role = _get_headers(request)
     result = await session.execute(select(RentBill).where(RentBill.id == bill_id))
     bill = result.scalar_one_or_none()
@@ -630,16 +699,13 @@ async def add_audit_note(bill_id: int, data: AuditNoteCreate, request: Request, 
         content=data.content,
     )
     session.add(note)
+    bill.updated_at = datetime.utcnow()
     await session.flush()
-
-    return AuditNoteOut(
-        id=note.id, bill_id=note.bill_id, author_name=note.author_name,
-        author_role=note.author_role, content=note.content, created_at=note.created_at,
-    )
+    return await _get_full_bill_out(bill, session)
 
 
 @put("/api/bills/{bill_id:int}/overdue-push", status_code=200)
-async def overdue_push(bill_id: int, request: Request, session: AsyncSession = Dependency()) -> RentBillListItem:
+async def overdue_push(bill_id: int, request: Request, session: AsyncSession = Dependency()) -> RentBillOut:
     user, role = _get_headers(request)
     if role not in [Role.MAINTENANCE_COORDINATOR, Role.STORE_MANAGER]:
         raise HTTPException(status_code=HTTP_403_FORBIDDEN, detail="仅维修协调员或门店经理可推进逾期账单")
@@ -685,14 +751,23 @@ async def overdue_push(bill_id: int, request: Request, session: AsyncSession = D
         version_at_action=bill.version,
     )
     session.add(record)
-    await session.flush()
 
-    return RentBillListItem(
-        id=bill.id, bill_no=bill.bill_no, tenant_name=bill.tenant_name,
-        room_no=bill.room_no, bill_type=bill.bill_type, amount=bill.amount,
-        period_start=bill.period_start, period_end=bill.period_end,
-        due_date=bill.due_date, status=bill.status, due_status=bill.due_status,
-        current_handler=bill.current_handler, current_handler_role=bill.current_handler_role,
-        version=bill.version, anomaly_reason=bill.anomaly_reason,
-        created_at=bill.created_at, updated_at=bill.updated_at,
+    status_labels = {
+        BillStatus.PENDING_CORRECTION: "待补正",
+        BillStatus.PROCESSING: "处理中",
+        BillStatus.UNDER_REVIEW: "复核中",
+        BillStatus.COMPLETED: "办结",
+        BillStatus.REJECTED: "已退回",
+    }
+    from_l = status_labels.get(old_status, old_status.value)
+    to_l = status_labels.get(next_status, next_status.value)
+    note = AuditNote(
+        bill_id=bill.id,
+        author_name=user,
+        author_role=role,
+        content=f"逾期强制推进：{from_l} → {to_l}，节点超时逾期未处理",
     )
+    session.add(note)
+
+    await session.flush()
+    return await _get_full_bill_out(bill, session)

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { currentUser, currentRole, currentUsername } from '$lib/stores';
-	import type { BillStats, RentBillListItem, Role, BillStatus, DueStatus } from '$lib/types';
-	import { apiLogin, fetchBills, fetchStats, createBill, processBill, batchProcess, overduePush, addAuditNote } from '$lib/api';
+	import type { BillStats, RentBillListItem, RentBill, Role, BillStatus, DueStatus, Attachment, ProcessingRecord, AuditNote } from '$lib/types';
+	import { apiLogin, fetchBills, fetchBill, fetchStats, createBill, processBill, batchProcess, overduePush, addAuditNote, addAttachment } from '$lib/api';
 	import { onMount } from 'svelte';
 
 	let loginUsername = $state('zhangwei');
@@ -35,6 +35,14 @@
 	let auditNote = $state('');
 	let processRemark = $state('');
 	let processAnomaly = $state('');
+
+	let detailBill = $state<RentBill | null>(null);
+	let detailLoading = $state(false);
+
+	let showAttachmentForm = $state(false);
+	let newAttachment = $state({ filename: '', file_type: 'pdf', evidence_type: '' as '' | 'contract' | 'payment' | 'receipt' | 'identity' });
+
+	let newAuditNote = $state('');
 
 	onMount(() => {
 		const saved = localStorage.getItem('rent_user');
@@ -81,12 +89,55 @@
 		loading = false;
 	}
 
+	function updateBillInList(updated: RentBill) {
+		const idx = bills.findIndex(b => b.id === updated.id);
+		if (idx >= 0) {
+			bills[idx] = {
+				id: updated.id,
+				bill_no: updated.bill_no,
+				tenant_name: updated.tenant_name,
+				room_no: updated.room_no,
+				bill_type: updated.bill_type,
+				amount: updated.amount,
+				period_start: updated.period_start,
+				period_end: updated.period_end,
+				due_date: updated.due_date,
+				status: updated.status,
+				due_status: updated.due_status,
+				current_handler: updated.current_handler,
+				current_handler_role: updated.current_handler_role,
+				version: updated.version,
+				anomaly_reason: updated.anomaly_reason,
+				created_at: updated.created_at,
+				updated_at: updated.updated_at,
+			};
+		}
+	}
+
+	async function loadDetail() {
+		if (selectedBillId === null) return;
+		detailLoading = true;
+		try {
+			detailBill = await fetchBill(selectedBillId);
+			updateBillInList(detailBill);
+		} catch (e: any) {
+			errorMsg = e.message;
+		}
+		detailLoading = false;
+	}
+
+	$effect(() => {
+		if (showDetail && selectedBillId !== null) {
+			loadDetail();
+		}
+	});
+
 	async function handleCreateBill() {
 		try {
-			await createBill(newBill);
+			const created = await createBill(newBill);
 			showNewBill = false;
 			newBill = { tenant_name: '', room_no: '', bill_type: 'rent', amount: 0, period_start: '', period_end: '', due_date: '', evidence_contract: false, evidence_payment: false, evidence_receipt: false, evidence_identity: false };
-			successMsg = '账单创建成功';
+			successMsg = '账单创建成功，已记录处理记录和审计备注';
 			setTimeout(() => successMsg = '', 3000);
 			await loadBills();
 		} catch (e: any) {
@@ -97,17 +148,17 @@
 
 	async function handleProcess(billId: number, toStatus: BillStatus, action: string) {
 		try {
-			const bill = bills.find(b => b.id === billId);
+			const bill = detailBill || bills.find(b => b.id === billId);
 			if (!bill) return;
-			await processBill(billId, {
+			const updated = await processBill(billId, {
 				bill_id: billId, action, to_status: toStatus, version: bill.version,
 				remark: processRemark || null, anomaly_reason: processAnomaly || null
 			});
 			processRemark = '';
 			processAnomaly = '';
-			selectedBillId = null;
-			showDetail = false;
-			successMsg = '处理成功';
+			detailBill = updated;
+			updateBillInList(updated);
+			successMsg = '处理成功，处理记录和审计备注已回写';
 			setTimeout(() => successMsg = '', 3000);
 			await loadBills();
 		} catch (e: any) {
@@ -126,6 +177,12 @@
 			batchResults = await batchProcess({ actions });
 			showBatch = false;
 			await loadBills();
+			if (detailBill && batchResults.results) {
+				const updated = batchResults.results.find((r: any) => r.bill_id === detailBill!.id && r.success);
+				if (updated) {
+					loadDetail();
+				}
+			}
 		} catch (e: any) {
 			errorMsg = e.message;
 		}
@@ -134,14 +191,62 @@
 
 	async function handleOverduePush(billId: number) {
 		try {
-			await overduePush(billId);
-			successMsg = '逾期推进成功';
+			const updated = await overduePush(billId);
+			if (detailBill && detailBill.id === billId) {
+				detailBill = updated;
+			}
+			updateBillInList(updated);
+			successMsg = '逾期推进成功，已记录处理记录和审计备注';
 			setTimeout(() => successMsg = '', 3000);
 			await loadBills();
 		} catch (e: any) {
 			errorMsg = e.message;
 			setTimeout(() => errorMsg = '', 5000);
 		}
+	}
+
+	async function handleAddAuditNote() {
+		if (selectedBillId === null || !newAuditNote.trim()) return;
+		try {
+			const updated = await addAuditNote(selectedBillId, { content: newAuditNote.trim() });
+			detailBill = updated;
+			updateBillInList(updated);
+			newAuditNote = '';
+			successMsg = '审计备注已提交';
+			setTimeout(() => successMsg = '', 3000);
+		} catch (e: any) {
+			errorMsg = e.message;
+			setTimeout(() => errorMsg = '', 5000);
+		}
+	}
+
+	async function handleAddAttachment() {
+		if (selectedBillId === null || !newAttachment.filename.trim() || !newAttachment.evidence_type) return;
+		try {
+			const updated = await addAttachment(selectedBillId, {
+				filename: newAttachment.filename.trim(),
+				file_type: newAttachment.file_type,
+				evidence_type: newAttachment.evidence_type,
+			});
+			detailBill = updated;
+			updateBillInList(updated);
+			newAttachment = { filename: '', file_type: 'pdf', evidence_type: '' };
+			showAttachmentForm = false;
+			successMsg = '附件已上传，证据链已更新';
+			setTimeout(() => successMsg = '', 3000);
+		} catch (e: any) {
+			errorMsg = e.message;
+			setTimeout(() => errorMsg = '', 5000);
+		}
+	}
+
+	function simulateFileUpload() {
+		const names = ['租赁合同.pdf', '缴费凭证.jpg', '收据.png', '身份证复印件.pdf', '银行流水.pdf'];
+		const types = ['contract', 'payment', 'receipt', 'identity', 'payment'];
+		const idx = Math.floor(Math.random() * names.length);
+		newAttachment.filename = names[idx];
+		newAttachment.evidence_type = types[idx] as any;
+		newAttachment.file_type = names[idx].split('.').pop() || 'pdf';
 	}
 
 	function statusLabel(s: BillStatus) {
@@ -154,9 +259,20 @@
 		return map[d] || d;
 	}
 
-	function roleLabel(r: Role) {
+	function roleLabel(r: Role | string | null) {
+		if (!r) return '-';
 		const map: Record<string, string> = { rental_specialist: '租务专员', maintenance_coordinator: '维修协调员', store_manager: '门店经理' };
 		return map[r] || r;
+	}
+
+	function actionLabel(a: string) {
+		const map: Record<string, string> = { create: '创建登记', submit: '提交处理', verify: '核验通过', approve: '复核归档', return: '退回补正', reject: '退回', resubmit: '重新补正', batch_process: '批量处理', overdue_push: '逾期推进' };
+		return map[a] || a;
+	}
+
+	function evidenceTypeLabel(e: string | null) {
+		const map: Record<string, string> = { contract: '租赁合同', payment: '缴费凭证', receipt: '收据', identity: '身份证明' };
+		return e ? (map[e] || e) : '其他';
 	}
 
 	function billTypeLabel(t: string) {
@@ -174,7 +290,7 @@
 		return map[d] || '';
 	}
 
-	function getAvailableActions(bill: RentBillListItem): Array<{ label: string; toStatus: BillStatus; action: string; class: string }> {
+	function getAvailableActions(bill: RentBillListItem | RentBill): Array<{ label: string; toStatus: BillStatus; action: string; class: string }> {
 		const role = $currentUser?.role;
 		const actions: Array<{ label: string; toStatus: BillStatus; action: string; class: string }> = [];
 		if (role === 'rental_specialist') {
@@ -217,13 +333,22 @@
 			return true;
 		})
 	);
+
+	function formatTime(t: string) {
+		try {
+			const d = new Date(t);
+			return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+		} catch {
+			return t;
+		}
+	}
 </script>
 
 {#if !$currentUser}
 <div class="login-page">
 	<div class="login-card">
 		<h2>🏠 长租公寓 · 租金账单系统</h2>
-		<p class="login-subtitle">月底集中处理租金账单</p>
+		<p class="login-subtitle">月底集中处理租金账单 · 证据链闭环</p>
 		<form onsubmit={(e) => { e.preventDefault(); handleLogin(); }}>
 			<div class="form-group">
 				<label>用户名</label>
@@ -435,7 +560,7 @@
 	<div class="modal-overlay" onclick={() => batchResults = null}>
 		<div class="modal modal-lg" onclick={(e) => e.stopPropagation()}>
 			<h3>批量处理结果</h3>
-			<p>总计 {batchResults.total} 条，成功 {batchResults.success_count} 条，失败 {batchResults.fail_count} 条</p>
+			<p>总计 {batchResults.total} 条，成功 {batchResults.success_count} 条，失败 {batchResults.fail_count} 条（已逐条记录审计备注）</p>
 			<table class="bill-table">
 				<thead><tr><th>单号</th><th>结果</th><th>原因/新状态</th></tr></thead>
 				<tbody>
@@ -482,11 +607,16 @@
 	{/if}
 
 	{#if showDetail && selectedBillId !== null}
-	{@const detailBill = bills.find(b => b.id === selectedBillId)}
-	<div class="modal-overlay" onclick={() => { showDetail = false; selectedBillId = null; }}>
-		<div class="modal modal-lg" onclick={(e) => e.stopPropagation()}>
-			{#if detailBill}
-			<h3>账单详情 - {detailBill.bill_no}</h3>
+	<div class="modal-overlay" onclick={() => { showDetail = false; selectedBillId = null; detailBill = null; }}>
+		<div class="modal modal-xl" onclick={(e) => e.stopPropagation()}>
+			{#if detailLoading}
+			<div class="loading">加载详情中...</div>
+			{:else if detailBill}
+			<div class="detail-header">
+				<h3>账单详情 - {detailBill.bill_no} <span class="version-badge">v{detailBill.version}</span></h3>
+				<button class="btn btn-sm btn-outline" onclick={loadDetail}>🔄 刷新</button>
+			</div>
+
 			<div class="detail-grid">
 				<div class="detail-item"><span class="detail-label">租户</span><span>{detailBill.tenant_name}</span></div>
 				<div class="detail-item"><span class="detail-label">房号</span><span>{detailBill.room_no}</span></div>
@@ -497,7 +627,7 @@
 				<div class="detail-item"><span class="detail-label">状态</span><span class="status-tag {statusClass(detailBill.status)}">{statusLabel(detailBill.status)}</span></div>
 				<div class="detail-item"><span class="detail-label">到期状态</span><span class="due-tag {dueClass(detailBill.due_status)}">{dueLabel(detailBill.due_status)}</span></div>
 				<div class="detail-item"><span class="detail-label">当前处理人</span><span>{detailBill.current_handler ? roleLabel(detailBill.current_handler_role!) : '无'}</span></div>
-				<div class="detail-item"><span class="detail-label">版本</span><span>v{detailBill.version}</span></div>
+				<div class="detail-item"><span class="detail-label">更新时间</span><span>{formatTime(detailBill.updated_at)}</span></div>
 			</div>
 
 			{#if detailBill.anomaly_reason}
@@ -507,7 +637,7 @@
 			{/if}
 
 			<div class="evidence-box">
-				<strong>证据链状态</strong>
+				<strong>📎 证据链状态</strong>
 				<div class="evidence-items">
 					<span class:evidence-ok={detailBill.evidence_contract} class:evidence-missing={!detailBill.evidence_contract}>
 						{detailBill.evidence_contract ? '✅' : '❌'} 租赁合同
@@ -521,6 +651,125 @@
 					<span class:evidence-ok={detailBill.evidence_identity} class:evidence-missing={!detailBill.evidence_identity}>
 						{detailBill.evidence_identity ? '✅' : '❌'} 身份证明
 					</span>
+				</div>
+			</div>
+
+			<div class="tabs">
+				<button class="tab-btn tab-active">📄 附件 ({detailBill.attachments?.length || 0})</button>
+				<button class="tab-btn">📋 处理记录 ({detailBill.processing_records?.length || 0})</button>
+				<button class="tab-btn">📝 审计备注 ({detailBill.audit_notes?.length || 0})</button>
+			</div>
+
+			<div class="tab-content">
+				<div class="section-block">
+					<div class="section-title-bar">
+						<h4>附件列表</h4>
+						<button class="btn btn-sm btn-primary" onclick={() => { showAttachmentForm = !showAttachmentForm; }}>
+							{showAttachmentForm ? '取消' : '+ 上传附件'}
+						</button>
+					</div>
+
+					{#if showAttachmentForm}
+					<div class="form-inline">
+						<button class="btn btn-sm btn-outline" onclick={simulateFileUpload}>📁 模拟选择文件</button>
+						<input type="text" placeholder="文件名" bind:value={newAttachment.filename} />
+						<select bind:value={newAttachment.evidence_type}>
+							<option value="">选择证据类型</option>
+							<option value="contract">租赁合同</option>
+							<option value="payment">缴费凭证</option>
+							<option value="receipt">收据</option>
+							<option value="identity">身份证明</option>
+						</select>
+						<select bind:value={newAttachment.file_type}>
+							<option value="pdf">PDF</option>
+							<option value="jpg">JPG</option>
+							<option value="png">PNG</option>
+						</select>
+						<button class="btn btn-sm btn-success" onclick={handleAddAttachment}>确认上传</button>
+					</div>
+					{/if}
+
+					{#if !detailBill.attachments || detailBill.attachments.length === 0}
+					<div class="empty-small">暂无附件</div>
+					{:else}
+					<div class="attachment-list">
+						{#each detailBill.attachments as att}
+						<div class="attachment-item">
+							<span class="att-icon">
+								{att.file_type === 'pdf' ? '📕' : att.file_type === 'jpg' || att.file_type === 'png' ? '🖼️' : '📄'}
+							</span>
+							<div class="att-info">
+								<div class="att-name">{att.filename}</div>
+								<div class="att-meta">
+									<span class="evidence-tag">{evidenceTypeLabel(att.evidence_type)}</span>
+									上传人：{att.uploaded_by} · {formatTime(att.uploaded_at)}
+								</div>
+							</div>
+						</div>
+						{/each}
+					</div>
+					{/if}
+				</div>
+
+				<div class="section-block">
+					<h4>处理记录（证据链轨迹）</h4>
+					{#if !detailBill.processing_records || detailBill.processing_records.length === 0}
+					<div class="empty-small">暂无处理记录</div>
+					{:else}
+					<div class="timeline">
+						{#each detailBill.processing_records as record}
+						<div class="timeline-item">
+							<div class="timeline-dot"></div>
+							<div class="timeline-content">
+								<div class="timeline-header">
+									<span class="action-tag">{actionLabel(record.action)}</span>
+									<span class="timeline-time">{formatTime(record.created_at)}</span>
+								</div>
+								<div class="timeline-body">
+									<span class="handler-tag">{roleLabel(record.handler_role)} {record.handler_name}</span>
+									{#if record.from_status || record.to_status}
+									<span class="status-flow">
+										{record.from_status ? statusLabel(record.from_status) : '创建'} → {record.to_status ? statusLabel(record.to_status) : '无'}
+									</span>
+									{/if}
+									<span class="version-tag">v{record.version_at_action}</span>
+								</div>
+								{#if record.remark}
+								<div class="timeline-remark">备注：{record.remark}</div>
+								{/if}
+								{#if record.anomaly_reason}
+								<div class="timeline-anomaly">⚠ 异常：{record.anomaly_reason}</div>
+								{/if}
+							</div>
+						</div>
+						{/each}
+					</div>
+					{/if}
+				</div>
+
+				<div class="section-block">
+					<div class="section-title-bar">
+						<h4>审计备注</h4>
+					</div>
+					<div class="form-inline">
+						<input type="text" placeholder="添加审计备注..." bind:value={newAuditNote} />
+						<button class="btn btn-sm btn-primary" onclick={handleAddAuditNote} disabled={!newAuditNote.trim()}>提交备注</button>
+					</div>
+					{#if !detailBill.audit_notes || detailBill.audit_notes.length === 0}
+					<div class="empty-small">暂无审计备注</div>
+					{:else}
+					<div class="audit-list">
+						{#each detailBill.audit_notes as note}
+						<div class="audit-item">
+							<div class="audit-header">
+								<span class="audit-author">{roleLabel(note.author_role)} {note.author_name}</span>
+								<span class="audit-time">{formatTime(note.created_at)}</span>
+							</div>
+							<div class="audit-content">{note.content}</div>
+						</div>
+						{/each}
+					</div>
+					{/if}
 				</div>
 			</div>
 
@@ -541,12 +790,15 @@
 					{#if getAvailableActions(detailBill).length === 0}
 					<span class="no-action">当前角色无可用操作</span>
 					{/if}
+					{#if detailBill.due_status === 'overdue' && $currentUser?.role !== 'rental_specialist'}
+					<button class="btn btn-danger" onclick={() => handleOverduePush(detailBill.id)}>逾期强制推进</button>
+					{/if}
 				</div>
 			</div>
 			{:else}
 			<p>加载中...</p>
 			{/if}
-			<button class="btn btn-outline" onclick={() => { showDetail = false; selectedBillId = null; }}>关闭</button>
+			<button class="btn btn-outline" onclick={() => { showDetail = false; selectedBillId = null; detailBill = null; }}>关闭</button>
 		</div>
 	</div>
 	{/if}
@@ -583,7 +835,7 @@
 	.stat-done .stat-value { color: #2e7d32; }
 	.stat-rejected { border-left: 4px solid #d32f2f; }
 	.stat-rejected .stat-value { color: #d32f2f; }
-	due-normal { border-left: 4px solid #2e7d32; }
+	.due-normal { border-left: 4px solid #2e7d32; }
 	.due-normal .stat-value { color: #2e7d32; }
 	.due-approaching { border-left: 4px solid #ed6c02; }
 	.due-approaching .stat-value { color: #ed6c02; }
@@ -630,11 +882,15 @@
 	.due-overdue { background: #ffebee; color: #c62828; }
 
 	.modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-	.modal { background: white; padding: 24px; border-radius: 12px; width: 480px; max-height: 85vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+	.modal { background: white; padding: 24px; border-radius: 12px; width: 480px; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
 	.modal-lg { width: 720px; }
+	.modal-xl { width: 900px; }
 	.modal h3 { margin-bottom: 16px; }
 
-	.detail-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+	.detail-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+	.version-badge { background: #e3f2fd; color: #1565c0; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 500; }
+
+	.detail-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
 	.detail-item { display: flex; flex-direction: column; gap: 2px; }
 	.detail-label { font-size: 12px; color: #94a3b8; }
 	.anomaly-box { background: #fff3e0; padding: 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; border-left: 4px solid #ed6c02; }
@@ -643,7 +899,54 @@
 	.evidence-items { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
 	.evidence-ok { color: #2e7d32; }
 	.evidence-missing { color: #d32f2f; }
-	.process-section { border-top: 1px solid #e2e8f0; padding-top: 16px; margin-bottom: 16px; }
+
+	.tabs { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 2px solid #e2e8f0; }
+	.tab-btn { padding: 10px 16px; background: none; border: none; cursor: pointer; font-size: 14px; color: #64748b; border-bottom: 2px solid transparent; margin-bottom: -2px; font-weight: 500; }
+	.tab-active { color: #1976d2; border-bottom-color: #1976d2; }
+
+	.tab-content { margin-bottom: 16px; }
+	.section-block { margin-bottom: 20px; padding-bottom: 20px; border-bottom: 1px solid #f1f5f9; }
+	.section-block:last-child { border-bottom: none; }
+	.section-title-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+	.section-block h4 { margin-bottom: 12px; font-size: 15px; }
+
+	.form-inline { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+	.form-inline input, .form-inline select { padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
+	.form-inline input { flex: 1; min-width: 120px; }
+
+	.empty-small { padding: 20px; text-align: center; color: #94a3b8; font-size: 13px; background: #f8fafc; border-radius: 6px; }
+
+	.attachment-list { display: flex; flex-direction: column; gap: 8px; }
+	.attachment-item { display: flex; align-items: center; gap: 12px; padding: 10px; background: #f8fafc; border-radius: 6px; }
+	.att-icon { font-size: 24px; }
+	.att-info { flex: 1; }
+	.att-name { font-weight: 500; font-size: 14px; }
+	.att-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
+	.evidence-tag { display: inline-block; background: #e3f2fd; color: #1565c0; padding: 1px 6px; border-radius: 4px; margin-right: 8px; font-size: 11px; }
+
+	.timeline { position: relative; padding-left: 24px; }
+	.timeline-item { position: relative; padding-bottom: 16px; }
+	.timeline-item:last-child { padding-bottom: 0; }
+	.timeline-dot { position: absolute; left: -24px; top: 4px; width: 12px; height: 12px; background: #1976d2; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 0 2px #1976d2; }
+	.timeline-content { background: #f8fafc; padding: 10px 12px; border-radius: 6px; }
+	.timeline-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+	.action-tag { background: #1976d2; color: white; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+	.timeline-time { font-size: 12px; color: #94a3b8; }
+	.timeline-body { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+	.handler-tag { background: #e8f5e9; color: #2e7d32; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+	.status-flow { color: #64748b; }
+	.version-tag { background: #f3e5f5; color: #7b1fa2; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+	.timeline-remark { margin-top: 6px; font-size: 13px; color: #475569; padding-top: 6px; border-top: 1px solid #e2e8f0; }
+	.timeline-anomaly { margin-top: 6px; font-size: 13px; color: #d32f2f; padding: 6px 8px; background: #ffebee; border-radius: 4px; }
+
+	.audit-list { display: flex; flex-direction: column; gap: 8px; }
+	.audit-item { background: #f8fafc; padding: 10px 12px; border-radius: 6px; border-left: 3px solid #1976d2; }
+	.audit-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+	.audit-author { font-weight: 500; font-size: 13px; color: #1976d2; }
+	.audit-time { font-size: 12px; color: #94a3b8; }
+	.audit-content { font-size: 13px; color: #475569; line-height: 1.5; }
+
+	.process-section { border-top: 2px solid #e2e8f0; padding-top: 16px; margin-bottom: 16px; }
 	.process-section h4 { margin-bottom: 12px; }
 	.action-buttons { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 	.no-action { color: #94a3b8; font-size: 13px; }
@@ -659,6 +962,6 @@
 		.stats-grid { grid-template-columns: repeat(3, 1fr); }
 		.detail-grid { grid-template-columns: 1fr 1fr; }
 		.modal { width: 95%; }
-		.modal-lg { width: 95%; }
+		.modal-lg, .modal-xl { width: 95%; }
 	}
 </style>
