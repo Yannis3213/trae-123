@@ -89,6 +89,18 @@ def serialize_exception_reason(e):
     }
 
 
+def compute_record_group(r):
+    if r.status == RecordStatus.ARCHIVED:
+        return 'completed'
+    if r.status == RecordStatus.RECHECKED:
+        return 'completed'
+    has_missing = (not r.shift_count or not r.shift_evidence
+                   or not r.attendance_count or not r.attendance_evidence)
+    if has_missing and r.status in [RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM]:
+        return 'missing'
+    return 'pending'
+
+
 def serialize_record_list_item(r):
     now = timezone.now()
     warning_days = getattr(settings, 'WARNING_DAYS', 1)
@@ -117,6 +129,7 @@ def serialize_record_list_item(r):
         'deadline': r.deadline,
         'urgency_level': urgency,
         'updated_at': r.updated_at,
+        'group_name': compute_record_group(r),
     }
 
 
@@ -303,70 +316,58 @@ def get_module_statistics(request, x_user_username: str = Header(None)):
     user = get_current_user(x_user_username)
     qs = ScheduleRecord.objects.all()
 
+    active_statuses = [
+        RecordStatus.DRAFT, RecordStatus.PENDING_CONFIRM,
+        RecordStatus.PENDING_REVIEW, RecordStatus.EXCEPTION,
+    ]
+    completed_statuses = [RecordStatus.RECHECKED, RecordStatus.ARCHIVED]
+
     modules = []
 
-    shift_qs = qs.filter(
-        status__in=[
-            RecordStatus.DRAFT,
-            RecordStatus.PENDING_CONFIRM,
-            RecordStatus.PENDING_REVIEW,
-            RecordStatus.EXCEPTION,
-            RecordStatus.RECHECKED,
-            RecordStatus.ARCHIVED,
-        ]
-    )
-    shift_pending = shift_qs.filter(status__in=[RecordStatus.DRAFT, RecordStatus.PENDING_CONFIRM]).count()
-    shift_missing = shift_qs.filter(
-        (Q(shift_count=0) | Q(shift_evidence=''))
-    ).count()
-    shift_completed = shift_qs.filter(status__in=[RecordStatus.RECHECKED, RecordStatus.ARCHIVED]).count()
+    shift_qs = qs.filter(status__in=active_statuses + completed_statuses)
+    shift_missing_qs = shift_qs.filter(
+        status__in=[RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM],
+    ).filter(Q(shift_count=0) | Q(shift_evidence=''))
+    shift_my_pending = shift_qs.filter(status__in=active_statuses, current_handler=user.username).count()
     modules.append(ModuleStatistics(
         module='shift',
         module_name='班次排班',
-        pending=shift_pending,
-        missing=shift_missing,
-        completed=shift_completed,
+        pending=shift_qs.filter(status__in=[RecordStatus.DRAFT, RecordStatus.PENDING_CONFIRM]).count(),
+        missing=shift_missing_qs.count(),
+        completed=shift_qs.filter(status__in=completed_statuses).count(),
+        my_pending=shift_my_pending,
         total=shift_qs.count(),
     ))
 
     attendance_qs = qs.filter(
-        status__in=[
-            RecordStatus.PENDING_CONFIRM,
-            RecordStatus.PENDING_REVIEW,
-            RecordStatus.EXCEPTION,
-            RecordStatus.RECHECKED,
-            RecordStatus.ARCHIVED,
-        ]
+        status__in=[RecordStatus.PENDING_CONFIRM, RecordStatus.PENDING_REVIEW,
+                     RecordStatus.EXCEPTION, RecordStatus.RECHECKED, RecordStatus.ARCHIVED],
     )
-    attendance_pending = attendance_qs.filter(status__in=[RecordStatus.PENDING_CONFIRM, RecordStatus.PENDING_REVIEW]).count()
-    attendance_missing = attendance_qs.filter(
-        (Q(attendance_count=0) | Q(attendance_evidence=''))
-    ).count()
-    attendance_completed = attendance_qs.filter(status__in=[RecordStatus.RECHECKED, RecordStatus.ARCHIVED]).count()
+    attendance_missing_qs = attendance_qs.filter(
+        status__in=[RecordStatus.PENDING_CONFIRM, RecordStatus.EXCEPTION],
+    ).filter(Q(attendance_count=0) | Q(attendance_evidence=''))
+    attendance_my_pending = attendance_qs.filter(status__in=active_statuses, current_handler=user.username).count()
     modules.append(ModuleStatistics(
         module='attendance',
         module_name='考勤确认',
-        pending=attendance_pending,
-        missing=attendance_missing,
-        completed=attendance_completed,
+        pending=attendance_qs.filter(status__in=[RecordStatus.PENDING_CONFIRM, RecordStatus.PENDING_REVIEW]).count(),
+        missing=attendance_missing_qs.count(),
+        completed=attendance_qs.filter(status__in=completed_statuses).count(),
+        my_pending=attendance_my_pending,
         total=attendance_qs.count(),
     ))
 
-    register_pending = qs.filter(status__in=[
-        RecordStatus.DRAFT,
-        RecordStatus.PENDING_CONFIRM,
-        RecordStatus.PENDING_REVIEW,
-    ]).count()
-    register_missing = qs.filter(
-        (Q(shift_count=0) | Q(shift_evidence='') | Q(attendance_count=0) | Q(attendance_evidence=''))
-    ).count()
-    register_completed = qs.filter(status__in=[RecordStatus.ARCHIVED]).count()
+    register_missing_qs = qs.filter(
+        status__in=[RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM],
+    ).filter(Q(shift_count=0) | Q(shift_evidence='') | Q(attendance_count=0) | Q(attendance_evidence=''))
+    register_my_pending = qs.filter(status__in=active_statuses, current_handler=user.username).count()
     modules.append(ModuleStatistics(
         module='register',
         module_name='排班记录登记',
-        pending=register_pending,
-        missing=register_missing,
-        completed=register_completed,
+        pending=qs.filter(status__in=[RecordStatus.DRAFT, RecordStatus.PENDING_CONFIRM, RecordStatus.PENDING_REVIEW]).count(),
+        missing=register_missing_qs.count(),
+        completed=qs.filter(status__in=[RecordStatus.ARCHIVED]).count(),
+        my_pending=register_my_pending,
         total=qs.count(),
     ))
 
@@ -399,8 +400,22 @@ def list_records(request, query: Query[RecordListQuery], x_user_username: str = 
                 RecordStatus.ARCHIVED,
             ]
         )
-    elif query.module == 'register':
-        pass
+
+    if query.group == 'missing':
+        qs = qs.filter(
+            status__in=[RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM],
+        ).filter(
+            Q(shift_count=0) | Q(shift_evidence='') | Q(attendance_count=0) | Q(attendance_evidence='')
+        )
+    elif query.group == 'pending':
+        qs = qs.filter(
+            status__in=[RecordStatus.DRAFT, RecordStatus.PENDING_CONFIRM, RecordStatus.PENDING_REVIEW, RecordStatus.EXCEPTION],
+            current_handler=user.username,
+        )
+    elif query.group == 'completed':
+        qs = qs.filter(
+            status__in=[RecordStatus.RECHECKED, RecordStatus.ARCHIVED],
+        )
 
     if query.status:
         qs = qs.filter(status=query.status)

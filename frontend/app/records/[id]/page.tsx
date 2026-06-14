@@ -147,6 +147,7 @@ export default function RecordDetailPage() {
   const { currentUser } = useUser();
   const recordId = Number(params.id);
   const moduleParam = searchParams.get('module') || 'register';
+  const groupParam = searchParams.get('group') || '';
 
   const [record, setRecord] = useState<ScheduleRecordDetail | null>(null);
   const [actionsData, setActionsData] = useState<RecordActionsResponse | null>(null);
@@ -308,7 +309,7 @@ export default function RecordDetailPage() {
     );
   }
 
-  const backLink = `/records?module=${activeModuleTab}`;
+  const backLink = `/records?module=${activeModuleTab}${groupParam ? '&group=' + groupParam : ''}`;
 
   return (
     <div>

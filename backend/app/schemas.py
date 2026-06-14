@@ -90,6 +90,7 @@ class ScheduleRecordListItem(BaseModel):
     deadline: Optional[datetime] = None
     urgency_level: str = 'normal'
     updated_at: datetime
+    group_name: str = ''
 
     class Config:
         from_attributes = True
@@ -175,6 +176,7 @@ class RecordListQuery(BaseModel):
     store_name: Optional[str] = None
     schedule_month: Optional[str] = None
     module: Optional[str] = None
+    group: Optional[str] = None
     page: int = 1
     page_size: int = 20
 
@@ -204,6 +206,7 @@ class ModuleStatistics(BaseModel):
     pending: int
     missing: int
     completed: int
+    my_pending: int
     total: int
 
 

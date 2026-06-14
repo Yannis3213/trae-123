@@ -67,6 +67,7 @@ export const api = {
     store_name?: string;
     schedule_month?: string;
     module?: string;
+    group?: string;
     page?: number;
     page_size?: number;
   }) => {

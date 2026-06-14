@@ -70,6 +70,7 @@ export interface ScheduleRecord {
   deadline: string | null;
   urgency_level: 'normal' | 'warning' | 'overdue';
   updated_at: string;
+  group_name: string;
 }
 
 export interface ScheduleRecordDetail extends ScheduleRecord {
@@ -109,6 +110,7 @@ export interface ModuleStatistics {
   pending: number;
   missing: number;
   completed: number;
+  my_pending: number;
   total: number;
 }
 
