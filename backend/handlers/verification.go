@@ -60,6 +60,7 @@ func ApproveOrder(c *fiber.Ctx) error {
 		ExpectNode:   "verification",
 		ExpectStatus: []string{models.StatusPending},
 		CheckHandler: true,
+		CheckVersion: true,
 	})
 	if !vResult.Pass {
 		return c.Status(vResult.Code).JSON(fiber.Map{
@@ -172,6 +173,7 @@ func ReturnOrder(c *fiber.Ctx) error {
 		ExpectNode:   "verification",
 		ExpectStatus: []string{models.StatusPending},
 		CheckHandler: true,
+		CheckVersion: true,
 	})
 	if !vResult.Pass {
 		return c.Status(vResult.Code).JSON(fiber.Map{
@@ -279,6 +281,7 @@ func BatchProcess(c *fiber.Ctx) error {
 			ExpectNode:   "verification",
 			ExpectStatus: []string{models.StatusPending},
 			CheckHandler: true,
+			CheckVersion: true,
 			CheckOverdue: req.Action == "approve",
 		})
 		if !vResult.Pass {

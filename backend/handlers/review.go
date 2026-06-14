@@ -40,6 +40,7 @@ func ReviewOrder(c *fiber.Ctx) error {
 		ExpectNode:   "review",
 		ExpectStatus: []string{models.StatusApproved},
 		CheckHandler: true,
+		CheckVersion: true,
 	})
 	if !vResult.Pass {
 		return c.Status(vResult.Code).JSON(fiber.Map{
@@ -142,6 +143,7 @@ func ReturnReview(c *fiber.Ctx) error {
 		ExpectNode:   "review",
 		ExpectStatus: []string{models.StatusApproved},
 		CheckHandler: true,
+		CheckVersion: true,
 	})
 	if !vResult.Pass {
 		return c.Status(vResult.Code).JSON(fiber.Map{
@@ -246,6 +248,7 @@ func BatchReview(c *fiber.Ctx) error {
 			ExpectNode:   "review",
 			ExpectStatus: []string{models.StatusApproved},
 			CheckHandler: true,
+			CheckVersion: true,
 			CheckOverdue: req.Action == "review",
 		})
 		if !vResult.Pass {

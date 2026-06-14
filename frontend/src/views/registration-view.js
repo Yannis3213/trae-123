@@ -200,17 +200,22 @@ class RegistrationView extends LitElement {
 
   async handleSubmitForAudit(id) {
     if (!confirm('确定要提交审核吗？提交后将流转至核验环节')) return
+    const order = this.orders.find(o => o.id === id) || this.selectedOrder
     try {
-      const res = await request('/registration/orders/' + id + '/submit', { method: 'POST' })
+      const res = await request('/registration/orders/' + id + '/submit', {
+        method: 'POST',
+        body: JSON.stringify({ version: order.version }),
+      })
       if (res.success) {
-        this.showAlert('success', '提交成功')
+        this.showAlert('success', `提交成功（版本 v${res.data.version}）`)
         this.loadData()
         if (this.selectedOrder) {
           this.loadDetail(id)
         }
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', `${this.getErrorTypeLabel(errType)}：${e.message}`, errType)
     }
   }
 
@@ -239,7 +244,8 @@ class RegistrationView extends LitElement {
         this.loadDetail(this.selectedOrder.id)
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', `${this.getErrorTypeLabel(errType)}：${e.message}`, errType)
     }
   }
 

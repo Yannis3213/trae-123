@@ -331,7 +331,8 @@ class ReviewView extends LitElement {
         this.loadData()
       }
     } catch (e) {
-      this.showAlert('error', e.message)
+      const errType = e.data?.type || ''
+      this.showAlert('error', `${this.getErrorTypeLabel(errType)}：${e.message}`, errType)
     }
   }
 

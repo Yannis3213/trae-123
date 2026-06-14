@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"settlement-system/models"
+	"settlement-system/utils"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -32,8 +33,28 @@ func AuthMiddleware() fiber.Handler {
 			UserName: userName,
 		}
 
-		if uid := parseUint(userID); uid > 0 {
-			ctx.UserID = uid
+		uid := parseUint(userID)
+		if uid <= 0 {
+			return c.Status(401).JSON(fiber.Map{
+				"success": false,
+				"message": "用户ID无效",
+			})
+		}
+		ctx.UserID = uid
+
+		var dbUser models.User
+		if err := utils.DB.First(&dbUser, uid).Error; err == nil {
+			ctx.RealName = dbUser.RealName
+			if dbUser.Role != role {
+				return c.Status(403).JSON(fiber.Map{
+					"success": false,
+					"message": "角色不匹配：请求头角色与真实用户角色不一致，疑似角色伪装",
+					"type":    "permission_denied",
+				})
+			}
+			if ctx.UserName == "" {
+				ctx.UserName = dbUser.RealName
+			}
 		}
 
 		c.Locals("user", ctx)
@@ -62,7 +83,8 @@ func RoleMiddleware(allowedRoles ...string) fiber.Handler {
 		if !roleMatched {
 			return c.Status(403).JSON(fiber.Map{
 				"success": false,
-				"message": "权限不足，当前角色无法执行此操作",
+				"message": "角色不匹配：当前角色无权访问此接口",
+				"type":    "permission_denied",
 			})
 		}
 

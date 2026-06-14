@@ -85,6 +85,9 @@ func InitSeedData(c *fiber.Ctx) error {
 		{LeaderName: "郑团长", LeaderPhone: "13900139005", CommunityName: "保利花园", City: "上海", Status: "active"},
 		{LeaderName: "马团长", LeaderPhone: "13900139006", CommunityName: "翠湖天地", City: "上海", Status: "active"},
 		{LeaderName: "黄团长", LeaderPhone: "13900139007", CommunityName: "融科天城", City: "北京", Status: "active"},
+		{LeaderName: "林团长", LeaderPhone: "13900139008", CommunityName: "碧桂园社区", City: "上海", Status: "active"},
+		{LeaderName: "何团长", LeaderPhone: "13900139009", CommunityName: "恒大华府", City: "北京", Status: "active"},
+		{LeaderName: "罗团长", LeaderPhone: "13900139010", CommunityName: "融创滨江", City: "上海", Status: "active"},
 	}
 	utils.DB.Create(&leaders)
 
@@ -163,7 +166,38 @@ func InitSeedData(c *fiber.Ctx) error {
 			RegistrarID: 2, RegistrarName: "李登记",
 			HandlerID: 4, HandlerName: "赵审核",
 			DueDate: now.AddDate(0, 0, 3), WarningLevel: models.WarningNearDue,
-			Version: 1, Remark: "【场景7：非当前处理人】当前处理人为赵审核(ID=4)，王审核(ID=3)越权办理会被拦截",
+			Version: 1, Remark: "【场景7：处理人越权】当前处理人为赵审核(ID=4)，王审核(ID=3)越权办理会被拦截",
+		},
+		{
+			OrderNo: utils.GenerateOrderNo(period), LeaderID: 8, LeaderName: "林团长",
+			LeaderPhone: "13900139008", CommunityName: "碧桂园社区", City: "上海",
+			Period: period, TotalAmount: 31200.00, Commission: 1560.00,
+			Status: models.StatusPending, CurrentNode: "verification",
+			RegistrarID: 1, RegistrarName: "张登记",
+			HandlerID: 3, HandlerName: "王审核",
+			DueDate: now.AddDate(0, 0, 4), WarningLevel: models.WarningNormal,
+			Version: 5, Remark: "【场景8：版本冲突/旧版本】当前版本 v5，传 v1/v0/不传 version 都会被拦截（测试 version_conflict）",
+		},
+		{
+			OrderNo: utils.GenerateOrderNo(period), LeaderID: 9, LeaderName: "何团长",
+			LeaderPhone: "13900139009", CommunityName: "恒大华府", City: "北京",
+			Period: period, TotalAmount: 27800.00, Commission: 1390.00,
+			Status: models.StatusApproved, CurrentNode: "review",
+			RegistrarID: 2, RegistrarName: "李登记",
+			AuditorID: 4, AuditorName: "赵审核",
+			HandlerID: 5, HandlerName: "钱复核",
+			DueDate: now.AddDate(0, 0, 2), WarningLevel: models.WarningNormal,
+			Version: 3, Remark: "【场景9：节点错配】当前在复核节点，调用核验接口会返回 node_mismatch",
+		},
+		{
+			OrderNo: utils.GenerateOrderNo(period), LeaderID: 10, LeaderName: "罗团长",
+			LeaderPhone: "13900139010", CommunityName: "融创滨江", City: "上海",
+			Period: period, TotalAmount: 52300.00, Commission: 2615.00,
+			Status: models.StatusPending, CurrentNode: "registration",
+			RegistrarID: 1, RegistrarName: "张登记",
+			HandlerID: 1, HandlerName: "张登记",
+			DueDate: now.AddDate(0, 0, 6), WarningLevel: models.WarningNormal,
+			Version: 1, Remark: "【场景10：角色伪装】真实角色是登记员(ID=1)，在请求头伪装成 auditor/reviewer 会被拦截（permission_denied）",
 		},
 	}
 	utils.DB.Create(&orders)
@@ -191,6 +225,15 @@ func InitSeedData(c *fiber.Ctx) error {
 
 		{OrderID: 7, FileName: "黄团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 53248, FileURL: "/attachments/sales_07.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
 		{OrderID: 7, FileName: "黄团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 112640, FileURL: "/attachments/commission_07.pdf", Category: "commission_confirm", UploaderID: 2, Uploader: "李登记"},
+
+		{OrderID: 8, FileName: "林团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 40960, FileURL: "/attachments/sales_08.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
+		{OrderID: 8, FileName: "林团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 106496, FileURL: "/attachments/commission_08.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
+
+		{OrderID: 9, FileName: "何团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 36864, FileURL: "/attachments/sales_09.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
+		{OrderID: 9, FileName: "何团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 92160, FileURL: "/attachments/commission_09.pdf", Category: "commission_confirm", UploaderID: 2, Uploader: "李登记"},
+		{OrderID: 9, FileName: "何团长-审核通过凭证.pdf", FileType: "pdf", FileSize: 47104, FileURL: "/attachments/audit_09.pdf", Category: "audit_voucher", UploaderID: 4, Uploader: "赵审核"},
+
+		{OrderID: 10, FileName: "罗团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 62464, FileURL: "/attachments/sales_10.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
 	}
 	utils.DB.Create(&attachments)
 
@@ -221,6 +264,19 @@ func InitSeedData(c *fiber.Ctx) error {
 
 		{OrderID: 7, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
 		{OrderID: 7, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
+
+		{OrderID: 8, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 8, Node: "registration", Action: "upload_attachment", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "上传附件：林团长-6月销售明细报表.xlsx"},
+		{OrderID: 8, Node: "registration", Action: "upload_attachment", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "上传附件：林团长-6月佣金确认单.pdf"},
+		{OrderID: 8, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核（当前版本 v5）"},
+		{OrderID: 8, Node: "verification", Action: "add_note", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 3, Operator: "王审核", OperatorRole: models.RoleAuditor, Remark: "备注：等待销售数据二次核对（版本提升到 v5）"},
+
+		{OrderID: 9, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 9, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
+		{OrderID: 9, Node: "verification", Action: "approve", FromStatus: models.StatusPending, ToStatus: models.StatusApproved, OperatorID: 4, Operator: "赵审核", OperatorRole: models.RoleAuditor, Remark: "审核通过（测试节点错配场景）"},
+
+		{OrderID: 10, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单（角色伪装测试场景）"},
+		{OrderID: 10, Node: "registration", Action: "upload_attachment", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "上传附件：罗团长-6月销售明细报表.xlsx"},
 	}
 	utils.DB.Create(&processRecords)
 
@@ -237,12 +293,15 @@ func InitSeedData(c *fiber.Ctx) error {
 		{OrderID: 3, NoteType: "question", Content: "该单销售数据与上月波动较大，建议复核时重点关注", OperatorID: 4, Operator: "赵审核"},
 		{OrderID: 4, NoteType: "evidence", Content: "佣金确认单已联系团长补充，预计今日内上传", OperatorID: 2, Operator: "李登记"},
 		{OrderID: 7, NoteType: "general", Content: "北京区域6月结算单，请赵审核优先处理", OperatorID: 2, Operator: "李登记"},
+		{OrderID: 8, NoteType: "general", Content: "当前版本 v5，测试旧版本和缺失 version 时均会被拦截", OperatorID: 3, Operator: "王审核"},
+		{OrderID: 9, NoteType: "question", Content: "该单已流转到复核节点，调用核验接口应返回 node_mismatch", OperatorID: 4, Operator: "赵审核"},
+		{OrderID: 10, NoteType: "important", Content: "【角色伪装测试】真实角色是登记员，伪装成 auditor/reviewer 会被 permission_denied 拦截", OperatorID: 1, Operator: "张登记"},
 	}
 	utils.DB.Create(&auditNotes)
 
 	return c.JSON(fiber.Map{
 		"success": true,
-		"message": "种子数据初始化成功（含7个场景，覆盖越权/旧版本/缺证据附件和备注场景）",
+		"message": "种子数据初始化成功（含10个场景，覆盖角色伪装/旧版本/节点错配/处理人越权/缺证据/逾期）",
 		"data": fiber.Map{
 			"users":       len(users),
 			"leaders":     len(leaders),
@@ -258,7 +317,10 @@ func InitSeedData(c *fiber.Ctx) error {
 				{"id": 4, "name": "退回补正（缺佣金确认单）", "node": "registration", "handler": "李登记", "version": 2, "triggers": "补正+登记节点附件/备注操作"},
 				{"id": 5, "name": "已完成归档", "node": "archive", "handler": "-", "version": 3, "triggers": "节点不匹配，禁止任何操作"},
 				{"id": 6, "name": "缺材料+逾期（缺销售明细）", "node": "verification", "handler": "王审核", "version": 1, "triggers": "证据缺失拦截（evidence_missing）"},
-				{"id": 7, "name": "越权测试（当前处理人：赵审核）", "node": "verification", "handler": "赵审核", "version": 1, "triggers": "处理人不匹配（handler_mismatch），王审核越权会被拒"},
+				{"id": 7, "name": "处理人越权（当前处理人：赵审核）", "node": "verification", "handler": "赵审核", "version": 1, "triggers": "处理人不匹配（handler_mismatch），王审核越权会被拒"},
+				{"id": 8, "name": "旧版本/版本缺失测试", "node": "verification", "handler": "王审核", "version": 5, "triggers": "传 v1/v0/不传 version 都触发（version_conflict）"},
+				{"id": 9, "name": "节点错配（当前在复核节点）", "node": "review", "handler": "钱复核", "version": 3, "triggers": "调用核验/登记接口返回（node_mismatch）"},
+				{"id": 10, "name": "角色伪装测试", "node": "registration", "handler": "张登记", "version": 1, "triggers": "真实角色 registrar，伪装 auditor/reviewer 被（permission_denied）拦截"},
 			},
 		},
 	})

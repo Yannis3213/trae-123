@@ -247,6 +247,7 @@ func SubmitForAudit(c *fiber.Ctx) error {
 		ExpectNode:   "registration",
 		ExpectStatus: []string{models.StatusPending, models.StatusReturned},
 		CheckHandler: true,
+		CheckVersion: true,
 	})
 	if !vResult.Pass {
 		return c.Status(vResult.Code).JSON(fiber.Map{
@@ -361,6 +362,7 @@ func CorrectOrder(c *fiber.Ctx) error {
 		ExpectNode:   "registration",
 		ExpectStatus: []string{models.StatusPending, models.StatusReturned},
 		CheckHandler: true,
+		CheckVersion: true,
 	})
 	if !vResult.Pass {
 		return c.Status(vResult.Code).JSON(fiber.Map{

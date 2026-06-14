@@ -80,7 +80,15 @@ func ValidateOrderAccess(ctx ValidationContext) ValidationResult {
 		return ValidationResult{Pass: false, Code: 404, Message: "结算单不存在", Type: ValidateTypePermission}
 	}
 
-	if ctx.CheckVersion || ctx.Version > 0 {
+	if ctx.CheckVersion {
+		if ctx.Version <= 0 {
+			return ValidationResult{
+				Pass:    false,
+				Code:    400,
+				Message: "版本号缺失或无效，所有写操作必须携带当前结算单版本号",
+				Type:    ValidateTypeVersion,
+			}
+		}
 		if ctx.Order.Version != ctx.Version {
 			return ValidationResult{
 				Pass:    false,
@@ -89,14 +97,12 @@ func ValidateOrderAccess(ctx ValidationContext) ValidationResult {
 				Type:    ValidateTypeVersion,
 			}
 		}
-	}
-
-	if ctx.CheckHandler && ctx.Order.HandlerID != ctx.UserID {
+	} else if ctx.Version > 0 && ctx.Order.Version != ctx.Version {
 		return ValidationResult{
 			Pass:    false,
-			Code:    403,
-			Message: fmt.Sprintf("非当前处理人，无权办理此结算单（当前处理人：%s，ID=%d）", ctx.Order.HandlerName, ctx.Order.HandlerID),
-			Type:    ValidateTypeHandler,
+			Code:    409,
+			Message: fmt.Sprintf("版本冲突：当前版本 v%d，请求版本 v%d，数据可能已被他人修改", ctx.Order.Version, ctx.Version),
+			Type:    ValidateTypeVersion,
 		}
 	}
 
@@ -124,6 +130,15 @@ func ValidateOrderAccess(ctx ValidationContext) ValidationResult {
 				Message: fmt.Sprintf("状态不匹配：当前状态为「%s」，需要在状态 %v 下操作", ctx.Order.Status, ctx.ExpectStatus),
 				Type:    ValidateTypeStatus,
 			}
+		}
+	}
+
+	if ctx.CheckHandler && ctx.Order.HandlerID != ctx.UserID {
+		return ValidationResult{
+			Pass:    false,
+			Code:    403,
+			Message: fmt.Sprintf("非当前处理人，无权办理此结算单（当前处理人：%s，ID=%d）", ctx.Order.HandlerName, ctx.Order.HandlerID),
+			Type:    ValidateTypeHandler,
 		}
 	}
 
