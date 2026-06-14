@@ -421,7 +421,8 @@ async def batch_transition(request: Request):
                 results.append({"id": rid, "success": False, "error": "记录不存在",
                                 "exception_type": "status", "exception_type_label": "状态问题",
                                 "permission_ok": True, "status_ok": False,
-                                "timeline_ok": True, "material_ok": True})
+                                "timeline_ok": True, "material_ok": True,
+                                "version": 0})
                 conn.execute(
                     """INSERT INTO processing_logs
                        (record_id, action, from_status, to_status, operator, operator_role, result,
@@ -444,7 +445,8 @@ async def batch_transition(request: Request):
                                 "error": err, "exception_type": "status",
                                 "exception_type_label": "状态问题",
                                 "permission_ok": True, "status_ok": False,
-                                "timeline_ok": True, "material_ok": True})
+                                "timeline_ok": True, "material_ok": True,
+                                "version": record["version"]})
                 continue
 
             permission_ok = True
@@ -473,7 +475,8 @@ async def batch_transition(request: Request):
                                 "exception_type": exc_type,
                                 "exception_type_label": EXCEPTION_TYPES.get(exc_type, ""),
                                 "permission_ok": permission_ok, "status_ok": status_ok,
-                                "timeline_ok": timeline_ok, "material_ok": material_ok})
+                                "timeline_ok": timeline_ok, "material_ok": material_ok,
+                                "version": record["version"]})
                 continue
 
             handler_map = {
@@ -512,7 +515,8 @@ async def batch_transition(request: Request):
             results.append({"id": rid, "record_no": record["record_no"], "success": True,
                             "next_handler": next_handler,
                             "permission_ok": True, "status_ok": True,
-                            "timeline_ok": True, "material_ok": True})
+                            "timeline_ok": True, "material_ok": True,
+                            "version": record["version"] + 1})
 
     success_count = sum(1 for r in results if r["success"])
     failed_count = len(results) - success_count

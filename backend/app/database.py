@@ -106,8 +106,14 @@ CREATE TABLE IF NOT EXISTS import_batch_items (
     row_data TEXT,
     status TEXT NOT NULL CHECK (status IN ('success', 'failed', 'duplicate', 'conflict')),
     error_message TEXT,
+    record_no TEXT,
+    sample_code TEXT,
+    row_idx INTEGER DEFAULT 0,
     FOREIGN KEY (batch_id) REFERENCES import_batches(id) ON DELETE CASCADE
 );
+
+CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON import_batch_items(batch_id);
+CREATE INDEX IF NOT EXISTS idx_batch_items_record ON import_batch_items(record_no);
 
 CREATE INDEX IF NOT EXISTS idx_review_status ON review_records(status);
 CREATE INDEX IF NOT EXISTS idx_review_handler ON review_records(current_handler);
@@ -120,11 +126,32 @@ CREATE INDEX IF NOT EXISTS idx_audit_record ON audit_notes(record_id);
 def init_db() -> None:
     ensure_data_dir()
     conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
     try:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+        _migrate_schema(conn)
+        conn.commit()
     finally:
         conn.close()
+
+
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    def _column_exists(table_name: str, column_name: str) -> bool:
+        rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+        return any(r["name"] == column_name for r in rows)
+
+    if not _column_exists("import_batch_items", "record_no"):
+        conn.execute("ALTER TABLE import_batch_items ADD COLUMN record_no TEXT")
+    if not _column_exists("import_batch_items", "sample_code"):
+        conn.execute("ALTER TABLE import_batch_items ADD COLUMN sample_code TEXT")
+    if not _column_exists("import_batch_items", "row_idx"):
+        conn.execute("ALTER TABLE import_batch_items ADD COLUMN row_idx INTEGER DEFAULT 0")
+
+    if not _column_exists("attachments", "category"):
+        conn.execute(
+            "ALTER TABLE attachments ADD COLUMN category TEXT DEFAULT 'material' CHECK (category IN ('material', 'evidence'))"
+        )
 
 
 @contextmanager

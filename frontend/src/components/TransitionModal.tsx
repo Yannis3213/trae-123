@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { apiRequest, useAuth } from "~/api";
+import { apiRequest, useAuth, emitRefresh } from "~/api";
 
 export interface TransitionModalProps {
   mode: "single" | "bulk";
@@ -83,6 +83,7 @@ export function TransitionModal(props: TransitionModalProps) {
       setLoading(false);
       setDone(true);
       if (res.success) {
+        emitRefresh("records");
         setTimeout(() => props.onSuccess(), 800);
       } else {
         setError(res.error || "操作失败");
@@ -92,6 +93,7 @@ export function TransitionModal(props: TransitionModalProps) {
           success: false,
           error: res.error,
           exception_type: res.exception_type,
+          version: props.singleRecord.version,
         }]);
       }
     } else {
@@ -113,6 +115,7 @@ export function TransitionModal(props: TransitionModalProps) {
         setBulkResults((res.data as any).results || []);
         const hasSuccess = (res.data as any).summary?.success > 0;
         if (hasSuccess) {
+          emitRefresh("records");
           setTimeout(() => props.onSuccess(), 1200);
         }
       } else {
@@ -237,6 +240,13 @@ export function TransitionModal(props: TransitionModalProps) {
                 const failed = bulkResults()
                   .filter((r) => !r.success)
                   .map((r) => ({ id: r.id, record_no: r.record_no, version: (r as any).version || 1 }));
+                setDone(false);
+                setError("");
+                setBulkResults([]);
+                setTargetStatus("");
+                setAction("");
+                setNote("");
+                setEvidence("");
                 props.onRetryFailed!(failed);
               }}
               disabled={loading()}

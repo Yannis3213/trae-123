@@ -44,6 +44,7 @@ export default function ImportPage() {
   const nav = useNavigate();
   const [source, setSource] = createSignal("离线台账导入");
   const [batchNo, setBatchNo] = createSignal(`BATCH-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-MANUAL`);
+  const [reuseMode, setReuseMode] = createSignal<"new" | "append">("new");
   const [items, setItems] = createSignal<ImportItem[]>([{
     sample_name: "", sample_code: "", applicant: "", applicant_dept: "",
     inspection_type: "", original_result: "", materials_complete: 1, remark: "",
@@ -109,6 +110,7 @@ export default function ImportPage() {
         records: valid.map((v) => ({ ...v, overwrite: overwrite() })),
         source: source(),
         batch_no: batchNo(),
+        reuse_mode: reuseMode(),
       }),
     });
     setLoading(false);
@@ -133,6 +135,9 @@ export default function ImportPage() {
           <div class="form-group">
             <label>批次号</label>
             <input value={batchNo()} onInput={(e) => setBatchNo(e.target.value)} />
+            <div class="form-hint">
+              如批次号已存在，模式=追加 会合并到该批次；模式=新建 会自动追加序号生成新号
+            </div>
           </div>
           <div class="form-group">
             <label>数据来源</label>
@@ -143,6 +148,20 @@ export default function ImportPage() {
               <option value="历史系统迁移">历史系统迁移</option>
             </select>
           </div>
+          <div class="form-group">
+            <label>批次复用模式</label>
+            <select value={reuseMode()} onChange={(e) => setReuseMode(e.target.value as "new" | "append")}>
+              <option value="new">新建批次（同日自动编号 BATCH-YYYYMMDD-01/-02）</option>
+              <option value="append">追加到已有批次（以批次号合并，不生成新批次号）</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>模式说明</label>
+            <div class="form-hint" style="line-height:1.6">
+              <div><b>新建批次：</b>批次号重复时自动追加 -01/-02 序号，适合连续导入同日数据</div>
+              <div><b>追加已有：</b>批次号相同时合并到同一批次，适合分多次导入同一批数据</div>
+            </div>
+          </div>
           <div class="form-group" style="grid-column: span 2; display:flex; align-items:center; gap:8px">
             <input
               type="checkbox"
@@ -151,7 +170,7 @@ export default function ImportPage() {
               onChange={(e) => setOverwrite((e.target as HTMLInputElement).checked)}
             />
             <label for="overwrite" style="margin:0; font-weight:400">
-              允许覆盖已存在记录（如不勾选，重复记录将标记为失败并提示"线上线下冲突"）
+              允许覆盖已存在记录（如不勾选，重复记录将标记为 duplicate，样品冲突标记为 conflict，均不写入）
             </label>
           </div>
         </div>

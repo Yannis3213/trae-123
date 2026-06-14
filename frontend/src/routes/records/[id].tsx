@@ -1,7 +1,7 @@
 import { createSignal, For, Show, onMount } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
 import Layout from "~/components/Layout";
-import { apiRequest, apiFormRequest, useAuth, emitRefresh } from "~/api";
+import { apiRequest, apiFormRequest, useAuth, emitRefresh, onRefresh } from "~/api";
 import { TransitionModal } from "~/components/TransitionModal";
 import { EditRecordModal } from "~/components/EditRecordModal";
 
@@ -77,6 +77,16 @@ export default function RecordDetail() {
       return;
     }
     loadRecord();
+
+    onRefresh("records", () => {
+      loadRecord();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        loadRecord();
+      }
+    });
   });
 
   async function loadRecord() {
@@ -103,6 +113,7 @@ export default function RecordDetail() {
     if (res.success) {
       setNewNote("");
       loadRecord();
+      emitRefresh("records");
     } else {
       setNoteError(res.error || "添加失败");
     }
@@ -471,6 +482,7 @@ export default function RecordDetail() {
                 onSuccess={() => {
                   setShowTransition(false);
                   loadRecord();
+                  emitRefresh("both");
                 }}
               />
             </Show>
@@ -482,6 +494,7 @@ export default function RecordDetail() {
                 onSuccess={() => {
                   setShowEdit(false);
                   loadRecord();
+                  emitRefresh("both");
                 }}
               />
             </Show>
