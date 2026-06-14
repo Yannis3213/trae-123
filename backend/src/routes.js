@@ -117,7 +117,7 @@ app.get('/api/applications/:id', (c) => {
   const attachments = db.prepare('SELECT att.*, u.real_name as uploader_name FROM attachments att LEFT JOIN users u ON att.uploaded_by = u.id WHERE att.application_id = ? ORDER BY att.uploaded_at DESC').all(id);
   const records = db.prepare('SELECT pr.*, u.real_name as operator_name FROM processing_records pr LEFT JOIN users u ON pr.operator_id = u.id WHERE pr.application_id = ? ORDER BY pr.operation_at DESC').all(id);
   const audits = db.prepare('SELECT an.*, u.real_name as user_name FROM audit_notes an LEFT JOIN users u ON an.user_id = u.id WHERE an.application_id = ? ORDER BY an.created_at DESC').all(id);
-  const exceptions = db.prepare('SELECT pe.*, u.real_name as handler_name FROM processing_exceptions pe LEFT JOIN users u ON pe.handler_id = u.id WHERE pe.application_id = ? OR pe.batch_operation_id IN (SELECT id FROM batch_operations WHERE operator_id IS NOT NULL) ORDER BY pe.created_at DESC LIMIT 50').all(id);
+  const exceptions = db.prepare('SELECT pe.*, u.real_name as handler_name FROM processing_exceptions pe LEFT JOIN users u ON pe.handler_id = u.id WHERE pe.application_id = ? OR pe.batch_operation_id IN (SELECT DISTINCT batch_operation_id FROM processing_records WHERE application_id = ?) ORDER BY pe.created_at DESC LIMIT 50').all(id, id);
   const evSum = {};
   for (const t of ['customer_application','identity_verification','site_survey','meter_replacement','construction_dispatch','acceptance_confirmation','pressure_test']) {
     evSum[t] = attachments.filter(x => x.evidence_type === t).map(x => ({ id: x.id, fileName: x.file_name, uploadedAt: x.uploaded_at, uploaderName: x.uploader_name }));
@@ -137,9 +137,9 @@ app.get('/api/applications/:id', (c) => {
       version: a.version, createdAt: a.created_at, updatedAt: a.updated_at,
     },
     attachments: attachments.map(x => ({ id:x.id, evidenceType:x.evidence_type, evidenceTypeLabel:EVIDENCE_TYPE_LABELS[x.evidence_type], fileName:x.file_name, fileUrl:x.file_url, fileSize:x.file_size, uploadedBy:x.uploaded_by, uploaderName:x.uploader_name, uploadedAt:x.uploaded_at, remark:x.remark })),
-    records: records.map(x => ({ id:x.id, actionType:x.action_type, fromStatus:x.from_status?STATUS_LABELS[x.from_status]:null, toStatus:x.to_status?STATUS_LABELS[x.to_status]:null, operatorId:x.operator_id, operatorName:x.operator_name, operatorRole:x.operator_role, remark:x.remark, operationAt:x.operation_at })),
+    records: records.map(x => ({ id:x.id, actionType:x.action_type, fromStatus:x.from_status?STATUS_LABELS[x.from_status]:null, toStatus:x.to_status?STATUS_LABELS[x.to_status]:null, operatorId:x.operator_id, operatorName:x.operator_name, operatorRole:x.operator_role, remark:x.remark, operationAt:x.operation_at, batchOperationId:x.batch_operation_id, versionBefore:x.version_before, versionAfter:x.version_after })),
     audits: audits.map(x => ({ id:x.id, content:x.content, noteType:x.note_type, userId:x.user_id, userName:x.user_name, userRole:x.user_role, createdAt:x.created_at })),
-    exceptions: exceptions.map(x => ({ id:x.id, applicationId:x.application_id, exceptionType:x.exception_type, detail:x.exception_detail, isResolved:!!x.is_resolved, resolution:x.resolution, createdAt:x.created_at })),
+    exceptions: exceptions.map(x => ({ id:x.id, applicationId:x.application_id, batchOperationId:x.batch_operation_id, importBatchId:x.import_batch_id, exceptionType:x.exception_type, detail:x.exception_detail, isResolved:!!x.is_resolved, resolution:x.resolution, createdAt:x.created_at })),
     evidenceSummary: evSum,
   }});
 });
@@ -274,7 +274,7 @@ app.post('/api/applications/batch-action', async (c) => {
   const userId = c.get('userId');
   const role = c.get('role');
   const body = await c.req.json();
-  const { ids, action, fromStatus, toStatus, versionMap = {}, remark } = body;
+  const { ids, action, fromStatus, toStatus, versionMap = {}, remark, assigneeId, exceptionReason, nextAction } = body;
 
   if (!userId || !role) return c.json({ success:false, error:'缺少认证信息' }, 401);
   const perm = validateActionPermission(db, action, role, null);
@@ -319,6 +319,9 @@ app.post('/api/applications/batch-action', async (c) => {
         const newVersion = currentApp.version + 1;
         const fields = {};
         if (toStatus) fields.current_status = toStatus;
+        if (assigneeId) { fields.assignee = assigneeId; fields.current_handler = assigneeId; }
+        if (exceptionReason !== undefined) fields.exception_reason = exceptionReason;
+        if (nextAction !== undefined) fields.next_action = nextAction;
 
         if (action === 'verify_dispatch') {
           const cnt = db.prepare("SELECT COUNT(*) as cnt FROM attachments WHERE application_id = ? AND evidence_type = 'construction_dispatch'").get(aid).cnt;
@@ -343,13 +346,13 @@ app.post('/api/applications/batch-action', async (c) => {
       } else {
         failCount++;
         const retryable = errorCodeToRetryable(r.code);
-        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable) VALUES (?, ?, ?, ?, 0, ?, ?, ?)`).run(itemId, batchOpId, aid, app.application_no, r.code || 'unknown', r.error || '未知错误', retryable ? 1 : 0);
-        results.push({ id: aid, applicationNo: app.application_no, success: false, error: r.error, retryable });
+        db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`).run(itemId, batchOpId, aid, app.application_no, r.code || 'unknown', r.error || '未知错误', retryable ? 1 : 0, app.version);
+        results.push({ id: aid, applicationNo: app.application_no, success: false, code: r.code || 'unknown', error: r.error, retryable });
       }
     } catch (e) {
       failCount++;
-      db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, is_success, error_code, error_message, retryable) VALUES (?, ?, ?, 0, 'exception', ?, 1)`).run(genId('boi'), batchOpId, aid, e.message);
-      results.push({ id: aid, success: false, error: e.message, retryable: true });
+      db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, error_code, error_message, retryable, version_before) VALUES (?, ?, ?, ?, 0, 'exception', ?, 1, ?)`).run(genId('boi'), batchOpId, aid, app?.application_no || aid, e.message, app?.version || null);
+      results.push({ id: aid, applicationNo: app?.application_no || aid, success: false, code: 'exception', error: e.message, retryable: true });
     }
   }
 

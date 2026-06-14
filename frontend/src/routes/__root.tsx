@@ -1,9 +1,24 @@
 import React from 'react';
-import { createRootRoute, Link, Outlet, useRouter, useNavigate } from '@tanstack/react-router';
-import { TanStackRouterDevtools } from '@tanstack/router-devtools';
+import {
+  createRootRoute,
+  Link,
+  Outlet,
+  useRouter,
+  useNavigate,
+  HeadContent,
+  Scripts,
+} from '@tanstack/react-router';
+import { TanStackRouterDevtools } from '@tanstack/react-router-devtools';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth, ROLE_LABELS } from '~/auth';
 import type { Role } from '~/types';
 import '~/styles.css';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { refetchOnWindowFocus: false, staleTime: 5_000, retry: 1 },
+  },
+});
 
 function TopBar() {
   const { currentUser, impersonatedRole, switchRole, logout } = useAuth();
@@ -68,7 +83,7 @@ function TopBar() {
   );
 }
 
-function RootComponent() {
+function RootInner() {
   return (
     <AuthProvider>
       <TopBar />
@@ -78,8 +93,24 @@ function RootComponent() {
   );
 }
 
+function RootComponent() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RootInner />
+    </QueryClientProvider>
+  );
+}
+
 export const Route = createRootRoute({
-  component: RootComponent,
+  component: () => (
+    <>
+      <HeadContent />
+      <div>
+        <RootComponent />
+      </div>
+      <Scripts />
+    </>
+  ),
 });
 
 export const routeTree = Route;

@@ -21,12 +21,14 @@ const ROLE_LABELS: Record<Role, string> = {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       const raw = localStorage.getItem('current_user');
       return raw ? JSON.parse(raw) : null;
     } catch { return null; }
   });
   const [impersonatedRole, setImpersonatedRole] = useState<Role | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       return localStorage.getItem('impersonated_role') as Role | null;
     } catch { return null; }

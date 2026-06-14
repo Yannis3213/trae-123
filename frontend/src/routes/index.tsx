@@ -65,9 +65,10 @@ function HomePageInner() {
     if (keyword) params.keyword = keyword;
     const res = await api.getApplications(params);
     if (res.success) {
-      const payload = res.data as any;
-      setApps(payload.data || []);
-      setStats(payload.stats?.byStatus || {});
+      const apps = res.data as any;
+      setApps(Array.isArray(apps) ? apps : (apps?.data || []));
+      const fullRes = res as any;
+      setStats(fullRes.stats?.byStatus || {});
     }
     setLoading(false);
   };
@@ -142,6 +143,7 @@ function HomePageInner() {
       action,
       toStatus,
       fromStatus: batchAction === 'batch_acceptance' ? 'processing' : undefined,
+      assigneeId: action === 'dispatch' && batchAssignee ? batchAssignee : undefined,
       remark:
         batchRemark ||
         `批量${action === 'dispatch' ? '派发' : action === 'confirm_acceptance' ? '验收' : '操作'}`,
