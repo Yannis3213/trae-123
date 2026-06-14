@@ -110,6 +110,7 @@ export interface SeedRecord {
   created_by_name?: string;
   created_at: string;
   updated_by?: number;
+  updated_by_name?: string;
   updated_at?: string;
   auditor_id?: number;
   auditor_name?: string;
@@ -121,6 +122,8 @@ export interface SeedRecord {
   archived_by_name?: string;
   archived_at?: string;
   exception_reason?: string;
+  reception_confirm_status?: string;
+  evidence_summary?: Record<string, boolean>;
   attachments?: Attachment[];
   processing_records?: ProcessingRecord[];
   exception_reasons?: ExceptionReason[];

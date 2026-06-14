@@ -37,7 +37,7 @@ pub fn list(
     let mut query = String::from(
         "SELECT id, record_no, pond_no, species, quantity, unit, seed_date, status, version,
                 created_by, created_at, updated_by, updated_at, auditor_id, auditor_comment,
-                reviewed_by, review_comment, archived_by, archived_at, exception_reason
+                reviewed_by, review_comment, archived_by, archived_at, exception_reason, reception_confirm_status
          FROM seed_records WHERE 1=1"
     );
 
@@ -97,6 +97,7 @@ pub fn list(
             created_by_name: None,
             created_at: row.get(10)?,
             updated_by: row.get(11)?,
+            updated_by_name: None,
             updated_at: row.get(12)?,
             auditor_id: row.get(13)?,
             auditor_name: None,
@@ -108,11 +109,16 @@ pub fn list(
             archived_by_name: None,
             archived_at: row.get(18)?,
             exception_reason: row.get(19)?,
+            reception_confirm_status: row.get(20)?,
+            evidence_summary: None,
             attachments: None,
             processing_records: None,
             exception_reasons: None,
         };
         r.created_by_name = get_user_name(&conn, r.created_by);
+        if let Some(uid) = r.updated_by {
+            r.updated_by_name = get_user_name(&conn, uid);
+        }
         if let Some(aid) = r.auditor_id {
             r.auditor_name = get_user_name(&conn, aid);
         }
@@ -182,6 +188,9 @@ pub fn get(
     }
 
     record.created_by_name = get_user_name(&conn, record.created_by);
+    if let Some(uid) = record.updated_by {
+        record.updated_by_name = get_user_name(&conn, uid);
+    }
     if let Some(aid) = record.auditor_id {
         record.auditor_name = get_user_name(&conn, aid);
     }
@@ -427,16 +436,19 @@ pub fn submit(
         for reason in &missing_evidence {
             record_exception(&tx, id, "MISSING_EVIDENCE", reason, Some("请补充相关证据"), Some("REGISTER"))?;
         }
-        tx.execute(
-            "UPDATE seed_records SET status = 'EXCEPTION', exception_reason = ?, version = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+        let rows_affected = tx.execute(
+            "UPDATE seed_records SET status = 'EXCEPTION', exception_reason = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
             params![
                 missing_evidence.join("; "),
-                record.version + 1,
                 user.user.id,
                 Utc::now(),
-                id
+                id,
+                record.version
             ],
         )?;
+        if rows_affected == 0 {
+            return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
+        }
         record_processing(&tx, id, "SUBMIT_FAILED", Some(&record.status), Some("EXCEPTION"), user.user.id, &user.user.role, Some(&format!("提交失败: {}", missing_evidence.join("; "))))?;
         tx.commit()?;
 
@@ -447,12 +459,14 @@ pub fn submit(
     }
 
     let tx = conn.unchecked_transaction()?;
-    let new_version = record.version + 1;
 
-    tx.execute(
-        "UPDATE seed_records SET status = 'PENDING_AUDIT', version = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-        params![new_version, user.user.id, Utc::now(), id],
+    let rows_affected = tx.execute(
+        "UPDATE seed_records SET status = 'PENDING_AUDIT', version = version + 1, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+        params![user.user.id, Utc::now(), id, record.version],
     )?;
+    if rows_affected == 0 {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
+    }
 
     record_processing(&tx, id, "SUBMIT", Some(&record.status), Some("PENDING_AUDIT"), user.user.id, &user.user.role, req.comment.as_deref())?;
     record_audit(&tx, user.user.id, &user.user.role, "SUBMIT_SEED_RECORD", Some("seed_record"), Some(id), Some(&record.status), Some("PENDING_AUDIT"))?;
@@ -489,12 +503,14 @@ pub fn approve(
     }
 
     let tx = conn.unchecked_transaction()?;
-    let new_version = record.version + 1;
 
-    tx.execute(
-        "UPDATE seed_records SET status = 'PENDING_REVIEW', version = ?, auditor_id = ?, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-        params![new_version, user.user.id, req.comment, user.user.id, Utc::now(), id],
+    let rows_affected = tx.execute(
+        "UPDATE seed_records SET status = 'PENDING_REVIEW', version = version + 1, auditor_id = ?, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+        params![user.user.id, req.comment, user.user.id, Utc::now(), id, record.version],
     )?;
+    if rows_affected == 0 {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
+    }
 
     record_processing(&tx, id, "APPROVE", Some(&record.status), Some("PENDING_REVIEW"), user.user.id, &user.user.role, req.comment.as_deref())?;
     record_audit(&tx, user.user.id, &user.user.role, "APPROVE_SEED_RECORD", Some("seed_record"), Some(id), Some(&record.status), Some("PENDING_REVIEW"))?;
@@ -541,22 +557,24 @@ pub fn reject(
     }
 
     let tx = conn.unchecked_transaction()?;
-    let new_version = record.version + 1;
 
-    match to_status {
+    let rows_affected = match to_status {
         "REJECTED_AUDIT" => {
             tx.execute(
-                "UPDATE seed_records SET status = 'REJECTED_AUDIT', version = ?, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-                params![new_version, req.comment, user.user.id, Utc::now(), id],
-            )?;
+                "UPDATE seed_records SET status = 'REJECTED_AUDIT', version = version + 1, auditor_comment = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+                params![req.comment, user.user.id, Utc::now(), id, record.version],
+            )?
         }
         "REJECTED_REVIEW" => {
             tx.execute(
-                "UPDATE seed_records SET status = 'REJECTED_REVIEW', version = ?, review_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-                params![new_version, req.comment, user.user.id, Utc::now(), id],
-            )?;
+                "UPDATE seed_records SET status = 'REJECTED_REVIEW', version = version + 1, review_comment = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+                params![req.comment, user.user.id, Utc::now(), id, record.version],
+            )?
         }
         _ => unreachable!(),
+    };
+    if rows_affected == 0 {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
     }
 
     record_exception(&tx, id, "REJECTED", &format!("退回补正: {}", req.comment), Some("请根据审核意见修改后重新提交"), Some("REGISTER"))?;
@@ -605,18 +623,21 @@ pub fn review(
         for reason in &missing_evidence {
             record_exception(&tx, id, "MISSING_EVIDENCE", reason, Some("请补充相关证据"), Some("REGISTER"))?;
         }
-        tx.execute(
-            "UPDATE seed_records SET status = 'EXCEPTION', exception_reason = ?, version = ?, reviewed_by = ?, review_comment = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+        let rows_affected = tx.execute(
+            "UPDATE seed_records SET status = 'EXCEPTION', exception_reason = ?, version = version + 1, reviewed_by = ?, review_comment = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
             params![
                 missing_evidence.join("; "),
-                record.version + 1,
                 user.user.id,
                 Some(&format!("复核发现缺证据: {}", missing_evidence.join("; "))),
                 user.user.id,
                 Utc::now(),
-                id
+                id,
+                record.version
             ],
         )?;
+        if rows_affected == 0 {
+            return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
+        }
         record_processing(&tx, id, "REVIEW_FAILED", Some(&record.status), Some("EXCEPTION"), user.user.id, &user.user.role, Some(&format!("复核失败: {}", missing_evidence.join("; "))))?;
         record_audit(&tx, user.user.id, &user.user.role, "REVIEW_FAILED", Some("seed_record"), Some(id), Some(&record.status), Some("EXCEPTION"))?;
         tx.commit()?;
@@ -625,12 +646,14 @@ pub fn review(
     }
 
     let tx = conn.unchecked_transaction()?;
-    let new_version = record.version + 1;
 
-    tx.execute(
-        "UPDATE seed_records SET reviewed_by = ?, review_comment = ?, status = 'PENDING_REVIEW', version = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-        params![user.user.id, req.comment, new_version, user.user.id, Utc::now(), id],
+    let rows_affected = tx.execute(
+        "UPDATE seed_records SET reviewed_by = ?, review_comment = ?, status = 'PENDING_REVIEW', version = version + 1, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+        params![user.user.id, req.comment, user.user.id, Utc::now(), id, record.version],
     )?;
+    if rows_affected == 0 {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
+    }
 
     record_processing(&tx, id, "REVIEW", Some(&record.status), Some("PENDING_REVIEW"), user.user.id, &user.user.role, req.comment.as_deref())?;
     record_audit(&tx, user.user.id, &user.user.role, "REVIEW_SEED_RECORD", Some("seed_record"), Some(id), Some(&record.status), Some("PENDING_REVIEW"))?;
@@ -676,12 +699,14 @@ pub fn archive(
     }
 
     let tx = conn.unchecked_transaction()?;
-    let new_version = record.version + 1;
 
-    tx.execute(
-        "UPDATE seed_records SET status = 'ARCHIVED', version = ?, archived_by = ?, archived_at = ?, updated_by = ?, updated_at = ? WHERE id = ?",
-        params![new_version, user.user.id, Utc::now(), user.user.id, Utc::now(), id],
+    let rows_affected = tx.execute(
+        "UPDATE seed_records SET status = 'ARCHIVED', version = version + 1, archived_by = ?, archived_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+        params![user.user.id, Utc::now(), user.user.id, Utc::now(), id, record.version],
     )?;
+    if rows_affected == 0 {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", id)).into());
+    }
 
     record_processing(&tx, id, "ARCHIVE", Some(&record.status), Some("ARCHIVED"), user.user.id, &user.user.role, req.comment.as_deref())?;
     record_audit(&tx, user.user.id, &user.user.role, "ARCHIVE_SEED_RECORD", Some("seed_record"), Some(id), Some(&record.status), Some("ARCHIVED"))?;

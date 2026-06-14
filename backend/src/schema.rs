@@ -37,6 +37,7 @@ pub fn init_schema() -> rusqlite::Result<()> {
             archived_by INTEGER,
             archived_at TIMESTAMP,
             exception_reason TEXT,
+            reception_confirm_status TEXT,
             FOREIGN KEY (created_by) REFERENCES users(id),
             FOREIGN KEY (auditor_id) REFERENCES users(id),
             FOREIGN KEY (reviewed_by) REFERENCES users(id),

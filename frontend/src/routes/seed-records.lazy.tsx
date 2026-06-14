@@ -10,6 +10,7 @@ import {
   EVIDENCE_LABELS,
   BatchProcessResponse,
   BatchProcessRequest,
+  BatchProcessItem,
 } from "../api/types";
 import { useAuthStore } from "../store/authStore";
 import dayjs from "dayjs";

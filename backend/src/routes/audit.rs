@@ -2,6 +2,7 @@ use crate::auth::AuthenticatedUser;
 use crate::db::get_conn;
 use crate::error::AppError;
 use crate::models::{AuditLog, ListResponse};
+use crate::utils::*;
 use rocket::response::status;
 use rocket::serde::json::Json;
 
@@ -68,7 +69,7 @@ pub fn logs(
             user_agent: row.get(9)?,
             created_at: row.get(10)?,
         };
-        log.user_name = crate::routes::seed_records::get_user_name(&conn, log.user_id);
+        log.user_name = get_user_name(&conn, log.user_id);
         Ok(log)
     })?.filter_map(|r| r.ok()).collect();
 

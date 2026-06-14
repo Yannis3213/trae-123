@@ -32,15 +32,16 @@ pub async fn upload(
     let conn = get_conn();
     let conn = conn.lock().unwrap();
 
-    let record: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM seed_records WHERE id = ?1",
+    let record: Option<(i64, i64)> = conn.query_row(
+        "SELECT id, version FROM seed_records WHERE id = ?1",
         [seed_record_id],
-        |row| row.get(0),
-    ).unwrap_or(0);
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).ok();
 
-    if record == 0 {
-        return Err(AppError::NotFound(format!("Seed record {} not found", seed_record_id)).into());
-    }
+    let (_, current_version) = match record {
+        Some(r) => r,
+        None => return Err(AppError::NotFound(format!("Seed record {} not found", seed_record_id)).into()),
+    };
 
     let upload_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("uploads");
     std::fs::create_dir_all(&upload_dir).map_err(|e| AppError::Internal(format!("Failed to create upload dir: {}", e)))?;
@@ -74,10 +75,14 @@ pub async fn upload(
 
     let id = tx.last_insert_rowid();
 
-    tx.execute(
-        "UPDATE seed_records SET updated_by = ?, updated_at = ? WHERE id = ?",
-        params![user.user.id, Utc::now(), seed_record_id],
+    let rows_affected = tx.execute(
+        "UPDATE seed_records SET version = version + 1, updated_by = ?, updated_at = ? WHERE id = ? AND version = ?",
+        params![user.user.id, Utc::now(), seed_record_id, current_version],
     )?;
+
+    if rows_affected == 0 {
+        return Err(AppError::VersionConflict(format!("记录 {} 版本冲突，请刷新后重试", seed_record_id)).into());
+    }
 
     record_processing(
         &tx, seed_record_id, "UPLOAD_ATTACHMENT", None, None,
@@ -189,7 +194,7 @@ pub fn list(
             uploaded_by_name: None,
             uploaded_at: row.get(7)?,
         };
-        att.uploaded_by_name = crate::routes::seed_records::get_user_name(&conn, att.uploaded_by);
+        att.uploaded_by_name = get_user_name(&conn, att.uploaded_by);
         Ok(att)
     })?.filter_map(|r| r.ok()).collect();
 
