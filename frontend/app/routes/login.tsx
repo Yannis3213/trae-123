@@ -28,7 +28,7 @@ export default function Login() {
         setError("登录失败，请检查用户名和密码");
       }
     } catch (err: any) {
-      setError(handleApiError(err).message || "网络错误，请稍后重试");
+      setError(handleApiError(err));
     } finally {
       setLoading(false);
     }

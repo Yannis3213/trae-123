@@ -130,6 +130,12 @@ class ProcessingRecord(Base):
     evidence = Column(JSON)
     version = Column(Integer, default=1)
 
+    batch_no = Column(String(50), index=True)
+    import_source = Column(String(50))
+    batch_diff = Column(Text)
+    failure_reason = Column(Text)
+    is_batch = Column(Boolean, default=False)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     appointment = relationship("VisitorAppointment", back_populates="processing_records")
@@ -140,13 +146,18 @@ class AuditRemark(Base):
     __tablename__ = "audit_remarks"
 
     id = Column(Integer, primary_key=True, index=True)
-    appointment_id = Column(Integer, ForeignKey("visitor_appointments.id"), nullable=False)
+    appointment_id = Column(Integer, ForeignKey("visitor_appointments.id", nullable=False)
 
     remark = Column(Text, nullable=False)
     status_label = Column(String(30), nullable=False)
     operator_id = Column(Integer, ForeignKey("users.id"))
     operator_name = Column(String(50))
     operator_role = Column(String(30))
+
+    batch_no = Column(String(50), index=True)
+    import_source = Column(String(50))
+    batch_diff = Column(Text)
+    failure_reason = Column(Text)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -221,6 +232,8 @@ class VisitorLedger(Base):
 
     batch_no = Column(String(50), index=True)
     import_source = Column(String(50))
+    batch_diff = Column(Text)
+    failure_reason = Column(Text)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

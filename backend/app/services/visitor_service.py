@@ -344,10 +344,19 @@ class VisitorService:
         status_label: str,
         operator_id: int,
         operator_name: str,
-        operator_role: str
+        operator_role: str,
+        batch_diff: str = None,
+        failure_reason: str = None
     ) -> AuditRemark:
+        from sqlalchemy import select
+        from app.models import VisitorAppointment
+
         if status_label not in get_audit_status_labels():
             raise ValueError(f"状态标签必须是以下之一：{get_audit_status_labels()}")
+
+        query = select(VisitorAppointment).where(VisitorAppointment.id == appointment_id)
+        result = await db.execute(query)
+        appointment = result.scalar_one_or_none()
 
         audit_remark = AuditRemark(
             appointment_id=appointment_id,
@@ -355,7 +364,11 @@ class VisitorService:
             status_label=status_label,
             operator_id=operator_id,
             operator_name=operator_name,
-            operator_role=operator_role
+            operator_role=operator_role,
+            batch_no=getattr(appointment, 'batch_no', None) if appointment else None,
+            import_source=getattr(appointment, 'import_source', None) if appointment else None,
+            batch_diff=batch_diff or (getattr(appointment, 'batch_diff', None) if appointment else None),
+            failure_reason=failure_reason
         )
         db.add(audit_remark)
         await db.commit()

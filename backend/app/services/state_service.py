@@ -154,7 +154,12 @@ class StateService:
             handler_name=handler_name,
             remark=remark,
             evidence=evidence or {},
-            version=appointment.version
+            version=appointment.version,
+            batch_no=getattr(appointment, 'batch_no', None),
+            import_source=getattr(appointment, 'import_source', None),
+            batch_diff=getattr(appointment, 'batch_diff', None),
+            failure_reason=getattr(evidence, 'get', lambda x: None)('failure_reason') if isinstance(evidence, dict) else None,
+            is_batch=isinstance(evidence, dict) and evidence.get('is_batch', False)
         )
         db.add(record)
 

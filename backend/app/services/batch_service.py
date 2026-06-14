@@ -223,10 +223,16 @@ class BatchImportService:
                     visitor_phone=cleaned_data["visitor_phone"],
                     host_department=cleaned_data["host_department"],
                     visit_date=cleaned_data["visit_date"],
+                    visit_start_time=cleaned_data["visit_start_time"],
+                    visit_end_time=cleaned_data["visit_end_time"],
                     visit_reason=cleaned_data["visit_reason"],
                     final_status=AppointmentStatus.DRAFT,
+                    reception_confirm_status="PENDING",
+                    departure_archive_status="PENDING",
+                    processing_result="已导入待提交",
                     batch_no=batch_no,
-                    import_source=import_source
+                    import_source=import_source,
+                    created_at=datetime.now()
                 )
                 db.add(ledger)
 
@@ -326,13 +332,44 @@ class BatchImportService:
 
                 if not is_valid:
                     failed_count += 1
+
+                    failure_record = ProcessingRecord(
+                        appointment_id=appointment.id,
+                        operation=operation,
+                        from_status=appointment.status,
+                        to_status=target_status,
+                        handler_id=handler_id,
+                        handler_role=handler_role,
+                        handler_name=handler_name,
+                        remark=remark,
+                        evidence=evidence or {},
+                        version=appointment.version,
+                        batch_no=getattr(appointment, 'batch_no', None),
+                        import_source=getattr(appointment, 'import_source', None),
+                        batch_diff=getattr(appointment, 'batch_diff', None),
+                        failure_reason=error_msg,
+                        is_batch=True
+                    )
+                    db.add(failure_record)
+
+                    ledger_query = select(VisitorLedger).where(
+                        VisitorLedger.appointment_id == appointment.id
+                    )
+                    ledger_result = await db.execute(ledger_query)
+                    ledger = ledger_result.scalar_one_or_none()
+                    if ledger:
+                        ledger.failure_reason = error_msg
+                        ledger.batch_diff = error_detail.get("batch_diff") if isinstance(error_detail, dict) else None
+
                     results.append({
                         "appointment_id": apt_id,
                         "appointment_no": appointment.appointment_no,
                         "visitor_name": appointment.visitor_name,
                         "success": False,
                         "error": error_msg,
-                        "error_detail": error_detail
+                        "error_detail": error_detail,
+                        "batch_no": getattr(appointment, 'batch_no', None),
+                        "import_source": getattr(appointment, 'import_source', None)
                     })
 
                     exception = ExceptionReason(
@@ -347,9 +384,11 @@ class BatchImportService:
                     db.add(exception)
                     continue
 
+                evidence_with_batch = dict(evidence or {})
+                evidence_with_batch['is_batch'] = True
                 appointment = await StateService.transition_state(
                     db, appointment, target_status, operation,
-                    handler_id, handler_role, handler_name, remark, evidence
+                    handler_id, handler_role, handler_name, remark, evidence_with_batch
                 )
 
                 ledger_query = select(VisitorLedger).where(
@@ -360,6 +399,12 @@ class BatchImportService:
                 if ledger:
                     ledger.final_status = target_status
                     ledger.processing_result = AppointmentStatus.get_status_name(target_status)
+                    if target_status == AppointmentStatus.RECEPTION_CONFIRMED:
+                        ledger.reception_confirm_status = "CONFIRMED"
+                    if target_status == AppointmentStatus.DEPARTURE_ARCHIVED:
+                        ledger.departure_archive_status = "ARCHIVED"
+                    if target_status in [AppointmentStatus.REJECTED, AppointmentStatus.CANCELLED, AppointmentStatus.OVERDUE]:
+                        ledger.processing_result = AppointmentStatus.get_status_name(target_status)
 
                 success_count += 1
                 results.append({
