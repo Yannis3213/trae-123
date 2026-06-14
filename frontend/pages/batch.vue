@@ -143,8 +143,10 @@
               <div>
                 <span :class="r.success ? 'badge badge-completed' : 'badge badge-danger'">{{ r.success ? '成功' : '失败' }}</span>
                 <b style="margin-left:8px">{{ r.application_no }}</b>
-                <span v-if="r.retry_of" class="pill pill-mini pill-warning" style="margin-left:6px" :title="'重试第' + r.retry_of + '号结果'">↺ 重试</span>
+                <span v-if="r.action" class="pill pill-mini pill-blue" style="margin-left:6px">{{ actionLabel(r.action) || r.action }}</span>
+                <span v-if="r.retry_of_id" class="pill pill-mini pill-warning" style="margin-left:6px" :title="'重试第' + r.retry_of_id + '号结果'">🔁 重试 #{{ r.retry_of_id }}</span>
                 <span v-if="r.success && r.version_before !== undefined" class="pill pill-mini pill-blue">v{{ r.version_before }}→v{{ r.version_after }}</span>
+                <a v-if="r.processing_record_id" :href="`/application/${r.application_id}#tab-records`" class="link-sm" target="_blank" style="margin-left:8px">📋 处理记录</a>
               </div>
               <div v-if="!r.success">
                 <button class="btn btn-outline btn-sm" @click="retryOne(r.id)">重试该条</button>
@@ -207,10 +209,11 @@
             <div style="flex-wrap:wrap;display:flex;align-items:center;gap:8px">
               <span :class="r.success ? 'badge badge-completed' : 'badge badge-danger'">{{ r.success ? '成功' : '失败' }}</span>
               <b>{{ r.application_no }}</b>
-              <span class="pill pill-mini pill-blue" style="margin-left:4px">{{ r.action }}</span>
+              <span v-if="r.action" class="pill pill-mini pill-blue" style="margin-left:4px">{{ actionLabel(r.action) || r.action }}</span>
               <span class="pill pill-mini" style="background:#f3f4f6;color:#374151">批次#{{ r.batch_no }}</span>
-              <span v-if="r.retry_of" class="pill pill-mini pill-warning" :title="'重试#' + r.retry_of">↺重#{{ r.retry_of }}</span>
+              <span v-if="r.retry_of_id" class="pill pill-mini pill-warning" :title="'重试#' + r.retry_of_id">🔁 重试 #{{ r.retry_of_id }}</span>
               <span v-if="r.success && r.version_before !== undefined" class="pill pill-mini pill-blue">v{{ r.version_before }}→v{{ r.version_after }}</span>
+              <a v-if="r.processing_record_id" :href="`/application/${r.application_id}#tab-records`" class="link-sm" target="_blank">📋 处理记录</a>
             </div>
             <div style="display:flex;align-items:center;gap:8px">
               <span style="font-size:12px;color:#6b7280">{{ formatTime(r.created_at) }}</span>
@@ -304,6 +307,11 @@
 const auth = useAuth()
 const api = useApi()
 const router = useRouter()
+
+const actionLabel = (a: string) => {
+  const map: Record<string, string> = { submit: '提交', correct: '补正', review: '审核', approve: '复核', reject: '驳回', return_correction: '退回补正' }
+  return map[a] || a
+}
 
 const activeTab = ref('precheck')
 
@@ -523,4 +531,7 @@ onMounted(() => {
 .snap-kv { padding: 2px 8px; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; }
 .snap-kv.snap-diff { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 600; }
 .snap-conflict { margin-left: auto; }
+
+.link-sm { font-size: 12px; color: #1d4ed8; text-decoration: none; }
+.link-sm:hover { text-decoration: underline; }
 </style>

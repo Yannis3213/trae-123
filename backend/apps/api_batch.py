@@ -6,12 +6,12 @@ from django.utils import timezone
 from ninja import Router
 from .models import (
     User, Role, AppStatus, ExceptionType,
-    ExtensionApplication, ImportBatch, BatchResult, ProcessingRecord,
+    ExtensionApplication, ImportBatch, BatchResult, ProcessingRecord, AuditNote,
     OfflineOnlineConflict, ConflictType, LedgerDifference, DutyQueue,
 )
 from .schemas import (
     BatchProcessIn, BatchResultOut, BatchResultListOut,
-    ImportBatchCreateIn, ImportBatchOut, ApplicationOut, ErrorOut,
+    ImportBatchCreateIn, ImportBatchOut, ApplicationOut, ErrorOut, WorkflowErrorOut,
     BatchCheckIn, BatchCheckOut, BatchCheckItemOut,
 )
 from .services import (
@@ -65,6 +65,7 @@ def _batch_result_to_out(r):
         "permission_errors": r.permission_errors or [],
         "time_limit_errors": r.time_limit_errors or [],
         "status_errors": r.status_errors or [],
+        "conflict_reason": r.conflict_reason or {},
         "version_before": r.version_before,
         "version_after": r.version_after,
         "submitted_version": r.submitted_version or 0,
@@ -223,7 +224,7 @@ def batch_precheck(request, payload: BatchCheckIn):
 
 
 @api.post("process", response={200: BatchResultListOut, 403: ErrorOut})
-def batch_process(request, payload: BatchProcessIn):
+def batch_process(request, payload: BatchProcessIn, retry_of_record_id: int | None = None):
     user = _get_user(request)
     if not user:
         return 403, {"detail": "未登录", "error_type": "permission"}
@@ -239,6 +240,12 @@ def batch_process(request, payload: BatchProcessIn):
     expected_from, to_status = ACTION_STATUS_MAP[action]
     results = []
     processing_record_ids = {}
+    retry_of_record = None
+    if retry_of_record_id:
+        try:
+            retry_of_record = ProcessingRecord.objects.get(id=retry_of_record_id)
+        except ProcessingRecord.DoesNotExist:
+            retry_of_record = None
 
     for app_id in payload.application_ids:
         try:
@@ -284,6 +291,13 @@ def batch_process(request, payload: BatchProcessIn):
             if not check["ledger"]:
                 failed_map["ledger"] = check["ledger_detail"]
             create_exception_reasons(app, failed_map, user)
+            conflict_reason = {
+                "failed": failed_map,
+                "submitted_version": check["submitted_version"],
+                "submitted_status": check["submitted_status"],
+                "actual_version": check["actual_version"],
+                "actual_status": check["actual_status"],
+            }
             record = ProcessingRecord.objects.create(
                 application=app,
                 action=f"batch_fail_{action}",
@@ -295,6 +309,12 @@ def batch_process(request, payload: BatchProcessIn):
                 next_handler_id=app.current_handler_id,
                 version_before=app.version,
                 version_after=app.version,
+                submitted_version=check["submitted_version"],
+                submitted_status=check["submitted_status"],
+                actual_version=check["actual_version"],
+                actual_status=check["actual_status"],
+                conflict_reason=conflict_reason,
+                retry_of=retry_of_record,
                 remark=payload.remark or f"批量{action}校验未通过",
                 check_items_passed={
                     kk: check.get(f"{kk}_detail") or "通过"
@@ -302,6 +322,20 @@ def batch_process(request, payload: BatchProcessIn):
                     if check.get(kk)
                 },
                 check_items_failed=failed_map,
+            )
+            AuditNote.objects.create(
+                application=app,
+                note_type="error",
+                action=action,
+                content=f"批量{action}失败: {error_msg}",
+                author=user,
+                version_tag=app.version,
+                submitted_version=check["submitted_version"],
+                submitted_status=check["submitted_status"],
+                actual_version=check["actual_version"],
+                actual_status=check["actual_status"],
+                conflict_reason=conflict_reason,
+                retry_of_id=retry_of_record_id,
             )
             br = BatchResult.objects.create(
                 batch_no=batch_no,
@@ -315,6 +349,7 @@ def batch_process(request, payload: BatchProcessIn):
                 permission_errors=perm,
                 time_limit_errors=tl,
                 status_errors=st,
+                conflict_reason=conflict_reason,
                 version_before=app.version,
                 version_after=app.version,
                 submitted_version=check["submitted_version"],
@@ -360,6 +395,13 @@ def batch_process(request, payload: BatchProcessIn):
         passed_map = {}
         for kk in ["handler","status","version","evidence","time_limit","ledger"]:
             passed_map[kk] = check[kk+"_detail"] or "通过"
+        success_conflict_reason = {
+            "failed": {},
+            "submitted_version": check["submitted_version"],
+            "submitted_status": check["submitted_status"],
+            "actual_version": check["actual_version"],
+            "actual_status": check["actual_status"],
+        }
         record = ProcessingRecord.objects.create(
             application=app,
             action=f"batch_{action}",
@@ -371,10 +413,30 @@ def batch_process(request, payload: BatchProcessIn):
             next_handler_id=next_handler.id if next_handler else None,
             version_before=version_before,
             version_after=app.version,
+            submitted_version=check["submitted_version"],
+            submitted_status=check["submitted_status"],
+            actual_version=check["actual_version"],
+            actual_status=check["actual_status"],
+            conflict_reason=success_conflict_reason,
+            retry_of=retry_of_record,
             remark=payload.remark or f"批量{action}",
             diff_snapshot=calc_diff(old_snapshot, snapshot_application(app)),
             check_items_passed=passed_map,
             check_items_failed={},
+        )
+        AuditNote.objects.create(
+            application=app,
+            note_type="info",
+            action=action,
+            content=f"批量{action}成功: {from_status}→{to_status}",
+            author=user,
+            version_tag=app.version,
+            submitted_version=check["submitted_version"],
+            submitted_status=check["submitted_status"],
+            actual_version=check["actual_version"],
+            actual_status=check["actual_status"],
+            conflict_reason=success_conflict_reason,
+            retry_of_id=retry_of_record_id,
         )
 
         if prev_handler_id:
@@ -401,6 +463,7 @@ def batch_process(request, payload: BatchProcessIn):
             permission_errors=[],
             time_limit_errors=[],
             status_errors=[],
+            conflict_reason=success_conflict_reason,
             version_before=version_before,
             version_after=app.version,
             submitted_version=check["submitted_version"],
@@ -418,40 +481,106 @@ def batch_process(request, payload: BatchProcessIn):
     }
 
 
-@api.post("{batch_result_id}/retry", response={200: BatchResultOut, 404: ErrorOut, 400: ErrorOut})
+@api.post("{batch_result_id}/retry", response={200: BatchResultOut, 404: ErrorOut, 400: WorkflowErrorOut, 403: WorkflowErrorOut, 409: WorkflowErrorOut})
 def retry_batch_result(request, batch_result_id: int):
     user = _get_user(request)
     if not user:
         return 403, {"detail": "未登录", "error_type": "permission"}
     try:
-        old_result = BatchResult.objects.select_related("application", "operator").get(id=batch_result_id)
+        old_result = BatchResult.objects.select_related("application", "operator", "processing_record").get(id=batch_result_id)
     except BatchResult.DoesNotExist:
         return 404, {"detail": "批量记录不存在", "error_type": "status"}
     if old_result.success:
         return 400, {"detail": "已成功的批量操作不可重试", "error_type": "status"}
     if not old_result.application_id:
         return 400, {"detail": "该条记录无关联申请，无法重试", "error_type": "status"}
+
     action_to_use = old_result.action
-    if not action_to_use or action_to_use not in VALID_BATCH_ACTIONS.get(user.role, []):
-        fallbacks = VALID_BATCH_ACTIONS.get(user.role, [])
-        if not fallbacks:
-            return 403, {"detail": f"角色[{user.get_role_display()}]无可用批量动作", "error_type": "permission"}
-        action_to_use = fallbacks[0]
-    snap_version = old_result.submitted_version or old_result.version_before or None
+    if not action_to_use:
+        return 400, {"detail": "原记录缺失动作信息，无法重试", "error_type": "status"}
+
+    role_actions = VALID_BATCH_ACTIONS.get(user.role, [])
+    if action_to_use not in role_actions:
+        return 403, {
+            "detail": f"角色[{user.get_role_display()}]无权执行原动作[{action_to_use}]",
+            "error_type": "permission",
+            "material_errors": [],
+            "permission_errors": [{"check_key": "handler", "detail": f"可用批量动作为: {', '.join(role_actions)}", "field": ""}],
+            "time_limit_errors": [],
+            "status_errors": [],
+        }
+
+    app = old_result.application
+    snap_version = old_result.submitted_version or old_result.version_before or 0
     snap_status = old_result.submitted_status or ""
+    actual_version = app.version
+    actual_status = app.status
+
+    all_pass, check_result, passed, failed = run_all_checks(user, app, action_to_use, snap_version)
+    check_result_out = dict(check_result)
+    check_result_out["submitted_version"] = snap_version
+    check_result_out["submitted_status"] = snap_status
+    check_result_out["actual_version"] = actual_version
+    check_result_out["actual_status"] = actual_status
+
+    if snap_status and snap_status != actual_status:
+        all_pass = False
+        extra = f"页面状态[{snap_status}]与后端实际[{actual_status}]不一致，请刷新后重试"
+        failed["status"] = extra + ("; " + failed["status"] if failed.get("status") else "")
+        check_result_out["status"] = False
+        check_result_out["status_detail"] = (check_result_out.get("status_detail", "") + "; " if check_result_out.get("status_detail") else "") + extra
+    if snap_version and snap_version != actual_version:
+        all_pass = False
+        extra = f"页面版本v{snap_version}与后端实际v{actual_version}不一致，请刷新后重试"
+        failed["version"] = extra + ("; " + failed["version"] if failed.get("version") else "")
+        check_result_out["version"] = False
+        check_result_out["version_detail"] = (check_result_out.get("version_detail", "") + "; " if check_result_out.get("version_detail") else "") + extra
+
+    if not all_pass:
+        mat_errs, perm_errs, tl_errs, st_errs = [], [], [], []
+        for k, v in failed.items():
+            et = exception_type_for(k)
+            item = {"check_key": k, "detail": v, "field": ""}
+            if et == "material":
+                mat_errs.append(item)
+            elif et == "permission":
+                perm_errs.append(item)
+            elif et == "time_limit":
+                tl_errs.append(item)
+            else:
+                st_errs.append(item)
+        err_msg = first_error_message(failed)
+        err_type = "permission" if "handler" in failed else (
+            "status" if "status" in failed or "version" in failed or "ledger" in failed else (
+                "time_limit" if "time_limit" in failed else "material"
+            )
+        )
+        code = 409 if "version" in failed else (403 if "handler" in failed else 400)
+        return code, {
+            "detail": err_msg,
+            "error_type": err_type,
+            "check": check_result_out,
+            "material_errors": mat_errs,
+            "permission_errors": perm_errs,
+            "time_limit_errors": tl_errs,
+            "status_errors": st_errs,
+        }
+
+    retry_of_record_id = old_result.processing_record_id if old_result.processing_record else None
     try:
         resp = batch_process(
             request,
             BatchProcessIn(
                 application_ids=[old_result.application_id],
                 action=action_to_use,
-                remark=f"重试#{batch_result_id}(原动作:{old_result.action or 'unknown'})",
+                remark=f"重试#{batch_result_id}(原动作:{old_result.action})",
                 application_snapshots=[{
                     "application_id": old_result.application_id,
-                    "version": snap_version or 0,
-                    "status": snap_status or "",
+                    "version": snap_version,
+                    "status": snap_status,
                 }],
             ),
+            retry_of_record_id=retry_of_record_id,
         )
         latest = BatchResult.objects.filter(application_id=old_result.application_id).order_by("-id").first()
         if latest and latest.id != old_result.id:

@@ -234,10 +234,23 @@
         <div v-for="r in records" :key="r.id" class="log-item log-enhanced">
           <div class="log-row">
             <span class="log-time">{{ formatTime(r.created_at) }}</span>
-            <span class="log-action">{{ r.action }}</span>
+            <span class="pill pill-mini pill-blue">{{ actionLabel(r.action) || r.action }}</span>
+            <span v-if="r.retry_of_id" class="pill pill-mini pill-warning">🔁 重试 #{{ r.retry_of_id }}</span>
             <span class="log-user">{{ r.operator_name }}</span>
             <span style="color:var(--gray-400)">({{ roleLabel(r.operator_role) }})</span>
             <span v-if="r.version_before !== undefined" class="pill pill-mini pill-blue">v{{ r.version_before }}→v{{ r.version_after }}</span>
+          </div>
+          <div v-if="r.submitted_version || r.submitted_status || r.actual_version || r.actual_status" class="snap-bar" style="margin-top:6px">
+            <span class="snap-label">📸 快照</span>
+            <span class="snap-kv" :class="{'snap-diff': r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version}">
+              页面 v{{ r.submitted_version || '?' }}
+              <template v-if="r.actual_version"> → 实际 v{{ r.actual_version }}</template>
+            </span>
+            <span class="snap-kv" :class="{'snap-diff': r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status}">
+              页面「{{ r.submitted_status || '?' }}」
+              <template v-if="r.actual_status"> → 实际「{{ r.actual_status }}」</template>
+            </span>
+            <span v-if="(r.submitted_version && r.actual_version && r.submitted_version !== r.actual_version) || (r.submitted_status && r.actual_status && r.submitted_status !== r.actual_status)" class="pill pill-mini pill-danger snap-conflict">⚠️ 版本/状态冲突</span>
           </div>
           <div v-if="r.from_status" class="log-row log-row-2">
             <span class="badge" :class="statusBadge(r.from_status)" style="font-size:11px">{{ statusLabel(r.from_status) }}</span>
@@ -283,6 +296,8 @@
         <div v-for="n in notes" :key="n.id" class="log-item">
           <span class="log-time">{{ formatTime(n.created_at) }}</span>
           <span :class="n.note_type === 'warning' ? 'badge badge-danger' : 'badge badge-review'" style="font-size:11px">{{ n.note_type }}</span>
+          <span v-if="n.action" class="pill pill-mini pill-blue">{{ actionLabel(n.action) || n.action }}</span>
+          <span v-if="n.retry_of_id" class="pill pill-mini pill-warning">🔁 重试 #{{ n.retry_of_id }}</span>
           <span v-if="n.version_tag" class="pill pill-mini pill-blue">v{{ n.version_tag }}</span>
           <span class="log-user" style="margin-left:4px">{{ n.author_name }}</span>
           <span style="margin-left:8px">{{ n.content }}</span>
@@ -526,6 +541,10 @@ const relativeTime = (iso: string) => {
   return diffDay > 0 ? `${diffDay}天后到期` : `逾期${Math.abs(diffDay)}天`
 }
 const queueLabel = (q: string) => ({ my_todo: '我的待办', my_done: '我的已办', role_todo: '岗位队列', overdue: '超时队列' } as any)[q] || q
+const actionLabel = (a: string) => {
+  const map: Record<string, string> = { submit: '提交', correct: '补正', review: '审核', approve: '复核', reject: '驳回', return_correction: '退回补正' }
+  return map[a] || a
+}
 const roleLabel = (r: string) => ({ credit_officer: '信贷员', review_supervisor: '展期审核主管', review_manager: '小贷公司复核负责人' } as any)[r] || r
 const statusLabel = (s: string) => ({ pending_correction: '待补正', under_review: '复核中', completed: '办结' } as any)[s] || s
 const checkLabel = (k: string) => ({ handler: '处理人', status: '状态', version: '版本', evidence: '证据', time_limit: '时限', ledger: '台账', create: '创建', submit: '提交审核', correct: '保存补正', review: '审核', approve: '复核通过', reject: '驳回', return_correction: '退回补正' } as any)[k] || k

@@ -238,10 +238,13 @@
             <div v-for="r in batchResults" :key="r.id" class="result-item" :class="r.success ? 'ok' : 'fail'">
               <div class="result-head">
                 <b>{{ r.application_no || '-' }}</b>
+                <span v-if="r.action" class="pill pill-mini pill-blue">{{ actionLabel(r.action) || r.action }}</span>
+                <span v-if="r.retry_of_id" class="pill pill-mini pill-warning">🔁 重试 #{{ r.retry_of_id }}</span>
                 <span :class="r.success ? 'badge badge-completed' : 'badge badge-pending'">{{ r.success ? '成功' : '失败' }}</span>
                 <span v-if="r.version_before !== r.version_after" class="pill-mini">
                   v{{ r.version_before }}→v{{ r.version_after }}
                 </span>
+                <a v-if="r.processing_record_id" :href="`/application/${r.application_id}#tab-records`" class="link-sm" target="_blank">📋 处理记录</a>
               </div>
               <div v-if="r.submitted_version || r.submitted_status || r.actual_version || r.actual_status" class="snap-bar">
                 <span class="snap-label">📸 快照</span>
@@ -301,6 +304,11 @@ const activeQueue = ref('my_todo')
 const selectAll = ref(false)
 const selectedIds = ref<number[]>([])
 const queueSummary = reactive({ my_todo: 0, my_done: 0, role_todo: 0, overdue: 0 })
+
+const actionLabel = (a: string) => {
+  const map: Record<string, string> = { submit: '提交', correct: '补正', review: '审核', approve: '复核', reject: '驳回', return_correction: '退回补正' }
+  return map[a] || a
+}
 
 const filters = reactive({
   status: '',
@@ -579,4 +587,7 @@ watch(() => auth.value.user, () => {
 .snap-kv { padding: 1px 6px; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; }
 .snap-kv.snap-diff { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 600; }
 .snap-conflict { margin-left: auto; }
+
+.link-sm { font-size: 12px; color: #1d4ed8; text-decoration: none; margin-left: auto; }
+.link-sm:hover { text-decoration: underline; }
 </style>

@@ -219,6 +219,12 @@ class ProcessingRecordOut(Schema):
     next_handler_name: str = ""
     version_before: int = 0
     version_after: int = 0
+    submitted_version: int = 0
+    submitted_status: str = ""
+    actual_version: int = 0
+    actual_status: str = ""
+    conflict_reason: dict = {}
+    retry_of_id: Optional[int] = None
     remark: str
     diff_snapshot: dict = {}
     check_items_passed: dict = {}
@@ -229,9 +235,16 @@ class ProcessingRecordOut(Schema):
 class AuditNoteOut(Schema):
     id: int
     note_type: str
+    action: str = ""
     content: str
     author_name: str = ""
     version_tag: int = 0
+    submitted_version: int = 0
+    submitted_status: str = ""
+    actual_version: int = 0
+    actual_status: str = ""
+    conflict_reason: dict = {}
+    retry_of_id: Optional[int] = None
     created_at: datetime
 
 
@@ -312,6 +325,7 @@ class BatchResultOut(Schema):
     permission_errors: list = []
     time_limit_errors: list = []
     status_errors: list = []
+    conflict_reason: dict = {}
     version_before: int = 0
     version_after: int = 0
     submitted_version: int = 0

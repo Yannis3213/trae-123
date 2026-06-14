@@ -124,10 +124,16 @@ class ProcessingRecord(models.Model):
     next_handler_id = models.IntegerField(null=True, blank=True)
     version_before = models.IntegerField(default=0)
     version_after = models.IntegerField(default=0)
+    submitted_version = models.IntegerField(default=0)
+    submitted_status = models.CharField(max_length=30, default="")
+    actual_version = models.IntegerField(default=0)
+    actual_status = models.CharField(max_length=30, default="")
+    conflict_reason = models.JSONField(default=dict, blank=True)
     remark = models.TextField(blank=True, default="")
     diff_snapshot = models.JSONField(default=dict, blank=True)
     check_items_passed = models.JSONField(default=dict, blank=True)
     check_items_failed = models.JSONField(default=dict, blank=True)
+    retry_of = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="retried_by")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -138,9 +144,16 @@ class ProcessingRecord(models.Model):
 class AuditNote(models.Model):
     application = models.ForeignKey(ExtensionApplication, on_delete=models.CASCADE, related_name="audit_notes")
     note_type = models.CharField(max_length=30, default="info")
+    action = models.CharField(max_length=30, default="")
     content = models.TextField()
     author = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     version_tag = models.IntegerField(default=0)
+    submitted_version = models.IntegerField(default=0)
+    submitted_status = models.CharField(max_length=30, default="")
+    actual_version = models.IntegerField(default=0)
+    actual_status = models.CharField(max_length=30, default="")
+    conflict_reason = models.JSONField(default=dict, blank=True)
+    retry_of_id = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -176,6 +189,7 @@ class BatchResult(models.Model):
     permission_errors = models.JSONField(default=list, blank=True)
     time_limit_errors = models.JSONField(default=list, blank=True)
     status_errors = models.JSONField(default=list, blank=True)
+    conflict_reason = models.JSONField(default=dict, blank=True)
     version_before = models.IntegerField(default=0)
     version_after = models.IntegerField(default=0)
     submitted_version = models.IntegerField(default=0)
