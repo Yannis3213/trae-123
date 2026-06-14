@@ -6,6 +6,13 @@ import type {
   HarvestFormData,
   ProcessingLog,
   AuditNote,
+  Attachment,
+  ExceptionReason,
+  BatchOperationResult,
+  CreateAttachmentData,
+  MarkAbnormalData,
+  BatchPassData,
+  BatchRejectData,
 } from '@/types';
 
 export const getHarvestList = (params: HarvestQueryParams) => {
@@ -63,4 +70,40 @@ export const getAuditNotes = (id: number) => {
 
 export const addAuditNote = (id: number, note: string) => {
   return request.post<AuditNote, AuditNote>(`/harvest/${id}/audit-notes`, { note });
+};
+
+export const getExceptionTypes = () => {
+  return request.get<any, Array<{ value: string; label: string }>>('/harvest/exception-types');
+};
+
+export const getAttachments = (recordId: number) => {
+  return request.get<Attachment[], Attachment[]>(`/harvest/${recordId}/attachments`);
+};
+
+export const addAttachment = (recordId: number, data: CreateAttachmentData) => {
+  return request.post<Attachment, Attachment>(`/harvest/${recordId}/attachments`, data);
+};
+
+export const deleteAttachment = (recordId: number, attachmentId: number) => {
+  return request.delete<{ success: boolean }, { success: boolean }>(`/harvest/${recordId}/attachments/${attachmentId}`);
+};
+
+export const getExceptionReasons = (recordId: number) => {
+  return request.get<ExceptionReason[], ExceptionReason[]>(`/harvest/${recordId}/exception-reasons`);
+};
+
+export const markAbnormal = (recordId: number, data: MarkAbnormalData) => {
+  return request.post<HarvestRecord, HarvestRecord>(`/harvest/${recordId}/mark-abnormal`, data);
+};
+
+export const batchAccept = (recordIds: number[]) => {
+  return request.post<BatchOperationResult, BatchOperationResult>('/harvest/batch-accept', { recordIds });
+};
+
+export const batchPass = (data: BatchPassData) => {
+  return request.post<BatchOperationResult, BatchOperationResult>('/harvest/batch-pass', data);
+};
+
+export const batchReject = (data: BatchRejectData) => {
+  return request.post<BatchOperationResult, BatchOperationResult>('/harvest/batch-reject', data);
 };

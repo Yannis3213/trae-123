@@ -7,24 +7,24 @@ import {
   Tag,
   Card,
   Space,
-  Checkbox,
   Modal,
-  Select,
   message,
-  Form,
+  List,
+  Result,
+  Descriptions,
 } from 'antd';
-import { SearchOutlined, EyeOutlined } from '@ant-design/icons';
+import { SearchOutlined, EyeOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
-import type { HarvestRecord, HarvestStatus } from '@/types';
+import type { HarvestRecord, HarvestStatus, BatchOperationResult } from '@/types';
 import { HarvestStatusMap, HarvestStatusColor } from '@/types';
-import { getHarvestList, acceptHarvest, passHarvest, rejectHarvest } from '@/api/harvest';
-import { batchChangeStatus } from '@/api/import';
+import { getHarvestList, acceptHarvest, batchAccept, batchPass, batchReject } from '@/api/harvest';
+import ExceptionReasonSelector, {
+  type ExceptionReasonFormValues,
+} from '@/components/ExceptionReasonSelector';
 
 const { Search } = Input;
 const { TabPane } = Tabs;
-const { Option } = Select;
-const { TextArea } = Input;
 
 const VerificationList = () => {
   const navigate = useNavigate();
@@ -35,9 +35,12 @@ const VerificationList = () => {
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
   const [returnModalVisible, setReturnModalVisible] = useState(false);
-  const [returnForm] = Form.useForm();
-  const [batchModalVisible, setBatchModalVisible] = useState(false);
-  const [batchType, setBatchType] = useState('');
+  const [batchResultModalVisible, setBatchResultModalVisible] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchOperationResult | null>(null);
+  const [batchOperationName, setBatchOperationName] = useState('');
+  const [batchPassModalVisible, setBatchPassModalVisible] = useState(false);
+  const [batchPassRemark, setBatchPassRemark] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -131,7 +134,10 @@ const VerificationList = () => {
             </Button>
           )}
           {activeTab === 'accepted' && (
-            <Button type="link" size="small" danger onClick={() => handleSingleReturn(record.id as number)}>
+            <Button type="link" size="small" danger onClick={() => {
+              setSelectedRowKeys([record.id]);
+              setReturnModalVisible(true);
+            }}>
               退回
             </Button>
           )}
@@ -156,26 +162,61 @@ const VerificationList = () => {
     });
   };
 
-  const handleSingleReturn = (id: number) => {
-    setReturnModalVisible(true);
-  };
-
-  const handleBatchAccept = () => {
+  const handleBatchAccept = async () => {
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择记录');
       return;
     }
-    setBatchType('accept');
-    setBatchModalVisible(true);
+    Modal.confirm({
+      title: '确认批量接单',
+      content: `确定要对选中的 ${selectedRowKeys.length} 条记录执行接单操作吗？`,
+      onOk: async () => {
+        setSubmitting(true);
+        try {
+          const ids = selectedRowKeys.map(Number);
+          const result = await batchAccept(ids);
+          setBatchOperationName('批量接单');
+          setBatchResult(result);
+          setBatchResultModalVisible(true);
+          setSelectedRowKeys([]);
+          loadData();
+        } catch (error) {
+          console.error('批量接单失败:', error);
+        } finally {
+          setSubmitting(false);
+        }
+      },
+    });
   };
 
-  const handleBatchPass = () => {
+  const handleBatchPassClick = () => {
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择记录');
       return;
     }
-    setBatchType('pass');
-    setBatchModalVisible(true);
+    setBatchPassRemark('');
+    setBatchPassModalVisible(true);
+  };
+
+  const handleBatchPassConfirm = async () => {
+    setSubmitting(true);
+    try {
+      const ids = selectedRowKeys.map(Number);
+      const result = await batchPass({
+        recordIds: ids,
+        remark: batchPassRemark || '批量验收通过',
+      });
+      setBatchOperationName('批量验收通过');
+      setBatchResult(result);
+      setBatchResultModalVisible(true);
+      setBatchPassModalVisible(false);
+      setSelectedRowKeys([]);
+      loadData();
+    } catch (error) {
+      console.error('批量验收通过失败:', error);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleBatchReturn = () => {
@@ -186,46 +227,95 @@ const VerificationList = () => {
     setReturnModalVisible(true);
   };
 
-  const handleBatchConfirm = async () => {
+  const handleReturnConfirm = async (values: ExceptionReasonFormValues) => {
+    setSubmitting(true);
     try {
       const ids = selectedRowKeys.map(Number);
-      if (batchType === 'accept') {
-        await batchChangeStatus(ids, 'ACCEPTED', '批量接单');
-      } else if (batchType === 'pass') {
-        await batchChangeStatus(ids, 'PASSED', '批量验收通过');
-      }
-      const actionName = batchType === 'accept' ? '接单' : '验收通过';
-      message.success(`批量${actionName}成功：${selectedRowKeys.length} 条记录`);
-      setBatchModalVisible(false);
-      setSelectedRowKeys([]);
-      loadData();
-    } catch (error) {
-      console.error('批量操作失败:', error);
-    }
-  };
-
-  const handleReturnConfirm = async () => {
-    try {
-      const values = await returnForm.validateFields();
-      const ids = selectedRowKeys.map(Number);
-      if (ids.length === 1) {
-        await rejectHarvest(ids[0], values.exceptionType || 'OTHER', values.reason, values.remark);
-      } else {
-        await batchChangeStatus(ids, 'RETURNED', values.remark);
-      }
-      message.success('退回成功');
+      const result = await batchReject({
+        recordIds: ids,
+        exceptionType: values.exceptionType,
+        reason: values.reason,
+        remark: values.remark,
+      });
+      setBatchOperationName('批量退回');
+      setBatchResult(result);
       setReturnModalVisible(false);
-      returnForm.resetFields();
+      setBatchResultModalVisible(true);
       setSelectedRowKeys([]);
       loadData();
     } catch (error) {
-      console.error('退回失败:', error);
+      console.error('批量退回失败:', error);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const rowSelection = {
     selectedRowKeys,
     onChange: (keys) => setSelectedRowKeys(keys),
+  };
+
+  const renderBatchResult = () => {
+    if (!batchResult) return null;
+    const { total, successCount, failCount, results } = batchResult;
+
+    return (
+      <div>
+        <Descriptions bordered column={3} style={{ marginBottom: 16 }} size="small">
+          <Descriptions.Item label="操作总数">{total}</Descriptions.Item>
+          <Descriptions.Item label="成功数">
+            <span style={{ color: '#52c41a' }}>{successCount}</span>
+          </Descriptions.Item>
+          <Descriptions.Item label="失败数">
+            <span style={{ color: '#ff4d4f' }}>{failCount}</span>
+          </Descriptions.Item>
+        </Descriptions>
+        <div style={{ maxHeight: 400, overflowY: 'auto' }}>
+          <List
+            dataSource={results}
+            renderItem={(item) => (
+              <List.Item
+                key={item.recordId}
+                style={{
+                  padding: '12px 16px',
+                  borderBottom: '1px solid #f0f0f0',
+                }}
+              >
+                <List.Item.Meta
+                  avatar={
+                    item.success ? (
+                      <CheckCircleOutlined style={{ color: '#52c41a', fontSize: 20 }} />
+                    ) : (
+                      <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 20 }} />
+                    )
+                  }
+                  title={
+                    <Space>
+                      <span>{item.recordNo || `记录#${item.recordId}`}</span>
+                      <Tag color={item.success ? 'success' : 'error'}>
+                        {item.success ? '成功' : '失败'}
+                      </Tag>
+                    </Space>
+                  }
+                  description={
+                    <Space direction="vertical" size={0}>
+                      {item.fromStatus && item.toStatus && (
+                        <span>状态：{item.fromStatus} → {item.toStatus}</span>
+                      )}
+                      {item.message && (
+                        <span style={{ color: item.success ? '#666' : '#ff4d4f' }}>
+                          {item.message}
+                        </span>
+                      )}
+                    </Space>
+                  }
+                />
+              </List.Item>
+            )}
+          />
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -246,12 +336,15 @@ const VerificationList = () => {
       </Card>
 
       <Card>
-        <Tabs activeKey={activeTab} onChange={setActiveTab}>
+        <Tabs activeKey={activeTab} onChange={(key) => {
+          setActiveTab(key);
+          setSelectedRowKeys([]);
+        }}>
           <TabPane tab="待接单" key="pending">
             {selectedRowKeys.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
+              <div style={{ marginBottom: 16, padding: '12px 16px', background: '#e6f7ff', borderRadius: 4 }}>
                 <Space>
-                  <span>已选择 {selectedRowKeys.length} 项</span>
+                  <span>已选择 <strong style={{ color: '#1890ff' }}>{selectedRowKeys.length}</strong> 项</span>
                   <Button size="small" type="primary" onClick={handleBatchAccept}>
                     批量接单
                   </Button>
@@ -275,10 +368,10 @@ const VerificationList = () => {
           </TabPane>
           <TabPane tab="已接单" key="accepted">
             {selectedRowKeys.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
+              <div style={{ marginBottom: 16, padding: '12px 16px', background: '#e6f7ff', borderRadius: 4 }}>
                 <Space>
-                  <span>已选择 {selectedRowKeys.length} 项</span>
-                  <Button size="small" type="primary" onClick={handleBatchPass}>
+                  <span>已选择 <strong style={{ color: '#1890ff' }}>{selectedRowKeys.length}</strong> 项</span>
+                  <Button size="small" type="primary" onClick={handleBatchPassClick}>
                     批量验收通过
                   </Button>
                   <Button size="small" danger onClick={handleBatchReturn}>
@@ -306,53 +399,81 @@ const VerificationList = () => {
       </Card>
 
       <Modal
-        title={batchType === 'accept' ? '批量接单' : '批量验收通过'}
-        open={batchModalVisible}
-        onOk={handleBatchConfirm}
-        onCancel={() => setBatchModalVisible(false)}
-        okText="确认"
+        title="批量验收通过"
+        open={batchPassModalVisible}
+        onOk={handleBatchPassConfirm}
+        onCancel={() => setBatchPassModalVisible(false)}
+        okText="确认验收通过"
         cancelText="取消"
+        confirmLoading={submitting}
+        width={480}
       >
-        <p>确定要对选中的 {selectedRowKeys.length} 条记录执行{batchType === 'accept' ? '接单' : '验收通过'}操作吗？</p>
+        <div style={{ marginBottom: 12 }}>
+          共选择 <strong style={{ color: '#1890ff' }}>{selectedRowKeys.length}</strong> 条记录进行批量验收
+        </div>
+        <div>
+          <label style={{ display: 'block', marginBottom: 4 }}>验收备注</label>
+          <Input.TextArea
+            value={batchPassRemark}
+            onChange={(e) => setBatchPassRemark(e.target.value)}
+            rows={3}
+            placeholder="请填写验收备注（选填）"
+            maxLength={200}
+            showCount
+          />
+        </div>
       </Modal>
 
-      <Modal
-        title="退回补正"
+      <ExceptionReasonSelector
         open={returnModalVisible}
-        onOk={handleReturnConfirm}
-        onCancel={() => {
-          setReturnModalVisible(false);
-          returnForm.resetFields();
-        }}
+        title={selectedRowKeys.length > 1 ? '批量退回补正' : '退回补正'}
         okText="确认退回"
-        cancelText="取消"
+        onOk={handleReturnConfirm}
+        onCancel={() => setReturnModalVisible(false)}
+        confirmLoading={submitting}
+      />
+
+      <Modal
+        title={`${batchOperationName} - 操作结果`}
+        open={batchResultModalVisible}
+        onCancel={() => {
+          setBatchResultModalVisible(false);
+          setBatchResult(null);
+        }}
+        footer={[
+          <Button key="close" type="primary" onClick={() => {
+            setBatchResultModalVisible(false);
+            setBatchResult(null);
+          }}>
+            关闭
+          </Button>,
+        ]}
+        width={720}
       >
-        <Form form={returnForm} layout="vertical">
-          <Form.Item
-            label="异常类型"
-            name="exceptionType"
-            rules={[{ required: true, message: '请选择异常类型' }]}
-          >
-            <Select placeholder="请选择异常类型">
-              <Option value="LACK_OF_MATERIAL">缺材料</Option>
-              <Option value="OVERDUE">逾期</Option>
-              <Option value="OTHER">其他</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            label="退回原因"
-            name="reason"
-            rules={[{ required: true, message: '请填写退回原因' }]}
-          >
-            <TextArea rows={4} placeholder="请详细说明退回原因" />
-          </Form.Item>
-          <Form.Item
-            label="备注说明"
-            name="remark"
-          >
-            <TextArea rows={3} placeholder="请填写备注说明" />
-          </Form.Item>
-        </Form>
+        {batchResult && (
+          batchResult.failCount === 0 ? (
+            <Result
+              status="success"
+              title={`${batchOperationName}全部成功`}
+              subTitle={`共 ${batchResult.total} 条记录，成功 ${batchResult.successCount} 条`}
+              extra={renderBatchResult()}
+            />
+          ) : batchResult.successCount === 0 ? (
+            <Result
+              status="error"
+              title={`${batchOperationName}全部失败`}
+              subTitle={`共 ${batchResult.total} 条记录，失败 ${batchResult.failCount} 条`}
+              extra={renderBatchResult()}
+            />
+          ) : (
+            <Result
+              status="warning"
+              title={`${batchOperationName}部分成功`}
+              subTitle={`共 ${batchResult.total} 条记录，成功 ${batchResult.successCount} 条，失败 ${batchResult.failCount} 条`}
+              extra={renderBatchResult()}
+            />
+          )
+        )}
       </Modal>
     </div>
   );

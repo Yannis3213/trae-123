@@ -282,3 +282,67 @@ export interface BatchImportData {
   remark?: string;
   items: HarvestFormData[];
 }
+
+export type ExceptionTypeEnum =
+  | 'MATERIAL'
+  | 'TIME'
+  | 'QUALITY'
+  | 'LACK_OF_MATERIAL'
+  | 'OVERDUE'
+  | 'STATUS_CONFLICT'
+  | 'OTHER';
+
+export const ExceptionTypeLabelMap: Record<ExceptionTypeEnum, string> = {
+  MATERIAL: '材料问题',
+  TIME: '时间问题',
+  QUALITY: '质量问题',
+  LACK_OF_MATERIAL: '缺材料',
+  OVERDUE: '逾期',
+  STATUS_CONFLICT: '状态冲突',
+  OTHER: '其他问题',
+};
+
+export interface ExceptionReason {
+  id: number;
+  recordId: number;
+  type: ExceptionTypeEnum;
+  reason: string;
+  remark?: string;
+  operatorId: number;
+  operatorName?: string;
+  createdAt: string;
+}
+
+export type AttachmentCategoryEnum = 'EVIDENCE' | 'RECEIPT' | 'OTHER';
+
+export const AttachmentCategoryLabelMap: Record<AttachmentCategoryEnum, string> = {
+  EVIDENCE: '证据附件',
+  RECEIPT: '收据凭证',
+  OTHER: '其他',
+};
+
+export interface CreateAttachmentData {
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  fileUrl: string;
+  category?: AttachmentCategoryEnum;
+}
+
+export interface MarkAbnormalData {
+  exceptionType: string;
+  reason: string;
+  remark?: string;
+}
+
+export interface BatchPassData {
+  recordIds: number[];
+  remark?: string;
+}
+
+export interface BatchRejectData {
+  recordIds: number[];
+  exceptionType: string;
+  reason: string;
+  remark?: string;
+}

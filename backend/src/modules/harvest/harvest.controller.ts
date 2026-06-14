@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Param, Body, Query, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, Query, ParseIntPipe } from '@nestjs/common';
 import { HarvestService } from './harvest.service';
 import { CreateHarvestDto } from './dto/create-harvest.dto';
 import { UpdateHarvestDto } from './dto/update-harvest.dto';
@@ -8,7 +8,12 @@ import { RejectHarvestDto } from './dto/reject-harvest.dto';
 import { ResubmitHarvestDto } from './dto/resubmit-harvest.dto';
 import { ReviewHarvestDto } from './dto/review-harvest.dto';
 import { CreateAuditNoteDto } from './dto/create-audit-note.dto';
-import { CurrentUser, Roles } from '../../common';
+import { CreateAttachmentDto } from './dto/create-attachment.dto';
+import { MarkAbnormalDto } from './dto/mark-abnormal.dto';
+import { BatchAcceptDto } from './dto/batch-accept.dto';
+import { BatchPassDto } from './dto/batch-pass.dto';
+import { BatchRejectDto } from './dto/batch-reject.dto';
+import { CurrentUser, Roles, Public } from '../../common';
 import { User, UserRole } from '../../entities';
 
 @Controller('harvest')
@@ -109,5 +114,68 @@ export class HarvestController {
   @Get('statistics')
   getStatistics(@CurrentUser() user: User) {
     return this.harvestService.getStatistics(user);
+  }
+
+  @Get('exception-types')
+  @Public()
+  getExceptionTypes() {
+    return this.harvestService.getExceptionTypes();
+  }
+
+  @Post('batch-accept')
+  @Roles(UserRole.AGRONOMIST)
+  batchAccept(@Body() dto: BatchAcceptDto, @CurrentUser() user: User) {
+    return this.harvestService.batchAccept(dto, user);
+  }
+
+  @Post('batch-pass')
+  @Roles(UserRole.AGRONOMIST)
+  batchPass(@Body() dto: BatchPassDto, @CurrentUser() user: User) {
+    return this.harvestService.batchPass(dto, user);
+  }
+
+  @Post('batch-reject')
+  @Roles(UserRole.AGRONOMIST)
+  batchReject(@Body() dto: BatchRejectDto, @CurrentUser() user: User) {
+    return this.harvestService.batchReject(dto, user);
+  }
+
+  @Get(':id/attachments')
+  getAttachments(@Param('id', ParseIntPipe) id: number) {
+    return this.harvestService.getAttachments(id);
+  }
+
+  @Post(':id/attachments')
+  @Roles(UserRole.FIELD_ADMIN, UserRole.AGRONOMIST, UserRole.DIRECTOR)
+  addAttachment(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreateAttachmentDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.harvestService.addAttachment(id, dto, user);
+  }
+
+  @Delete(':id/attachments/:attachmentId')
+  deleteAttachment(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('attachmentId', ParseIntPipe) attachmentId: number,
+    @CurrentUser() user: User,
+  ) {
+    return this.harvestService.deleteAttachment(id, attachmentId, user);
+  }
+
+  @Get(':id/exception-reasons')
+  getExceptionReasons(@Param('id', ParseIntPipe) id: number) {
+    return this.harvestService.getExceptionReasons(id);
+  }
+
+  @Post(':id/mark-abnormal')
+  @Roles(UserRole.AGRONOMIST)
+  markAbnormal(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: MarkAbnormalDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.harvestService.markAbnormal(id, dto, user);
   }
 }

@@ -12,6 +12,8 @@ import {
   AuditNote,
   ExceptionReason,
   ExceptionType,
+  ExceptionTypeLabel,
+  ExceptionTypeStatusMap,
 } from '../../entities';
 import { CreateHarvestDto } from './dto/create-harvest.dto';
 import { UpdateHarvestDto } from './dto/update-harvest.dto';
@@ -21,6 +23,11 @@ import { RejectHarvestDto } from './dto/reject-harvest.dto';
 import { ResubmitHarvestDto } from './dto/resubmit-harvest.dto';
 import { ReviewHarvestDto } from './dto/review-harvest.dto';
 import { CreateAuditNoteDto } from './dto/create-audit-note.dto';
+import { CreateAttachmentDto } from './dto/create-attachment.dto';
+import { MarkAbnormalDto } from './dto/mark-abnormal.dto';
+import { BatchAcceptDto } from './dto/batch-accept.dto';
+import { BatchPassDto } from './dto/batch-pass.dto';
+import { BatchRejectDto } from './dto/batch-reject.dto';
 
 @Injectable()
 export class HarvestService {
@@ -87,9 +94,15 @@ export class HarvestService {
       order: { createdAt: 'DESC' },
     });
 
+    const exceptionReasons = await this.exceptionReasonRepository.find({
+      where: { recordId: id },
+      order: { createdAt: 'DESC' },
+    });
+
     return {
       ...record,
       attachments,
+      exceptionReasons,
     };
   }
 
@@ -403,6 +416,335 @@ export class HarvestService {
     return {
       statusStats: stats,
       roleStats,
+    };
+  }
+
+  getExceptionTypes() {
+    return Object.values(ExceptionType).map((value) => ({
+      value,
+      label: ExceptionTypeLabel[value] || value,
+    }));
+  }
+
+  async getAttachments(recordId: number) {
+    const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+    if (!record) {
+      throw new NotFoundException('采收记录不存在');
+    }
+
+    return this.attachmentRepository.find({
+      where: { recordId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async addAttachment(recordId: number, dto: CreateAttachmentDto, user: User) {
+    const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+    if (!record) {
+      throw new NotFoundException('采收记录不存在');
+    }
+
+    const attachment = this.attachmentRepository.create({
+      recordId,
+      fileName: dto.fileName,
+      fileType: dto.fileType,
+      fileSize: dto.fileSize,
+      fileUrl: dto.fileUrl,
+      category: dto.category || AttachmentCategory.OTHER,
+      uploadedBy: user.name,
+    });
+
+    const saved = await this.attachmentRepository.save(attachment);
+
+    await this.createLog(
+      recordId,
+      '上传附件',
+      record.status,
+      record.status,
+      user.id,
+      user.name,
+      `上传附件: ${dto.fileName}`,
+    );
+
+    return saved;
+  }
+
+  async deleteAttachment(recordId: number, attachmentId: number, user: User) {
+    const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+    if (!record) {
+      throw new NotFoundException('采收记录不存在');
+    }
+
+    const attachment = await this.attachmentRepository.findOne({ where: { id: attachmentId, recordId } });
+    if (!attachment) {
+      throw new NotFoundException('附件不存在');
+    }
+
+    if (attachment.uploadedBy !== user.name) {
+      throw new ForbiddenException('只有上传者可以删除附件');
+    }
+
+    await this.attachmentRepository.remove(attachment);
+
+    await this.createLog(
+      recordId,
+      '删除附件',
+      record.status,
+      record.status,
+      user.id,
+      user.name,
+      `删除附件: ${attachment.fileName}`,
+    );
+
+    return { success: true };
+  }
+
+  async getExceptionReasons(recordId: number) {
+    const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+    if (!record) {
+      throw new NotFoundException('采收记录不存在');
+    }
+
+    return this.exceptionReasonRepository.find({
+      where: { recordId },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async markAbnormal(recordId: number, dto: MarkAbnormalDto, user: User) {
+    if (user.role !== UserRole.AGRONOMIST) {
+      throw new ForbiddenException('只有农技员可以标记异常');
+    }
+
+    const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+    if (!record) {
+      throw new NotFoundException('采收记录不存在');
+    }
+
+    if (record.status !== HarvestStatus.ACCEPTED) {
+      throw new BadRequestException('当前状态不允许标记异常');
+    }
+
+    const targetStatus = ExceptionTypeStatusMap[dto.exceptionType];
+    if (!targetStatus) {
+      throw new BadRequestException('该异常类型不能用于标记异常状态');
+    }
+
+    const fromStatus = record.status;
+    record.status = targetStatus as HarvestStatus;
+    record.version += 1;
+
+    const updated = await this.harvestRepository.save(record);
+
+    const exceptionReason = this.exceptionReasonRepository.create({
+      recordId,
+      type: dto.exceptionType,
+      reason: dto.reason,
+      operatorId: user.id,
+    });
+    await this.exceptionReasonRepository.save(exceptionReason);
+
+    await this.createLog(
+      recordId,
+      '标记异常',
+      fromStatus,
+      updated.status,
+      user.id,
+      user.name,
+      dto.remark || `${ExceptionTypeLabel[dto.exceptionType]}: ${dto.reason}`,
+    );
+
+    return updated;
+  }
+
+  async batchAccept(dto: BatchAcceptDto, user: User) {
+    if (user.role !== UserRole.AGRONOMIST) {
+      throw new ForbiddenException('只有农技员可以批量接单');
+    }
+
+    const results = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const recordId of dto.recordIds) {
+      try {
+        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        if (!record) {
+          failCount++;
+          results.push({ recordId, success: false, message: '采收记录不存在' });
+          continue;
+        }
+
+        if (record.status !== HarvestStatus.PENDING) {
+          failCount++;
+          results.push({ recordId, success: false, message: '当前状态不允许接单', recordNo: record.recordNo });
+          continue;
+        }
+
+        const fromStatus = record.status;
+        record.status = HarvestStatus.ACCEPTED;
+        record.currentHandler = user.name;
+        record.version += 1;
+
+        const updated = await this.harvestRepository.save(record);
+
+        await this.createLog(
+          recordId,
+          '批量接单',
+          fromStatus,
+          updated.status,
+          user.id,
+          user.name,
+          '农技员批量接单',
+        );
+
+        successCount++;
+        results.push({ recordId, success: true, recordNo: record.recordNo });
+      } catch (e) {
+        failCount++;
+        results.push({ recordId, success: false, message: e.message || '处理失败' });
+      }
+    }
+
+    return {
+      total: dto.recordIds.length,
+      successCount,
+      failCount,
+      results,
+    };
+  }
+
+  async batchPass(dto: BatchPassDto, user: User) {
+    if (user.role !== UserRole.AGRONOMIST) {
+      throw new ForbiddenException('只有农技员可以批量验收');
+    }
+
+    const results = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const recordId of dto.recordIds) {
+      try {
+        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        if (!record) {
+          failCount++;
+          results.push({ recordId, success: false, message: '采收记录不存在' });
+          continue;
+        }
+
+        if (record.status !== HarvestStatus.ACCEPTED) {
+          failCount++;
+          results.push({ recordId, success: false, message: '当前状态不允许验收', recordNo: record.recordNo });
+          continue;
+        }
+
+        const evidenceAttachments = await this.attachmentRepository.find({
+          where: { recordId, category: AttachmentCategory.EVIDENCE },
+        });
+
+        if (evidenceAttachments.length === 0) {
+          failCount++;
+          results.push({ recordId, success: false, message: '该记录下没有证据附件，请先上传', recordNo: record.recordNo });
+          continue;
+        }
+
+        const validEvidenceIds = evidenceAttachments.map((a) => a.id);
+
+        const fromStatus = record.status;
+        record.status = HarvestStatus.PASSED;
+        record.version += 1;
+
+        const updated = await this.harvestRepository.save(record);
+
+        await this.createLog(
+          recordId,
+          '批量验收通过',
+          fromStatus,
+          updated.status,
+          user.id,
+          user.name,
+          dto.remark || '批量验收通过',
+          validEvidenceIds,
+        );
+
+        successCount++;
+        results.push({ recordId, success: true, recordNo: record.recordNo });
+      } catch (e) {
+        failCount++;
+        results.push({ recordId, success: false, message: e.message || '处理失败' });
+      }
+    }
+
+    return {
+      total: dto.recordIds.length,
+      successCount,
+      failCount,
+      results,
+    };
+  }
+
+  async batchReject(dto: BatchRejectDto, user: User) {
+    if (user.role !== UserRole.AGRONOMIST) {
+      throw new ForbiddenException('只有农技员可以批量退回');
+    }
+
+    const results = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const recordId of dto.recordIds) {
+      try {
+        const record = await this.harvestRepository.findOne({ where: { id: recordId } });
+        if (!record) {
+          failCount++;
+          results.push({ recordId, success: false, message: '采收记录不存在' });
+          continue;
+        }
+
+        if (record.status !== HarvestStatus.ACCEPTED && record.status !== HarvestStatus.PASSED) {
+          failCount++;
+          results.push({ recordId, success: false, message: '当前状态不允许退回', recordNo: record.recordNo });
+          continue;
+        }
+
+        const fromStatus = record.status;
+        record.status = HarvestStatus.RETURNED;
+        record.currentHandler = record.createdBy;
+        record.version += 1;
+
+        const updated = await this.harvestRepository.save(record);
+
+        const exceptionReason = this.exceptionReasonRepository.create({
+          recordId,
+          type: dto.exceptionType,
+          reason: dto.reason,
+          operatorId: user.id,
+        });
+        await this.exceptionReasonRepository.save(exceptionReason);
+
+        await this.createLog(
+          recordId,
+          '批量退回',
+          fromStatus,
+          updated.status,
+          user.id,
+          user.name,
+          dto.remark || `${ExceptionTypeLabel[dto.exceptionType]}: ${dto.reason}`,
+        );
+
+        successCount++;
+        results.push({ recordId, success: true, recordNo: record.recordNo });
+      } catch (e) {
+        failCount++;
+        results.push({ recordId, success: false, message: e.message || '处理失败' });
+      }
+    }
+
+    return {
+      total: dto.recordIds.length,
+      successCount,
+      failCount,
+      results,
     };
   }
 

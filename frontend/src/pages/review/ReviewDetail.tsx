@@ -13,17 +13,40 @@ import {
   Form,
   Input,
   message,
+  Table,
 } from 'antd';
 import {
   ArrowLeftOutlined,
   PaperClipOutlined,
   CheckOutlined,
   RollbackOutlined,
+  ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
-import type { HarvestRecord, HarvestStatus, ProcessingLog, Attachment, AuditNote } from '@/types';
-import { HarvestStatusMap, HarvestStatusColor } from '@/types';
-import { getHarvestDetail, getHarvestLogs, getAuditNotes, reviewHarvest, rejectHarvest } from '@/api/harvest';
+import type { ColumnsType } from 'antd/es/table';
+import type {
+  HarvestRecord,
+  HarvestStatus,
+  ProcessingLog,
+  Attachment,
+  AuditNote,
+  ExceptionReason,
+  ExceptionTypeEnum,
+} from '@/types';
+import {
+  HarvestStatusMap,
+  HarvestStatusColor,
+  ExceptionTypeLabelMap,
+} from '@/types';
+import {
+  getHarvestDetail,
+  getHarvestLogs,
+  getAuditNotes,
+  reviewHarvest,
+  rejectHarvest,
+  getExceptionReasons,
+} from '@/api/harvest';
+import EvidenceUploader from '@/components/EvidenceUploader';
 import { useUserStore } from '@/store/userStore';
 import dayjs from 'dayjs';
 
@@ -37,6 +60,7 @@ const ReviewDetail = () => {
   const [detail, setDetail] = useState<HarvestRecord | null>(null);
   const [logs, setLogs] = useState<ProcessingLog[]>([]);
   const [auditNotes, setAuditNotes] = useState<AuditNote[]>([]);
+  const [exceptionReasons, setExceptionReasons] = useState<ExceptionReason[]>([]);
   const [loading, setLoading] = useState(false);
   const [returnModalVisible, setReturnModalVisible] = useState(false);
   const [returnForm] = Form.useForm();
@@ -46,6 +70,7 @@ const ReviewDetail = () => {
       loadDetail();
       loadLogs();
       loadAuditNotes();
+      loadExceptionReasons();
     }
   }, [id]);
 
@@ -79,6 +104,16 @@ const ReviewDetail = () => {
     }
   };
 
+  const loadExceptionReasons = async () => {
+    try {
+      const data = await getExceptionReasons(Number(id));
+      setExceptionReasons(data || []);
+    } catch (error) {
+      console.error('加载异常原因失败:', error);
+      setExceptionReasons([]);
+    }
+  };
+
   const handlePass = () => {
     Modal.confirm({
       title: '确认复核通过',
@@ -109,10 +144,48 @@ const ReviewDetail = () => {
       returnForm.resetFields();
       loadDetail();
       loadLogs();
+      loadExceptionReasons();
     } catch (error) {
       console.error('退回失败:', error);
     }
   };
+
+  const exceptionReasonColumns: ColumnsType<ExceptionReason> = [
+    {
+      title: '异常类型',
+      dataIndex: 'type',
+      key: 'type',
+      width: 120,
+      render: (val: ExceptionTypeEnum) => (
+        <Tag color="red">{ExceptionTypeLabelMap[val] || val}</Tag>
+      ),
+    },
+    {
+      title: '原因描述',
+      dataIndex: 'reason',
+      key: 'reason',
+    },
+    {
+      title: '备注',
+      dataIndex: 'remark',
+      key: 'remark',
+      render: (val) => val || '-',
+    },
+    {
+      title: '操作人',
+      dataIndex: 'operatorName',
+      key: 'operatorName',
+      width: 100,
+      render: (val) => val || '-',
+    },
+    {
+      title: '记录时间',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      width: 160,
+      render: (val) => dayjs(val).format('YYYY-MM-DD HH:mm:ss'),
+    },
+  ];
 
   if (!detail) return null;
 
@@ -192,13 +265,55 @@ const ReviewDetail = () => {
                         状态：{record.fromStatus} → {record.toStatus}
                       </p>
                     )}
-                    {record.remark && <p style={{ color: '#999' }}>备注：{record.remark}</p>}
+                    {record.remark && (
+                      <p style={{ color: '#999' }}>备注：{record.remark}</p>
+                    )}
+                    {record.evidenceIds && record.evidenceIds.length > 0 && (
+                      <p style={{ color: '#999' }}>
+                        关联证据ID：{record.evidenceIds.join(', ')}
+                      </p>
+                    )}
                     <p style={{ color: '#999', fontSize: 12 }}>
                       {dayjs(record.createdAt).format('YYYY-MM-DD HH:mm:ss')}
                     </p>
                   </div>
                 ),
               }))}
+            />
+          </TabPane>
+          <TabPane
+            tab={
+              <span>
+                <PaperClipOutlined /> 证据附件
+              </span>
+            }
+            key="attachments"
+          >
+            <div style={{ marginBottom: 12, color: '#666' }}>
+              <span>仅展示附件，复核阶段不可编辑</span>
+            </div>
+            <EvidenceUploader
+              recordId={Number(id)}
+              readonly
+            />
+          </TabPane>
+          <TabPane
+            tab={
+              <span>
+                <ExclamationCircleOutlined /> 异常原因
+              </span>
+            }
+            key="exceptions"
+          >
+            <Table
+              rowKey="id"
+              columns={exceptionReasonColumns}
+              dataSource={exceptionReasons}
+              pagination={{
+                pageSize: 10,
+                showTotal: (total) => `共 ${total} 条异常记录`,
+              }}
+              locale={{ emptyText: '暂无异常原因记录' }}
             />
           </TabPane>
           <TabPane tab="审计备注" key="audit">
