@@ -75,9 +75,35 @@ pub fn can_batch_import(role: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub fn can_batch_process(role: &str) -> Result<(), ApiError> {
-    if role != ROLE_CLERK && role != ROLE_SUPERVISOR && role != ROLE_REVIEWER {
-        return Err(ApiError::unauthorized("没有批量处理权限"));
+pub fn can_batch_process(role: &str, action: &str) -> Result<(), ApiError> {
+    match role {
+        ROLE_CLERK => {
+            if action != "assign" && action != "supplement" {
+                return Err(ApiError::unauthorized(format!(
+                    "诉讼材料登记员只能批量分派(assign)或补正(supplement)，不支持: {}",
+                    action
+                )));
+            }
+        }
+        ROLE_SUPERVISOR => {
+            if action != "transfer" && action != "return" {
+                return Err(ApiError::unauthorized(format!(
+                    "诉讼材料审核主管只能批量转办(transfer)或退回(return)，不支持: {}",
+                    action
+                )));
+            }
+        }
+        ROLE_REVIEWER => {
+            if action != "review" && action != "return" {
+                return Err(ApiError::unauthorized(format!(
+                    "法务服务中心复核负责人只能批量复核(review)或退回(return)，不支持: {}",
+                    action
+                )));
+            }
+        }
+        _ => {
+            return Err(ApiError::unauthorized("没有批量处理权限"));
+        }
     }
     Ok(())
 }

@@ -370,3 +370,46 @@ pub fn role_name(role: &str) -> &str {
         _ => role,
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchAuditLog {
+    pub id: i64,
+    pub batch_type: String,
+    pub batch_no: Option<String>,
+    pub operator_id: i64,
+    pub operator_name: String,
+    pub action: String,
+    pub total_count: i32,
+    pub success_count: i32,
+    pub fail_count: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailedAttempt {
+    pub id: i64,
+    pub batch_no: Option<String>,
+    pub material_id: Option<i64>,
+    pub case_no: Option<String>,
+    pub action: String,
+    pub error_code: i32,
+    pub error_message: String,
+    pub retry_count: i32,
+    pub resolved: bool,
+    pub operator_id: i64,
+    pub created_at: DateTime<Utc>,
+    pub resolved_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportDiff {
+    pub id: i64,
+    pub batch_no: String,
+    pub case_no: String,
+    pub field_name: String,
+    pub online_value: Option<String>,
+    pub offline_value: String,
+    pub diff_type: String,
+    pub resolved: bool,
+    pub created_at: DateTime<Utc>,
+}

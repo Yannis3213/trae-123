@@ -8,8 +8,68 @@ use crate::permission;
 
 pub struct MaterialService;
 
+fn action_name(action: &str) -> &str {
+    match action {
+        "assign" => "分派",
+        "transfer" => "转办",
+        "return" => "退回",
+        "review" => "复核归档",
+        "supplement" => "补正",
+        "create" => "创建",
+        "batch_import" => "批量导入",
+        "batch_process" => "批量处理",
+        _ => action,
+    }
+}
+
+fn record_failure(
+    db: &Database,
+    batch_no: Option<&str>,
+    material_id: Option<i64>,
+    case_no: Option<&str>,
+    action: &str,
+    err: &ApiError,
+    operator_id: i64,
+) {
+    let _ = db.add_failed_attempt(
+        batch_no,
+        material_id,
+        case_no,
+        action,
+        err.code,
+        &err.message,
+        operator_id,
+    );
+    if let Some(mid) = material_id {
+        let _ = db.add_exception(mid, &err.code.to_string(), &err.message);
+    }
+}
+
 impl MaterialService {
     pub fn create_material(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        req: CreateMaterialRequest,
+    ) -> Result<i64, ApiError> {
+        let case_no_clone = req.case_no.clone();
+        let result = Self::create_material_inner(db, user_id, real_name, role, req);
+        if let Err(ref e) = result {
+            record_failure(
+                db,
+                None,
+                None,
+                Some(&case_no_clone),
+                "create",
+                e,
+                user_id,
+            );
+        }
+        result
+    }
+
+    fn create_material_inner(
         db: &Database,
         user_id: i64,
         real_name: &str,
@@ -63,6 +123,21 @@ impl MaterialService {
     }
 
     pub fn assign_material(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        material_id: i64,
+        req: AssignRequest,
+    ) -> Result<(), ApiError> {
+        let result = Self::assign_material_inner(db, user_id, real_name, role, material_id, req);
+        if let Err(ref e) = result {
+            record_failure(db, None, Some(material_id), None, "assign", e, user_id);
+        }
+        result
+    }
+
+    fn assign_material_inner(
         db: &Database,
         user_id: i64,
         real_name: &str,
@@ -126,6 +201,22 @@ impl MaterialService {
         material_id: i64,
         req: TransferRequest,
     ) -> Result<(), ApiError> {
+        let result =
+            Self::transfer_material_inner(db, user_id, real_name, role, material_id, req);
+        if let Err(ref e) = result {
+            record_failure(db, None, Some(material_id), None, "transfer", e, user_id);
+        }
+        result
+    }
+
+    fn transfer_material_inner(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        material_id: i64,
+        req: TransferRequest,
+    ) -> Result<(), ApiError> {
         permission::can_transfer(role)?;
 
         let material = db
@@ -142,13 +233,12 @@ impl MaterialService {
             )));
         }
 
-        if let Some(ev_list) = &req.evidence_list {
-            Self::check_required_evidence(ev_list)?;
-        }
-
         if let Some(ev_list) = req.evidence_list {
             Self::save_evidence_list(db, material_id, &ev_list)?;
         }
+
+        let saved_evidence = db.get_evidence_list(material_id)?;
+        Self::check_required_evidence_existing(&saved_evidence)?;
 
         let now = Utc::now();
         let new_version = material.version + 1;
@@ -175,6 +265,21 @@ impl MaterialService {
     }
 
     pub fn return_material(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        material_id: i64,
+        req: ReturnRequest,
+    ) -> Result<(), ApiError> {
+        let result = Self::return_material_inner(db, user_id, real_name, role, material_id, req);
+        if let Err(ref e) = result {
+            record_failure(db, None, Some(material_id), None, "return", e, user_id);
+        }
+        result
+    }
+
+    fn return_material_inner(
         db: &Database,
         user_id: i64,
         real_name: &str,
@@ -227,6 +332,21 @@ impl MaterialService {
     }
 
     pub fn review_material(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        material_id: i64,
+        req: ReviewRequest,
+    ) -> Result<(), ApiError> {
+        let result = Self::review_material_inner(db, user_id, real_name, role, material_id, req);
+        if let Err(ref e) = result {
+            record_failure(db, None, Some(material_id), None, "review", e, user_id);
+        }
+        result
+    }
+
+    fn review_material_inner(
         db: &Database,
         user_id: i64,
         real_name: &str,
@@ -298,6 +418,22 @@ impl MaterialService {
         material_id: i64,
         req: SupplementRequest,
     ) -> Result<(), ApiError> {
+        let result =
+            Self::supplement_material_inner(db, user_id, real_name, role, material_id, req);
+        if let Err(ref e) = result {
+            record_failure(db, None, Some(material_id), None, "supplement", e, user_id);
+        }
+        result
+    }
+
+    fn supplement_material_inner(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        material_id: i64,
+        req: SupplementRequest,
+    ) -> Result<(), ApiError> {
         permission::can_supplement(role)?;
 
         let material = db
@@ -317,9 +453,12 @@ impl MaterialService {
             )));
         }
 
-        if let Some(ev_list) = &req.evidence_list {
-            Self::check_required_evidence(ev_list)?;
+        if let Some(ev_list) = req.evidence_list.clone() {
+            Self::save_evidence_list(db, material_id, &ev_list)?;
         }
+
+        let saved_evidence = db.get_evidence_list(material_id)?;
+        Self::check_required_evidence_existing(&saved_evidence)?;
 
         let now = Utc::now();
         let new_version = material.version + 1;
@@ -339,10 +478,6 @@ impl MaterialService {
             params![title, plaintiff, defendant, brief, deadline, new_version, now.to_rfc3339(), material_id],
         )?;
         drop(conn);
-
-        if let Some(ev_list) = req.evidence_list {
-            Self::save_evidence_list(db, material_id, &ev_list)?;
-        }
 
         Self::add_processing_record(
             db,
@@ -420,18 +555,30 @@ impl MaterialService {
     ) -> Result<BatchImportResult, ApiError> {
         permission::can_batch_import(role)?;
 
+        let batch_no = req.batch_no.clone();
+
         if db.batch_import_exists(&req.batch_no)? {
-            return Err(ApiError::new(
+            let err = ApiError::new(
                 ERR_BATCH_DUPLICATE,
                 format!("批次号 {} 已存在，不允许重复导入", req.batch_no),
-            ));
+            );
+            record_failure(db, Some(&batch_no), None, None, "batch_import", &err, user_id);
+            return Err(err);
         }
 
         let mut success_ids: Vec<i64> = Vec::new();
         let mut failures: Vec<BatchImportFailure> = Vec::new();
 
         for item in &req.items {
-            if db.get_material_by_case_no(&item.case_no)?.is_some() {
+            if let Some(existing) = db.get_material_by_case_no(&item.case_no)? {
+                let _ = db.add_import_diff(
+                    &batch_no,
+                    &item.case_no,
+                    "case_no",
+                    Some(&existing.case_no),
+                    &item.case_no,
+                    "conflict",
+                );
                 failures.push(BatchImportFailure {
                     case_no: item.case_no.clone(),
                     code: ERR_DATA_CONFLICT,
@@ -476,10 +623,28 @@ impl MaterialService {
                 }
                 Err(e) => {
                     drop(conn);
+                    let err = ApiError::general(format!("导入失败: {}", e));
+                    let _ = db.add_import_diff(
+                        &batch_no,
+                        &item.case_no,
+                        "db_error",
+                        None,
+                        &item.title,
+                        "new",
+                    );
+                    record_failure(
+                        db,
+                        Some(&batch_no),
+                        None,
+                        Some(&item.case_no),
+                        "batch_import",
+                        &err,
+                        user_id,
+                    );
                     failures.push(BatchImportFailure {
                         case_no: item.case_no.clone(),
-                        code: ERR_BATCH_DUPLICATE,
-                        message: format!("导入失败: {}", e),
+                        code: err.code,
+                        message: err.message,
                     });
                 }
             }
@@ -499,6 +664,18 @@ impl MaterialService {
                 now.to_rfc3339(),
             ],
         )?;
+        drop(conn);
+
+        let _ = db.add_batch_audit_log(
+            "import",
+            Some(&batch_no),
+            user_id,
+            real_name,
+            "批量导入",
+            req.items.len() as i32,
+            success_ids.len() as i32,
+            failures.len() as i32,
+        );
 
         Ok(BatchImportResult {
             batch_no: req.batch_no,
@@ -517,16 +694,36 @@ impl MaterialService {
         role: &str,
         req: BatchProcessRequest,
     ) -> Result<BatchProcessResult, ApiError> {
-        permission::can_batch_process(role)?;
-
         let mut success_ids: Vec<i64> = Vec::new();
         let mut failures: Vec<BatchProcessFailure> = Vec::new();
+        let mut action_summary: std::collections::HashMap<String, i32> =
+            std::collections::HashMap::new();
 
         for item in &req.items {
+            *action_summary.entry(item.action.clone()).or_insert(0) += 1;
+
+            if let Err(e) = permission::can_batch_process(role, &item.action) {
+                record_failure(
+                    db,
+                    None,
+                    Some(item.id),
+                    None,
+                    &item.action,
+                    &e,
+                    user_id,
+                );
+                failures.push(BatchProcessFailure {
+                    id: item.id,
+                    code: e.code,
+                    message: e.message,
+                });
+                continue;
+            }
+
             let result = match item.action.as_str() {
                 "assign" => {
                     if let Some(handler_id) = item.handler_id {
-                        Self::assign_material(
+                        Self::assign_material_inner(
                             db,
                             user_id,
                             real_name,
@@ -542,7 +739,7 @@ impl MaterialService {
                         Err(ApiError::general("分派操作需要指定处理人ID"))
                     }
                 }
-                "transfer" => Self::transfer_material(
+                "transfer" => Self::transfer_material_inner(
                     db,
                     user_id,
                     real_name,
@@ -554,6 +751,52 @@ impl MaterialService {
                         evidence_list: None,
                     },
                 ),
+                "return" => Self::return_material_inner(
+                    db,
+                    user_id,
+                    real_name,
+                    role,
+                    item.id,
+                    ReturnRequest {
+                        version: item.version,
+                        remark: item.remark.clone().unwrap_or_else(|| "批量退回补正".to_string()),
+                    },
+                ),
+                "review" => Self::review_material_inner(
+                    db,
+                    user_id,
+                    real_name,
+                    role,
+                    item.id,
+                    ReviewRequest {
+                        version: item.version,
+                        remark: item.remark.clone(),
+                        court: None,
+                        filing_date: None,
+                        judge: None,
+                        progress: None,
+                    },
+                ),
+                "supplement" => {
+                    let _material = db.get_material_by_id(item.id)?;
+                    Self::supplement_material_inner(
+                        db,
+                        user_id,
+                        real_name,
+                        role,
+                        item.id,
+                        SupplementRequest {
+                            version: item.version,
+                            title: None,
+                            plaintiff: None,
+                            defendant: None,
+                            brief: None,
+                            deadline: None,
+                            evidence_list: None,
+                            remark: item.remark.clone(),
+                        },
+                    )
+                }
                 _ => Err(ApiError::general(format!(
                     "不支持的操作类型: {}",
                     item.action
@@ -562,13 +805,45 @@ impl MaterialService {
 
             match result {
                 Ok(()) => success_ids.push(item.id),
-                Err(e) => failures.push(BatchProcessFailure {
-                    id: item.id,
-                    code: e.code,
-                    message: e.message,
-                }),
+                Err(e) => {
+                    record_failure(
+                        db,
+                        None,
+                        Some(item.id),
+                        None,
+                        &item.action,
+                        &e,
+                        user_id,
+                    );
+                    failures.push(BatchProcessFailure {
+                        id: item.id,
+                        code: e.code,
+                        message: e.message,
+                    });
+                }
             }
         }
+
+        let action_desc: Vec<String> = action_summary
+            .iter()
+            .map(|(k, v)| format!("{}({})", action_name(k), v))
+            .collect();
+        let action_str = if action_desc.is_empty() {
+            "批量处理".to_string()
+        } else {
+            action_desc.join(", ")
+        };
+
+        let _ = db.add_batch_audit_log(
+            "process",
+            None,
+            user_id,
+            real_name,
+            &action_str,
+            req.items.len() as i32,
+            success_ids.len() as i32,
+            failures.len() as i32,
+        );
 
         Ok(BatchProcessResult {
             total_count: req.items.len() as i32,
@@ -577,6 +852,174 @@ impl MaterialService {
             success_ids,
             failures,
         })
+    }
+
+    pub fn retry_failed_attempt(
+        db: &Database,
+        user_id: i64,
+        real_name: &str,
+        role: &str,
+        attempt_id: i64,
+    ) -> Result<(), ApiError> {
+        let attempt = db
+            .get_failed_attempt_by_id(attempt_id)?
+            .ok_or_else(|| ApiError::general("失败记录不存在"))?;
+
+        if attempt.resolved {
+            return Err(ApiError::general("该失败记录已被解决，无需重试"));
+        }
+
+        db.increment_failed_attempt_retry(attempt_id)?;
+
+        let action = attempt.action.clone();
+        let material_id = attempt.material_id;
+
+        let result: Result<(), ApiError> = match action.as_str() {
+            "create" => {
+                Err(ApiError::general("创建操作不支持直接重试，请重新创建"))
+            }
+            "assign" => {
+                if let Some(mid) = material_id {
+                    let material = db
+                        .get_material_by_id(mid)?
+                        .ok_or_else(|| ApiError::general("材料单不存在"))?;
+                    Self::assign_material(
+                        db,
+                        user_id,
+                        real_name,
+                        role,
+                        mid,
+                        AssignRequest {
+                            handler_id: material.current_handler.unwrap_or(user_id),
+                            version: material.version,
+                            remark: Some("重试分派".to_string()),
+                        },
+                    )
+                } else {
+                    Err(ApiError::general("缺少材料单ID，无法重试"))
+                }
+            }
+            "transfer" => {
+                if let Some(mid) = material_id {
+                    let material = db
+                        .get_material_by_id(mid)?
+                        .ok_or_else(|| ApiError::general("材料单不存在"))?;
+                    Self::transfer_material(
+                        db,
+                        user_id,
+                        real_name,
+                        role,
+                        mid,
+                        TransferRequest {
+                            version: material.version,
+                            remark: Some("重试转办".to_string()),
+                            evidence_list: None,
+                        },
+                    )
+                } else {
+                    Err(ApiError::general("缺少材料单ID，无法重试"))
+                }
+            }
+            "return" => {
+                if let Some(mid) = material_id {
+                    let material = db
+                        .get_material_by_id(mid)?
+                        .ok_or_else(|| ApiError::general("材料单不存在"))?;
+                    Self::return_material(
+                        db,
+                        user_id,
+                        real_name,
+                        role,
+                        mid,
+                        ReturnRequest {
+                            version: material.version,
+                            remark: "重试退回补正".to_string(),
+                        },
+                    )
+                } else {
+                    Err(ApiError::general("缺少材料单ID，无法重试"))
+                }
+            }
+            "review" => {
+                if let Some(mid) = material_id {
+                    let material = db
+                        .get_material_by_id(mid)?
+                        .ok_or_else(|| ApiError::general("材料单不存在"))?;
+                    Self::review_material(
+                        db,
+                        user_id,
+                        real_name,
+                        role,
+                        mid,
+                        ReviewRequest {
+                            version: material.version,
+                            remark: Some("重试复核归档".to_string()),
+                            court: None,
+                            filing_date: None,
+                            judge: None,
+                            progress: None,
+                        },
+                    )
+                } else {
+                    Err(ApiError::general("缺少材料单ID，无法重试"))
+                }
+            }
+            "supplement" => {
+                if let Some(mid) = material_id {
+                    let material = db
+                        .get_material_by_id(mid)?
+                        .ok_or_else(|| ApiError::general("材料单不存在"))?;
+                    Self::supplement_material(
+                        db,
+                        user_id,
+                        real_name,
+                        role,
+                        mid,
+                        SupplementRequest {
+                            version: material.version,
+                            title: None,
+                            plaintiff: None,
+                            defendant: None,
+                            brief: None,
+                            deadline: None,
+                            evidence_list: None,
+                            remark: Some("重试补正".to_string()),
+                        },
+                    )
+                } else {
+                    Err(ApiError::general("缺少材料单ID，无法重试"))
+                }
+            }
+            "batch_import" => {
+                Err(ApiError::general("批量导入不支持单条重试，请重新导入"))
+            }
+            _ => Err(ApiError::general(format!(
+                "不支持重试的操作类型: {}",
+                action
+            ))),
+        };
+
+        match result {
+            Ok(()) => {
+                db.mark_failed_attempt_resolved(attempt_id)?;
+                if let Some(mid) = material_id {
+                    let _ = db.mark_exception_resolved(mid);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                record_failure(
+                    db,
+                    attempt.batch_no.as_deref(),
+                    material_id,
+                    attempt.case_no.as_deref(),
+                    &action,
+                    &e,
+                    user_id,
+                );
+                Err(e)
+            }
+        }
     }
 
     pub fn save_evidence_list(

@@ -55,6 +55,9 @@ fn rocket() -> _ {
                 routes::material::update_evidence,
                 routes::material::upload_attachment,
                 routes::material::get_processing_records,
+                routes::material::list_batch_audit_logs,
+                routes::material::list_failed_attempts,
+                routes::material::retry_failed_attempt,
             ],
         )
 }

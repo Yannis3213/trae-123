@@ -218,7 +218,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Document,
   Clock,
@@ -238,6 +239,7 @@ import { ROLE_MAP } from '@/stores/user'
 
 const dateRange = ref([])
 const loading = ref(false)
+const route = useRoute()
 const stats = reactive({
   total: 0
 })
@@ -332,8 +334,17 @@ async function loadOverdueList() {
   }
 }
 
+function handleGlobalRefresh() {
+  loadStats()
+}
+
 onMounted(() => {
   loadStats()
+  window.addEventListener('global-refresh-statistics', handleGlobalRefresh)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('global-refresh-statistics', handleGlobalRefresh)
 })
 </script>
 

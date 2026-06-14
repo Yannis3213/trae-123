@@ -17,6 +17,7 @@ pub fn list_materials(
     page: Option<i64>,
     page_size: Option<i64>,
 ) -> Result<Json<PaginatedResponse<LitigationMaterial>>, ApiError> {
+    let _ = role;
     let page = page.unwrap_or(1).max(1);
     let page_size = page_size.unwrap_or(20).min(100);
     let (items, total) = db.list_materials(
@@ -241,4 +242,57 @@ pub fn get_processing_records(
 ) -> Result<Json<Vec<ProcessingRecord>>, ApiError> {
     let records = db.get_processing_records(id)?;
     Ok(Json(records))
+}
+
+#[get("/api/batch/audit-logs?<page>&<page_size>")]
+pub fn list_batch_audit_logs(
+    _claims: Claims,
+    db: &State<Database>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+) -> Result<Json<PaginatedResponse<BatchAuditLog>>, ApiError> {
+    let page = page.unwrap_or(1).max(1);
+    let page_size = page_size.unwrap_or(20).min(100);
+    let (items, total) = db.list_batch_audit_logs(page, page_size)?;
+    Ok(Json(PaginatedResponse {
+        items,
+        total,
+        page,
+        page_size,
+    }))
+}
+
+#[get("/api/failed-attempts?<resolved>&<page>&<page_size>")]
+pub fn list_failed_attempts(
+    _claims: Claims,
+    db: &State<Database>,
+    resolved: Option<bool>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+) -> Result<Json<PaginatedResponse<FailedAttempt>>, ApiError> {
+    let page = page.unwrap_or(1).max(1);
+    let page_size = page_size.unwrap_or(20).min(100);
+    let (items, total) = db.list_failed_attempts(resolved, page, page_size)?;
+    Ok(Json(PaginatedResponse {
+        items,
+        total,
+        page,
+        page_size,
+    }))
+}
+
+#[post("/api/failed-attempts/<id>/retry")]
+pub fn retry_failed_attempt(
+    claims: Claims,
+    db: &State<Database>,
+    id: i64,
+) -> Result<Json<()>, ApiError> {
+    MaterialService::retry_failed_attempt(
+        db,
+        claims.user_id,
+        &claims.real_name,
+        &claims.role,
+        id,
+    )?;
+    Ok(Json(()))
 }

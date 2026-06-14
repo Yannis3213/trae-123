@@ -45,6 +45,11 @@
             </el-breadcrumb-item>
           </el-breadcrumb>
         </div>
+        <div class="header-center">
+          <el-button :icon="Refresh" type="primary" plain @click="handleGlobalRefresh">
+            全局刷新
+          </el-button>
+        </div>
         <div class="header-right">
           <el-dropdown trigger="click" @command="handleRoleChange">
             <span class="role-switcher">
@@ -107,7 +112,8 @@ import {
   UserFilled,
   ArrowDown,
   CaretBottom,
-  SwitchButton
+  SwitchButton,
+  Refresh
 } from '@element-plus/icons-vue'
 import { useUserStore, ROLE_MAP } from '@/stores/user'
 
@@ -122,6 +128,14 @@ const currentRoute = computed(() => route)
 function handleRoleChange(role) {
   userStore.switchRole(role)
   ElMessage.success(`已切换为：${ROLE_MAP[role]?.label || role}`)
+}
+
+function handleGlobalRefresh() {
+  window.dispatchEvent(new CustomEvent('global-refresh-materials'))
+  window.dispatchEvent(new CustomEvent('global-refresh-detail'))
+  window.dispatchEvent(new CustomEvent('global-refresh-statistics'))
+  window.dispatchEvent(new CustomEvent('global-refresh-batch'))
+  ElMessage.success('已触发全局刷新')
 }
 
 async function handleLogout() {
@@ -180,10 +194,15 @@ async function handleLogout() {
   justify-content: space-between;
   border-bottom: 1px solid #e4e7ed;
   padding: 0 20px;
+  gap: 16px;
 }
 
 .header-left {
   flex: 1;
+}
+
+.header-center {
+  flex-shrink: 0;
 }
 
 .header-right {

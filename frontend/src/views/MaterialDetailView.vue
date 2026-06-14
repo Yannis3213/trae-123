@@ -10,6 +10,7 @@
           </el-tag>
         </div>
         <div class="header-right">
+          <el-button :icon="Refresh" circle @click="loadDetail" />
           <el-button
             v-if="userStore.role === 'clerk' && detail.status === 'returned'"
             type="warning"
@@ -61,6 +62,7 @@
             </el-descriptions-item>
             <el-descriptions-item label="创建时间">{{ formatTime(detail.created_at) }}</el-descriptions-item>
             <el-descriptions-item label="截止时间">{{ formatTime(detail.deadline) }}</el-descriptions-item>
+            <el-descriptions-item label="摘要" :span="2">{{ detail.brief }}</el-descriptions-item>
           </el-descriptions>
         </el-card>
 
@@ -83,7 +85,7 @@
               </template>
             </el-table-column>
             <el-table-column label="是否提供" width="100" align="center">
-              <template #default="{ row, $index }">
+              <template #default="{ row }">
                 <el-switch
                   v-model="row.provided"
                   active-text="是"
@@ -143,10 +145,31 @@
             </el-table-column>
           </el-table>
         </el-card>
+
+        <el-card class="page-card mb-20" shadow="never">
+          <template #header>
+            <div class="card-header">
+              <el-icon :size="18" color="#909399"><ChatDotRound /></el-icon>
+              <span>审核备注</span>
+            </div>
+          </template>
+          <el-table :data="auditNotes" border size="small" v-if="auditNotes.length > 0">
+            <el-table-column label="序号" type="index" width="60" align="center" />
+            <el-table-column label="操作人" prop="operator_name" width="100" />
+            <el-table-column label="操作类型" prop="action" width="100" />
+            <el-table-column label="备注内容" prop="content" min-width="300" />
+            <el-table-column label="时间" prop="created_at" width="170">
+              <template #default="{ row }">
+                {{ formatTime(row.created_at) }}
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else description="暂无审核备注" :image-size="60" />
+        </el-card>
       </el-col>
 
       <el-col :span="8">
-        <el-card class="page-card" shadow="never">
+        <el-card class="page-card mb-20" shadow="never">
           <template #header>
             <div class="card-header">
               <el-icon :size="18" color="#F56C6C"><Clock /></el-icon>
@@ -173,6 +196,33 @@
             </el-timeline-item>
           </el-timeline>
         </el-card>
+
+        <el-card class="page-card" shadow="never">
+          <template #header>
+            <div class="card-header">
+              <el-icon :size="18" color="#409EFF"><Location /></el-icon>
+              <span>立案跟踪</span>
+            </div>
+          </template>
+          <el-table :data="caseTracking" border size="small" v-if="caseTracking.length > 0">
+            <el-table-column label="阶段" prop="stage" width="100" />
+            <el-table-column label="状态" width="80" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 'done' ? 'success' : 'warning'" effect="light" size="small">
+                  {{ row.status === 'done' ? '完成' : '进行中' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="处理人" prop="handler" width="80" />
+            <el-table-column label="时间" prop="time" width="140">
+              <template #default="{ row }">
+                {{ formatTime(row.time) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="备注" prop="remark" min-width="120" show-overflow-tooltip />
+          </el-table>
+          <el-empty v-else description="暂无立案跟踪记录" :image-size="60" />
+        </el-card>
       </el-col>
     </el-row>
 
@@ -196,14 +246,14 @@
       </el-form>
       <template #footer>
         <el-button @click="processDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="confirmProcess">确认</el-button>
+        <el-button type="primary" :loading="processDialog.submitting" @click="confirmProcess">确认</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -212,17 +262,21 @@ import {
   Right,
   RefreshLeft,
   Check,
+  Refresh,
   InfoFilled,
   Tickets,
   Paperclip,
   UploadFilled,
-  Clock
+  Clock,
+  ChatDotRound,
+  Location
 } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { useUserStore } from '@/stores/user'
 import { getStatusLabel, getStatusType } from '@/types'
 import {
   getMaterialDetail,
+  assignMaterial,
   updateEvidence,
   supplementMaterial,
   transferMaterial,
@@ -238,11 +292,14 @@ const loading = ref(false)
 const detail = ref({})
 const evidenceList = ref([])
 const processingRecords = ref([])
+const auditNotes = ref([])
+const caseTracking = ref([])
 
 const processDialog = reactive({
   visible: false,
   title: '',
   type: '',
+  submitting: false,
   form: {
     remark: '',
     handler: ''
@@ -268,6 +325,8 @@ async function loadDetail() {
     detail.value = res.material || {}
     evidenceList.value = res.evidence_list || []
     processingRecords.value = res.processing_records || []
+    auditNotes.value = res.audit_notes || []
+    caseTracking.value = res.case_tracking || []
   } catch (e) {
     console.error(e)
     ElMessage.error('加载详情失败')
@@ -285,6 +344,7 @@ async function saveEvidence() {
     const id = route.params.id
     await updateEvidence(id, evidenceList.value)
     ElMessage.success('证据保存成功')
+    loadDetail()
   } catch (e) {
     console.error(e)
   }
@@ -323,6 +383,7 @@ function openProcess(type) {
   processDialog.visible = true
   processDialog.title = titleMap[type] || '处理'
   processDialog.type = type
+  processDialog.submitting = false
   processDialog.form = { remark: '', handler: '' }
 }
 
@@ -335,6 +396,7 @@ async function confirmProcess() {
     ElMessage.warning('请输入处理人')
     return
   }
+  processDialog.submitting = true
   try {
     const id = route.params.id
     const version = detail.value.version || 1
@@ -346,22 +408,39 @@ async function confirmProcess() {
       data.evidence_list = evidenceList.value
       await supplementMaterial(id, data)
     } else if (processDialog.type === 'transfer') {
+      data.handler = processDialog.form.handler
       await transferMaterial(id, data)
     } else if (processDialog.type === 'return') {
       await returnMaterial(id, data)
     } else if (processDialog.type === 'review') {
       await reviewMaterial(id, data)
+    } else if (processDialog.type === 'assign') {
+      data.handler = processDialog.form.handler
+      await assignMaterial(id, data)
     }
     ElMessage.success(`${processDialog.title}操作成功`)
     processDialog.visible = false
     loadDetail()
+    window.dispatchEvent(new CustomEvent('global-refresh-materials'))
+    window.dispatchEvent(new CustomEvent('global-refresh-statistics'))
   } catch (e) {
     console.error(e)
+  } finally {
+    processDialog.submitting = false
   }
+}
+
+function handleGlobalRefresh() {
+  loadDetail()
 }
 
 onMounted(() => {
   loadDetail()
+  window.addEventListener('global-refresh-detail', handleGlobalRefresh)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('global-refresh-detail', handleGlobalRefresh)
 })
 </script>
 
@@ -376,6 +455,12 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .detail-title {

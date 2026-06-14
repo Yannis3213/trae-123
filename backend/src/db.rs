@@ -1,11 +1,12 @@
 use parking_lot::Mutex;
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::errors::ApiError;
 use crate::models::{
-    Attachment, AuditNote, CaseTracking, EvidenceItem, LitigationMaterial, ProcessingRecord, User,
+    Attachment, AuditNote, BatchAuditLog, CaseTracking, EvidenceItem, FailedAttempt,
+    LitigationMaterial, ProcessingRecord, User,
 };
 
 struct RawMaterial {
@@ -185,6 +186,54 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_materials_created_by ON litigation_materials(created_by);
             CREATE INDEX IF NOT EXISTS idx_materials_handler ON litigation_materials(current_handler);
             CREATE INDEX IF NOT EXISTS idx_materials_batch ON litigation_materials(batch_no);
+
+            CREATE TABLE IF NOT EXISTS batch_audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_type TEXT NOT NULL,
+                batch_no TEXT,
+                operator_id INTEGER NOT NULL,
+                operator_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                total_count INTEGER NOT NULL DEFAULT 0,
+                success_count INTEGER NOT NULL DEFAULT 0,
+                fail_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS failed_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_no TEXT,
+                material_id INTEGER,
+                case_no TEXT,
+                action TEXT NOT NULL,
+                error_code INTEGER NOT NULL,
+                error_message TEXT NOT NULL,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                resolved INTEGER NOT NULL DEFAULT 0,
+                operator_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS import_diffs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_no TEXT NOT NULL,
+                case_no TEXT NOT NULL,
+                field_name TEXT NOT NULL,
+                online_value TEXT,
+                offline_value TEXT NOT NULL,
+                diff_type TEXT NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_batch_audit_logs_type ON batch_audit_logs(batch_type);
+            CREATE INDEX IF NOT EXISTS idx_batch_audit_logs_operator ON batch_audit_logs(operator_id);
+            CREATE INDEX IF NOT EXISTS idx_failed_attempts_material ON failed_attempts(material_id);
+            CREATE INDEX IF NOT EXISTS idx_failed_attempts_batch ON failed_attempts(batch_no);
+            CREATE INDEX IF NOT EXISTS idx_failed_attempts_resolved ON failed_attempts(resolved);
+            CREATE INDEX IF NOT EXISTS idx_import_diffs_batch ON import_diffs(batch_no);
+            CREATE INDEX IF NOT EXISTS idx_import_diffs_resolved ON import_diffs(resolved);
             "#,
         )?;
         drop(conn);
@@ -562,5 +611,263 @@ impl Database {
             });
         }
         Ok(result)
+    }
+
+    pub fn add_batch_audit_log(
+        &self,
+        batch_type: &str,
+        batch_no: Option<&str>,
+        operator_id: i64,
+        operator_name: &str,
+        action: &str,
+        total_count: i32,
+        success_count: i32,
+        fail_count: i32,
+    ) -> Result<i64, ApiError> {
+        let now = chrono::Utc::now();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO batch_audit_logs (batch_type, batch_no, operator_id, operator_name, action, total_count, success_count, fail_count, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                batch_type,
+                batch_no,
+                operator_id,
+                operator_name,
+                action,
+                total_count,
+                success_count,
+                fail_count,
+                now.to_rfc3339(),
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn add_failed_attempt(
+        &self,
+        batch_no: Option<&str>,
+        material_id: Option<i64>,
+        case_no: Option<&str>,
+        action: &str,
+        error_code: i32,
+        error_message: &str,
+        operator_id: i64,
+    ) -> Result<i64, ApiError> {
+        let now = chrono::Utc::now();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO failed_attempts (batch_no, material_id, case_no, action, error_code, error_message, retry_count, resolved, operator_id, created_at, resolved_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0, ?7, ?8, NULL)",
+            params![
+                batch_no,
+                material_id,
+                case_no,
+                action,
+                error_code,
+                error_message,
+                operator_id,
+                now.to_rfc3339(),
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn add_import_diff(
+        &self,
+        batch_no: &str,
+        case_no: &str,
+        field_name: &str,
+        online_value: Option<&str>,
+        offline_value: &str,
+        diff_type: &str,
+    ) -> Result<i64, ApiError> {
+        let now = chrono::Utc::now();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO import_diffs (batch_no, case_no, field_name, online_value, offline_value, diff_type, resolved, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+            params![
+                batch_no,
+                case_no,
+                field_name,
+                online_value,
+                offline_value,
+                diff_type,
+                now.to_rfc3339(),
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn mark_exception_resolved(&self, material_id: i64) -> Result<(), ApiError> {
+        let now = chrono::Utc::now();
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE exceptions SET resolved = 1 WHERE material_id = ?1 AND resolved = 0",
+            params![material_id],
+        )?;
+        conn.execute(
+            "UPDATE failed_attempts SET resolved = 1, resolved_at = ?1 WHERE material_id = ?2 AND resolved = 0",
+            params![now.to_rfc3339(), material_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_exception(
+        &self,
+        material_id: i64,
+        r#type: &str,
+        message: &str,
+    ) -> Result<i64, ApiError> {
+        let now = chrono::Utc::now();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO exceptions (material_id, type, message, resolved, created_at) VALUES (?1, ?2, ?3, 0, ?4)",
+            params![material_id, r#type, message, now.to_rfc3339()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_batch_audit_logs(
+        &self,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<BatchAuditLog>, i64), ApiError> {
+        let conn = self.conn.lock();
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM batch_audit_logs",
+            [],
+            |row| row.get(0),
+        )?;
+
+        let offset = (page - 1) * page_size;
+        let mut stmt = conn.prepare(
+            "SELECT id, batch_type, batch_no, operator_id, operator_name, action, total_count, success_count, fail_count, created_at FROM batch_audit_logs ORDER BY created_at DESC LIMIT ? OFFSET ?"
+        )?;
+        let mut rows = stmt.query(params![page_size, offset])?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next()? {
+            result.push(BatchAuditLog {
+                id: row.get(0)?,
+                batch_type: row.get(1)?,
+                batch_no: row.get(2)?,
+                operator_id: row.get(3)?,
+                operator_name: row.get(4)?,
+                action: row.get(5)?,
+                total_count: row.get(6)?,
+                success_count: row.get(7)?,
+                fail_count: row.get(8)?,
+                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(9)?)
+                    .map(|dt| dt.with_timezone(&chrono::Utc)).unwrap_or(chrono::Utc::now()),
+            });
+        }
+        Ok((result, total))
+    }
+
+    pub fn list_failed_attempts(
+        &self,
+        resolved: Option<bool>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<(Vec<FailedAttempt>, i64), ApiError> {
+        let conn = self.conn.lock();
+        let (where_sql, params_list): (String, Vec<Box<dyn rusqlite::ToSql>>) = match resolved {
+            Some(r) => {
+                (
+                    "WHERE resolved = ?1".to_string(),
+                    vec![Box::new(if r { 1 } else { 0 })],
+                )
+            }
+            None => (String::new(), Vec::new()),
+        };
+
+        let count_sql = format!("SELECT COUNT(*) FROM failed_attempts {}", where_sql);
+        let params_refs: Vec<&dyn rusqlite::ToSql> = params_list.iter().map(|p| p.as_ref()).collect();
+        let total: i64 = conn.query_row(&count_sql, params_refs.as_slice(), |row| row.get(0))?;
+
+        let offset = (page - 1) * page_size;
+        let mut data_sql = format!(
+            "SELECT id, batch_no, material_id, case_no, action, error_code, error_message, retry_count, resolved, operator_id, created_at, resolved_at FROM failed_attempts {} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            where_sql
+        );
+        if where_sql.is_empty() {
+            data_sql = data_sql.replace("WHERE   ORDER", "ORDER");
+        }
+        let mut params_list_data = params_list;
+        params_list_data.push(Box::new(page_size));
+        params_list_data.push(Box::new(offset));
+        let params_refs2: Vec<&dyn rusqlite::ToSql> = params_list_data.iter().map(|p| p.as_ref()).collect();
+
+        let mut stmt = conn.prepare(&data_sql)?;
+        let mut rows = stmt.query(params_refs2.as_slice())?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next()? {
+            let resolved_int: i32 = row.get(8)?;
+            result.push(FailedAttempt {
+                id: row.get(0)?,
+                batch_no: row.get(1)?,
+                material_id: row.get(2)?,
+                case_no: row.get(3)?,
+                action: row.get(4)?,
+                error_code: row.get(5)?,
+                error_message: row.get(6)?,
+                retry_count: row.get(7)?,
+                resolved: resolved_int != 0,
+                operator_id: row.get(9)?,
+                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
+                    .map(|dt| dt.with_timezone(&chrono::Utc)).unwrap_or(chrono::Utc::now()),
+                resolved_at: row.get::<_, Option<String>>(11)?.and_then(|s| {
+                    chrono::DateTime::parse_from_rfc3339(&s).ok().map(|dt| dt.with_timezone(&chrono::Utc))
+                }),
+            });
+        }
+        Ok((result, total))
+    }
+
+    pub fn get_failed_attempt_by_id(&self, id: i64) -> Result<Option<FailedAttempt>, ApiError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, batch_no, material_id, case_no, action, error_code, error_message, retry_count, resolved, operator_id, created_at, resolved_at FROM failed_attempts WHERE id = ?1"
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            let resolved_int: i32 = row.get(8)?;
+            Ok(Some(FailedAttempt {
+                id: row.get(0)?,
+                batch_no: row.get(1)?,
+                material_id: row.get(2)?,
+                case_no: row.get(3)?,
+                action: row.get(4)?,
+                error_code: row.get(5)?,
+                error_message: row.get(6)?,
+                retry_count: row.get(7)?,
+                resolved: resolved_int != 0,
+                operator_id: row.get(9)?,
+                created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
+                    .map(|dt| dt.with_timezone(&chrono::Utc)).unwrap_or(chrono::Utc::now()),
+                resolved_at: row.get::<_, Option<String>>(11)?.and_then(|s| {
+                    chrono::DateTime::parse_from_rfc3339(&s).ok().map(|dt| dt.with_timezone(&chrono::Utc))
+                }),
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn increment_failed_attempt_retry(&self, id: i64) -> Result<(), ApiError> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE failed_attempts SET retry_count = retry_count + 1 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_failed_attempt_resolved(&self, id: i64) -> Result<(), ApiError> {
+        let now = chrono::Utc::now();
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE failed_attempts SET resolved = 1, resolved_at = ?1 WHERE id = ?2",
+            params![now.to_rfc3339(), id],
+        )?;
+        Ok(())
     }
 }

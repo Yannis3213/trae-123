@@ -27,10 +27,7 @@ export function batchImportMaterial(data) {
   return request({
     url: '/api/materials/batch-import',
     method: 'post',
-    data,
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
+    data
   })
 }
 
@@ -105,5 +102,28 @@ export function getProcessingRecords(id) {
   return request({
     url: `/api/materials/${id}/processing-records`,
     method: 'get'
+  })
+}
+
+export function getBatchAuditLogs(params) {
+  return request({
+    url: '/api/batch/audit-logs',
+    method: 'get',
+    params
+  })
+}
+
+export function getFailedAttempts(params) {
+  return request({
+    url: '/api/failed-attempts',
+    method: 'get',
+    params
+  })
+}
+
+export function retryFailedAttempt(id) {
+  return request({
+    url: `/api/failed-attempts/${id}/retry`,
+    method: 'post'
   })
 }
