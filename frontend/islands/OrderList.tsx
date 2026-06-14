@@ -188,11 +188,15 @@ async function executeBatch() {
     }
   }
 
-  const selectedOrders = orders.value.filter((o) => selectedIds.value.has(o.id));
-  const versions = selectedOrders.map((o) => o.version);
+  const orderMap: Record<number, TraceabilityOrder> = {};
+  for (const o of orders.value) {
+    orderMap[o.id] = o;
+  }
+  const orderIDs = Array.from(selectedIds.value);
+  const versions = orderIDs.map((id) => orderMap[id]?.version || 0);
 
   showBatchDialog.value = false;
-  doBatchProcess(action, evidenceURL, returnReason, remark, versions);
+  doBatchProcess(action, evidenceURL, returnReason, remark, orderIDs, versions);
 }
 
 async function doBatchProcess(
@@ -200,12 +204,13 @@ async function doBatchProcess(
   evidenceURL: string,
   returnReason: string,
   remark: string,
+  orderIDs: number[],
   versions: number[]
 ) {
   batchError.value = "";
   try {
     const resp = await batchProcess({
-      OrderIDs: Array.from(selectedIds.value),
+      OrderIDs: orderIDs,
       Versions: versions,
       Action: action,
       EvidenceURL: evidenceURL || undefined,

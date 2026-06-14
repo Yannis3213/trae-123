@@ -91,10 +91,37 @@ func BatchProcess(c *gin.Context) {
 		return
 	}
 
+	if len(req.Versions) == 0 {
+		utils.Fail(c, http.StatusBadRequest, "必须携带 Versions 版本号数组")
+		return
+	}
+	if len(req.Versions) != len(req.OrderIDs) {
+		utils.Fail(c, http.StatusBadRequest, "OrderIDs 与 Versions 长度不一致")
+		return
+	}
+
+	idVersionMap := make(map[int]int, len(req.OrderIDs))
+	for i, oid := range req.OrderIDs {
+		idVersionMap[oid] = req.Versions[i]
+	}
+
+	actionNameMap := map[string]string{
+		"submit":        "批量提交",
+		"audit_pass":    "批量核验通过",
+		"audit_return":  "批量核验退回",
+		"review_pass":   "批量复核通过",
+		"review_return": "批量复核退回",
+		"push_overdue":  "批量推进逾期",
+	}
+	batchActionName := actionNameMap[req.Action]
+
+	handlerName := realName
+
 	results := make([]batchResult, 0, len(req.OrderIDs))
 
-	for idx, oid := range req.OrderIDs {
+	for _, oid := range req.OrderIDs {
 		result := batchResult{OrderID: uint(oid), Success: false}
+		previousStatus := ""
 
 		var order models.TraceabilityOrder
 		if err := db.First(&order, oid).Error; err != nil {
@@ -103,18 +130,129 @@ func BatchProcess(c *gin.Context) {
 			continue
 		}
 		result.OrderNo = order.OrderNo
-		result.PreviousStatus = order.Status
+		previousStatus = order.Status
+		result.PreviousStatus = previousStatus
+		result.CurrentStatus = previousStatus
+		result.ActionName = batchActionName
+		result.EvidenceURL = req.EvidenceURL
 
-		if idx < len(req.Versions) && req.Versions[idx] != 0 && req.Versions[idx] != order.Version {
+		version, ok := idVersionMap[oid]
+		if !ok || version == 0 {
+			result.Reason = "缺少对应版本号"
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "操作拦截",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
+			results = append(results, result)
+			continue
+		}
+		if version != order.Version {
 			result.Reason = "版本冲突：单据已被他人修改，请刷新后重试"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason + "（传入版本=" + strconv.Itoa(version) + "，当前版本=" + strconv.Itoa(int(order.Version)) + "）",
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "版本冲突",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
+			if req.EvidenceURL != "" {
+				db.Create(&models.Attachment{
+					OrderID:      order.ID,
+					FileName:     "批量操作拦截证据",
+					FileURL:      req.EvidenceURL,
+					Type:         "拦截证据",
+					UploaderID:   uint(userID),
+					UploaderName: handlerName,
+					CreatedAt:    time.Now(),
+				})
+			}
 			results = append(results, result)
 			continue
 		}
 
 		if role == models.RoleRegistrant && int(order.RegistrantID) != userID {
 			result.Reason = "越权：无权操作他人的追溯单"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "越权操作",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
+			if req.EvidenceURL != "" {
+				db.Create(&models.Attachment{
+					OrderID:      order.ID,
+					FileName:     "批量操作拦截证据",
+					FileURL:      req.EvidenceURL,
+					Type:         "拦截证据",
+					UploaderID:   uint(userID),
+					UploaderName: handlerName,
+					CreatedAt:    time.Now(),
+				})
+			}
 			results = append(results, result)
 			continue
 		}
@@ -122,7 +260,44 @@ func BatchProcess(c *gin.Context) {
 		if req.Action == "audit_pass" || req.Action == "audit_return" || req.Action == "review_pass" || req.Action == "review_return" {
 			if order.CurrentHandlerID != 0 && int(order.CurrentHandlerID) != userID {
 				result.Reason = "越权：当前处理人不是您，无法办理"
-				result.CurrentStatus = order.Status
+				db.Create(&models.ProcessRecord{
+					OrderID:         order.ID,
+					Action:          batchActionName,
+					PreviousStatus:  previousStatus,
+					CurrentStatus:   previousStatus,
+					HandlerID:       uint(userID),
+					HandlerName:     handlerName,
+					HandlerRole:     role,
+					Remark:          req.Remark,
+					ReturnReason:    result.Reason,
+					CreatedAt:       time.Now(),
+				})
+				db.Create(&models.AuditLog{
+					OrderID:   order.ID,
+					UserID:    uint(userID),
+					UserName:  handlerName,
+					Action:    batchActionName,
+					Detail:    "操作拦截：" + result.Reason + "（当前处理人ID=" + strconv.Itoa(int(order.CurrentHandlerID)) + "）",
+					IPAddress: c.ClientIP(),
+					CreatedAt: time.Now(),
+				})
+				db.Create(&models.AbnormalRecord{
+					OrderID:   order.ID,
+					Type:      "越权操作",
+					Reason:    result.Reason,
+					CreatedAt: time.Now(),
+				})
+				if req.EvidenceURL != "" {
+					db.Create(&models.Attachment{
+						OrderID:      order.ID,
+						FileName:     "批量操作拦截证据",
+						FileURL:      req.EvidenceURL,
+						Type:         "拦截证据",
+						UploaderID:   uint(userID),
+						UploaderName: handlerName,
+						CreatedAt:    time.Now(),
+					})
+				}
 				results = append(results, result)
 				continue
 			}
@@ -151,37 +326,177 @@ func BatchProcess(c *gin.Context) {
 		}
 		if !canOperate {
 			result.Reason = "状态冲突：当前状态【" + order.Status + "】不允许执行该操作"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "状态冲突",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
+			if req.EvidenceURL != "" {
+				db.Create(&models.Attachment{
+					OrderID:      order.ID,
+					FileName:     "批量操作拦截证据",
+					FileURL:      req.EvidenceURL,
+					Type:         "拦截证据",
+					UploaderID:   uint(userID),
+					UploaderName: handlerName,
+					CreatedAt:    time.Now(),
+				})
+			}
 			results = append(results, result)
 			continue
 		}
 
 		if req.Action == "submit" && order.EvidenceURL == "" && req.EvidenceURL == "" {
 			result.Reason = "缺少登记证据材料"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "缺材料",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
 			results = append(results, result)
 			continue
 		}
 		if req.Action == "audit_pass" && req.EvidenceURL == "" && order.EvidenceURL == "" {
 			result.Reason = "缺少核验证据材料"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "缺材料",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
 			results = append(results, result)
 			continue
 		}
 		if req.Action == "review_pass" && req.EvidenceURL == "" && order.EvidenceURL == "" {
 			result.Reason = "缺少复核证据材料"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "缺材料",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
 			results = append(results, result)
 			continue
 		}
 		if (req.Action == "audit_return" || req.Action == "review_return") && req.ReturnReason == "" {
 			result.Reason = "退回原因不能为空"
-			result.CurrentStatus = order.Status
+			db.Create(&models.ProcessRecord{
+				OrderID:         order.ID,
+				Action:          batchActionName,
+				PreviousStatus:  previousStatus,
+				CurrentStatus:   previousStatus,
+				HandlerID:       uint(userID),
+				HandlerName:     handlerName,
+				HandlerRole:     role,
+				Remark:          req.Remark,
+				ReturnReason:    result.Reason,
+				CreatedAt:       time.Now(),
+			})
+			db.Create(&models.AuditLog{
+				OrderID:   order.ID,
+				UserID:    uint(userID),
+				UserName:  handlerName,
+				Action:    batchActionName,
+				Detail:    "操作拦截：" + result.Reason,
+				IPAddress: c.ClientIP(),
+				CreatedAt: time.Now(),
+			})
+			db.Create(&models.AbnormalRecord{
+				OrderID:   order.ID,
+				Type:      "退回异常",
+				Reason:    result.Reason,
+				CreatedAt: time.Now(),
+			})
 			results = append(results, result)
 			continue
 		}
 
-		handlerName := realName
 		if handlerName == "" {
 			switch role {
 			case models.RoleRegistrant:
@@ -193,7 +508,6 @@ func BatchProcess(c *gin.Context) {
 			}
 		}
 
-		previousStatus := order.Status
 		var targetStatus string
 		var actionName string
 		var evidence string

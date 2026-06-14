@@ -244,10 +244,14 @@ export default function WarningQueue() {
     setBatchError(null);
     setBatchResult(null);
     try {
-      const selectedItems = overdue.filter((w) => selectedOverdue.includes(w.order.id));
-      const versions = selectedItems.map((w) => w.order.version);
+      const overdueMap: Record<number, WarningItem> = {};
+      for (const w of overdue) {
+        overdueMap[w.order.id] = w;
+      }
+      const orderIDs = [...selectedOverdue];
+      const versions = orderIDs.map((id) => overdueMap[id]?.order.version || 0);
       const resp = await batchProcess({
-        OrderIDs: selectedOverdue,
+        OrderIDs: orderIDs,
         Versions: versions,
         Action: "push_overdue",
       });

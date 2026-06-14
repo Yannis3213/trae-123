@@ -76,6 +76,7 @@ type ProcessRecord struct {
 	HandlerRole    string    `gorm:"size:50;not null" json:"handlerRole"`
 	Action         string    `gorm:"size:30;not null" json:"action"`
 	Remark         string    `gorm:"type:text" json:"remark"`
+	ReturnReason   string    `gorm:"type:text" json:"returnReason"`
 	EvidenceURL    string    `gorm:"size:500" json:"evidenceURL"`
 	PreviousStatus string    `gorm:"size:30" json:"previousStatus"`
 	CurrentStatus  string    `gorm:"size:30;not null" json:"currentStatus"`
