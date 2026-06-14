@@ -557,21 +557,32 @@ pub async fn add_note(
 
     let now = Local::now().naive_local();
 
-    conn.execute(
+    // 阶段一：写入 audit_notes，立即捕获新备注 id
+    let note_insert_result = conn.execute(
         "INSERT INTO audit_notes (order_id, operator, content, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![order_id, user.name, req.content, now],
-    )?;
+    );
 
-    conn.execute(
+    if let Err(e) = note_insert_result {
+        return Err(AppError::InternalError(format!("写入备注失败: {}", e)));
+    }
+
+    let note_id = conn.last_insert_rowid();
+
+    // 阶段二：写入 processing_logs（失败不回滚 audit_notes，已落库优先保证）
+    let log_insert_result = conn.execute(
         "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![order_id, user.name, "添加备注", Some(&order.status), Some(&order.status), Some(&req.content), now],
-    )?;
+    );
 
-    let new_id = conn.last_insert_rowid();
+    if let Err(e) = log_insert_result {
+        eprintln!("[WARN] audit_notes 已成功写入 (id={}) 但 processing_logs 写入失败: {}", note_id, e);
+    }
 
+    // 按 note_id 回查，确保返回的是刚写入的备注，不会被 last_insert_rowid 覆盖
     let note: AuditNote = conn.query_row(
         "SELECT id, order_id, operator, content, created_at FROM audit_notes WHERE id = ?1",
-        params![new_id],
+        params![note_id],
         |row| {
             Ok(AuditNote {
                 id: row.get(0)?,
@@ -581,7 +592,7 @@ pub async fn add_note(
                 created_at: row.get(4)?,
             })
         },
-    )?;
+    ).map_err(|e| AppError::InternalError(format!("回查备注失败: {}", e)))?;
 
     Ok(HttpResponse::Created().json(ApiResponse::success(note)))
 }

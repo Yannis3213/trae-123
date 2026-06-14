@@ -586,8 +586,10 @@ const handleUploadAttachment = async () => {
     await orderStore.uploadAttachment(orderId.value, uploadForm.file_name, uploadForm.file_url)
     ElMessage.success('上传成功')
     uploadDialogVisible.value = false
+    uploadForm.file_name = ''
+    uploadForm.file_url = ''
   } catch (e) {
-    ElMessage.error(e?.message || '上传失败')
+    ElMessage.error(`上传失败：${e?.message || '请重试'}`)
   } finally {
     uploadLoading.value = false
   }
@@ -609,8 +611,10 @@ const handleTransfer = async () => {
     await orderStore.assignOrders([Number(orderId.value)], transferForm.handler, transferForm.remark)
     ElMessage.success('转办成功')
     transferDialogVisible.value = false
+    transferForm.handler = ''
+    transferForm.remark = ''
   } catch (e) {
-    ElMessage.error(e?.message || '转办失败')
+    ElMessage.error(`转办失败：${e?.message || '请重试'}`)
   } finally {
     transferLoading.value = false
   }
@@ -675,9 +679,10 @@ const handleReturn = async () => {
     if (res.success) {
       ElMessage.success('已退回补正')
       returnDialogVisible.value = false
+      returnForm.remark = ''
     }
   } catch (e) {
-    ElMessage.error(e?.message || '操作失败')
+    ElMessage.error(`退回失败：${e?.message || '请重试'}`)
   } finally {
     returnLoading.value = false
   }
@@ -699,9 +704,11 @@ const handleAddRemark = async () => {
     if (res.success) {
       ElMessage.success('备注已添加')
       remarkDialogVisible.value = false
+      remarkForm.remark = ''
     }
   } catch (e) {
-    ElMessage.error(e?.message || '操作失败')
+    const errMsg = e?.message || '操作失败'
+    ElMessage.error(`添加备注失败：${errMsg}，请重试`)
   } finally {
     remarkLoading.value = false
   }
@@ -728,9 +735,11 @@ const handleRecordException = async () => {
     if (res.success) {
       ElMessage.success('异常已记录')
       exceptionDialogVisible.value = false
+      exceptionForm.reason_type = ''
+      exceptionForm.description = ''
     }
   } catch (e) {
-    ElMessage.error(e?.message || '操作失败')
+    ElMessage.error(`记录异常失败：${e?.message || '请重试'}`)
   } finally {
     exceptionLoading.value = false
   }
