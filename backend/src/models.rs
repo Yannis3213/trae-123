@@ -64,6 +64,8 @@ pub struct TaskDetail {
     pub records: Vec<TaskRecord>,
     pub audit_notes: Vec<AuditNote>,
     pub exceptions: Vec<ExceptionReason>,
+    pub track_only: bool,
+    pub handover_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

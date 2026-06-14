@@ -294,6 +294,17 @@ export default function TaskDetail({ id }) {
     loadDetail()
   }, [id])
 
+  const stillAssigned = (result) => {
+    return result?.current_handler_role === user?.role && result?.assigned_to === user?.id
+  }
+
+  const showHandoverAndBack = (result) => {
+    const nextHandler = result?.assigned_to_name || '下一处理人'
+    const nextRole = roleNames[result?.current_handler_role] || ''
+    toast(`已交接给 ${nextHandler}（${nextRole}）`, 'success')
+    setTimeout(() => route('/'), 1200)
+  }
+
   const handleAddEvidence = async (data) => {
     await api.addEvidence({
       task_id: id,
@@ -304,28 +315,40 @@ export default function TaskDetail({ id }) {
   }
 
   const handleAudit = async ({ passed, remark }) => {
-    await api.auditTask({
+    const result = await api.auditTask({
       task_id: id,
       passed,
       remark,
       version: detail.version,
     })
-    loadDetail()
+    if (!stillAssigned(result)) {
+      showHandoverAndBack(result)
+    } else {
+      loadDetail()
+    }
   }
 
   const handleReview = async ({ passed, remark }) => {
-    await api.reviewTask({
+    const result = await api.reviewTask({
       task_id: id,
       passed,
       remark,
       version: detail.version,
     })
-    loadDetail()
+    if (!stillAssigned(result)) {
+      showHandoverAndBack(result)
+    } else {
+      loadDetail()
+    }
   }
 
   const handleResubmit = async () => {
-    await api.resubmitTask(id, detail.version)
-    loadDetail()
+    const result = await api.resubmitTask(id, detail.version)
+    if (!stillAssigned(result)) {
+      showHandoverAndBack(result)
+    } else {
+      loadDetail()
+    }
   }
 
   const handleAddNote = async () => {
@@ -349,6 +372,8 @@ export default function TaskDetail({ id }) {
   const task = detail
 
   const isMyTurn = task?.current_handler_role === user?.role && task?.assigned_to === user?.id
+  const trackOnly = detail?.track_only === true
+  const handoverHint = detail?.handover_hint || ''
   const handlerLabel = task?.assigned_to_name || (task ? roleNames[task.current_handler_role] : '')
   const deadlineInfo = task ? formatDeadline(task.deadline, task.is_overdue, task.is_near_due) : null
 
@@ -396,7 +421,16 @@ export default function TaskDetail({ id }) {
                 {isMyTurn && (
                   <span className="my-turn-detail-badge">👤 轮到我处理</span>
                 )}
+                {trackOnly && !isMyTurn && (
+                  <span className="track-only-badge">👁️ 追踪中</span>
+                )}
               </div>
+
+              {trackOnly && handoverHint && (
+                <div className="handover-hint-bar">
+                  🔄 {handoverHint}
+                </div>
+              )}
 
               <div className="task-info-grid">
                 <div className="info-item">
@@ -542,7 +576,10 @@ export default function TaskDetail({ id }) {
                 )}
                 {!isMyTurn && task.status !== 'synced' && (
                   <span style={{ color: '#9ca3af', fontSize: 12, padding: '8px 0' }}>
-                    📋 当前轮到 {handlerLabel} 处理
+                    {trackOnly
+                      ? `📋 追踪中 — 当前由 ${handlerLabel} 处理`
+                      : `📋 当前轮到 ${handlerLabel} 处理`
+                    }
                   </span>
                 )}
               </div>

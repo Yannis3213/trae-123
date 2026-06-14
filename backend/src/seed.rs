@@ -427,7 +427,7 @@ async fn seed_returned_task(
     sqlx::query(
         r#"
         INSERT INTO exception_reasons (id, task_id, type, reason, operator_id, operator_name, created_at)
-        VALUES (?, ?, 'returned', '房间有异味，质检不合格，请重新清扫并上传房态更新证据', ?, '李主管（客房审核主管）', ?)
+        VALUES (?, ?, 'returned', '房间有异味，质检不合格，请重新清扫并上传房态更新证据，已退回给王小丫（前厅登记员）补正', ?, '李主管（客房审核主管）', ?)
         "#,
     )
     .bind(&ex_id)
@@ -473,7 +473,7 @@ async fn seed_returned_task(
         r#"
         INSERT INTO task_records
         (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
-        VALUES (?, ?, '主管审核退回', 'pending_review', 'returned', ?, '李主管（客房审核主管）', 'supervisor', '房间有异味需重新清扫，另缺房态更新证据', 3, ?)
+        VALUES (?, ?, '主管审核退回', 'pending_review', 'returned', ?, '李主管（客房审核主管）', 'supervisor', '房间有异味需重新清扫，另缺房态更新证据，已退回给王小丫（前厅登记员）补正', 3, ?)
         "#,
     )
     .bind(&rec3)
@@ -717,7 +717,7 @@ async fn seed_reviewed_task(
         r#"
         INSERT INTO task_records
         (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
-        VALUES (?, ?, '主管审核通过', 'pending_review', 'reviewed', ?, '李主管（客房审核主管）', 'supervisor', '质检合格，证据齐全，通过审核，提交经理复核', 6, ?)
+        VALUES (?, ?, '主管审核通过', 'pending_review', 'reviewed', ?, '李主管（客房审核主管）', 'supervisor', '质检合格，证据齐全，通过审核，已交接给张经理（值班经理/复核负责人）', 6, ?)
         "#,
     )
     .bind(&rec6)
@@ -806,7 +806,7 @@ async fn seed_resubmitted_task(
     sqlx::query(
         r#"
         INSERT INTO exception_reasons (id, task_id, type, reason, operator_id, operator_name, created_at)
-        VALUES (?, ?, 'returned', '房间有异味，质检不合格，请重新清洁并上传新的质检证据', ?, '李主管（客房审核主管）', ?)
+        VALUES (?, ?, 'returned', '房间有异味，质检不合格，请重新清洁并上传新的质检证据，已退回给王小丫（前厅登记员）补正', ?, '李主管（客房审核主管）', ?)
         "#,
     )
     .bind(&ex_id)
@@ -869,7 +869,7 @@ async fn seed_resubmitted_task(
         r#"
         INSERT INTO task_records
         (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
-        VALUES (?, ?, '主管审核退回', 'pending_review', 'returned', ?, '李主管（客房审核主管）', 'supervisor', '房间有异味，质检不合格，退回补正', 4, ?)
+        VALUES (?, ?, '主管审核退回', 'pending_review', 'returned', ?, '李主管（客房审核主管）', 'supervisor', '房间有异味，质检不合格，已退回给王小丫（前厅登记员）补正', 4, ?)
         "#,
     )
     .bind(&rec4)
@@ -897,7 +897,7 @@ async fn seed_resubmitted_task(
         r#"
         INSERT INTO task_records
         (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
-        VALUES (?, ?, '补正重提', 'returned', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '补正完成，重新提交审核', 6, ?)
+        VALUES (?, ?, '补正重新提交', 'returned', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '补正完成，已重新提交给李主管（客房审核主管）审核', 6, ?)
         "#,
     )
     .bind(&rec6)

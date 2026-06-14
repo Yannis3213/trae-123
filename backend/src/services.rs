@@ -149,7 +149,18 @@ pub async fn get_task_detail(
     let task = get_task_by_id(pool, task_id).await?;
 
     if !can_access_task(claims, &task) {
-        return Err(AppError::Forbidden("你没有权限查看该任务".to_string()));
+        let was_handler: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM task_records WHERE task_id = ? AND operator_id = ?",
+        )
+        .bind(task_id)
+        .bind(&claims.sub)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+        if was_handler == 0 {
+            return Err(AppError::Forbidden("你没有权限查看该任务".to_string()));
+        }
     }
 
     let attachments = sqlx::query_as::<_, Attachment>(
@@ -180,12 +191,24 @@ pub async fn get_task_detail(
     .fetch_all(pool)
     .await?;
 
+    let is_assigned = is_assigned_handler(claims, &task);
+    let handover_hint = if !is_assigned {
+        match task.assigned_to_name.as_deref() {
+            Some(name) => Some(format!("已交接给{}处理", name)),
+            None => Some("已交接处理".to_string()),
+        }
+    } else {
+        None
+    };
+
     Ok(TaskDetail {
         task,
         attachments,
         records,
         audit_notes,
         exceptions,
+        track_only: !is_assigned,
+        handover_hint,
     })
 }
 
@@ -403,6 +426,10 @@ pub async fn audit_task(
     .execute(pool)
     .await?;
 
+    let handover_remark = match &req.remark {
+        Some(r) if !r.is_empty() => format!("{}, 已交接给{}", r, manager.name),
+        _ => format!("审核通过，已交接给{}", manager.name),
+    };
     add_record(
         pool,
         &req.task_id,
@@ -410,7 +437,7 @@ pub async fn audit_task(
         Some("pending_review".to_string()),
         Some("reviewed".to_string()),
         claims,
-        req.remark.clone(),
+        Some(handover_remark),
         new_version,
     )
     .await?;
@@ -513,6 +540,10 @@ pub async fn review_task(
     .execute(pool)
     .await?;
 
+    let handover_remark = match &req.remark {
+        Some(r) if !r.is_empty() => format!("{}, 归档完成", r),
+        _ => "复核通过，归档完成".to_string(),
+    };
     add_record(
         pool,
         &req.task_id,
@@ -520,7 +551,7 @@ pub async fn review_task(
         Some("reviewed".to_string()),
         Some("synced".to_string()),
         claims,
-        req.remark.clone(),
+        Some(handover_remark),
         new_version,
     )
     .await?;
@@ -560,18 +591,23 @@ async fn process_return(
     .execute(pool)
     .await?;
 
+    let action_name = if return_from_role == "manager" {
+        "复核退回"
+    } else {
+        "审核退回"
+    };
+    let handover_remark = match &remark {
+        Some(r) if !r.is_empty() => format!("{}, 已退回给{}补正", r, task.created_by_name),
+        _ => format!("已退回给{}补正", task.created_by_name),
+    };
     add_record(
         pool,
         &task.id,
-        if return_from_role == "manager" {
-            "复核退回"
-        } else {
-            "审核退回"
-        },
+        action_name,
         Some(task.status.clone()),
         Some("returned".to_string()),
         claims,
-        remark.clone(),
+        Some(handover_remark),
         new_version,
     )
     .await?;
@@ -657,7 +693,7 @@ pub async fn resubmit_task(
         Some("returned".to_string()),
         Some("pending_review".to_string()),
         claims,
-        None,
+        Some(format!("补正完成，已重新提交给{}审核", supervisor.name)),
         new_version,
     )
     .await?;
