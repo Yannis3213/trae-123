@@ -5,7 +5,6 @@ export type BillingStatus =
   | 'to_verify'
   | 'verifying'
   | 'verify_fail'
-  | 'verified'
   | 'to_review'
   | 'review_fail'
   | 'completed'
@@ -125,8 +124,7 @@ export const StatusMap: Record<BillingStatus, { label: string; color: string }> 
   to_verify: { label: '待核验', color: 'bg-yellow-100 text-yellow-800' },
   verifying: { label: '核验中', color: 'bg-blue-100 text-blue-800' },
   verify_fail: { label: '核验失败', color: 'bg-red-100 text-red-800' },
-  verified: { label: '核验通过', color: 'bg-green-100 text-green-800' },
-  to_review: { label: '待复核', color: 'bg-purple-100 text-purple-800' },
+  to_review: { label: '待复核', color: 'bg-teal-100 text-teal-800' },
   review_fail: { label: '复核失败', color: 'bg-red-100 text-red-800' },
   completed: { label: '已完成', color: 'bg-emerald-100 text-emerald-800' },
   returned: { label: '已退回', color: 'bg-orange-100 text-orange-800' },

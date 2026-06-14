@@ -66,9 +66,9 @@ func BatchVerifyBillingChanges(w http.ResponseWriter, r *http.Request) {
 func processSingleVerify(id, userID, userRole string, pass bool, comments, ip string) BatchResultDetail {
 	var bc models.BillingChange
 	err := models.DB.QueryRow(`
-		SELECT id, status, current_handler, current_handler_role, version, order_no
+		SELECT id, status, current_handler, current_handler_role, version, order_no, created_by
 		FROM billing_changes WHERE id = ?
-	`, id).Scan(&bc.ID, &bc.Status, &bc.CurrentHandler, &bc.CurrentHandlerRole, &bc.Version, &bc.OrderNo)
+	`, id).Scan(&bc.ID, &bc.Status, &bc.CurrentHandler, &bc.CurrentHandlerRole, &bc.Version, &bc.OrderNo, &bc.CreatedBy)
 	if err != nil {
 		return BatchResultDetail{
 			ID:        id,
@@ -116,6 +116,24 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 		}
 	}
 
+	newVersion := bc.Version + 1
+	var newHandler, newHandlerName string
+	var newHandlerRole models.Role
+	var exceptionReason, exceptionCode string
+
+	if pass {
+		newHandler, newHandlerName = getUserByRole(string(models.RoleOperationManager))
+		newHandlerRole = models.RoleOperationManager
+		exceptionReason = ""
+		exceptionCode = ""
+	} else {
+		newHandler = bc.CreatedBy
+		newHandlerName = getUserName(newHandler)
+		newHandlerRole = models.RoleStationAttendant
+		exceptionReason = comments
+		exceptionCode = "VERIFY_FAIL"
+	}
+
 	tx, err := models.DB.Begin()
 	if err != nil {
 		return BatchResultDetail{
@@ -127,16 +145,13 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 		}
 	}
 
-	newVersion := bc.Version + 1
-	newHandler, newHandlerName := getUserByRole(string(models.RoleOperationManager))
-
 	_, err = tx.Exec(`
 		UPDATE billing_changes 
 		SET status = ?, current_handler = ?, current_handler_role = ?, 
 		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?, is_overdue = ?
-		WHERE id = ?
-	`, toStatus, newHandler, models.RoleOperationManager, newVersion, time.Now(),
-		"", "", 0, id)
+		WHERE id = ? AND version = ?
+	`, toStatus, newHandler, newHandlerRole, newVersion, time.Now(),
+		exceptionReason, exceptionCode, 0, id, bc.Version)
 	if err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
@@ -149,13 +164,15 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 	}
 
 	action := "verify_pass"
-	auditRemarks := "批量核验通过"
+	auditRemarks := "批量核验通过，已推送至运营经理复核"
+	processingAction := "verify"
 	if !pass {
 		action = "verify_fail"
-		auditRemarks = "批量核验失败: " + comments
+		auditRemarks = "批量核验失败，退回站点值班员补正: " + comments
+		processingAction = "verify_fail"
 	}
 
-	if err := createProcessingRecord(tx, id, action, bc.Status, toStatus, userID, models.Role(userRole), comments, newVersion, 3600); err != nil {
+	if err := createProcessingRecord(tx, id, processingAction, bc.Status, toStatus, userID, models.Role(userRole), comments, newVersion, 3600); err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
 			ID:        id,
@@ -178,13 +195,7 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 	}
 
 	if !pass {
-		_, err = tx.Exec(`
-			UPDATE billing_changes 
-			SET current_handler = created_by, current_handler_role = ?, exception_reason = ?, exception_code = ?
-			WHERE id = ?
-		`, models.RoleStationAttendant, comments, "MISSING_EVIDENCE", id)
-
-		if err := createExceptionReason(tx, id, "evidence", "MISSING_EVIDENCE", comments, toStatus, userID); err != nil {
+		if err := createExceptionReason(tx, id, "evidence", exceptionCode, comments, toStatus, userID); err != nil {
 			tx.Rollback()
 			return BatchResultDetail{
 				ID:        id,
@@ -209,7 +220,7 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 	bc.Status = toStatus
 	bc.Version = newVersion
 	bc.CurrentHandler = newHandler
-	bc.CurrentHandlerRole = models.RoleOperationManager
+	bc.CurrentHandlerRole = newHandlerRole
 	bc.CurrentHandlerName = newHandlerName
 
 	return BatchResultDetail{
@@ -308,6 +319,24 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 		}
 	}
 
+	newVersion := bc.Version + 1
+	var newHandler, newHandlerName string
+	var newHandlerRole models.Role
+	var exceptionReason, exceptionCode string
+
+	if pass {
+		newHandler = bc.CreatedBy
+		newHandlerName = getUserName(newHandler)
+		newHandlerRole = models.RoleStationAttendant
+		exceptionReason = ""
+		exceptionCode = ""
+	} else {
+		newHandler, newHandlerName = getUserByRole(string(models.RoleMaintenanceEng))
+		newHandlerRole = models.RoleMaintenanceEng
+		exceptionReason = comments
+		exceptionCode = "REVIEW_REJECTED"
+	}
+
 	tx, err := models.DB.Begin()
 	if err != nil {
 		return BatchResultDetail{
@@ -319,23 +348,13 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 		}
 	}
 
-	newVersion := bc.Version + 1
-	newHandler := bc.CreatedBy
-	newHandlerRole := models.RoleStationAttendant
-	newHandlerName := getUserName(newHandler)
-
-	if !pass {
-		newHandler, newHandlerName = getUserByRole(string(models.RoleMaintenanceEng))
-		newHandlerRole = models.RoleMaintenanceEng
-	}
-
 	_, err = tx.Exec(`
 		UPDATE billing_changes 
 		SET status = ?, current_handler = ?, current_handler_role = ?, 
 		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?
-		WHERE id = ?
+		WHERE id = ? AND version = ?
 	`, toStatus, newHandler, newHandlerRole, newVersion, time.Now(),
-		"", "", id)
+		exceptionReason, exceptionCode, id, bc.Version)
 	if err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
@@ -353,7 +372,7 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 	if !pass {
 		action = "review_fail"
 		processingAction = "review_fail"
-		auditRemarks = "批量复核不通过: " + comments
+		auditRemarks = "批量复核不通过，退回运维工程师补正: " + comments
 	}
 
 	if err := createProcessingRecord(tx, id, processingAction, bc.Status, toStatus, userID, models.Role(userRole), comments, newVersion, 7200); err != nil {
@@ -379,7 +398,7 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 	}
 
 	if !pass {
-		if err := createExceptionReason(tx, id, "review", "REVIEW_REJECTED", comments, toStatus, userID); err != nil {
+		if err := createExceptionReason(tx, id, "review", exceptionCode, comments, toStatus, userID); err != nil {
 			tx.Rollback()
 			return BatchResultDetail{
 				ID:        id,
@@ -387,22 +406,6 @@ func processSingleReview(id, userID, userRole string, pass bool, comments, ip st
 				Success:   false,
 				Message:   "创建异常记录失败",
 				ErrorCode: "EXCEPTION_ERROR",
-			}
-		}
-
-		_, err = tx.Exec(`
-			UPDATE billing_changes 
-			SET exception_reason = ?, exception_code = ?, version = ?
-			WHERE id = ?
-		`, comments, "REVIEW_REJECTED", newVersion, id)
-		if err != nil {
-			tx.Rollback()
-			return BatchResultDetail{
-				ID:        id,
-				OrderNo:   bc.OrderNo,
-				Success:   false,
-				Message:   "更新异常信息失败",
-				ErrorCode: "UPDATE_EXCEPTION_ERROR",
 			}
 		}
 	}
@@ -523,13 +526,14 @@ func GetStatistics(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"status_counts":  statusCounts,
-		"expired_count":  expiredCount,
-		"soon_count":     soonCount,
-		"total_pending":  statusCounts[string(models.StatusToVerify)] + statusCounts[string(models.StatusToReview)],
-		"total_verified": statusCounts[string(models.StatusVerified)],
-		"total_completed": statusCounts[string(models.StatusCompleted)],
-		"total_exception": statusCounts[string(models.StatusVerifyFail)] + statusCounts[string(models.StatusReviewFail)],
+		"status_counts":    statusCounts,
+		"expired_count":    expiredCount,
+		"soon_count":       soonCount,
+		"total_to_verify":  statusCounts[string(models.StatusToVerify)],
+		"total_to_review":  statusCounts[string(models.StatusToReview)],
+		"total_completed":  statusCounts[string(models.StatusCompleted)],
+		"total_exception":  statusCounts[string(models.StatusVerifyFail)] + statusCounts[string(models.StatusReviewFail)],
+		"total_pending":    statusCounts[string(models.StatusToVerify)] + statusCounts[string(models.StatusToReview)],
 	})
 }
 

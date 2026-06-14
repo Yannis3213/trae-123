@@ -227,13 +227,13 @@ func seedBillingChanges(db *sql.DB) error {
 			newRate:           1.0,
 			effectiveDate:     "2026-06-10",
 			reason:            "平时段电价微调",
-			status:            "verified",
+			status:            "to_review",
 			currentHandler:    managerID,
 			currentHandlerRole: "operation_manager",
 			createdBy:         stationID,
 			verifyDeadline:    now.AddDate(0, 0, -2),
 			reviewDeadline:    now.AddDate(0, 0, 1),
-			version:           1,
+			version:           2,
 		},
 		{
 			id:                uuid.NewString(),
@@ -245,13 +245,13 @@ func seedBillingChanges(db *sql.DB) error {
 			newRate:           0.48,
 			effectiveDate:     "2026-06-25",
 			reason:            "夜间充电优惠活动",
-			status:            "verified",
+			status:            "to_review",
 			currentHandler:    managerID,
 			currentHandlerRole: "operation_manager",
 			createdBy:         stationID,
 			verifyDeadline:    now.AddDate(0, 0, 5),
 			reviewDeadline:    now.AddDate(0, 0, 8),
-			version:           1,
+			version:           2,
 		},
 		{
 			id:                uuid.NewString(),
@@ -391,7 +391,7 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
 		},
 	}
 
-	if status == "to_verify" || status == "verify_fail" || status == "verified" || status == "to_review" || status == "completed" || status == "review_fail" {
+	if status == "to_verify" || status == "verify_fail" || status == "to_review" || status == "completed" || status == "review_fail" {
 		actions = append(actions, struct {
 			action   string
 			status   string

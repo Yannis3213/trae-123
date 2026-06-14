@@ -201,11 +201,18 @@
               复核失败
             </button>
             <button
-              v-if="['verify_fail', 'review_fail'].includes(currentItem.status)"
+              v-if="currentItem.status === 'verify_fail'"
               @click="showReturnModal = true"
               class="btn btn-warning"
             >
-              退回补正
+              重新提交核验
+            </button>
+            <button
+              v-if="currentItem.status === 'review_fail'"
+              @click="showReturnModal = true"
+              class="btn btn-warning"
+            >
+              重新提交复核
             </button>
           </div>
         </div>
@@ -509,36 +516,34 @@
       <div v-if="showReturnModal" class="modal-overlay" @click.self="showReturnModal = false">
         <div class="modal-content max-w-lg">
           <div class="p-6 border-b border-gray-200">
-            <h3 class="text-lg font-semibold">退回补正</h3>
+            <h3 class="text-lg font-semibold">
+              {{ currentItem?.status === 'verify_fail' ? '重新提交核验' : '重新提交复核' }}
+            </h3>
             <p class="text-sm text-gray-500 mt-1">单据：{{ currentItem?.order_no }}</p>
           </div>
           <div class="p-6">
-            <div>
-              <label class="label">退回原因 <span class="text-red-500">*</span></label>
-              <textarea v-model="returnForm.comments" class="input" rows="3" placeholder="请输入退回补正原因（必填）"></textarea>
+            <div class="mb-4 p-4 rounded-lg bg-yellow-50 border border-yellow-200">
+              <p class="text-sm text-yellow-800" v-if="currentItem?.status === 'verify_fail'">
+                请确认已补充缺失的附件证据（申请单、运行日志、官方文件），提交后将由运维工程师重新核验。
+              </p>
+              <p class="text-sm text-yellow-800" v-else>
+                请确认已修正复核指出的问题，提交后将由运营经理重新复核。
+              </p>
             </div>
-            <div class="mt-4">
-              <label class="label">补正要求</label>
-              <div class="space-y-2 mt-1">
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" v-model="returnForm.requirements" value="补充附件" class="w-4 h-4 rounded" />
-                  <span class="text-sm">补充附件</span>
-                </label>
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" v-model="returnForm.requirements" value="修改数据" class="w-4 h-4 rounded" />
-                  <span class="text-sm">修改数据</span>
-                </label>
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" v-model="returnForm.requirements" value="重新核验" class="w-4 h-4 rounded" />
-                  <span class="text-sm">重新核验</span>
-                </label>
-              </div>
+            <div>
+              <label class="label">说明 <span class="text-red-500">*</span></label>
+              <textarea
+                v-model="returnForm.comments"
+                class="input"
+                rows="3"
+                :placeholder="currentItem?.status === 'verify_fail' ? '请描述已补充的内容（必填）' : '请描述已修正的内容（必填）'"
+              ></textarea>
             </div>
           </div>
           <div class="p-6 border-t border-gray-200 bg-gray-50 flex justify-end gap-3">
             <button @click="showReturnModal = false" class="btn btn-secondary">取消</button>
             <button @click="submitReturn" class="btn btn-warning" :disabled="loading">
-              {{ loading ? '提交中...' : '确认退回' }}
+              {{ loading ? '提交中...' : (currentItem?.status === 'verify_fail' ? '确认重新提交核验' : '确认重新提交复核') }}
             </button>
           </div>
         </div>
@@ -627,6 +632,8 @@ const canHandle = computed(() => {
   if (!handleableStatuses.includes(currentItem.value.status)) return false
   if (currentItem.value.status === 'to_verify' && auth.user?.role !== 'maintenance_engineer') return false
   if (currentItem.value.status === 'to_review' && auth.user?.role !== 'operation_manager') return false
+  if (currentItem.value.status === 'verify_fail' && auth.user?.role !== 'station_attendant') return false
+  if (currentItem.value.status === 'review_fail' && auth.user?.role !== 'maintenance_engineer') return false
   return true
 })
 
@@ -635,8 +642,8 @@ const handleHint = computed(() => {
   const status = currentItem.value.status
   if (status === 'to_verify') return '作为运维工程师，请核验单据信息和附件证据是否完整有效'
   if (status === 'to_review') return '作为运营经理，请复核核验结果和调整幅度是否合规'
-  if (status === 'verify_fail') return '核验失败，请退回补正或标注异常原因'
-  if (status === 'review_fail') return '复核失败，请退回补正或标注异常原因'
+  if (status === 'verify_fail') return '作为站点值班员，请补充缺失的附件证据后，点击【重新提交核验】'
+  if (status === 'review_fail') return '作为运维工程师，请修正复核指出的问题后，点击【重新提交复核】'
   return ''
 })
 

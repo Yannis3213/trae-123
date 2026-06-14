@@ -15,8 +15,8 @@
         <div class="stat-label">待处理</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value text-green-600">{{ statistics?.total_verified || 0 }}</div>
-        <div class="stat-label">核验通过</div>
+        <div class="stat-value text-teal-600">{{ statistics?.total_to_review || 0 }}</div>
+        <div class="stat-label">待复核</div>
       </div>
       <div class="stat-card">
         <div class="stat-value text-emerald-600">{{ statistics?.total_completed || 0 }}</div>
@@ -77,7 +77,6 @@
           <select v-model="filters.status" class="select" @change="loadList()">
             <option value="">全部状态</option>
             <option value="to_verify">待核验</option>
-            <option value="verified">核验通过</option>
             <option value="to_review">待复核</option>
             <option value="verify_fail">核验失败</option>
             <option value="review_fail">复核失败</option>
@@ -601,8 +600,13 @@ function canSelectItem(item: BillingChange): boolean {
 }
 
 function canHandle(item: BillingChange): boolean {
-  return item.current_handler === auth.user?.id &&
-    ['to_verify', 'to_review', 'verify_fail', 'review_fail'].includes(item.status)
+  if (item.current_handler !== auth.user?.id) return false
+  if (!['to_verify', 'to_review', 'verify_fail', 'review_fail'].includes(item.status)) return false
+  if (item.status === 'to_verify' && auth.user?.role !== 'maintenance_engineer') return false
+  if (item.status === 'to_review' && auth.user?.role !== 'operation_manager') return false
+  if (item.status === 'verify_fail' && auth.user?.role !== 'station_attendant') return false
+  if (item.status === 'review_fail' && auth.user?.role !== 'maintenance_engineer') return false
+  return true
 }
 
 function handleItem(item: BillingChange) {

@@ -52,6 +52,15 @@ func validateStatusTransition(from, to models.BillingStatus, role models.Role) e
 	return &ValidationError{Code: "INVALID_STATUS_TRANSITION", Message: "不允许的状态变更"}
 }
 
+func getEvidenceMapping() map[string][]string {
+	return map[string][]string{
+		"application_form":  {"application_form", "申请单", "调价申请单"},
+		"operation_log":     {"operation_log", "运行日志", "设备运行日志"},
+		"official_document": {"official_document", "官方文件", "官方调价文件"},
+		"cost_analysis":     {"cost_analysis", "成本分析", "成本分析报告"},
+	}
+}
+
 func validateEvidence(bc *models.BillingChange, requiredEvidence []string) error {
 	rows, err := models.DB.Query(`
 		SELECT evidence_type FROM attachments WHERE billing_change_id = ?
@@ -68,8 +77,20 @@ func validateEvidence(bc *models.BillingChange, requiredEvidence []string) error
 		existingEvidence[et] = true
 	}
 
+	mapping := getEvidenceMapping()
 	for _, required := range requiredEvidence {
-		if !existingEvidence[required] {
+		aliases, hasAlias := mapping[required]
+		if !hasAlias {
+			aliases = []string{required}
+		}
+		found := false
+		for _, alias := range aliases {
+			if existingEvidence[alias] {
+				found = true
+				break
+			}
+		}
+		if !found {
 			return &ValidationError{
 				Code:    "MISSING_EVIDENCE",
 				Message: "缺少必要证据: " + getEvidenceName(required),
@@ -193,9 +214,9 @@ func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 
 	var bc models.BillingChange
 	err := models.DB.QueryRow(`
-		SELECT id, status, current_handler, current_handler_role, version, order_no
+		SELECT id, status, current_handler, current_handler_role, version, order_no, created_by
 		FROM billing_changes WHERE id = ?
-	`, id).Scan(&bc.ID, &bc.Status, &bc.CurrentHandler, &bc.CurrentHandlerRole, &bc.Version, &bc.OrderNo)
+	`, id).Scan(&bc.ID, &bc.Status, &bc.CurrentHandler, &bc.CurrentHandlerRole, &bc.Version, &bc.OrderNo, &bc.CreatedBy)
 	if err != nil {
 		http.Error(w, `{"error":"billing change not found"}`, http.StatusNotFound)
 		return
@@ -271,15 +292,29 @@ func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newVersion := bc.Version + 1
-	newHandler, newHandlerName := getUserByRole(string(models.RoleOperationManager))
+
+	var newHandler, newHandlerName string
+	var newHandlerRole models.Role
+	var exceptionReason, exceptionCode string
+
+	if req.Pass {
+		newHandler, newHandlerName = getUserByRole(string(models.RoleOperationManager))
+		newHandlerRole = models.RoleOperationManager
+	} else {
+		newHandler = bc.CreatedBy
+		newHandlerName = getUserName(newHandler)
+		newHandlerRole = models.RoleStationAttendant
+		exceptionReason = req.Comments
+		exceptionCode = "VERIFY_FAIL"
+	}
 
 	_, err = tx.Exec(`
 		UPDATE billing_changes 
 		SET status = ?, current_handler = ?, current_handler_role = ?, 
 		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?, is_overdue = ?
 		WHERE id = ?
-	`, toStatus, newHandler, models.RoleOperationManager, newVersion, time.Now(),
-		"", "", 0, id)
+	`, toStatus, newHandler, newHandlerRole, newVersion, time.Now(),
+		exceptionReason, exceptionCode, 0, id)
 	if err != nil {
 		tx.Rollback()
 		http.Error(w, `{"error":"failed to update billing change"}`, http.StatusInternalServerError)
@@ -292,9 +327,9 @@ func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	auditRemarks := "核验通过"
+	auditRemarks := "核验通过，已推送至运营经理复核"
 	if !req.Pass {
-		auditRemarks = "核验失败: " + req.Comments
+		auditRemarks = "核验失败，退回站点值班员补正: " + req.Comments
 	}
 	if err := createAuditTrail(tx, id, action, toStatus, userID, models.Role(userRole), auditRemarks, r.RemoteAddr); err != nil {
 		tx.Rollback()
@@ -303,13 +338,7 @@ func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !req.Pass {
-		_, err = tx.Exec(`
-			UPDATE billing_changes 
-			SET current_handler = ?, current_handler_role = ?, exception_reason = ?, exception_code = ?
-			WHERE id = ?
-		`, bc.CreatedBy, models.RoleStationAttendant, req.Comments, "MISSING_EVIDENCE", id)
-
-		if err := createExceptionReason(tx, id, "evidence", "MISSING_EVIDENCE", req.Comments, toStatus, userID); err != nil {
+		if err := createExceptionReason(tx, id, "evidence", exceptionCode, req.Comments, toStatus, userID); err != nil {
 			tx.Rollback()
 			http.Error(w, `{"error":"failed to create exception reason"}`, http.StatusInternalServerError)
 			return
@@ -332,7 +361,7 @@ func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 	bc.Status = toStatus
 	bc.Version = newVersion
 	bc.CurrentHandler = newHandler
-	bc.CurrentHandlerRole = models.RoleOperationManager
+	bc.CurrentHandlerRole = newHandlerRole
 	bc.CurrentHandlerName = newHandlerName
 
 	w.Header().Set("Content-Type", "application/json")

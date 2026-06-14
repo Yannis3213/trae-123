@@ -109,5 +109,19 @@ func InitDB(db *sql.DB) error {
 	`
 
 	_, err := db.Exec(createTablesSQL)
-	return err
+	if err != nil {
+		return err
+	}
+
+	migrateSQL := `
+		UPDATE billing_changes 
+		SET status = 'to_review', 
+		    current_handler_role = 'operation_manager',
+		    version = version + 1,
+		    updated_at = CURRENT_TIMESTAMP
+		WHERE status = 'verified';
+	`
+	_, _ = db.Exec(migrateSQL)
+
+	return nil
 }

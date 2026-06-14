@@ -25,7 +25,7 @@ func Load() error {
 
 	AppConfig = Config{
 		Port:       port,
-		DBPath:     getEnv("DB_PATH", "./charging_station.db"),
+		DBPath:     getEnv("DB_PATH", "./data/billing.db"),
 		JWTSecret:  getEnv("JWT_SECRET", "charging-station-jwt-secret-2024"),
 		TokenTTL:   tokenTTL,
 		CORSOrigin: getEnv("CORS_ORIGIN", "http://localhost:3108"),
