@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { mapToUserStatus, statusClass } from "@/lib/types";
 
 interface StatusTagProps {
   status: string;
@@ -6,20 +7,20 @@ interface StatusTagProps {
 }
 
 export function StatusTag(props: StatusTagProps) {
-  const getClass = () => {
-    switch (props.status) {
-      case "待确认": return "status-pending";
-      case "异常": return "status-exception";
-      case "已复查": return "status-reviewed";
-      case "待补录": return "status-supplement";
-      case "待复核": return "status-review";
-      default: return "status-pending";
-    }
-  };
+  const visibleStatus = () => mapToUserStatus(props.status);
+  const hasSubStatus = () =>
+    props.status === "待补录" || props.status === "待复核";
 
   return (
     <span>
-      <span class={`status-tag ${getClass()}`}>{props.status}</span>
+      <span class={`status-tag ${statusClass(props.status)}`}>
+        {visibleStatus()}
+        <Show when={hasSubStatus()}>
+          <span style="font-size:10px;margin-left:4px;opacity:0.75">
+            ({props.status})
+          </span>
+        </Show>
+      </span>
       <Show when={props.overdue && props.overdue > 0}>
         <span class="overdue-tag">逾期</span>
       </Show>

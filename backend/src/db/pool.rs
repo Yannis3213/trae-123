@@ -15,7 +15,23 @@ pub async fn create_pool() -> Result<SqlitePool> {
 pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     let sql = include_str!("migrations.sql");
     for stmt in sql.split(';').filter(|s| !s.trim().is_empty()) {
-        sqlx::query(stmt).execute(pool).await?;
+        let trimmed = stmt.trim();
+        let result = sqlx::query(trimmed).execute(pool).await;
+        match result {
+            Ok(_) => {}
+            Err(e) => {
+                let msg = e.to_string().to_lowercase();
+                // 忽略「列已存在」「索引已存在」错误，用于兼容老数据库
+                let safe_to_ignore = msg.contains("duplicate column name")
+                    || msg.contains("already exists")
+                    || msg.contains("duplicate column")
+                    || msg.contains("columns named")
+                    || msg.contains("index") && msg.contains("already exists");
+                if !safe_to_ignore {
+                    return Err(e.into());
+                }
+            }
+        }
     }
     Ok(())
 }

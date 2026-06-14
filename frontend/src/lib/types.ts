@@ -129,3 +129,23 @@ export interface ApiResponse<T> {
   message: string;
   data: T | null;
 }
+
+export const USER_VISIBLE_STATUSES = ['待确认', '异常', '已复查'] as const;
+export type UserVisibleStatus = typeof USER_VISIBLE_STATUSES[number];
+
+export function mapToUserStatus(internalStatus: string | null | undefined): UserVisibleStatus {
+  if (!internalStatus) return '待确认';
+  if (internalStatus === '待补录' || internalStatus === '待复核') return '待确认';
+  if (internalStatus === '异常') return '异常';
+  if (internalStatus === '已复查') return '已复查';
+  if (internalStatus === '待确认') return '待确认';
+  return '待确认';
+}
+
+export function statusClass(status: string | null | undefined): string {
+  const s = mapToUserStatus(status);
+  if (s === '待确认') return 'status-pending';
+  if (s === '异常') return 'status-exception';
+  if (s === '已复查') return 'status-reviewed';
+  return 'status-pending';
+}

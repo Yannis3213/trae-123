@@ -362,6 +362,11 @@ pub async fn batch_process_documents(
                     String::new(),
                     item.doc_id.clone(),
                     doc_no,
+                    Some(item.action.clone()),
+                    item.target_status.clone(),
+                    Some(item.version),
+                    item.evidence_ids.as_ref().map(|v| v.join(",")),
+                    item.remark.clone(),
                     true,
                     None,
                     0,
@@ -379,6 +384,11 @@ pub async fn batch_process_documents(
                     String::new(),
                     item.doc_id.clone(),
                     doc_no,
+                    Some(item.action.clone()),
+                    item.target_status.clone(),
+                    Some(item.version),
+                    item.evidence_ids.as_ref().map(|v| v.join(",")),
+                    item.remark.clone(),
                     false,
                     Some(e),
                     0,
@@ -510,15 +520,27 @@ pub async fn retry_batch_failed(
             }
         };
 
+        let saved_action = item.action.clone().unwrap_or_else(|| "推进".to_string());
+        let saved_target_status = item.target_status.clone();
+        let saved_evidence_ids = item.evidence_ids.clone()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.split(',').map(|x| x.to_string()).collect::<Vec<_>>());
+        let saved_remark = match (&item.audit_remark, &body.remark) {
+            (Some(a), Some(b)) if !b.is_empty() => Some(format!("{}\n重试备注：{}", a, b)),
+            (Some(a), _) => Some(a.clone()),
+            (None, Some(b)) if !b.is_empty() => Some(b.clone()),
+            _ => None,
+        };
+
         let req_item = ProcessDocRequest {
             doc_id: item.doc_id.clone(),
-            action: "重试".to_string(),
-            target_status: None,
+            action: saved_action,
+            target_status: saved_target_status.clone(),
             exception_reason: None,
             next_action: None,
             missing_docs: None,
-            remark: body.remark.clone(),
-            evidence_ids: None,
+            remark: saved_remark,
+            evidence_ids: saved_evidence_ids,
             version: doc.version,
         };
 
@@ -540,7 +562,7 @@ pub async fn retry_batch_failed(
                     doc_id: item.doc_id.clone(),
                     doc_no: item.doc_no.clone(),
                     success: false,
-                    reason: Some(e),
+                    reason: Some(format!("重试#{}: {}", item.retry_count + 1, e)),
                 });
             }
         }

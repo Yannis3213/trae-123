@@ -102,12 +102,24 @@ CREATE TABLE IF NOT EXISTS batch_process_items (
     batch_id TEXT NOT NULL,
     doc_id TEXT NOT NULL,
     doc_no TEXT NOT NULL,
+    action TEXT,
+    target_status TEXT,
+    version INTEGER,
+    evidence_ids TEXT,
+    audit_remark TEXT,
     success INTEGER NOT NULL DEFAULT 0,
     reason TEXT,
     retry_count INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (batch_id) REFERENCES batch_process_records(id) ON DELETE CASCADE
 );
+
+-- 为已存在的旧表补列（SQLite 列不存在时 ALTER TABLE ADD COLUMN 也安全）
+ALTER TABLE batch_process_items ADD COLUMN action TEXT;
+ALTER TABLE batch_process_items ADD COLUMN target_status TEXT;
+ALTER TABLE batch_process_items ADD COLUMN version INTEGER;
+ALTER TABLE batch_process_items ADD COLUMN evidence_ids TEXT;
+ALTER TABLE batch_process_items ADD COLUMN audit_remark TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_process_items(batch_id);
 CREATE INDEX IF NOT EXISTS idx_batch_items_doc ON batch_process_items(doc_id);

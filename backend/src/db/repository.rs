@@ -547,13 +547,19 @@ impl Repository {
     pub async fn create_batch_process_item(&self, item: &BatchProcessItem) -> Result<()> {
         sqlx::query(
             "INSERT INTO batch_process_items (
-                id, batch_id, doc_id, doc_no, success, reason, retry_count, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                id, batch_id, doc_id, doc_no, action, target_status, version,
+                evidence_ids, audit_remark, success, reason, retry_count, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(&item.id)
         .bind(&item.batch_id)
         .bind(&item.doc_id)
         .bind(&item.doc_no)
+        .bind(&item.action)
+        .bind(&item.target_status)
+        .bind(item.version)
+        .bind(&item.evidence_ids)
+        .bind(&item.audit_remark)
         .bind(item.success)
         .bind(&item.reason)
         .bind(item.retry_count)
