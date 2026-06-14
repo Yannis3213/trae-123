@@ -18,6 +18,23 @@ pub fn validate_permission_for_action(
     let status = PlanStatus::from_str(&plan.status)
         .ok_or_else(|| AppError::StatusConflict(format!("未知状态: {}", plan.status)))?;
 
+    if plan.current_handler_role != operator_role.as_str() {
+        return Err(AppError::Permission(format!(
+            "当前岗位不匹配：该计划单当前处理岗位为[{}]，您的岗位是[{}]",
+            Role::from_str(&plan.current_handler_role)
+                .map(|r| r.display_name())
+                .unwrap_or(&plan.current_handler_role),
+            operator_role.display_name()
+        )));
+    }
+
+    if plan.current_handler != operator_id {
+        return Err(AppError::Permission(format!(
+            "您不是分配到的处理人，本计划单分配给 [{}]，您登录的是 [{}]",
+            plan.current_handler, operator_id
+        )));
+    }
+
     match action {
         "create" => {
             if !matches!(operator_role, Role::Registrant) {
@@ -32,14 +49,10 @@ pub fn validate_permission_for_action(
                     "只有媒介计划登记员可以提交媒介计划单".to_string()
                 ));
             }
-            if plan.current_handler != operator_id {
-                return Err(AppError::Permission(format!(
-                    "您不是当前处理人，当前处理人是 {}", plan.current_handler
-                )));
-            }
             if !matches!(status, PlanStatus::Draft | PlanStatus::PendingCorrection) {
                 return Err(AppError::StatusConflict(format!(
-                    "当前状态[{}]不允许提交操作", status.display_name()
+                    "当前状态[{}]不允许提交操作，请检查是否已流转到下一环节",
+                    status.display_name()
                 )));
             }
         }
@@ -49,14 +62,10 @@ pub fn validate_permission_for_action(
                     "只有媒介计划登记员可以补正媒介计划单".to_string()
                 ));
             }
-            if plan.current_handler != operator_id {
-                return Err(AppError::Permission(format!(
-                    "您不是当前处理人，当前处理人是 {}", plan.current_handler
-                )));
-            }
             if !matches!(status, PlanStatus::PendingCorrection) {
                 return Err(AppError::StatusConflict(format!(
-                    "当前状态[{}]不允许补正操作", status.display_name()
+                    "当前状态[{}]不允许补正操作；仅「待补正」状态下可补正",
+                    status.display_name()
                 )));
             }
         }
@@ -66,15 +75,16 @@ pub fn validate_permission_for_action(
                     "只有媒介计划审核主管可以核验媒介计划单".to_string()
                 ));
             }
-            if plan.current_handler != operator_id {
-                return Err(AppError::Permission(format!(
-                    "您不是当前处理人，当前处理人是 {}", plan.current_handler
-                )));
-            }
             if !matches!(status, PlanStatus::UnderReview) {
                 return Err(AppError::StatusConflict(format!(
-                    "当前状态[{}]不允许核验操作", status.display_name()
+                    "当前状态[{}]不允许核验操作；仅「复核中」状态下可核验",
+                    status.display_name()
                 )));
+            }
+            if plan.reviewer_id.is_some() {
+                return Err(AppError::StatusConflict(
+                    "该计划单已流转至复核负责人环节，审核主管无权再次操作".to_string()
+                ));
             }
         }
         "reject_to_correct" => {
@@ -83,15 +93,16 @@ pub fn validate_permission_for_action(
                     "只有媒介计划审核主管可以退回补正".to_string()
                 ));
             }
-            if plan.current_handler != operator_id {
-                return Err(AppError::Permission(format!(
-                    "您不是当前处理人，当前处理人是 {}", plan.current_handler
-                )));
-            }
             if !matches!(status, PlanStatus::UnderReview) {
                 return Err(AppError::StatusConflict(format!(
-                    "当前状态[{}]不允许退回补正操作", status.display_name()
+                    "当前状态[{}]不允许退回补正操作",
+                    status.display_name()
                 )));
+            }
+            if plan.reviewer_id.is_some() {
+                return Err(AppError::StatusConflict(
+                    "该计划单已流转至复核负责人，应由复核负责人退回核验而非审核主管退回补正".to_string()
+                ));
             }
         }
         "review" => {
@@ -100,15 +111,16 @@ pub fn validate_permission_for_action(
                     "只有广告代理公司复核负责人可以复核归档".to_string()
                 ));
             }
-            if plan.current_handler != operator_id {
-                return Err(AppError::Permission(format!(
-                    "您不是当前处理人，当前处理人是 {}", plan.current_handler
-                )));
-            }
             if !matches!(status, PlanStatus::UnderReview) {
                 return Err(AppError::StatusConflict(format!(
-                    "当前状态[{}]不允许复核操作，请确认是否已通过核验", status.display_name()
+                    "当前状态[{}]不允许复核归档操作",
+                    status.display_name()
                 )));
+            }
+            if plan.auditor_id.is_none() {
+                return Err(AppError::StatusConflict(
+                    "该计划单尚未经审核主管核验通过，不得直接复核归档".to_string()
+                ));
             }
         }
         "reject_to_audit" => {
@@ -117,15 +129,16 @@ pub fn validate_permission_for_action(
                     "只有广告代理公司复核负责人可以退回核验".to_string()
                 ));
             }
-            if plan.current_handler != operator_id {
-                return Err(AppError::Permission(format!(
-                    "您不是当前处理人，当前处理人是 {}", plan.current_handler
-                )));
-            }
             if !matches!(status, PlanStatus::UnderReview) {
                 return Err(AppError::StatusConflict(format!(
-                    "当前状态[{}]不允许退回核验操作", status.display_name()
+                    "当前状态[{}]不允许退回核验操作",
+                    status.display_name()
                 )));
+            }
+            if plan.auditor_id.is_none() {
+                return Err(AppError::StatusConflict(
+                    "该计划单尚未分配审核主管，无法退回核验".to_string()
+                ));
             }
         }
         _ => {
@@ -251,6 +264,100 @@ pub fn get_next_handler_role(
             None
         }
         _ => None,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TransitionTarget {
+    pub handler_id: String,
+    pub handler_role: String,
+    pub auditor_id: Option<String>,
+    pub auditor_name: Option<String>,
+    pub reviewer_id: Option<String>,
+    pub reviewer_name: Option<String>,
+}
+
+pub fn compute_transition_target(
+    plan: &MediaPlan,
+    operator_id: &str,
+    operator_name: &str,
+    operator_role: &Role,
+    action: &str,
+) -> TransitionTarget {
+    let current_status = PlanStatus::from_str(&plan.status);
+    let next_opt = current_status.and_then(|s| get_next_handler_role(&s, action));
+
+    match (operator_role, action, next_opt) {
+        (Role::Registrant, "submit", Some((Role::Auditor, aud_id))) => {
+            TransitionTarget {
+                handler_id: aud_id.to_string(),
+                handler_role: "auditor".to_string(),
+                auditor_id: Some(aud_id.to_string()),
+                auditor_name: Some("李四".to_string()),
+                reviewer_id: plan.reviewer_id.clone(),
+                reviewer_name: plan.reviewer_name.clone(),
+            }
+        }
+        (Role::Registrant, "correct", Some((Role::Auditor, aud_id))) => {
+            TransitionTarget {
+                handler_id: plan.auditor_id.clone().unwrap_or_else(|| aud_id.to_string()),
+                handler_role: "auditor".to_string(),
+                auditor_id: Some(plan.auditor_id.clone().unwrap_or_else(|| aud_id.to_string())),
+                auditor_name: Some(plan.auditor_name.clone().unwrap_or_else(|| "李四".to_string())),
+                reviewer_id: plan.reviewer_id.clone(),
+                reviewer_name: plan.reviewer_name.clone(),
+            }
+        }
+        (Role::Auditor, "audit", Some((Role::Reviewer, rev_id))) => {
+            TransitionTarget {
+                handler_id: rev_id.to_string(),
+                handler_role: "reviewer".to_string(),
+                auditor_id: Some(operator_id.to_string()),
+                auditor_name: Some(operator_name.to_string()),
+                reviewer_id: Some(rev_id.to_string()),
+                reviewer_name: Some("王五".to_string()),
+            }
+        }
+        (Role::Auditor, "reject_to_correct", None) => {
+            TransitionTarget {
+                handler_id: plan.registrant_id.clone(),
+                handler_role: "registrant".to_string(),
+                auditor_id: Some(operator_id.to_string()),
+                auditor_name: Some(operator_name.to_string()),
+                reviewer_id: plan.reviewer_id.clone(),
+                reviewer_name: plan.reviewer_name.clone(),
+            }
+        }
+        (Role::Reviewer, "reject_to_audit", Some((Role::Auditor, aud_id))) => {
+            TransitionTarget {
+                handler_id: plan.auditor_id.clone().unwrap_or_else(|| aud_id.to_string()),
+                handler_role: "auditor".to_string(),
+                auditor_id: Some(plan.auditor_id.clone().unwrap_or_else(|| aud_id.to_string())),
+                auditor_name: Some(plan.auditor_name.clone().unwrap_or_else(|| "李四".to_string())),
+                reviewer_id: Some(operator_id.to_string()),
+                reviewer_name: Some(operator_name.to_string()),
+            }
+        }
+        (Role::Reviewer, "review", None) => {
+            TransitionTarget {
+                handler_id: operator_id.to_string(),
+                handler_role: "reviewer".to_string(),
+                auditor_id: plan.auditor_id.clone(),
+                auditor_name: plan.auditor_name.clone(),
+                reviewer_id: Some(operator_id.to_string()),
+                reviewer_name: Some(operator_name.to_string()),
+            }
+        }
+        _ => {
+            TransitionTarget {
+                handler_id: plan.current_handler.clone(),
+                handler_role: plan.current_handler_role.clone(),
+                auditor_id: plan.auditor_id.clone(),
+                auditor_name: plan.auditor_name.clone(),
+                reviewer_id: plan.reviewer_id.clone(),
+                reviewer_name: plan.reviewer_name.clone(),
+            }
+        }
     }
 }
 

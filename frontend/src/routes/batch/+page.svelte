@@ -132,6 +132,20 @@
 
 	$: myProcessActions = processActionsByRole[user.role] || [];
 
+	function getPlanProcessBlockReason(p: MediaPlan | null): string | null {
+		if (!p) return null;
+		if (p.current_handler !== user.id || p.current_handler_role !== user.role) {
+			return `非分配给我：当前处理人=${p.current_handler}（${ROLE_MAP[p.current_handler_role] || p.current_handler_role}）`;
+		}
+		if (user.role === 'auditor' && p.reviewer_id) {
+			return '已流转至复核负责人环节，审核主管无权操作';
+		}
+		if (user.role === 'reviewer' && !p.auditor_id) {
+			return '未经过审核主管核验，不得直接复核归档';
+		}
+		return null;
+	}
+
 	onMount(async () => {
 		if (urlIds) {
 			activeTab = 'process';
@@ -162,7 +176,10 @@
 	}
 	function removeProcessRow(i: number) { processItems = processItems.filter((_, j) => j !== i); }
 	function toggleAll(checked: boolean) {
-		processItems = processItems.map((it) => ({ ...it, checked }));
+		processItems = processItems.map((it) => ({
+			...it,
+			checked: checked ? (getPlanProcessBlockReason(it.plan) === null) : false
+		}));
 	}
 	function addEvidenceP() { processEvidences = [...processEvidences, '']; }
 	function removeEvidenceP(i: number) { processEvidences = processEvidences.filter((_, j) => j !== i); }
@@ -293,6 +310,13 @@
 					<div class="user-tag">当前操作者：<b>{user.name}</b>（{ROLE_MAP[user.role]}）</div>
 				</div>
 
+				{#if user.role !== 'registrant'}
+					<div class="role-block">
+						🚫 <b>权限不足：</b>批量导入离线台账仅「媒介计划登记员」可使用，
+						请在顶部导航切换至登记员角色（如张三/赵六）。
+					</div>
+				{:else}
+
 				<div class="import-config">
 					<div class="field">
 						<label>数据来源（离线台账）</label>
@@ -399,6 +423,8 @@
 						</table>
 					</div>
 				{/if}
+
+				{/if}  <!-- 登记员权限判断结束 -->
 			</div>
 		{/if}
 
@@ -442,8 +468,10 @@
 							</thead>
 							<tbody>
 								{#each processItems as it, i}
-									<tr>
-										<td><input type="checkbox" bind:checked={it.checked} /></td>
+									{@const blockReason = getPlanProcessBlockReason(it.plan)}
+									{@const isBlocked = blockReason !== null}
+									<tr class:blocked-row={isBlocked}>
+										<td><input type="checkbox" bind:checked={it.checked} disabled={isBlocked} /></td>
 										<td>{i + 1}</td>
 										<td>
 											{#if it.plan}
@@ -452,6 +480,9 @@
 													<span class="plan-name">{it.plan.client_name} · {it.plan.campaign_name}</span>
 													<button class="link-btn" on:click={() => goto(`/plan/${it.plan!.id}`)}>详情 →</button>
 												</div>
+												{#if blockReason}
+													<div class="row-block-tip">⚠️ {blockReason}</div>
+												{/if}
 											{:else}
 												<div class="fetch-row">
 													<input placeholder="粘贴计划单ID并回车" on:keydown={(e) => e.key === 'Enter' && fetchPlanById(i, (e.target as HTMLInputElement).value)} />
@@ -469,7 +500,7 @@
 											{:else}-{/if}
 										</td>
 										<td>{it.plan ? 'v' + it.plan.version : '-'}</td>
-										<td>{it.plan ? it.plan.current_handler : '-'}</td>
+										<td>{it.plan ? `${it.plan.current_handler}（${ROLE_MAP[it.plan.current_handler_role] || it.plan.current_handler_role}）` : '-'}</td>
 										<td><button class="x-btn" on:click={() => removeProcessRow(i)} disabled={processItems.length === 1}>×</button></td>
 									</tr>
 								{:else}
@@ -543,7 +574,11 @@
 										<td><a href="/plan/{r.plan_id}" target="_blank">{r.plan_no}</a></td>
 										<td>{#if r.success}<span class="ok-badge">成功</span>{:else}<span class="fail-badge">失败</span>{/if}</td>
 										<td>{r.new_status ? STATUS_MAP[r.new_status] : '-'}</td>
-										<td>{r.error_type ? EXCEPTION_TYPE_MAP[r.error_type] || r.error_type : '-'}</td>
+										<td>
+										{#if r.error_type}
+											<span class="err-type-tag">{EXCEPTION_TYPE_MAP[r.error_type] || r.error_type}</span>
+										{:else}-{/if}
+									</td>
 										<td style="color:#b91c1c;max-width:380px">{r.error_message || '-'}</td>
 									</tr>
 								{/each}
@@ -771,4 +806,22 @@
 		display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 12px; font-weight: 500;
 	}
 	.unresolved { color: #dc2626; font-weight: 500; }
+
+	.role-block {
+		background: #fef2f2; border: 1px solid #fca5a5;
+		padding: 18px 22px; border-radius: 10px;
+		color: #991b1b; font-size: 14px; line-height: 1.7;
+	}
+	.blocked-row { background: #fff7ed; opacity: 0.85; }
+	.blocked-row input[type=checkbox]:disabled { cursor: not-allowed; opacity: 0.45; }
+	.row-block-tip {
+		margin-top: 6px; font-size: 12px; color: #92400e;
+		background: #fef3c7; padding: 4px 10px;
+		border-radius: 6px; border: 1px solid #fde68a;
+	}
+	.err-type-tag {
+		display: inline-block; padding: 2px 10px; border-radius: 10px;
+		font-size: 12px; font-weight: 500;
+		background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;
+	}
 </style>

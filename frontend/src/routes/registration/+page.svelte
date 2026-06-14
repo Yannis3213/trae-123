@@ -38,6 +38,7 @@
 		else params.status = cfg.statusFilter;
 		if (onlyMine) {
 			params.user_id = user.id;
+			params.role = user.role;
 		}
 		if (filterKeyword) params.keyword = filterKeyword;
 		if (filterClient) params.client_name = filterClient;

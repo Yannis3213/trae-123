@@ -34,6 +34,20 @@
 	$: planStatus = plan ? (STATUS_MAP[plan.status] || plan.status) : '-';
 	$: statusColor = plan ? (STATUS_COLORS[plan.status] || '#999') : '#999';
 
+	$: handlerBlockReason: string | null = (() => {
+		if (!plan) return null;
+		const r = user.role;
+		const mine = isCurrentHandler;
+		if (!mine) return null;
+		if (r === 'auditor' && plan.reviewer_id) {
+			return '该计划单已流转至「复核负责人」环节，审核主管无权再次操作';
+		}
+		if (r === 'reviewer' && !plan.auditor_id) {
+			return '该计划单尚未经「审核主管」核验通过，不得直接复核归档';
+		}
+		return null;
+	})();
+
 	$: availableActions: Array<{ key: string; label: string; variant: string; needsReject?: boolean; needsCorrect?: boolean }> = (() => {
 		if (!plan) return [];
 		const s = plan.status;
@@ -41,16 +55,17 @@
 		const mine = isCurrentHandler;
 		const list: typeof availableActions = [];
 		if (!mine) return list;
+		if (handlerBlockReason) return list;
 
 		if (r === 'registrant') {
 			if (s === 'draft') list.push({ key: 'submit', label: '提交核验', variant: 'primary' });
 			if (s === 'pending_correction') list.push({ key: 'correct', label: '补正后重新提交', variant: 'primary', needsCorrect: true });
 		}
-		if (r === 'auditor' && s === 'under_review') {
+		if (r === 'auditor' && s === 'under_review' && !plan.reviewer_id) {
 			list.push({ key: 'audit', label: '核验通过 → 进入复核', variant: 'success' });
 			list.push({ key: 'reject_to_correct', label: '退回补正', variant: 'danger', needsReject: true });
 		}
-		if (r === 'reviewer' && s === 'under_review') {
+		if (r === 'reviewer' && s === 'under_review' && plan.auditor_id) {
 			list.push({ key: 'review', label: '复核通过 → 办结归档', variant: 'success' });
 			list.push({ key: 'reject_to_audit', label: '退回核验', variant: 'danger', needsReject: true });
 		}
@@ -310,6 +325,10 @@
 						<div class="handler-hint">
 							当前处理人是 <b>{plan.current_handler}</b>（{ROLE_MAP[plan.current_handler_role] || plan.current_handler_role}），
 							您可以在右上角切换岗位和值班人员以模拟不同角色处理。
+						</div>
+					{:else if handlerBlockReason}
+						<div class="handler-hint block">
+							🚫 <b>环节阻断：</b>{handlerBlockReason}
 						</div>
 					{:else if availableActions.length === 0}
 						<div class="handler-hint info">
@@ -602,6 +621,7 @@
 		padding: 14px 18px; border-radius: 8px; margin-bottom: 20px; color: #713f12;
 	}
 	.handler-hint.info { background: #eff6ff; border-color: #93c5fd; color: #1e3a8a; }
+	.handler-hint.block { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
 
 	.action-row {
 		display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px;

@@ -416,82 +416,23 @@ pub async fn process_media_plan(
     validate_evidence(&req.action, has_evidence, plan.evidence_required)?;
 
     let next_status = get_next_status(&current_status, &req.action)?;
-    let next_handler = get_next_handler_role(&current_status, &req.action);
 
     let now = Utc::now().to_rfc3339();
     let new_version = plan.version + 1;
 
-    let (next_handler_id, next_handler_role, auditor_id, auditor_name, reviewer_id, reviewer_name) =
-        match next_handler {
-            Some((role, handler_id)) => {
-                let mut aid = plan.auditor_id.clone();
-                let mut aname = plan.auditor_name.clone();
-                let mut rid = plan.reviewer_id.clone();
-                let mut rname = plan.reviewer_name.clone();
-
-                match role {
-                    Role::Auditor => {
-                        aid = Some(handler_id.to_string());
-                        aname = Some("李四".to_string());
-                    }
-                    Role::Reviewer => {
-                        rid = Some(handler_id.to_string());
-                        rname = Some("王五".to_string());
-                    }
-                    _ => {}
-                }
-                (
-                    handler_id.to_string(),
-                    role.as_str().to_string(),
-                    aid, aname, rid, rname
-                )
-            }
-            None => {
-                match &req.action {
-                    a if a.starts_with("reject") => {
-                        if a == "reject_to_correct" {
-                            (
-                                plan.registrant_id.clone(),
-                                "registrant".to_string(),
-                                plan.auditor_id.clone(),
-                                plan.auditor_name.clone(),
-                                plan.reviewer_id.clone(),
-                                plan.reviewer_name.clone(),
-                            )
-                        } else {
-                            (
-                                plan.auditor_id.clone().unwrap_or("aud001".to_string()),
-                                "auditor".to_string(),
-                                plan.auditor_id.clone(),
-                                plan.auditor_name.clone(),
-                                plan.reviewer_id.clone(),
-                                plan.reviewer_name.clone(),
-                            )
-                        }
-                    }
-                    "review" => {
-                        (
-                            req.operator_id.clone(),
-                            req.operator_role.clone(),
-                            plan.auditor_id.clone(),
-                            plan.auditor_name.clone(),
-                            Some(req.operator_id.clone()),
-                            Some(req.operator_name.clone()),
-                        )
-                    }
-                    _ => {
-                        (
-                            req.operator_id.clone(),
-                            req.operator_role.clone(),
-                            plan.auditor_id.clone(),
-                            plan.auditor_name.clone(),
-                            plan.reviewer_id.clone(),
-                            plan.reviewer_name.clone(),
-                        )
-                    }
-                }
-            }
-        };
+    let target = compute_transition_target(
+        &plan,
+        &req.operator_id,
+        &req.operator_name,
+        &operator_role,
+        &req.action
+    );
+    let next_handler_id = target.handler_id;
+    let next_handler_role = target.handler_role;
+    let auditor_id = target.auditor_id;
+    let auditor_name = target.auditor_name;
+    let reviewer_id = target.reviewer_id;
+    let reviewer_name = target.reviewer_name;
 
     let correction_reason = req.correction_reason.clone();
     let reject_opinion = req.reject_opinion.clone();
@@ -739,11 +680,18 @@ pub async fn batch_import(
                     )?;
                 } else {
                     plan_id = Some(existing_id.clone());
+                    let _updated_version: i32 = {
+                        let mut stmt = tx.prepare(
+                            "SELECT version FROM media_plans WHERE id = ?1"
+                        )?;
+                        stmt.query_row(params![existing_id], |r| r.get::<_, i32>(0))?
+                    };
                     tx.execute(
                         "UPDATE media_plans SET
                             client_name = ?1, brand_name = ?2, campaign_name = ?3,
                             media_channels = ?4, budget = ?5, plan_date = ?6,
-                            time_limit = ?7, remark = ?8, updated_at = ?9
+                            time_limit = ?7, remark = ?8, updated_at = ?9,
+                            version = version + 1
                         WHERE id = ?10",
                         params![
                             item.client_name.trim(),
@@ -756,6 +704,39 @@ pub async fn batch_import(
                             item.remark.as_deref(),
                             now,
                             existing_id
+                        ],
+                    )?;
+                    let proc_ov = create_processing_record(
+                        &existing_id, "import",
+                        &req.operator_id, &req.operator_name, operator_role.as_str(),
+                        "", "draft", _updated_version + 1, None, None,
+                        Some(format!("批量导入-覆盖更新，批次号：{}", batch_no))
+                    );
+                    tx.execute(
+                        "INSERT INTO processing_records VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                        params![
+                            proc_ov.id, proc_ov.plan_id, proc_ov.action, proc_ov.action_display,
+                            proc_ov.operator_id, proc_ov.operator_name, proc_ov.operator_role,
+                            proc_ov.from_status, proc_ov.to_status, proc_ov.version,
+                            proc_ov.correction_reason, proc_ov.reject_opinion,
+                            proc_ov.remark, proc_ov.processed_at
+                        ],
+                    )?;
+                    let audit_ov = create_audit_note(
+                        &existing_id, &req.operator_id, &req.operator_name, operator_role.as_str(),
+                        "batch_import",
+                        format!(
+                            "批量导入覆盖更新（批次{}）：客户={}，品牌={}，活动={}",
+                            batch_no, item.client_name, item.brand_name, item.campaign_name
+                        ),
+                        None
+                    );
+                    tx.execute(
+                        "INSERT INTO audit_notes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                        params![
+                            audit_ov.id, audit_ov.plan_id, audit_ov.operator_id, audit_ov.operator_name,
+                            audit_ov.operator_role, audit_ov.note_type, audit_ov.content,
+                            audit_ov.exception_type, audit_ov.created_at
                         ],
                     )?;
                 }
@@ -796,7 +777,7 @@ pub async fn batch_import(
             if let Some(ref pid) = plan_id {
                 let proc = create_processing_record(
                     pid, "import",
-                    &req.operator_id, &req.operator_name, &req.operator_role,
+                    &req.operator_id, &req.operator_name, operator_role.as_str(),
                     "", "draft", 1, None, None,
                     Some(format!("批量导入，批次号：{}", batch_no))
                 );
@@ -808,6 +789,23 @@ pub async fn batch_import(
                         proc.from_status, proc.to_status, proc.version,
                         proc.correction_reason, proc.reject_opinion,
                         proc.remark, proc.processed_at
+                    ],
+                )?;
+                let audit_ind = create_audit_note(
+                    pid, &req.operator_id, &req.operator_name, operator_role.as_str(),
+                    "import",
+                    format!(
+                        "批量导入单条（批次{}）：编号={}，客户={}，品牌={}",
+                        batch_no, item.plan_no, item.client_name, item.brand_name
+                    ),
+                    None
+                );
+                tx.execute(
+                    "INSERT INTO audit_notes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    params![
+                        audit_ind.id, audit_ind.plan_id, audit_ind.operator_id, audit_ind.operator_name,
+                        audit_ind.operator_role, audit_ind.note_type, audit_ind.content,
+                        audit_ind.exception_type, audit_ind.created_at
                     ],
                 )?;
             }
@@ -1051,31 +1049,58 @@ fn process_single_plan(
     };
 
     let new_version = plan.version + 1;
-    let next_handler = get_next_handler_role(&current_status, &item.action);
+    let target = compute_transition_target(
+        &plan,
+        &req.operator_id,
+        &req.operator_name,
+        operator_role,
+        &item.action
+    );
+    let next_handler_id = target.handler_id;
+    let next_handler_role = target.handler_role;
 
-    let (next_handler_id, next_handler_role) = match next_handler {
-        Some((r, hid)) => (hid.to_string(), r.as_str().to_string()),
-        None => {
-            if item.action == "reject_to_correct" {
-                (plan.registrant_id.clone(), "registrant".to_string())
-            } else if item.action == "reject_to_audit" {
-                (plan.auditor_id.clone().unwrap_or_else(|| "aud001".to_string()), "auditor".to_string())
-            } else {
-                (req.operator_id.clone(), operator_role.as_str().to_string())
+    let evidence_sql_results: Vec<()> = item.evidence_descriptions
+        .as_ref()
+        .map(|evs| evs.iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, desc)| {
+            let att_id = Uuid::new_v4().to_string();
+            let fname = format!("批量证据_{}.txt", idx + 1);
+            match conn.execute(
+                "INSERT INTO attachments (
+                    id, plan_id, file_name, file_type, file_size,
+                    evidence_description, uploaded_by, uploaded_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    att_id, plan.id, fname, "text/plain",
+                    desc.len() as i64, desc, req.operator_id,
+                    Utc::now().to_rfc3339()
+                ],
+            ) {
+                Ok(_) => Some(()),
+                Err(_) => None,
             }
-        }
-    };
+        })
+        .collect();
+    let _ = evidence_sql_results;
 
     let update_res = conn.execute(
         "UPDATE media_plans SET
             status = ?1, version = ?2, current_handler = ?3, current_handler_role = ?4,
-            correction_reason = ?5, reject_opinion = ?6, updated_at = ?7
-        WHERE id = ?8 AND version = ?9",
+            auditor_id = ?5, auditor_name = ?6, reviewer_id = ?7, reviewer_name = ?8,
+            correction_reason = ?9, reject_opinion = ?10, updated_at = ?11
+        WHERE id = ?12 AND version = ?13",
         params![
             next_status.as_str(),
             new_version,
             next_handler_id,
             next_handler_role,
+            target.auditor_id.as_deref(),
+            target.auditor_name.as_deref(),
+            target.reviewer_id.as_deref(),
+            target.reviewer_name.as_deref(),
             item.correction_reason.as_deref(),
             item.reject_opinion.as_deref(),
             Utc::now().to_rfc3339(),
