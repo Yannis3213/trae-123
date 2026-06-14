@@ -40,6 +40,7 @@ export function OrderListPage() {
   const [showImportModal, setShowImportModal] = useState(false)
   const [batchResults, setBatchResults] = useState<BatchProcessResult[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [successMsg, setSuccessMsg] = useState<string | null>(null)
 
   const [createForm, setCreateForm] = useState({
     station_name: '',
@@ -138,6 +139,15 @@ export function OrderListPage() {
         order_ids: selectedOrderIds,
         action,
       })
+      const labelMap: Record<string, string> = {
+        approve: '审核通过，已流转到区域负责人',
+        return: '退回补正，已流转到站点巡检员',
+        sync: '归档同步完成',
+      }
+      if (res.success_count > 0) {
+        setSuccessMsg(`${labelMap[action] || '操作完成'}：成功 ${res.success_count} 条${res.fail_count > 0 ? `，失败 ${res.fail_count} 条` : ''}`)
+        setTimeout(() => setSuccessMsg(null), 4500)
+      }
       setBatchResults(res.results)
       clearSelection()
       fetchOrders()
@@ -200,6 +210,13 @@ export function OrderListPage() {
         <div className="mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm flex items-center justify-between">
           <span>{error}</span>
           <button onClick={() => setError(null)} className="text-red-400 hover:text-red-600">×</button>
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="mb-4 px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-sm flex items-center justify-between">
+          <span>{successMsg}</span>
+          <button onClick={() => setSuccessMsg(null)} className="text-emerald-400 hover:text-emerald-600">×</button>
         </div>
       )}
 

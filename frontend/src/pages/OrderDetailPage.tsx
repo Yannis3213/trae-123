@@ -30,6 +30,7 @@ export function OrderDetailPage() {
   const [actionRemark, setActionRemark] = useState('')
   const [exceptionReason, setExceptionReason] = useState('')
   const [actionLoading, setActionLoading] = useState(false)
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [uploadForm, setUploadForm] = useState<CreateAttachmentRequest>({
     filename: '',
     file_type: '',
@@ -60,6 +61,7 @@ export function OrderDetailPage() {
     if (!detail) return
     setActionLoading(true)
     setError(null)
+    setActionSuccess(null)
     try {
       await api.processOrder(detail.id, {
         action,
@@ -67,8 +69,16 @@ export function OrderDetailPage() {
         remark: actionRemark || undefined,
         exception_reason: exceptionReason || undefined,
       })
+      const actionLabel: Record<string, string> = {
+        approve: '审核通过，已流转到区域负责人办理',
+        return: '退回补正，已流转到站点巡检员办理',
+        sync: '归档同步完成，流程结束',
+        resubmit: '重新提交，已流转到运维工程师办理',
+      }
+      setActionSuccess(actionLabel[action] || '操作成功')
       setActionRemark('')
       setExceptionReason('')
+      setTimeout(() => setActionSuccess(null), 4000)
       fetchDetail()
     } catch (e: unknown) {
       const pe = e as ProcessError
@@ -134,6 +144,13 @@ export function OrderDetailPage() {
         <div className="mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm flex items-center justify-between">
           <span>{error}</span>
           <button onClick={() => setError(null)} className="text-red-400 hover:text-red-600">×</button>
+        </div>
+      )}
+
+      {actionSuccess && (
+        <div className="mb-4 px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-700 text-sm flex items-center justify-between">
+          <span>{actionSuccess}</span>
+          <button onClick={() => setActionSuccess(null)} className="text-emerald-400 hover:text-emerald-600">×</button>
         </div>
       )}
 

@@ -223,7 +223,7 @@ impl Service {
             });
         }
 
-        let (new_status, new_role, required_role) = match req.action.as_str() {
+        let (new_status, new_role, required_role, next_handler) = match req.action.as_str() {
             "approve" => {
                 let required = match order.status.as_str() {
                     "pending_review" => "engineer",
@@ -241,11 +241,11 @@ impl Service {
                         })
                     }
                 };
-                ("approved", "manager", required)
+                ("approved", "manager", required, "manager-001".to_string())
             }
             "return" => match order.status.as_str() {
-                "pending_review" => ("returned", "inspector", "engineer"),
-                "approved" => ("returned", "inspector", "manager"),
+                "pending_review" => ("returned", "inspector", "engineer", "inspector-001".to_string()),
+                "approved" => ("returned", "inspector", "manager", "inspector-001".to_string()),
                 _ => {
                     return Err(ProcessError {
                         code: "STATUS_CONFLICT".to_string(),
@@ -273,7 +273,7 @@ impl Service {
                         current_version: order.version,
                     });
                 }
-                ("synced", "manager", "manager")
+                ("synced", "manager", "manager", "manager-001".to_string())
             }
             "resubmit" => {
                 if order.status != "returned" {
@@ -288,7 +288,7 @@ impl Service {
                         current_version: order.version,
                     });
                 }
-                ("pending_review", "engineer", "inspector")
+                ("pending_review", "engineer", "inspector", "engineer-001".to_string())
             }
             _ => {
                 return Err(ProcessError {
@@ -391,7 +391,7 @@ impl Service {
             order_id,
             new_status,
             new_version,
-            user_id,
+            &next_handler,
             new_role,
             has_exception,
         )
