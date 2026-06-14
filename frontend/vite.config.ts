@@ -1,0 +1,26 @@
+import { defineConfig } from 'vite';
+import { qwikVite } from '@builder.io/qwik/optimizer';
+import { qwikCity } from '@builder.io/qwik-city/vite';
+import tsconfigPaths from 'vite-tsconfig-paths';
+
+export default defineConfig(() => {
+  return {
+    plugins: [qwikCity(), qwikVite(), tsconfigPaths()],
+    server: {
+      port: 3009,
+      host: true,
+      proxy: {
+        '/api': {
+          target: 'http://localhost:8009',
+          changeOrigin: true,
+        },
+      },
+    },
+    preview: {
+      port: 3009,
+      headers: {
+        'Cache-Control': 'public, max-age=600',
+      },
+    },
+  };
+});
