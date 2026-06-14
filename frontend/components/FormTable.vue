@@ -1,0 +1,107 @@
+<template>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:40px">
+            <label class="checkbox-wrapper">
+              <input type="checkbox" :checked="allSelected" @change="toggleAll" />
+            </label>
+          </th>
+          <th>见证取样单号</th>
+          <th>工程名称</th>
+          <th>材料名称</th>
+          <th>取样日期</th>
+          <th>截止日期</th>
+          <th>状态</th>
+          <th>逾期状态</th>
+          <th>当前处理人</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-if="loading">
+          <td colspan="10" class="loading">加载中...</td>
+        </tr>
+        <tr v-else-if="forms.length === 0">
+          <td colspan="10" class="empty-state">暂无数据</td>
+        </tr>
+        <tr v-for="form in forms" :key="form.id">
+          <td>
+            <label class="checkbox-wrapper">
+              <input
+                type="checkbox"
+                :checked="selectedIds.includes(form.id)"
+                @change="toggleSelect(form.id)"
+              />
+            </label>
+          </td>
+          <td>
+            <NuxtLink :to="`/detail/${form.id}`">{{ form.form_no }}</NuxtLink>
+          </td>
+          <td>{{ form.project_name }}</td>
+          <td>{{ form.material_name }}</td>
+          <td>{{ form.sampling_date }}</td>
+          <td>{{ form.deadline }}</td>
+          <td><span :class="['badge', `badge-${form.status}`]">{{ statusDisplay(form.status) }}</span></td>
+          <td>
+            <OverdueTag v-if="form.overdue_level" :level="form.overdue_level" />
+          </td>
+          <td>{{ handlerDisplay(form) }}</td>
+          <td>
+            <FormAction
+              :form="form"
+              @action="$emit('action', $event)"
+            />
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</template>
+
+<script setup lang="ts">
+import type { WitnessSamplingForm, FormStatus } from '~/types'
+import { STATUS_DISPLAY, ROLE_DISPLAY } from '~/types'
+
+const props = defineProps<{
+  forms: WitnessSamplingForm[]
+  selectedIds: number[]
+  loading: boolean
+}>()
+
+const emit = defineEmits<{
+  action: [payload: { action: string; form: WitnessSamplingForm }]
+  'update:selectedIds': [ids: number[]]
+}>()
+
+const statusDisplay = (status: FormStatus) => STATUS_DISPLAY[status] || status
+
+const handlerDisplay = (form: WitnessSamplingForm) => {
+  if (!form.current_handler_role) return '无'
+  return (ROLE_DISPLAY as Record<string, string>)[form.current_handler_role] || form.current_handler_role
+}
+
+const allSelected = computed(() => {
+  return props.forms.length > 0 && props.forms.every(f => props.selectedIds.includes(f.id))
+})
+
+const toggleAll = () => {
+  if (allSelected.value) {
+    emit('update:selectedIds', [])
+  } else {
+    emit('update:selectedIds', props.forms.map(f => f.id))
+  }
+}
+
+const toggleSelect = (id: number) => {
+  const current = [...props.selectedIds]
+  const idx = current.indexOf(id)
+  if (idx >= 0) {
+    current.splice(idx, 1)
+  } else {
+    current.push(id)
+  }
+  emit('update:selectedIds', current)
+}
+</script>
