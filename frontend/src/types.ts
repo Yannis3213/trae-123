@@ -57,6 +57,9 @@ export interface ApplicationSummary {
   handlerName?: string;
   assigneeId?: string;
   assigneeName?: string;
+  dispatchVerified?: boolean;
+  dispatchVerifiedAt?: string;
+  dispatchVerifiedBy?: string;
   exceptionReason?: string;
   nextAction?: string;
   version: number;
@@ -87,6 +90,7 @@ export interface ProcessingRecord {
   operatorRole: string;
   remark?: string;
   operationAt: string;
+  batchOperationId?: string;
 }
 
 export interface AuditNote {
@@ -105,6 +109,9 @@ export interface ProcessingException {
   detail: string;
   isResolved: boolean;
   resolution?: string;
+  applicationId?: string;
+  batchOperationId?: string;
+  importBatchId?: string;
   createdAt: string;
 }
 

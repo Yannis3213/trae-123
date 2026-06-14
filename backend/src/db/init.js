@@ -20,15 +20,15 @@ const BATCHES = [
 ];
 
 const APPLICATIONS = [
-  ['app_001','HB20260601001','b_2026060101','孙建国','市区朝阳路128号3栋2单元501','13800138001','G2020010188','G2026050012','G2.5民用膜式表','到期更换(使用满6年)','batch_import','2026-06-20','pending_dispatch',null,null,null,'客服坐席派发至安检主管',1],
-  ['app_002','HB20260601002','b_2026060101','周美玲','市区朝阳路128号3栋2单元602','13800138002','G2019120045',null,'G2.5民用膜式表','计量误差超差','batch_import','2026-06-18','material_missing','u_cs01','u_cs01','缺少客户身份证复印件和房产证明','客服坐席联系客户补齐材料',2],
-  ['app_003','HB20260601003','b_2026060101','吴建华','市区人民路56号院1栋1单元101','13800138003','G2018060998','G2026050056','G4商业膜式表','气表漏气报修','batch_import','2026-06-15','processing','u_ss01','u_ss01',null,'安检主管完成施工派单核对后报运营验收',3],
-  ['app_004','HB20260601004','b_2026060101','郑雪梅','市区人民路56号院2栋3单元401','13800138004','G2020020011','G2026050033','G2.5民用膜式表','到期更换(使用满6年)','batch_import','2026-06-10','timeout_overdue','u_om01','u_om01','已超过施工截止日期5天，施工队未按期完成','运营负责人标记超时或协调延期',4],
-  ['app_005','HB20260601005','b_2026060101','马志强','市区建设路89号小区7栋1单元202','13800138005','G2019080555','G2026050078','G2.5民用膜式表','智能表升级改造','batch_import','2026-06-05','closed',null,null,null,null,5],
-  ['app_006','HB20260601006','b_2026060101','胡玉兰','市区建设路89号小区7栋2单元303','13800138006','G2019030123',null,'G2.5民用膜式表','外观破损','batch_import','2026-06-22','returned_correction','u_cs01','u_cs01','安检退回：新气表编号录入错误，与实物不符','客服坐席核实信息后重新提交',3],
-  ['app_007','HB20260602001','b_2026060201','林国栋','东郊平安里小区15栋4单元601','13800138007','G2020050222','G2026050045','G2.5民用膜式表','到期更换(使用满6年)','batch_import','2026-06-25','processing','u_ss02','u_ss02',null,'安检主管完成施工派单核对',3],
-  ['app_008','HB20260602002','b_2026060201','黄小芳','东郊平安里小区15栋4单元602','13800138008','G2018110333','G2026050067','G2.5民用膜式表','用户主动申请','batch_import','2026-06-28','pending_dispatch',null,null,null,'客服坐席派发至安检主管',1],
-  ['app_009','HB20260602003','b_2026060201','徐德旺','东郊幸福路12号平房3号院','13800138009','G2017060777','G2026050091','G4商业膜式表','使用超期(满8年)','batch_import','2026-06-08','closed',null,null,null,null,5],
+  ['app_001','HB20260601001','b_2026060101','孙建国','市区朝阳路128号3栋2单元501','13800138001','G2020010188','G2026050012','G2.5民用膜式表','到期更换(使用满6年)','batch_import','2026-06-20','pending_dispatch',null,null,0,null,null,null,'客服坐席派发至安检主管',1],
+  ['app_002','HB20260601002','b_2026060101','周美玲','市区朝阳路128号3栋2单元602','13800138002','G2019120045',null,'G2.5民用膜式表','计量误差超差','batch_import','2026-06-18','material_missing','u_cs01','u_cs01',0,null,null,'缺少客户身份证复印件和房产证明','客服坐席联系客户补齐材料',2],
+  ['app_003','HB20260601003','b_2026060101','吴建华','市区人民路56号院1栋1单元101','13800138003','G2018060998','G2026050056','G4商业膜式表','气表漏气报修','batch_import','2026-06-15','processing','u_ss01','u_ss01',0,null,null,null,'安检主管完成施工派单核对后报运营验收',3],
+  ['app_004','HB20260601004','b_2026060101','郑雪梅','市区人民路56号院2栋3单元401','13800138004','G2020020011','G2026050033','G2.5民用膜式表','到期更换(使用满6年)','batch_import','2026-06-10','timeout_overdue','u_om01','u_om01',0,null,null,'已超过施工截止日期5天，施工队未按期完成','运营负责人标记超时或协调延期',4],
+  ['app_005','HB20260601005','b_2026060101','马志强','市区建设路89号小区7栋1单元202','13800138005','G2019080555','G2026050078','G2.5民用膜式表','智能表升级改造','batch_import','2026-06-05','closed',null,null,1,'2026-06-05 11:20:00','u_ss01',null,null,5],
+  ['app_006','HB20260601006','b_2026060101','胡玉兰','市区建设路89号小区7栋2单元303','13800138006','G2019030123',null,'G2.5民用膜式表','外观破损','batch_import','2026-06-22','returned_correction','u_cs01','u_cs01',0,null,null,'安检退回：新气表编号录入错误，与实物不符','客服坐席核实信息后重新提交',3],
+  ['app_007','HB20260602001','b_2026060201','林国栋','东郊平安里小区15栋4单元601','13800138007','G2020050222','G2026050045','G2.5民用膜式表','到期更换(使用满6年)','batch_import','2026-06-25','processing','u_ss02','u_ss02',1,'2026-06-10 15:30:00','u_ss02',null,'运营负责人验收确认',3],
+  ['app_008','HB20260602002','b_2026060201','黄小芳','东郊平安里小区15栋4单元602','13800138008','G2018110333','G2026050067','G2.5民用膜式表','用户主动申请','batch_import','2026-06-28','pending_dispatch',null,null,0,null,null,null,'客服坐席派发至安检主管',1],
+  ['app_009','HB20260602003','b_2026060201','徐德旺','东郊幸福路12号平房3号院','13800138009','G2017060777','G2026050091','G4商业膜式表','使用超期(满8年)','batch_import','2026-06-08','closed',null,null,1,'2026-06-08 09:45:00','u_ss02',null,null,5],
 ];
 
 const ATTACHMENTS = [
@@ -112,8 +112,8 @@ export async function initDatabase() {
     try { db.prepare('INSERT OR IGNORE INTO import_batches (id, batch_no, source, offline_ledger_no, imported_by, total_records, success_records, failed_records, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(b.id, b.batch_no, b.source, b.offline_ledger_no, b.imported_by, b.total_records, b.success_records, b.failed_records, b.remark); } catch(e){}
   }
   const appIns = db.prepare(`INSERT OR IGNORE INTO meter_replace_applications
-    (id, application_no, batch_id, customer_name, customer_address, customer_phone, old_meter_no, new_meter_no, meter_type, replace_reason, application_source, deadline_date, current_status, current_handler, assignee, exception_reason, next_action, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (id, application_no, batch_id, customer_name, customer_address, customer_phone, old_meter_no, new_meter_no, meter_type, replace_reason, application_source, deadline_date, current_status, current_handler, assignee, dispatch_verified, dispatch_verified_at, dispatch_verified_by, exception_reason, next_action, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const a of APPLICATIONS) { try { appIns.run(...a); } catch(e){} }
   const attIns = db.prepare('INSERT OR IGNORE INTO attachments (id, application_id, evidence_type, file_name, file_url, file_size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (const a of ATTACHMENTS) { try { attIns.run(...a); } catch(e){} }

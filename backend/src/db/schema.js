@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS meter_replace_applications (
   ),
   current_handler TEXT,
   assignee TEXT,
+  dispatch_verified INTEGER NOT NULL DEFAULT 0,
+  dispatch_verified_at TEXT,
+  dispatch_verified_by TEXT,
   exception_reason TEXT,
   next_action TEXT,
   version INTEGER NOT NULL DEFAULT 1,
@@ -55,7 +58,8 @@ CREATE TABLE IF NOT EXISTS meter_replace_applications (
   updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   FOREIGN KEY (batch_id) REFERENCES import_batches(id),
   FOREIGN KEY (current_handler) REFERENCES users(id),
-  FOREIGN KEY (assignee) REFERENCES users(id)
+  FOREIGN KEY (assignee) REFERENCES users(id),
+  FOREIGN KEY (dispatch_verified_by) REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS attachments (
@@ -112,8 +116,10 @@ CREATE TABLE IF NOT EXISTS processing_records (
   operation_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   version_before INTEGER,
   version_after INTEGER,
+  batch_operation_id TEXT,
   FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE CASCADE,
-  FOREIGN KEY (operator_id) REFERENCES users(id)
+  FOREIGN KEY (operator_id) REFERENCES users(id),
+  FOREIGN KEY (batch_operation_id) REFERENCES batch_operations(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS audit_notes (
@@ -130,7 +136,9 @@ CREATE TABLE IF NOT EXISTS audit_notes (
 
 CREATE TABLE IF NOT EXISTS processing_exceptions (
   id TEXT PRIMARY KEY,
-  application_id TEXT NOT NULL,
+  application_id TEXT,
+  batch_operation_id TEXT,
+  import_batch_id TEXT,
   exception_type TEXT NOT NULL CHECK (
     exception_type IN (
       'material_missing',
@@ -141,7 +149,8 @@ CREATE TABLE IF NOT EXISTS processing_exceptions (
       'duplicate_submission',
       'timeout',
       'data_conflict',
-      'cover_request'
+      'cover_request',
+      'dispatch_not_verified'
     )
   ),
   exception_detail TEXT NOT NULL,
@@ -151,7 +160,55 @@ CREATE TABLE IF NOT EXISTS processing_exceptions (
   is_resolved INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
   FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE CASCADE,
+  FOREIGN KEY (batch_operation_id) REFERENCES batch_operations(id) ON DELETE CASCADE,
+  FOREIGN KEY (import_batch_id) REFERENCES import_batches(id) ON DELETE CASCADE,
   FOREIGN KEY (handler_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS batch_operations (
+  id TEXT PRIMARY KEY,
+  operation_type TEXT NOT NULL CHECK (operation_type IN ('batch_dispatch','batch_acceptance','batch_verify','batch_close','batch_retry')),
+  operator_id TEXT NOT NULL,
+  operator_role TEXT NOT NULL,
+  total INTEGER NOT NULL DEFAULT 0,
+  success_count INTEGER NOT NULL DEFAULT 0,
+  fail_count INTEGER NOT NULL DEFAULT 0,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  remark TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  FOREIGN KEY (operator_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS batch_operation_items (
+  id TEXT PRIMARY KEY,
+  batch_operation_id TEXT NOT NULL,
+  application_id TEXT,
+  application_no TEXT,
+  is_success INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  retryable INTEGER NOT NULL DEFAULT 0,
+  retried INTEGER NOT NULL DEFAULT 0,
+  version_before INTEGER,
+  version_after INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  FOREIGN KEY (batch_operation_id) REFERENCES batch_operations(id) ON DELETE CASCADE,
+  FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS import_batch_results (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  old_meter_no TEXT,
+  application_id TEXT,
+  application_no TEXT,
+  is_success INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  conflict_type TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  FOREIGN KEY (batch_id) REFERENCES import_batches(id) ON DELETE CASCADE,
+  FOREIGN KEY (application_id) REFERENCES meter_replace_applications(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS evidence_requirements (
@@ -164,12 +221,19 @@ CREATE TABLE IF NOT EXISTS evidence_requirements (
 CREATE INDEX IF NOT EXISTS idx_applications_status ON meter_replace_applications(current_status);
 CREATE INDEX IF NOT EXISTS idx_applications_handler ON meter_replace_applications(current_handler);
 CREATE INDEX IF NOT EXISTS idx_applications_batch ON meter_replace_applications(batch_id);
+CREATE INDEX IF NOT EXISTS idx_applications_dispatch ON meter_replace_applications(dispatch_verified);
 CREATE INDEX IF NOT EXISTS idx_records_application ON processing_records(application_id);
 CREATE INDEX IF NOT EXISTS idx_records_operator ON processing_records(operator_id);
 CREATE INDEX IF NOT EXISTS idx_attachments_application ON attachments(application_id);
 CREATE INDEX IF NOT EXISTS idx_audit_application ON audit_notes(application_id);
 CREATE INDEX IF NOT EXISTS idx_exceptions_application ON processing_exceptions(application_id);
+CREATE INDEX IF NOT EXISTS idx_exceptions_batch ON processing_exceptions(batch_operation_id);
+CREATE INDEX IF NOT EXISTS idx_exceptions_import ON processing_exceptions(import_batch_id);
 CREATE INDEX IF NOT EXISTS idx_exceptions_resolved ON processing_exceptions(is_resolved);
+CREATE INDEX IF NOT EXISTS idx_batch_ops_operator ON batch_operations(operator_id);
+CREATE INDEX IF NOT EXISTS idx_batch_items_op ON batch_operation_items(batch_operation_id);
+CREATE INDEX IF NOT EXISTS idx_batch_items_retry ON batch_operation_items(retryable, retried);
+CREATE INDEX IF NOT EXISTS idx_import_results_batch ON import_batch_results(batch_id);
 `;
 
 export const EVIDENCE_REQUIREMENTS = [

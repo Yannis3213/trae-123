@@ -74,11 +74,20 @@ export const api = {
       body: JSON.stringify({ content, noteType }),
     }),
   getBatches: () => apiFetch('/api/import/batches'),
+  getBatchResults: (batchId: string) =>
+    apiFetch(`/api/import/batches/${batchId}/results`),
   createBatch: (payload: Record<string, unknown>) =>
     apiFetch('/api/import/batches', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getBatchOperations: (params?: Record<string, string>) => {
+    const q = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    return apiFetch('/api/batch-operations' + q);
+  },
+  getBatchOperation: (id: string) => apiFetch(`/api/batch-operations/${id}`),
+  retryBatchOperation: (id: string) =>
+    apiFetch(`/api/batch-operations/${id}/retry`, { method: 'POST' }),
   getDashboardSummary: () => apiFetch('/api/dashboard/summary'),
   initDb: () => apiFetch('/api/db/init', { method: 'POST' }),
   health: () => apiFetch('/api/health'),
