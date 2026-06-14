@@ -1,0 +1,19 @@
+{
+  "name": "inspection-frontend",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --port 3109 --host",
+    "build": "vite build",
+    "preview": "vite preview --port 3109"
+  },
+  "dependencies": {
+    "@sveltejs/adapter-static": "^3.0.1",
+    "@sveltejs/kit": "^2.5.0",
+    "svelte": "^4.2.10",
+    "vite": "^5.1.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^3.0.2"
+  }
+}
