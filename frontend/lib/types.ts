@@ -103,6 +103,15 @@ export interface StatisticsData {
   normal: number;
 }
 
+export interface ModuleStatistics {
+  module: string;
+  module_name: string;
+  pending: number;
+  missing: number;
+  completed: number;
+  total: number;
+}
+
 export interface BatchResultItem {
   id: number;
   record_no: string;

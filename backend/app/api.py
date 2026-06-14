@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from django.conf import settings
 from django.utils import timezone
+from django.db.models import Q
 from ninja import NinjaAPI, Query, Header
 from ninja.errors import HttpError
 
@@ -21,7 +22,7 @@ from app.schemas import (
     ScheduleRecordCreate, ScheduleRecordUpdate,
     ActionSubmit, ActionReturn, ActionRecheck, ActionArchive,
     BatchResultItem, BatchActionRequest,
-    RecordListQuery, PaginatedResponse, StatisticsData,
+    RecordListQuery, PaginatedResponse, StatisticsData, ModuleStatistics,
     AttachmentSchema, ProcessingRecordSchema, AuditNoteSchema, ExceptionReasonSchema,
     RecordActionsResponse, ActionOption,
 )
@@ -297,10 +298,109 @@ def get_statistics(request, x_user_username: str = Header(None)):
     return stats
 
 
+@api.get('/records/module-statistics', response=List[ModuleStatistics], tags=['排班记录'])
+def get_module_statistics(request, x_user_username: str = Header(None)):
+    user = get_current_user(x_user_username)
+    qs = ScheduleRecord.objects.all()
+
+    modules = []
+
+    shift_qs = qs.filter(
+        status__in=[
+            RecordStatus.DRAFT,
+            RecordStatus.PENDING_CONFIRM,
+            RecordStatus.PENDING_REVIEW,
+            RecordStatus.EXCEPTION,
+            RecordStatus.RECHECKED,
+            RecordStatus.ARCHIVED,
+        ]
+    )
+    shift_pending = shift_qs.filter(status__in=[RecordStatus.DRAFT, RecordStatus.PENDING_CONFIRM]).count()
+    shift_missing = shift_qs.filter(
+        (Q(shift_count=0) | Q(shift_evidence=''))
+    ).count()
+    shift_completed = shift_qs.filter(status__in=[RecordStatus.RECHECKED, RecordStatus.ARCHIVED]).count()
+    modules.append(ModuleStatistics(
+        module='shift',
+        module_name='班次排班',
+        pending=shift_pending,
+        missing=shift_missing,
+        completed=shift_completed,
+        total=shift_qs.count(),
+    ))
+
+    attendance_qs = qs.filter(
+        status__in=[
+            RecordStatus.PENDING_CONFIRM,
+            RecordStatus.PENDING_REVIEW,
+            RecordStatus.EXCEPTION,
+            RecordStatus.RECHECKED,
+            RecordStatus.ARCHIVED,
+        ]
+    )
+    attendance_pending = attendance_qs.filter(status__in=[RecordStatus.PENDING_CONFIRM, RecordStatus.PENDING_REVIEW]).count()
+    attendance_missing = attendance_qs.filter(
+        (Q(attendance_count=0) | Q(attendance_evidence=''))
+    ).count()
+    attendance_completed = attendance_qs.filter(status__in=[RecordStatus.RECHECKED, RecordStatus.ARCHIVED]).count()
+    modules.append(ModuleStatistics(
+        module='attendance',
+        module_name='考勤确认',
+        pending=attendance_pending,
+        missing=attendance_missing,
+        completed=attendance_completed,
+        total=attendance_qs.count(),
+    ))
+
+    register_pending = qs.filter(status__in=[
+        RecordStatus.DRAFT,
+        RecordStatus.PENDING_CONFIRM,
+        RecordStatus.PENDING_REVIEW,
+    ]).count()
+    register_missing = qs.filter(
+        (Q(shift_count=0) | Q(shift_evidence='') | Q(attendance_count=0) | Q(attendance_evidence=''))
+    ).count()
+    register_completed = qs.filter(status__in=[RecordStatus.ARCHIVED]).count()
+    modules.append(ModuleStatistics(
+        module='register',
+        module_name='排班记录登记',
+        pending=register_pending,
+        missing=register_missing,
+        completed=register_completed,
+        total=qs.count(),
+    ))
+
+    return modules
+
+
 @api.get('/records', response=PaginatedResponse, tags=['排班记录'])
 def list_records(request, query: Query[RecordListQuery], x_user_username: str = Header(None)):
     user = get_current_user(x_user_username)
     qs = ScheduleRecord.objects.all()
+
+    if query.module == 'shift':
+        qs = qs.filter(
+            status__in=[
+                RecordStatus.DRAFT,
+                RecordStatus.PENDING_CONFIRM,
+                RecordStatus.PENDING_REVIEW,
+                RecordStatus.EXCEPTION,
+                RecordStatus.RECHECKED,
+                RecordStatus.ARCHIVED,
+            ]
+        )
+    elif query.module == 'attendance':
+        qs = qs.filter(
+            status__in=[
+                RecordStatus.PENDING_CONFIRM,
+                RecordStatus.PENDING_REVIEW,
+                RecordStatus.EXCEPTION,
+                RecordStatus.RECHECKED,
+                RecordStatus.ARCHIVED,
+            ]
+        )
+    elif query.module == 'register':
+        pass
 
     if query.status:
         qs = qs.filter(status=query.status)
@@ -322,7 +422,7 @@ def list_records(request, query: Query[RecordListQuery], x_user_username: str = 
 
     total = qs.count()
     offset = (query.page - 1) * query.page_size
-    records = qs[offset:offset + query.page_size]
+    records = qs.order_by('-created_at')[offset:offset + query.page_size]
 
     items = []
     for r in records:
@@ -385,25 +485,51 @@ def update_record(request, record_id: int, data: ScheduleRecordUpdate, x_user_us
     except ScheduleRecord.DoesNotExist:
         raise HttpError(404, '记录不存在')
 
+    check_role(user, [Role.REGISTRAR, Role.STORE_MANAGER], '补正编辑')
+
     if record.status not in [RecordStatus.DRAFT, RecordStatus.EXCEPTION, RecordStatus.PENDING_CONFIRM]:
         raise HttpError(400, f'当前状态{STATUS_NAMES.get(record.status)}不允许编辑')
 
-    if record.current_handler and record.current_handler != user.username:
-        raise HttpError(403, '您不是当前处理人，无法编辑')
+    check_handler(record, user, '补正编辑')
+
+    changed_fields = []
+    old_shift_count = record.shift_count
+    old_shift_evidence = record.shift_evidence
+    old_attendance_count = record.attendance_count
+    old_attendance_evidence = record.attendance_evidence
 
     if data.shift_count is not None:
+        if record.shift_count != data.shift_count:
+            changed_fields.append(f'班次数量: {record.shift_count} → {data.shift_count}')
         record.shift_count = data.shift_count
     if data.shift_evidence is not None:
+        if record.shift_evidence != data.shift_evidence:
+            changed_fields.append(f'排班证据: {record.shift_evidence or "(空)"} → {data.shift_evidence or "(空)"}')
         record.shift_evidence = data.shift_evidence
     if data.attendance_count is not None:
+        if record.attendance_count != data.attendance_count:
+            changed_fields.append(f'考勤数量: {record.attendance_count} → {data.attendance_count}')
         record.attendance_count = data.attendance_count
     if data.attendance_evidence is not None:
+        if record.attendance_evidence != data.attendance_evidence:
+            changed_fields.append(f'考勤证据: {record.attendance_evidence or "(空)"} → {data.attendance_evidence or "(空)"}')
         record.attendance_evidence = data.attendance_evidence
 
     record.version += 1
     record.save()
 
-    add_processing_record(record, 'update', '补正编辑', user, record.status, record.status, '', '补正排班记录信息')
+    add_processing_record(
+        record, 'update', '补正编辑', user,
+        record.status, record.status,
+        '', '补正排班记录信息'
+    )
+
+    if changed_fields:
+        add_audit_note(
+            record, '补正变更',
+            f'{user.real_name} 补正了记录，变更内容：' + '；'.join(changed_fields),
+            user
+        )
 
     return serialize_record_detail(record)
 

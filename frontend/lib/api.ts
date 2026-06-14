@@ -6,6 +6,7 @@ import {
   ScheduleRecordDetail,
   PaginatedResponse,
   StatisticsData,
+  ModuleStatistics,
   BatchResultItem,
   ProcessingRecord,
   AuditNote,
@@ -65,6 +66,7 @@ export const api = {
     urgency?: string;
     store_name?: string;
     schedule_month?: string;
+    module?: string;
     page?: number;
     page_size?: number;
   }) => {
@@ -76,6 +78,9 @@ export const api = {
     });
     return request<PaginatedResponse<ScheduleRecord>>(`/records?${searchParams.toString()}`);
   },
+
+  getModuleStatistics: () =>
+    request<ModuleStatistics[]>('/records/module-statistics'),
 
   getRecord: (id: number) => request<ScheduleRecordDetail>(`/records/${id}`),
 

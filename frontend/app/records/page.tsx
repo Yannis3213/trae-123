@@ -4,7 +4,13 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
-import { ScheduleRecord, STATUS_LABELS, URGENCY_LABELS, URGENCY_COLORS } from '@/lib/types';
+import {
+  ScheduleRecord,
+  STATUS_LABELS,
+  URGENCY_LABELS,
+  URGENCY_COLORS,
+  ModuleStatistics,
+} from '@/lib/types';
 import { useUser } from '../UserContext';
 
 const STATUS_OPTIONS = [
@@ -56,18 +62,6 @@ function getStatusTagClass(status: string) {
   return map[status] || 'tag-gray';
 }
 
-function getModuleFilter(module: BusinessModule): Record<string, string> {
-  switch (module) {
-    case 'shift':
-      return { shift_evidence: 'shift_missing' };
-    case 'attendance':
-      return { attendance_evidence: 'attendance_missing' };
-    case 'register':
-    default:
-      return {};
-  }
-}
-
 export default function RecordsListPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -84,9 +78,7 @@ export default function RecordsListPage() {
   const [showBatchModal, setShowBatchModal] = useState<string | null>(null);
   const [batchOpinion, setBatchOpinion] = useState('');
   const [batchLoading, setBatchLoading] = useState(false);
-  const [moduleStats, setModuleStats] = useState<Record<BusinessModule, number>>({
-    shift: 0, attendance: 0, register: 0,
-  });
+  const [moduleStats, setModuleStats] = useState<ModuleStatistics[]>([]);
 
   const [filters, setFilters] = useState({
     status: searchParams.get('status') || '',
@@ -101,7 +93,10 @@ export default function RecordsListPage() {
     try {
       setLoading(true);
       setError(null);
-      const data = await api.listRecords(filters);
+      const data = await api.listRecords({
+        ...filters,
+        module: activeModule,
+      });
       setRecords(data.items);
       setTotal(data.total);
       setSelectedIds(new Set());
@@ -114,12 +109,8 @@ export default function RecordsListPage() {
 
   const loadModuleStats = useCallback(async () => {
     try {
-      const stats = await api.getStatistics();
-      setModuleStats({
-        shift: stats.pending_confirm + stats.exception,
-        attendance: stats.pending_review + stats.exception,
-        register: stats.total,
-      });
+      const stats = await api.getModuleStatistics();
+      setModuleStats(stats);
     } catch {
       // ignore
     }
@@ -147,8 +138,13 @@ export default function RecordsListPage() {
     const params = new URLSearchParams(searchParams.toString());
     params.set('module', module);
     params.delete('page');
+    params.delete('status');
+    params.delete('urgency');
     router.push(`/records?${params.toString()}`);
+    setFilters(prev => ({ ...prev, status: '', urgency: '', page: 1 }));
   };
+
+  const currentModuleStat = moduleStats.find(m => m.module === activeModule);
 
   const toggleSelect = (id: number) => {
     const newSelected = new Set(selectedIds);
@@ -183,24 +179,30 @@ export default function RecordsListPage() {
         opinion: batchOpinion,
       });
       const resultParam = encodeURIComponent(JSON.stringify(results));
-      router.push(`/batch-result?results=${resultParam}&action=${showBatchModal}`);
+      router.push(`/batch-result?results=${resultParam}&action=${showBatchModal}&module=${activeModule}`);
     } catch (err: any) {
       alert(err.message || '批量操作失败');
     } finally {
       setBatchLoading(false);
       setShowBatchModal(null);
+      loadRecords();
+      loadModuleStats();
     }
   };
 
   const totalPages = Math.ceil(total / filters.page_size);
   const canCreate = currentUser?.role === 'store_manager' || currentUser?.role === 'registrar';
 
+  const isShiftMissing = (r: ScheduleRecord) => !r.shift_count || !r.shift_evidence;
+  const isAttendanceMissing = (r: ScheduleRecord) => !r.attendance_count || !r.attendance_evidence;
+  const isRegisterMissing = (r: ScheduleRecord) => isShiftMissing(r) || isAttendanceMissing(r);
+
   return (
     <div>
       <div className="page-header">
         <h1 className="page-title">排班记录</h1>
         <div style={{ display: 'flex', gap: '8px' }}>
-          {canCreate && (
+          {canCreate && activeModule === 'register' && (
             <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
               + 新建记录
             </button>
@@ -210,26 +212,51 @@ export default function RecordsListPage() {
 
       <div className="card" style={{ padding: '0', marginBottom: '16px' }}>
         <div className="tabs" style={{ padding: '0 20px', margin: 0 }}>
-          {MODULES.map(m => (
-            <div
-              key={m.key}
-              className={`tab ${activeModule === m.key ? 'active' : ''}`}
-              onClick={() => switchModule(m.key)}
-            >
-              {m.label}
-              <span className="text-muted" style={{ marginLeft: '6px', fontSize: '12px' }}>
-                ({m.key === 'shift' ? moduleStats.shift : m.key === 'attendance' ? moduleStats.attendance : moduleStats.register})
-              </span>
-            </div>
-          ))}
+          {MODULES.map(m => {
+            const stat = moduleStats.find(s => s.module === m.key);
+            return (
+              <div
+                key={m.key}
+                className={`tab ${activeModule === m.key ? 'active' : ''}`}
+                onClick={() => switchModule(m.key)}
+              >
+                {m.label}
+                {stat && (
+                  <span className="text-muted" style={{ marginLeft: '6px', fontSize: '12px' }}>
+                    ({stat.total})
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
         <div style={{ padding: '16px 20px', background: '#fafafa', borderBottom: '1px solid #f0f0f0' }}>
-          <div className="text-muted" style={{ fontSize: '13px' }}>
+          <div className="text-muted" style={{ fontSize: '13px', marginBottom: '12px' }}>
             {MODULES.find(m => m.key === activeModule)?.desc}
             {activeModule === 'shift' && ' — 重点关注排班登记'}
             {activeModule === 'attendance' && ' — 重点关注考勤确认'}
             {activeModule === 'register' && ' — 全流程排班记录管理'}
           </div>
+          {currentModuleStat && (
+            <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
+              <div>
+                <span className="text-muted" style={{ fontSize: '12px' }}>待办: </span>
+                <span style={{ color: '#1890ff', fontWeight: 600 }}>{currentModuleStat.pending}</span>
+              </div>
+              <div>
+                <span className="text-muted" style={{ fontSize: '12px' }}>缺材料: </span>
+                <span style={{ color: '#faad14', fontWeight: 600 }}>{currentModuleStat.missing}</span>
+              </div>
+              <div>
+                <span className="text-muted" style={{ fontSize: '12px' }}>已完成: </span>
+                <span style={{ color: '#52c41a', fontWeight: 600 }}>{currentModuleStat.completed}</span>
+              </div>
+              <div>
+                <span className="text-muted" style={{ fontSize: '12px' }}>总计: </span>
+                <span style={{ fontWeight: 600 }}>{currentModuleStat.total}</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -337,71 +364,89 @@ export default function RecordsListPage() {
                   <th>记录编号</th>
                   <th>门店名称</th>
                   <th>排班月份</th>
-                  <th>班次数量</th>
-                  <th>考勤数量</th>
+                  {activeModule !== 'attendance' && <th>班次排班</th>}
+                  {activeModule !== 'shift' && <th>考勤确认</th>}
                   <th>状态</th>
                   <th>紧急度</th>
                   <th>当前处理人</th>
                   <th>截止时间</th>
-                  <th>创建人</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {records.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="empty">暂无数据</td>
+                    <td colSpan={activeModule === 'register' ? 10 : 9} className="empty">暂无数据</td>
                   </tr>
                 ) : (
-                  records.map(record => (
-                  <tr key={record.id}>
-                    <td className="checkbox-cell">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(record.id)}
-                        onChange={() => toggleSelect(record.id)}
-                      />
-                    </td>
-                    <td>
-                      <Link href={`/records/${record.id}?module=${activeModule}`}>
-                        {record.record_no}
-                      </Link>
-                    </td>
-                    <td>{record.store_name}</td>
-                    <td>{record.schedule_month}</td>
-                    <td>
-                      {activeModule === 'shift' && !record.shift_count ? (
-                        <span className="text-danger">⚠️ {record.shift_count}</span>
-                      ) : (
-                        record.shift_count
-                      )}
-                    </td>
-                    <td>
-                      {activeModule === 'attendance' && !record.attendance_count ? (
-                        <span className="text-danger">⚠️ {record.attendance_count}</span>
-                      ) : (
-                        record.attendance_count
-                      )}
-                    </td>
-                    <td>
-                      <span className={`tag ${getStatusTagClass(record.status)}`}>
-                        {STATUS_LABELS[record.status] || record.status}
-                      </span>
-                    </td>
-                    <td>
-                      <span style={{ color: URGENCY_COLORS[record.urgency_level] }}>
-                        {URGENCY_LABELS[record.urgency_level]}
-                      </span>
-                    </td>
-                    <td>{record.current_handler_name || '-'}</td>
-                    <td>{formatDate(record.deadline)}</td>
-                    <td>{record.created_by_name}</td>
-                    <td>
-                      <Link href={`/records/${record.id}?module=${activeModule}`}>查看详情</Link>
-                    </td>
-                  </tr>
-                ))
-              )}
+                  records.map(record => {
+                    const shiftMissing = isShiftMissing(record);
+                    const attendanceMissing = isAttendanceMissing(record);
+                    return (
+                      <tr key={record.id}>
+                        <td className="checkbox-cell">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(record.id)}
+                            onChange={() => toggleSelect(record.id)}
+                          />
+                        </td>
+                        <td>
+                          <Link href={`/records/${record.id}?module=${activeModule}`}>
+                            {record.record_no}
+                          </Link>
+                        </td>
+                        <td>{record.store_name}</td>
+                        <td>{record.schedule_month}</td>
+                        {activeModule !== 'attendance' && (
+                          <td>
+                            <div>
+                              {record.shift_count || 0} 个班次
+                              {shiftMissing && (
+                                <span className="text-danger" style={{ marginLeft: '6px', fontSize: '12px' }}>
+                                  ⚠️ 缺材料
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-muted" style={{ fontSize: '12px' }}>
+                              {record.shift_evidence || '无排班证据'}
+                            </div>
+                          </td>
+                        )}
+                        {activeModule !== 'shift' && (
+                          <td>
+                            <div>
+                              {record.attendance_count || 0} 条考勤
+                              {attendanceMissing && (
+                                <span className="text-danger" style={{ marginLeft: '6px', fontSize: '12px' }}>
+                                  ⚠️ 缺材料
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-muted" style={{ fontSize: '12px' }}>
+                              {record.attendance_evidence || '无考勤证据'}
+                            </div>
+                          </td>
+                        )}
+                        <td>
+                          <span className={`tag ${getStatusTagClass(record.status)}`}>
+                            {STATUS_LABELS[record.status] || record.status}
+                          </span>
+                        </td>
+                        <td>
+                          <span style={{ color: URGENCY_COLORS[record.urgency_level] }}>
+                            {URGENCY_LABELS[record.urgency_level]}
+                          </span>
+                        </td>
+                        <td>{record.current_handler_name || '-'}</td>
+                        <td>{formatDate(record.deadline)}</td>
+                        <td>
+                          <Link href={`/records/${record.id}?module=${activeModule}`}>查看详情</Link>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
 
@@ -442,10 +487,12 @@ export default function RecordsListPage() {
 
       {showCreateModal && (
         <CreateRecordModal
+          activeModule={activeModule}
           onClose={() => setShowCreateModal(false)}
           onSuccess={() => {
             setShowCreateModal(false);
             loadRecords();
+            loadModuleStats();
           }}
         />
       )}
@@ -485,7 +532,15 @@ export default function RecordsListPage() {
   );
 }
 
-function CreateRecordModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+function CreateRecordModal({
+  activeModule,
+  onClose,
+  onSuccess,
+}: {
+  activeModule: BusinessModule;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
   const [formData, setFormData] = useState({
     store_name: '',
     schedule_month: '',
@@ -582,48 +637,58 @@ function CreateRecordModal({ onClose, onSuccess }: { onClose: () => void; onSucc
                 placeholder="如 2026-06"
               />
             </div>
-            <div className="form-row">
-              <div className="form-item">
-                <label className="form-label">班次数量</label>
-                <input
-                  type="number"
-                  className="form-input"
-                  value={formData.shift_count}
-                  onChange={e => setFormData({ ...formData, shift_count: parseInt(e.target.value) || 0 })}
-                  min="0"
-                />
-              </div>
-              <div className="form-item">
-                <label className="form-label">考勤数量</label>
-                <input
-                  type="number"
-                  className="form-input"
-                  value={formData.attendance_count}
-                  onChange={e => setFormData({ ...formData, attendance_count: parseInt(e.target.value) || 0 })}
-                  min="0"
-                />
-              </div>
-            </div>
-            <div className="form-item">
-              <label className="form-label">班次排班证据</label>
-              <input
-                type="text"
-                className="form-input"
-                value={formData.shift_evidence}
-                onChange={e => setFormData({ ...formData, shift_evidence: e.target.value })}
-                placeholder="排班表文件名等"
-              />
-            </div>
-            <div className="form-item">
-              <label className="form-label">考勤确认证据</label>
-              <input
-                type="text"
-                className="form-input"
-                value={formData.attendance_evidence}
-                onChange={e => setFormData({ ...formData, attendance_evidence: e.target.value })}
-                placeholder="考勤确认单文件名等"
-              />
-            </div>
+            {activeModule !== 'attendance' && (
+              <>
+                <div className="form-row">
+                  <div className="form-item">
+                    <label className="form-label">班次数量</label>
+                    <input
+                      type="number"
+                      className="form-input"
+                      value={formData.shift_count}
+                      onChange={e => setFormData({ ...formData, shift_count: parseInt(e.target.value) || 0 })}
+                      min="0"
+                    />
+                  </div>
+                </div>
+                <div className="form-item">
+                  <label className="form-label">班次排班证据</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={formData.shift_evidence}
+                    onChange={e => setFormData({ ...formData, shift_evidence: e.target.value })}
+                    placeholder="排班表文件名等"
+                  />
+                </div>
+              </>
+            )}
+            {activeModule !== 'shift' && (
+              <>
+                <div className="form-row">
+                  <div className="form-item">
+                    <label className="form-label">考勤数量</label>
+                    <input
+                      type="number"
+                      className="form-input"
+                      value={formData.attendance_count}
+                      onChange={e => setFormData({ ...formData, attendance_count: parseInt(e.target.value) || 0 })}
+                      min="0"
+                    />
+                  </div>
+                </div>
+                <div className="form-item">
+                  <label className="form-label">考勤确认证据</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={formData.attendance_evidence}
+                    onChange={e => setFormData({ ...formData, attendance_evidence: e.target.value })}
+                    placeholder="考勤确认单文件名等"
+                  />
+                </div>
+              </>
+            )}
             {formResults.length > 0 && (
               <div style={{ marginTop: '16px', padding: '12px', background: '#fafafa', borderRadius: '4px' }}>
                 <div className="text-muted" style={{ fontSize: '13px', marginBottom: '8px' }}>逐项检查结果：</div>

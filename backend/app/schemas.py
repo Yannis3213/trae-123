@@ -174,6 +174,7 @@ class RecordListQuery(BaseModel):
     urgency: Optional[str] = None
     store_name: Optional[str] = None
     schedule_month: Optional[str] = None
+    module: Optional[str] = None
     page: int = 1
     page_size: int = 20
 
@@ -195,6 +196,15 @@ class StatisticsData(BaseModel):
     overdue: int
     warning: int
     normal: int
+
+
+class ModuleStatistics(BaseModel):
+    module: str
+    module_name: str
+    pending: int
+    missing: int
+    completed: int
+    total: int
 
 
 class ActionOption(BaseModel):
