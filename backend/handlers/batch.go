@@ -59,18 +59,26 @@ func processSingleForm(formID int64, action string, userID int64, userRole, user
 
 	var form models.WitnessSamplingForm
 	err := database.DB.QueryRow(
-		"SELECT id, status, version, deadline FROM witness_sampling_forms WHERE id = ?", formID,
-	).Scan(&form.ID, &form.Status, &form.Version, &form.Deadline)
+		"SELECT id, form_no, status, version, deadline, current_handler_id FROM witness_sampling_forms WHERE id = ?", formID,
+	).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.Deadline, &form.CurrentHandlerID)
 	if err != nil {
 		result.Reason = "见证取样单不存在"
 		return result
 	}
+
+	result.FormNo = form.FormNo
 
 	today := time.Now()
 	deadlineTime, err := time.Parse("2006-01-02", form.Deadline)
 	if err == nil && deadlineTime.Before(time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())) {
 		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "逾期见证取样单需逐条处理")
 		result.Reason = "逾期见证取样单需逐条处理"
+		return result
+	}
+
+	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
+		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "当前处理人不是您，无法执行此操作")
+		result.Reason = "当前处理人不是您，无法执行此操作"
 		return result
 	}
 
@@ -135,15 +143,24 @@ func processSingleForm(formID int64, action string, userID int64, userRole, user
 	}
 	defer tx.Rollback()
 
+	var nextHandlerID int64
+	if action == "process" {
+		nextHandlerID = getHandlerUserID("reviewer")
+	} else if action == "review" {
+		nextHandlerID = 0
+	} else if action == "return" {
+		nextHandlerID = getFormCreatorID(formID)
+	}
+
 	if action == "return" {
 		_, err = tx.Exec(
-			"UPDATE witness_sampling_forms SET status=?, current_handler_role=?, return_reason=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-			afterStatus, nextHandlerRole, returnReason, formID,
+			"UPDATE witness_sampling_forms SET status=?, current_handler_role=?, current_handler_id=?, return_reason=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+			afterStatus, nextHandlerRole, nextHandlerID, returnReason, formID,
 		)
 	} else {
 		_, err = tx.Exec(
-			"UPDATE witness_sampling_forms SET status=?, current_handler_role=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-			afterStatus, nextHandlerRole, formID,
+			"UPDATE witness_sampling_forms SET status=?, current_handler_role=?, current_handler_id=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+			afterStatus, nextHandlerRole, nextHandlerID, formID,
 		)
 	}
 	if err != nil {

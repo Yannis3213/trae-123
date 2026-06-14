@@ -13,6 +13,9 @@
         <div v-if="getFromTo(item)" class="timeline-detail">
           {{ getFromTo(item) }}
         </div>
+        <div v-if="isCorrectionAction(item)" class="timeline-correction">
+          补正动作
+        </div>
         <div v-if="hasFailure(item)" class="timeline-fail">
           失败原因：{{ getFailure(item) }}
         </div>
@@ -81,4 +84,26 @@ const getFailure = (item: DisplayItem) => {
   }
   return ''
 }
+
+const isCorrectionAction = (item: DisplayItem) => {
+  if (isProcessingRecord(item)) {
+    return item.from_status === 'returned' || item.action === 'submit' && item.from_status === 'returned'
+  }
+  if (isAuditLog(item)) {
+    return item.before_status === 'returned' && item.after_status !== 'returned'
+  }
+  return false
+}
 </script>
+
+<style scoped>
+.timeline-correction {
+  display: inline-block;
+  background: var(--warning);
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  margin-top: 4px;
+}
+</style>

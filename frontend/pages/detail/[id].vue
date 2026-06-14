@@ -5,6 +5,8 @@
       <span class="detail-title">{{ formData?.form_no || '加载中...' }}</span>
       <span v-if="formData" :class="['badge', `badge-${formData.status}`]">{{ statusDisplay(formData.status) }}</span>
       <OverdueTag v-if="formData?.overdue_level" :level="formData.overdue_level" />
+      <span v-if="formData?.current_handler_name" class="handler-badge">当前处理人: {{ formData.current_handler_name }}</span>
+      <span v-if="formData?.overdue_responsible" class="overdue-responsible-badge">逾期责任人: {{ formData.overdue_responsible }}</span>
     </div>
 
     <div v-if="formData?.status === 'returned' && formData.return_reason" style="padding: 16px 24px 0">
@@ -496,3 +498,24 @@ onMounted(() => {
   loadAuditLogs()
 })
 </script>
+
+<style scoped>
+.handler-badge {
+  background: var(--primary);
+  color: #fff;
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  margin-left: 8px;
+}
+.overdue-responsible-badge {
+  background: var(--danger);
+  color: #fff;
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  margin-left: 8px;
+}
+</style>

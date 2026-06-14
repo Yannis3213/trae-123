@@ -16,15 +16,16 @@
           <th>状态</th>
           <th>逾期状态</th>
           <th>当前处理人</th>
+          <th>逾期责任人</th>
           <th>操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-if="loading">
-          <td colspan="10" class="loading">加载中...</td>
+          <td colspan="11" class="loading">加载中...</td>
         </tr>
         <tr v-else-if="forms.length === 0">
-          <td colspan="10" class="empty-state">暂无数据</td>
+          <td colspan="11" class="empty-state">暂无数据</td>
         </tr>
         <tr v-for="form in forms" :key="form.id">
           <td>
@@ -48,6 +49,10 @@
             <OverdueTag v-if="form.overdue_level" :level="form.overdue_level" />
           </td>
           <td>{{ handlerDisplay(form) }}</td>
+          <td>
+            <span v-if="form.overdue_responsible" class="overdue-responsible">{{ form.overdue_responsible }}</span>
+            <span v-else>-</span>
+          </td>
           <td>
             <FormAction
               :form="form"
@@ -78,6 +83,7 @@ const emit = defineEmits<{
 const statusDisplay = (status: FormStatus) => STATUS_DISPLAY[status] || status
 
 const handlerDisplay = (form: WitnessSamplingForm) => {
+  if (form.current_handler_name) return form.current_handler_name
   if (!form.current_handler_role) return '无'
   return (ROLE_DISPLAY as Record<string, string>)[form.current_handler_role] || form.current_handler_role
 }
@@ -105,3 +111,10 @@ const toggleSelect = (id: number) => {
   emit('update:selectedIds', current)
 }
 </script>
+
+<style scoped>
+.overdue-responsible {
+  color: var(--danger);
+  font-weight: 500;
+}
+</style>

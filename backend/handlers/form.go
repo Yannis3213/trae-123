@@ -124,6 +124,8 @@ func GetForms(c *fiber.Ctx) error {
 			})
 		}
 		f.OverdueLevel = models.CalculateOverdueLevel(f.Deadline)
+		f.CurrentHandlerName = getHandlerName(f.CurrentHandlerID)
+		f.OverdueResponsible = models.GetOverdueResponsible(f)
 		forms = append(forms, f)
 	}
 
@@ -200,6 +202,8 @@ func GetForm(c *fiber.Ctx) error {
 		ReportRecoveries:     []models.ReportRecovery{},
 		ProcessingRecords:    []models.ProcessingRecord{},
 	}
+	detail.CurrentHandlerName = getHandlerName(f.CurrentHandlerID)
+	detail.OverdueResponsible = models.GetOverdueResponsible(f)
 
 	mwRows, err := database.DB.Query(
 		"SELECT id, form_id, witness_method, witness_result, witness_person, witness_date, description, created_at FROM material_witnesses WHERE form_id = ? ORDER BY id",
@@ -659,6 +663,7 @@ func SubmitForm(c *fiber.Ctx) error {
 
 	beforeStatus := form.Status
 	afterStatus := "pending_supervisor"
+	supervisorID := getHandlerUserID("supervisor")
 
 	tx, err := database.DB.Begin()
 	if err != nil {
@@ -670,8 +675,8 @@ func SubmitForm(c *fiber.Ctx) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		"UPDATE witness_sampling_forms SET status=?, current_handler_role='supervisor', version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-		afterStatus, id,
+		"UPDATE witness_sampling_forms SET status=?, current_handler_role='supervisor', current_handler_id=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+		afterStatus, supervisorID, id,
 	)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
@@ -726,8 +731,8 @@ func ProcessForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version)
+		"SELECT id, status, version, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
@@ -740,6 +745,14 @@ func ProcessForm(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
 			Error: "当前角色无权执行此操作",
 			Code:  "ROLE_DENIED",
+		})
+	}
+
+	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
+		createAuditLog(id, "process", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("当前处理人不是您，当前处理人ID: %d", form.CurrentHandlerID))
+		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+			Error: "当前处理人不是您，无法执行此操作",
+			Code:  "HANDLER_MISMATCH",
 		})
 	}
 
@@ -761,6 +774,7 @@ func ProcessForm(c *fiber.Ctx) error {
 
 	beforeStatus := form.Status
 	afterStatus := "pending_reviewer"
+	reviewerID := getHandlerUserID("reviewer")
 
 	tx, err := database.DB.Begin()
 	if err != nil {
@@ -772,8 +786,8 @@ func ProcessForm(c *fiber.Ctx) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		"UPDATE witness_sampling_forms SET status=?, current_handler_role='reviewer', version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-		afterStatus, id,
+		"UPDATE witness_sampling_forms SET status=?, current_handler_role='reviewer', current_handler_id=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+		afterStatus, reviewerID, id,
 	)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
@@ -828,8 +842,8 @@ func ReviewForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version)
+		"SELECT id, status, version, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
@@ -842,6 +856,14 @@ func ReviewForm(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
 			Error: "当前角色无权执行此操作",
 			Code:  "ROLE_DENIED",
+		})
+	}
+
+	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
+		createAuditLog(id, "review", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("当前处理人不是您，当前处理人ID: %d", form.CurrentHandlerID))
+		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+			Error: "当前处理人不是您，无法执行此操作",
+			Code:  "HANDLER_MISMATCH",
 		})
 	}
 
@@ -874,7 +896,7 @@ func ReviewForm(c *fiber.Ctx) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		"UPDATE witness_sampling_forms SET status=?, current_handler_role='', version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+		"UPDATE witness_sampling_forms SET status=?, current_handler_role='', current_handler_id=0, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
 		afterStatus, id,
 	)
 	if err != nil {
@@ -930,8 +952,8 @@ func ReturnForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version)
+		"SELECT id, status, version, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
@@ -966,6 +988,14 @@ func ReturnForm(c *fiber.Ctx) error {
 		}
 	}
 
+	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
+		createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("当前处理人不是您，当前处理人ID: %d", form.CurrentHandlerID))
+		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+			Error: "当前处理人不是您，无法执行此操作",
+			Code:  "HANDLER_MISMATCH",
+		})
+	}
+
 	if req.Version != form.Version {
 		createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
 		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
@@ -976,6 +1006,7 @@ func ReturnForm(c *fiber.Ctx) error {
 
 	beforeStatus := form.Status
 	afterStatus := "returned"
+	creatorID := getFormCreatorID(id)
 
 	tx, err := database.DB.Begin()
 	if err != nil {
@@ -987,8 +1018,8 @@ func ReturnForm(c *fiber.Ctx) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		"UPDATE witness_sampling_forms SET status=?, current_handler_role='registrar', return_reason=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-		afterStatus, req.ReturnReason, id,
+		"UPDATE witness_sampling_forms SET status=?, current_handler_role='registrar', current_handler_id=?, return_reason=?, version=version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+		afterStatus, creatorID, req.ReturnReason, id,
 	)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
@@ -1025,4 +1056,34 @@ func createAuditLog(formID int64, action, beforeStatus, afterStatus string, oper
 		"INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		formID, action, beforeStatus, afterStatus, operatorID, operatorName, operatorRole, detail, failureReason,
 	)
+}
+
+func getHandlerUserID(role string) int64 {
+	var userID int64
+	err := database.DB.QueryRow("SELECT id FROM users WHERE role = ? LIMIT 1", role).Scan(&userID)
+	if err != nil {
+		return 0
+	}
+	return userID
+}
+
+func getHandlerName(userID int64) string {
+	if userID == 0 {
+		return ""
+	}
+	var name string
+	err := database.DB.QueryRow("SELECT display_name FROM users WHERE id = ?", userID).Scan(&name)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+func getFormCreatorID(formID int64) int64 {
+	var creatorID int64
+	err := database.DB.QueryRow("SELECT created_by FROM witness_sampling_forms WHERE id = ?", formID).Scan(&creatorID)
+	if err != nil {
+		return 0
+	}
+	return creatorID
 }

@@ -30,6 +30,8 @@ type WitnessSamplingForm struct {
 	CreatedAt          string `json:"created_at"`
 	UpdatedAt          string `json:"updated_at"`
 	OverdueLevel       string `json:"overdue_level,omitempty"`
+	CurrentHandlerName string `json:"current_handler_name,omitempty"`
+	OverdueResponsible string `json:"overdue_responsible,omitempty"`
 }
 
 type MaterialWitness struct {
@@ -184,6 +186,7 @@ type BatchProcessRequest struct {
 
 type BatchResultItem struct {
 	FormID  int64  `json:"form_id"`
+	FormNo  string `json:"form_no,omitempty"`
 	Success bool   `json:"success"`
 	Reason  string `json:"reason,omitempty"`
 }
@@ -266,4 +269,18 @@ func CurrentHandlerRoleDisplayName(role string) string {
 	default:
 		return role
 	}
+}
+
+func GetOverdueResponsible(form WitnessSamplingForm) string {
+	if form.OverdueLevel == "normal" || form.OverdueLevel == "" {
+		return ""
+	}
+	if form.Status == "archived" {
+		return ""
+	}
+	handlerName := CurrentHandlerRoleDisplayName(form.CurrentHandlerRole)
+	if handlerName == "无" {
+		handlerName = "创建人"
+	}
+	return handlerName
 }

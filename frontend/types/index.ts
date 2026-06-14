@@ -29,6 +29,8 @@ export interface WitnessSamplingForm {
   created_at: string
   updated_at: string
   overdue_level?: OverdueLevel
+  current_handler_name?: string
+  overdue_responsible?: string
   material_witnesses?: MaterialWitness[]
   testing_registrations?: TestingRegistration[]
   report_recoveries?: ReportRecovery[]
@@ -98,6 +100,7 @@ export interface AuditLog {
 
 export interface BatchResult {
   form_id: number
+  form_no?: string
   success: boolean
   reason?: string
 }
@@ -159,6 +162,7 @@ export const ERROR_CODE_MESSAGES: Record<string, string> = {
   VERSION_CONFLICT: '数据已被他人修改，请刷新后重试',
   MISSING_EVIDENCE: '缺少必要的见证材料信息',
   OVERDUE_BLOCKED: '逾期见证取样单需逐条处理',
+  HANDLER_MISMATCH: '当前处理人不是您，无法执行此操作',
   NOT_FOUND: '见证取样单不存在',
   UNAUTHORIZED: '未登录或登录已过期',
   BAD_REQUEST: '请求格式错误',

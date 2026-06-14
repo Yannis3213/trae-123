@@ -238,11 +238,17 @@ watch(page, () => {
   loadForms()
 })
 
-const handleAction = (payload: { action: string; form: WitnessSamplingForm }) => {
+const handleAction = async (payload: { action: string; form: WitnessSamplingForm }) => {
   const { action, form } = payload
 
   if (action === 'edit') {
-    editForm.value = form
+    try {
+      const detail = await request<any>(`/api/forms/${form.id}`)
+      editForm.value = detail
+    } catch (err: any) {
+      alert(err.message || '加载详情失败')
+      return
+    }
     showCreateModal.value = true
     return
   }

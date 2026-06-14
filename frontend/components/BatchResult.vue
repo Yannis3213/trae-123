@@ -5,7 +5,7 @@
         <span :class="['batch-result-icon', item.success ? 'success' : 'fail']">
           {{ item.success ? '✓' : '✕' }}
         </span>
-        <span>见证取样单 #{{ item.form_id }}</span>
+        <span>{{ item.form_no || `见证取样单 #${item.form_id}` }}</span>
         <span v-if="item.reason" class="batch-result-reason">{{ item.reason }}</span>
       </div>
     </div>
