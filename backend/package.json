@@ -1,0 +1,16 @@
+{
+  "name": "budget-adjustment-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "init-db": "node src/init-db.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.12.0",
+    "better-sqlite3": "^11.3.0",
+    "hono": "^4.6.0",
+    "cors": "^2.8.5"
+  }
+}
