@@ -1,0 +1,392 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+var DB *sql.DB
+
+func Init(dbPath string) error {
+	dir := filepath.Dir(dbPath)
+	if dir != "." {
+		os.MkdirAll(dir, 0755)
+	}
+
+	var err error
+	DB, err = sql.Open("sqlite3", dbPath+"?_foreign_keys=on")
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+
+	DB.SetMaxOpenConns(1)
+
+	if err = createTables(); err != nil {
+		return fmt.Errorf("failed to create tables: %w", err)
+	}
+
+	if err = seedDemoData(); err != nil {
+		return fmt.Errorf("failed to seed demo data: %w", err)
+	}
+
+	log.Println("Database initialized successfully")
+	return nil
+}
+
+func createTables() error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS users (
+			id TEXT PRIMARY KEY,
+			username TEXT UNIQUE NOT NULL,
+			password TEXT NOT NULL,
+			name TEXT NOT NULL,
+			role TEXT NOT NULL,
+			token TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS after_sales_orders (
+			id TEXT PRIMARY KEY,
+			order_no TEXT UNIQUE NOT NULL,
+			live_stream_id TEXT,
+			product_id TEXT,
+			product_name TEXT NOT NULL,
+			buyer_id TEXT,
+			buyer_name TEXT NOT NULL,
+			refund_amount REAL NOT NULL DEFAULT 0,
+			reason TEXT,
+			status TEXT NOT NULL DEFAULT 'pending_accept',
+			current_handler TEXT NOT NULL DEFAULT 'auditor',
+			version INTEGER NOT NULL DEFAULT 1,
+			is_overdue INTEGER NOT NULL DEFAULT 0,
+			deadline_at DATETIME NOT NULL,
+			created_by TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			import_batch_id TEXT
+		)`,
+		`CREATE TABLE IF NOT EXISTS attachments (
+			id TEXT PRIMARY KEY,
+			order_id TEXT NOT NULL,
+			file_name TEXT NOT NULL,
+			file_type TEXT,
+			file_url TEXT NOT NULL,
+			uploaded_by TEXT NOT NULL,
+			uploaded_at DATETIME NOT NULL,
+			FOREIGN KEY (order_id) REFERENCES after_sales_orders(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS process_records (
+			id TEXT PRIMARY KEY,
+			order_id TEXT NOT NULL,
+			action TEXT NOT NULL,
+			from_status TEXT NOT NULL,
+			to_status TEXT NOT NULL,
+			operator_id TEXT NOT NULL,
+			operator_name TEXT NOT NULL,
+			operator_role TEXT NOT NULL,
+			evidence_required TEXT,
+			evidence_provided TEXT,
+			remark TEXT,
+			version INTEGER NOT NULL,
+			created_at DATETIME NOT NULL,
+			FOREIGN KEY (order_id) REFERENCES after_sales_orders(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS audit_notes (
+			id TEXT PRIMARY KEY,
+			order_id TEXT NOT NULL,
+			note_type TEXT NOT NULL,
+			content TEXT NOT NULL,
+			operator_id TEXT NOT NULL,
+			operator_name TEXT NOT NULL,
+			created_at DATETIME NOT NULL,
+			FOREIGN KEY (order_id) REFERENCES after_sales_orders(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS exception_reasons (
+			id TEXT PRIMARY KEY,
+			order_id TEXT NOT NULL,
+			reason_code TEXT NOT NULL,
+			description TEXT NOT NULL,
+			detail TEXT NOT NULL,
+			resolved INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL,
+			resolved_at DATETIME,
+			FOREIGN KEY (order_id) REFERENCES after_sales_orders(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS import_batches (
+			id TEXT PRIMARY KEY,
+			batch_no TEXT UNIQUE NOT NULL,
+			source TEXT NOT NULL,
+			total_count INTEGER NOT NULL DEFAULT 0,
+			success_count INTEGER NOT NULL DEFAULT 0,
+			failed_count INTEGER NOT NULL DEFAULT 0,
+			import_by TEXT NOT NULL,
+			import_at DATETIME NOT NULL,
+			remark TEXT
+		)`,
+		`CREATE TABLE IF NOT EXISTS import_batch_results (
+			id TEXT PRIMARY KEY,
+			batch_id TEXT NOT NULL,
+			order_no TEXT NOT NULL,
+			success INTEGER NOT NULL,
+			error_code TEXT,
+			error_message TEXT,
+			FOREIGN KEY (batch_id) REFERENCES import_batches(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS batch_audit_log (
+			id TEXT PRIMARY KEY,
+			action TEXT NOT NULL,
+			operator_id TEXT NOT NULL,
+			operator_name TEXT NOT NULL,
+			total_count INTEGER NOT NULL DEFAULT 0,
+			success_count INTEGER NOT NULL DEFAULT 0,
+			failed_count INTEGER NOT NULL DEFAULT 0,
+			remark TEXT,
+			created_at DATETIME NOT NULL
+		)`,
+	}
+
+	for _, stmt := range statements {
+		if _, err := DB.Exec(stmt); err != nil {
+			return fmt.Errorf("failed to execute statement: %w\nStatement: %s", err, stmt)
+		}
+	}
+
+	return nil
+}
+
+func seedDemoData() error {
+	var userCount int
+	DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&userCount)
+	if userCount > 0 {
+		return nil
+	}
+
+	now := time.Now()
+
+	demoUsers := []struct {
+		ID       string
+		Username string
+		Password string
+		Name     string
+		Role     string
+		Token    string
+	}{
+		{"u_registrar", "registrar", "123456", "张登记", "registrar", "token_registrar_demo"},
+		{"u_auditor", "auditor", "123456", "李审核", "auditor", "token_auditor_demo"},
+		{"u_reviewer", "reviewer", "123456", "王复核", "reviewer", "token_reviewer_demo"},
+		{"u_admin", "admin", "123456", "赵管理", "admin", "token_admin_demo"},
+	}
+
+	for _, u := range demoUsers {
+		_, err := DB.Exec(
+			"INSERT INTO users (id, username, password, name, role, token) VALUES (?, ?, ?, ?, ?, ?)",
+			u.ID, u.Username, u.Password, u.Name, u.Role, u.Token,
+		)
+		if err != nil {
+			return err
+		}
+	}
+
+	var orderCount int
+	DB.QueryRow("SELECT COUNT(*) FROM after_sales_orders").Scan(&orderCount)
+	if orderCount > 0 {
+		return nil
+	}
+
+	demoOrders := []struct {
+		ID           string
+		OrderNo      string
+		LiveStreamID string
+		ProductID    string
+		ProductName  string
+		BuyerID      string
+		BuyerName    string
+		RefundAmount float64
+		Reason       string
+		Status       string
+		Handler      string
+		Deadline     time.Time
+		CreatedBy    string
+		CreatedAt    time.Time
+	}{
+		{
+			"o_normal_flow", "AS20250101001", "LIVE20250101", "P001",
+			"直播间专属限量款口红", "B1001", "张三", 199.00,
+			"商品与直播描述不符，颜色偏差较大",
+			"pending_accept", "auditor",
+			now.Add(24 * time.Hour),
+			"u_registrar", now.Add(-2 * time.Hour),
+		},
+		{
+			"o_missing_evidence", "AS20250101002", "LIVE20250101", "P002",
+			"达人推荐精华液套装", "B1002", "李四", 599.00,
+			"收到货时包装破损，商品漏液（缺少照片证据）",
+			"accepted", "auditor",
+			now.Add(12 * time.Hour),
+			"u_registrar", now.Add(-5 * time.Hour),
+		},
+		{
+			"o_overdue", "AS20250101003", "LIVE20250102", "P003",
+			"618直播间秒杀款手机", "B1003", "王五", 2999.00,
+			"收到手机后发现屏幕有划痕",
+			"pending_accept", "auditor",
+			now.Add(-2 * time.Hour),
+			"u_registrar", now.Add(-48 * time.Hour),
+		},
+		{
+			"o_status_conflict", "AS20250101004", "LIVE20250102", "P004",
+			"直播间推荐护肤套装", "B1004", "赵六", 399.00,
+			"护肤品过敏（已退回补正，存在状态冲突风险）",
+			"returned", "registrar",
+			now.Add(6 * time.Hour),
+			"u_registrar", now.Add(-8 * time.Hour),
+		},
+		{
+			"o_pending_review", "AS20250101005", "LIVE20250103", "P005",
+			"直播专属服饰套装", "B1005", "孙七", 459.00,
+			"尺码不合适，已核验完成待复核",
+			"pending_review", "reviewer",
+			now.Add(36 * time.Hour),
+			"u_registrar", now.Add(-20 * time.Hour),
+		},
+		{
+			"o_review_passed", "AS20250101006", "LIVE20250103", "P006",
+			"直播间数码配件", "B1006", "周八", 129.00,
+			"配件型号不符，已验收通过",
+			"review_passed", "reviewer",
+			now.Add(72 * time.Hour),
+			"u_registrar", now.Add(-30 * time.Hour),
+		},
+	}
+
+	for _, o := range demoOrders {
+		isOverdue := 0
+		if o.Deadline.Before(now) {
+			isOverdue = 1
+		}
+		_, err := DB.Exec(`
+			INSERT INTO after_sales_orders
+			(id, order_no, live_stream_id, product_id, product_name, buyer_id, buyer_name,
+			 refund_amount, reason, status, current_handler, version, is_overdue,
+			 deadline_at, created_by, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`,
+			o.ID, o.OrderNo, o.LiveStreamID, o.ProductID, o.ProductName,
+			o.BuyerID, o.BuyerName, o.RefundAmount, o.Reason,
+			o.Status, o.Handler, 1, isOverdue,
+			o.Deadline, o.CreatedBy, o.CreatedAt, o.CreatedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to insert order %s: %w", o.OrderNo, err)
+		}
+	}
+
+	exceptions := []struct {
+		ID          string
+		OrderID     string
+		ReasonCode  string
+		Description string
+		Detail      string
+		Resolved    int
+		CreatedAt   time.Time
+	}{
+		{
+			"e_overdue_1", "o_overdue", "overdue",
+			"售后处理单已超期未处理",
+			"截止时间为" + now.Add(-2*time.Hour).Format("2006-01-02 15:04:05") + "，已超期2小时",
+			0, now.Add(-30 * time.Minute),
+		},
+		{
+			"e_status_1", "o_status_conflict", "status_conflict",
+			"状态回退可能导致流程冲突",
+			"该单从 processing 退回至 returned，需补正后重新提交",
+			0, now.Add(-4 * time.Hour),
+		},
+	}
+
+	for _, e := range exceptions {
+		_, err := DB.Exec(`
+			INSERT INTO exception_reasons (id, order_id, reason_code, description, detail, resolved, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`, e.ID, e.OrderID, e.ReasonCode, e.Description, e.Detail, e.Resolved, e.CreatedAt)
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err := DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_review_1", "o_pending_review",
+		"核验通过", "pending_accept", "pending_review",
+		"u_auditor", "李审核", "auditor",
+		`["refund_application","proof_of_purchase","product_photo"]`,
+		`["refund_application","proof_of_purchase","product_photo"]`,
+		"已核验退货申请、购买凭证和商品照片，提交复核",
+		2, now.Add(-10*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_passed_1", "o_review_passed",
+		"验收通过", "pending_review", "review_passed",
+		"u_reviewer", "王复核", "reviewer",
+		`["refund_application","return_shipping"]`,
+		`["refund_application","return_shipping"]`,
+		"复核验证退货物流凭证无误，验收通过",
+		2, now.Add(-25*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_return_1", "o_status_conflict",
+		"退回补正", "processing", "returned",
+		"u_auditor", "李审核", "auditor",
+		`["refund_application","product_photo"]`,
+		`["refund_application"]`,
+		"缺少商品破损照片证据，退回补正",
+		2, now.Add(-4*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = DB.Exec(`
+		INSERT INTO process_records
+		(id, order_id, action, from_status, to_status, operator_id, operator_name, operator_role,
+		 evidence_required, evidence_provided, remark, version, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		"pr_accept_1", "o_missing_evidence",
+		"接单", "pending_accept", "accepted",
+		"u_auditor", "李审核", "auditor",
+		`[]`, `[]`, "已接单，开始核验",
+		2, now.Add(-3*time.Hour),
+	)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
