@@ -197,6 +197,72 @@ curl -s -X POST "$BASE_URL/api/orders/batch-process" \
     }' | python3 -m json.tool 2>/dev/null
 
 echo ""
+echo "[测试 12-2] 批量处理完整字段示例 - manager 批量复核"
+echo "----------------------------------------"
+
+echo "注意：以下为请求体示例，包含所有可选字段"
+cat <<'EOF'
+POST /api/orders/batch-process
+{
+  "actions": [
+    {
+      "order_id": 1,
+      "current_version": 1,
+      "action": "dispatch",
+      "correction_reason": "批量派发补正原因",
+      "has_evidence": true
+    },
+    {
+      "order_id": 2,
+      "current_version": 3,
+      "action": "review",
+      "result": "复核通过",
+      "audit_remark": "批量复核审计备注",
+      "has_evidence": true
+    },
+    {
+      "order_id": 3,
+      "current_version": 2,
+      "action": "process",
+      "result": "批量处理完成",
+      "evidence_note": "异常原因说明",
+      "has_evidence": true
+    }
+  ]
+}
+
+返回格式：
+{
+  "total": 3,
+  "success_count": 2,
+  "failure_count": 1,
+  "results": [
+    {
+      "order_id": 1,
+      "order_no": "INSP-2026-0601",
+      "success": true,
+      "message": "处理成功",
+      "error_code": null
+    },
+    {
+      "order_id": 2,
+      "order_no": "INSP-2026-0602",
+      "success": false,
+      "message": "版本冲突：当前版本4，提交版本3",
+      "error_code": "VERSION_CONFLICT"
+    },
+    {
+      "order_id": 3,
+      "order_no": "INSP-2026-0603",
+      "success": true,
+      "message": "处理成功",
+      "error_code": null
+    }
+  ]
+}
+EOF
+
+echo ""
 echo "[测试 13] 车间主任退回补正 - 不能退回自己处理的单据 (应该失败)"
 echo "----------------------------------------"
 

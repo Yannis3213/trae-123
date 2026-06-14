@@ -233,7 +233,7 @@ pub async fn process_order(
     let new_version = order.current_version + 1;
     let next_handler_val = Some(next_handler.as_str());
 
-    sqlx::query_unchecked!(
+    let update_result = sqlx::query_unchecked!(
         r#"
         UPDATE inspection_orders 
         SET status = ?, current_version = ?, current_handler = ?, updated_at = CURRENT_TIMESTAMP
@@ -247,6 +247,12 @@ pub async fn process_order(
     )
     .execute(&mut *tx)
     .await?;
+
+    if update_result.rows_affected() == 0 {
+        return Err(AppError::StatusConflict(format!(
+            "单据{}状态已变更，请刷新后重试", req.order_id
+        )));
+    }
 
     let status_from_val = Some(status_from.as_str());
     let has_evidence_val = req.has_evidence.unwrap_or(false) as i32;
@@ -452,7 +458,7 @@ async fn process_single_in_tx(
     let new_version = order.current_version + 1;
     let next_handler_val = Some(next_handler.as_str());
 
-    sqlx::query_unchecked!(
+    let update_result = sqlx::query_unchecked!(
         r#"
         UPDATE inspection_orders 
         SET status = ?, current_version = ?, current_handler = ?, updated_at = CURRENT_TIMESTAMP
@@ -467,16 +473,22 @@ async fn process_single_in_tx(
     .execute(&mut *tx)
     .await?;
 
+    if update_result.rows_affected() == 0 {
+        return Err(AppError::StatusConflict(format!(
+            "单据{}状态已变更，请刷新后重试", req.order_id
+        )));
+    }
+
     let status_from_val = Some(status_from.as_str());
     let has_evidence_val = req.has_evidence.unwrap_or(false) as i32;
 
-    sqlx::query_unchecked!(
+    let record_id = sqlx::query_unchecked!(
         r#"
         INSERT INTO processing_records 
         (order_id, order_version, action, status_from, status_to, handler_role, 
         handler_username, handler_name, result, return_reason, correction_reason, audit_remark, 
-        evidence_required, has_evidence)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        evidence_required, has_evidence, abnormal_reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
         req.order_id,
         new_version,
@@ -492,9 +504,11 @@ async fn process_single_in_tx(
         req.audit_remark,
         evidence_required,
         has_evidence_val,
+        req.evidence_note,
     )
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .last_insert_rowid();
 
     tx.commit().await?;
     Ok(())

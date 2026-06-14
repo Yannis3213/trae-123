@@ -14,6 +14,8 @@ export class BatchProcessModal extends LitElement {
   @state() result: BatchProcessResponse | null = null;
   @state() error = '';
   @state() correctionReason = '';
+  @state() auditRemark = '';
+  @state() evidenceNote = '';
 
   static styles = css`
     :host { display: block; }
@@ -104,17 +106,13 @@ export class BatchProcessModal extends LitElement {
         action: this.selectedAction,
         correction_reason: this.correctionReason || undefined,
         result: actionInfo?.needsCorrection ? undefined : '批量处理完成',
+        audit_remark: this.auditRemark || undefined,
+        evidence_note: this.evidenceNote || undefined,
         has_evidence: true,
       }));
 
       this.result = await api.batchProcess({ actions });
 
-      if (this.result.success_count > 0) {
-        this.dispatchEvent(new CustomEvent('success', {
-          bubbles: true,
-          composed: true,
-        }));
-      }
     } catch (err: any) {
       this.error = err.message || '批量处理失败';
     } finally {
@@ -123,10 +121,25 @@ export class BatchProcessModal extends LitElement {
   }
 
   handleClose() {
+    if (this.result && this.result.success_count > 0) {
+      this.dispatchEvent(new CustomEvent('success', {
+        bubbles: true,
+        composed: true,
+      }));
+    }
     this.dispatchEvent(new CustomEvent('close', {
       bubbles: true,
       composed: true,
     }));
+  }
+
+  handleContinue() {
+    this.result = null;
+    this.selectedAction = '';
+    this.correctionReason = '';
+    this.auditRemark = '';
+    this.evidenceNote = '';
+    this.error = '';
   }
 
   handleOverlayClick(e: MouseEvent) {
@@ -213,6 +226,40 @@ export class BatchProcessModal extends LitElement {
                       : ''
                     }
 
+                    ${this.selectedAction && this.user.role === 'manager'
+                      ? html`
+                          <div class="form-group">
+                            <label class="form-label">
+                              审计备注
+                            </label>
+                            <textarea
+                              class="form-textarea"
+                              .value=${this.auditRemark}
+                              @input=${(e: any) => (this.auditRemark = e.target.value)}
+                              placeholder="请填写审计备注（可选）"
+                            ></textarea>
+                          </div>
+                        `
+                      : ''
+                    }
+
+                    ${this.selectedAction && this.user.role === 'foreman'
+                      ? html`
+                          <div class="form-group">
+                            <label class="form-label">
+                              异常原因/证据说明
+                            </label>
+                            <textarea
+                              class="form-textarea"
+                              .value=${this.evidenceNote}
+                              @input=${(e: any) => (this.evidenceNote = e.target.value)}
+                              placeholder="请填写异常原因或证据说明（可选）"
+                            ></textarea>
+                          </div>
+                        `
+                      : ''
+                    }
+
                     ${this.selectedAction
                       ? html`
                           <div class="alert alert-info" style="margin-bottom: 16px;">
@@ -263,7 +310,7 @@ export class BatchProcessModal extends LitElement {
           <div class="card-footer flex justify-end gap-2">
             ${this.result
               ? html`
-                  <button class="btn btn-secondary" @click=${() => (this.result = null)}>
+                  <button class="btn btn-secondary" @click=${this.handleContinue}>
                     继续处理
                   </button>
                   <button class="btn btn-primary" @click=${this.handleClose}>
