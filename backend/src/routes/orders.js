@@ -46,10 +46,19 @@ export default async function orderRoutes(fastify) {
 
     const orders = db.prepare(sql).all(...params);
 
+    const latestExceptionStmt = db.prepare(`
+      SELECT * FROM exception_logs
+      WHERE order_id = ?
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1
+    `);
+
     const result = orders.map(order => {
       const deadlineInfo = checkDeadlineStatus(order);
       const evidenceInfo = checkEvidenceCompletion(order);
       const timeoutInfo = getTimeoutResponsible(order);
+      const latestEx = latestExceptionStmt.get(order.id);
+
       return {
         ...order,
         status_label: statusLabel(order.status),
@@ -61,7 +70,14 @@ export default async function orderRoutes(fastify) {
         evidence_message: evidenceInfo.message,
         timeout_responsible: timeoutInfo.responsible,
         timeout_handler_name: timeoutInfo.handler_name,
-        timeout_reason: timeoutInfo.reason
+        timeout_reason: timeoutInfo.reason,
+        latest_exception: latestEx ? {
+          type: latestEx.type,
+          reason: latestEx.reason,
+          operator_name: latestEx.operator_name,
+          timeout_handler_name: latestEx.timeout_handler_name,
+          created_at: latestEx.created_at
+        } : null
       };
     });
 
@@ -393,14 +409,15 @@ export default async function orderRoutes(fastify) {
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
 
     if (action === 'reject' || action === 'return') {
-      const timeoutInfo = getTimeoutResponsible(order);
       const returnReason = remark || '退回补正';
+      const correctionHandlerId = order.created_by;
+      const correctionHandlerName = order.created_by_name;
 
       db.prepare(`
         UPDATE inspection_orders
         SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
         WHERE id = ? AND version = ?
-      `).run(STATUS.DRAFT, order.created_by, order.created_by_name, now, orderId, version);
+      `).run(STATUS.DRAFT, correctionHandlerId, correctionHandlerName, now, orderId, version);
 
       db.prepare(`
         INSERT INTO processing_records (
@@ -417,8 +434,8 @@ export default async function orderRoutes(fastify) {
         orderId,
         operatorId: userId,
         operatorName: roleCheck.user.name,
-        timeoutHandlerId: timeoutInfo.handler_id,
-        timeoutHandlerName: timeoutInfo.handler_name
+        timeoutHandlerId: correctionHandlerId,
+        timeoutHandlerName: correctionHandlerName
       });
 
       if (remark) {
@@ -673,11 +690,21 @@ export default async function orderRoutes(fastify) {
           WHERE id = ?
         `).run(STATUS.PENDING_CONFIRM, managerUser.id, managerUser.name, now, orderId);
       } else {
+        const correctionHandlerId = order.created_by;
+        const correctionHandlerName = order.created_by_name;
         db.prepare(`
           UPDATE inspection_orders
           SET status = ?, current_handler = ?, current_handler_name = ?, version = version + 1, updated_at = ?
           WHERE id = ?
-        `).run(STATUS.DRAFT, order.created_by, order.created_by_name, now, orderId);
+        `).run(STATUS.DRAFT, correctionHandlerId, correctionHandlerName, now, orderId);
+
+        logException('batch_return_for_correction', '批量退回补正', {
+          orderId, batchId,
+          operatorId: userId,
+          operatorName: roleCheck.user.name,
+          timeoutHandlerId: correctionHandlerId,
+          timeoutHandlerName: correctionHandlerName
+        });
       }
 
       const targetStatus = action === 'pass' ? STATUS.PENDING_CONFIRM : STATUS.DRAFT;

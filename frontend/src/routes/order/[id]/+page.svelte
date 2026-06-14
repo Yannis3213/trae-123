@@ -218,6 +218,25 @@
     return user?.role === 'ticket_clerk' && order?.status === 'draft' && order?.current_handler === user.id;
   }
 
+  function getExceptionTypeLabel(type) {
+    const map = {
+      'missing_evidence': '资料缺失',
+      'return_for_correction': '退回补正',
+      'batch_return_for_correction': '批量退回补正',
+      'batch_missing_evidence': '批量资料缺失',
+      'status_conflict': '状态冲突',
+      'version_conflict': '版本冲突',
+      'handler_mismatch': '处理人不匹配',
+      'unauthorized': '越权操作',
+      'batch_overdue': '批量逾期',
+      'batch_status_conflict': '批量状态冲突',
+      'batch_handler_mismatch': '批量处理人不匹配',
+      'batch_version_conflict': '批量版本冲突',
+      'manager_reject': '经理退回复核'
+    };
+    return map[type] || type;
+  }
+
   function getAttachmentTypeName(type) {
     const map = {
       inspection: '设施巡检',
@@ -627,10 +646,17 @@
                   <div class="exception-item">
                     <div class="ex-icon">❌</div>
                     <div class="ex-content">
-                      <div class="ex-type">{ex.type}</div>
+                      <div class="ex-type">{getExceptionTypeLabel(ex.type)}</div>
                       <div class="ex-reason">{ex.reason}</div>
                       <div class="ex-meta text-muted fs-12">
-                        {ex.operator_name ? `操作人：${ex.operator_name} · ` : ''}{ex.created_at}
+                        {#if ex.operator_name}操作人：{ex.operator_name}
+                        <span class="text-muted">·</span>
+                        {/if}
+                        {#if ex.timeout_handler_name}
+                          责任人：{ex.timeout_handler_name}
+                          <span class="text-muted">·</span>
+                        {/if}
+                        {ex.created_at}
                       </div>
                     </div>
                   </div>

@@ -300,7 +300,14 @@
                       <div class="timeout-indicator">🔴 已超时</div>
                     {/if}
                   </td>
-                  <td>{order.current_handler_name}</td>
+                  <td>
+                    {order.current_handler_name}
+                    {#if order.latest_exception && order.status === 'draft'}
+                      <div class="exception-badge" title="{order.latest_exception.reason}">
+                        ⚠️ 需补正 · {order.latest_exception.timeout_handler_name}
+                      </div>
+                    {/if}
+                  </td>
                   <td>
                     <div class="evidence-summary">
                       <span class="evi-item" title="设施巡检证据">
