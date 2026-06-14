@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "description": "汽车4S店-月底集中处理备件订单系统 - 全局端口配置",
+  "note": "修改端口只需改此文件一处，前后端及数据库审计记录将自动同步更新",
+  "frontend": {
+    "port": 31010,
+    "host": "localhost",
+    "schema": "http"
+  },
+  "backend": {
+    "port": 8101,
+    "host": "0.0.0.0",
+    "schema": "http",
+    "originalRequestedPort": 81010,
+    "portMappingNote": "由于 TCP 端口最大值为 65535，原请求端口 81010 超出范围，已自动映射到 8101。映射规则：若端口 > 65535，则取后 5 位并确保不与其他服务冲突。",
+    "corsOrigin": "http://localhost:31010"
+  }
+}

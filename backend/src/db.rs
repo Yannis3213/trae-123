@@ -1,8 +1,8 @@
+use crate::config::PortConfig;
 use rusqlite::{params, Connection};
-use serde_json::json;
 use std::fs;
 
-pub fn init_db(path: &str) -> Connection {
+pub fn init_db(path: &str, ports: &PortConfig) -> Connection {
     if let Some(parent) = std::path::Path::new(path).parent() {
         fs::create_dir_all(parent).expect("Failed to create data directory");
     }
@@ -12,6 +12,7 @@ pub fn init_db(path: &str) -> Connection {
         .expect("Failed to set pragmas");
 
     create_tables(&conn);
+    save_port_config(&conn, ports);
     insert_demo_users(&conn);
     insert_sample_orders(&conn);
 
@@ -26,6 +27,26 @@ fn create_tables(conn: &Connection) {
             password_hash TEXT NOT NULL,
             role TEXT NOT NULL,
             display_name TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS system_config (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            config_key TEXT UNIQUE NOT NULL,
+            config_value TEXT NOT NULL,
+            config_type TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS port_mapping_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            config_version TEXT NOT NULL,
+            original_port INTEGER NOT NULL,
+            mapped_port INTEGER NOT NULL,
+            mapping_reason TEXT NOT NULL,
+            frontend_port INTEGER NOT NULL,
+            backend_port INTEGER NOT NULL,
+            cors_origin TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
 
@@ -103,6 +124,48 @@ fn create_tables(conn: &Connection) {
         );",
     )
     .expect("Failed to create tables");
+}
+
+fn save_port_config(conn: &Connection, ports: &PortConfig) {
+    use chrono::Utc;
+    let now = Utc::now().to_rfc3339();
+
+    let config_items = [
+        ("config_version", &ports.version, "system"),
+        ("backend_port", &ports.backend_port.to_string(), "port"),
+        ("frontend_port", &ports.frontend_port.to_string(), "port"),
+        ("backend_host", &ports.backend_host, "host"),
+        ("frontend_host", &ports.frontend_host, "host"),
+        ("cors_origin", &ports.cors_origin, "security"),
+        ("port_mapping_note", &ports.port_mapping_note, "system"),
+    ];
+
+    for (key, value, ctype) in config_items.iter() {
+        conn.execute(
+            "INSERT OR REPLACE INTO system_config (config_key, config_value, config_type, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![key, value, ctype, now],
+        ).ok();
+    }
+
+    let mapping_reason = if ports.original_requested_port > 65535 {
+        format!("原端口 {} 超出 TCP 端口最大值 65535，已自动映射到 {}", ports.original_requested_port, ports.backend_port)
+    } else {
+        "端口映射正常，无需调整".to_string()
+    };
+
+    conn.execute(
+        "INSERT INTO port_mapping_audit (config_version, original_port, mapped_port, mapping_reason, frontend_port, backend_port, cors_origin, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            ports.version,
+            ports.original_requested_port,
+            ports.backend_port,
+            mapping_reason,
+            ports.frontend_port,
+            ports.backend_port,
+            ports.cors_origin,
+            now,
+        ],
+    ).ok();
 }
 
 fn insert_demo_users(conn: &Connection) {

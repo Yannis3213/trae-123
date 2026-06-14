@@ -1,5 +1,9 @@
-export const BACKEND_PORT = 8101
-export const FRONTEND_PORT = 31010
-export const BACKEND_HOST = 'localhost'
-export const BACKEND_URL = `http://${BACKEND_HOST}:${BACKEND_PORT}`
-export const FRONTEND_URL = `http://${BACKEND_HOST}:${FRONTEND_PORT}`
+const BACKEND_PORT = Number(import.meta.env.VITE_BACKEND_PORT)
+const FRONTEND_PORT = Number(import.meta.env.VITE_FRONTEND_PORT)
+const BACKEND_HOST = import.meta.env.VITE_BACKEND_HOST
+const BACKEND_SCHEMA = import.meta.env.VITE_BACKEND_SCHEMA
+
+export const BACKEND_URL = `${BACKEND_SCHEMA}://${BACKEND_HOST}:${BACKEND_PORT}`
+export const FRONTEND_URL = `${BACKEND_SCHEMA}://${BACKEND_HOST}:${FRONTEND_PORT}`
+
+export { BACKEND_PORT, FRONTEND_PORT, BACKEND_HOST, BACKEND_SCHEMA }

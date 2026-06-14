@@ -1,4 +1,5 @@
 mod auth;
+mod config;
 mod db;
 mod error;
 mod handlers;
@@ -8,25 +9,33 @@ use auth::AppState;
 use axum::http::Method;
 use axum::routing::{get, post, put};
 use axum::Router;
+use config::PortConfig;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tower_http::cors::{Any, CorsLayer};
 use axum::http::HeaderValue;
 
-const BACKEND_PORT: u16 = 8101;
-const FRONTEND_PORT: u16 = 31010;
-const FRONTEND_ORIGIN: &str = "http://localhost:31010";
-
 #[tokio::main]
 async fn main() {
-    let conn = db::init_db("./data/spare_parts.db");
+    let ports = PortConfig::load();
+
+    println!("=== 端口配置 (来源: ports-config.json v{}) ===", ports.version);
+    println!("前端: {}", ports.frontend_url());
+    println!("后端: {} (监听 {})", ports.backend_url(), ports.bind_addr());
+    println!("CORS 白名单: {}", ports.cors_origin);
+    if ports.original_requested_port > 65535 {
+        println!("端口映射: {} -> {} ({})", ports.original_requested_port, ports.backend_port, ports.port_mapping_note);
+    }
+
+    let conn = db::init_db("./data/spare_parts.db", &ports);
+
     let state = AppState {
         tokens: Arc::new(Mutex::new(HashMap::new())),
         db: Arc::new(Mutex::new(conn)),
     };
 
     let cors = CorsLayer::new()
-        .allow_origin(FRONTEND_ORIGIN.parse::<HeaderValue>().unwrap())
+        .allow_origin(ports.cors_origin.parse::<HeaderValue>().unwrap())
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -56,12 +65,11 @@ async fn main() {
         .layer(cors)
         .with_state(state);
 
-    let addr = format!("0.0.0.0:{}", BACKEND_PORT);
-    let listener = tokio::net::TcpListener::bind(&addr)
+    let listener = tokio::net::TcpListener::bind(&ports.bind_addr())
         .await
-        .unwrap_or_else(|_| panic!("Failed to bind to port {}", BACKEND_PORT));
+        .unwrap_or_else(|_| panic!("Failed to bind to {}", ports.bind_addr()));
 
-    println!("Server running on http://{} (frontend at {}, CORS whitelist: {})", addr, FRONTEND_PORT, FRONTEND_ORIGIN);
+    println!("\nServer running on {} (配置版本: v{})", ports.backend_url(), ports.version);
 
     axum::serve(listener, app).await.expect("Server error");
 }

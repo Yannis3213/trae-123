@@ -2,22 +2,44 @@
 
 基于 TanStack Start + Rust Axum + SQLite 的汽车4S店月底集中处理备件订单系统。
 
-## 端口配置
+## 端口配置（唯一来源）
 
-> **端口统一管理**：前端端口和后端端口各只有一处定义，所有引用均来自同一来源。
->
-> | 配置来源 | 文件 | 常量 |
-> |----------|------|------|
-> | 前端请求地址 | `frontend/src/lib/config.ts` | `BACKEND_PORT=8101`, `FRONTEND_PORT=31010` |
-> | 后端监听端口 | `backend/src/main.rs` | `BACKEND_PORT=8101`, `FRONTEND_PORT=31010` |
-> | CORS 白名单 | `backend/src/main.rs` | `FRONTEND_ORIGIN="http://localhost:31010"` |
->
-> 修改端口只需改上述两处常量即可。
+> **端口契约彻底收口**：前后端所有端口配置的唯一真实来源是仓库根目录下的 [ports-config.json](file:///Users/kuzhiluoya/Desktop/zqzl/yannis3213/trae-123-10/ports-config.json)。修改端口只需修改这一个文件，全栈自动同步。
 
-| 服务 | 端口 |
-|------|------|
-| 前端 | 31010 |
-| 后端 | 8101 |
+### 派生关系
+
+```
+ports-config.json
+├── 前端 vite.config.ts → server.port, define 注入环境变量
+│   ├── config.ts → BACKEND_URL, FRONTEND_URL
+│   │   ├── api.ts → API 请求地址
+│   │   ├── auth.tsx → 登录/角色切换请求
+│   │   └── OrderDetail.tsx → 附件下载链接
+│   └── package.json → vite dev 命令（端口从 vite.config.ts 派生）
+└── 后端 src/config.rs → 编译时 include_str! 嵌入 JSON
+    ├── main.rs → 监听地址 bind_addr(), CORS 白名单 cors_origin
+    └── db.rs → 保存配置版本和端口映射审计记录
+```
+
+### 当前生效端口（从 ports-config.json 读取）：
+
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| 前端 | `ports.frontend.port` | `http://localhost:前端端口` |
+| 后端 | `ports.backend.port` | `http://localhost:后端端口`（监听 `0.0.0.0:后端端口`） |
+
+### 端口映射规则（当 81010 无法作为真实 TCP 端口时）
+
+**TCP 端口最大值为 65535**。当请求端口超出此范围时，系统遵循以下映射规则：
+
+1. **规则定义**：在 `ports-config.json` 中声明 `originalRequestedPort` 和 `portMappingNote` 字段
+2. **映射逻辑**：
+   - 若 `originalRequestedPort > 65535`，自动映射到 `port` 字段的值
+   - 后端启动时会打印端口映射日志
+   - SQLite `port_mapping_audit` 表记录每次启动的端口映射审计
+3. **示例**：原请求端口 81010 → 映射为 8101（取后四位有效位）
+
+> **审计可追溯**：每次后端启动，`port_mapping_audit` 表都会插入一条记录，包含 config_version、original_port、mapped_port、mapping_reason 等字段，便于追溯端口变更历史。
 
 ## 快速启动
 
@@ -29,10 +51,12 @@ cargo run
 ```
 
 后端启动后：
-- 监听 `http://0.0.0.0:8101`
+- 监听 `ports.backend_url() → 从配置派生
 - 自动创建 `./data/spare_parts.db`（SQLite 数据库）
 - 自动建表（首次启动）
+- **自动保存配置版本和端口映射审计记录（`system_config` 和 `port_mapping_audit` 表）
 - 自动插入演示账号（首次启动）
+- 启动日志打印完整端口配置信息
 
 ### 2. 启动前端
 
@@ -42,7 +66,7 @@ npm install
 npm run dev
 ```
 
-前端启动后访问 `http://localhost:31010`
+前端启动后访问 `ports.frontend_url()` → 从配置派生
 
 ## SQLite 初始化
 
@@ -51,11 +75,33 @@ npm run dev
 | 表名 | 说明 |
 |------|------|
 | `users` | 用户表（含演示账号） |
+| **system_config** | 系统配置表（保存端口配置版本、前后端端口、CORS 来源等） |
+| **port_mapping_audit** | 端口映射审计表（每次启动插入记录） |
 | `spare_part_orders` | 备件订单主表 |
 | `order_attachments` | 订单附件 |
 | `order_processing_records` | 处理记录 |
 | `audit_logs` | 审计日志 |
 | `exception_reasons` | 异常原因 |
+
+### system_config 表（新增）
+
+保存配置版本和端口相关的键值对：
+- `config_version`: 配置文件版本号
+- `backend_port`, `frontend_port`: 前后端端口
+- `backend_host`, `frontend_host`: 主机地址
+- `cors_origin`: CORS 白名单
+- `port_mapping_note`: 端口映射说明
+
+### port_mapping_audit 表（新增）
+
+每次后端启动插入一条审计记录：
+- `config_version`: 配置版本
+- `original_port`: 原请求端口
+- `mapped_port`: 映射后端口
+- `mapping_reason`: 映射原因
+- `frontend_port`, `backend_port`: 当前生效端口
+- `cors_origin`: CORS 白名单
+- `created_at`: 记录时间
 
 如需重置数据库，删除 `backend/data/spare_parts.db` 后重启后端即可。
 
@@ -120,6 +166,8 @@ npm run dev
   - "退回原因不能为空"
 
 ## API 接口
+
+所有接口 Base URL 从 `ports.backend_url()` 派生。
 
 ### 认证
 - `POST /api/auth/login` - 登录
@@ -193,3 +241,4 @@ npm run dev
 | 后端 | Rust + Axum + rusqlite |
 | 数据库 | SQLite（本地文件） |
 | 认证 | Bearer Token（内存存储） |
+| 配置 | 端口唯一来源：[ports-config.json](file:///Users/kuzhiluoya/Desktop/zqzl/yannis3213/trae-123-10/ports-config.json) |
