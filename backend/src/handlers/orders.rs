@@ -555,12 +555,14 @@ pub async fn add_note(
         return Err(AppError::BadRequest("备注内容不能为空".to_string()));
     }
 
-    let now = Local::now().naive_local();
+    // 统一用同一个时间戳，保证备注和处理记录可追踪
+    let shared_created_at = Local::now().naive_local();
+    let trace_id = format!("NOTE-{}-{}-{}", order_id, shared_created_at.and_utc().timestamp(), shared_created_at.timestamp_subsec_millis());
 
     // 阶段一：写入 audit_notes，立即捕获新备注 id
     let note_insert_result = conn.execute(
         "INSERT INTO audit_notes (order_id, operator, content, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![order_id, user.name, req.content, now],
+        params![order_id, user.name, req.content, shared_created_at],
     );
 
     if let Err(e) = note_insert_result {
@@ -569,17 +571,23 @@ pub async fn add_note(
 
     let note_id = conn.last_insert_rowid();
 
-    // 阶段二：写入 processing_logs（失败不回滚 audit_notes，已落库优先保证）
+    // 阶段二：写入 processing_logs，并记录 audit_note_id 关联
+    let log_content = format!("[备注#{}] {}", note_id, &req.content);
     let log_insert_result = conn.execute(
-        "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![order_id, user.name, "添加备注", Some(&order.status), Some(&order.status), Some(&req.content), now],
+        "INSERT INTO processing_logs (order_id, operator, action, from_status, to_status, remark, audit_note_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![order_id, user.name, "添加备注", Some(&order.status), Some(&order.status), Some(&log_content), Some(note_id), shared_created_at],
     );
 
-    if let Err(e) = log_insert_result {
-        eprintln!("[WARN] audit_notes 已成功写入 (id={}) 但 processing_logs 写入失败: {}", note_id, e);
-    }
+    let (log_success, log_id, log_error_msg) = match log_insert_result {
+        Ok(_) => (true, conn.last_insert_rowid(), None),
+        Err(e) => {
+            let msg = format!("写入处理记录失败: {}", e);
+            eprintln!("[WARN] audit_notes 已成功写入 (id={}, trace={}) 但 processing_logs 写入失败: {}", note_id, trace_id, msg);
+            (false, -1, Some(msg))
+        }
+    };
 
-    // 按 note_id 回查，确保返回的是刚写入的备注，不会被 last_insert_rowid 覆盖
+    // 按 note_id 回查，确保返回的是刚写入的备注
     let note: AuditNote = conn.query_row(
         "SELECT id, order_id, operator, content, created_at FROM audit_notes WHERE id = ?1",
         params![note_id],
@@ -594,7 +602,21 @@ pub async fn add_note(
         },
     ).map_err(|e| AppError::InternalError(format!("回查备注失败: {}", e)))?;
 
-    Ok(HttpResponse::Created().json(ApiResponse::success(note)))
+    if let Some(err) = log_error_msg {
+        return Ok(HttpResponse::Ok().json(ApiResponse::<NoteWithLogResponse> {
+            code: 0,
+            message: format!("备注已保存，但处理记录写入失败：{}", err),
+            data: Some(NoteWithLogResponse { note, log_id, log_success, shared_created_at, trace_id }),
+        }));
+    }
+
+    Ok(HttpResponse::Created().json(ApiResponse::success(NoteWithLogResponse {
+        note,
+        log_id,
+        log_success,
+        shared_created_at,
+        trace_id,
+    })))
 }
 
 pub async fn add_exception(

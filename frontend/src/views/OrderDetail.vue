@@ -161,16 +161,26 @@
             <el-timeline-item
               v-for="record in detail?.logs || []"
               :key="record.id"
-              :timestamp="formatDate(record.created_at)"
+              :timestamp="formatDate(record.created_at, true)"
               placement="top"
               :type="getTimelineType(record.action)"
             >
-              <h4 class="timeline-title">{{ record.action }}</h4>
+              <h4 class="timeline-title">
+                {{ record.action }}
+                <el-tag v-if="record.audit_note_id" size="small" type="info" effect="plain" style="margin-left: 8px">
+                  关联备注 #{{ record.audit_note_id }}
+                </el-tag>
+              </h4>
               <p class="timeline-operator">操作人：{{ record.operator }}</p>
               <p class="timeline-operator" v-if="record.from_status || record.to_status">
                 状态：{{ getStatusText(record.from_status) }} → {{ getStatusText(record.to_status) }}
               </p>
-              <p class="timeline-remark" v-if="record.remark">{{ record.remark }}</p>
+              <p class="timeline-remark" v-if="record.remark">
+                <el-tooltip v-if="record.remark.length > 40" :content="record.remark" placement="top">
+                  <span>{{ record.remark }}</span>
+                </el-tooltip>
+                <span v-else>{{ record.remark }}</span>
+              </p>
             </el-timeline-item>
             <el-empty v-if="!detail?.logs?.length" description="暂无处理记录" :image-size="60" />
           </el-timeline>
@@ -187,8 +197,11 @@
             <div v-if="detail?.audit_notes?.length" class="audit-notes-list">
               <div v-for="note in detail.audit_notes" :key="note.id" class="audit-note-item">
                 <div class="audit-note-header">
-                  <span class="audit-note-operator">{{ note.operator }}</span>
-                  <span class="audit-note-time">{{ formatDate(note.created_at) }}</span>
+                  <span class="audit-note-operator">
+                    <el-tag size="small" type="info" effect="plain" style="margin-right: 6px">#{{ note.id }}</el-tag>
+                    {{ note.operator }}
+                  </span>
+                  <span class="audit-note-time">{{ formatDate(note.created_at, true) }}</span>
                 </div>
                 <div class="audit-note-content">{{ note.content }}</div>
               </div>
@@ -702,7 +715,19 @@ const handleAddRemark = async () => {
   try {
     const res = await orderStore.addRemark(orderId.value, remarkForm.remark)
     if (res.success) {
-      ElMessage.success('备注已添加')
+      const payload = res.data || {}
+      const { note, log_id, log_success, shared_created_at, trace_id } = payload
+      const noteLine = note ? `备注ID: #${note.id}` : ''
+      const logLine = log_success
+        ? `处理记录ID: #${log_id} ✅`
+        : `处理记录: ❌ (备注已落库，处理记录写入失败，trace: ${trace_id})`
+      const timeLine = shared_created_at ? `统一时间: ${formatDate(shared_created_at, true)}` : ''
+      const lines = [noteLine, logLine, timeLine].filter(Boolean).join('\n')
+      ElMessageBox.alert(
+        `备注已成功添加。\n\n${lines}\n\n刷新后可在审计备注与处理记录中查看同一条操作。`,
+        '备注提交流程确认',
+        { confirmButtonText: '好的', type: log_success ? 'success' : 'warning' }
+      )
       remarkDialogVisible.value = false
       remarkForm.remark = ''
     }

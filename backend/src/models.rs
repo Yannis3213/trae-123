@@ -72,6 +72,7 @@ pub struct ProcessingLog {
     pub from_status: Option<String>,
     pub to_status: Option<String>,
     pub remark: Option<String>,
+    pub audit_note_id: Option<i64>,
     pub created_at: NaiveDateTime,
 }
 
@@ -186,6 +187,15 @@ pub struct BatchResultItem {
     pub order_id: i64,
     pub success: bool,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteWithLogResponse {
+    pub note: AuditNote,
+    pub log_id: i64,
+    pub log_success: bool,
+    pub shared_created_at: NaiveDateTime,
+    pub trace_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

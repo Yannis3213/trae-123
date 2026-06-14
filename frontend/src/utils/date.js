@@ -1,8 +1,14 @@
 import dayjs from 'dayjs'
 
-export function formatDate(date, format = 'YYYY-MM-DD HH:mm:ss') {
+export function formatDate(date, precisionOrFormat = 'YYYY-MM-DD HH:mm:ss') {
   if (!date) return ''
-  return dayjs(date).format(format)
+  let fmt = precisionOrFormat
+  if (precisionOrFormat === true) {
+    fmt = 'YYYY-MM-DD HH:mm:ss'
+  } else if (precisionOrFormat === false || precisionOrFormat === undefined) {
+    fmt = 'YYYY-MM-DD HH:mm'
+  }
+  return dayjs(date).format(fmt)
 }
 
 export function formatDateShort(date) {

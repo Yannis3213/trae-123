@@ -19,6 +19,7 @@ impl AppState {
 pub fn init_database(db_path: &str) -> Result<Connection, AppError> {
     let conn = Connection::open(db_path)?;
     create_tables(&conn)?;
+    migrate_audit_note_id(&conn)?;
     if is_database_empty(&conn)? {
         seed_demo_data(&conn)?;
     }
@@ -82,8 +83,10 @@ fn create_tables(conn: &Connection) -> Result<(), AppError> {
             from_status TEXT,
             to_status TEXT,
             remark TEXT,
+            audit_note_id INTEGER,
             created_at DATETIME NOT NULL,
-            FOREIGN KEY (order_id) REFERENCES return_orders(id)
+            FOREIGN KEY (order_id) REFERENCES return_orders(id),
+            FOREIGN KEY (audit_note_id) REFERENCES audit_notes(id)
         );
 
         CREATE TABLE IF NOT EXISTS audit_notes (
@@ -106,6 +109,21 @@ fn create_tables(conn: &Connection) -> Result<(), AppError> {
         );
         "
     )?;
+    Ok(())
+}
+
+fn migrate_audit_note_id(conn: &Connection) -> Result<(), AppError> {
+    let col_exists: bool = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('processing_logs') WHERE name = 'audit_note_id'",
+        [],
+        |row| row.get::<_, i64>(0).map(|c| c > 0),
+    ).unwrap_or(false);
+    if !col_exists {
+        conn.execute_batch(
+            "ALTER TABLE processing_logs ADD COLUMN audit_note_id INTEGER;
+             CREATE INDEX IF NOT EXISTS idx_logs_audit_note ON processing_logs(audit_note_id);",
+        ).ok();
+    }
     Ok(())
 }
 
@@ -379,7 +397,7 @@ pub fn get_order_attachments(conn: &Connection, order_id: i64) -> Result<Vec<Att
 
 pub fn get_order_logs(conn: &Connection, order_id: i64) -> Result<Vec<ProcessingLog>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT id, order_id, operator, action, from_status, to_status, remark, created_at FROM processing_logs WHERE order_id = ?1 ORDER BY created_at DESC"
+        "SELECT id, order_id, operator, action, from_status, to_status, remark, audit_note_id, created_at FROM processing_logs WHERE order_id = ?1 ORDER BY created_at DESC"
     )?;
     let rows = stmt.query_map(params![order_id], |row| {
         Ok(ProcessingLog {
@@ -390,7 +408,8 @@ pub fn get_order_logs(conn: &Connection, order_id: i64) -> Result<Vec<Processing
             from_status: row.get(4)?,
             to_status: row.get(5)?,
             remark: row.get(6)?,
-            created_at: row.get(7)?,
+            audit_note_id: row.get(7)?,
+            created_at: row.get(8)?,
         })
     })?;
     let mut result = Vec::new();
