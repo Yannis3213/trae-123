@@ -17,6 +17,8 @@ const ERROR_CODE_STYLES: Record<string, { icon: string; color: string; bg: strin
   HANDLER_MISMATCH:          { icon: '👤', color: '#f59e0b', bg: '#fffbeb', label: '处理人不匹配' },
   UNRESOLVED_ABNORMAL:       { icon: '⚠️', color: '#ef4444', bg: '#fef2f2', label: '存在未解决异常' },
   DEPARTURE_CONFIRM_REQUIRED:{ icon: '🔐', color: '#ef4444', bg: '#fef2f2', label: '需先完成离园确认' },
+  MISSING_VERSION:           { icon: '📦', color: '#f59e0b', bg: '#fffbeb', label: '请求缺少版本号' },
+  MISSING_PARAMS:          { icon: '🗒️', color: '#f59e0b', bg: '#fffbeb', label: '缺少请求参数' },
   MISSING_EVIDENCE:          { icon: '📄', color: '#ef4444', bg: '#fef2f2', label: '凭证缺失' },
   DEADLINE_EXCEEDED:         { icon: '⏰', color: '#b91c1c', bg: '#fef2f2', label: '已超期' },
   PERMISSION_DENIED:         { icon: '🔒', color: '#7f1d1d', bg: '#fef2f2', label: '无权限' },

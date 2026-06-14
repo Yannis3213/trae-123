@@ -341,17 +341,32 @@ export default function RecordList() {
     const u = user();
     if (!u) return;
     const ids = Array.from(selectedRecords());
-    if (ids.length === 0) return;
+    const { action, pass } = reviewModalData();
+    const actionName = actionLabel(action);
+
+    if (ids.length === 0) {
+      showToast(`请先选择要${actionName}的记录`, 'warning');
+      return;
+    }
 
     const version_map: Record<string, number> = {};
+    const missing: string[] = [];
     for (const id of ids) {
       const rec = records().find((r) => r.id === id);
       if (rec && typeof rec.version === 'number') {
         version_map[id] = rec.version;
+      } else {
+        missing.push(id);
       }
     }
+    if (Object.keys(version_map).length === 0) {
+      showToast(`当前列表未能获取${ids.length}条记录的版本号，请刷新页面重试`, 'warning');
+      return;
+    }
+    if (missing.length > 0) {
+      showToast(`有${missing.length}条记录未取到版本号，已自动跳过未选中或已变更的条目，请刷新页面后重试`, 'warning');
+    }
 
-    const { action, pass } = reviewModalData();
     setShowReviewModal(false);
 
     let url = '';

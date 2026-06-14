@@ -426,6 +426,12 @@ export default function RecordDetail() {
     if (!key) return;
     const version = rec.version;
 
+    const batchActions = ['review-pass', 'review-return', 'sync', 'archive'];
+    if (batchActions.includes(key) && (typeof version !== 'number' || Number.isNaN(version))) {
+      showToast(`当前记录未能获取版本号，请刷新页面后重试`, 'warning');
+      return;
+    }
+
     setSubmitting(true);
     let url = '';
     let payload: Record<string, unknown> = { version };
