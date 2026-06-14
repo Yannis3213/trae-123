@@ -163,7 +163,13 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     if (!this.applicationId) return;
     this.loading = true;
     try {
-      const app = await this.applicationService.getById(this.applicationId);
+      const [app, attachments, processRecords, auditLogs] = await Promise.all([
+        this.applicationService.getById(this.applicationId),
+        this.applicationService.getAttachments(this.applicationId),
+        this.applicationService.getProcessRecords(this.applicationId),
+        this.applicationService.getAuditLogs(this.applicationId)
+      ]);
+
       if (app) {
         (app as any).applicationNo = app.applyNo;
         (app as any).outsourcingCompany = app.contractor;
@@ -179,12 +185,6 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
         (app as any).solutions = app.reviewSummary?.solution;
         (app as any).improvementMeasures = app.reviewSummary?.improvement;
         (app as any).needCorrectionFields = [];
-
-        const [attachments, processRecords, auditLogs] = await Promise.all([
-          this.applicationService.getAttachments(this.applicationId),
-          this.applicationService.getProcessRecords(this.applicationId),
-          this.applicationService.getAuditLogs(this.applicationId)
-        ]);
 
         const mappedAttachments = attachments.map((att: any) => ({
           ...att,
@@ -273,7 +273,7 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
 
   canShowComplete(): boolean {
     if (!this.currentApplication) return false;
-    return this.currentApplication.status === Status.REVIEWING && this.currentRole === Role.AUDITOR;
+    return this.currentApplication.status === Status.REVIEWING && (this.currentRole === Role.REVIEWER || this.currentRole === Role.AUDITOR);
   }
 
   openApproveModal(): void {
@@ -287,13 +287,17 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
       ...item,
       label: ATTACHMENT_TYPE_LABELS[item.type] || item.type
     }));
+    const missing = this.attachmentCheckList.filter(c => !c.uploaded);
+    if (missing.length > 0 && this.currentRole === Role.REVIEWER) {
+      this.message.warning(`以下必填附件未上传：${missing.map(m => m.label).join('、')}，但您仍可办理`);
+    }
     this.approveModalVisible = true;
   }
 
   async handleApproveOk(): Promise<void> {
     if (!this.applicationId) return;
     const missing = this.attachmentCheckList.filter(c => !c.uploaded);
-    if (missing.length > 0) {
+    if (missing.length > 0 && this.currentRole !== Role.REVIEWER) {
       const confirm = window.confirm(
         `以下必填附件未上传：${missing.map(m => m.label).join('、')}，确认仍要办理吗？`
       );
@@ -302,7 +306,8 @@ export class ApplicationDetailComponent implements OnInit, OnDestroy {
     this.approveLoading = true;
     try {
       const remark = this.approveForm.get('remark')?.value;
-      const success = await this.applicationService.approve(this.applicationId, remark);
+      const importVersion = this.currentApplication?.importVersion;
+      const success = await this.applicationService.approve(this.applicationId, remark, importVersion);
       if (success) {
         this.approveModalVisible = false;
         this.loadDetail();

@@ -13,7 +13,7 @@ interface ImportResultItem {
   projectName: string;
   success: boolean;
   failureReason?: string;
-  conflictType?: 'duplicate' | 'conflict' | 'override' | null;
+  conflictType?: 'duplicate' | 'conflict' | 'overwrite' | null;
 }
 
 interface ImportSummary {
@@ -43,6 +43,9 @@ interface OfflineLedgerRecord {
   operator: string;
   importTime: string;
   items: ImportResultItem[];
+  duplicateCount?: number;
+  conflictCount?: number;
+  overwriteCount?: number;
 }
 
 @Component({
@@ -72,8 +75,15 @@ export class BatchImportComponent implements OnInit {
     this.loadOfflineLedgerFromService();
   }
 
+  onTabChange(index: number): void {
+    this.activeTabIndex = index;
+    if (index === 1) {
+      this.loadOfflineLedgerFromService();
+    }
+  }
+
   get canAccess(): boolean {
-    return this.authService.hasRole([Role.REGISTRAR, Role.ADMIN]);
+    return this.authService.hasRole([Role.REGISTRAR, Role.PM_ASSISTANT, Role.AUDITOR, Role.REVIEWER]);
   }
 
   beforeUpload = (file: NzUploadFile): boolean => {
@@ -162,38 +172,51 @@ export class BatchImportComponent implements OnInit {
   }
 
   private convertServiceResult(
-    res: { batchNo: string; totalCount: number; successCount: number; failedCount: number; items: any[] },
+    res: { batchNo: string; totalCount: number; successCount: number; failedCount: number; items: any[]; duplicateCount?: number; conflictCount?: number; overwriteCount?: number },
     fileName: string
   ): void {
-    let duplicateBlocked = 0;
-    let onlineOfflineConflict = 0;
-    let overrideBlocked = 0;
+    let duplicateBlocked = res.duplicateCount ?? 0;
+    let onlineOfflineConflict = res.conflictCount ?? 0;
+    let overwriteBlocked = res.overwriteCount ?? 0;
 
     const items: ImportResultItem[] = (res.items || []).map((row, idx) => {
       const success = !!row.success;
-      let conflictType: ImportResultItem['conflictType'] = null;
+      let conflictType: ImportResultItem['conflictType'] = row.conflictType || null;
       const err = row.errorMessage || '';
 
-      if (err.includes('重复') || err.includes('已存在')) {
-        conflictType = 'duplicate';
-        duplicateBlocked++;
-      } else if (err.includes('冲突') || err.includes('线上') || err.includes('线下')) {
-        conflictType = 'conflict';
-        onlineOfflineConflict++;
-      } else if (err.includes('覆盖')) {
-        conflictType = 'override';
-        overrideBlocked++;
+      if (!conflictType) {
+        if (err.includes('重复') || err.includes('已存在')) {
+          conflictType = 'duplicate';
+        } else if (err.includes('冲突') || err.includes('线上') || err.includes('线下')) {
+          conflictType = 'conflict';
+        } else if (err.includes('覆盖')) {
+          conflictType = 'overwrite';
+        }
       }
+
+      if (conflictType === 'duplicate') duplicateBlocked = Math.max(duplicateBlocked, duplicateBlocked);
+      if (conflictType === 'conflict') onlineOfflineConflict = Math.max(onlineOfflineConflict, onlineOfflineConflict);
+      if (conflictType === 'overwrite') overwriteBlocked = Math.max(overwriteBlocked, overwriteBlocked);
 
       return {
         rowNo: row.rowIndex ?? idx + 1,
-        applicationNo: row.data?.applicationNo || row.applicationNo || `APP-2026-${String(10000 + idx).padStart(5, '0')}`,
+        applicationNo: row.data?.applicationNo || row.data?.applyNo || row.applicationNo || row.applyNo || `APP-2026-${String(10000 + idx).padStart(5, '0')}`,
         projectName: row.data?.projectName || row.projectName || `导入项目_${String(idx + 1).padStart(3, '0')}`,
         success,
         failureReason: err || undefined,
         conflictType
       };
     });
+
+    if (res.duplicateCount === undefined) {
+      duplicateBlocked = items.filter(i => i.conflictType === 'duplicate').length;
+    }
+    if (res.conflictCount === undefined) {
+      onlineOfflineConflict = items.filter(i => i.conflictType === 'conflict').length;
+    }
+    if (res.overwriteCount === undefined) {
+      overwriteBlocked = items.filter(i => i.conflictType === 'overwrite').length;
+    }
 
     const successCount = res.successCount ?? items.filter(i => i.success).length;
     const failureCount = res.failedCount ?? items.length - successCount;
@@ -207,20 +230,11 @@ export class BatchImportComponent implements OnInit {
       failureCount,
       importTime: new Date().toLocaleString('zh-CN'),
       operator: currentUser?.name || currentUser?.username || '未知用户',
-      summary: { duplicateBlocked, onlineOfflineConflict, overrideBlocked },
+      summary: { duplicateBlocked, onlineOfflineConflict, overrideBlocked: overwriteBlocked },
       items
     };
 
-    this.offlineLedgerList.unshift({
-      batchNo: this.importResult.batchNo,
-      source: fileName,
-      totalCount: this.importResult.totalCount,
-      successCount,
-      failureCount,
-      operator: this.importResult.operator,
-      importTime: this.importResult.importTime,
-      items
-    });
+    this.loadOfflineLedgerFromService();
   }
 
   private async loadOfflineLedgerFromService(): Promise<void> {
@@ -231,10 +245,13 @@ export class BatchImportComponent implements OnInit {
         source: b.fileName,
         totalCount: b.totalCount,
         successCount: b.successCount,
-        failureCount: b.failedCount,
+        failureCount: b.failCount !== undefined ? b.failCount : b.failedCount,
         operator: b.operatorName || '系统',
-        importTime: b.createdAt ? new Date(b.createdAt).toLocaleString('zh-CN') : '',
-        items: []
+        importTime: b.importedAt || b.createdAt ? new Date(b.importedAt || b.createdAt).toLocaleString('zh-CN') : '',
+        items: [],
+        duplicateCount: b.duplicateCount,
+        conflictCount: b.conflictCount,
+        overwriteCount: b.overwriteCount
       }));
     } catch {
       this.offlineLedgerList = [];
@@ -249,11 +266,11 @@ export class BatchImportComponent implements OnInit {
         const detail = await this.batchService.getImportBatchDetail(batchId);
         const convertedItems: ImportResultItem[] = (detail.items || []).map((r, idx) => ({
           rowNo: r.rowIndex ?? idx + 1,
-          applicationNo: (r.data as any)?.applyNo || (r.data as any)?.applicationNo || '',
-          projectName: (r.data as any)?.projectName || '',
+          applicationNo: (r.data as any)?.applyNo || (r.data as any)?.applicationNo || r.applyNo || r.applicationNo || '',
+          projectName: (r.data as any)?.projectName || r.projectName || '',
           success: r.success,
-          failureReason: r.errorMessage || undefined,
-          conflictType: null
+          failureReason: r.errorMessage || r.failReason || undefined,
+          conflictType: (r.conflictType as ImportResultItem['conflictType']) || null
         }));
         record.items = convertedItems;
       } catch {
@@ -275,7 +292,7 @@ export class BatchImportComponent implements OnInit {
     const map: Record<string, string> = {
       duplicate: '重复回填',
       conflict: '线上线下冲突',
-      override: '覆盖请求'
+      overwrite: '覆盖请求'
     };
     return type ? map[type] : '-';
   }

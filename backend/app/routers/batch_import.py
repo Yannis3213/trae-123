@@ -29,6 +29,12 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".csv"}
 
 
+def normalize_fail_reason(reason: Optional[str]) -> Optional[str]:
+    if not reason or not reason.strip():
+        return None
+    return reason
+
+
 def generate_batch_no() -> str:
     now = datetime.now()
     return f"IMP{now.strftime('%Y%m%d%H%M%S')}"
@@ -141,7 +147,7 @@ async def batch_import(
         project_code = str(row.get("project_code", "")).strip()
         project_name = str(row.get("project_name", "")).strip()
         if not apply_no or not project_code or not project_name:
-            fail_reason = "缺少必填字段：apply_no、project_code、project_name"
+            fail_reason = normalize_fail_reason("缺少必填字段：apply_no、project_code、project_name")
             item = BatchImportItem(
                 batch_id=batch.id,
                 row_no=row_no,
@@ -157,7 +163,9 @@ async def batch_import(
                 apply_no=apply_no or None,
                 is_success=False,
                 conflict_type=None,
-                fail_reason=fail_reason
+                fail_reason=fail_reason,
+                application_id=None,
+                application_name=None
             ))
             continue
         apply_date = parse_apply_date(row.get("apply_date"))
@@ -172,6 +180,7 @@ async def batch_import(
             elif conflict_type == ConflictType.OVERWRITE:
                 overwrite_count += 1
             fail_count += 1
+            fail_reason = normalize_fail_reason(fail_reason)
             item = BatchImportItem(
                 batch_id=batch.id,
                 row_no=row_no,
@@ -185,8 +194,10 @@ async def batch_import(
                 row_no=row_no,
                 apply_no=apply_no,
                 is_success=False,
-                conflict_type=conflict_type,
-                fail_reason=fail_reason
+                conflict_type=conflict_type.value if conflict_type else None,
+                fail_reason=fail_reason,
+                application_id=None,
+                application_name=None
             ))
             continue
         try:
@@ -252,18 +263,20 @@ async def batch_import(
                 is_success=True,
                 conflict_type=None,
                 fail_reason=None,
-                application_id=app.id
+                application_id=app.id,
+                application_name=project_name
             ))
         except Exception as e:
             fail_count += 1
             db.rollback()
+            fail_reason = normalize_fail_reason(f"导入异常: {str(e)}")
             item = BatchImportItem(
                 batch_id=batch.id,
                 row_no=row_no,
                 apply_no=apply_no,
                 is_success=False,
                 conflict_type=None,
-                fail_reason=f"导入异常: {str(e)}"
+                fail_reason=fail_reason
             )
             db.add(item)
             item_results.append(BatchImportItemResult(
@@ -271,7 +284,9 @@ async def batch_import(
                 apply_no=apply_no,
                 is_success=False,
                 conflict_type=None,
-                fail_reason=f"导入异常: {str(e)}"
+                fail_reason=fail_reason,
+                application_id=None,
+                application_name=None
             ))
     batch.success_count = success_count
     batch.fail_count = fail_count
@@ -288,18 +303,22 @@ async def batch_import(
         "conflict": conflict_count,
         "overwrite": overwrite_count
     }
-    result = BatchImportResponse(
-        batch_no=batch_no,
-        total_count=len(df),
-        success_count=success_count,
-        fail_count=fail_count,
-        duplicate_count=duplicate_count,
-        conflict_count=conflict_count,
-        overwrite_count=overwrite_count,
-        imported_at=batch.imported_at,
-        items=item_results,
-        diff_summary=diff_summary
-    ).model_dump()
+    result = {
+        "id": batch.id,
+        "batch_no": batch.batch_no,
+        "file_name": batch.file_name,
+        "operator_id": batch.operator_id,
+        "operator_name": batch.operator.full_name if batch.operator else None,
+        "total_count": len(df),
+        "success_count": success_count,
+        "fail_count": fail_count,
+        "duplicate_count": duplicate_count,
+        "conflict_count": conflict_count,
+        "overwrite_count": overwrite_count,
+        "imported_at": batch.imported_at.strftime("%Y-%m-%d %H:%M:%S") if batch.imported_at else None,
+        "items": [r.model_dump() for r in item_results],
+        "diff_summary": diff_summary
+    }
     return success(data=result)
 
 
@@ -317,17 +336,26 @@ def get_batch_result(
     items = db.query(BatchImportItem).filter(
         BatchImportItem.batch_id == batch.id
     ).order_by(BatchImportItem.row_no.asc()).all()
-    item_results = [
-        BatchImportItemResult(
-            row_no=item.row_no,
-            apply_no=item.apply_no,
-            is_success=item.is_success,
-            conflict_type=item.conflict_type,
-            fail_reason=item.fail_reason,
-            application_id=item.application_id
-        )
-        for item in items
-    ]
+    app_ids = [item.application_id for item in items if item.application_id]
+    apps_map = {}
+    if app_ids:
+        apps = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id.in_(app_ids)
+        ).all()
+        apps_map = {a.id: a for a in apps}
+    item_results = []
+    for item in items:
+        app = apps_map.get(item.application_id)
+        item_results.append({
+            "id": item.id,
+            "row_no": item.row_no,
+            "apply_no": item.apply_no,
+            "is_success": item.is_success,
+            "conflict_type": item.conflict_type.value if item.conflict_type else None,
+            "fail_reason": item.fail_reason if item.fail_reason and item.fail_reason.strip() else None,
+            "application_id": item.application_id,
+            "application_name": app.project_name if app else None
+        })
     diff_summary = {
         "total": batch.total_count,
         "success": batch.success_count,
@@ -336,18 +364,22 @@ def get_batch_result(
         "conflict": batch.conflict_count,
         "overwrite": batch.overwrite_count
     }
-    result = BatchImportResponse(
-        batch_no=batch.batch_no,
-        total_count=batch.total_count,
-        success_count=batch.success_count,
-        fail_count=batch.fail_count,
-        duplicate_count=batch.duplicate_count,
-        conflict_count=batch.conflict_count,
-        overwrite_count=batch.overwrite_count,
-        imported_at=batch.imported_at,
-        items=item_results,
-        diff_summary=diff_summary
-    ).model_dump()
+    result = {
+        "id": batch.id,
+        "batch_no": batch.batch_no,
+        "file_name": batch.file_name,
+        "operator_id": batch.operator_id,
+        "operator_name": batch.operator.full_name if batch.operator else None,
+        "total_count": batch.total_count,
+        "success_count": batch.success_count,
+        "fail_count": batch.fail_count,
+        "duplicate_count": batch.duplicate_count,
+        "conflict_count": batch.conflict_count,
+        "overwrite_count": batch.overwrite_count,
+        "imported_at": batch.imported_at.strftime("%Y-%m-%d %H:%M:%S") if batch.imported_at else None,
+        "items": item_results,
+        "diff_summary": diff_summary
+    }
     return success(data=result)
 
 
@@ -394,17 +426,26 @@ def get_import_batch_by_id(
     items = db.query(BatchImportItem).filter(
         BatchImportItem.batch_id == batch.id
     ).order_by(BatchImportItem.row_no.asc()).all()
-    item_results = [
-        {
+    app_ids = [item.application_id for item in items if item.application_id]
+    apps_map = {}
+    if app_ids:
+        apps = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id.in_(app_ids)
+        ).all()
+        apps_map = {a.id: a for a in apps}
+    item_results = []
+    for item in items:
+        app = apps_map.get(item.application_id)
+        item_results.append({
+            "id": item.id,
             "row_no": item.row_no,
             "apply_no": item.apply_no,
             "is_success": item.is_success,
             "conflict_type": item.conflict_type.value if item.conflict_type else None,
-            "fail_reason": item.fail_reason,
-            "application_id": item.application_id
-        }
-        for item in items
-    ]
+            "fail_reason": item.fail_reason if item.fail_reason and item.fail_reason.strip() else None,
+            "application_id": item.application_id,
+            "application_name": app.project_name if app else None
+        })
     diff_summary = {
         "total": batch.total_count,
         "success": batch.success_count,

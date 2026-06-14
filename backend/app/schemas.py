@@ -74,7 +74,7 @@ class ReviewSummarySchema(BaseModel):
 
 
 class ReleaseApplicationBase(BaseModel):
-    apply_no: str
+    apply_no: Optional[str] = None
     project_code: str
     project_name: str
     contractor: Optional[str] = None
@@ -163,7 +163,7 @@ class ReleaseApplicationFilter(BaseModel):
 class StatusChangeRequest(BaseModel):
     to_status: Status
     remark: Optional[str] = None
-    import_version: int
+    import_version: Optional[int] = None
 
 
 class ProcessRecordBase(BaseModel):
@@ -239,12 +239,14 @@ class AuditLogResponse(AuditLogBase):
 
 
 class BatchImportItemResult(BaseModel):
+    id: Optional[int] = None
     row_no: int
     apply_no: Optional[str] = None
     is_success: bool
-    conflict_type: Optional[ConflictType] = None
+    conflict_type: Optional[str] = None
     fail_reason: Optional[str] = None
     application_id: Optional[int] = None
+    application_name: Optional[str] = None
 
 
 class BatchImportResponse(BaseModel):
@@ -261,10 +263,13 @@ class BatchImportResponse(BaseModel):
 
 
 class BatchProcessItemResult(BaseModel):
+    id: Optional[int] = None
     application_id: int
+    application_no: Optional[str] = None
+    project_name: Optional[str] = None
     is_success: bool
-    from_status: Optional[Status] = None
-    to_status: Optional[Status] = None
+    from_status: Optional[str] = None
+    to_status: Optional[str] = None
     fail_reason: Optional[str] = None
 
 

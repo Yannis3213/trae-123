@@ -12,9 +12,14 @@ import {
   Priority,
   Role,
   StatusDisplayNames,
-  StatusColors,
   PriorityDisplayNames
 } from '../../../models/release-application.model';
+
+const STATUS_COLORS: Record<Status, string> = {
+  [Status.PENDING_CORRECTION]: 'orange',
+  [Status.REVIEWING]: 'blue',
+  [Status.COMPLETED]: 'green'
+};
 import { ReleaseApplicationService as ApplicationService } from '../../../services/release-application.service';
 import { AuthService } from '../../../services/auth.service';
 
@@ -172,7 +177,7 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
 
   getStatusColor(status: Status, isOverdue: boolean): string {
     if (isOverdue && status !== Status.COMPLETED) return 'red';
-    return StatusColors[status];
+    return STATUS_COLORS[status];
   }
 
   getPriorityLabel(priority: Priority): string {
@@ -204,28 +209,41 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
     if (formValue.projectName) keywordParts.push(formValue.projectName);
     if (formValue.outsourcingCompany) keywordParts.push(formValue.outsourcingCompany);
 
+    let keyword = keywordParts.length > 0 ? keywordParts.join(' ') : undefined;
+    if (this.currentTabKey === 'mine') {
+      const user = this.authService.getCurrentUser();
+      const userName = user?.name || user?.username || '';
+      if (userName) {
+        keyword = keyword ? `${keyword} ${userName}` : userName;
+      }
+    }
+
     const params: ReleaseApplicationListParams = {
       page: this.pageIndex,
       page_size: this.pageSize,
-      keyword: keywordParts.length > 0 ? keywordParts.join(' ') : undefined,
+      keyword,
       status: formValue.status && formValue.status !== 'all' ? formValue.status : undefined,
       priority: formValue.priority || undefined,
       is_timeout: formValue.isOverdue || undefined,
       apply_date_from: this.dateRange && this.dateRange[0] ? this.dateRange[0].toISOString() : undefined,
       apply_date_to: this.dateRange && this.dateRange[1] ? this.dateRange[1].toISOString() : undefined,
-      myQueue: this.currentTabKey === 'my_pending' || this.currentTabKey === 'mine' ? true : undefined
+      myQueue: this.currentTabKey === 'my_pending' ? true : undefined
     };
 
     const res = await this.applicationService.getList(params);
     if (res) {
+      const validStatusValues = Object.values(Status);
       const items = res.list || res.items || [];
       this.dataSet = items.map(app => {
         const mapped = app as any;
+        if (!mapped.status || !validStatusValues.includes(mapped.status)) {
+          mapped.status = Status.REVIEWING;
+        }
         mapped.applicationNo = app.applyNo;
         mapped.outsourcingCompany = app.contractor;
         mapped.plannedLaunchTime = app.planReleaseTime;
         mapped.isOverdue = app.isTimeout;
-        return app;
+        return mapped;
       });
       this.total = res.total;
     }
@@ -284,17 +302,15 @@ export class ApplicationListComponent implements OnInit, OnDestroy {
   }
 
   canShowCorrection(data: ReleaseApplication): boolean {
-    if (data.status !== Status.PENDING_CORRECTION) return false;
-    return this.currentRole === Role.REGISTRAR || this.currentRole === Role.PM_ASSISTANT;
+    return data.status === Status.PENDING_CORRECTION && (this.currentRole === Role.REGISTRAR || this.currentRole === Role.PM_ASSISTANT);
   }
 
   canShowApprove(data: ReleaseApplication): boolean {
-    if (data.status !== Status.REVIEWING) return false;
-    return this.currentRole === Role.AUDITOR || this.currentRole === Role.REVIEWER;
+    return data.status === Status.REVIEWING && (this.currentRole === Role.AUDITOR || this.currentRole === Role.REVIEWER);
   }
 
   canShowReject(data: ReleaseApplication): boolean {
-    return this.canShowApprove(data);
+    return data.status === Status.REVIEWING && (this.currentRole === Role.AUDITOR || this.currentRole === Role.REVIEWER);
   }
 
   onAllChecked(checked: boolean): void {

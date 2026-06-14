@@ -126,6 +126,7 @@ export class ReleaseApplicationService {
       if (params.apply_date_to) queryParams.apply_date_to = params.apply_date_to;
       if (params.is_timeout !== undefined) queryParams.is_timeout = params.is_timeout;
       if (params.priority) queryParams.priority = params.priority;
+      if (params.myQueue !== undefined) queryParams.my_queue = params.myQueue;
 
       const page = params.page || 1;
       const pageSize = params.page_size || 20;
@@ -320,9 +321,9 @@ export class ReleaseApplicationService {
     }
   }
 
-  async approve(id: number, remark?: string): Promise<boolean> {
+  async approve(id: number, remark?: string, importVersion?: number): Promise<boolean> {
     try {
-      await this.changeStatus(id, { to_status: Status.COMPLETED, remark });
+      await this.changeStatus(id, { to_status: Status.COMPLETED, remark, import_version: importVersion });
       return true;
     } catch (e: any) {
       return false;

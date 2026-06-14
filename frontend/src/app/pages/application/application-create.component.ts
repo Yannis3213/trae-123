@@ -12,8 +12,7 @@ import {
   PriorityDisplayNames,
   Status,
   StatusDisplayNames,
-  Attachment,
-  StatusColors
+  Attachment
 } from '../../../models/release-application.model';
 
 const ATTACHMENT_TYPE_LABELS: Record<string, string> = {
@@ -26,7 +25,11 @@ const ATTACHMENT_TYPE_LABELS: Record<string, string> = {
 
 const PRIORITY_LABELS: Record<string, string> = PriorityDisplayNames;
 const STATUS_LABELS: Record<string, string> = StatusDisplayNames;
-const STATUS_COLORS: Record<string, string> = StatusColors;
+const STATUS_COLORS: Record<Status, string> = {
+  [Status.PENDING_CORRECTION]: 'orange',
+  [Status.REVIEWING]: 'blue',
+  [Status.COMPLETED]: 'green'
+};
 
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
   projectName: '项目名称',
@@ -112,7 +115,6 @@ export class ApplicationCreateComponent implements OnInit, OnDestroy {
         this.loadApplication();
       } else {
         this.mode = 'create';
-        this.generateApplicationNo();
       }
     });
   }

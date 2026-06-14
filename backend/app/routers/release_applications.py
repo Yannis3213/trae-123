@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from typing import List, Optional
+import random
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import and_, or_, func
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import (
-    User, Role, Status, ReleaseApplication,
+    User, Role, Status, Priority, ReleaseApplication,
     ProcessRecord, AuditLog, Attachment
 )
 from app.schemas import (
@@ -163,6 +164,18 @@ def get_status_stats(db: Session) -> dict:
     return stats
 
 
+def generate_apply_no(db: Session) -> str:
+    while True:
+        date_str = datetime.utcnow().strftime("%Y%m%d")
+        rand_suffix = str(random.randint(0, 9999)).zfill(4)
+        apply_no = f"RA{date_str}{rand_suffix}"
+        existing = db.query(ReleaseApplication).filter(
+            ReleaseApplication.apply_no == apply_no
+        ).first()
+        if not existing:
+            return apply_no
+
+
 @router.post("", status_code=201)
 def create_application(
     data: ReleaseApplicationCreate,
@@ -172,37 +185,64 @@ def create_application(
 ):
     if current_user.role not in [Role.REGISTRAR, Role.PM_ASSISTANT]:
         return fail("只有发布登记员或PM助理可以新建申请", 403)
-    existing = db.query(ReleaseApplication).filter(
-        ReleaseApplication.apply_no == data.apply_no
-    ).first()
-    if existing:
-        return fail(f"申请单号 {data.apply_no} 已存在", 400)
+    apply_no = data.apply_no
+    if not apply_no:
+        apply_no = generate_apply_no(db)
+    else:
+        existing = db.query(ReleaseApplication).filter(
+            ReleaseApplication.apply_no == apply_no
+        ).first()
+        if existing:
+            return fail(f"申请单号 {apply_no} 已存在", 400)
+    target_status = data.status or Status.REVIEWING
+    current_handler_id = None
+    if target_status == Status.PENDING_CORRECTION:
+        current_handler_id = current_user.id
+    elif target_status == Status.REVIEWING:
+        first_auditor = db.query(User).filter(User.role == Role.AUDITOR).first()
+        if first_auditor:
+            current_handler_id = first_auditor.id
+    create_data = data.model_dump(exclude={"status", "apply_no"})
     app = ReleaseApplication(
-        **data.model_dump(exclude={"status"}),
-        status=data.status or Status.REVIEWING,
+        **create_data,
+        apply_no=apply_no,
+        status=target_status,
+        import_version=1,
+        current_handler_id=current_handler_id,
         creator_id=current_user.id,
         created_at=datetime.utcnow(),
         updated_at=datetime.utcnow()
     )
     db.add(app)
     db.flush()
+    db.add(ProcessRecord(
+        application_id=app.id,
+        from_status=None,
+        to_status=target_status,
+        operator_id=current_user.id,
+        remark=f"创建发布申请: {app.apply_no}",
+        operated_at=datetime.utcnow()
+    ))
     create_audit_log(
         db, app.id, current_user.id,
-        action="新建申请",
-        to_status=app.status,
+        action="发起",
+        from_status=None,
+        to_status=target_status,
         remark=f"创建发布申请: {app.apply_no}",
         ip_address=request.client.host if request else None,
         user_agent=request.headers.get("user-agent") if request else None
     )
     db.commit()
     db.refresh(app)
-    return success(data=ReleaseApplicationResponse.model_validate(app).model_dump())
+    return success(data=format_app_item(app))
 
 
 @router.get("")
 def list_applications(
     keyword: Optional[str] = None,
+    status: Optional[Status] = None,
     status_filter: Optional[Status] = None,
+    priority: Optional[Priority] = None,
     project_code: Optional[str] = None,
     project_manager: Optional[str] = None,
     dev_lead_id: Optional[int] = None,
@@ -226,8 +266,11 @@ def list_applications(
                 ReleaseApplication.project_name.like(search_pattern)
             )
         )
-    if status_filter:
-        query = query.filter(ReleaseApplication.status == status_filter)
+    final_status = status or status_filter
+    if final_status:
+        query = query.filter(ReleaseApplication.status == final_status)
+    if priority:
+        query = query.filter(ReleaseApplication.priority == priority)
     if project_code:
         query = query.filter(ReleaseApplication.project_code == project_code)
     if project_manager:
@@ -442,9 +485,10 @@ def change_status(
             ))
             db.commit()
             return fail(fail_reason, 400)
-    if data.import_version != app.import_version:
+    request_import_version = data.import_version if data.import_version is not None else app.import_version
+    if request_import_version != app.import_version:
         fail_reason = (
-            f"版本号不匹配: 请求版本[{data.import_version}] != "
+            f"版本号不匹配: 请求版本[{request_import_version}] != "
             f"数据库版本[{app.import_version}]，请刷新后重试"
         )
         create_audit_log(
@@ -496,6 +540,17 @@ def change_status(
     app.status = to_status
     app.import_version += 1
     app.updated_at = datetime.utcnow()
+    if to_status == Status.PENDING_CORRECTION:
+        app.current_handler_id = app.creator_id
+    elif to_status == Status.REVIEWING:
+        prev_handler = db.query(User).filter(User.id == app.current_handler_id).first()
+        if prev_handler and prev_handler.role == Role.AUDITOR:
+            app.current_handler_id = prev_handler.id
+        else:
+            first_auditor = db.query(User).filter(User.role == Role.AUDITOR).first()
+            app.current_handler_id = first_auditor.id if first_auditor else None
+    elif to_status == Status.COMPLETED:
+        app.current_handler_id = None
     action_name = ROLE_ACTION_NAMES.get(
         (from_status, to_status), "状态变更"
     )
@@ -519,7 +574,7 @@ def change_status(
     )
     db.commit()
     db.refresh(app)
-    return success(data=ReleaseApplicationResponse.model_validate(app).model_dump())
+    return success(data=format_app_item(app))
 
 
 @router.get("/{application_id}/process-records")

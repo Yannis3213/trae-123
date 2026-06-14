@@ -71,6 +71,12 @@ def check_duplicate_operation(
     return count > 0
 
 
+def normalize_fail_reason(reason: Optional[str]) -> Optional[str]:
+    if not reason or not reason.strip():
+        return None
+    return reason
+
+
 def process_single_application(
     db: Session,
     application_id: int,
@@ -87,7 +93,7 @@ def process_single_application(
         ReleaseApplication.id == application_id
     ).first()
     if not app:
-        fail_reason = "申请不存在"
+        fail_reason = normalize_fail_reason("申请不存在")
         item = BatchProcessItem(
             batch_id=batch.id,
             application_id=application_id,
@@ -99,9 +105,11 @@ def process_single_application(
         db.add(item)
         return BatchProcessItemResult(
             application_id=application_id,
+            application_no=None,
+            project_name=None,
             is_success=False,
             from_status=None,
-            to_status=None,
+            to_status=to_status.value if to_status else None,
             fail_reason=fail_reason
         )
     from_status = app.status
@@ -109,7 +117,7 @@ def process_single_application(
         transition_rules = STATUS_TRANSITION_RULES.get(current_user.role, {})
         allowed_transitions = transition_rules.get(from_status, [])
         if to_status not in allowed_transitions:
-            fail_reason = (
+            fail_reason = normalize_fail_reason(
                 f"角色[{current_user.role.value}]不允许从[{from_status.value}]"
                 f"变更到[{to_status.value}]"
             )
@@ -146,14 +154,16 @@ def process_single_application(
             ))
             return BatchProcessItemResult(
                 application_id=app.id,
+                application_no=app.apply_no,
+                project_name=app.project_name,
                 is_success=False,
-                from_status=from_status,
-                to_status=to_status,
+                from_status=from_status.value if from_status else None,
+                to_status=to_status.value if to_status else None,
                 fail_reason=fail_reason
             )
         if app.current_handler_id and app.current_handler_id != current_user.id:
             if current_user.role not in [Role.AUDITOR, Role.REVIEWER]:
-                fail_reason = (
+                fail_reason = normalize_fail_reason(
                     f"当前处理人为ID[{app.current_handler_id}]，您无权操作"
                 )
                 db.add(BatchProcessItem(
@@ -189,15 +199,17 @@ def process_single_application(
                 ))
                 return BatchProcessItemResult(
                     application_id=app.id,
+                    application_no=app.apply_no,
+                    project_name=app.project_name,
                     is_success=False,
-                    from_status=from_status,
-                    to_status=to_status,
+                    from_status=from_status.value if from_status else None,
+                    to_status=to_status.value if to_status else None,
                     fail_reason=fail_reason
                 )
         if to_status == Status.COMPLETED:
             ok, msg = check_required_attachments(app)
             if not ok:
-                fail_reason = msg
+                fail_reason = normalize_fail_reason(msg)
                 db.add(BatchProcessItem(
                     batch_id=batch.id,
                     application_id=app.id,
@@ -231,13 +243,15 @@ def process_single_application(
                 ))
                 return BatchProcessItemResult(
                     application_id=app.id,
+                    application_no=app.apply_no,
+                    project_name=app.project_name,
                     is_success=False,
-                    from_status=from_status,
-                    to_status=to_status,
+                    from_status=from_status.value if from_status else None,
+                    to_status=to_status.value if to_status else None,
                     fail_reason=fail_reason
                 )
         if request_import_version is not None and request_import_version != app.import_version:
-            fail_reason = (
+            fail_reason = normalize_fail_reason(
                 f"版本号不匹配: 请求版本[{request_import_version}] != "
                 f"数据库版本[{app.import_version}]，请刷新后重试"
             )
@@ -274,13 +288,15 @@ def process_single_application(
             ))
             return BatchProcessItemResult(
                 application_id=app.id,
+                application_no=app.apply_no,
+                project_name=app.project_name,
                 is_success=False,
-                from_status=from_status,
-                to_status=to_status,
+                from_status=from_status.value if from_status else None,
+                to_status=to_status.value if to_status else None,
                 fail_reason=fail_reason
             )
         if check_duplicate_operation(db, app.id, current_user.id, to_status, 1):
-            fail_reason = "检测到近1分钟内有重复操作，请稍后再试"
+            fail_reason = normalize_fail_reason("检测到近1分钟内有重复操作，请稍后再试")
             db.add(BatchProcessItem(
                 batch_id=batch.id,
                 application_id=app.id,
@@ -314,9 +330,11 @@ def process_single_application(
             ))
             return BatchProcessItemResult(
                 application_id=app.id,
+                application_no=app.apply_no,
+                project_name=app.project_name,
                 is_success=False,
-                from_status=from_status,
-                to_status=to_status,
+                from_status=from_status.value if from_status else None,
+                to_status=to_status.value if to_status else None,
                 fail_reason=fail_reason
             )
         app.status = to_status
@@ -356,19 +374,25 @@ def process_single_application(
         ))
         return BatchProcessItemResult(
             application_id=app.id,
+            application_no=app.apply_no,
+            project_name=app.project_name,
             is_success=True,
-            from_status=from_status,
-            to_status=to_status,
+            from_status=from_status.value if from_status else None,
+            to_status=to_status.value if to_status else None,
             fail_reason=None
         )
     except Exception as e:
         db.rollback()
-        fail_reason = f"系统异常: {str(e)}"
+        fail_reason = normalize_fail_reason(f"系统异常: {str(e)}")
+        app_no = app.apply_no if app else None
+        proj_name = app.project_name if app else None
         return BatchProcessItemResult(
             application_id=application_id,
+            application_no=app_no,
+            project_name=proj_name,
             is_success=False,
-            from_status=from_status,
-            to_status=to_status,
+            from_status=from_status.value if from_status else None,
+            to_status=to_status.value if to_status else None,
             fail_reason=fail_reason
         )
 
@@ -438,14 +462,19 @@ def batch_process(
     batch.fail_count = fail_count
     db.commit()
     db.refresh(batch)
-    result_data = BatchProcessResponse(
-        batch_id=batch.id,
-        total_count=batch.total_count,
-        success_count=batch.success_count,
-        fail_count=batch.fail_count,
-        processed_at=batch.processed_at,
-        items=results
-    ).model_dump()
+    result_data = {
+        "batch_id": batch.id,
+        "batch_no": f"PRC{str(batch.id).zfill(6)}",
+        "action": batch.action,
+        "operator_id": batch.operator_id,
+        "operator_name": batch.operator.full_name if batch.operator else None,
+        "total_count": batch.total_count,
+        "success_count": batch.success_count,
+        "fail_count": batch.fail_count,
+        "processed_at": batch.processed_at.strftime("%Y-%m-%d %H:%M:%S") if batch.processed_at else None,
+        "remark": batch.remark,
+        "items": [r.model_dump() for r in results]
+    }
     return success(data=result_data)
 
 
@@ -463,24 +492,39 @@ def get_batch_process_result(
     items = db.query(BatchProcessItem).filter(
         BatchProcessItem.batch_id == batch.id
     ).all()
-    results = [
-        BatchProcessItemResult(
-            application_id=item.application_id,
-            is_success=item.is_success,
-            from_status=item.from_status,
-            to_status=item.to_status,
-            fail_reason=item.fail_reason
-        )
-        for item in items
-    ]
-    result_data = BatchProcessResponse(
-        batch_id=batch.id,
-        total_count=batch.total_count,
-        success_count=batch.success_count,
-        fail_count=batch.fail_count,
-        processed_at=batch.processed_at,
-        items=results
-    ).model_dump()
+    app_ids = [item.application_id for item in items if item.application_id]
+    apps_map = {}
+    if app_ids:
+        apps = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id.in_(app_ids)
+        ).all()
+        apps_map = {a.id: a for a in apps}
+    results = []
+    for item in items:
+        app = apps_map.get(item.application_id)
+        results.append({
+            "id": item.id,
+            "application_id": item.application_id,
+            "application_no": app.apply_no if app else None,
+            "project_name": app.project_name if app else None,
+            "is_success": item.is_success,
+            "from_status": item.from_status.value if item.from_status else None,
+            "to_status": item.to_status.value if item.to_status else None,
+            "fail_reason": item.fail_reason if item.fail_reason and item.fail_reason.strip() else None
+        })
+    result_data = {
+        "batch_id": batch.id,
+        "batch_no": f"PRC{str(batch.id).zfill(6)}",
+        "action": batch.action,
+        "operator_id": batch.operator_id,
+        "operator_name": batch.operator.full_name if batch.operator else None,
+        "total_count": batch.total_count,
+        "success_count": batch.success_count,
+        "fail_count": batch.fail_count,
+        "processed_at": batch.processed_at.strftime("%Y-%m-%d %H:%M:%S") if batch.processed_at else None,
+        "remark": batch.remark,
+        "items": results
+    }
     return success(data=result_data)
 
 
@@ -525,19 +569,26 @@ def get_process_batch_by_id(
     items = db.query(BatchProcessItem).filter(
         BatchProcessItem.batch_id == batch.id
     ).all()
-    item_results = [
-        {
+    app_ids = [item.application_id for item in items if item.application_id]
+    apps_map = {}
+    if app_ids:
+        apps = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id.in_(app_ids)
+        ).all()
+        apps_map = {a.id: a for a in apps}
+    item_results = []
+    for item in items:
+        app = apps_map.get(item.application_id)
+        item_results.append({
             "id": item.id,
             "application_id": item.application_id,
-            "application_no": item.application.apply_no if item.application else None,
-            "project_name": item.application.project_name if item.application else None,
+            "application_no": app.apply_no if app else None,
+            "project_name": app.project_name if app else None,
             "is_success": item.is_success,
             "from_status": item.from_status.value if item.from_status else None,
             "to_status": item.to_status.value if item.to_status else None,
-            "fail_reason": item.fail_reason
-        }
-        for item in items
-    ]
+            "fail_reason": item.fail_reason if item.fail_reason and item.fail_reason.strip() else None
+        })
     return success(data={
         "id": batch.id,
         "batch_no": f"PRC{str(batch.id).zfill(6)}",
