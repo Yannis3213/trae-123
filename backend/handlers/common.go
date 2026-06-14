@@ -35,12 +35,25 @@ func GetRoleList(c *fiber.Ctx) error {
 }
 
 func InitSeedData(c *fiber.Ctx) error {
+	forceReset := c.Query("force") == "true"
+
+	if forceReset {
+		utils.DB.Exec("DELETE FROM process_records")
+		utils.DB.Exec("DELETE FROM exception_reasons")
+		utils.DB.Exec("DELETE FROM audit_notes")
+		utils.DB.Exec("DELETE FROM attachments")
+		utils.DB.Exec("DELETE FROM settlement_orders")
+		utils.DB.Exec("DELETE FROM group_leaders")
+		utils.DB.Exec("DELETE FROM users")
+		utils.DB.Exec("DELETE FROM sqlite_sequence WHERE name IN ('users','group_leaders','settlement_orders','attachments','process_records','exception_reasons','audit_notes')")
+	}
+
 	var userCount int64
 	utils.DB.Model(&models.User{}).Count(&userCount)
-	if userCount > 0 {
+	if userCount > 0 && !forceReset {
 		return c.JSON(fiber.Map{
 			"success": true,
-			"message": "数据已存在，无需重复初始化",
+			"message": "数据已存在，无需重复初始化。如需重置请使用 ?force=true",
 		})
 	}
 
@@ -60,6 +73,8 @@ func InitSeedData(c *fiber.Ctx) error {
 		{LeaderName: "周团长", LeaderPhone: "13900139003", CommunityName: "金茂府小区", City: "北京", Status: "active"},
 		{LeaderName: "吴团长", LeaderPhone: "13900139004", CommunityName: "万科城社区", City: "北京", Status: "active"},
 		{LeaderName: "郑团长", LeaderPhone: "13900139005", CommunityName: "保利花园", City: "上海", Status: "active"},
+		{LeaderName: "马团长", LeaderPhone: "13900139006", CommunityName: "翠湖天地", City: "上海", Status: "active"},
+		{LeaderName: "黄团长", LeaderPhone: "13900139007", CommunityName: "融科天城", City: "北京", Status: "active"},
 	}
 	utils.DB.Create(&leaders)
 
@@ -75,7 +90,7 @@ func InitSeedData(c *fiber.Ctx) error {
 			RegistrarID: 1, RegistrarName: "张登记",
 			HandlerID: 3, HandlerName: "王审核",
 			DueDate: now.AddDate(0, 0, 5), WarningLevel: models.WarningNormal,
-			Version: 1, Remark: "6月份团长结算单，销售明细齐全",
+			Version: 1, Remark: "【场景1：正常流程待核验】6月团长结算单，销售明细和佣金确认单齐全，等待审核主管核验",
 		},
 		{
 			OrderNo: utils.GenerateOrderNo(period), LeaderID: 2, LeaderName: "刘团长",
@@ -85,7 +100,7 @@ func InitSeedData(c *fiber.Ctx) error {
 			RegistrarID: 1, RegistrarName: "张登记",
 			HandlerID: 3, HandlerName: "王审核",
 			DueDate: now.AddDate(0, 0, 1), WarningLevel: models.WarningNearDue,
-			Version: 1, Remark: "临期预警，需要尽快处理",
+			Version: 1, Remark: "【场景2：临期预警】临期预警，需要尽快处理，否则将逾期",
 		},
 		{
 			OrderNo: utils.GenerateOrderNo(period), LeaderID: 3, LeaderName: "周团长",
@@ -96,7 +111,7 @@ func InitSeedData(c *fiber.Ctx) error {
 			AuditorID: 4, AuditorName: "赵审核",
 			HandlerID: 5, HandlerName: "钱复核",
 			DueDate: now.AddDate(0, 0, -2), WarningLevel: models.WarningOverdue,
-			Version: 2, Remark: "已通过审核，等待复核归档",
+			Version: 2, Remark: "【场景3：逾期待复核】已通过审核但等待复核归档，已逾期，批量推进时会被拦截",
 		},
 		{
 			OrderNo: utils.GenerateOrderNo(period), LeaderID: 4, LeaderName: "吴团长",
@@ -107,7 +122,7 @@ func InitSeedData(c *fiber.Ctx) error {
 			AuditorID: 4, AuditorName: "赵审核",
 			HandlerID: 2, HandlerName: "李登记",
 			DueDate: now.AddDate(0, 0, 7), WarningLevel: models.WarningNormal,
-			Version: 2, Remark: "退回补正：缺少销售凭证附件",
+			Version: 2, Remark: "【场景4：退回补正】核验退回：缺少团长佣金确认单，登记员需补正后重新提交",
 		},
 		{
 			OrderNo: utils.GenerateOrderNo(period), LeaderID: 5, LeaderName: "郑团长",
@@ -118,47 +133,103 @@ func InitSeedData(c *fiber.Ctx) error {
 			AuditorID: 3, AuditorName: "王审核",
 			ReviewerID: 5, ReviewerName: "钱复核",
 			DueDate: now.AddDate(0, 0, -10), WarningLevel: models.WarningNormal,
-			Version: 3, Remark: "已完成全部流程，数据已同步财务系统",
+			Version: 3, Remark: "【场景5：已完成】已完成全部流程，数据已同步财务系统",
+		},
+		{
+			OrderNo: utils.GenerateOrderNo(period), LeaderID: 6, LeaderName: "马团长",
+			LeaderPhone: "13900139006", CommunityName: "翠湖天地", City: "上海",
+			Period: period, TotalAmount: 18900.00, Commission: 945.00,
+			Status: models.StatusPending, CurrentNode: "verification",
+			RegistrarID: 1, RegistrarName: "张登记",
+			HandlerID: 3, HandlerName: "王审核",
+			DueDate: now.AddDate(0, 0, -5), WarningLevel: models.WarningOverdue,
+			Version: 1, Remark: "【场景6：缺材料+逾期】核验环节，缺少必填销售明细报表，已逾期5天",
+		},
+		{
+			OrderNo: utils.GenerateOrderNo(period), LeaderID: 7, LeaderName: "黄团长",
+			LeaderPhone: "13900139007", CommunityName: "融科天城", City: "北京",
+			Period: period, TotalAmount: 45200.00, Commission: 2260.00,
+			Status: models.StatusPending, CurrentNode: "verification",
+			RegistrarID: 2, RegistrarName: "李登记",
+			HandlerID: 4, HandlerName: "赵审核",
+			DueDate: now.AddDate(0, 0, 3), WarningLevel: models.WarningNearDue,
+			Version: 1, Remark: "【场景7：非当前处理人】当前处理人为赵审核(ID=4)，王审核(ID=3)越权办理会被拦截",
 		},
 	}
 	utils.DB.Create(&orders)
 
 	attachments := []models.Attachment{
-		{OrderID: 1, FileName: "销售明细报表.xlsx", FileType: "xlsx", FileSize: 24576, FileURL: "/attachments/sales_01.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
-		{OrderID: 1, FileName: "团长佣金确认单.pdf", FileType: "pdf", FileSize: 102400, FileURL: "/attachments/commission_01.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
-		{OrderID: 2, FileName: "销售明细报表.xlsx", FileType: "xlsx", FileSize: 18432, FileURL: "/attachments/sales_02.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
-		{OrderID: 3, FileName: "销售明细报表.xlsx", FileType: "xlsx", FileSize: 32768, FileURL: "/attachments/sales_03.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
-		{OrderID: 3, FileName: "团长佣金确认单.pdf", FileType: "pdf", FileSize: 95232, FileURL: "/attachments/commission_03.pdf", Category: "commission_confirm", UploaderID: 2, Uploader: "李登记"},
-		{OrderID: 3, FileName: "审核通过凭证.pdf", FileType: "pdf", FileSize: 51200, FileURL: "/attachments/audit_03.pdf", Category: "audit_voucher", UploaderID: 4, Uploader: "赵审核"},
-		{OrderID: 4, FileName: "销售明细报表.xlsx", FileType: "xlsx", FileSize: 15360, FileURL: "/attachments/sales_04.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
-		{OrderID: 5, FileName: "销售明细报表.xlsx", FileType: "xlsx", FileSize: 45056, FileURL: "/attachments/sales_05.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
-		{OrderID: 5, FileName: "团长佣金确认单.pdf", FileType: "pdf", FileSize: 122880, FileURL: "/attachments/commission_05.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
-		{OrderID: 5, FileName: "复核归档凭证.pdf", FileType: "pdf", FileSize: 67584, FileURL: "/attachments/review_05.pdf", Category: "review_voucher", UploaderID: 5, Uploader: "钱复核"},
+		{OrderID: 1, FileName: "陈团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 24576, FileURL: "/attachments/sales_01.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
+		{OrderID: 1, FileName: "陈团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 102400, FileURL: "/attachments/commission_01.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
+		{OrderID: 1, FileName: "陈团长-配送签收清单.zip", FileType: "zip", FileSize: 512000, FileURL: "/attachments/delivery_01.zip", Category: "delivery_list", UploaderID: 1, Uploader: "张登记"},
+
+		{OrderID: 2, FileName: "刘团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 18432, FileURL: "/attachments/sales_02.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
+		{OrderID: 2, FileName: "刘团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 98304, FileURL: "/attachments/commission_02.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
+
+		{OrderID: 3, FileName: "周团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 32768, FileURL: "/attachments/sales_03.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
+		{OrderID: 3, FileName: "周团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 95232, FileURL: "/attachments/commission_03.pdf", Category: "commission_confirm", UploaderID: 2, Uploader: "李登记"},
+		{OrderID: 3, FileName: "周团长-审核通过凭证.pdf", FileType: "pdf", FileSize: 51200, FileURL: "/attachments/audit_03.pdf", Category: "audit_voucher", UploaderID: 4, Uploader: "赵审核"},
+
+		{OrderID: 4, FileName: "吴团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 15360, FileURL: "/attachments/sales_04.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
+
+		{OrderID: 5, FileName: "郑团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 45056, FileURL: "/attachments/sales_05.xlsx", Category: "sales_report", UploaderID: 1, Uploader: "张登记"},
+		{OrderID: 5, FileName: "郑团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 122880, FileURL: "/attachments/commission_05.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
+		{OrderID: 5, FileName: "郑团长-审核通过凭证.pdf", FileType: "pdf", FileSize: 49152, FileURL: "/attachments/audit_05.pdf", Category: "audit_voucher", UploaderID: 3, Uploader: "王审核"},
+		{OrderID: 5, FileName: "郑团长-复核归档凭证.pdf", FileType: "pdf", FileSize: 67584, FileURL: "/attachments/review_05.pdf", Category: "review_voucher", UploaderID: 5, Uploader: "钱复核"},
+
+		{OrderID: 6, FileName: "马团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 86016, FileURL: "/attachments/commission_06.pdf", Category: "commission_confirm", UploaderID: 1, Uploader: "张登记"},
+
+		{OrderID: 7, FileName: "黄团长-6月销售明细报表.xlsx", FileType: "xlsx", FileSize: 53248, FileURL: "/attachments/sales_07.xlsx", Category: "sales_report", UploaderID: 2, Uploader: "李登记"},
+		{OrderID: 7, FileName: "黄团长-6月佣金确认单.pdf", FileType: "pdf", FileSize: 112640, FileURL: "/attachments/commission_07.pdf", Category: "commission_confirm", UploaderID: 2, Uploader: "李登记"},
 	}
 	utils.DB.Create(&attachments)
 
 	processRecords := []models.ProcessRecord{
-		{OrderID: 1, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月份团长结算单"},
-		{OrderID: 1, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
-		{OrderID: 2, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月份团长结算单"},
-		{OrderID: 3, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月份团长结算单"},
+		{OrderID: 1, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 1, Node: "registration", Action: "upload_attachment", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "上传附件：陈团长-6月销售明细报表.xlsx [sales_report]"},
+		{OrderID: 1, Node: "registration", Action: "upload_attachment", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "上传附件：陈团长-6月佣金确认单.pdf [commission_confirm]"},
+		{OrderID: 1, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核，等待核验"},
+
+		{OrderID: 2, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 2, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
+
+		{OrderID: 3, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 3, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
 		{OrderID: 3, Node: "verification", Action: "approve", FromStatus: models.StatusPending, ToStatus: models.StatusApproved, OperatorID: 4, Operator: "赵审核", OperatorRole: models.RoleAuditor, Remark: "审核通过，佣金核算正确"},
-		{OrderID: 4, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月份团长结算单"},
-		{OrderID: 4, Node: "verification", Action: "return", FromStatus: models.StatusPending, ToStatus: models.StatusReturned, OperatorID: 4, Operator: "赵审核", OperatorRole: models.RoleAuditor, Remark: "缺少佣金确认单，退回补正"},
-		{OrderID: 5, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月份团长结算单"},
+
+		{OrderID: 4, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 4, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
+		{OrderID: 4, Node: "verification", Action: "return", FromStatus: models.StatusPending, ToStatus: models.StatusReturned, OperatorID: 4, Operator: "赵审核", OperatorRole: models.RoleAuditor, Remark: "缺少团长佣金确认单附件，退回补正"},
+
+		{OrderID: 5, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 5, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
 		{OrderID: 5, Node: "verification", Action: "approve", FromStatus: models.StatusPending, ToStatus: models.StatusApproved, OperatorID: 3, Operator: "王审核", OperatorRole: models.RoleAuditor, Remark: "审核通过"},
 		{OrderID: 5, Node: "review", Action: "review", FromStatus: models.StatusApproved, ToStatus: models.StatusSynced, OperatorID: 5, Operator: "钱复核", OperatorRole: models.RoleReviewer, Remark: "复核通过，已同步财务系统"},
+
+		{OrderID: 6, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单（缺少销售明细）"},
+		{OrderID: 6, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 1, Operator: "张登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
+
+		{OrderID: 7, Node: "registration", Action: "create", FromStatus: "", ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "创建6月团长结算单"},
+		{OrderID: 7, Node: "registration", Action: "submit", FromStatus: models.StatusPending, ToStatus: models.StatusPending, OperatorID: 2, Operator: "李登记", OperatorRole: models.RoleRegistrar, Remark: "提交审核"},
 	}
 	utils.DB.Create(&processRecords)
 
 	exceptions := []models.ExceptionReason{
-		{OrderID: 4, ReasonType: "missing_evidence", Reason: "缺少团长佣金确认单附件，无法确认佣金金额", Node: "verification", OperatorID: 4, Operator: "赵审核", IsResolved: false},
+		{OrderID: 4, ReasonType: "missing_evidence", Reason: "缺少【团长佣金确认单】附件，无法确认佣金金额，需补充后重新提交", Node: "verification", OperatorID: 4, Operator: "赵审核", IsResolved: false},
+		{OrderID: 6, ReasonType: "missing_evidence", Reason: "缺少【销售明细报表】附件，无法核对销售数据", Node: "verification", OperatorID: 3, Operator: "王审核", IsResolved: false},
+		{OrderID: 3, ReasonType: "overdue", Reason: "订单已逾期2天，请尽快完成复核归档流程", Node: "review", OperatorID: 5, Operator: "钱复核", IsResolved: false},
 	}
 	utils.DB.Create(&exceptions)
 
+	auditNotes := []models.AuditNote{
+		{OrderID: 1, NoteType: "general", Content: "该团长6月销售情况稳定，佣金核算按5%比例执行", OperatorID: 1, Operator: "张登记"},
+		{OrderID: 4, NoteType: "evidence", Content: "佣金确认单已联系团长补充，预计今日内上传", OperatorID: 2, Operator: "李登记"},
+	}
+	utils.DB.Create(&auditNotes)
+
 	return c.JSON(fiber.Map{
 		"success": true,
-		"message": "种子数据初始化成功",
+		"message": "种子数据初始化成功（含7个场景：正常/临期/逾期/退回补正/已完成/缺材料+逾期/越权测试）",
 		"data": fiber.Map{
 			"users":       len(users),
 			"leaders":     len(leaders),
@@ -166,6 +237,16 @@ func InitSeedData(c *fiber.Ctx) error {
 			"attachments": len(attachments),
 			"records":     len(processRecords),
 			"exceptions":  len(exceptions),
+			"notes":       len(auditNotes),
+			"scenarios": []fiber.Map{
+				{"id": 1, "name": "正常流程待核验", "status": "待审核", "warning": "正常"},
+				{"id": 2, "name": "临期预警", "status": "待审核", "warning": "临期"},
+				{"id": 3, "name": "逾期待复核（批量拦截）", "status": "审核通过", "warning": "逾期"},
+				{"id": 4, "name": "退回补正（缺佣金确认单）", "status": "已退回", "warning": "正常"},
+				{"id": 5, "name": "已完成归档", "status": "已同步", "warning": "正常"},
+				{"id": 6, "name": "缺材料+逾期（缺销售明细）", "status": "待审核", "warning": "逾期"},
+				{"id": 7, "name": "越权测试（当前处理人：赵审核）", "status": "待审核", "warning": "临期"},
+			},
 		},
 	})
 }

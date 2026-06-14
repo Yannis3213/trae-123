@@ -41,6 +41,13 @@ func ReviewOrder(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前节点不在复核环节"})
 	}
 
+	if order.HandlerID != user.UserID {
+		return c.Status(403).JSON(fiber.Map{
+			"success": false,
+			"message": "非当前处理人，无权办理此结算单（当前处理人：" + order.HandlerName + "）",
+		})
+	}
+
 	tx := utils.DB.Begin()
 
 	fromStatus := order.Status
@@ -219,6 +226,27 @@ func BatchReview(c *fiber.Ctx) error {
 				OrderNo: order.OrderNo,
 				Success: false,
 				Message: "状态为" + order.Status + "，不允许此操作",
+			})
+			continue
+		}
+
+		if order.HandlerID != user.UserID {
+			results = append(results, BatchResult{
+				ID:      id,
+				OrderNo: order.OrderNo,
+				Success: false,
+				Message: "非当前处理人，无权办理（当前处理人：" + order.HandlerName + "）",
+			})
+			continue
+		}
+
+		warningLevel := utils.CalculateWarningLevel(order.DueDate)
+		if warningLevel == models.WarningOverdue && req.Action == "review" {
+			results = append(results, BatchResult{
+				ID:      id,
+				OrderNo: order.OrderNo,
+				Success: false,
+				Message: "订单已逾期，请先到详情页处理逾期原因后再推进",
 			})
 			continue
 		}

@@ -12,12 +12,19 @@ func SetupRoutes(app *fiber.App) {
 	api := app.Group("/api")
 
 	api.Get("/roles", handlers.GetRoleList)
+	api.Get("/attachment-categories", handlers.GetAttachmentCategories)
 	api.Post("/seed", handlers.InitSeedData)
 
 	auth := api.Group("")
 	auth.Use(middleware.AuthMiddleware())
 
 	auth.Get("/user/current", handlers.GetCurrentUser)
+
+	auth.Get("/orders/:id/attachments", handlers.GetOrderAttachments)
+	auth.Post("/orders/:id/attachments", handlers.UploadAttachment)
+	auth.Delete("/orders/:id/attachments/:attId", handlers.DeleteAttachment)
+	auth.Post("/orders/:id/exceptions/:excId/resolve", handlers.ResolveException)
+	auth.Post("/orders/:id/notes", handlers.AddAuditNote)
 
 	registration := auth.Group("/registration")
 	registration.Use(middleware.RoleMiddleware(models.RoleRegistrar))
@@ -37,7 +44,6 @@ func SetupRoutes(app *fiber.App) {
 	verification.Post("/orders/:id/approve", handlers.ApproveOrder)
 	verification.Post("/orders/:id/return", handlers.ReturnOrder)
 	verification.Post("/orders/batch", handlers.BatchProcess)
-	verification.Post("/orders/:id/notes", handlers.AddAuditNote)
 	verification.Get("/warnings", handlers.GetWarningOrders)
 
 	review := auth.Group("/review")
@@ -48,7 +54,6 @@ func SetupRoutes(app *fiber.App) {
 	review.Post("/orders/:id/review", handlers.ReviewOrder)
 	review.Post("/orders/:id/return", handlers.ReturnReview)
 	review.Post("/orders/batch", handlers.BatchReview)
-	review.Post("/orders/:id/notes", handlers.AddAuditNote)
 	review.Get("/warnings", handlers.GetWarningOrders)
 	review.Get("/archive", handlers.GetArchiveList)
 }

@@ -67,6 +67,13 @@ func ApproveOrder(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"success": false, "message": "当前节点不在核验环节"})
 	}
 
+	if order.HandlerID != user.UserID {
+		return c.Status(403).JSON(fiber.Map{
+			"success": false,
+			"message": "非当前处理人，无权办理此结算单（当前处理人：" + order.HandlerName + "）",
+		})
+	}
+
 	var attCount int64
 	utils.DB.Model(&models.Attachment{}).Where("order_id = ? AND category IN ?", id, []string{"sales_report", "commission_confirm"}).Count(&attCount)
 	if attCount < 2 {
@@ -257,6 +264,27 @@ func BatchProcess(c *fiber.Ctx) error {
 			continue
 		}
 
+		if order.HandlerID != user.UserID {
+			results = append(results, BatchResult{
+				ID:      id,
+				OrderNo: order.OrderNo,
+				Success: false,
+				Message: "非当前处理人，无权办理（当前处理人：" + order.HandlerName + "）",
+			})
+			continue
+		}
+
+		warningLevel := utils.CalculateWarningLevel(order.DueDate)
+		if warningLevel == models.WarningOverdue && req.Action == "approve" {
+			results = append(results, BatchResult{
+				ID:      id,
+				OrderNo: order.OrderNo,
+				Success: false,
+				Message: "订单已逾期，请先到详情页处理逾期原因后再推进",
+			})
+			continue
+		}
+
 		if req.Action == "approve" {
 			var attCount int64
 			utils.DB.Model(&models.Attachment{}).Where("order_id = ? AND category IN ?", id, []string{"sales_report", "commission_confirm"}).Count(&attCount)
@@ -374,41 +402,6 @@ func BatchProcess(c *fiber.Ctx) error {
 			"success": successCount,
 			"failed":  len(results) - successCount,
 		},
-	})
-}
-
-func AddAuditNote(c *fiber.Ctx) error {
-	user := middleware.GetUser(c)
-	id, err := strconv.Atoi(c.Params("id"))
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "无效的ID"})
-	}
-
-	var req struct {
-		NoteType string `json:"noteType"`
-		Content  string `json:"content"`
-	}
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "参数错误"})
-	}
-
-	if req.Content == "" {
-		return c.Status(400).JSON(fiber.Map{"success": false, "message": "备注内容不能为空"})
-	}
-
-	note := models.AuditNote{
-		OrderID:    uint(id),
-		NoteType:   req.NoteType,
-		Content:    req.Content,
-		OperatorID: user.UserID,
-		Operator:   user.UserName,
-	}
-	utils.DB.Create(&note)
-
-	return c.JSON(fiber.Map{
-		"success": true,
-		"message": "添加备注成功",
-		"data":    note,
 	})
 }
 

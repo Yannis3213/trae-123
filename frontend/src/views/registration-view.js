@@ -11,7 +11,14 @@ class RegistrationView extends LitElement {
     filters: { type: Object },
     showCreateModal: { type: Boolean },
     showDetailModal: { type: Boolean },
+    showCorrectModal: { type: Boolean },
+    showAttachmentModal: { type: Boolean },
+    showResolveModal: { type: Boolean },
+    showNoteModal: { type: Boolean },
     selectedOrder: { type: Object },
+    selectedException: { type: Object },
+    attachmentInfo: { type: Object },
+    attachmentCategories: { type: Array },
     leaders: { type: Array },
     alert: { type: Object },
   }
@@ -26,7 +33,14 @@ class RegistrationView extends LitElement {
     this.filters = { status: '', leaderName: '', period: '', city: '', warningLevel: '' }
     this.showCreateModal = false
     this.showDetailModal = false
+    this.showCorrectModal = false
+    this.showAttachmentModal = false
+    this.showResolveModal = false
+    this.showNoteModal = false
     this.selectedOrder = null
+    this.selectedException = null
+    this.attachmentInfo = { fileName: '', category: 'sales_report', fileType: 'application/pdf', fileSize: 102400, fileUrl: '', remark: '' }
+    this.attachmentCategories = []
     this.leaders = []
     this.alert = null
   }
@@ -34,11 +48,35 @@ class RegistrationView extends LitElement {
   firstUpdated() {
     this.loadData()
     this.loadLeaders()
+    this.loadAttachmentCategories()
   }
 
   static styles = css`
     :host { display: block; }
+    .attachment-list { display: flex; flex-direction: column; gap: 8px; }
+    .attachment-item { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #f5f5f5; border-radius: 4px; }
+    .attachment-item .att-category { padding: 2px 8px; background: #e6f7ff; color: #1890ff; border-radius: 2px; font-size: 12px; }
+    .attachment-item .att-delete { margin-left: auto; color: #ff4d4f; cursor: pointer; font-size: 13px; }
+    .correct-form { display: flex; flex-direction: column; gap: 16px; }
+    .badge-required { display: inline-block; padding: 1px 6px; background: #ff4d4f; color: #fff; font-size: 11px; border-radius: 2px; margin-left: 6px; }
+    .exception-item { padding: 12px; background: #fff2f0; border: 1px solid #ffccc7; border-radius: 4px; margin-bottom: 8px; }
+    .exception-item.resolved { background: #f6ffed; border-color: #b7eb8f; }
+    .exception-item .exc-actions { margin-top: 8px; }
+    .note-list { display: flex; flex-direction: column; gap: 8px; }
+    .note-item { padding: 10px 12px; background: #fafafa; border-radius: 4px; }
+    .detail-tabs { display: flex; border-bottom: 1px solid #e8e8e8; margin-bottom: 16px; }
+    .detail-tab { padding: 10px 16px; cursor: pointer; border-bottom: 2px solid transparent; font-size: 14px; }
+    .detail-tab.active { border-bottom-color: #1890ff; color: #1890ff; font-weight: 500; }
   `
+
+  async loadAttachmentCategories() {
+    try {
+      const res = await request('/attachment-categories')
+      if (res.success) {
+        this.attachmentCategories = res.data
+      }
+    } catch (e) { console.error(e) }
+  }
 
   async loadData() {
     try {
@@ -147,7 +185,7 @@ class RegistrationView extends LitElement {
   }
 
   async handleSubmitForAudit(id) {
-    if (!confirm('确定要提交审核吗？')) return
+    if (!confirm('确定要提交审核吗？提交后将流转至核验环节')) return
     try {
       const res = await request('/registration/orders/' + id + '/submit', { method: 'POST' })
       if (res.success) {
@@ -156,6 +194,142 @@ class RegistrationView extends LitElement {
         if (this.selectedOrder) {
           this.loadDetail(id)
         }
+      }
+    } catch (e) {
+      this.showAlert('error', e.message)
+    }
+  }
+
+  async handleCorrect(e) {
+    e.preventDefault()
+    const form = e.target
+    const formData = new FormData(form)
+
+    const data = {
+      totalAmount: parseFloat(formData.get('totalAmount')) || 0,
+      commission: parseFloat(formData.get('commission')) || 0,
+      remark: formData.get('remark'),
+      attachments: [],
+      version: this.selectedOrder.version,
+    }
+
+    try {
+      const res = await request('/registration/orders/' + this.selectedOrder.id + '/correct', {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      })
+      if (res.success) {
+        this.showAlert('success', '补正成功')
+        this.showCorrectModal = false
+        this.loadData()
+        this.loadDetail(this.selectedOrder.id)
+      }
+    } catch (e) {
+      this.showAlert('error', e.message)
+    }
+  }
+
+  async handleUploadAttachment(e) {
+    e.preventDefault()
+    const form = e.target
+    const formData = new FormData(form)
+
+    const data = {
+      fileName: formData.get('fileName'),
+      fileType: formData.get('fileType') || 'application/pdf',
+      fileSize: parseInt(formData.get('fileSize')) || 102400,
+      fileUrl: formData.get('fileUrl') || '#',
+      category: formData.get('category'),
+      remark: formData.get('remark'),
+    }
+
+    if (!data.fileName) {
+      this.showAlert('error', '请填写文件名')
+      return
+    }
+
+    try {
+      const res = await request('/orders/' + this.selectedOrder.id + '/attachments', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      })
+      if (res.success) {
+        this.showAlert('success', '附件上传成功')
+        this.showAttachmentModal = false
+        this.attachmentInfo = { fileName: '', category: 'sales_report', fileType: 'application/pdf', fileSize: 102400, fileUrl: '', remark: '' }
+        this.loadDetail(this.selectedOrder.id)
+      }
+    } catch (e) {
+      this.showAlert('error', e.message)
+    }
+  }
+
+  async handleDeleteAttachment(attId) {
+    if (!confirm('确定删除该附件吗？')) return
+    try {
+      const res = await request('/orders/' + this.selectedOrder.id + '/attachments/' + attId, {
+        method: 'DELETE',
+      })
+      if (res.success) {
+        this.showAlert('success', '附件已删除')
+        this.loadDetail(this.selectedOrder.id)
+      }
+    } catch (e) {
+      this.showAlert('error', e.message)
+    }
+  }
+
+  async handleResolveException(e) {
+    e.preventDefault()
+    const form = e.target
+    const formData = new FormData(form)
+
+    const data = {
+      resolveRemark: formData.get('resolveRemark'),
+      version: this.selectedOrder.version,
+    }
+
+    try {
+      const res = await request('/orders/' + this.selectedOrder.id + '/exceptions/' + this.selectedException.id + '/resolve', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      })
+      if (res.success) {
+        this.showAlert('success', '异常已解决')
+        this.showResolveModal = false
+        this.selectedException = null
+        this.loadDetail(this.selectedOrder.id)
+      }
+    } catch (e) {
+      this.showAlert('error', e.message)
+    }
+  }
+
+  async handleAddNote(e) {
+    e.preventDefault()
+    const form = e.target
+    const formData = new FormData(form)
+
+    const data = {
+      noteType: formData.get('noteType') || 'general',
+      content: formData.get('content'),
+      version: this.selectedOrder.version,
+    }
+
+    if (!data.content) {
+      this.showAlert('error', '请输入备注内容')
+      return
+    }
+
+    try {
+      const res = await request('/orders/' + this.selectedOrder.id + '/notes', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      })
+      if (res.success) {
+        this.showAlert('success', '备注添加成功')
+        this.showNoteModal = false
+        this.loadDetail(this.selectedOrder.id)
       }
     } catch (e) {
       this.showAlert('error', e.message)
@@ -190,6 +364,11 @@ class RegistrationView extends LitElement {
     }
   }
 
+  getCategoryLabel(key) {
+    const cat = this.attachmentCategories.find(c => c.key === key)
+    return cat ? cat.label : key
+  }
+
   formatDate(dateStr) {
     if (!dateStr) return '-'
     const d = new Date(dateStr)
@@ -208,6 +387,11 @@ class RegistrationView extends LitElement {
 
   canCorrect(order) {
     return order.currentNode === 'registration'
+  }
+
+  canManageAttachment(order) {
+    const user = getUserStore().getState().currentUser
+    return order.currentNode === 'registration' || order.handlerId === user.userId || order.registrarId === user.userId
   }
 
   render() {
@@ -292,12 +476,13 @@ class RegistrationView extends LitElement {
                 <th>状态</th>
                 <th>预警</th>
                 <th>到期日期</th>
+                <th>当前处理人</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               ${this.orders.length === 0 ? html`
-                <tr><td colspan="11"><div class="empty-state">暂无数据</div></td></tr>
+                <tr><td colspan="12"><div class="empty-state">暂无数据</div></td></tr>
               ` : this.orders.map(order => html`
                 <tr>
                   <td>${order.orderNo}</td>
@@ -310,6 +495,7 @@ class RegistrationView extends LitElement {
                   <td><span class="status-tag ${this.getStatusClass(order.status)}">${order.status}</span></td>
                   <td><span class="warning-tag ${this.getWarningClass(order.warningLevel)}">${this.getWarningText(order.warningLevel)}</span></td>
                   <td>${this.formatDate(order.dueDate)}</td>
+                  <td>${order.handlerName || '-'}</td>
                   <td>
                     <button class="link-btn" @click=${() => this.loadDetail(order.id)}>详情</button>
                     ${this.canSubmit(order) ? html`
@@ -330,6 +516,10 @@ class RegistrationView extends LitElement {
 
         ${this.showCreateModal ? this.renderCreateModal() : ''}
         ${this.showDetailModal && this.selectedOrder ? this.renderDetailModal() : ''}
+        ${this.showCorrectModal && this.selectedOrder ? this.renderCorrectModal() : ''}
+        ${this.showAttachmentModal && this.selectedOrder ? this.renderAttachmentModal() : ''}
+        ${this.showResolveModal && this.selectedException ? this.renderResolveModal() : ''}
+        ${this.showNoteModal && this.selectedOrder ? this.renderNoteModal() : ''}
       </div>
     `
   }
@@ -376,9 +566,9 @@ class RegistrationView extends LitElement {
                 <textarea name="remark" rows="3" placeholder="请输入备注信息"></textarea>
               </div>
               <div class="form-group">
-                <label>附件上传</label>
+                <label>附件</label>
                 <div class="empty-state" style="padding: 20px; background: #fafafa; border-radius: 4px;">
-                  <small>演示环境：创建后可在详情页补充附件</small>
+                  <small>创建后可在详情页补充附件（销售明细报表、团长佣金确认单为必填）</small>
                 </div>
               </div>
             </div>
@@ -402,15 +592,19 @@ class RegistrationView extends LitElement {
     ]
 
     const hasUnresolvedException = (order.exceptionReasons || []).some(e => !e.isResolved)
+    const unresolvedCount = (order.exceptionReasons || []).filter(e => !e.isResolved).length
 
     return html`
       <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) { this.showDetailModal = false; this.selectedOrder = null; } }}>
-        <div class="modal" style="max-width: 800px;">
+        <div class="modal" style="max-width: 900px; max-height: 90vh; display: flex; flex-direction: column;">
           <div class="modal-header">
-            <div class="modal-title">结算单详情 - ${order.orderNo}</div>
+            <div class="modal-title">
+              结算单详情 - ${order.orderNo}
+              ${hasUnresolvedException ? html`<span class="badge-required">${unresolvedCount}个待解决</span>` : ''}
+            </div>
             <button class="modal-close" @click=${() => { this.showDetailModal = false; this.selectedOrder = null }}>×</button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body" style="overflow-y: auto;">
             <div class="node-steps">
               ${steps.map((step, idx) => html`
                 <div class="step-item ${order.currentNode === step.key ? 'active' : ''} ${step.done ? 'done' : ''}">
@@ -423,9 +617,9 @@ class RegistrationView extends LitElement {
 
             ${hasUnresolvedException ? html`
               <div class="alert alert-error">
-                <strong>⚠️ 存在未处理的异常：</strong>
+                <strong>⚠️ 存在未解决的异常，请优先处理：</strong>
                 ${(order.exceptionReasons || []).filter(e => !e.isResolved).map(e => html`
-                  <div>• ${e.reason}（${e.operator}，${this.formatDateTime(e.createdAt)}）</div>
+                  <div style="margin-top: 4px;">• ${e.reason}（${e.operator}，${this.formatDateTime(e.createdAt)}）</div>
                 `)}
               </div>
             ` : ''}
@@ -482,22 +676,96 @@ class RegistrationView extends LitElement {
                 </div>
                 <div class="detail-item">
                   <span class="detail-label">当前处理人：</span>
-                  <span class="detail-value">${order.handlerName || '-'}</span>
+                  <span class="detail-value" style="color: #1890ff; font-weight: 500;">${order.handlerName || '-'}</span>
                 </div>
               </div>
+              ${order.remark ? html`
+                <div class="detail-item" style="margin-top: 8px;">
+                  <span class="detail-label">登记备注：</span>
+                  <span class="detail-value">${order.remark}</span>
+                </div>
+              ` : ''}
             </div>
 
             <div class="detail-section">
-              <h4>附件列表（${order.attachments?.length || 0}）</h4>
+              <h4 style="display: flex; align-items: center; justify-content: space-between;">
+                <span>附件列表（${order.attachments?.length || 0}）</span>
+                ${this.canManageAttachment(order) ? html`
+                  <button class="btn btn-primary btn-sm" @click=${() => this.showAttachmentModal = true}>+ 上传附件</button>
+                ` : ''}
+              </h4>
               ${order.attachments?.length === 0 ? html`
-                <div class="empty-state" style="padding: 16px;">暂无附件</div>
+                <div class="empty-state" style="padding: 16px; background: #fff2f0; color: #cf1322;">
+                  暂无附件。至少需要上传「销售明细报表」和「团长佣金确认单」才能提交审核。
+                </div>
               ` : html`
+                <div style="margin-bottom: 12px;">
+                  <small style="color: #666;">
+                    必选附件：
+                    ${this.attachmentCategories.filter(c => c.required && c.node === 'registration').map(c => html`
+                      <span style="margin-right: 12px;">
+                        ${order.attachments?.some(a => a.category === c.key) ? '✅' : '❌'} ${c.label}
+                      </span>
+                    `)}
+                  </small>
+                </div>
                 <div class="attachment-list">
                   ${order.attachments.map(att => html`
                     <div class="attachment-item">
                       <span>📄</span>
-                      <span>${att.fileName}</span>
+                      <span class="att-category">${this.getCategoryLabel(att.category)}</span>
+                      <span style="font-weight: 500;">${att.fileName}</span>
                       <small style="color: #999;">(${(att.fileSize / 1024).toFixed(1)}KB)</small>
+                      <small style="color: #999; margin-left: auto;">${att.uploader}，${this.formatDateTime(att.createdAt)}</small>
+                      ${this.canManageAttachment(order) ? html`
+                        <span class="att-delete" @click=${() => this.handleDeleteAttachment(att.id)}>删除</span>
+                      ` : ''}
+                    </div>
+                  `)}
+                </div>
+              `}
+            </div>
+
+            ${order.exceptionReasons?.length > 0 ? html`
+              <div class="detail-section">
+                <h4>异常原因记录</h4>
+                ${order.exceptionReasons.map(exc => html`
+                  <div class="exception-item ${exc.isResolved ? 'resolved' : ''}">
+                    <div style="display: flex; align-items: flex-start; justify-content: space-between;">
+                      <div>
+                        <div style="font-weight: 500;">${exc.isResolved ? '✅ 已解决' : '❌ 待解决'}：${exc.reason}</div>
+                        <div style="font-size: 12px; color: #666; margin-top: 4px;">
+                          节点：${this.getNodeName(exc.node)} | 操作人：${exc.operator} | 时间：${this.formatDateTime(exc.createdAt)}
+                          ${exc.isResolved ? ` | 解决时间：${this.formatDateTime(exc.resolvedAt)}` : ''}
+                        </div>
+                      </div>
+                      ${!exc.isResolved && this.canManageAttachment(order) ? html`
+                        <button class="btn btn-sm btn-warning" @click=${() => { this.selectedException = exc; this.showResolveModal = true }}>
+                          标记已解决
+                        </button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `)}
+              </div>
+            ` : ''}
+
+            <div class="detail-section">
+              <h4 style="display: flex; align-items: center; justify-content: space-between;">
+                <span>审计备注（${order.auditNotes?.length || 0}）</span>
+                <button class="btn btn-sm btn-default" @click=${() => this.showNoteModal = true}>+ 添加备注</button>
+              </h4>
+              ${order.auditNotes?.length === 0 ? html`
+                <div class="empty-state" style="padding: 12px;">暂无备注</div>
+              ` : html`
+                <div class="note-list">
+                  ${order.auditNotes.map(note => html`
+                    <div class="note-item">
+                      <div style="display: flex; justify-content: space-between;">
+                        <span style="font-weight: 500;">${note.operator}</span>
+                        <small style="color: #999;">${this.formatDateTime(note.createdAt)}</small>
+                      </div>
+                      <div style="margin-top: 4px; color: #333;">${note.content}</div>
                     </div>
                   `)}
                 </div>
@@ -522,39 +790,198 @@ class RegistrationView extends LitElement {
                       ${record.action === 'batch_approve' ? '批量审核通过' : ''}
                       ${record.action === 'batch_return' ? '批量退回' : ''}
                       ${record.action === 'batch_review' ? '批量复核归档' : ''}
+                      ${record.action === 'upload_attachment' ? '上传了附件' : ''}
+                      ${record.action === 'delete_attachment' ? '删除了附件' : ''}
+                      ${record.action === 'resolve_exception' ? '解决了异常' : ''}
+                      ${record.action === 'add_note' ? '添加了备注' : ''}
                       ${record.remark ? ` - ${record.remark}` : ''}
                     </div>
                   </li>
                 `)}
               </ul>
             </div>
-
-            ${order.exceptionReasons?.length > 0 ? html`
-              <div class="detail-section">
-                <h4>异常原因</h4>
-                ${order.exceptionReasons.map(exc => html`
-                  <div class="exception-item ${exc.isResolved ? 'resolved' : ''}">
-                    <div class="exception-reason">
-                      ${exc.isResolved ? '✅' : '❌'} ${exc.reason}
-                    </div>
-                    <div class="exception-meta">
-                      节点：${this.getNodeName(exc.node)} | 操作人：${exc.operator} | ${this.formatDateTime(exc.createdAt)}
-                      ${exc.isResolved ? ` | 解决时间：${this.formatDateTime(exc.resolvedAt)}` : ''}
-                    </div>
-                  </div>
-                `)}
-              </div>
-            ` : ''}
           </div>
           <div class="modal-footer">
             <button class="btn btn-default" @click=${() => { this.showDetailModal = false; this.selectedOrder = null }}>关闭</button>
             ${this.canCorrect(order) ? html`
-              <button class="btn btn-warning">补正</button>
+              <button class="btn btn-warning" @click=${() => this.showCorrectModal = true}>补正结算单</button>
             ` : ''}
             ${this.canSubmit(order) ? html`
               <button class="btn btn-primary" @click=${() => this.handleSubmitForAudit(order.id)}>提交审核</button>
             ` : ''}
           </div>
+        </div>
+      </div>
+    `
+  }
+
+  renderCorrectModal() {
+    const order = this.selectedOrder
+    return html`
+      <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) this.showCorrectModal = false }}>
+        <div class="modal">
+          <div class="modal-header">
+            <div class="modal-title">补正结算单 - ${order.orderNo}</div>
+            <button class="modal-close" @click=${() => this.showCorrectModal = false}>×</button>
+          </div>
+          <form @submit=${this.handleCorrect}>
+            <div class="modal-body">
+              <div class="correct-form">
+                <div class="alert alert-warning">
+                  <strong>补正须知：</strong>修改后版本号将从 v${order.version} 更新到 v${order.version + 1}，请确认信息无误后提交。
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>团长姓名</label>
+                    <input type="text" .value=${order.leaderName} disabled style="background: #f5f5f5;">
+                  </div>
+                  <div class="form-group">
+                    <label>账期</label>
+                    <input type="text" .value=${order.period} disabled style="background: #f5f5f5;">
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>销售总额（元）<span class="required">*</span></label>
+                    <input type="number" name="totalAmount" step="0.01" .value=${order.totalAmount} required>
+                  </div>
+                  <div class="form-group">
+                    <label>佣金（元）<span class="required">*</span></label>
+                    <input type="number" name="commission" step="0.01" .value=${order.commission} required>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>补正说明（必填，请说明修改原因）</label>
+                  <textarea name="remark" rows="3" required placeholder="请详细说明补正原因..."></textarea>
+                </div>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-default" @click=${() => this.showCorrectModal = false}>取消</button>
+              <button type="submit" class="btn btn-warning">确认补正</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  renderAttachmentModal() {
+    const registrationCats = this.attachmentCategories.filter(c => c.node === 'registration' || c.node === 'any')
+    return html`
+      <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) this.showAttachmentModal = false }}>
+        <div class="modal">
+          <div class="modal-header">
+            <div class="modal-title">上传附件</div>
+            <button class="modal-close" @click=${() => this.showAttachmentModal = false}>×</button>
+          </div>
+          <form @submit=${this.handleUploadAttachment}>
+            <div class="modal-body">
+              <div class="form-group">
+                <label>附件类别<span class="required">*</span></label>
+                <select name="category" .value=${this.attachmentInfo.category} required>
+                  ${registrationCats.map(c => html`
+                    <option value="${c.key}">${c.label}${c.required ? '（必填）' : ''}</option>
+                  `)}
+                </select>
+              </div>
+              <div class="form-group">
+                <label>文件名<span class="required">*</span></label>
+                <input type="text" name="fileName" placeholder="如：2024年6月团长销售明细.xlsx" required>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>文件类型</label>
+                  <input type="text" name="fileType" placeholder="如：application/pdf" .value="application/pdf">
+                </div>
+                <div class="form-group">
+                  <label>文件大小（字节）</label>
+                  <input type="number" name="fileSize" .value="102400">
+                </div>
+              </div>
+              <div class="form-group">
+                <label>文件链接</label>
+                <input type="text" name="fileUrl" placeholder="演示环境可留空">
+              </div>
+              <div class="form-group">
+                <label>备注说明</label>
+                <textarea name="remark" rows="2" placeholder="可选"></textarea>
+              </div>
+              <div class="alert alert-info" style="font-size: 13px;">
+                <strong>💡 说明：</strong>演示环境使用模拟数据上传。生产环境请接入真实文件存储服务。
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-default" @click=${() => this.showAttachmentModal = false}>取消</button>
+              <button type="submit" class="btn btn-primary">上传</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  renderResolveModal() {
+    const exc = this.selectedException
+    return html`
+      <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) this.showResolveModal = false }}>
+        <div class="modal">
+          <div class="modal-header">
+            <div class="modal-title">解决异常</div>
+            <button class="modal-close" @click=${() => this.showResolveModal = false}>×</button>
+          </div>
+          <form @submit=${this.handleResolveException}>
+            <div class="modal-body">
+              <div class="alert alert-error">
+                <strong>异常原因：</strong>${exc.reason}
+                <div style="font-size: 12px; margin-top: 4px; opacity: 0.8;">
+                  节点：${this.getNodeName(exc.node)} | 操作人：${exc.operator} | ${this.formatDateTime(exc.createdAt)}
+                </div>
+              </div>
+              <div class="form-group">
+                <label>解决说明<span class="required">*</span></label>
+                <textarea name="resolveRemark" rows="3" required placeholder="请说明已如何解决该异常..."></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-default" @click=${() => this.showResolveModal = false}>取消</button>
+              <button type="submit" class="btn btn-primary">标记已解决</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `
+  }
+
+  renderNoteModal() {
+    return html`
+      <div class="modal-overlay" @click=${(e) => { if (e.target === e.currentTarget) this.showNoteModal = false }}>
+        <div class="modal">
+          <div class="modal-header">
+            <div class="modal-title">添加审计备注</div>
+            <button class="modal-close" @click=${() => this.showNoteModal = false}>×</button>
+          </div>
+          <form @submit=${this.handleAddNote}>
+            <div class="modal-body">
+              <div class="form-group">
+                <label>备注类型</label>
+                <select name="noteType">
+                  <option value="general">一般备注</option>
+                  <option value="coordination">协调说明</option>
+                  <option value="evidence">证据补充</option>
+                  <option value="other">其他</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>备注内容<span class="required">*</span></label>
+                <textarea name="content" rows="4" required placeholder="请输入备注内容..."></textarea>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-default" @click=${() => this.showNoteModal = false}>取消</button>
+              <button type="submit" class="btn btn-primary">添加</button>
+            </div>
+          </form>
         </div>
       </div>
     `
