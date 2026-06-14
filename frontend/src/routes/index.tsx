@@ -75,6 +75,13 @@ function HomePageInner() {
   const [batchAssignee, setBatchAssignee] = useState('');
   const [batchRunning, setBatchRunning] = useState(false);
   const [batchResults, setBatchResults] = useState<any[] | null>(null);
+  const [batchOpId, setBatchOpId] = useState<string | null>(null);
+  const [retryRunning, setRetryRunning] = useState(false);
+  const [retryResults, setRetryResults] = useState<any[] | null>(null);
+  const [batchOps, setBatchOps] = useState<any[]>([]);
+  const [selectedBatchOp, setSelectedBatchOp] = useState<any>(null);
+  const [batchOpDetail, setBatchOpDetail] = useState<any>(null);
+  const [batchRetryRunning, setBatchRetryRunning] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: string } | null>(null);
 
   const loadData = async () => {
@@ -89,6 +96,8 @@ function HomePageInner() {
       const fullRes = res as any;
       setStats(fullRes.stats?.byStatus || {});
     }
+    const opsRes = await api.getBatchOperations();
+    if (opsRes.success) setBatchOps((opsRes.data as any[]) || []);
     setLoading(false);
   };
 
@@ -115,6 +124,15 @@ function HomePageInner() {
     };
     loader();
   }, [selectedApp?.id]);
+
+  useEffect(() => {
+    if (!selectedBatchOp) { setBatchOpDetail(null); return; }
+    const loader = async () => {
+      const res = await api.getBatchOperation(selectedBatchOp.id);
+      if (res.success) setBatchOpDetail(res.data);
+    };
+    loader();
+  }, [selectedBatchOp?.id]);
 
   useEffect(() => {
     if (!toast) return;
@@ -173,6 +191,8 @@ function HomePageInner() {
     setBatchRunning(false);
     if (res.success) {
       setBatchResults((res.data as any).results);
+      setBatchOpId((res.data as any).batchOperationId);
+      setRetryResults(null);
       await loadData();
       setSelectedIds(new Set());
     } else {
@@ -234,6 +254,8 @@ function HomePageInner() {
                     setBatchAction('batch_dispatch');
                     setBatchTargetStatus('processing');
                     setBatchResults(null);
+                    setBatchOpId(null);
+                    setRetryResults(null);
                     setShowBatchModal(true);
                   }}
                 >
@@ -248,6 +270,8 @@ function HomePageInner() {
                     setBatchAction('batch_acceptance');
                     setBatchTargetStatus('closed');
                     setBatchResults(null);
+                    setBatchOpId(null);
+                    setRetryResults(null);
                     setShowBatchModal(true);
                   }}
                 >
@@ -608,7 +632,7 @@ function HomePageInner() {
                       失败 {batchResults.filter((r) => !r.success).length} 条
                     </span>
                   </div>
-                  <div style={{ maxHeight: 320, overflow: 'auto' }}>
+                  <div style={{ maxHeight: 260, overflow: 'auto' }}>
                     {batchResults.map((r) => (
                       <div
                         key={r.id}
@@ -665,6 +689,65 @@ function HomePageInner() {
                       </div>
                     ))}
                   </div>
+                  {batchResults.some((r) => !r.success && r.retryable) && batchOpId && !retryResults && (
+                    <div style={{ marginTop: 12 }}>
+                      <button
+                        className="btn btn-primary"
+                        style={{ width: '100%', justifyContent: 'center' }}
+                        disabled={retryRunning}
+                        onClick={async () => {
+                          setRetryRunning(true);
+                          const res = await api.retryBatchOperation(batchOpId);
+                          setRetryRunning(false);
+                          if (res.success && (res.data as any)?.results) {
+                            setRetryResults((res.data as any).results);
+                            await loadData();
+                          } else {
+                            setToast({ msg: (res as any).data?.message || res.error || '无可重试项', type: 'info' });
+                          }
+                        }}
+                      >
+                        {retryRunning ? '重试中...' : `🔄 重试失败项（${batchResults.filter((r) => !r.success && r.retryable).length} 条）`}
+                      </button>
+                    </div>
+                  )}
+                  {retryResults && (
+                    <div style={{ marginTop: 12 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: '#4338ca' }}>
+                        🔄 重试结果
+                      </div>
+                      <div style={{ maxHeight: 200, overflow: 'auto' }}>
+                        {retryResults.map((r, i) => (
+                          <div
+                            key={r.id || i}
+                            className={`batch-result-item ${r.success ? 'success' : 'fail'}`}
+                            style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ fontWeight: 600 }}>{r.applicationNo || r.id}</span>
+                              <span>
+                                {r.success ? (
+                                  <span style={{ color: '#15803d', fontWeight: 600 }}>✓ 重试成功 · v{r.version}</span>
+                                ) : (
+                                  <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                    <span style={{ padding: '1px 8px', background: '#fee2e2', color: '#b91c1c', borderRadius: 10, fontSize: 11, fontWeight: 600 }}>
+                                      {ERROR_CODE_LABELS[r.code] || r.code || '失败'}
+                                    </span>
+                                    {r.retryable && (
+                                      <span style={{ padding: '1px 8px', background: '#fef3c7', color: '#92400e', borderRadius: 10, fontSize: 11, fontWeight: 600 }}>🔄 可重试</span>
+                                    )}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            {!r.success && r.error && (
+                              <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5 }}>原因：{r.error}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -721,13 +804,132 @@ function HomePageInner() {
             transform: 'translateX(-50%)',
             padding: '10px 20px',
             borderRadius: 8,
-            background: toast.type === 'error' ? '#dc2626' : '#16a34a',
+            background: toast.type === 'error' ? '#dc2626' : toast.type === 'info' ? '#2563eb' : '#16a34a',
             color: 'white',
             zIndex: 2000,
             boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
           }}
         >
           {toast.msg}
+        </div>
+      )}
+
+      {batchOps.length > 0 && (
+        <div style={{ padding: '0 24px 24px' }}>
+          <div className="card" style={{ marginTop: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div style={{ fontWeight: 600, fontSize: 15 }}>📦 批量操作记录</div>
+              <button className="btn btn-default" style={{ fontSize: 12 }} onClick={loadData}>🔄</button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+              <div style={{ maxHeight: 300, overflow: 'auto' }}>
+                {batchOps.map((op) => (
+                  <div
+                    key={op.id}
+                    onClick={() => setSelectedBatchOp(op)}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 6,
+                      marginBottom: 6,
+                      cursor: 'pointer',
+                      border: selectedBatchOp?.id === op.id ? '2px solid #4338ca' : '1px solid #e5e7eb',
+                      background: selectedBatchOp?.id === op.id ? '#eef2ff' : '#fff',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>{op.operationType === 'batch_dispatch' ? '📤 批量派发' : op.operationType === 'batch_acceptance' ? '✅ 批量验收' : op.operationType === 'batch_assign' ? '👤 批量指派' : op.operationType === 'batch_retry' ? '🔄 批量重试' : '📋 批量操作'}</span>
+                      <span style={{ fontSize: 11, color: '#6b7280' }}>{op.createdAt?.slice(5, 16)}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+                      {op.operatorName} · 成功 {op.successCount}/{op.total}
+                      {op.failCount > 0 && <span style={{ color: '#b91c1c', marginLeft: 6 }}>失败 {op.failCount}</span>}
+                      {op.retryCount > 0 && <span style={{ color: '#4338ca', marginLeft: 6 }}>重试 {op.retryCount} 次</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div>
+                {!selectedBatchOp ? (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>← 选择左侧批量操作查看详情</div>
+                ) : !batchOpDetail ? (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>加载中...</div>
+                ) : (
+                  <div>
+                    <div style={{ fontSize: 13, marginBottom: 8 }}>
+                      <b>{batchOpDetail.operation.operationType === 'batch_retry' ? '🔄 重试' : '📦 原始'}批次</b>
+                      {' '}成功 {batchOpDetail.operation.successCount}/{batchOpDetail.operation.total}
+                      {batchOpDetail.operation.failCount > 0 && <span style={{ color: '#b91c1c' }}> · 失败 {batchOpDetail.operation.failCount}</span>}
+                    </div>
+                    <div style={{ maxHeight: 200, overflow: 'auto' }}>
+                      {batchOpDetail.items.map((it: any) => (
+                        <div
+                          key={it.id}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: 4,
+                            marginBottom: 4,
+                            borderLeft: `3px solid ${it.isSuccess ? '#16a34a' : '#dc2626'}`,
+                            background: it.isSuccess ? '#f0fdf4' : '#fef2f2',
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ fontWeight: 600 }}>{it.applicationNo || it.applicationId}</span>
+                            <span>
+                              {it.isSuccess ? (
+                                <span style={{ color: '#15803d' }}>✓ v{it.versionBefore}→v{it.versionAfter}</span>
+                              ) : (
+                                <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                                  <span style={{ padding: '1px 6px', background: '#fee2e2', color: '#b91c1c', borderRadius: 8, fontSize: 10, fontWeight: 600 }}>
+                                    {ERROR_CODE_LABELS[it.errorCode] || it.errorCode}
+                                  </span>
+                                  {it.retryable && !it.retried && (
+                                    <span style={{ padding: '1px 6px', background: '#fef3c7', color: '#92400e', borderRadius: 8, fontSize: 10, fontWeight: 600 }}>🔄可重试</span>
+                                  )}
+                                  {it.retried && (
+                                    <span style={{ padding: '1px 6px', background: '#dbeafe', color: '#1d4ed8', borderRadius: 8, fontSize: 10 }}>已重试</span>
+                                  )}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          {!it.isSuccess && it.errorMessage && (
+                            <div style={{ color: '#6b7280', marginTop: 2 }}>{it.errorMessage}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {batchOpDetail.items.some((it: any) => !it.isSuccess && it.retryable && !it.retried) && (
+                      <div style={{ marginTop: 8 }}>
+                        <button
+                          className="btn btn-primary"
+                          style={{ width: '100%', justifyContent: 'center', fontSize: 13 }}
+                          disabled={batchRetryRunning}
+                          onClick={async () => {
+                            setBatchRetryRunning(true);
+                            const res = await api.retryBatchOperation(selectedBatchOp.id);
+                            setBatchRetryRunning(false);
+                            if (res.success && (res.data as any)?.results) {
+                              const rd = res.data as any;
+                              const succ = rd.results.filter((r: any) => r.success).length;
+                              setToast({ msg: `重试完成：成功 ${succ} / 共 ${rd.total} 条`, type: succ === rd.total ? 'success' : 'error' });
+                              await loadData();
+                              const detailRes = await api.getBatchOperation(selectedBatchOp.id);
+                              if (detailRes.success) setBatchOpDetail(detailRes.data);
+                            } else {
+                              setToast({ msg: (res as any).data?.message || res.error || '无可重试项', type: 'info' });
+                            }
+                          }}
+                        >
+                          {batchRetryRunning ? '重试中...' : `🔄 重试失败项（${batchOpDetail.items.filter((it: any) => !it.isSuccess && it.retryable && !it.retried).length} 条）`}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

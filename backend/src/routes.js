@@ -258,7 +258,7 @@ app.get('/api/batch-operations', (c) => {
   return c.json({ success: true, data: rows.map(r => ({
     id: r.id, operationType: r.operation_type, operatorId: r.operator_id, operatorName: r.operator_name,
     operatorRole: r.operator_role, total: r.total, successCount: r.success_count, failCount: r.fail_count,
-    retryCount: r.retry_count, remark: r.remark, createdAt: r.created_at,
+    retryCount: r.retry_count, operationParams: r.operation_params ? JSON.parse(r.operation_params) : null, remark: r.remark, createdAt: r.created_at,
   })) });
 });
 
@@ -269,7 +269,7 @@ app.get('/api/batch-operations/:id', (c) => {
   if (!op) return c.json({ success:false, error:'批量操作不存在' }, 404);
   const items = db.prepare('SELECT * FROM batch_operation_items WHERE batch_operation_id = ? ORDER BY created_at').all(id);
   return c.json({ success:true, data:{
-    operation: { id:op.id, operationType:op.operation_type, operatorId:op.operator_id, operatorName:op.operator_name, operatorRole:op.operator_role, total:op.total, successCount:op.success_count, failCount:op.fail_count, retryCount:op.retry_count, remark:op.remark, createdAt:op.created_at },
+    operation: { id:op.id, operationType:op.operation_type, operatorId:op.operator_id, operatorName:op.operator_name, operatorRole:op.operator_role, total:op.total, successCount:op.success_count, failCount:op.fail_count, retryCount:op.retry_count, operationParams:op.operation_params ? JSON.parse(op.operation_params) : null, remark:op.remark, createdAt:op.created_at },
     items: items.map(i => ({ id:i.id, applicationId:i.application_id, applicationNo:i.application_no, isSuccess:!!i.is_success, errorCode:i.error_code, errorMessage:i.error_message, retryable:!!i.retryable, retried:!!i.retried, versionBefore:i.version_before, versionAfter:i.version_after, operatorId:i.operator_id, operatorRole:i.operator_role, createdAt:i.created_at })),
   }});
 });
@@ -288,11 +288,12 @@ app.post('/api/applications/batch-action', async (c) => {
   const batchOpId = genId('bo');
   const operationTypeMap = { dispatch:'batch_dispatch', confirm_acceptance:'batch_acceptance', close:'batch_close', verify_dispatch:'batch_verify', assign_handler:'batch_assign' };
   const opType = operationTypeMap[action] || 'batch_verify';
+  const opParams = JSON.stringify({ action, fromStatus, toStatus, assigneeId, exceptionReason, nextAction });
 
   let outerResult;
   try {
     outerResult = runTx(db, () => {
-      db.prepare(`INSERT INTO batch_operations (id, operation_type, operator_id, operator_role, total, remark) VALUES (?, ?, ?, ?, ?, ?)`).run(batchOpId, opType, userId, role, ids.length, remark || null);
+      db.prepare(`INSERT INTO batch_operations (id, operation_type, operator_id, operator_role, total, operation_params, remark) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(batchOpId, opType, userId, role, ids.length, opParams, remark || null);
       return { batchOpId };
     });
   } catch (e) { return c.json({ success:false, error:'创建批量操作失败：' + e.message }, 500); }
@@ -395,13 +396,21 @@ app.post('/api/batch-operations/:id/retry', async (c) => {
 
   const actionMap = { batch_dispatch:'dispatch', batch_acceptance:'confirm_acceptance', batch_close:'close', batch_verify:'verify_dispatch', batch_assign:'assign_handler' };
   const action = actionMap[parentOp.operation_type] || 'dispatch';
+  const opParams = parentOp.operation_params ? JSON.parse(parentOp.operation_params) : {};
+  const origToStatus = opParams.toStatus || null;
+  const origFromStatus = opParams.fromStatus || null;
+  const origAssigneeId = opParams.assigneeId || null;
+  const origExceptionReason = opParams.exceptionReason || null;
+  const origNextAction = opParams.nextAction || null;
+
   const retryOpId = genId('bo');
+  const retryOpParams = JSON.stringify({ action, fromStatus: origFromStatus, toStatus: origToStatus, assigneeId: origAssigneeId, exceptionReason: origExceptionReason, nextAction: origNextAction, retryOf: batchOpId });
   const results = [];
   let s = 0, f = 0;
 
   try {
     runTx(db, () => {
-      db.prepare(`INSERT INTO batch_operations (id, operation_type, operator_id, operator_role, total, remark) VALUES (?, 'batch_retry', ?, ?, ?, ?)`).run(retryOpId, userId, role, failItems.length, `重试自${batchOpId}`);
+      db.prepare(`INSERT INTO batch_operations (id, operation_type, operator_id, operator_role, total, operation_params, remark) VALUES (?, 'batch_retry', ?, ?, ?, ?, ?)`).run(retryOpId, userId, role, failItems.length, retryOpParams, `重试自${batchOpId}`);
     });
   } catch (e) { return c.json({ success:false, error:'创建重试批次失败' }, 500); }
 
@@ -422,25 +431,37 @@ app.post('/api/batch-operations/:id/retry', async (c) => {
       const retryBaseVersion = item.version_before !== null && item.version_before !== undefined ? item.version_before : app.version;
       const tx = () => {
         const ctx = validateOperationContext(db, {
-          applicationId: aid, action, fromStatus:null, toStatus:null,
+          applicationId: aid, action, fromStatus: origFromStatus, toStatus: origToStatus,
           version: retryBaseVersion, userId, role,
           evidenceRequirements: evidenceReqs, requireDispatchVerified,
         }, { batchOperationId: retryOpId });
         if (!ctx.valid) return ctx;
         const ca = ctx.application;
         const nv = ca.version + 1;
-        applyApplicationUpdates(db, aid, {}, nv);
-        addProcessingRecord(db, aid, action, ca.current_status, ca.current_status, userId, role, '批量重试', ca.version, nv, retryOpId);
+        const fields = {};
+        if (origToStatus) fields.current_status = origToStatus;
+        if (origAssigneeId) { fields.assignee = origAssigneeId; fields.current_handler = origAssigneeId; }
+        if (origExceptionReason !== undefined && origExceptionReason !== null) fields.exception_reason = origExceptionReason;
+        if (origNextAction !== undefined && origNextAction !== null) fields.next_action = origNextAction;
+        if (action === 'verify_dispatch') {
+          const cnt = db.prepare("SELECT COUNT(*) as cnt FROM attachments WHERE application_id = ? AND evidence_type = 'construction_dispatch'").get(aid).cnt;
+          if (cnt === 0) return { valid:false, error:'请先上传施工派单凭证', code:'dispatch_not_verified' };
+          fields.dispatch_verified = 1;
+          fields.dispatch_verified_at = new Date().toISOString().replace('T',' ').slice(0,19);
+          fields.dispatch_verified_by = userId;
+        }
+        applyApplicationUpdates(db, aid, fields, nv);
+        addProcessingRecord(db, aid, action, origFromStatus || ca.current_status, origToStatus || ca.current_status, userId, role, '批量重试', ca.version, nv, retryOpId);
         const newItemId = genId('boi');
         db.prepare(`INSERT INTO batch_operation_items (id, batch_operation_id, application_id, application_no, is_success, version_before, version_after, operator_id, operator_role) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`).run(newItemId, retryOpId, aid, ca.application_no, ca.version, nv, userId, role);
-        return { valid:true };
+        return { valid:true, version: nv };
       };
       let r;
       try { r = runTx(db, tx); } catch(e) { r = { valid:false, error:e.message, code:'tx_error' }; }
       if (r.valid) {
         s++;
         db.prepare('UPDATE batch_operation_items SET retried = 1 WHERE id = ?').run(item.id);
-        results.push({ id: aid, success:true });
+        results.push({ id: aid, applicationNo: app.application_no, success:true, version: r.version });
       } else {
         f++;
         const retryable = errorCodeToRetryable(r.code);

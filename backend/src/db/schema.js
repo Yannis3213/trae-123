@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS batch_operations (
   total INTEGER NOT NULL DEFAULT 0,
   success_count INTEGER NOT NULL DEFAULT 0,
   fail_count INTEGER NOT NULL DEFAULT 0,
+  operation_params TEXT,
   retry_count INTEGER NOT NULL DEFAULT 0,
   remark TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
