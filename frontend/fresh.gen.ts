@@ -13,6 +13,7 @@ import * as $AppLayout from "./islands/AppLayout.tsx";
 import * as $ApprovalDetail from "./islands/ApprovalDetail.tsx";
 import * as $ApprovalList from "./islands/ApprovalList.tsx";
 import * as $BatchProcess from "./islands/BatchProcess.tsx";
+import * as $Dashboard from "./islands/Dashboard.tsx";
 import * as $LoginIsland from "./islands/LoginIsland.tsx";
 import * as $RoleSwitcher from "./islands/RoleSwitcher.tsx";
 import * as $StatusBadge from "./islands/StatusBadge.tsx";
@@ -34,6 +35,7 @@ const manifest = {
     "./islands/ApprovalDetail.tsx": $ApprovalDetail,
     "./islands/ApprovalList.tsx": $ApprovalList,
     "./islands/BatchProcess.tsx": $BatchProcess,
+    "./islands/Dashboard.tsx": $Dashboard,
     "./islands/LoginIsland.tsx": $LoginIsland,
     "./islands/RoleSwitcher.tsx": $RoleSwitcher,
     "./islands/StatusBadge.tsx": $StatusBadge,

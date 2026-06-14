@@ -19,7 +19,7 @@ export default function LoginIsland() {
       if (res.code === 0) {
         setToken(res.data.token);
         setUser(res.data.user);
-        window.location.href = '/approvals';
+        window.location.href = '/';
       } else {
         setError(res.message || '登录失败');
       }
@@ -43,7 +43,7 @@ export default function LoginIsland() {
       if (res.code === 0) {
         setToken(res.data.token);
         setUser(res.data.user);
-        window.location.href = '/approvals';
+        window.location.href = '/';
       } else {
         setError(res.message || '登录失败');
       }
