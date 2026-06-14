@@ -29,6 +29,9 @@ export class AuthService {
       DRAFT: {
         SUBMIT: { role: 'QC_SPECIALIST' },
       },
+      PENDING_SUBMIT: {
+        SUBMIT: { role: 'QC_SPECIALIST' },
+      },
       PENDING_VERIFY: {
         VERIFY: { role: 'OPERATIONS_MANAGER' },
         REJECT: { role: 'STORE_MANAGER' },
@@ -48,6 +51,7 @@ export class AuthService {
   getNextStatus(currentStatus: string, action: string): string | null {
     const transitions: Record<string, Record<string, string>> = {
       DRAFT: { SUBMIT: 'PENDING_VERIFY' },
+      PENDING_SUBMIT: { SUBMIT: 'PENDING_VERIFY' },
       PENDING_VERIFY: { VERIFY: 'PENDING_REVIEW', REJECT: 'REJECTED' },
       REJECTED: { SUBMIT: 'PENDING_VERIFY' },
       PENDING_REVIEW: { REVIEW: 'ARCHIVED', REJECT: 'REJECTED' },

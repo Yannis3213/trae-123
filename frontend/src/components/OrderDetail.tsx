@@ -238,7 +238,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
   const canEdit = () => {
     if (!order || !user) return false;
     if (order.status === 'ARCHIVED') return false;
-    if (user.role === 'STORE_MANAGER' && ['DRAFT', 'REJECTED'].includes(order.status)) {
+    if (user.role === 'STORE_MANAGER' && ['DRAFT', 'PENDING_SUBMIT', 'REJECTED'].includes(order.status)) {
       return order.current_handler_id === user.userId;
     }
     return false;
@@ -338,7 +338,7 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
         )}
 
         <div className="flex items-center gap-3 flex-wrap">
-          {canSubmit(user?.role) && handler && ['DRAFT', 'REJECTED'].includes(order.status) && (
+          {canSubmit(user?.role) && handler && ['DRAFT', 'PENDING_SUBMIT', 'REJECTED'].includes(order.status) && (
             <button
               onClick={() => handleAction('SUBMIT')}
               disabled={processing}
@@ -487,14 +487,15 @@ export default function OrderDetail({ orderId }: OrderDetailProps) {
               <label className="block text-sm font-medium text-gray-600 mb-1">发布门店范围</label>
               {editable ? (
                 <textarea
-                  value={order.store_scope ? JSON.parse(order.store_scope).join(', ') : ''}
-                  onChange={(e) => handleFieldChange('storeScope', JSON.stringify(e.target.value.split(',').map(s => s.trim())))}
+                  value={order.store_scope || ''}
+                  onChange={(e) => handleFieldChange('storeScope', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="多个门店用逗号分隔"
+                  placeholder="如：全部门店、华东区域门店、朝阳店/海淀店"
+                  rows={3}
                 />
               ) : (
                 <p className="text-gray-800">
-                  {order.store_scope ? JSON.parse(order.store_scope).join(', ') : '-'}
+                  {order.store_scope || '-'}
                 </p>
               )}
             </div>

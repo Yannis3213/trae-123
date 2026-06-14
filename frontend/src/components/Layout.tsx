@@ -9,7 +9,8 @@ import {
   Menu,
   X
 } from 'lucide-react';
-import { useAuthStore, ROLE_LABELS } from '../store/authStore';
+import { useAuthStore } from '../store/authStore';
+import { ROLE_LABELS } from '../types';
 import type { UserRole } from '../types';
 
 interface LayoutProps {

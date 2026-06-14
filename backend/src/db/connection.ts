@@ -10,7 +10,7 @@ let db: Database.Database | null = null;
 
 export const getDb = (): Database.Database => {
   if (!db) {
-    const dbPath = path.resolve(__dirname, '../../..', CONFIG.DB_PATH.replace('./backend/', ''));
+    const dbPath = path.resolve(__dirname, '../../data', 'dish_verification.db');
     db = new Database(dbPath);
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');

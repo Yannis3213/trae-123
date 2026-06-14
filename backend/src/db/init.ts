@@ -8,12 +8,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const initDb = () => {
-  const dataDir = path.resolve(__dirname, '../../../data');
+  const dataDir = path.resolve(__dirname, '../../data');
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
 
-  const uploadsDir = path.resolve(__dirname, '../../../uploads');
+  const uploadsDir = path.resolve(__dirname, '../../uploads');
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }

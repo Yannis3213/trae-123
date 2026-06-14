@@ -46,6 +46,44 @@ export default function OrderList() {
   const [batchAction, setBatchAction] = useState<'SUBMIT' | 'VERIFY' | 'REVIEW' | 'REJECT'>('VERIFY');
   const [batchRemark, setBatchRemark] = useState('');
   const [processing, setProcessing] = useState(false);
+  const [deadlineQuickFilter, setDeadlineQuickFilter] = useState<string>('');
+
+  const setDeadlineQuick = (type: string) => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const nextWeek = new Date(today);
+    nextWeek.setDate(nextWeek.getDate() + 7);
+
+    if (type === deadlineQuickFilter) {
+      setDeadlineQuickFilter('');
+      setFilters(prev => ({ ...prev, deadlineFrom: '', deadlineTo: '' }));
+      return;
+    }
+
+    setDeadlineQuickFilter(type);
+    
+    if (type === 'expired') {
+      setFilters(prev => ({
+        ...prev,
+        deadlineFrom: '',
+        deadlineTo: today.toISOString().split('T')[0],
+      }));
+    } else if (type === 'today') {
+      setFilters(prev => ({
+        ...prev,
+        deadlineFrom: today.toISOString().split('T')[0],
+        deadlineTo: tomorrow.toISOString().split('T')[0],
+      }));
+    } else if (type === 'week') {
+      setFilters(prev => ({
+        ...prev,
+        deadlineFrom: today.toISOString().split('T')[0],
+        deadlineTo: nextWeek.toISOString().split('T')[0],
+      }));
+    }
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -160,6 +198,39 @@ export default function OrderList() {
         <div className="flex items-center gap-4 mb-4">
           <Filter size={20} className="text-gray-500" />
           <h3 className="font-semibold text-gray-800">筛选条件</h3>
+        </div>
+        <div className="flex items-center gap-2 mb-4 flex-wrap">
+          <span className="text-sm text-gray-500">截止时间：</span>
+          <button
+            onClick={() => setDeadlineQuick('expired')}
+            className={`px-3 py-1.5 text-sm rounded-lg transition-colors ${
+              deadlineQuickFilter === 'expired'
+                ? 'bg-red-100 text-red-700 border border-red-300'
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            已逾期
+          </button>
+          <button
+            onClick={() => setDeadlineQuick('today')}
+            className={`px-3 py-1.5 text-sm rounded-lg transition-colors ${
+              deadlineQuickFilter === 'today'
+                ? 'bg-orange-100 text-orange-700 border border-orange-300'
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            今日到期
+          </button>
+          <button
+            onClick={() => setDeadlineQuick('week')}
+            className={`px-3 py-1.5 text-sm rounded-lg transition-colors ${
+              deadlineQuickFilter === 'week'
+                ? 'bg-blue-100 text-blue-700 border border-blue-300'
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            本周到期
+          </button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>

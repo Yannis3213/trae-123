@@ -20,7 +20,7 @@ router.post(
   requireRole('STORE_MANAGER'),
   validateOrderVersion,
   validateHandler,
-  validateOrderStatus({ SUBMIT: ['DRAFT', 'REJECTED'] }),
+  validateOrderStatus({ SUBMIT: ['DRAFT', 'PENDING_SUBMIT', 'REJECTED'] }),
   orderController.submitOrder
 );
 

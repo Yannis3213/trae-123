@@ -219,11 +219,17 @@ export class OrderService {
     userId: string,
     userName: string
   ): {
-    batch: any;
-    results: { success: BatchResultItem[]; failed: BatchResultItem[] };
+    batchId: string;
+    batchNo: string;
+    totalCount: number;
+    successCount: number;
+    failCount: number;
+    results: BatchResultItem[];
+    conflictDetails?: string;
   } {
     const existingBatch = this.orderRepository.findBatchByNo(batchNo);
     const conflicts: string[] = [];
+    const duplicateOrders: string[] = [];
 
     if (existingBatch) {
       conflicts.push(`批次号"${batchNo}"已存在，来源: ${existingBatch.source}`);
@@ -234,7 +240,31 @@ export class OrderService {
 
     for (const orderData of ordersData) {
       try {
+        if (orderData.title) {
+          const existingOrder = this.orderRepository.findByTitle(orderData.title);
+          if (existingOrder) {
+            duplicateOrders.push(orderData.title);
+            conflicts.push(`单据"${orderData.title}"已存在，将跳过不覆盖`);
+            failed.push({
+              id: uuidv4(),
+              orderNo: orderData.order_no || '未知',
+              success: false,
+              message: `数据冲突：单据"${orderData.title}"已存在，不允许静默覆盖`,
+            });
+            continue;
+          }
+        }
+
         const order = this.createOrder(orderData, userId, userName);
+        
+        this.orderRepository.addException({
+          order_id: order.id,
+          type: 'DATA_CONFLICT',
+          message: `批量导入成功，批次号: ${batchNo}`,
+          operator_id: userId,
+          resolved: true,
+        });
+
         success.push({
           id: order.id,
           orderNo: order.order_no,
@@ -244,7 +274,7 @@ export class OrderService {
       } catch (error: any) {
         failed.push({
           id: uuidv4(),
-          orderNo: orderData.order_no || '未知',
+          orderNo: orderData.order_no || orderData.title || '未知',
           success: false,
           message: error.message || '导入失败',
         });
@@ -258,10 +288,18 @@ export class OrderService {
       success_count: success.length,
       fail_count: failed.length,
       imported_by: userId,
-      conflict_details: conflicts.length > 0 ? JSON.stringify(conflicts) : undefined,
+      conflict_details: conflicts.length > 0 ? JSON.stringify(conflicts) : null,
     });
 
-    return { batch, results: { success, failed } };
+    return {
+      batchId: batch.id,
+      batchNo: batch.batch_no,
+      totalCount: ordersData.length,
+      successCount: success.length,
+      failCount: failed.length,
+      results: [...success, ...failed],
+      conflictDetails: conflicts.length > 0 ? conflicts.join('；') : undefined,
+    };
   }
 
   getBatch(batchId: string): any {

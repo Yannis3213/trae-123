@@ -59,6 +59,10 @@ export class OrderRepository {
     return this.db.prepare('SELECT * FROM DISH_ORDER WHERE order_no = ?').get(orderNo) as DishOrder | undefined;
   }
 
+  findByTitle(title: string): DishOrder | undefined {
+    return this.db.prepare('SELECT * FROM DISH_ORDER WHERE title = ?').get(title) as DishOrder | undefined;
+  }
+
   create(order: Omit<DishOrder, 'id' | 'created_at' | 'updated_at' | 'version'>): DishOrder {
     const id = uuidv4();
     const now = new Date().toISOString();

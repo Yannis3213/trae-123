@@ -57,7 +57,7 @@ const title = '批量导入 - 餐饮连锁总部菜品上新单校验系统';
 
       if (user && user.role !== 'STORE_MANAGER' && user.role !== 'OPERATIONS_MANAGER') {
         return (
-          <Layout activeTab="import">
+          <Layout activePage="import">
             <div className="max-w-2xl mx-auto p-6">
               <div className="bg-red-50 border border-red-200 rounded-xl p-6 text-center">
                 <div className="text-red-500 text-5xl mb-4">⚠️</div>
@@ -76,7 +76,7 @@ const title = '批量导入 - 餐饮连锁总部菜品上新单校验系统';
       }
 
       return (
-        <Layout activeTab="import">
+        <Layout activePage="import">
           <ImportPage />
         </Layout>
       );

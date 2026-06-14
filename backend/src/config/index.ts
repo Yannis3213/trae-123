@@ -18,6 +18,11 @@ export const STATUS_TRANSITIONS: Record<string, {
     allowedRoles: ['STORE_MANAGER'],
     requiredEvidence: ['dish_name', 'dish_category'],
   },
+  'PENDING_SUBMIT_SUBMIT': {
+    to: 'PENDING_VERIFY',
+    allowedRoles: ['STORE_MANAGER'],
+    requiredEvidence: ['dish_name', 'dish_category'],
+  },
   'PENDING_VERIFY_VERIFY': {
     to: 'PENDING_REVIEW',
     allowedRoles: ['QC_SPECIALIST'],
