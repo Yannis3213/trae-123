@@ -23,10 +23,10 @@ pub async fn create_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'pending_review', 'clerk', ?, ?, ?, 1, 0, 0, 0, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'pending_review', 'supervisor', ?, ?, NULL, NULL, ?, 1, 0, 0, 0, ?, ?, ?, ?)
         "#,
     )
     .bind(&task_id)
@@ -62,7 +62,7 @@ pub async fn create_task(
 
 pub async fn list_tasks(
     pool: &DbPool,
-    _claims: &Claims,
+    claims: &Claims,
     status: Option<&str>,
     overdue_type: Option<&str>,
     room_number: Option<&str>,
@@ -72,6 +72,20 @@ pub async fn list_tasks(
     let offset = (page - 1) * page_size;
     let mut conditions: Vec<String> = Vec::new();
     let mut params: Vec<String> = Vec::new();
+
+    match claims.role.as_str() {
+        "clerk" => {
+            conditions.push("(current_handler_role = 'clerk' OR created_by = ?)".to_string());
+            params.push(claims.sub.clone());
+        }
+        "supervisor" => {
+            conditions.push("(current_handler_role = 'supervisor' OR status = 'pending_review')".to_string());
+        }
+        "manager" => {
+            conditions.push("(current_handler_role = 'manager' OR status = 'reviewed')".to_string());
+        }
+        _ => {}
+    }
 
     if let Some(s) = status {
         conditions.push("status = ?".to_string());
@@ -184,6 +198,12 @@ pub async fn add_evidence(
 
     let task = get_task_by_id(pool, &req.task_id).await?;
 
+    if let Some(ref assigned) = task.assigned_to {
+        if assigned != &claims.sub {
+            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
+        }
+    }
+
     if task.status == "synced" {
         return Err(AppError::StatusConflict("已同步的任务不能添加证据".to_string()));
     }
@@ -284,6 +304,12 @@ pub async fn audit_task(
 
     let task = get_task_by_id(pool, &req.task_id).await?;
 
+    if let Some(ref assigned) = task.assigned_to {
+        if assigned != &claims.sub {
+            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
+        }
+    }
+
     if task.status != "pending_review" {
         return Err(AppError::StatusConflict(format!(
             "当前状态为{}，不能审核",
@@ -350,6 +376,7 @@ pub async fn audit_task(
             status = 'reviewed',
             current_handler_role = 'manager',
             assigned_to = NULL,
+            assigned_to_name = NULL,
             version = ?,
             updated_at = ?
         WHERE id = ? AND version = ?
@@ -388,6 +415,12 @@ pub async fn review_task(
     }
 
     let task = get_task_by_id(pool, &req.task_id).await?;
+
+    if let Some(ref assigned) = task.assigned_to {
+        if assigned != &claims.sub {
+            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
+        }
+    }
 
     if task.status != "reviewed" {
         return Err(AppError::StatusConflict(format!(
@@ -499,11 +532,15 @@ async fn process_return(
         UPDATE room_tasks SET
             status = 'returned',
             current_handler_role = 'clerk',
+            assigned_to = ?,
+            assigned_to_name = ?,
             version = ?,
             updated_at = ?
         WHERE id = ? AND version = ?
         "#,
     )
+    .bind(&task.created_by)
+    .bind(&task.created_by_name)
     .bind(new_version)
     .bind(&now)
     .bind(&task.id)
@@ -559,6 +596,12 @@ pub async fn resubmit_task(
 
     let task = get_task_by_id(pool, task_id).await?;
 
+    if let Some(ref assigned) = task.assigned_to {
+        if assigned != &claims.sub {
+            return Err(AppError::Forbidden("你不是该任务的指定处理人".to_string()));
+        }
+    }
+
     if task.status != "returned" {
         return Err(AppError::StatusConflict(format!(
             "当前状态为{}，不能重新提交",
@@ -579,7 +622,9 @@ pub async fn resubmit_task(
         r#"
         UPDATE room_tasks SET
             status = 'pending_review',
-            current_handler_role = 'clerk',
+            current_handler_role = 'supervisor',
+            assigned_to = NULL,
+            assigned_to_name = NULL,
             version = ?,
             updated_at = ?
         WHERE id = ? AND version = ?
@@ -724,6 +769,8 @@ pub async fn batch_audit(
             Err(e) => {
                 results.push(BatchResultItem {
                     task_id: task_id.clone(),
+                    room_number: String::new(),
+                    handler_name: String::new(),
                     success: false,
                     message: format!("获取任务失败: {}", e),
                 });
@@ -734,6 +781,8 @@ pub async fn batch_audit(
         if task.status != "pending_review" {
             results.push(BatchResultItem {
                 task_id: task_id.clone(),
+                room_number: task.room_number.clone(),
+                handler_name: task.assigned_to_name.clone().unwrap_or_else(|| task.created_by_name.clone()),
                 success: false,
                 message: format!("状态冲突: 当前为{}", task.status),
             });
@@ -749,8 +798,13 @@ pub async fn batch_audit(
                 .ok();
             results.push(BatchResultItem {
                 task_id: task_id.clone(),
+                room_number: task.room_number.clone(),
+                handler_name: task.assigned_to_name.clone().unwrap_or_else(|| task.created_by_name.clone()),
                 success: false,
-                message: "缺少必要证据".to_string(),
+                message: format!("缺少必要证据(清扫:{},质检:{},房态:{})",
+                    if task.has_cleaning_evidence == 1 { "有" } else { "缺" },
+                    if task.has_quality_evidence == 1 { "有" } else { "缺" },
+                    if task.has_status_evidence == 1 { "有" } else { "缺" }),
             });
             continue;
         }
@@ -767,6 +821,8 @@ pub async fn batch_audit(
                 success_count += 1;
                 results.push(BatchResultItem {
                     task_id: task_id.clone(),
+                    room_number: task.room_number.clone(),
+                    handler_name: task.assigned_to_name.clone().unwrap_or_else(|| task.created_by_name.clone()),
                     success: true,
                     message: "审核通过".to_string(),
                 });
@@ -774,6 +830,8 @@ pub async fn batch_audit(
             Err(e) => {
                 results.push(BatchResultItem {
                     task_id: task_id.clone(),
+                    room_number: task.room_number.clone(),
+                    handler_name: task.assigned_to_name.clone().unwrap_or_else(|| task.created_by_name.clone()),
                     success: false,
                     message: e.to_string(),
                 });
@@ -858,15 +916,23 @@ pub async fn update_overdue_status(pool: &DbPool) -> AppResult<()> {
                 .await?;
 
                 if is_overdue == 1 && task.is_overdue == 0 {
+                    let responsible_person = match task.current_handler_role.as_str() {
+                        "clerk" => task.created_by_name.as_str(),
+                        "supervisor" => task.assigned_to_name.as_deref().unwrap_or("客房审核主管"),
+                        "manager" => task.assigned_to_name.as_deref().unwrap_or("值班经理"),
+                        _ => "未知",
+                    };
+                    let reason = format!("任务已逾期，当前责任人：{}", responsible_person);
                     let ex_id = new_uuid();
                     sqlx::query(
                         r#"
                         INSERT INTO exception_reasons (id, task_id, type, reason, operator_id, operator_name, created_at)
-                        VALUES (?, ?, 'overdue', '任务已逾期', 'system', '系统', ?)
+                        VALUES (?, ?, 'overdue', ?, 'system', '系统', ?)
                         "#,
                     )
                     .bind(&ex_id)
                     .bind(&task.id)
+                    .bind(&reason)
                     .bind(&now)
                     .execute(pool)
                     .await?;

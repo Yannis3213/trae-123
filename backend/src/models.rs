@@ -186,6 +186,8 @@ pub struct BatchAuditRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchResultItem {
     pub task_id: String,
+    pub room_number: String,
+    pub handler_name: String,
     pub success: bool,
     pub message: String,
 }

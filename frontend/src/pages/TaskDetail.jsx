@@ -37,6 +37,22 @@ function formatDateTime(str) {
   return d.toLocaleString('zh-CN', { hour12: false })
 }
 
+function formatDeadline(deadline, isOverdue, isNearDue) {
+  if (!deadline) return null
+  const d = new Date(deadline)
+  const now = new Date()
+  const diffMs = d - now
+  const diffHours = diffMs / (1000 * 60 * 60)
+  const diffDays = diffHours / 24
+  if (diffHours < 0) {
+    return { text: `已逾期 ${Math.abs(Math.floor(diffDays))} 天`, className: 'overdue' }
+  } else if (diffHours <= 24) {
+    return { text: `还剩 ${Math.floor(diffHours)} 小时`, className: 'near' }
+  } else {
+    return { text: `还剩 ${Math.floor(diffDays)} 天`, className: '' }
+  }
+}
+
 function EvidenceModal({ visible, onClose, onSubmit }) {
   const [evidenceType, setEvidenceType] = useState('cleaning')
   const [fileName, setFileName] = useState('')
@@ -136,7 +152,7 @@ function AuditModal({ visible, type, onClose, onSubmit }) {
 
   const title = type === 'review' ? '复核确认' : '审核确认'
   const passText = type === 'review' ? '复核通过并归档' : '审核通过'
-  const rejectText = type === 'review' ? '退回补正' : '退回补正'
+  const rejectText = '退回补正'
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -332,6 +348,10 @@ export default function TaskDetail({ id }) {
 
   const task = detail?.task
 
+  const isMyTurn = task?.current_handler_role === user?.role
+  const handlerLabel = task?.assigned_to_name || (task ? roleNames[task.current_handler_role] : '')
+  const deadlineInfo = task ? formatDeadline(task.deadline, task.is_overdue, task.is_near_due) : null
+
   const canAddEvidence = (user?.role === 'clerk' || user?.role === 'supervisor') &&
     task?.status !== 'synced'
 
@@ -370,7 +390,13 @@ export default function TaskDetail({ id }) {
         <div className="detail-page">
           <div className="detail-main">
             <div className="card">
-              <h3>📋 任务信息</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+                <h3 style={{ margin: 0, borderBottom: 'none', paddingBottom: 0 }}>📋 任务信息</h3>
+                {isMyTurn && (
+                  <span className="my-turn-detail-badge">👤 轮到我处理</span>
+                )}
+              </div>
+
               <div className="task-info-grid">
                 <div className="info-item">
                   <label>房号</label>
@@ -392,7 +418,17 @@ export default function TaskDetail({ id }) {
                 </div>
                 <div className="info-item">
                   <label>当前处理角色</label>
-                  <div className="value">{roleNames[task.current_handler_role] || task.current_handler_role}</div>
+                  <div className="value">
+                    <span className={`handler-badge ${isMyTurn ? 'my-turn-badge' : ''}`}>
+                      {roleNames[task.current_handler_role] || task.current_handler_role}
+                    </span>
+                  </div>
+                </div>
+                <div className="info-item">
+                  <label>当前处理人</label>
+                  <div className="value" style={{ fontWeight: 600 }}>
+                    {task.assigned_to_name || '待分配'}
+                  </div>
                 </div>
                 <div className="info-item">
                   <label>创建人</label>
@@ -404,8 +440,11 @@ export default function TaskDetail({ id }) {
                     color: task.is_overdue ? '#dc2626' : task.is_near_due ? '#d97706' : 'inherit'
                   }}>
                     {formatDateTime(task.deadline)}
-                    {task.is_overdue && ' (逾期)'}
-                    {task.is_near_due && !task.is_overdue && ' (临期)'}
+                    {deadlineInfo && (
+                      <span style={{ marginLeft: 8, fontSize: 12 }} className={deadlineInfo.className}>
+                        ({deadlineInfo.text})
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="info-item">
@@ -416,7 +455,19 @@ export default function TaskDetail({ id }) {
                   <label>创建时间</label>
                   <div className="value">{formatDateTime(task.created_at)}</div>
                 </div>
+                {task.completed_at && (
+                  <div className="info-item">
+                    <label>完成时间</label>
+                    <div className="value" style={{ color: '#059669' }}>{formatDateTime(task.completed_at)}</div>
+                  </div>
+                )}
               </div>
+
+              {task.is_overdue && (
+                <div className="overdue-warning">
+                  ⚠️ 任务已逾期 — 当前责任人：{handlerLabel || roleNames[task.current_handler_role]}
+                </div>
+              )}
 
               <div style={{ marginTop: 16 }}>
                 <label style={{ fontSize: 12, color: '#6b7280', display: 'block', marginBottom: 4 }}>
@@ -445,6 +496,7 @@ export default function TaskDetail({ id }) {
                 {missingEvidence.length > 0 && task.status !== 'synced' && (
                   <p style={{ fontSize: 12, color: '#dc2626', marginTop: 8 }}>
                     ⚠️ 缺少证据：{missingEvidence.join('、')}
+                    {(canAudit || canReview) && ' — 审核前必须补齐'}
                   </p>
                 )}
               </div>
@@ -485,6 +537,11 @@ export default function TaskDetail({ id }) {
                 {task.status === 'synced' && (
                   <span style={{ color: '#059669', fontSize: 13, padding: '8px 0' }}>
                     ✅ 该任务已归档，不可再修改
+                  </span>
+                )}
+                {!isMyTurn && task.status !== 'synced' && (
+                  <span style={{ color: '#9ca3af', fontSize: 12, padding: '8px 0' }}>
+                    📋 当前轮到 {handlerLabel} 处理
                   </span>
                 )}
               </div>

@@ -66,11 +66,11 @@ pub async fn seed_demo_data(pool: &DbPool) -> Result<(), sqlx::Error> {
     .await?;
 
     seed_normal_task(pool, &clerk_id, &supervisor_id, &manager_id).await?;
-    seed_missing_evidence_task(pool, &clerk_id).await?;
-    seed_overdue_task(pool, &clerk_id).await?;
+    seed_missing_evidence_task(pool, &clerk_id, &supervisor_id).await?;
+    seed_overdue_task(pool, &clerk_id, &supervisor_id).await?;
     seed_returned_task(pool, &clerk_id, &supervisor_id).await?;
-    seed_near_due_task(pool, &clerk_id).await?;
-    seed_reviewed_task(pool, &clerk_id, &supervisor_id).await?;
+    seed_near_due_task(pool, &clerk_id, &supervisor_id).await?;
+    seed_reviewed_task(pool, &clerk_id, &supervisor_id, &manager_id).await?;
 
     println!("演示数据初始化完成");
     Ok(())
@@ -79,7 +79,7 @@ pub async fn seed_demo_data(pool: &DbPool) -> Result<(), sqlx::Error> {
 async fn seed_normal_task(
     pool: &DbPool,
     clerk_id: &str,
-    _supervisor_id: &str,
+    supervisor_id: &str,
     _manager_id: &str,
 ) -> Result<(), sqlx::Error> {
     let task_id = new_uuid();
@@ -90,15 +90,16 @@ async fn seed_normal_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
         VALUES (?, '1023', 'cleaning', '豪华大床房清扫', 'VIP客人退房后全面清扫，需重点检查卫生间和床品',
-                'pending_review', 'clerk', ?, '王小丫（前厅登记员）', ?, 4, 1, 1, 1, 0, 0, ?, ?)
+                'pending_review', 'supervisor', ?, '王小丫（前厅登记员）', ?, '李主管（客房审核主管）', ?, 4, 1, 1, 1, 0, 0, ?, ?)
         "#,
     )
     .bind(&task_id)
     .bind(clerk_id)
+    .bind(supervisor_id)
     .bind(&deadline)
     .bind(now.to_rfc3339())
     .bind(now.to_rfc3339())
@@ -215,6 +216,7 @@ async fn seed_normal_task(
 async fn seed_missing_evidence_task(
     pool: &DbPool,
     clerk_id: &str,
+    supervisor_id: &str,
 ) -> Result<(), sqlx::Error> {
     let task_id = new_uuid();
     let now = Utc::now();
@@ -224,15 +226,16 @@ async fn seed_missing_evidence_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
         VALUES (?, '805', 'deep_clean', '行政套房深度清洁', '月度深度清洁任务，缺质检和房态更新证据',
-                'pending_review', 'clerk', ?, '王小丫（前厅登记员）', ?, 2, 1, 0, 0, 0, 0, ?, ?)
+                'pending_review', 'supervisor', ?, '王小丫（前厅登记员）', ?, '李主管（客房审核主管）', ?, 2, 1, 0, 0, 0, 0, ?, ?)
         "#,
     )
     .bind(&task_id)
     .bind(clerk_id)
+    .bind(supervisor_id)
     .bind(&deadline)
     .bind(now.to_rfc3339())
     .bind(now.to_rfc3339())
@@ -290,6 +293,7 @@ async fn seed_missing_evidence_task(
 async fn seed_overdue_task(
     pool: &DbPool,
     clerk_id: &str,
+    supervisor_id: &str,
 ) -> Result<(), sqlx::Error> {
     let task_id = new_uuid();
     let now = Utc::now();
@@ -299,15 +303,16 @@ async fn seed_overdue_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
         VALUES (?, '3012', 'maintenance', '维修后复检房态', '空调维修后需复检并更新房态，已逾期1天',
-                'pending_review', 'clerk', ?, '王小丫（前厅登记员）', ?, 1, 0, 0, 0, 1, 0, ?, ?)
+                'pending_review', 'supervisor', ?, '王小丫（前厅登记员）', ?, '李主管（客房审核主管）', ?, 1, 0, 0, 0, 1, 0, ?, ?)
         "#,
     )
     .bind(&task_id)
     .bind(clerk_id)
+    .bind(supervisor_id)
     .bind(&deadline)
     .bind(now.to_rfc3339())
     .bind(now.to_rfc3339())
@@ -318,7 +323,7 @@ async fn seed_overdue_task(
     sqlx::query(
         r#"
         INSERT INTO exception_reasons (id, task_id, type, reason, operator_id, operator_name, created_at)
-        VALUES (?, ?, 'overdue', '任务已逾期，请尽快处理', 'system', '系统', ?)
+        VALUES (?, ?, 'overdue', '任务已逾期，当前责任人：李主管（客房审核主管）', 'system', '系统', ?)
         "#,
     )
     .bind(&ex_id)
@@ -342,6 +347,20 @@ async fn seed_overdue_task(
     .execute(pool)
     .await?;
 
+    let rec2 = new_uuid();
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '系统标记逾期', 'pending_review', 'pending_review', 'system', '系统', 'system', '任务已逾期，当前责任人：李主管（客房审核主管）', 1, ?)
+        "#,
+    )
+    .bind(&rec2)
+    .bind(&task_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 
@@ -358,14 +377,15 @@ async fn seed_returned_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
         VALUES (?, '508', 'cleaning', '标准双床房清扫', '客人投诉房间有异味，主管已退回要求补正',
-                'returned', 'clerk', ?, '王小丫（前厅登记员）', ?, 3, 1, 1, 0, 0, 1, ?, ?)
+                'returned', 'clerk', ?, '王小丫（前厅登记员）', ?, '王小丫（前厅登记员）', ?, 3, 1, 1, 0, 0, 1, ?, ?)
         "#,
     )
     .bind(&task_id)
+    .bind(clerk_id)
     .bind(clerk_id)
     .bind(&deadline)
     .bind(now.to_rfc3339())
@@ -417,7 +437,6 @@ async fn seed_returned_task(
     .await?;
 
     let rec1 = new_uuid();
-    let rec2 = new_uuid();
     let rec3 = new_uuid();
 
     sqlx::query(
@@ -454,6 +473,7 @@ async fn seed_returned_task(
 async fn seed_near_due_task(
     pool: &DbPool,
     clerk_id: &str,
+    supervisor_id: &str,
 ) -> Result<(), sqlx::Error> {
     let task_id = new_uuid();
     let now = Utc::now();
@@ -463,15 +483,16 @@ async fn seed_near_due_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
         VALUES (?, '1208', 'turn_down', '夜床服务', '今晚有VIP入住，需在12小时内完成夜床服务并复核',
-                'pending_review', 'clerk', ?, '王小丫（前厅登记员）', ?, 2, 1, 0, 0, 0, 1, ?, ?)
+                'pending_review', 'supervisor', ?, '王小丫（前厅登记员）', ?, '李主管（客房审核主管）', ?, 2, 1, 0, 0, 0, 1, ?, ?)
         "#,
     )
     .bind(&task_id)
     .bind(clerk_id)
+    .bind(supervisor_id)
     .bind(&deadline)
     .bind(now.to_rfc3339())
     .bind(now.to_rfc3339())
@@ -499,6 +520,7 @@ async fn seed_reviewed_task(
     pool: &DbPool,
     clerk_id: &str,
     supervisor_id: &str,
+    manager_id: &str,
 ) -> Result<(), sqlx::Error> {
     let task_id = new_uuid();
     let now = Utc::now();
@@ -508,15 +530,16 @@ async fn seed_reviewed_task(
         r#"
         INSERT INTO room_tasks
         (id, room_number, task_type, title, description, status, current_handler_role,
-         created_by, created_by_name, deadline, version,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
          has_cleaning_evidence, has_quality_evidence, has_status_evidence,
          is_overdue, is_near_due, created_at, updated_at)
         VALUES (?, '606', 'cleaning', '豪华套房清扫', '主管已审核通过，待经理复核归档',
-                'reviewed', 'manager', ?, '王小丫（前厅登记员）', ?, 6, 1, 1, 1, 0, 0, ?, ?)
+                'reviewed', 'manager', ?, '王小丫（前厅登记员）', ?, '张经理（值班经理/复核负责人）', ?, 6, 1, 1, 1, 0, 0, ?, ?)
         "#,
     )
     .bind(&task_id)
     .bind(clerk_id)
+    .bind(manager_id)
     .bind(&deadline)
     .bind(now.to_rfc3339())
     .bind(now.to_rfc3339())

@@ -12,11 +12,23 @@ const statusLabels = {
   returned: '退回补正',
 }
 
+const roleNames = {
+  clerk: '客房登记员',
+  supervisor: '客房审核主管',
+  manager: '酒店集团复核负责人',
+}
+
 const typeLabels = {
   cleaning: '客房清扫',
   deep_clean: '深度清洁',
   turn_down: '夜床服务',
   maintenance: '维修复检',
+}
+
+const myTurnLabels = {
+  clerk: '待我补正/提交',
+  supervisor: '待我审核',
+  manager: '待我复核',
 }
 
 function formatDeadline(deadline) {
@@ -37,12 +49,14 @@ function formatDeadline(deadline) {
   }
 }
 
-function TaskCard({ task, selected, onSelect, onClick }) {
+function TaskCard({ task, selected, onSelect, onClick, currentRole }) {
   const deadlineInfo = formatDeadline(task.deadline)
+  const isMyTurn = task.current_handler_role === currentRole
+  const handlerLabel = task.assigned_to_name || roleNames[task.current_handler_role] || task.current_handler_role
 
   return (
     <div
-      className={`task-card ${selected ? 'selected' : ''}`}
+      className={`task-card ${selected ? 'selected' : ''} ${isMyTurn ? 'my-turn' : ''}`}
       onClick={onClick}
     >
       <div className="checkbox-cell" onClick={(e) => e.stopPropagation()}>
@@ -52,12 +66,17 @@ function TaskCard({ task, selected, onSelect, onClick }) {
           onChange={(e) => onSelect(task.id, e.target.checked)}
         />
       </div>
-      <div className="room-number">🏠 {task.room_number}</div>
-      <div className="title">{task.title}</div>
-      <span className="task-type">{typeLabels[task.task_type] || task.task_type}</span>
-      <div>
+      <div className="task-card-top">
+        <div className="room-number">🏠 {task.room_number}</div>
         <span className={`status-tag status-${task.status}`}>
           {statusLabels[task.status] || task.status}
+        </span>
+      </div>
+      <div className="title">{task.title}</div>
+      <span className="task-type">{typeLabels[task.task_type] || task.task_type}</span>
+      <div className="handler-info">
+        <span className={`handler-badge ${isMyTurn ? 'my-turn-badge' : ''}`}>
+          {isMyTurn ? '👤 轮到我' : `📋 ${handlerLabel}`}
         </span>
       </div>
       <div className="evidence-summary">
@@ -74,6 +93,7 @@ function TaskCard({ task, selected, onSelect, onClick }) {
       {deadlineInfo && (
         <div className={`deadline ${deadlineInfo.className}`}>
           ⏰ {deadlineInfo.text}
+          {task.is_overdue && <span className="overdue-responsible"> — 责任人: {handlerLabel}</span>}
         </div>
       )}
     </div>
@@ -122,9 +142,9 @@ function BatchModal({ visible, onClose, tasks, onConfirm }) {
             <p style={{ marginBottom: 8, fontWeight: 600 }}>
               共 {result.total} 条，成功 {result.success_count} 条，失败 {result.failure_count} 条
             </p>
-            {result.results.map((r) => (
-              <div key={r.task_id} className={`batch-result-item ${r.success ? 'success' : 'failure'}`}>
-                {r.success ? '✓' : '✗'} 任务 {r.task_id.slice(0, 8)}... — {r.message}
+            {result.results.map((r, i) => (
+              <div key={i} className={`batch-result-item ${r.success ? 'success' : 'failure'}`}>
+                {r.success ? '✓' : '✗'} 房号 {r.room_number} — 处理人: {r.handler_name} — {r.message}
               </div>
             ))}
           </div>
@@ -288,11 +308,15 @@ export default function TaskList() {
     setRoomFilter('')
   }
 
-  const { normalTasks, nearTasks, overdueTasks } = useMemo(() => {
+  const { myTasks, normalTasks, nearTasks, overdueTasks } = useMemo(() => {
     const normal = []
     const near = []
     const overdue = []
+    const my = []
     tasks.forEach((t) => {
+      if (t.current_handler_role === user?.role) {
+        my.push(t)
+      }
       if (t.is_overdue) {
         overdue.push(t)
       } else if (t.is_near_due) {
@@ -301,8 +325,8 @@ export default function TaskList() {
         normal.push(t)
       }
     })
-    return { normalTasks: normal, nearTasks: near, overdueTasks: overdue }
-  }, [tasks])
+    return { myTasks: my, normalTasks: normal, nearTasks: near, overdueTasks: overdue }
+  }, [tasks, user])
 
   const handleSelect = (id, checked) => {
     const newSet = new Set(selectedIds)
@@ -335,14 +359,21 @@ export default function TaskList() {
 
   const canCreate = user?.role === 'clerk'
   const canBatchAudit = user?.role === 'supervisor'
+  const roleLabel = roleNames[user?.role] || ''
 
   const selectedTaskList = tasks.filter((t) => selectedIds.has(t.id))
+
+  const myTurnCount = myTasks.length
 
   return (
     <div className="app-container">
       <Header />
       <div className="main-content">
         <div className="stats-bar">
+          <div className="stat-card my-turn-card">
+            <div className="label">👤 {myTurnLabels[user?.role] || '我的待办'}</div>
+            <div className="value" style={{ color: '#7c3aed' }}>{myTurnCount}</div>
+          </div>
           <div className="stat-card">
             <div className="label">全部任务</div>
             <div className="value">{stats?.total || 0}</div>
@@ -350,14 +381,6 @@ export default function TaskList() {
           <div className="stat-card pending">
             <div className="label">待审核</div>
             <div className="value">{stats?.pending_review || 0}</div>
-          </div>
-          <div className="stat-card reviewed">
-            <div className="label">审核通过</div>
-            <div className="value">{stats?.reviewed || 0}</div>
-          </div>
-          <div className="stat-card synced">
-            <div className="label">已同步</div>
-            <div className="value">{stats?.synced || 0}</div>
           </div>
           <div className="stat-card overdue">
             <div className="label">逾期/临期</div>
@@ -367,7 +390,32 @@ export default function TaskList() {
               <span style={{ color: '#f59e0b' }}>{stats?.near_due || 0}</span>
             </div>
           </div>
+          <div className="stat-card synced">
+            <div className="label">已同步</div>
+            <div className="value">{stats?.synced || 0}</div>
+          </div>
         </div>
+
+        {myTurnCount > 0 && (
+          <div className="my-turn-section">
+            <div className="my-turn-header">
+              <h3>👤 {myTurnLabels[user?.role] || '我的待办'} ({myTurnCount})</h3>
+              <span className="my-turn-hint">以下任务当前轮到您处理</span>
+            </div>
+            <div className="my-turn-list">
+              {myTasks.map((task) => (
+                <TaskCard
+                  key={task.id}
+                  task={task}
+                  selected={selectedIds.has(task.id)}
+                  onSelect={handleSelect}
+                  onClick={() => handleClickTask(task.id)}
+                  currentRole={user?.role}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="filter-bar">
           <div>
@@ -426,6 +474,7 @@ export default function TaskList() {
                     selected={selectedIds.has(task.id)}
                     onSelect={handleSelect}
                     onClick={() => handleClickTask(task.id)}
+                    currentRole={user?.role}
                   />
                 ))
               )}
@@ -451,6 +500,7 @@ export default function TaskList() {
                     selected={selectedIds.has(task.id)}
                     onSelect={handleSelect}
                     onClick={() => handleClickTask(task.id)}
+                    currentRole={user?.role}
                   />
                 ))
               )}
@@ -476,6 +526,7 @@ export default function TaskList() {
                     selected={selectedIds.has(task.id)}
                     onSelect={handleSelect}
                     onClick={() => handleClickTask(task.id)}
+                    currentRole={user?.role}
                   />
                 ))
               )}

@@ -760,3 +760,117 @@ input, select, textarea {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+.my-turn-section {
+  background: white;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  border: 2px solid #7c3aed;
+}
+
+.my-turn-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.my-turn-header h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #7c3aed;
+  margin: 0;
+}
+
+.my-turn-hint {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.my-turn-list {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.my-turn-list .task-card {
+  min-width: 240px;
+  max-width: 280px;
+  flex-shrink: 0;
+  border-color: #c4b5fd;
+  background: #faf5ff;
+}
+
+.my-turn-list .task-card:hover {
+  border-color: #8b5cf6;
+}
+
+.task-card.my-turn {
+  border-left: 3px solid #7c3aed;
+}
+
+.task-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.handler-info {
+  margin-top: 6px;
+}
+
+.handler-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.my-turn-badge {
+  background: #ede9fe;
+  color: #7c3aed;
+  font-weight: 600;
+}
+
+.my-turn-card {
+  border-left: 3px solid #7c3aed;
+}
+
+.my-turn-detail-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #ede9fe;
+  color: #7c3aed;
+  animation: pulse-badge 2s infinite;
+}
+
+@keyframes pulse-badge {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+.overdue-warning {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #dc2626;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.overdue-responsible {
+  font-size: 11px;
+  color: #991b1b;
+  font-weight: 500;
+}
