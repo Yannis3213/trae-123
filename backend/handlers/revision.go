@@ -152,11 +152,12 @@ func GetRevisionDetail(c *gin.Context) {
 	nextStatuses := utils.GetNextStatuses(revision.Status, role)
 
 	var canOperate bool
-	if revision.CurrentHandler == "" || revision.CurrentHandler == username {
-		canOperate = len(nextStatuses) > 0
-	}
+	canOperate = len(nextStatuses) > 0
 
-	isHandler := revision.CurrentHandler == username || revision.CurrentHandler == ""
+	isHandler := true
+	if revision.CurrentHandler != "" {
+		isHandler = revision.CurrentHandler == username
+	}
 
 	utils.Success(c, gin.H{
 		"revision":    revision,
@@ -838,14 +839,39 @@ func SupplementField(c *gin.Context) {
 		return
 	}
 
+	if revision.CurrentHandler != "" && revision.CurrentHandler != username {
+		middleware.LogException(models.ExceptionPermissionDenied, c,
+			fmt.Sprintf("用户 %s 不是当前处理人，无权补正", username),
+			"非当前处理人", &revision.ID, "")
+		utils.Error(c, 403, "您不是该单据的当前处理人")
+		return
+	}
+
+	if req.Content == "" && req.Evidence == "" {
+		middleware.LogException(models.ExceptionMissingEvidence, c,
+			"缺项补正未提供内容或证据", "content+evidence 均为空", &revision.ID, "")
+		utils.Error(c, 400, "请提供补正的内容或证据")
+		return
+	}
+
+	if middleware.CheckDuplicateSubmission(revision.ID, models.ActionUpdateSupplement, username, revision.Version) {
+		middleware.LogException(models.ExceptionDuplicateSubmit, c,
+			fmt.Sprintf("用户 %s 重复补正，版本: %d", username, revision.Version),
+			"重复提交", &revision.ID, "")
+		utils.Error(c, 409, "请勿重复提交")
+		return
+	}
+
 	newVersion := revision.Version + 1
 	now := time.Now()
+	oldStatus := revision.Status
 
 	updates := map[string]interface{}{
-		"version":         newVersion,
-		"last_operator":   username,
-		"last_opinion":    "补正: " + req.Opinion,
-		"last_operate_at": now,
+		"version":          newVersion,
+		"last_operator":    username,
+		"last_opinion":     "补正: " + req.Opinion,
+		"last_operate_at":  now,
+		"exception_reason": "",
 	}
 
 	if req.Field == "feedback" {
@@ -872,6 +898,19 @@ func SupplementField(c *gin.Context) {
 		utils.Error(c, 500, "更新失败: "+err.Error())
 		return
 	}
+
+	middleware.CreateProcessingRecord(
+		revision.ID,
+		models.ActionUpdateSupplement,
+		oldStatus,
+		oldStatus,
+		username,
+		"",
+		"缺项补正: "+req.Opinion,
+		req.Evidence,
+		newVersion,
+		utils.GetClientIP(c),
+	)
 
 	middleware.LogAudit(models.AuditUpdate, c, "缺项补正",
 		fmt.Sprintf("补正字段: %s, 意见: %s", req.Field, req.Opinion),

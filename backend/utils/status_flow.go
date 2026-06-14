@@ -179,6 +179,7 @@ func GetActionName(action models.ProcessingAction) string {
 		models.ActionReopen:       "重新打开",
 		models.ActionBatchImport:  "批量导入",
 		models.ActionBatchUpdate:  "批量变更",
+		models.ActionUpdateSupplement: "缺项补正",
 	}
 	if name, ok := names[action]; ok {
 		return name

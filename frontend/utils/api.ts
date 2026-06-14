@@ -410,6 +410,7 @@ export const actionNames: Record<string, string> = {
   reopen: "重新打开",
   batch_import: "批量导入",
   batch_update: "批量变更",
+  update_supplement: "缺项补正",
 };
 
 export const groupNames: Record<string, string> = {

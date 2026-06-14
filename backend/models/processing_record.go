@@ -21,6 +21,7 @@ const (
 	ActionReopen       ProcessingAction = "reopen"
 	ActionBatchImport  ProcessingAction = "batch_import"
 	ActionBatchUpdate  ProcessingAction = "batch_update"
+	ActionUpdateSupplement ProcessingAction = "update_supplement"
 )
 
 type ProcessingRecord struct {
