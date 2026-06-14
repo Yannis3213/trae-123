@@ -10,7 +10,7 @@ use serde_json::json;
 use uuid::Uuid;
 use chrono::Utc;
 
-use crate::db::*;
+use crate::db;
 use crate::error::{AppError, Result};
 use crate::middleware::*;
 use crate::models::*;
@@ -115,7 +115,7 @@ pub async fn list_media_plans(
 
     let mut stmt = conn.prepare(&list_sql)?;
     let items: Vec<MediaPlan> = stmt
-        .query_map(p_refs.as_slice(), row_to_media_plan)?
+        .query_map(p_refs.as_slice(), db::row_to_media_plan)?
         .filter_map(|r| r.ok())
         .collect();
 
@@ -185,7 +185,7 @@ pub async fn create_media_plan(
         return Err(AppError::Validation("活动名称不能为空".to_string()));
     }
 
-    if let Some(_) = get_media_plan_by_no(&conn, &req.plan_no)? {
+    if let Some(_) = db::get_media_plan_by_no(&conn, &req.plan_no)? {
         return Err(AppError::Duplicate(format!(
             "计划单编号[{}]已存在，请勿重复创建", req.plan_no
         )));
@@ -227,7 +227,7 @@ pub async fn create_media_plan(
         &req.operator_id, &req.operator_name, &req.operator_role,
         "", "draft", 1, None, None, None
     );
-    insert_processing_record(&conn, &proc_record)?;
+    db::insert_processing_record(&conn, &proc_record)?;
 
     let audit_note = create_audit_note(
         &plan_id, &req.operator_id, &req.operator_name, &req.operator_role,
@@ -235,9 +235,9 @@ pub async fn create_media_plan(
         format!("创建媒介计划单：{}", req.plan_no),
         None
     );
-    insert_audit_note(&conn, &audit_note)?;
+    db::insert_audit_note(&conn, &audit_note)?;
 
-    let plan = get_media_plan(&conn, &plan_id)?
+    let plan = db::get_media_plan(&conn, &plan_id)?
         .ok_or_else(|| AppError::NotFound("计划单创建失败".to_string()))?;
 
     Ok(ok(plan, "媒介计划单创建成功"))
@@ -249,94 +249,13 @@ pub async fn get_media_plan(
 ) -> Result<impl IntoResponse> {
     let conn = state.lock().unwrap();
 
-    let plan = get_media_plan(&conn, &id)?
+    let plan = db::get_media_plan(&conn, &id)?
         .ok_or_else(|| AppError::NotFound(format!("媒介计划单不存在: {}", id)))?;
 
-    let mut att_stmt = conn.prepare(
-        "SELECT * FROM attachments WHERE plan_id = ?1 ORDER BY uploaded_at DESC"
-    )?;
-    let attachments: Vec<Attachment> = att_stmt
-        .query_map(params![id], |row| {
-            Ok(Attachment {
-                id: row.get(0)?,
-                plan_id: row.get(1)?,
-                file_name: row.get(2)?,
-                file_type: row.get(3)?,
-                file_size: row.get(4)?,
-                evidence_description: row.get(5)?,
-                uploaded_by: row.get(6)?,
-                uploaded_at: row.get(7)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-
-    let mut proc_stmt = conn.prepare(
-        "SELECT * FROM processing_records WHERE plan_id = ?1 ORDER BY processed_at DESC"
-    )?;
-    let processing_records: Vec<ProcessingRecord> = proc_stmt
-        .query_map(params![id], |row| {
-            Ok(ProcessingRecord {
-                id: row.get(0)?,
-                plan_id: row.get(1)?,
-                action: row.get(2)?,
-                action_display: row.get(3)?,
-                operator_id: row.get(4)?,
-                operator_name: row.get(5)?,
-                operator_role: row.get(6)?,
-                from_status: row.get(7)?,
-                to_status: row.get(8)?,
-                version: row.get(9)?,
-                correction_reason: row.get(10)?,
-                reject_opinion: row.get(11)?,
-                remark: row.get(12)?,
-                processed_at: row.get(13)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-
-    let mut exc_stmt = conn.prepare(
-        "SELECT * FROM exception_records WHERE plan_id = ?1 ORDER BY created_at DESC"
-    )?;
-    let exceptions: Vec<ExceptionRecord> = exc_stmt
-        .query_map(params![id], |row| {
-            Ok(ExceptionRecord {
-                id: row.get(0)?,
-                plan_id: row.get(1)?,
-                batch_id: row.get(2)?,
-                exception_type: row.get(3)?,
-                exception_type_display: row.get(4)?,
-                description: row.get(5)?,
-                operator_id: row.get(6)?,
-                operator_name: row.get(7)?,
-                resolved: row.get::<_, i32>(8)? != 0,
-                created_at: row.get(9)?,
-                resolved_at: row.get(10)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-
-    let mut audit_stmt = conn.prepare(
-        "SELECT * FROM audit_notes WHERE plan_id = ?1 ORDER BY created_at DESC"
-    )?;
-    let audit_notes: Vec<AuditNote> = audit_stmt
-        .query_map(params![id], |row| {
-            Ok(AuditNote {
-                id: row.get(0)?,
-                plan_id: row.get(1)?,
-                operator_id: row.get(2)?,
-                operator_name: row.get(3)?,
-                operator_role: row.get(4)?,
-                note_type: row.get(5)?,
-                content: row.get(6)?,
-                exception_type: row.get(7)?,
-                created_at: row.get(8)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
+    let attachments = db::list_attachments_by_plan(&conn, &id)?;
+    let processing_records = db::list_processing_records_by_plan(&conn, &id)?;
+    let exceptions = db::list_exception_records_by_plan(&conn, &id)?;
+    let audit_notes = db::list_audit_notes_by_plan(&conn, &id)?;
 
     Ok(ok(
         json!({
@@ -362,7 +281,7 @@ pub async fn update_media_plan(
         return Err(AppError::Permission("只有媒介计划登记员可以编辑计划单".to_string()));
     }
 
-    let plan = get_media_plan(&conn, &id)?
+    let plan = db::get_media_plan(&conn, &id)?
         .ok_or_else(|| AppError::NotFound(format!("计划单不存在: {}", id)))?;
 
     if !matches!(
@@ -402,7 +321,7 @@ pub async fn update_media_plan(
         ],
     )?;
 
-    let updated = get_media_plan(&conn, &id)?
+    let updated = db::get_media_plan(&conn, &id)?
         .ok_or_else(|| AppError::NotFound("更新失败".to_string()))?;
 
     Ok(ok(updated, "计划单更新成功"))
@@ -420,7 +339,7 @@ pub async fn process_media_plan(
 
     let plan: MediaPlan = {
         let mut stmt = tx.prepare("SELECT * FROM media_plans WHERE id = ?1")?;
-        stmt.query_row(params![id], row_to_media_plan)
+        stmt.query_row(params![id], db::row_to_media_plan)
             .map_err(|_| AppError::NotFound(format!("计划单不存在: {}", id)))?
     };
 
@@ -556,7 +475,7 @@ pub async fn process_media_plan(
 
     let final_plan: MediaPlan = {
         let mut stmt = conn.prepare("SELECT * FROM media_plans WHERE id = ?1")?;
-        stmt.query_row(params![id], row_to_media_plan)?
+        stmt.query_row(params![id], db::row_to_media_plan)?
     };
 
     Ok(ok(
@@ -576,7 +495,7 @@ pub async fn get_audit_trail(
 ) -> Result<impl IntoResponse> {
     let conn = state.lock().unwrap();
 
-    let _ = get_media_plan(&conn, &id)?
+    let _ = db::get_media_plan(&conn, &id)?
         .ok_or_else(|| AppError::NotFound(format!("计划单不存在: {}", id)))?;
 
     let mut audit_stmt = conn.prepare(
@@ -980,7 +899,7 @@ pub async fn batch_process(
         ),
         None
     );
-    insert_audit_note(&conn, &audit_note)?;
+    db::insert_audit_note(&conn, &audit_note)?;
 
     Ok(ok(
         json!({
@@ -1003,7 +922,7 @@ fn process_single_plan(
     operator_role: &Role,
     batch_id: &str,
 ) -> (bool, Option<String>, Option<String>, Option<String>) {
-    let plan = match get_media_plan_ref(conn, &item.plan_id) {
+    let plan = match db::get_media_plan_ref(conn, &item.plan_id) {
         Ok(Some(p)) => p,
         Ok(None) => {
             return (false, Some(format!("计划单[{}]不存在", item.plan_id)),
@@ -1244,69 +1163,11 @@ pub async fn get_batch_result(
 ) -> Result<impl IntoResponse> {
     let conn = state.lock().unwrap();
 
-    let batch_opt: Option<ImportBatch> = {
-        let mut stmt = conn.prepare("SELECT * FROM import_batches WHERE id = ?1 OR batch_no = ?1")?;
-        stmt.query_row(params![batch_id], |row| {
-            Ok(ImportBatch {
-                id: row.get(0)?,
-                batch_no: row.get(1)?,
-                source: row.get(2)?,
-                total_count: row.get(3)?,
-                success_count: row.get(4)?,
-                fail_count: row.get(5)?,
-                import_by: row.get(6)?,
-                import_by_name: row.get(7)?,
-                created_at: row.get(8)?,
-            })
-        }).optional()?
-    };
+    let batch = db::get_import_batch(&conn, &batch_id)?
+        .ok_or_else(|| AppError::NotFound(format!("批次不存在: {}", batch_id)))?;
 
-    if batch_opt.is_none() {
-        return Err(AppError::NotFound(format!("批次不存在: {}", batch_id)));
-    }
-    let batch = batch_opt.unwrap();
-
-    let mut rec_stmt = conn.prepare(
-        "SELECT * FROM import_records WHERE batch_id = ?1 ORDER BY row_no ASC"
-    )?;
-    let records: Vec<ImportRecord> = rec_stmt
-        .query_map(params![batch.id], |row| {
-            Ok(ImportRecord {
-                id: row.get(0)?,
-                batch_id: row.get(1)?,
-                row_no: row.get(2)?,
-                plan_no: row.get(3)?,
-                success: row.get::<_, i32>(4)? != 0,
-                error_message: row.get(5)?,
-                is_duplicate: row.get::<_, i32>(6)? != 0,
-                is_conflict: row.get::<_, i32>(7)? != 0,
-                plan_id: row.get(8)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-
-    let mut exc_stmt = conn.prepare(
-        "SELECT * FROM exception_records WHERE batch_id = ?1 ORDER BY created_at DESC"
-    )?;
-    let exceptions: Vec<ExceptionRecord> = exc_stmt
-        .query_map(params![batch.id], |row| {
-            Ok(ExceptionRecord {
-                id: row.get(0)?,
-                plan_id: row.get(1)?,
-                batch_id: row.get(2)?,
-                exception_type: row.get(3)?,
-                exception_type_display: row.get(4)?,
-                description: row.get(5)?,
-                operator_id: row.get(6)?,
-                operator_name: row.get(7)?,
-                resolved: row.get::<_, i32>(8)? != 0,
-                created_at: row.get(9)?,
-                resolved_at: row.get(10)?,
-            })
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
+    let records = db::list_import_records_by_batch(&conn, &batch.id)?;
+    let exceptions = db::list_exception_records_by_batch(&conn, &batch.id)?;
 
     Ok(ok(
         json!({
@@ -1324,19 +1185,8 @@ pub async fn get_attachment(
 ) -> Result<impl IntoResponse> {
     let conn = state.lock().unwrap();
 
-    let mut stmt = conn.prepare("SELECT * FROM attachments WHERE id = ?1")?;
-    let attachment: Attachment = stmt.query_row(params![id], |row| {
-        Ok(Attachment {
-            id: row.get(0)?,
-            plan_id: row.get(1)?,
-            file_name: row.get(2)?,
-            file_type: row.get(3)?,
-            file_size: row.get(4)?,
-            evidence_description: row.get(5)?,
-            uploaded_by: row.get(6)?,
-            uploaded_at: row.get(7)?,
-        })
-    }).map_err(|_| AppError::NotFound(format!("附件不存在: {}", id)))?;
+    let attachment = db::get_attachment_by_id(&conn, &id)?
+        .ok_or_else(|| AppError::NotFound(format!("附件不存在: {}", id)))?;
 
     Ok(ok(attachment, "附件查询成功"))
 }

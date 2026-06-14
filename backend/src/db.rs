@@ -287,3 +287,380 @@ pub fn insert_import_record(conn: &Connection, record: &ImportRecord) -> rusqlit
     )?;
     Ok(())
 }
+
+// ==================== db 查询层（与 handler 接口层明确区分） ====================
+// 命名约定：
+//   - 查询类：get_* (单个) / list_* (列表) / count_* (统计)
+//   - 写入类：insert_* (新增) / update_* (更新)
+//   - 行映射私有：row_to_*
+
+pub fn list_media_plans(
+    conn: &Connection,
+    page: i32,
+    page_size: i32,
+    status: Option<&str>,
+    user_id: Option<&str>,
+    role: Option<&str>,
+    keyword: Option<&str>,
+    client_name: Option<&str>,
+) -> rusqlite::Result<(Vec<MediaPlan>, i64)> {
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+    if let Some(s) = status {
+        where_clauses.push("status = ?".to_string());
+        params.push(Box::new(s.to_string()));
+    }
+    if let Some(uid) = user_id {
+        where_clauses.push("current_handler = ?".to_string());
+        params.push(Box::new(uid.to_string()));
+    }
+    if let Some(r) = role {
+        where_clauses.push("current_handler_role = ?".to_string());
+        params.push(Box::new(r.to_string()));
+    }
+    if let Some(kw) = keyword {
+        where_clauses.push("(plan_no LIKE ? OR campaign_name LIKE ? OR brand_name LIKE ?)".to_string());
+        let like = format!("%{}%", kw);
+        params.push(Box::new(like.clone()));
+        params.push(Box::new(like.clone()));
+        params.push(Box::new(like));
+    }
+    if let Some(c) = client_name {
+        where_clauses.push("client_name LIKE ?".to_string());
+        params.push(Box::new(format!("%{}%", c)));
+    }
+
+    let where_sql = if where_clauses.is_empty() {
+        String::from("")
+    } else {
+        format!("WHERE {}", where_clauses.join(" AND "))
+    };
+
+    let count_sql = format!("SELECT COUNT(*) FROM media_plans {}", where_sql);
+    let count: i64 = {
+        let mut stmt = conn.prepare(&count_sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        stmt.query_row(param_refs.as_slice(), |row| row.get(0))?
+    };
+
+    let offset = (page - 1) * page_size;
+    let list_sql = format!(
+        "SELECT * FROM media_plans {} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        where_sql
+    );
+    let mut stmt = conn.prepare(&list_sql)?;
+    let mut param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    param_refs.push(&page_size);
+    param_refs.push(&offset);
+
+    let plans = stmt
+        .query_map(param_refs.as_slice(), row_to_media_plan)?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    Ok((plans, count))
+}
+
+pub fn get_statistics(
+    conn: &Connection,
+    user_id: Option<&str>,
+    role: Option<&str>,
+) -> rusqlite::Result<Statistics> {
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    if let Some(uid) = user_id {
+        where_clauses.push("current_handler = ?".to_string());
+        params.push(Box::new(uid.to_string()));
+    }
+    if let Some(r) = role {
+        where_clauses.push("current_handler_role = ?".to_string());
+        params.push(Box::new(r.to_string()));
+    }
+    let where_sql = if where_clauses.is_empty() {
+        String::from("")
+    } else {
+        format!("WHERE {}", where_clauses.join(" AND "))
+    };
+
+    let sql = format!(
+        "SELECT status, COUNT(*) FROM media_plans {} GROUP BY status",
+        where_sql
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+    let mut rows = stmt.query(param_refs.as_slice())?;
+
+    let mut total = 0i64;
+    let mut pending = 0i64;
+    let mut processing = 0i64;
+    let mut completed = 0i64;
+    let mut exception = 0i64;
+    let mut overdue = 0i64;
+
+    while let Some(row) = rows.next()? {
+        let status: String = row.get(0)?;
+        let count: i64 = row.get(1)?;
+        total += count;
+        match status.as_str() {
+            "draft" | "pending_correction" => pending += count,
+            "under_review" => processing += count,
+            "completed" => completed += count,
+            "overdue" => { overdue += count; exception += count; }
+            "rejected" => exception += count,
+            _ => {}
+        }
+    }
+
+    Ok(Statistics { total, pending, processing, completed, exception, overdue })
+}
+
+pub fn list_attachments_by_plan(conn: &Connection, plan_id: &str) -> rusqlite::Result<Vec<Attachment>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM attachments WHERE plan_id = ?1 ORDER BY uploaded_at DESC"
+    )?;
+    let rows = stmt
+        .query_map(params![plan_id], |row| {
+            Ok(Attachment {
+                id: row.get(0)?,
+                plan_id: row.get(1)?,
+                file_name: row.get(2)?,
+                file_type: row.get(3)?,
+                file_size: row.get(4)?,
+                evidence_description: row.get(5)?,
+                uploaded_by: row.get(6)?,
+                uploaded_at: row.get(7)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+pub fn list_processing_records_by_plan(conn: &Connection, plan_id: &str) -> rusqlite::Result<Vec<ProcessingRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM processing_records WHERE plan_id = ?1 ORDER BY processed_at DESC"
+    )?;
+    let rows = stmt
+        .query_map(params![plan_id], row_to_processing_record)?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+pub fn list_audit_notes_by_plan(conn: &Connection, plan_id: &str) -> rusqlite::Result<Vec<AuditNote>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM audit_notes WHERE plan_id = ?1 ORDER BY created_at DESC"
+    )?;
+    let rows = stmt
+        .query_map(params![plan_id], row_to_audit_note)?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+pub fn list_exception_records_by_plan(conn: &Connection, plan_id: &str) -> rusqlite::Result<Vec<ExceptionRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM exception_records WHERE plan_id = ?1 ORDER BY created_at DESC"
+    )?;
+    let rows = stmt
+        .query_map(params![plan_id], row_to_exception_record)?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+pub fn get_import_batch(conn: &Connection, batch_id_or_no: &str) -> rusqlite::Result<Option<ImportBatch>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM import_batches WHERE id = ?1 OR batch_no = ?1"
+    )?;
+    let result = stmt.query_row(params![batch_id_or_no], row_to_import_batch).optional()?;
+    Ok(result)
+}
+
+pub fn list_import_records_by_batch(conn: &Connection, batch_id: &str) -> rusqlite::Result<Vec<ImportRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM import_records WHERE batch_id = ?1 ORDER BY row_no ASC"
+    )?;
+    let rows = stmt
+        .query_map(params![batch_id], row_to_import_record)?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+pub fn list_exception_records_by_batch(conn: &Connection, batch_id: &str) -> rusqlite::Result<Vec<ExceptionRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT * FROM exception_records WHERE batch_id = ?1 ORDER BY created_at DESC"
+    )?;
+    let rows = stmt
+        .query_map(params![batch_id], row_to_exception_record)?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
+pub fn get_attachment_by_id(conn: &Connection, id: &str) -> rusqlite::Result<Option<Attachment>> {
+    let mut stmt = conn.prepare("SELECT * FROM attachments WHERE id = ?1")?;
+    let result = stmt.query_row(params![id], |row| {
+        Ok(Attachment {
+            id: row.get(0)?,
+            plan_id: row.get(1)?,
+            file_name: row.get(2)?,
+            file_type: row.get(3)?,
+            file_size: row.get(4)?,
+            evidence_description: row.get(5)?,
+            uploaded_by: row.get(6)?,
+            uploaded_at: row.get(7)?,
+        })
+    }).optional()?;
+    Ok(result)
+}
+
+// ==================== 写入类（db 层） ====================
+
+pub fn insert_media_plan(conn: &Connection, plan: &MediaPlan) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO media_plans (
+            id, plan_no, client_name, brand_name, campaign_name, media_channels,
+            budget, plan_date, status, version, current_handler, current_handler_role,
+            registrant_id, registrant_name, auditor_id, auditor_name, reviewer_id, reviewer_name,
+            correction_reason, reject_opinion, evidence_required, time_limit, remark,
+            created_at, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+        params![
+            plan.id, plan.plan_no, plan.client_name, plan.brand_name, plan.campaign_name,
+            plan.media_channels, plan.budget, plan.plan_date, plan.status, plan.version,
+            plan.current_handler, plan.current_handler_role, plan.registrant_id, plan.registrant_name,
+            plan.auditor_id, plan.auditor_name, plan.reviewer_id, plan.reviewer_name,
+            plan.correction_reason, plan.reject_opinion, plan.evidence_required as i32,
+            plan.time_limit, plan.remark, plan.created_at, plan.updated_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn insert_attachment(conn: &Connection, att: &Attachment) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO attachments (
+            id, plan_id, file_name, file_type, file_size,
+            evidence_description, uploaded_by, uploaded_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            att.id, att.plan_id, att.file_name, att.file_type, att.file_size,
+            att.evidence_description, att.uploaded_by, att.uploaded_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn update_media_plan_status_and_version(
+    conn: &Connection,
+    id: &str,
+    old_version: i32,
+    new_status: &str,
+    new_version: i32,
+    handler_id: &str,
+    handler_role: &str,
+    auditor_id: Option<&str>,
+    auditor_name: Option<&str>,
+    reviewer_id: Option<&str>,
+    reviewer_name: Option<&str>,
+    correction_reason: Option<&str>,
+    reject_opinion: Option<&str>,
+    updated_at: &str,
+) -> rusqlite::Result<usize> {
+    let affected = conn.execute(
+        "UPDATE media_plans SET
+            status = ?1, version = ?2, current_handler = ?3, current_handler_role = ?4,
+            auditor_id = ?5, auditor_name = ?6, reviewer_id = ?7, reviewer_name = ?8,
+            correction_reason = ?9, reject_opinion = ?10, updated_at = ?11
+        WHERE id = ?12 AND version = ?13",
+        params![
+            new_status, new_version, handler_id, handler_role,
+            auditor_id, auditor_name, reviewer_id, reviewer_name,
+            correction_reason, reject_opinion, updated_at,
+            id, old_version
+        ],
+    )?;
+    Ok(affected)
+}
+
+// ==================== 私有行映射 ====================
+
+fn row_to_processing_record(row: &rusqlite::Row) -> rusqlite::Result<ProcessingRecord> {
+    Ok(ProcessingRecord {
+        id: row.get(0)?,
+        plan_id: row.get(1)?,
+        action: row.get(2)?,
+        action_display: row.get(3)?,
+        operator_id: row.get(4)?,
+        operator_name: row.get(5)?,
+        operator_role: row.get(6)?,
+        from_status: row.get(7)?,
+        to_status: row.get(8)?,
+        version: row.get(9)?,
+        correction_reason: row.get(10)?,
+        reject_opinion: row.get(11)?,
+        remark: row.get(12)?,
+        processed_at: row.get(13)?,
+    })
+}
+
+fn row_to_audit_note(row: &rusqlite::Row) -> rusqlite::Result<AuditNote> {
+    Ok(AuditNote {
+        id: row.get(0)?,
+        plan_id: row.get(1)?,
+        operator_id: row.get(2)?,
+        operator_name: row.get(3)?,
+        operator_role: row.get(4)?,
+        note_type: row.get(5)?,
+        content: row.get(6)?,
+        exception_type: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
+fn row_to_exception_record(row: &rusqlite::Row) -> rusqlite::Result<ExceptionRecord> {
+    Ok(ExceptionRecord {
+        id: row.get(0)?,
+        plan_id: row.get(1)?,
+        batch_id: row.get(2)?,
+        exception_type: row.get(3)?,
+        exception_type_display: row.get(4)?,
+        description: row.get(5)?,
+        operator_id: row.get(6)?,
+        operator_name: row.get(7)?,
+        resolved: row.get::<_, i32>(8)? != 0,
+        created_at: row.get(9)?,
+        resolved_at: row.get(10)?,
+    })
+}
+
+fn row_to_import_batch(row: &rusqlite::Row) -> rusqlite::Result<ImportBatch> {
+    Ok(ImportBatch {
+        id: row.get(0)?,
+        batch_no: row.get(1)?,
+        source: row.get(2)?,
+        total_count: row.get(3)?,
+        success_count: row.get(4)?,
+        fail_count: row.get(5)?,
+        import_by: row.get(6)?,
+        import_by_name: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
+fn row_to_import_record(row: &rusqlite::Row) -> rusqlite::Result<ImportRecord> {
+    Ok(ImportRecord {
+        id: row.get(0)?,
+        batch_id: row.get(1)?,
+        row_no: row.get(2)?,
+        plan_no: row.get(3)?,
+        success: row.get::<_, i32>(4)? != 0,
+        error_message: row.get(5)?,
+        is_duplicate: row.get::<_, i32>(6)? != 0,
+        is_conflict: row.get::<_, i32>(7)? != 0,
+        plan_id: row.get(8)?,
+    })
+}
