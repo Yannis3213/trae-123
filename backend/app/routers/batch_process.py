@@ -482,3 +482,72 @@ def get_batch_process_result(
         items=results
     ).model_dump()
     return success(data=result_data)
+
+
+@router.get("/batches")
+def list_process_batches(
+    page: int = 1,
+    page_size: int = 20,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    query = db.query(BatchProcessBatch)
+    if current_user.role not in [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER]:
+        query = query.filter(BatchProcessBatch.operator_id == current_user.id)
+    total = query.count()
+    batches = query.order_by(BatchProcessBatch.processed_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    data = []
+    for b in batches:
+        data.append({
+            "id": b.id,
+            "batch_no": f"PRC{str(b.id).zfill(6)}",
+            "action": b.action,
+            "remark": b.remark,
+            "operator_id": b.operator_id,
+            "operator_name": b.operator.full_name if b.operator else None,
+            "total_count": b.total_count,
+            "success_count": b.success_count,
+            "fail_count": b.fail_count,
+            "processed_at": b.processed_at.strftime("%Y-%m-%d %H:%M:%S") if b.processed_at else None
+        })
+    return success(data={"items": data, "total": total, "page": page, "page_size": page_size})
+
+
+@router.get("/batches/id/{batch_id}")
+def get_process_batch_by_id(
+    batch_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    batch = db.query(BatchProcessBatch).filter(BatchProcessBatch.id == batch_id).first()
+    if not batch:
+        return fail(f"批次ID {batch_id} 不存在", 404)
+    items = db.query(BatchProcessItem).filter(
+        BatchProcessItem.batch_id == batch.id
+    ).all()
+    item_results = [
+        {
+            "id": item.id,
+            "application_id": item.application_id,
+            "application_no": item.application.apply_no if item.application else None,
+            "project_name": item.application.project_name if item.application else None,
+            "is_success": item.is_success,
+            "from_status": item.from_status.value if item.from_status else None,
+            "to_status": item.to_status.value if item.to_status else None,
+            "fail_reason": item.fail_reason
+        }
+        for item in items
+    ]
+    return success(data={
+        "id": batch.id,
+        "batch_no": f"PRC{str(batch.id).zfill(6)}",
+        "action": batch.action,
+        "remark": batch.remark,
+        "operator_id": batch.operator_id,
+        "operator_name": batch.operator.full_name if batch.operator else None,
+        "total_count": batch.total_count,
+        "success_count": batch.success_count,
+        "fail_count": batch.fail_count,
+        "processed_at": batch.processed_at.strftime("%Y-%m-%d %H:%M:%S") if batch.processed_at else None,
+        "items": item_results
+    })

@@ -349,3 +349,83 @@ def get_batch_result(
         diff_summary=diff_summary
     ).model_dump()
     return success(data=result)
+
+
+@router.get("/batches")
+def list_import_batches(
+    page: int = 1,
+    page_size: int = 20,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    query = db.query(BatchImportBatch)
+    if current_user.role not in [Role.REGISTRAR, Role.AUDITOR, Role.REVIEWER, Role.ADMIN if hasattr(Role, 'ADMIN') else '']:
+        query = query.filter(BatchImportBatch.operator_id == current_user.id)
+    total = query.count()
+    batches = query.order_by(BatchImportBatch.imported_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    data = []
+    for b in batches:
+        data.append({
+            "id": b.id,
+            "batch_no": b.batch_no,
+            "operator_id": b.operator_id,
+            "operator_name": b.operator.full_name if b.operator else None,
+            "file_name": b.file_name,
+            "total_count": b.total_count,
+            "success_count": b.success_count,
+            "fail_count": b.fail_count,
+            "duplicate_count": b.duplicate_count,
+            "conflict_count": b.conflict_count,
+            "overwrite_count": b.overwrite_count,
+            "imported_at": b.imported_at.strftime("%Y-%m-%d %H:%M:%S") if b.imported_at else None
+        })
+    return success(data={"items": data, "total": total, "page": page, "page_size": page_size})
+
+
+@router.get("/batches/id/{batch_id}")
+def get_import_batch_by_id(
+    batch_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    batch = db.query(BatchImportBatch).filter(BatchImportBatch.id == batch_id).first()
+    if not batch:
+        return fail(f"批次ID {batch_id} 不存在", 404)
+    items = db.query(BatchImportItem).filter(
+        BatchImportItem.batch_id == batch.id
+    ).order_by(BatchImportItem.row_no.asc()).all()
+    item_results = [
+        {
+            "row_no": item.row_no,
+            "apply_no": item.apply_no,
+            "is_success": item.is_success,
+            "conflict_type": item.conflict_type.value if item.conflict_type else None,
+            "fail_reason": item.fail_reason,
+            "application_id": item.application_id
+        }
+        for item in items
+    ]
+    diff_summary = {
+        "total": batch.total_count,
+        "success": batch.success_count,
+        "fail": batch.fail_count,
+        "duplicate": batch.duplicate_count,
+        "conflict": batch.conflict_count,
+        "overwrite": batch.overwrite_count
+    }
+    return success(data={
+        "id": batch.id,
+        "batch_no": batch.batch_no,
+        "operator_id": batch.operator_id,
+        "operator_name": batch.operator.full_name if batch.operator else None,
+        "file_name": batch.file_name,
+        "total_count": batch.total_count,
+        "success_count": batch.success_count,
+        "fail_count": batch.fail_count,
+        "duplicate_count": batch.duplicate_count,
+        "conflict_count": batch.conflict_count,
+        "overwrite_count": batch.overwrite_count,
+        "imported_at": batch.imported_at.strftime("%Y-%m-%d %H:%M:%S") if batch.imported_at else None,
+        "items": item_results,
+        "diff_summary": diff_summary
+    })

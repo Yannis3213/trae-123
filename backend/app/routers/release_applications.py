@@ -511,8 +511,207 @@ def get_process_records(
     ).first()
     if not app:
         return fail("申请不存在", 404)
+    if current_user.role in [Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR]:
+        base_q = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id == application_id
+        )
+        allowed = build_queue_filter(base_q, current_user, db).first()
+        if not allowed:
+            return fail("无权查看此申请的处理记录", 403)
     records = db.query(ProcessRecord).filter(
         ProcessRecord.application_id == application_id
     ).order_by(ProcessRecord.operated_at.asc()).all()
-    data = [ProcessRecordResponse.model_validate(r).model_dump() for r in records]
+    data = []
+    for r in records:
+        item = {
+            "id": r.id,
+            "application_id": r.application_id,
+            "from_status": r.from_status.value if r.from_status else None,
+            "to_status": r.to_status.value if r.to_status else None,
+            "operator_id": r.operator_id,
+            "operator_name": r.operator.full_name if r.operator else None,
+            "remark": r.remark,
+            "fail_reason": r.fail_reason,
+            "operated_at": r.operated_at.strftime("%Y-%m-%d %H:%M:%S") if r.operated_at else None
+        }
+        data.append(item)
     return success(data=data)
+
+
+@router.get("/{application_id}/audit-logs")
+def get_audit_logs(
+    application_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    app = db.query(ReleaseApplication).filter(
+        ReleaseApplication.id == application_id
+    ).first()
+    if not app:
+        return fail("申请不存在", 404)
+    if current_user.role in [Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR]:
+        base_q = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id == application_id
+        )
+        allowed = build_queue_filter(base_q, current_user, db).first()
+        if not allowed:
+            return fail("无权查看此申请的审计日志", 403)
+    logs = db.query(AuditLog).filter(
+        AuditLog.application_id == application_id
+    ).order_by(AuditLog.operated_at.desc()).all()
+    data = []
+    for l in logs:
+        item = {
+            "id": l.id,
+            "application_id": l.application_id,
+            "application_no": app.apply_no,
+            "operator_id": l.operator_id,
+            "operator_name": l.operator.full_name if l.operator else None,
+            "action": l.action,
+            "from_status": l.from_status.value if l.from_status else None,
+            "to_status": l.to_status.value if l.to_status else None,
+            "remark": l.remark,
+            "fail_reason": l.fail_reason,
+            "is_success": l.is_success,
+            "operated_at": l.operated_at.strftime("%Y-%m-%d %H:%M:%S") if l.operated_at else None,
+            "ip_address": l.ip_address
+        }
+        data.append(item)
+    return success(data=data)
+
+
+@router.get("/{application_id}/attachments")
+def get_application_attachments(
+    application_id: int,
+    attachment_type: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    app = db.query(ReleaseApplication).filter(
+        ReleaseApplication.id == application_id
+    ).first()
+    if not app:
+        return fail("申请不存在", 404)
+    if current_user.role in [Role.PM_ASSISTANT, Role.DEV_LEAD, Role.DELIVERY_MGR]:
+        base_q = db.query(ReleaseApplication).filter(
+            ReleaseApplication.id == application_id
+        )
+        allowed = build_queue_filter(base_q, current_user, db).first()
+        if not allowed:
+            return fail("无权查看此申请的附件", 403)
+    query = db.query(Attachment).filter(
+        Attachment.application_id == application_id
+    )
+    if attachment_type:
+        query = query.filter(Attachment.attachment_type == attachment_type)
+    attachments = query.order_by(Attachment.uploaded_at.desc()).all()
+    data = []
+    for a in attachments:
+        item = {
+            "id": a.id,
+            "application_id": a.application_id,
+            "attachment_type": a.attachment_type,
+            "file_name": a.file_name,
+            "file_path": a.file_path,
+            "file_size": a.file_size,
+            "file_url": f"/uploads/{a.file_path}",
+            "uploaded_by": a.uploaded_by,
+            "uploaded_by_name": a.uploader.full_name if a.uploader else None,
+            "uploaded_at": a.uploaded_at.strftime("%Y-%m-%d %H:%M:%S") if a.uploaded_at else None
+        }
+        data.append(item)
+    return success(data=data)
+
+
+@router.get("/statistics")
+def statistics_dashboard_alias(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    total = db.query(func.count(ReleaseApplication.id)).scalar() or 0
+    pending_correction = db.query(func.count(ReleaseApplication.id)).filter(
+        ReleaseApplication.status == Status.PENDING_CORRECTION
+    ).scalar() or 0
+    reviewing = db.query(func.count(ReleaseApplication.id)).filter(
+        ReleaseApplication.status == Status.REVIEWING
+    ).scalar() or 0
+    completed = db.query(func.count(ReleaseApplication.id)).filter(
+        ReleaseApplication.status == Status.COMPLETED
+    ).scalar() or 0
+    now = datetime.utcnow()
+    overdue = db.query(func.count(ReleaseApplication.id)).filter(
+        and_(
+            ReleaseApplication.deadline.isnot(None),
+            ReleaseApplication.deadline < now,
+            ReleaseApplication.status != Status.COMPLETED
+        )
+    ).scalar() or 0
+    
+    pending_mine = 0
+    if current_user.role in [Role.AUDITOR, Role.REVIEWER]:
+        pending_mine = db.query(func.count(ReleaseApplication.id)).filter(
+            and_(
+                ReleaseApplication.current_handler_id == current_user.id,
+                ReleaseApplication.status == Status.REVIEWING
+            )
+        ).scalar() or 0
+    elif current_user.role == Role.REGISTRAR:
+        pending_mine = db.query(func.count(ReleaseApplication.id)).filter(
+            and_(
+                ReleaseApplication.creator_id == current_user.id,
+                ReleaseApplication.status == Status.PENDING_CORRECTION
+            )
+        ).scalar() or 0
+    
+    status_distribution = []
+    for s in [Status.PENDING_CORRECTION, Status.REVIEWING, Status.COMPLETED]:
+        count = db.query(func.count(ReleaseApplication.id)).filter(
+            ReleaseApplication.status == s
+        ).scalar() or 0
+        status_distribution.append({
+            "status": s.value,
+            "count": count
+        })
+    
+    def get_queue(filter_cond, limit=5):
+        items = db.query(ReleaseApplication).filter(filter_cond).order_by(
+            ReleaseApplication.updated_at.desc()
+        ).limit(limit).all()
+        result = []
+        for app in items:
+            result.append({
+                "id": app.id,
+                "apply_no": app.apply_no,
+                "project_name": app.project_name,
+                "status": app.status.value,
+                "priority": app.priority.value if app.priority else None,
+                "deadline": app.deadline.strftime("%Y-%m-%d %H:%M:%S") if app.deadline else None,
+                "current_handler_name": app.current_handler.full_name if app.current_handler else None
+            })
+        return result
+    
+    pm_assistant_queue = get_queue(ReleaseApplication.status == Status.PENDING_CORRECTION)
+    dev_lead_queue = get_queue(
+        and_(
+            ReleaseApplication.dev_lead_id == current_user.id,
+            ReleaseApplication.status == Status.REVIEWING
+        )
+    )
+    delivery_mgr_queue = get_queue(
+        ReleaseApplication.delivery_mgr_id == current_user.id
+    )
+    
+    return success(data={
+        "pendingMine": pending_mine,
+        "pendingCorrection": pending_correction,
+        "reviewing": reviewing,
+        "completed": completed,
+        "overdue": overdue,
+        "statusDistribution": status_distribution,
+        "pmAssistantQueue": pm_assistant_queue,
+        "devLeadQueue": dev_lead_queue,
+        "deliveryMgrQueue": delivery_mgr_queue
+    })
+
+
+
