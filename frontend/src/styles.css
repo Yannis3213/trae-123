@@ -712,3 +712,50 @@ body {
   color: #999;
   margin-top: 6px;
 }
+
+.status-pending_cutting_receipt {
+  background: #e6f7ff;
+  color: #1890ff;
+}
+
+.status-pending_follower_confirm {
+  background: #fff7e6;
+  color: #fa8c16;
+}
+
+.status-pending_pattern_confirm {
+  background: #f9f0ff;
+  color: #722ed1;
+}
+
+.status-pending_final_archive {
+  background: #fff0f6;
+  color: #eb2f96;
+}
+
+.status-archived {
+  background: #f6ffed;
+  color: #52c41a;
+}
+
+.post-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  background: #f0f5ff;
+  color: #2f54eb;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.overdue-handler {
+  color: #ff4d4f;
+  font-weight: 500;
+}
+
+.row-overdue {
+  background: #fffbf0;
+}
+
+.row-overdue:hover {
+  background: #fff7e6 !important;
+}

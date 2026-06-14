@@ -1,24 +1,12 @@
 import { useState, useEffect } from 'preact/hooks'
 import { useNavigate } from 'react-router-dom'
 import { listOrders, getStatistics, createOrder, batchProcess } from '../api.js'
-
-const statusLabels = {
-  pending_verification: '待核验',
-  verification_failed: '核验失败',
-  verification_completed: '核验完成',
-  supplement_required: '待补正'
-}
+import { roleLabels, statusLabels, archiveStatusLabels } from '../App.jsx'
 
 const warningLabels = {
   normal: '正常',
   approaching: '临期',
   overdue: '逾期'
-}
-
-const roleLabels = {
-  fabric_registrar: '面料采购登记员',
-  fabric_supervisor: '面料采购审核主管',
-  factory_reviewer: '服装加工厂复核负责人'
 }
 
 export default function OrderList({ currentUser }) {
@@ -153,53 +141,135 @@ export default function OrderList({ currentUser }) {
     }
   }
 
-  const canBatchProcess = currentUser && currentUser.role !== 'fabric_registrar' && selectedIds.size > 0
+  const canBatchProcess = currentUser && 
+    ['fabric_supervisor', 'factory_reviewer', 'order_follower', 'pattern_supervisor'].includes(currentUser.role) && 
+    selectedIds.size > 0
   const canCreate = currentUser && currentUser.role === 'fabric_registrar'
 
+  const getBatchActions = () => {
+    const role = currentUser?.role
+    const actions = []
+    if (role === 'fabric_supervisor') {
+      actions.push({ value: 'verify_pass', label: '核验通过' })
+      actions.push({ value: 'verify_fail', label: '核验失败' })
+      actions.push({ value: 'supplement', label: '退回补正' })
+      actions.push({ value: 'start_cutting_process', label: '启动裁剪领用流程' })
+    }
+    if (role === 'order_follower') {
+      actions.push({ value: 'follower_confirm_pass', label: '跟单确认通过' })
+      actions.push({ value: 'follower_confirm_fail', label: '跟单退回' })
+    }
+    if (role === 'pattern_supervisor') {
+      actions.push({ value: 'pattern_confirm_pass', label: '版房确认通过' })
+      actions.push({ value: 'pattern_confirm_fail', label: '版房退回' })
+    }
+    if (role === 'factory_reviewer') {
+      actions.push({ value: 'verify_pass', label: '核验通过' })
+      actions.push({ value: 'final_review_pass', label: '复核通过' })
+      actions.push({ value: 'final_review_fail', label: '复核失败' })
+      actions.push({ value: 'final_archive', label: '厂长复核归档' })
+      actions.push({ value: 'archive', label: '归档' })
+    }
+    return actions
+  }
+
   const totalPages = Math.ceil(total / pageSize)
+
+  const getStatCards = () => {
+    const role = currentUser?.role
+    const cards = [
+      { key: 'total', label: '全部采购单', value: stats.total || 0, className: '' }
+    ]
+
+    if (role === 'fabric_registrar') {
+      cards.push({ key: 'pending_verification', label: '待核验', value: stats.pending_verification || 0, className: '' })
+      cards.push({ key: 'supplement_required', label: '待补正', value: stats.supplement_required || 0, className: 'warning' })
+      cards.push({ key: 'pending_cutting_receipt', label: '待裁剪补录', value: stats.pending_cutting_receipt || 0, className: '' })
+      cards.push({ key: 'verification_failed', label: '核验失败', value: stats.verification_failed || 0, className: 'danger' })
+    } else if (role === 'fabric_supervisor') {
+      cards.push({ key: 'pending_verification', label: '待核验', value: stats.pending_verification || 0, className: '' })
+      cards.push({ key: 'verification_failed', label: '核验失败', value: stats.verification_failed || 0, className: 'danger' })
+      cards.push({ key: 'supplement_required', label: '待补正', value: stats.supplement_required || 0, className: 'warning' })
+    } else if (role === 'order_follower') {
+      cards.push({ key: 'pending_follower_confirm', label: '待跟单确认', value: stats.pending_follower_confirm || 0, className: '' })
+    } else if (role === 'pattern_supervisor') {
+      cards.push({ key: 'pending_pattern_confirm', label: '待版房确认', value: stats.pending_pattern_confirm || 0, className: '' })
+    } else if (role === 'factory_reviewer') {
+      cards.push({ key: 'pending_verification', label: '待核验', value: stats.pending_verification || 0, className: '' })
+      cards.push({ key: 'verification_failed', label: '核验失败', value: stats.verification_failed || 0, className: 'danger' })
+      cards.push({ key: 'pending_final_archive', label: '待厂长归档', value: stats.pending_final_archive || 0, className: 'warning' })
+      cards.push({ key: 'verification_completed', label: '核验完成', value: stats.verification_completed || 0, className: 'success' })
+      cards.push({ key: 'archived', label: '已归档', value: stats.archived || 0, className: 'success' })
+    }
+
+    cards.push({ key: 'approaching', label: '临期', value: stats.approaching || 0, className: 'warning' })
+    cards.push({ key: 'overdue', label: '逾期', value: stats.overdue || 0, className: 'danger' })
+
+    return cards
+  }
+
+  const getStatusFilterOptions = () => {
+    const role = currentUser?.role
+    const options = [{ value: '', label: '全部' }]
+
+    const allStatuses = [
+      { value: 'pending_verification', label: '待核验' },
+      { value: 'verification_failed', label: '核验失败' },
+      { value: 'verification_completed', label: '核验完成' },
+      { value: 'supplement_required', label: '待补正' },
+      { value: 'pending_cutting_receipt', label: '待裁剪领用补录' },
+      { value: 'pending_follower_confirm', label: '待跟单员确认' },
+      { value: 'pending_pattern_confirm', label: '待版房主管确认' },
+      { value: 'pending_final_archive', label: '待厂长复核归档' },
+      { value: 'archived', label: '已归档' }
+    ]
+
+    if (role === 'fabric_registrar') {
+      options.push(...allStatuses.filter(s => 
+        ['pending_verification', 'verification_failed', 'supplement_required', 'pending_cutting_receipt', 'pending_follower_confirm', 'pending_pattern_confirm'].includes(s.value)
+      ))
+    } else if (role === 'fabric_supervisor') {
+      options.push(...allStatuses.filter(s => 
+        ['pending_verification', 'verification_failed', 'supplement_required', 'pending_cutting_receipt'].includes(s.value)
+      ))
+    } else if (role === 'order_follower') {
+      options.push(...allStatuses.filter(s => 
+        ['pending_follower_confirm', 'pending_cutting_receipt'].includes(s.value)
+      ))
+    } else if (role === 'pattern_supervisor') {
+      options.push(...allStatuses.filter(s => 
+        ['pending_pattern_confirm', 'pending_follower_confirm'].includes(s.value)
+      ))
+    } else if (role === 'factory_reviewer') {
+      options.push(...allStatuses)
+    } else {
+      options.push(...allStatuses)
+    }
+
+    return options
+  }
+
+  const statCards = getStatCards()
+  const statusOptions = getStatusFilterOptions()
 
   return (
     <div>
       <div className="statistics-cards">
-        <div className="stat-card">
-          <div className="label">全部采购单</div>
-          <div className="value">{stats.total || 0}</div>
-        </div>
-        <div className="stat-card">
-          <div className="label">待核验</div>
-          <div className="value">{stats.pending_verification || 0}</div>
-        </div>
-        <div className="stat-card danger">
-          <div className="label">核验失败</div>
-          <div className="value">{stats.verification_failed || 0}</div>
-        </div>
-        <div className="stat-card success">
-          <div className="label">核验完成</div>
-          <div className="value">{stats.verification_completed || 0}</div>
-        </div>
-        <div className="stat-card warning">
-          <div className="label">待补正</div>
-          <div className="value">{stats.supplement_required || 0}</div>
-        </div>
-        <div className="stat-card">
-          <div className="label">临期</div>
-          <div className="value warning">{stats.approaching || 0}</div>
-        </div>
-        <div className="stat-card danger">
-          <div className="label">逾期</div>
-          <div className="value">{stats.overdue || 0}</div>
-        </div>
+        {statCards.map(card => (
+          <div key={card.key} className={`stat-card ${card.className}`}>
+            <div className="label">{card.label}</div>
+            <div className="value">{card.value}</div>
+          </div>
+        ))}
       </div>
 
       <div className="filter-bar">
         <div className="filter-item">
           <label>状态：</label>
           <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }}>
-            <option value="">全部</option>
-            <option value="pending_verification">待核验</option>
-            <option value="verification_failed">核验失败</option>
-            <option value="verification_completed">核验完成</option>
-            <option value="supplement_required">待补正</option>
+            {statusOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
           </select>
         </div>
         <div className="filter-item">
@@ -232,6 +302,7 @@ export default function OrderList({ currentUser }) {
             setShowBatchModal(true)
             setBatchResult(null)
             setBatchOpinion('')
+            setBatchAction('')
           }}>
             批量处理 ({selectedIds.size})
           </button>
@@ -255,10 +326,11 @@ export default function OrderList({ currentUser }) {
               )}
               <th>采购单号</th>
               <th>面料名称</th>
-              <th>面料类型</th>
               <th>数量</th>
               <th>供应商</th>
               <th>状态</th>
+              <th>责任岗位</th>
+              <th>当前处理人</th>
               <th>预警</th>
               <th>创建时间</th>
               <th>操作</th>
@@ -266,7 +338,7 @@ export default function OrderList({ currentUser }) {
           </thead>
           <tbody>
             {orders.map(order => (
-              <tr key={order.id}>
+              <tr key={order.id} className={order.warning_level === 'overdue' ? 'row-overdue' : ''}>
                 {canBatchProcess && (
                   <td className="checkbox-cell">
                     <input
@@ -278,7 +350,6 @@ export default function OrderList({ currentUser }) {
                 )}
                 <td>{order.order_no}</td>
                 <td>{order.fabric_name}</td>
-                <td>{order.fabric_type || '-'}</td>
                 <td>{order.quantity}{order.unit}</td>
                 <td>{order.supplier || '-'}</td>
                 <td>
@@ -287,11 +358,25 @@ export default function OrderList({ currentUser }) {
                   </span>
                 </td>
                 <td>
+                  <span className="post-badge">
+                    {order.responsible_post ? roleLabels[order.responsible_post] : '-'}
+                  </span>
+                </td>
+                <td>
+                  {order.warning_level === 'overdue' ? (
+                    <span className="overdue-handler" title="逾期责任人">
+                      {order.current_handler_name || order.current_handler || '-'}
+                    </span>
+                  ) : (
+                    <span>{order.current_handler_name || order.current_handler || '-'}</span>
+                  )}
+                </td>
+                <td>
                   <span className={`warning-badge warning-${order.warning_level}`}>
                     {warningLabels[order.warning_level]}
                   </span>
                 </td>
-                <td>{new Date(order.created_at).toLocaleString('zh-CN')}</td>
+                <td>{new Date(order.created_at).toLocaleDateString('zh-CN')}</td>
                 <td>
                   <button className="btn btn-sm btn-primary" onClick={() => navigate(`/orders/${order.id}`)}>
                     详情
@@ -397,7 +482,20 @@ export default function OrderList({ currentUser }) {
                   </div>
                   {batchResult.results.map(r => (
                     <div key={r.id} className={`batch-result-item ${r.success ? 'success' : 'failed'}`}>
-                      采购单ID {r.id}：{r.success ? '成功' : '失败 - ' + r.message}
+                      <div>
+                        <strong>采购单 {r.order_no || r.id}</strong>：{r.success ? '成功' : '失败'}
+                      </div>
+                      {!r.success && (
+                        <div style={{ fontSize: '12px', color: '#999', marginTop: '4px' }}>
+                          原因：{r.message}
+                        </div>
+                      )}
+                      {r.success && r.current_handler && (
+                        <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
+                          当前处理人：{r.current_handler_name || r.current_handler}
+                          （{roleLabels[r.responsible_post] || r.responsible_post || '未知岗位'}）
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -408,20 +506,9 @@ export default function OrderList({ currentUser }) {
                     <label>操作类型 *</label>
                     <select value={batchAction} onChange={(e) => setBatchAction(e.target.value)}>
                       <option value="">请选择</option>
-                      {currentUser?.role === 'fabric_supervisor' && (
-                        <>
-                          <option value="verify_pass">核验通过</option>
-                          <option value="verify_fail">核验失败</option>
-                          <option value="supplement">退回补正</option>
-                        </>
-                      )}
-                      {currentUser?.role === 'factory_reviewer' && (
-                        <>
-                          <option value="verify_pass">核验通过</option>
-                          <option value="final_review_pass">复核通过</option>
-                          <option value="final_review_fail">复核失败</option>
-                        </>
-                      )}
+                      {getBatchActions().map(action => (
+                        <option key={action.value} value={action.value}>{action.label}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="form-group">

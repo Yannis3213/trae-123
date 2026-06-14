@@ -4,10 +4,30 @@ import { getCurrentUser, setCurrentUser, listUsers, seedData } from './api.js'
 import OrderList from './pages/OrderList.jsx'
 import OrderDetail from './pages/OrderDetail.jsx'
 
-const roleLabels = {
+export const roleLabels = {
   fabric_registrar: '面料采购登记员',
   fabric_supervisor: '面料采购审核主管',
+  order_follower: '跟单员',
+  pattern_supervisor: '版房主管',
   factory_reviewer: '服装加工厂复核负责人'
+}
+
+export const statusLabels = {
+  pending_verification: '待核验',
+  verification_failed: '核验失败',
+  verification_completed: '核验完成',
+  supplement_required: '待补正',
+  pending_cutting_receipt: '待裁剪领用补录',
+  pending_follower_confirm: '待跟单员确认',
+  pending_pattern_confirm: '待版房主管确认',
+  pending_final_archive: '待厂长复核归档',
+  archived: '已归档'
+}
+
+export const archiveStatusLabels = {
+  not_archived: '未归档',
+  pending_archive: '待归档',
+  archived: '已归档'
 }
 
 export default function App() {

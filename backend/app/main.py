@@ -7,11 +7,11 @@ from typing import Optional, List
 
 from .database import get_db, engine, Base
 from . import models, schemas
-from .models import RoleEnum, OrderStatusEnum, WarningLevelEnum
+from .models import RoleEnum, OrderStatusEnum, WarningLevelEnum, ArchiveStatusEnum, ResponsiblePostEnum
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="服装加工厂-月底集中处理面料采购单系统", version="1.0.0")
+app = FastAPI(title="服装加工厂-月底集中处理面料采购单系统", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,7 +22,7 @@ app.add_middleware(
 )
 
 
-def get_current_user(x_role: str = Header(...), x_username: str = Header(...), db: Session = Depends(get_db)):
+def get_user_from_header(x_role: str, x_username: str, db: Session):
     user = db.query(models.User).filter(
         models.User.username == x_username,
         models.User.role == x_role
@@ -37,7 +37,7 @@ def check_warning_level(order: models.FabricPurchaseOrder):
         order.warning_level = WarningLevelEnum.NORMAL
         return
     now = datetime.utcnow()
-    if order.status == OrderStatusEnum.VERIFICATION_COMPLETED:
+    if order.status in [OrderStatusEnum.VERIFICATION_COMPLETED, OrderStatusEnum.ARCHIVED]:
         order.warning_level = WarningLevelEnum.NORMAL
         return
     delta = order.deadline - now
@@ -47,6 +47,29 @@ def check_warning_level(order: models.FabricPurchaseOrder):
         order.warning_level = WarningLevelEnum.APPROACHING
     else:
         order.warning_level = WarningLevelEnum.NORMAL
+
+
+def update_responsible_post(order: models.FabricPurchaseOrder, status: OrderStatusEnum, db: Session):
+    post_map = {
+        OrderStatusEnum.PENDING_VERIFICATION: ResponsiblePostEnum.FABRIC_SUPERVISOR,
+        OrderStatusEnum.SUPPLEMENT_REQUIRED: ResponsiblePostEnum.FABRIC_REGISTRAR,
+        OrderStatusEnum.VERIFICATION_FAILED: ResponsiblePostEnum.FABRIC_SUPERVISOR,
+        OrderStatusEnum.PENDING_CUTTING_RECEIPT: ResponsiblePostEnum.FABRIC_REGISTRAR,
+        OrderStatusEnum.PENDING_FOLLOWER_CONFIRM: ResponsiblePostEnum.ORDER_FOLLOWER,
+        OrderStatusEnum.PENDING_PATTERN_CONFIRM: ResponsiblePostEnum.PATTERN_SUPERVISOR,
+        OrderStatusEnum.PENDING_FINAL_ARCHIVE: ResponsiblePostEnum.FACTORY_REVIEWER,
+        OrderStatusEnum.VERIFICATION_COMPLETED: ResponsiblePostEnum.FACTORY_REVIEWER,
+        OrderStatusEnum.ARCHIVED: None,
+    }
+    order.responsible_post = post_map.get(status)
+
+    if order.responsible_post:
+        post_user = db.query(models.User).filter(
+            models.User.role == order.responsible_post.value
+        ).first()
+        if post_user:
+            order.current_handler = post_user.username
+            order.current_handler_name = post_user.name
 
 
 def add_processing_record(db: Session, order_id: int, action: str, handler: str,
@@ -97,17 +120,26 @@ def validate_required_evidence(order: models.FabricPurchaseOrder) -> List[str]:
     return missing
 
 
+def validate_cutting_evidence(order: models.FabricPurchaseOrder) -> List[str]:
+    missing = []
+    if not order.cutting_receipt_data and len(order.cutting_receipts) == 0:
+        missing.append("裁剪领用证据缺失")
+    return missing
+
+
 ROLE_PERMISSIONS = {
-    RoleEnum.FABRIC_REGISTRAR: ["create", "view", "supplement", "list_own"],
+    RoleEnum.FABRIC_REGISTRAR: ["create", "view", "supplement", "list_own", "cutting_receipt"],
     RoleEnum.FABRIC_SUPERVISOR: ["view", "verify", "reject", "batch_process", "list_all"],
+    RoleEnum.ORDER_FOLLOWER: ["view", "follower_confirm", "list_all"],
+    RoleEnum.PATTERN_SUPERVISOR: ["view", "pattern_confirm", "list_all"],
     RoleEnum.FACTORY_REVIEWER: ["view", "final_review", "archive", "batch_process", "list_all"],
 }
 
 STATUS_TRANSITIONS = {
     OrderStatusEnum.PENDING_VERIFICATION: {
         "verify_pass": {
-            "target": OrderStatusEnum.VERIFICATION_COMPLETED,
-            "allowed_roles": [RoleEnum.FABRIC_SUPERVISOR, RoleEnum.FACTORY_REVIEWER],
+            "target": OrderStatusEnum.PENDING_CUTTING_RECEIPT,
+            "allowed_roles": [RoleEnum.FABRIC_SUPERVISOR],
             "action_name": "核验通过"
         },
         "verify_fail": {
@@ -127,6 +159,11 @@ STATUS_TRANSITIONS = {
             "allowed_roles": [RoleEnum.FABRIC_SUPERVISOR],
             "action_name": "退回补正"
         },
+        "start_cutting_process": {
+            "target": OrderStatusEnum.PENDING_CUTTING_RECEIPT,
+            "allowed_roles": [RoleEnum.FABRIC_SUPERVISOR],
+            "action_name": "启动裁剪领用流程"
+        },
         "final_review_pass": {
             "target": OrderStatusEnum.VERIFICATION_COMPLETED,
             "allowed_roles": [RoleEnum.FACTORY_REVIEWER],
@@ -145,14 +182,65 @@ STATUS_TRANSITIONS = {
             "action_name": "补正提交"
         }
     },
+    OrderStatusEnum.PENDING_CUTTING_RECEIPT: {
+        "submit_cutting_receipt": {
+            "target": OrderStatusEnum.PENDING_FOLLOWER_CONFIRM,
+            "allowed_roles": [RoleEnum.FABRIC_REGISTRAR],
+            "action_name": "提交裁剪领用证据"
+        }
+    },
+    OrderStatusEnum.PENDING_FOLLOWER_CONFIRM: {
+        "follower_confirm_pass": {
+            "target": OrderStatusEnum.PENDING_PATTERN_CONFIRM,
+            "allowed_roles": [RoleEnum.ORDER_FOLLOWER],
+            "action_name": "跟单员确认"
+        },
+        "follower_confirm_fail": {
+            "target": OrderStatusEnum.PENDING_CUTTING_RECEIPT,
+            "allowed_roles": [RoleEnum.ORDER_FOLLOWER],
+            "action_name": "跟单员退回"
+        }
+    },
+    OrderStatusEnum.PENDING_PATTERN_CONFIRM: {
+        "pattern_confirm_pass": {
+            "target": OrderStatusEnum.PENDING_FINAL_ARCHIVE,
+            "allowed_roles": [RoleEnum.PATTERN_SUPERVISOR],
+            "action_name": "版房主管确认"
+        },
+        "pattern_confirm_fail": {
+            "target": OrderStatusEnum.PENDING_CUTTING_RECEIPT,
+            "allowed_roles": [RoleEnum.PATTERN_SUPERVISOR],
+            "action_name": "版房主管退回"
+        }
+    },
+    OrderStatusEnum.PENDING_FINAL_ARCHIVE: {
+        "final_archive": {
+            "target": OrderStatusEnum.ARCHIVED,
+            "allowed_roles": [RoleEnum.FACTORY_REVIEWER],
+            "action_name": "厂长复核归档"
+        },
+        "final_archive_fail": {
+            "target": OrderStatusEnum.PENDING_CUTTING_RECEIPT,
+            "allowed_roles": [RoleEnum.FACTORY_REVIEWER],
+            "action_name": "厂长退回"
+        }
+    },
     OrderStatusEnum.VERIFICATION_COMPLETED: {
         "archive": {
-            "target": OrderStatusEnum.VERIFICATION_COMPLETED,
+            "target": OrderStatusEnum.ARCHIVED,
             "allowed_roles": [RoleEnum.FACTORY_REVIEWER],
             "action_name": "归档"
         }
-    }
+    },
+    OrderStatusEnum.ARCHIVED: {}
 }
+
+CAN_VIEW_ALL_ROLES = [
+    RoleEnum.FABRIC_SUPERVISOR,
+    RoleEnum.ORDER_FOLLOWER,
+    RoleEnum.PATTERN_SUPERVISOR,
+    RoleEnum.FACTORY_REVIEWER
+]
 
 
 @app.get("/api/users")
@@ -163,12 +251,7 @@ def list_users(db: Session = Depends(get_db)):
 
 @app.get("/api/users/current")
 def get_current_user_info(x_role: str = Header(...), x_username: str = Header(...), db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
     return schemas.UserResponse.model_validate(user)
 
 
@@ -183,12 +266,7 @@ def list_orders(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
     query = db.query(models.FabricPurchaseOrder)
 
@@ -233,12 +311,7 @@ def get_order(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
     order = db.query(models.FabricPurchaseOrder).filter(
         models.FabricPurchaseOrder.id == order_id
@@ -250,6 +323,7 @@ def get_order(
         raise HTTPException(status_code=403, detail="无权查看此采购单")
 
     check_warning_level(order)
+    update_responsible_post(order, order.status, db)
     db.commit()
     db.refresh(order)
 
@@ -263,12 +337,7 @@ def create_order(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
     if user.role != RoleEnum.FABRIC_REGISTRAR:
         raise HTTPException(status_code=403, detail="只有面料采购登记员可以创建采购单")
@@ -283,11 +352,12 @@ def create_order(
         **order_data.model_dump(),
         status=OrderStatusEnum.PENDING_VERIFICATION,
         version=1,
-        current_handler=None,
+        archive_status=ArchiveStatusEnum.NOT_ARCHIVED,
         created_by=x_username
     )
 
     check_warning_level(order)
+    update_responsible_post(order, OrderStatusEnum.PENDING_VERIFICATION, db)
     db.add(order)
     db.flush()
 
@@ -312,12 +382,7 @@ def update_order_status(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
     order = db.query(models.FabricPurchaseOrder).filter(
         models.FabricPurchaseOrder.id == order_id
@@ -351,17 +416,34 @@ def update_order_status(
             db.commit()
             raise HTTPException(status_code=400, detail=f"资料不完整: {', '.join(missing)}")
 
+    if request.action == "final_archive":
+        missing_cutting = validate_cutting_evidence(order)
+        if missing_cutting:
+            add_exception_reason(
+                db, order.id, "裁剪证据缺失",
+                "、".join(missing_cutting), "裁剪领用", x_username
+            )
+            db.commit()
+            raise HTTPException(status_code=400, detail=f"裁剪领用证据不完整: {', '.join(missing_cutting)}")
+
     check_warning_level(order)
     if order.warning_level == WarningLevelEnum.OVERDUE:
-        if request.action not in ["supplement", "submit_supplement"]:
+        if request.action not in ["supplement", "submit_supplement", "submit_cutting_receipt"]:
             raise HTTPException(status_code=400, detail="采购单已超期，仅允许补正操作")
 
     from_status = order.status.value
     to_status = transition["target"].value
-    order.status = transition["target"]
+    target_enum = transition["target"]
+    order.status = target_enum
     order.version += 1
     order.last_handler = x_username
+    order.last_handler_name = user.name
     order.last_opinion = request.opinion
+
+    if target_enum == OrderStatusEnum.ARCHIVED:
+        order.archive_status = ArchiveStatusEnum.ARCHIVED
+    elif target_enum == OrderStatusEnum.PENDING_FINAL_ARCHIVE:
+        order.archive_status = ArchiveStatusEnum.PENDING_ARCHIVE
 
     if request.action == "verify_fail" and request.opinion:
         add_exception_reason(
@@ -377,9 +459,11 @@ def update_order_status(
 
     if request.action == "submit_supplement":
         for exc in order.exception_reasons:
-            if exc.resolved == 0:
+            if exc.resolved == 0 and exc.related_module == "补正":
                 exc.resolved = 1
                 exc.resolved_at = datetime.utcnow()
+
+    update_responsible_post(order, target_enum, db)
 
     add_processing_record(
         db, order.id, transition["action_name"], x_username, user.role.value,
@@ -406,12 +490,7 @@ def supplement_order(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
     order = db.query(models.FabricPurchaseOrder).filter(
         models.FabricPurchaseOrder.id == order_id
@@ -459,6 +538,153 @@ def supplement_order(
     return schemas.FabricPurchaseOrderResponse.model_validate(order)
 
 
+@app.post("/api/orders/{order_id}/cutting-receipt")
+def create_cutting_receipt(
+    order_id: int,
+    receipt_data: schemas.CuttingReceiptCreate,
+    x_role: str = Header(...),
+    x_username: str = Header(...),
+    db: Session = Depends(get_db)
+):
+    user = get_user_from_header(x_role, x_username, db)
+
+    order = db.query(models.FabricPurchaseOrder).filter(
+        models.FabricPurchaseOrder.id == order_id
+    ).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="采购单不存在")
+
+    if user.role not in [RoleEnum.FABRIC_REGISTRAR]:
+        raise HTTPException(status_code=403, detail="只有面料采购登记员可以补录裁剪领用证据")
+
+    if order.created_by != x_username:
+        raise HTTPException(status_code=403, detail="无权操作此采购单")
+
+    if order.status not in [
+        OrderStatusEnum.PENDING_CUTTING_RECEIPT,
+        OrderStatusEnum.VERIFICATION_FAILED,
+        OrderStatusEnum.PENDING_FOLLOWER_CONFIRM,
+        OrderStatusEnum.PENDING_PATTERN_CONFIRM
+    ]:
+        raise HTTPException(status_code=400, detail="当前状态不允许补录裁剪领用证据")
+
+    receipt = models.CuttingReceipt(
+        **receipt_data.model_dump(),
+        order_id=order_id,
+        created_by=x_username,
+        created_by_name=user.name
+    )
+    db.add(receipt)
+    db.flush()
+
+    if receipt_data.remark:
+        order.cutting_receipt_data = receipt_data.remark
+
+    order.version += 1
+
+    add_audit_remark(
+        db, order.id,
+        f"{user.name} 补录了裁剪领用证据",
+        x_username
+    )
+    add_processing_record(
+        db, order.id, "补录裁剪领用证据", x_username, user.role.value,
+        order.status.value, order.status.value,
+        receipt_data.remark, "裁剪领用补录"
+    )
+
+    db.commit()
+    db.refresh(order)
+
+    return schemas.FabricPurchaseOrderResponse.model_validate(order)
+
+
+@app.post("/api/cutting-receipts/{receipt_id}/follower-confirm")
+def follower_confirm_cutting_receipt(
+    receipt_id: int,
+    request: schemas.CuttingReceiptConfirmRequest,
+    x_role: str = Header(...),
+    x_username: str = Header(...),
+    db: Session = Depends(get_db)
+):
+    user = get_user_from_header(x_role, x_username, db)
+
+    if user.role != RoleEnum.ORDER_FOLLOWER:
+        raise HTTPException(status_code=403, detail="只有跟单员可以确认裁剪领用证据")
+
+    receipt = db.query(models.CuttingReceipt).filter(
+        models.CuttingReceipt.id == receipt_id
+    ).first()
+    if not receipt:
+        raise HTTPException(status_code=404, detail="裁剪领用记录不存在")
+
+    order = receipt.order
+    if order.version != request.version:
+        raise HTTPException(status_code=409, detail="版本冲突，请刷新后重试")
+
+    if order.status != OrderStatusEnum.PENDING_FOLLOWER_CONFIRM:
+        raise HTTPException(status_code=400, detail="当前状态不允许跟单员确认")
+
+    receipt.confirmed_by_follower = 1
+    receipt.follower_confirmed_at = datetime.utcnow()
+    receipt.follower_confirmed_by = x_username
+    order.version += 1
+
+    add_audit_remark(
+        db, order.id,
+        f"{user.name} (跟单员) 确认了裁剪领用证据",
+        x_username
+    )
+
+    db.commit()
+    db.refresh(order)
+
+    return schemas.FabricPurchaseOrderResponse.model_validate(order)
+
+
+@app.post("/api/cutting-receipts/{receipt_id}/pattern-confirm")
+def pattern_confirm_cutting_receipt(
+    receipt_id: int,
+    request: schemas.CuttingReceiptConfirmRequest,
+    x_role: str = Header(...),
+    x_username: str = Header(...),
+    db: Session = Depends(get_db)
+):
+    user = get_user_from_header(x_role, x_username, db)
+
+    if user.role != RoleEnum.PATTERN_SUPERVISOR:
+        raise HTTPException(status_code=403, detail="只有版房主管可以确认裁剪领用证据")
+
+    receipt = db.query(models.CuttingReceipt).filter(
+        models.CuttingReceipt.id == receipt_id
+    ).first()
+    if not receipt:
+        raise HTTPException(status_code=404, detail="裁剪领用记录不存在")
+
+    order = receipt.order
+    if order.version != request.version:
+        raise HTTPException(status_code=409, detail="版本冲突，请刷新后重试")
+
+    if order.status != OrderStatusEnum.PENDING_PATTERN_CONFIRM:
+        raise HTTPException(status_code=400, detail="当前状态不允许版房主管确认")
+
+    receipt.confirmed_by_pattern = 1
+    receipt.pattern_confirmed_at = datetime.utcnow()
+    receipt.pattern_confirmed_by = x_username
+    order.version += 1
+
+    add_audit_remark(
+        db, order.id,
+        f"{user.name} (版房主管) 确认了裁剪领用证据",
+        x_username
+    )
+
+    db.commit()
+    db.refresh(order)
+
+    return schemas.FabricPurchaseOrderResponse.model_validate(order)
+
+
 @app.post("/api/batch/process")
 def batch_process(
     request: schemas.BatchProcessRequest,
@@ -466,14 +692,10 @@ def batch_process(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
-    if user.role not in [RoleEnum.FABRIC_SUPERVISOR, RoleEnum.FACTORY_REVIEWER]:
+    if user.role not in [RoleEnum.FABRIC_SUPERVISOR, RoleEnum.FACTORY_REVIEWER, 
+                         RoleEnum.ORDER_FOLLOWER, RoleEnum.PATTERN_SUPERVISOR]:
         raise HTTPException(status_code=403, detail="无权批量处理")
 
     results = []
@@ -491,7 +713,12 @@ def batch_process(
             continue
 
         if order.version != item.version:
-            results.append(schemas.BatchResultItem(id=item.id, success=False, message="版本冲突"))
+            results.append(schemas.BatchResultItem(
+                id=item.id, order_no=order.order_no, success=False, message="版本冲突",
+                status=order.status.value, current_handler=order.current_handler,
+                current_handler_name=order.current_handler_name,
+                responsible_post=order.responsible_post.value if order.responsible_post else None
+            ))
             failed_count += 1
             continue
 
@@ -516,6 +743,13 @@ def batch_process(
             failed_count += 1
             continue
 
+        if request.action == "final_archive":
+            missing_cutting = validate_cutting_evidence(order)
+            if missing_cutting:
+                results.append(schemas.BatchResultItem(id=item.id, success=False, message=f"裁剪证据不完整"))
+                failed_count += 1
+                continue
+
         check_warning_level(order)
         if order.warning_level == WarningLevelEnum.OVERDUE and request.action not in ["supplement"]:
             results.append(schemas.BatchResultItem(id=item.id, success=False, message="已超期，不允许批量推进"))
@@ -524,10 +758,19 @@ def batch_process(
 
         from_status = order.status.value
         to_status = transition["target"].value
-        order.status = transition["target"]
+        target_enum = transition["target"]
+        order.status = target_enum
         order.version += 1
         order.last_handler = x_username
+        order.last_handler_name = user.name
         order.last_opinion = request.opinion
+
+        if target_enum == OrderStatusEnum.ARCHIVED:
+            order.archive_status = ArchiveStatusEnum.ARCHIVED
+        elif target_enum == OrderStatusEnum.PENDING_FINAL_ARCHIVE:
+            order.archive_status = ArchiveStatusEnum.PENDING_ARCHIVE
+
+        update_responsible_post(order, target_enum, db)
 
         add_processing_record(
             db, order.id, f"批量{transition['action_name']}", x_username, user.role.value,
@@ -540,7 +783,12 @@ def batch_process(
         )
 
         check_warning_level(order)
-        results.append(schemas.BatchResultItem(id=item.id, success=True, message="处理成功"))
+        results.append(schemas.BatchResultItem(
+            id=item.id, order_no=order.order_no, success=True, message="处理成功",
+            status=order.status.value, current_handler=order.current_handler,
+            current_handler_name=order.current_handler_name,
+            responsible_post=order.responsible_post.value if order.responsible_post else None
+        ))
         success_count += 1
 
     db.commit()
@@ -559,12 +807,7 @@ def get_statistics(
     x_username: str = Header(...),
     db: Session = Depends(get_db)
 ):
-    user = db.query(models.User).filter(
-        models.User.username == x_username,
-        models.User.role == x_role
-    ).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="用户不存在")
+    user = get_user_from_header(x_role, x_username, db)
 
     query = db.query(models.FabricPurchaseOrder)
 
@@ -582,6 +825,11 @@ def get_statistics(
         "verification_failed": sum(1 for o in orders if o.status == OrderStatusEnum.VERIFICATION_FAILED),
         "verification_completed": sum(1 for o in orders if o.status == OrderStatusEnum.VERIFICATION_COMPLETED),
         "supplement_required": sum(1 for o in orders if o.status == OrderStatusEnum.SUPPLEMENT_REQUIRED),
+        "pending_cutting_receipt": sum(1 for o in orders if o.status == OrderStatusEnum.PENDING_CUTTING_RECEIPT),
+        "pending_follower_confirm": sum(1 for o in orders if o.status == OrderStatusEnum.PENDING_FOLLOWER_CONFIRM),
+        "pending_pattern_confirm": sum(1 for o in orders if o.status == OrderStatusEnum.PENDING_PATTERN_CONFIRM),
+        "pending_final_archive": sum(1 for o in orders if o.status == OrderStatusEnum.PENDING_FINAL_ARCHIVE),
+        "archived": sum(1 for o in orders if o.status == OrderStatusEnum.ARCHIVED),
         "normal": sum(1 for o in orders if o.warning_level == WarningLevelEnum.NORMAL),
         "approaching": sum(1 for o in orders if o.warning_level == WarningLevelEnum.APPROACHING),
         "overdue": sum(1 for o in orders if o.warning_level == WarningLevelEnum.OVERDUE),
@@ -599,6 +847,8 @@ def seed_data(db: Session = Depends(get_db)):
     users = [
         models.User(username="registrar1", name="张登记", role=RoleEnum.FABRIC_REGISTRAR),
         models.User(username="supervisor1", name="李主管", role=RoleEnum.FABRIC_SUPERVISOR),
+        models.User(username="follower1", name="赵跟单", role=RoleEnum.ORDER_FOLLOWER),
+        models.User(username="pattern1", name="孙版房", role=RoleEnum.PATTERN_SUPERVISOR),
         models.User(username="reviewer1", name="王厂长", role=RoleEnum.FACTORY_REVIEWER),
     ]
     db.add_all(users)
@@ -651,6 +901,7 @@ def seed_data(db: Session = Depends(get_db)):
             "status": OrderStatusEnum.VERIFICATION_FAILED,
             "created_by": "registrar1",
             "last_handler": "supervisor1",
+            "last_handler_name": "李主管",
             "last_opinion": "面料色差超标，需要供应商确认"
         },
         {
@@ -665,10 +916,12 @@ def seed_data(db: Session = Depends(get_db)):
             "fabric_purchase_data": "采购合同: HT202606004\n单价: 58元/米\n金额: 34800元",
             "arrival_inspection_data": "检验报告: QC202606004\n亚麻含量: 55%\n幅宽: 145cm\n合格率: 97%",
             "registration_data": "登记人: 张登记\n登记日期: 2026-06-05\n用途: 西装裤",
-            "status": OrderStatusEnum.VERIFICATION_COMPLETED,
+            "cutting_receipt_data": "裁剪领用单号: CL202606004\n领用数量: 550米\n领用人: 裁剪车间王师傅\n仓库管理员: 刘仓管",
+            "status": OrderStatusEnum.PENDING_FOLLOWER_CONFIRM,
             "created_by": "registrar1",
-            "last_handler": "supervisor1",
-            "last_opinion": "核验通过，质量合格"
+            "last_handler": "registrar1",
+            "last_handler_name": "张登记",
+            "last_opinion": "已提交裁剪领用证据，请跟单员确认"
         },
         {
             "order_no": "FP202606005",
@@ -685,7 +938,47 @@ def seed_data(db: Session = Depends(get_db)):
             "status": OrderStatusEnum.SUPPLEMENT_REQUIRED,
             "created_by": "registrar1",
             "last_handler": "supervisor1",
+            "last_handler_name": "李主管",
             "last_opinion": "缺少采购合同和检验报告，请补正"
+        },
+        {
+            "order_no": "FP202606006",
+            "fabric_name": "毛呢面料",
+            "fabric_type": "梭织",
+            "quantity": 400,
+            "unit": "米",
+            "supplier": "内蒙古毛纺厂",
+            "expected_date": now - timedelta(days=5),
+            "deadline": now - timedelta(days=1),
+            "fabric_purchase_data": "采购合同: HT202606006\n单价: 120元/米\n金额: 48000元",
+            "arrival_inspection_data": "检验报告: QC202606006\n克重: 380g\n幅宽: 150cm\n合格率: 96%",
+            "registration_data": "登记人: 张登记\n登记日期: 2026-06-01\n用途: 冬季大衣",
+            "cutting_receipt_data": "裁剪领用单号: CL202606006\n领用数量: 380米\n领用人: 裁剪车间李师傅\n仓库管理员: 刘仓管\n版房备注: 已完成排料",
+            "status": OrderStatusEnum.PENDING_PATTERN_CONFIRM,
+            "created_by": "registrar1",
+            "last_handler": "follower1",
+            "last_handler_name": "赵跟单",
+            "last_opinion": "跟单确认数量正确，请版房主管确认"
+        },
+        {
+            "order_no": "FP202606007",
+            "fabric_name": "牛仔布",
+            "fabric_type": "梭织",
+            "quantity": 1000,
+            "unit": "米",
+            "supplier": "广州牛仔布厂",
+            "expected_date": now - timedelta(days=10),
+            "deadline": now - timedelta(days=5),
+            "fabric_purchase_data": "采购合同: HT202606007\n单价: 38元/米\n金额: 38000元",
+            "arrival_inspection_data": "检验报告: QC202606007\n盎司: 10oz\n幅宽: 160cm\n合格率: 99%",
+            "registration_data": "登记人: 张登记\n登记日期: 2026-05-28\n用途: 牛仔裤",
+            "cutting_receipt_data": "裁剪领用单号: CL202606007\n领用数量: 950米\n领用人: 裁剪车间张师傅\n仓库管理员: 刘仓管\n版房备注: 排料完成，损耗率5%",
+            "status": OrderStatusEnum.PENDING_FINAL_ARCHIVE,
+            "archive_status": ArchiveStatusEnum.PENDING_ARCHIVE,
+            "created_by": "registrar1",
+            "last_handler": "pattern1",
+            "last_handler_name": "孙版房",
+            "last_opinion": "版房确认裁剪领用无误，提交厂长复核归档"
         },
     ]
 
@@ -702,18 +995,24 @@ def seed_data(db: Session = Depends(get_db)):
             fabric_purchase_data=data.get("fabric_purchase_data"),
             arrival_inspection_data=data.get("arrival_inspection_data"),
             registration_data=data.get("registration_data"),
+            cutting_receipt_data=data.get("cutting_receipt_data"),
             status=data["status"],
+            archive_status=data.get("archive_status", ArchiveStatusEnum.NOT_ARCHIVED),
             version=1,
             last_handler=data.get("last_handler"),
+            last_handler_name=data.get("last_handler_name"),
             last_opinion=data.get("last_opinion"),
             created_by=data["created_by"]
         )
         db.add(order)
         db.flush()
 
+        update_responsible_post(order, data["status"], db)
+
         add_processing_record(
             db, order.id, "创建", data["created_by"], RoleEnum.FABRIC_REGISTRAR.value,
-            None, data["status"].value, "创建面料采购单"
+            None, OrderStatusEnum.PENDING_VERIFICATION.value,
+            "创建面料采购单"
         )
 
         if data["status"] == OrderStatusEnum.VERIFICATION_FAILED:
@@ -726,13 +1025,6 @@ def seed_data(db: Session = Depends(get_db)):
                 db, order.id, "核验失败", data["last_opinion"], "核验", "supervisor1"
             )
 
-        if data["status"] == OrderStatusEnum.VERIFICATION_COMPLETED:
-            add_processing_record(
-                db, order.id, "核验通过", "supervisor1", RoleEnum.FABRIC_SUPERVISOR.value,
-                OrderStatusEnum.PENDING_VERIFICATION.value, OrderStatusEnum.VERIFICATION_COMPLETED.value,
-                data["last_opinion"]
-            )
-
         if data["status"] == OrderStatusEnum.SUPPLEMENT_REQUIRED:
             add_processing_record(
                 db, order.id, "退回补正", "supervisor1", RoleEnum.FABRIC_SUPERVISOR.value,
@@ -743,7 +1035,114 @@ def seed_data(db: Session = Depends(get_db)):
                 db, order.id, "退回补正", data["last_opinion"], "补正", "supervisor1"
             )
 
+        if data["status"] == OrderStatusEnum.PENDING_FOLLOWER_CONFIRM:
+            add_processing_record(
+                db, order.id, "核验通过", "supervisor1", RoleEnum.FABRIC_SUPERVISOR.value,
+                OrderStatusEnum.PENDING_VERIFICATION.value, OrderStatusEnum.PENDING_CUTTING_RECEIPT.value,
+                "核验通过，进入裁剪领用流程"
+            )
+            add_processing_record(
+                db, order.id, "提交裁剪领用证据", "registrar1", RoleEnum.FABRIC_REGISTRAR.value,
+                OrderStatusEnum.PENDING_CUTTING_RECEIPT.value, OrderStatusEnum.PENDING_FOLLOWER_CONFIRM.value,
+                data["last_opinion"]
+            )
+
+        if data["status"] == OrderStatusEnum.PENDING_PATTERN_CONFIRM:
+            add_processing_record(
+                db, order.id, "核验通过", "supervisor1", RoleEnum.FABRIC_SUPERVISOR.value,
+                OrderStatusEnum.PENDING_VERIFICATION.value, OrderStatusEnum.PENDING_CUTTING_RECEIPT.value,
+                "核验通过"
+            )
+            add_processing_record(
+                db, order.id, "提交裁剪领用证据", "registrar1", RoleEnum.FABRIC_REGISTRAR.value,
+                OrderStatusEnum.PENDING_CUTTING_RECEIPT.value, OrderStatusEnum.PENDING_FOLLOWER_CONFIRM.value,
+                "已提交裁剪领用证据"
+            )
+            add_processing_record(
+                db, order.id, "跟单员确认", "follower1", RoleEnum.ORDER_FOLLOWER.value,
+                OrderStatusEnum.PENDING_FOLLOWER_CONFIRM.value, OrderStatusEnum.PENDING_PATTERN_CONFIRM.value,
+                data["last_opinion"]
+            )
+
+        if data["status"] == OrderStatusEnum.PENDING_FINAL_ARCHIVE:
+            add_processing_record(
+                db, order.id, "核验通过", "supervisor1", RoleEnum.FABRIC_SUPERVISOR.value,
+                OrderStatusEnum.PENDING_VERIFICATION.value, OrderStatusEnum.PENDING_CUTTING_RECEIPT.value,
+                "核验通过"
+            )
+            add_processing_record(
+                db, order.id, "提交裁剪领用证据", "registrar1", RoleEnum.FABRIC_REGISTRAR.value,
+                OrderStatusEnum.PENDING_CUTTING_RECEIPT.value, OrderStatusEnum.PENDING_FOLLOWER_CONFIRM.value,
+                "已提交裁剪领用证据"
+            )
+            add_processing_record(
+                db, order.id, "跟单员确认", "follower1", RoleEnum.ORDER_FOLLOWER.value,
+                OrderStatusEnum.PENDING_FOLLOWER_CONFIRM.value, OrderStatusEnum.PENDING_PATTERN_CONFIRM.value,
+                "跟单确认无误"
+            )
+            add_processing_record(
+                db, order.id, "版房主管确认", "pattern1", RoleEnum.PATTERN_SUPERVISOR.value,
+                OrderStatusEnum.PENDING_PATTERN_CONFIRM.value, OrderStatusEnum.PENDING_FINAL_ARCHIVE.value,
+                data["last_opinion"]
+            )
+
         check_warning_level(order)
+
+    receipt1 = models.CuttingReceipt(
+        order_id=4,
+        receipt_no="CL202606004",
+        cutting_quantity=550,
+        cutting_unit="米",
+        received_by="王师傅",
+        received_by_name="王师傅",
+        received_at=now - timedelta(days=1),
+        warehouse_keeper="刘仓管",
+        pattern_room_remark="待排料",
+        remark="裁剪领用单号: CL202606004\n领用数量: 550米",
+        created_by="registrar1",
+        created_by_name="张登记",
+        confirmed_by_follower=0,
+        confirmed_by_pattern=0
+    )
+    receipt2 = models.CuttingReceipt(
+        order_id=6,
+        receipt_no="CL202606006",
+        cutting_quantity=380,
+        cutting_unit="米",
+        received_by="李师傅",
+        received_by_name="李师傅",
+        received_at=now - timedelta(days=3),
+        warehouse_keeper="刘仓管",
+        pattern_room_remark="已完成排料",
+        remark="裁剪领用单号: CL202606006\n领用数量: 380米",
+        created_by="registrar1",
+        created_by_name="张登记",
+        confirmed_by_follower=1,
+        follower_confirmed_at=now - timedelta(days=2),
+        follower_confirmed_by="follower1",
+        confirmed_by_pattern=0
+    )
+    receipt3 = models.CuttingReceipt(
+        order_id=7,
+        receipt_no="CL202606007",
+        cutting_quantity=950,
+        cutting_unit="米",
+        received_by="张师傅",
+        received_by_name="张师傅",
+        received_at=now - timedelta(days=8),
+        warehouse_keeper="刘仓管",
+        pattern_room_remark="排料完成，损耗率5%",
+        remark="裁剪领用单号: CL202606007\n领用数量: 950米",
+        created_by="registrar1",
+        created_by_name="张登记",
+        confirmed_by_follower=1,
+        follower_confirmed_at=now - timedelta(days=7),
+        follower_confirmed_by="follower1",
+        confirmed_by_pattern=1,
+        pattern_confirmed_at=now - timedelta(days=6),
+        pattern_confirmed_by="pattern1"
+    )
+    db.add_all([receipt1, receipt2, receipt3])
 
     attachment1 = models.Attachment(
         order_id=1,
@@ -765,4 +1164,4 @@ def seed_data(db: Session = Depends(get_db)):
 
     db.commit()
 
-    return {"message": "种子数据初始化成功", "users": 3, "orders": 5}
+    return {"message": "种子数据初始化成功", "users": 5, "orders": 7, "cutting_receipts": 3}

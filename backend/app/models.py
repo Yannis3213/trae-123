@@ -8,6 +8,8 @@ import enum
 class RoleEnum(str, enum.Enum):
     FABRIC_REGISTRAR = "fabric_registrar"
     FABRIC_SUPERVISOR = "fabric_supervisor"
+    ORDER_FOLLOWER = "order_follower"
+    PATTERN_SUPERVISOR = "pattern_supervisor"
     FACTORY_REVIEWER = "factory_reviewer"
 
 
@@ -16,12 +18,31 @@ class OrderStatusEnum(str, enum.Enum):
     VERIFICATION_FAILED = "verification_failed"
     VERIFICATION_COMPLETED = "verification_completed"
     SUPPLEMENT_REQUIRED = "supplement_required"
+    PENDING_CUTTING_RECEIPT = "pending_cutting_receipt"
+    PENDING_FOLLOWER_CONFIRM = "pending_follower_confirm"
+    PENDING_PATTERN_CONFIRM = "pending_pattern_confirm"
+    PENDING_FINAL_ARCHIVE = "pending_final_archive"
+    ARCHIVED = "archived"
 
 
 class WarningLevelEnum(str, enum.Enum):
     NORMAL = "normal"
     APPROACHING = "approaching"
     OVERDUE = "overdue"
+
+
+class ArchiveStatusEnum(str, enum.Enum):
+    NOT_ARCHIVED = "not_archived"
+    PENDING_ARCHIVE = "pending_archive"
+    ARCHIVED = "archived"
+
+
+class ResponsiblePostEnum(str, enum.Enum):
+    FABRIC_REGISTRAR = "fabric_registrar"
+    FABRIC_SUPERVISOR = "fabric_supervisor"
+    ORDER_FOLLOWER = "order_follower"
+    PATTERN_SUPERVISOR = "pattern_supervisor"
+    FACTORY_REVIEWER = "factory_reviewer"
 
 
 class User(Base):
@@ -49,9 +70,13 @@ class FabricPurchaseOrder(Base):
     status = Column(Enum(OrderStatusEnum), default=OrderStatusEnum.PENDING_VERIFICATION)
     version = Column(Integer, default=1)
     current_handler = Column(String(50))
+    current_handler_name = Column(String(100))
+    responsible_post = Column(Enum(ResponsiblePostEnum))
     last_handler = Column(String(50))
+    last_handler_name = Column(String(100))
     last_opinion = Column(Text)
     warning_level = Column(Enum(WarningLevelEnum), default=WarningLevelEnum.NORMAL)
+    archive_status = Column(Enum(ArchiveStatusEnum), default=ArchiveStatusEnum.NOT_ARCHIVED)
     deadline = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -60,11 +85,13 @@ class FabricPurchaseOrder(Base):
     fabric_purchase_data = Column(Text)
     arrival_inspection_data = Column(Text)
     registration_data = Column(Text)
+    cutting_receipt_data = Column(Text)
 
     attachments = relationship("Attachment", back_populates="order", cascade="all, delete-orphan")
     processing_records = relationship("ProcessingRecord", back_populates="order", cascade="all, delete-orphan")
     audit_remarks = relationship("AuditRemark", back_populates="order", cascade="all, delete-orphan")
     exception_reasons = relationship("ExceptionReason", back_populates="order", cascade="all, delete-orphan")
+    cutting_receipts = relationship("CuttingReceipt", back_populates="order", cascade="all, delete-orphan")
 
 
 class Attachment(Base):
@@ -125,3 +152,30 @@ class ExceptionReason(Base):
     resolved_at = Column(DateTime)
 
     order = relationship("FabricPurchaseOrder", back_populates="exception_reasons")
+
+
+class CuttingReceipt(Base):
+    __tablename__ = "cutting_receipts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("fabric_purchase_orders.id"), nullable=False)
+    receipt_no = Column(String(50))
+    cutting_quantity = Column(Integer)
+    cutting_unit = Column(String(20), default="米")
+    received_by = Column(String(50))
+    received_by_name = Column(String(100))
+    received_at = Column(DateTime)
+    warehouse_keeper = Column(String(50))
+    pattern_room_remark = Column(Text)
+    remark = Column(Text)
+    created_by = Column(String(50))
+    created_by_name = Column(String(100))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    confirmed_by_follower = Column(Integer, default=0)
+    follower_confirmed_at = Column(DateTime)
+    follower_confirmed_by = Column(String(50))
+    confirmed_by_pattern = Column(Integer, default=0)
+    pattern_confirmed_at = Column(DateTime)
+    pattern_confirmed_by = Column(String(50))
+
+    order = relationship("FabricPurchaseOrder", back_populates="cutting_receipts")

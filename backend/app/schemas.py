@@ -7,6 +7,8 @@ from enum import Enum
 class RoleEnum(str, Enum):
     FABRIC_REGISTRAR = "fabric_registrar"
     FABRIC_SUPERVISOR = "fabric_supervisor"
+    ORDER_FOLLOWER = "order_follower"
+    PATTERN_SUPERVISOR = "pattern_supervisor"
     FACTORY_REVIEWER = "factory_reviewer"
 
 
@@ -15,12 +17,31 @@ class OrderStatusEnum(str, Enum):
     VERIFICATION_FAILED = "verification_failed"
     VERIFICATION_COMPLETED = "verification_completed"
     SUPPLEMENT_REQUIRED = "supplement_required"
+    PENDING_CUTTING_RECEIPT = "pending_cutting_receipt"
+    PENDING_FOLLOWER_CONFIRM = "pending_follower_confirm"
+    PENDING_PATTERN_CONFIRM = "pending_pattern_confirm"
+    PENDING_FINAL_ARCHIVE = "pending_final_archive"
+    ARCHIVED = "archived"
 
 
 class WarningLevelEnum(str, Enum):
     NORMAL = "normal"
     APPROACHING = "approaching"
     OVERDUE = "overdue"
+
+
+class ArchiveStatusEnum(str, Enum):
+    NOT_ARCHIVED = "not_archived"
+    PENDING_ARCHIVE = "pending_archive"
+    ARCHIVED = "archived"
+
+
+class ResponsiblePostEnum(str, Enum):
+    FABRIC_REGISTRAR = "fabric_registrar"
+    FABRIC_SUPERVISOR = "fabric_supervisor"
+    ORDER_FOLLOWER = "order_follower"
+    PATTERN_SUPERVISOR = "pattern_supervisor"
+    FACTORY_REVIEWER = "factory_reviewer"
 
 
 class UserBase(BaseModel):
@@ -159,9 +180,14 @@ class FabricPurchaseOrderResponse(FabricPurchaseOrderBase):
     status: OrderStatusEnum
     version: int
     current_handler: Optional[str] = None
+    current_handler_name: Optional[str] = None
+    responsible_post: Optional[ResponsiblePostEnum] = None
     last_handler: Optional[str] = None
+    last_handler_name: Optional[str] = None
     last_opinion: Optional[str] = None
     warning_level: WarningLevelEnum
+    archive_status: ArchiveStatusEnum
+    cutting_receipt_data: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     created_by: Optional[str] = None
@@ -169,9 +195,48 @@ class FabricPurchaseOrderResponse(FabricPurchaseOrderBase):
     processing_records: List[ProcessingRecordResponse] = []
     audit_remarks: List[AuditRemarkResponse] = []
     exception_reasons: List[ExceptionReasonResponse] = []
+    cutting_receipts: List["CuttingReceiptResponse"] = []
 
     class Config:
         from_attributes = True
+
+
+class CuttingReceiptBase(BaseModel):
+    receipt_no: Optional[str] = None
+    cutting_quantity: Optional[int] = None
+    cutting_unit: str = "米"
+    received_by: Optional[str] = None
+    received_by_name: Optional[str] = None
+    received_at: Optional[datetime] = None
+    warehouse_keeper: Optional[str] = None
+    pattern_room_remark: Optional[str] = None
+    remark: Optional[str] = None
+
+
+class CuttingReceiptCreate(CuttingReceiptBase):
+    pass
+
+
+class CuttingReceiptResponse(CuttingReceiptBase):
+    id: int
+    order_id: int
+    created_by: Optional[str] = None
+    created_by_name: Optional[str] = None
+    created_at: datetime
+    confirmed_by_follower: int = 0
+    follower_confirmed_at: Optional[datetime] = None
+    follower_confirmed_by: Optional[str] = None
+    confirmed_by_pattern: int = 0
+    pattern_confirmed_at: Optional[datetime] = None
+    pattern_confirmed_by: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class CuttingReceiptConfirmRequest(BaseModel):
+    version: int
+    opinion: Optional[str] = None
 
 
 class StatusUpdateRequest(BaseModel):
@@ -201,8 +266,13 @@ class BatchProcessRequest(BaseModel):
 
 class BatchResultItem(BaseModel):
     id: int
+    order_no: Optional[str] = None
     success: bool
     message: str
+    status: Optional[str] = None
+    current_handler: Optional[str] = None
+    current_handler_name: Optional[str] = None
+    responsible_post: Optional[str] = None
 
 
 class BatchProcessResponse(BaseModel):

@@ -1,13 +1,7 @@
 import { useState, useEffect } from 'preact/hooks'
 import { useParams, useNavigate } from 'react-router-dom'
-import { getOrder, updateOrderStatus, supplementOrder } from '../api.js'
-
-const statusLabels = {
-  pending_verification: '待核验',
-  verification_failed: '核验失败',
-  verification_completed: '核验完成',
-  supplement_required: '待补正'
-}
+import { getOrder, updateOrderStatus, supplementOrder, createCuttingReceipt, confirmFollowerCuttingReceipt, confirmPatternCuttingReceipt } from '../api.js'
+import { roleLabels, statusLabels, archiveStatusLabels } from '../App.jsx'
 
 const warningLabels = {
   normal: '正常',
@@ -36,6 +30,16 @@ export default function OrderDetail({ currentUser }) {
   const [supplementModule, setSupplementModule] = useState('')
   const [supplementData, setSupplementData] = useState('')
   const [supplementOpinion, setSupplementOpinion] = useState('')
+  const [showCuttingReceiptModal, setShowCuttingReceiptModal] = useState(false)
+  const [cuttingReceiptForm, setCuttingReceiptForm] = useState({
+    receipt_no: '',
+    cutting_quantity: '',
+    cutting_unit: '米',
+    received_by: '',
+    warehouse_keeper: '',
+    pattern_room_remark: '',
+    remark: ''
+  })
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -111,6 +115,56 @@ export default function OrderDetail({ currentUser }) {
     }
   }
 
+  const handleCuttingReceiptSubmit = async () => {
+    setError('')
+    setLoading(true)
+    try {
+      const data = {
+        ...cuttingReceiptForm,
+        cutting_quantity: parseInt(cuttingReceiptForm.cutting_quantity) || 0
+      }
+      const result = await createCuttingReceipt(id, data)
+      setOrder(result)
+      setShowCuttingReceiptModal(false)
+      setSuccess('裁剪领用证据补录成功')
+      setTimeout(() => setSuccess(''), 3000)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleFollowerConfirm = async (receiptId) => {
+    if (!confirm('确认裁剪领用证据无误？')) return
+    try {
+      const result = await confirmFollowerCuttingReceipt(receiptId, {
+        version: order.version,
+        opinion: '确认无误'
+      })
+      setOrder(result)
+      setSuccess('跟单员确认成功')
+      setTimeout(() => setSuccess(''), 3000)
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const handlePatternConfirm = async (receiptId) => {
+    if (!confirm('确认裁剪领用证据无误？')) return
+    try {
+      const result = await confirmPatternCuttingReceipt(receiptId, {
+        version: order.version,
+        opinion: '确认无误'
+      })
+      setOrder(result)
+      setSuccess('版房主管确认成功')
+      setTimeout(() => setSuccess(''), 3000)
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
   const getAvailableActions = () => {
     if (!order || !currentUser) return []
     const actions = []
@@ -130,6 +184,7 @@ export default function OrderDetail({ currentUser }) {
 
     if (status === 'verification_failed') {
       if (role === 'fabric_supervisor') {
+        actions.push({ key: 'start_cutting_process', label: '启动裁剪领用流程', type: 'primary' })
         actions.push({ key: 'supplement', label: '退回补正', type: 'warning' })
       }
       if (role === 'factory_reviewer') {
@@ -144,6 +199,39 @@ export default function OrderDetail({ currentUser }) {
       }
     }
 
+    if (status === 'pending_cutting_receipt') {
+      if (role === 'fabric_registrar' && order.created_by === currentUser.username) {
+        actions.push({ key: 'submit_cutting_receipt', label: '提交裁剪领用证据', type: 'primary' })
+      }
+    }
+
+    if (status === 'pending_follower_confirm') {
+      if (role === 'order_follower') {
+        actions.push({ key: 'follower_confirm_pass', label: '跟单确认通过', type: 'success' })
+        actions.push({ key: 'follower_confirm_fail', label: '跟单退回', type: 'warning' })
+      }
+    }
+
+    if (status === 'pending_pattern_confirm') {
+      if (role === 'pattern_supervisor') {
+        actions.push({ key: 'pattern_confirm_pass', label: '版房确认通过', type: 'success' })
+        actions.push({ key: 'pattern_confirm_fail', label: '版房退回', type: 'warning' })
+      }
+    }
+
+    if (status === 'pending_final_archive') {
+      if (role === 'factory_reviewer') {
+        actions.push({ key: 'final_archive', label: '厂长复核归档', type: 'success' })
+        actions.push({ key: 'final_archive_fail', label: '退回补正', type: 'warning' })
+      }
+    }
+
+    if (status === 'verification_completed') {
+      if (role === 'factory_reviewer') {
+        actions.push({ key: 'archive', label: '归档', type: 'success' })
+      }
+    }
+
     return actions
   }
 
@@ -152,6 +240,13 @@ export default function OrderDetail({ currentUser }) {
     if (currentUser.role !== 'fabric_registrar') return false
     if (order.created_by !== currentUser.username) return false
     return ['supplement_required', 'verification_failed'].includes(order.status)
+  }
+
+  const canAddCuttingReceipt = () => {
+    if (!order || !currentUser) return false
+    if (currentUser.role !== 'fabric_registrar') return false
+    if (order.created_by !== currentUser.username) return false
+    return ['pending_cutting_receipt', 'verification_failed', 'pending_follower_confirm', 'pending_pattern_confirm'].includes(order.status)
   }
 
   if (!order) {
@@ -165,7 +260,7 @@ export default function OrderDetail({ currentUser }) {
       <div className="detail-header">
         <div>
           <h2>{order.order_no} - {order.fabric_name}</h2>
-          <div style={{ marginTop: '8px', display: 'flex', gap: '12px' }}>
+          <div style={{ marginTop: '8px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
             <span className={`status-badge status-${order.status}`}>
               {statusLabels[order.status]}
             </span>
@@ -175,6 +270,13 @@ export default function OrderDetail({ currentUser }) {
             <span style={{ color: '#999', fontSize: '13px' }}>
               版本号：v{order.version}
             </span>
+            <span style={{ color: '#999', fontSize: '13px' }}>
+              归档状态：{archiveStatusLabels[order.archive_status]}
+            </span>
+          </div>
+          <div style={{ marginTop: '6px', fontSize: '13px', color: '#666' }}>
+            责任岗位：<strong>{order.responsible_post ? roleLabels[order.responsible_post] : '-'}</strong>
+            {order.current_handler_name && ` · 当前处理人：${order.current_handler_name}`}
           </div>
         </div>
         <button className="btn" onClick={() => navigate('/orders')}>返回列表</button>
@@ -187,7 +289,9 @@ export default function OrderDetail({ currentUser }) {
         <div className="opinion-box">
           <div className="opinion-label">上一处理人意见</div>
           <div className="opinion-content">{order.last_opinion}</div>
-          <div className="opinion-handler">处理人：{order.last_handler}</div>
+          <div className="opinion-handler">
+            处理人：{order.last_handler_name || order.last_handler}
+          </div>
         </div>
       )}
 
@@ -203,6 +307,26 @@ export default function OrderDetail({ currentUser }) {
               {action.label}
             </button>
           ))}
+          {canAddCuttingReceipt() && (
+            <button
+              className="btn btn-primary"
+              onClick={() => setShowCuttingReceiptModal(true)}
+            >
+              补录裁剪领用证据
+            </button>
+          )}
+        </div>
+      )}
+
+      {canAddCuttingReceipt() && actions.length === 0 && (
+        <div className="action-bar">
+          <span style={{ marginRight: '12px', color: '#666' }}>操作：</span>
+          <button
+            className="btn btn-primary"
+            onClick={() => setShowCuttingReceiptModal(true)}
+          >
+            补录裁剪领用证据
+          </button>
         </div>
       )}
 
@@ -218,6 +342,12 @@ export default function OrderDetail({ currentUser }) {
           onClick={() => setActiveTab('modules')}
         >
           业务模块
+        </div>
+        <div
+          className={`tab ${activeTab === 'cutting' ? 'active' : ''}`}
+          onClick={() => setActiveTab('cutting')}
+        >
+          裁剪领用证据
         </div>
         <div
           className={`tab ${activeTab === 'records' ? 'active' : ''}`}
@@ -282,12 +412,20 @@ export default function OrderDetail({ currentUser }) {
               <span className="value">{order.deadline ? new Date(order.deadline).toLocaleDateString('zh-CN') : '-'}</span>
             </div>
             <div className="detail-item">
+              <span className="label">责任岗位</span>
+              <span className="value">{order.responsible_post ? roleLabels[order.responsible_post] : '-'}</span>
+            </div>
+            <div className="detail-item">
+              <span className="label">当前处理人</span>
+              <span className="value">{order.current_handler_name || order.current_handler || '-'}</span>
+            </div>
+            <div className="detail-item">
               <span className="label">创建人</span>
               <span className="value">{order.created_by || '-'}</span>
             </div>
             <div className="detail-item">
-              <span className="label">当前处理人</span>
-              <span className="value">{order.current_handler || '-'}</span>
+              <span className="label">归档状态</span>
+              <span className="value">{archiveStatusLabels[order.archive_status]}</span>
             </div>
             <div className="detail-item">
               <span className="label">创建时间</span>
@@ -333,6 +471,107 @@ export default function OrderDetail({ currentUser }) {
         </div>
       )}
 
+      {activeTab === 'cutting' && (
+        <div className="detail-section">
+          <h3>裁剪领用证据</h3>
+          {canAddCuttingReceipt() && (
+            <div style={{ marginBottom: '16px' }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowCuttingReceiptModal(true)}
+              >
+                + 补录裁剪领用证据
+              </button>
+            </div>
+          )}
+          {order.cutting_receipts.length === 0 && !order.cutting_receipt_data ? (
+            <div className="empty-state">暂无裁剪领用证据</div>
+          ) : (
+            <div>
+              {order.cutting_receipt_data && order.cutting_receipts.length === 0 && (
+                <div className="module-card">
+                  <h4>
+                    裁剪领用资料
+                    <span className="module-status complete">已填写</span>
+                  </h4>
+                  <div className="module-content">{order.cutting_receipt_data}</div>
+                </div>
+              )}
+              {order.cutting_receipts.map(receipt => (
+                <div key={receipt.id} className="module-card">
+                  <h4>
+                    裁剪领用单：{receipt.receipt_no || `#${receipt.id}`}
+                    <span className={`module-status ${receipt.confirmed_by_follower ? 'complete' : 'missing'}`}>
+                      {receipt.confirmed_by_follower ? '跟单已确认' : '待跟单确认'}
+                    </span>
+                    <span className={`module-status ${receipt.confirmed_by_pattern ? 'complete' : 'missing'}`} style={{ marginLeft: '8px' }}>
+                      {receipt.confirmed_by_pattern ? '版房已确认' : '待版房确认'}
+                    </span>
+                  </h4>
+                  <div className="detail-grid" style={{ marginTop: '12px' }}>
+                    <div className="detail-item">
+                      <span className="label">领用数量</span>
+                      <span className="value">{receipt.cutting_quantity || '-'} {receipt.cutting_unit}</span>
+                    </div>
+                    <div className="detail-item">
+                      <span className="label">领用人</span>
+                      <span className="value">{receipt.received_by_name || receipt.received_by || '-'}</span>
+                    </div>
+                    <div className="detail-item">
+                      <span className="label">仓库管理员</span>
+                      <span className="value">{receipt.warehouse_keeper || '-'}</span>
+                    </div>
+                    <div className="detail-item">
+                      <span className="label">领用时间</span>
+                      <span className="value">{receipt.received_at ? new Date(receipt.received_at).toLocaleDateString('zh-CN') : '-'}</span>
+                    </div>
+                  </div>
+                  {receipt.pattern_room_remark && (
+                    <div style={{ marginTop: '12px' }}>
+                      <div className="detail-item">
+                        <span className="label">版房备注</span>
+                        <div className="value" style={{ marginTop: '4px' }}>{receipt.pattern_room_remark}</div>
+                      </div>
+                    </div>
+                  )}
+                  {receipt.remark && (
+                    <div style={{ marginTop: '12px' }}>
+                      <div className="detail-item">
+                        <span className="label">备注</span>
+                        <div className="value" style={{ marginTop: '4px', whiteSpace: 'pre-wrap' }}>{receipt.remark}</div>
+                      </div>
+                    </div>
+                  )}
+                  <div style={{ marginTop: '12px', fontSize: '12px', color: '#999' }}>
+                    补录人：{receipt.created_by_name || receipt.created_by} · {new Date(receipt.created_at).toLocaleString('zh-CN')}
+                    {receipt.follower_confirmed_by && ` · 跟单确认：${receipt.follower_confirmed_by} (${new Date(receipt.follower_confirmed_at).toLocaleDateString('zh-CN')})`}
+                    {receipt.pattern_confirmed_by && ` · 版房确认：${receipt.pattern_confirmed_by} (${new Date(receipt.pattern_confirmed_at).toLocaleDateString('zh-CN')})`}
+                  </div>
+                  <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>
+                    {currentUser?.role === 'order_follower' && order.status === 'pending_follower_confirm' && !receipt.confirmed_by_follower && (
+                      <button
+                        className="btn btn-sm btn-success"
+                        onClick={() => handleFollowerConfirm(receipt.id)}
+                      >
+                        跟单员确认
+                      </button>
+                    )}
+                    {currentUser?.role === 'pattern_supervisor' && order.status === 'pending_pattern_confirm' && !receipt.confirmed_by_pattern && (
+                      <button
+                        className="btn btn-sm btn-success"
+                        onClick={() => handlePatternConfirm(receipt.id)}
+                      >
+                        版房主管确认
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === 'records' && (
         <div className="detail-section">
           <h3>处理记录</h3>
@@ -346,7 +585,7 @@ export default function OrderDetail({ currentUser }) {
                   <span className="record-time">{new Date(record.created_at).toLocaleString('zh-CN')}</span>
                 </div>
                 <div className="record-detail">
-                  处理人：{record.handler} ({record.handler_role})
+                  处理人：{record.handler} ({record.handler_role ? roleLabels[record.handler_role] || record.handler_role : '-'})
                   {record.from_status && record.to_status && (
                     <span> | 状态：{statusLabels[record.from_status] || '-'} → {statusLabels[record.to_status] || '-'}</span>
                   )}
@@ -514,6 +753,82 @@ export default function OrderDetail({ currentUser }) {
                 disabled={loading || !supplementData}
               >
                 {loading ? '提交中...' : '提交补正'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCuttingReceiptModal && (
+        <div className="modal-overlay" onClick={() => setShowCuttingReceiptModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>补录裁剪领用证据</h3>
+              <button className="modal-close" onClick={() => setShowCuttingReceiptModal(false)}>×</button>
+            </div>
+            <div className="modal-body">
+              {error && <div className="error-message">{error}</div>}
+              <div className="form-group">
+                <label>裁剪领用单号</label>
+                <input
+                  type="text"
+                  value={cuttingReceiptForm.receipt_no}
+                  onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, receipt_no: e.target.value })}
+                  placeholder="如：CL202606001"
+                />
+              </div>
+              <div className="form-group">
+                <label>领用数量 *</label>
+                <input
+                  type="number"
+                  value={cuttingReceiptForm.cutting_quantity}
+                  onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, cutting_quantity: e.target.value })}
+                  placeholder="请输入领用数量"
+                />
+              </div>
+              <div className="form-group">
+                <label>领用人</label>
+                <input
+                  type="text"
+                  value={cuttingReceiptForm.received_by}
+                  onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, received_by: e.target.value })}
+                  placeholder="请输入领用人姓名"
+                />
+              </div>
+              <div className="form-group">
+                <label>仓库管理员</label>
+                <input
+                  type="text"
+                  value={cuttingReceiptForm.warehouse_keeper}
+                  onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, warehouse_keeper: e.target.value })}
+                  placeholder="请输入仓库管理员姓名"
+                />
+              </div>
+              <div className="form-group">
+                <label>版房备注</label>
+                <textarea
+                  value={cuttingReceiptForm.pattern_room_remark}
+                  onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, pattern_room_remark: e.target.value })}
+                  placeholder="可选：版房相关备注"
+                />
+              </div>
+              <div className="form-group">
+                <label>备注说明</label>
+                <textarea
+                  value={cuttingReceiptForm.remark}
+                  onChange={(e) => setCuttingReceiptForm({ ...cuttingReceiptForm, remark: e.target.value })}
+                  placeholder="请输入备注说明"
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn" onClick={() => setShowCuttingReceiptModal(false)}>取消</button>
+              <button
+                className="btn btn-primary"
+                onClick={handleCuttingReceiptSubmit}
+                disabled={loading}
+              >
+                {loading ? '提交中...' : '提交补录'}
               </button>
             </div>
           </div>
