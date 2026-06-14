@@ -410,7 +410,7 @@ func (h *InspectionHandler) AddAttachment(c echo.Context) error {
 				status = http.StatusNotFound
 			case "PERMISSION_DENIED":
 				status = http.StatusForbidden
-			case "INVALID_RECORD", "INVALID_TRACKING", "INVALID_RECORD_TYPE", "TRACKING_RECORD_MISMATCH":
+			case "INVALID_RECORD", "INVALID_TRACKING", "INVALID_RECORD_TYPE", "TRACKING_RECORD_MISMATCH", "EVIDENCE_REQUIRES_RECORD":
 				status = http.StatusBadRequest
 			}
 			return c.JSON(status, models.ErrorResponse{

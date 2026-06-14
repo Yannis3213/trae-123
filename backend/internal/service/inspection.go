@@ -1196,6 +1196,23 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 		return nil, NewError("PERMISSION_DENIED", "无权限上传附件", "只有创建人或当前处理人可以上传")
 	}
 
+	if req.TrackingID > 0 {
+		var trackingRecordID int
+		err = database.DB.QueryRow(`SELECT record_id FROM rectification_trackings WHERE id = ? AND order_id = ?`, req.TrackingID, req.OrderID).Scan(&trackingRecordID)
+		if err == sql.ErrNoRows {
+			return nil, NewError("INVALID_TRACKING", "关联整改跟踪不存在或不属于该单据", fmt.Sprintf("跟踪ID: %d", req.TrackingID))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if req.RecordID > 0 && trackingRecordID != req.RecordID {
+			return nil, NewError("TRACKING_RECORD_MISMATCH", "整改跟踪与记录不匹配", fmt.Sprintf("跟踪ID %d 属于记录ID %d，请求记录ID %d", req.TrackingID, trackingRecordID, req.RecordID))
+		}
+		if req.RecordID == 0 {
+			req.RecordID = trackingRecordID
+		}
+	}
+
 	var recordType string
 	if req.RecordID > 0 {
 		err = database.DB.QueryRow(`SELECT record_type FROM inspection_records WHERE id = ? AND order_id = ?`, req.RecordID, req.OrderID).Scan(&recordType)
@@ -1220,23 +1237,8 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 				return nil, NewError("INVALID_RECORD_TYPE", "整改报告/验收报告只能关联整改或异常记录", fmt.Sprintf("记录ID %d 的类型为 %s，需要 rectification 或 exception", req.RecordID, recordType))
 			}
 		}
-	}
-
-	if req.TrackingID > 0 {
-		var trackingRecordID int
-		err = database.DB.QueryRow(`SELECT record_id FROM rectification_trackings WHERE id = ? AND order_id = ?`, req.TrackingID, req.OrderID).Scan(&trackingRecordID)
-		if err == sql.ErrNoRows {
-			return nil, NewError("INVALID_TRACKING", "关联整改跟踪不存在或不属于该单据", fmt.Sprintf("跟踪ID: %d", req.TrackingID))
-		}
-		if err != nil {
-			return nil, err
-		}
-		if req.RecordID > 0 && trackingRecordID != req.RecordID {
-			return nil, NewError("TRACKING_RECORD_MISMATCH", "整改跟踪与记录不匹配", fmt.Sprintf("跟踪ID %d 属于记录ID %d，请求记录ID %d", req.TrackingID, trackingRecordID, req.RecordID))
-		}
-		if req.RecordID == 0 {
-			req.RecordID = trackingRecordID
-		}
+	} else if req.EvidenceType != "" && req.EvidenceType != "inspection_material" {
+		return nil, NewError("EVIDENCE_REQUIRES_RECORD", "整改证据必须关联记录节点", fmt.Sprintf("证据类型 %s 需要关联异常或整改记录", req.EvidenceType))
 	}
 
 	var recordIDPtr, trackingIDPtr *int
@@ -1276,6 +1278,14 @@ func AddAttachment(req *models.AttachmentCreateRequest, user *middleware.UserCon
 		INSERT INTO processing_records (order_id, action, operator, remark, version)
 		VALUES (?, ?, ?, ?, ?)
 	`, req.OrderID, "上传附件", user.RealName, fmt.Sprintf("上传附件: %s%s", req.FileName, evidenceLabel), order.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO audit_notes (order_id, note_type, content, noted_by)
+		VALUES (?, ?, ?, ?)
+	`, req.OrderID, "attachment", fmt.Sprintf("上传附件: %s%s (记录ID: %d, 跟踪ID: %d)", req.FileName, evidenceLabel, req.RecordID, req.TrackingID), user.RealName)
 	if err != nil {
 		return nil, err
 	}

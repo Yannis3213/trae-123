@@ -274,9 +274,24 @@ Body: { "order_id": 1, "record_id": 5, "cause_type": "natural_wear", "descriptio
 POST /api/orders/rectification-trackings
 Body: { "order_id": 1, "record_id": 5, "tracking_step": "现场整改", "action_description": "...", "evidence_required": 2 }
 
-# 上传附件（evidence_type 须匹配 record_id 的 record_type）
+# 上传附件（evidence_type 须匹配 record_id 的 record_type；整改证据必须关联记录节点）
 POST /api/orders/attachments
-Body: { "order_id": 1, "record_id": 5, "tracking_id": 0, "file_name": "整改后照片.jpg", "file_path": "/data/attachments/INSP-2026-0001/整改后照片.jpg", "file_type": "image/jpeg", "file_size": 1024000, "evidence_type": "after_repair" }
+Body: {
+  "order_id": 1,
+  "record_id": 5,           // 可选，关联巡检/异常/整改记录ID
+  "tracking_id": 0,         // 可选，关联整改跟踪ID（若提供则自动回填 record_id）
+  "file_name": "整改后照片.jpg",
+  "file_path": "/data/attachments/INSP-2026-0001/整改后照片.jpg",
+  "file_type": "image/jpeg",
+  "file_size": 1024000,
+  "evidence_type": "after_repair"  // 可选，证据类型须匹配记录类型
+}
+
+# evidence_type 与 record_type 对应关系：
+#   inspection_material → record_type=inspection
+#   before_repair/after_repair → record_type=exception
+#   rectification_report/acceptance → record_type=rectification 或 exception
+#   无 record_id 时只允许 evidence_type 为空或 inspection_material
 ```
 
 ### Action 操作类型
@@ -312,6 +327,7 @@ Body: { "order_id": 1, "record_id": 5, "tracking_id": 0, "file_name": "整改后
 | `INVALID_TRACKING` | 400 | 关联整改跟踪不存在或不属于该单据 |
 | `INVALID_RECORD_TYPE` | 400 | 记录类型不匹配（如异常原因只能挂异常记录，整改跟踪只能挂异常记录，证据类型须匹配记录类型） |
 | `TRACKING_RECORD_MISMATCH` | 400 | 整改跟踪与关联记录不匹配 |
+| `EVIDENCE_REQUIRES_RECORD` | 400 | 整改证据必须关联记录节点 |
 | `INVALID_CREDENTIALS` | 401 | 用户名或密码错误 |
 
 ## 数据库表结构

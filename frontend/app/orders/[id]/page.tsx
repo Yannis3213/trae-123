@@ -188,6 +188,11 @@ export default function OrderDetailPage() {
   const handleAddAttachment = async () => {
     if (!attachmentFileName) return;
     clearMessages();
+    const isEvidenceType = ['before_repair', 'after_repair', 'rectification_report', 'acceptance'].includes(attachmentEvidenceType);
+    if (isEvidenceType && !attachmentRecordId) {
+      setError('[EVIDENCE_REQUIRES_RECORD] 整改证据必须关联记录节点，请从异常或整改记录上传');
+      return;
+    }
     try {
       const req: AttachmentCreateRequest = {
         order_id: orderId,
@@ -703,17 +708,12 @@ export default function OrderDetailPage() {
                       <option value="acceptance">验收报告</option>
                     </>
                   )}
-                  {!attachmentRecordType && (
-                    <>
-                      <option value="inspection_material">巡检材料</option>
-                      <option value="before_repair">整改前照片</option>
-                      <option value="after_repair">整改后照片</option>
-                      <option value="rectification_report">整改报告</option>
-                      <option value="acceptance">验收报告</option>
-                    </>
-                  )}
+                  {!attachmentRecordType && <option value="inspection_material">巡检材料</option>}
                 </select>
               </div>
+              {!attachmentRecordType && attachmentEvidenceType && attachmentEvidenceType !== 'inspection_material' && (
+                <div className="p-2 bg-red-50 rounded text-sm text-red-700">⚠ 整改证据（整改前/后照片、整改报告、验收报告）必须从具体记录节点上传，请先选择异常或整改记录</div>
+              )}
               {attachmentRecordType && <div className="p-2 bg-blue-50 rounded text-sm text-blue-700">当前关联记录类型：{attachmentRecordType === 'inspection' ? '巡检' : attachmentRecordType === 'exception' ? '异常' : '整改'}，证据类型须匹配</div>}
               {attachmentRecordId > 0 && <div className="p-2 bg-gray-50 rounded text-sm text-gray-600">关联记录ID: {attachmentRecordId}</div>}
               {attachmentTrackingId > 0 && <div className="p-2 bg-blue-50 rounded text-sm text-blue-600">关联整改跟踪ID: {attachmentTrackingId}</div>}
