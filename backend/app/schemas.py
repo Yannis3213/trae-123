@@ -195,3 +195,26 @@ class StatisticsData(BaseModel):
     overdue: int
     warning: int
     normal: int
+
+
+class ActionOption(BaseModel):
+    action: str
+    action_name: str
+    action_type: str
+    description: str
+    require_opinion: bool
+    require_reason_type: bool = False
+    is_primary: bool = False
+
+
+class RecordActionsResponse(BaseModel):
+    record_id: int
+    status: str
+    status_name: str
+    current_handler: str
+    current_handler_name: str
+    version: int
+    is_overdue: bool
+    can_edit: bool
+    available_actions: List[ActionOption]
+    missing_fields: List[str] = []
