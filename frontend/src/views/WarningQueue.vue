@@ -336,7 +336,7 @@ const refreshData = () => {
 }
 
 const goToDetail = (item) => {
-  router.push(`/applications/${item.code || item.id}`)
+  router.push(`/applications/${item.id}`)
 }
 
 const handleRemind = (item) => {
@@ -366,7 +366,7 @@ const handleOverdueProcess = (item) => {
     }
   ).then(({ value }) => {
     ElMessage.success('时限问题处理记录已提交，校长将收到通知')
-    router.push(`/applications/${item.code || item.id}`)
+    router.push(`/applications/${item.id}`)
   }).catch(() => {})
 }
 

@@ -312,7 +312,7 @@ import {
 import {
   getApplicationList,
   createApplication,
-  batchProcess,
+  updateApplicationStatus,
   batchAdvanceOverdue,
   exportApplications
 } from '@/api/applications'
@@ -546,26 +546,31 @@ const handleBatchAccept = async () => {
   if (selectedCount.value === 0) return
   batchLoading.value = true
   try {
-    const ids = selectedRows.value.map(r => r.id)
-    const operatorId = userStore.currentUser?.id || 2
-    const res = await batchProcess({
-      ids,
-      operatorData: {
-        status: 'accepted',
-        version: 1,
-        remark: '批量接单'
-      },
-      operatorId
-    })
-    const result = res.data || res.result || res
-    const successList = result.success || []
-    const failedList = result.failed || []
-    if (successList.length > 0) ElMessage.success(`成功 ${successList.length} 条`)
-    if (failedList.length > 0) {
-      failedList.slice(0, 3).forEach(f => {
-        ElMessage.error(`#${f.id || f.code} 失败：[${f.errorCategory}] ${f.errorMessage}`)
-      })
-      if (failedList.length > 3) ElMessage.warning(`...还有 ${failedList.length - 3} 条失败`)
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    let successCount = 0
+    let failCount = 0
+    const failMessages = []
+    for (const row of selectedRows.value) {
+      try {
+        await updateApplicationStatus(row.id, {
+          status: 'accepted',
+          operatorId,
+          version: row.version || 1,
+          remark: '批量接单'
+        })
+        successCount++
+      } catch (err) {
+        failCount++
+        const msg = err?.response?.data?.message || err?.message || '未知错误'
+        const category = err?.response?.data?.category || 'status'
+        failMessages.push(`${row.code}: [${category}] ${msg}`)
+      }
+    }
+    if (successCount > 0) ElMessage.success(`成功接单 ${successCount} 条`)
+    if (failCount > 0) {
+      failMessages.slice(0, 3).forEach(m => ElMessage.error(m))
+      if (failMessages.length > 3) ElMessage.warning(`...还有 ${failMessages.length - 3} 条失败`)
     }
     handleClearSelection()
     fetchList()
@@ -592,24 +597,32 @@ const handleBatchReturn = async () => {
       }
     )
     batchLoading.value = true
-    const ids = selectedRows.value.map(r => r.id)
-    const operatorId = userStore.currentUser?.id || 2
-    const res = await batchProcess({
-      ids,
-      operatorData: {
-        status: 'returned',
-        remark: reason
-      },
-      operatorId
-    })
-    const result = res.data || res.result || res
-    const successList = result.success || []
-    const failedList = result.failed || []
-    if (successList.length > 0) ElMessage.success(`成功退回 ${successList.length} 条`)
-    if (failedList.length > 0) {
-      failedList.slice(0, 3).forEach(f => {
-        ElMessage.error(`#${f.id || f.code} 失败：[${f.errorCategory}] ${f.errorMessage}`)
-      })
+    const operatorId = userStore.currentUser?.id
+    if (!operatorId) { ElMessage.error('未获取到登录用户'); return }
+    let successCount = 0
+    let failCount = 0
+    const failMessages = []
+    for (const row of selectedRows.value) {
+      try {
+        await updateApplicationStatus(row.id, {
+          status: 'returned',
+          operatorId,
+          version: row.version || 1,
+          remark: reason,
+          exceptionType: 'status'
+        })
+        successCount++
+      } catch (err) {
+        failCount++
+        const msg = err?.response?.data?.message || err?.message || '未知错误'
+        const category = err?.response?.data?.category || 'status'
+        failMessages.push(`${row.code}: [${category}] ${msg}`)
+      }
+    }
+    if (successCount > 0) ElMessage.success(`成功退回 ${successCount} 条`)
+    if (failCount > 0) {
+      failMessages.slice(0, 3).forEach(m => ElMessage.error(m))
+      if (failMessages.length > 3) ElMessage.warning(`...还有 ${failMessages.length - 3} 条失败`)
     }
     handleClearSelection()
     fetchList()

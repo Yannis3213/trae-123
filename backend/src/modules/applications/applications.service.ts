@@ -771,6 +771,7 @@ export class ApplicationsService {
   async batchProcess(
     idList: number[],
     dto: ChangeStatusDto,
+    items?: Array<{ id: number; version: number }>,
   ) {
     const batchId = Date.now();
     const success: Array<{ id: number; code: string; message: string; status?: string; version?: number }> = [];
@@ -778,17 +779,15 @@ export class ApplicationsService {
 
     for (const id of idList) {
       try {
-        const app = await this.applicationsRepository.findOne({ where: { id } });
-        if (!app) {
-          failed.push({
-            id,
-            errorCategory: 'status',
-            errorMessage: '申请不存在',
-          });
-          continue;
+        const perItemDto = { ...dto };
+        if (items && items.length > 0) {
+          const itemVersion = items.find(it => it.id === id);
+          if (itemVersion) {
+            perItemDto.version = itemVersion.version;
+          }
         }
 
-        const result = await this.changeStatus(id, dto);
+        const result = await this.changeStatus(id, perItemDto);
 
         const processRecord = this.processRecordsRepository.create({
           applicationId: id,
@@ -808,8 +807,8 @@ export class ApplicationsService {
 
         success.push({
           id,
-          code: 'SUCCESS',
-          message: `申请 ${result.code} 状态变更成功`,
+          code: result.code || 'SUCCESS',
+          message: `申请 ${result.code || id} 状态变更成功`,
           status: result.status,
           version: result.version,
         });
@@ -848,9 +847,15 @@ export class ApplicationsService {
           errorMessage = error.message;
         }
 
+        let appCode: string | undefined;
+        try {
+          const app = await this.applicationsRepository.findOne({ where: { id } });
+          appCode = app?.code;
+        } catch {}
+
         failed.push({
           id,
-          code: 'FAILED',
+          code: appCode,
           errorCategory,
           errorMessage,
           detail,
@@ -883,7 +888,7 @@ export class ApplicationsService {
       const days = this.getDaysOverdue(app.deadline);
       return {
         id: app.id,
-        code: 'BLOCKED',
+        code: app.code,
         status: app.status,
         assigneeName: app.assignee ? app.assignee.name : '未指派',
         daysOverdue: days,

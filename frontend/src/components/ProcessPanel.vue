@@ -70,7 +70,7 @@
           <template #label>
             <el-icon><CircleCheck /></el-icon>
             <span>过程核验</span>
-            <el-badge v-if="!application.verified" value="待核验" type="warning" class="tab-badge" />
+            <el-badge v-if="!['verified','archived'].includes(application.status)" value="待核验" type="warning" class="tab-badge" />
           </template>
           <div class="tab-content">
             <div class="verify-section">
@@ -144,7 +144,7 @@
                   教务老师 张老师 创建申请
                 </el-timeline-item>
                 <el-timeline-item
-                  v-if="application.verified"
+                  v-if="['verified','archived'].includes(application.status)"
                   timestamp="2024-06-11 10:15:00"
                   placement="top"
                   type="success"
@@ -153,7 +153,7 @@
                   班主任 刘老师 核验通过
                 </el-timeline-item>
                 <el-timeline-item
-                  v-if="application.parentConfirmed"
+                  v-if="application.parentConfirm"
                   timestamp="2024-06-11 18:30:00"
                   placement="top"
                   type="success"
@@ -204,9 +204,10 @@ const userStore = useUserStore()
 const activeTab = ref('register')
 
 const currentStep = computed(() => {
-  if (props.application.status === 'archived') return 3
-  if (props.application.status === 'verified' || props.application.verified) return 2
-  if (['pending', 'processing', 'pending_submit'].includes(props.application.status)) return 1
+  const s = props.application.status
+  if (s === 'archived') return 3
+  if (s === 'verified') return 2
+  if (['pending_submit', 'pending_accept', 'accepted', 'returned'].includes(s)) return 1
   return 0
 })
 
@@ -216,21 +217,21 @@ watch(currentStep, (step) => {
 })
 
 const verifyData = reactive({
-  teacherVerified: !!props.application.verified,
-  parentConfirmed: !!props.application.parentConfirmed,
+  teacherVerified: ['verified','archived'].includes(props.application.status),
+  parentConfirmed: !!props.application.parentConfirm,
   remark: ''
 })
 
 watch(
   () => props.application,
   (val) => {
-    verifyData.teacherVerified = !!val.verified
-    verifyData.parentConfirmed = !!val.parentConfirmed
+    verifyData.teacherVerified = ['verified','archived'].includes(val.status)
+    verifyData.parentConfirmed = !!val.parentConfirm
   },
   { deep: true }
 )
 
-const canVerify = computed(() => userStore.currentRole === ROLE_TYPES.HEAD_TEACHER)
+const canVerify = computed(() => userStore.currentRole === ROLE_TYPES.CLASS_TEACHER)
 const canArchive = computed(() => userStore.currentRole === ROLE_TYPES.PRINCIPAL)
 
 const handleVerifyPass = () => {

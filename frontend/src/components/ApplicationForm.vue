@@ -124,22 +124,16 @@
         <el-col :span="8">
           <el-form-item label="班主任" prop="assigneeId">
             <el-select v-model="form.assigneeId" placeholder="选择班主任" style="width: 100%">
-              <el-option label="张老师" value="张老师" />
-              <el-option label="李老师" value="李老师" />
-              <el-option label="王老师" value="王老师" />
-              <el-option label="赵老师" value="赵老师" />
+              <el-option
+                v-for="item in teacherOptions"
+                :key="item.id || item.value"
+                :label="item.name || item.label"
+                :value="item.id || item.value"
+              />
             </el-select>
           </el-form-item>
         </el-col>
-        <el-col :span="8">
-          <el-form-item label="班主任">
-            <el-select v-model="form.headTeacher" placeholder="选择班主任" style="width: 100%">
-              <el-option label="刘老师" value="刘老师" />
-              <el-option label="陈老师" value="陈老师" />
-              <el-option label="周老师" value="周老师" />
-            </el-select>
-          </el-form-item>
-        </el-col>
+
       </el-row>
     </el-form>
 
@@ -165,6 +159,10 @@ const props = defineProps({
   editable: {
     type: Boolean,
     default: true
+  },
+  teacherOptions: {
+    type: Array,
+    default: () => []
   }
 })
 
@@ -186,8 +184,7 @@ const defaultForm = {
   makeupHours: 0,
   deadline: dayjs().add(7, 'day').format('YYYY-MM-DD'),
   reason: '',
-  assigneeId: '',
-  headTeacher: ''
+  assigneeId: ''
 }
 
 const form = reactive({ ...defaultForm })
@@ -227,7 +224,7 @@ const handleSaveDraft = async () => {
 const handleSubmit = async () => {
   try {
     await formRef.value?.validate()
-    emit('submit', { ...form, status: 'pending' })
+    emit('submit', { ...form, status: 'pending_accept' })
     ElMessage.success('申请已提交')
   } catch {
     ElMessage.warning('请完善必填信息')

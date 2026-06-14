@@ -10,6 +10,8 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery, ApiBody } from '@nestjs/swagger';
+import { IsOptional, IsArray, IsInt, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApplicationsService } from './applications.service';
 import { CreateApplicationDto } from './dto/create-application.dto';
 import { UpdateApplicationDto } from './dto/update-application.dto';
@@ -18,8 +20,26 @@ import { ChangeStatusDto } from './dto/change-status.dto';
 import { ApplicationStatus, ApplicationPriority } from '../../database/entities/makeup-application.entity';
 
 class BatchProcessDto {
-  idList: number[];
-  operatorData: ChangeStatusDto;
+  @IsOptional()
+  @IsArray()
+  idList?: number[];
+
+  @IsOptional()
+  @IsArray()
+  ids?: number[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ChangeStatusDto)
+  operatorData?: ChangeStatusDto;
+
+  @IsOptional()
+  @IsInt()
+  operatorId?: number;
+
+  @IsOptional()
+  @IsArray()
+  items?: Array<{ id: number; version: number }>;
 }
 
 @ApiTags('applications')
@@ -79,17 +99,21 @@ export class ApplicationsController {
     schema: {
       type: 'object',
       properties: {
-        idList: { type: 'array', items: { type: 'number' } },
-        operatorData: { $ref: '#/components/schemas/ChangeStatusDto' },
+        idList: { type: 'array', items: { type: 'number' }, description: '申请ID列表（与ids二选一）' },
+        ids: { type: 'array', items: { type: 'number' }, description: '申请ID列表（与idList二选一）' },
+        operatorData: { $ref: '#/components/schemas/ChangeStatusDto', description: '操作数据' },
+        operatorId: { type: 'number', description: '操作人ID（可替代operatorData中的operatorId）' },
+        items: { type: 'array', items: { type: 'object', properties: { id: { type: 'number' }, version: { type: 'number' } } }, description: '逐条版本号' },
       },
-      required: ['idList', 'operatorData'],
     },
   })
   batchProcess(@Body() body: BatchProcessDto) {
-    return this.applicationsService.batchProcess(
-      body.idList,
-      body.operatorData,
-    );
+    const idList = body.idList || body.ids || [];
+    let operatorData = body.operatorData || new ChangeStatusDto();
+    if (body.operatorId && !operatorData.operatorId) {
+      operatorData.operatorId = body.operatorId;
+    }
+    return this.applicationsService.batchProcess(idList, operatorData, body.items);
   }
 
   @Post('batch-advance-overdue')
