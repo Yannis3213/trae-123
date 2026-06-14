@@ -86,6 +86,7 @@ class BatchAction(BaseModel):
     application_ids: list[int]
     action: str
     comment: Optional[str] = None
+    versions: Optional[dict] = None
 
 
 class BatchResultItem(BaseModel):

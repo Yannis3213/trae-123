@@ -1,6 +1,6 @@
 import { json } from "@remix-run/node";
-import { useLoaderData, useOutletContext, useSearchParams, Link } from "@remix-run/react";
-import { useState } from "react";
+import { useLoaderData, useOutletContext, useSearchParams, Link, useRevalidator } from "@remix-run/react";
+import { useState, useEffect } from "react";
 import type { ApplicationDetail, User, VisaApplication } from "~/lib/types";
 import { STATUS_LABELS, ROLE_LABELS, PRIORITY_LABELS, MATERIAL_STATUS_LABELS, EXCEPTION_LABELS } from "~/lib/types";
 
@@ -24,10 +24,10 @@ export default function VisaDetail() {
   const { application } = useLoaderData<typeof loader>();
   const { currentUser } = useOutletContext<{ currentUser: User | null }>();
   const [searchParams] = useSearchParams();
+  const revalidator = useRevalidator();
   const [activeTab, setActiveTab] = useState<"materials" | "correction" | "tracking" | "records" | "exceptions">("materials");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
 
   const userId = currentUser?.id || 1;
 
@@ -35,6 +35,24 @@ export default function VisaDetail() {
     setError("");
     setSuccess("");
   };
+
+  const refreshAll = () => {
+    revalidator.revalidate();
+  };
+
+  useEffect(() => {
+    if (success) {
+      const t = setTimeout(() => setSuccess(""), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [success]);
+
+  useEffect(() => {
+    if (error) {
+      const t = setTimeout(() => setError(""), 5000);
+      return () => clearTimeout(t);
+    }
+  }, [error]);
 
   const handleTransition = async (targetStatus: string) => {
     clearMessages();
@@ -56,7 +74,7 @@ export default function VisaDetail() {
         setError(data.detail || "操作失败");
       } else {
         setSuccess(`状态已变更为: ${STATUS_LABELS[targetStatus] || targetStatus}`);
-        setRefreshKey((k) => k + 1);
+        refreshAll();
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -79,7 +97,7 @@ export default function VisaDetail() {
         setError(data.detail || "操作失败");
       } else {
         setSuccess("材料状态已更新");
-        setRefreshKey((k) => k + 1);
+        refreshAll();
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -107,7 +125,7 @@ export default function VisaDetail() {
       } else {
         setSuccess("备注已添加");
         form.reset();
-        setRefreshKey((k) => k + 1);
+        refreshAll();
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -136,7 +154,7 @@ export default function VisaDetail() {
       } else {
         setSuccess("异常已记录");
         form.reset();
-        setRefreshKey((k) => k + 1);
+        refreshAll();
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -165,7 +183,7 @@ export default function VisaDetail() {
       } else {
         setSuccess("补正请求已创建");
         form.reset();
-        setRefreshKey((k) => k + 1);
+        refreshAll();
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -195,7 +213,7 @@ export default function VisaDetail() {
         setError(data.detail || "更新递交跟踪失败");
       } else {
         setSuccess("递交跟踪已更新");
-        setRefreshKey((k) => k + 1);
+        refreshAll();
       }
     } catch (e: any) {
       setError(e.message || "请求失败");
@@ -232,7 +250,7 @@ export default function VisaDetail() {
   const availableActions = getAvailableActions();
 
   return (
-    <div key={refreshKey} className="space-y-6">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Link to={`/visa?user_id=${userId}`} className="text-blue-600 hover:text-blue-800 text-sm">
@@ -413,7 +431,7 @@ export default function VisaDetail() {
                     } else {
                       setSuccess("材料已添加");
                       form.reset();
-                      setRefreshKey((k) => k + 1);
+                      refreshAll();
                     }
                   } catch (e: any) { setError(e.message); }
                 }} className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">

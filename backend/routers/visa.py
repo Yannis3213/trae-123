@@ -6,8 +6,14 @@ from schemas import (
     CorrectionRequestCreate, SubmissionTrackingCreate, SubmissionTrackingUpdate,
     MaterialCreate, MaterialUpdate,
 )
-from constants import STATUS_FLOW, ROLE_ORDER, ROLE_DISPLAY, STATUS_DISPLAY
-from datetime import datetime
+from constants import STATUS_DISPLAY
+from utils import (
+    validate_and_prepare_transition,
+    write_processing_record,
+    write_audit_note,
+    write_exception_reason,
+    write_status_change,
+)
 
 router = APIRouter(prefix="/api/applications", tags=["visa_applications"])
 
@@ -19,46 +25,6 @@ def _current_user(user_id: int):
     if not row:
         raise HTTPException(status_code=404, detail="用户不存在")
     return dict(row)
-
-
-def _validate_transition(app, user, target_status, version):
-    errors = []
-    current_status = app["status"]
-    user_role = user["role"]
-
-    if app["version"] != version:
-        errors.append(f"版本冲突：当前版本为 {app['version']}，提交版本为 {version}")
-
-    if current_status not in STATUS_FLOW:
-        errors.append(f"当前状态 {current_status} 不允许任何操作")
-    elif user_role not in STATUS_FLOW.get(current_status, {}):
-        errors.append(f"权限问题：角色 {ROLE_DISPLAY.get(user_role, user_role)} 无权在状态 {STATUS_DISPLAY.get(current_status, current_status)} 下操作")
-    elif target_status not in STATUS_FLOW[current_status].get(user_role, []):
-        allowed = STATUS_FLOW[current_status].get(user_role, [])
-        errors.append(f"状态问题：当前状态 {STATUS_DISPLAY.get(current_status, current_status)} 下，{ROLE_DISPLAY.get(user_role, user_role)} 只能变更为 {[STATUS_DISPLAY.get(s, s) for s in allowed]}，不能变更为 {STATUS_DISPLAY.get(target_status, target_status)}")
-
-    if app["current_handler_id"] and app["current_handler_id"] != user["id"]:
-        if user_role not in STATUS_FLOW.get(current_status, {}):
-            errors.append(f"权限问题：当前处理人不是您（当前处理人ID: {app['current_handler_id']}）")
-
-    return errors
-
-
-def _check_required_materials(conn, application_id, visa_type):
-    from constants import REQUIRED_MATERIALS_BY_TYPE
-    required = REQUIRED_MATERIALS_BY_TYPE.get(visa_type, [])
-    if not required:
-        return []
-    materials = conn.execute(
-        "SELECT material_name, status FROM visa_materials WHERE application_id = ?",
-        (application_id,),
-    ).fetchall()
-    material_map = {m["material_name"]: m["status"] for m in materials}
-    missing = []
-    for req in required:
-        if req not in material_map or material_map[req] in ("pending", "rejected"):
-            missing.append(req)
-    return missing
 
 
 @router.get("", response_model=list[ApplicationOut])
@@ -108,10 +74,9 @@ def list_applications(
 def get_expiry_groups(user_id: int = Query(...)):
     conn = get_db()
     try:
+        from datetime import datetime, timedelta
         now_str = datetime.now().strftime("%Y-%m-%d")
-        approaching = (datetime.now().replace(hour=0, minute=0, second=0, microsecond=0))
-        from datetime import timedelta
-        approaching_str = (approaching + timedelta(days=3)).strftime("%Y-%m-%d")
+        approaching_str = (datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=3)).strftime("%Y-%m-%d")
 
         normal = conn.execute(
             "SELECT * FROM visa_applications WHERE deadline > ? AND status NOT IN ('archived') ORDER BY deadline ASC",
@@ -210,12 +175,11 @@ def create_application(data: ApplicationCreate, user_id: int = Query(...)):
                 (app_id, mat.material_type, mat.material_name),
             )
 
-        conn.execute(
-            """INSERT INTO processing_records
-            (application_id, action, from_status, to_status, operator_id, operator_role, comment)
-            VALUES (?, '创建申请', NULL, 'draft', ?, 'scheduler', ?)""",
-            (app_id, user["id"], f"新建{data.destination_country or ''}{data.visa_type or ''}签证申请"),
+        write_processing_record(
+            conn, app_id, "创建申请", None, "draft", user,
+            f"新建{data.destination_country or ''}{data.visa_type or ''}签证申请"
         )
+        write_audit_note(conn, app_id, user, f"创建签证申请 #{app_id}：{data.applicant_name} {data.destination_country}", "decision")
 
         conn.commit()
         row = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
@@ -234,86 +198,26 @@ def transition_status(app_id: int, data: StatusTransition, user_id: int = Query(
             raise HTTPException(status_code=404, detail="签证申请不存在")
         app_dict = dict(app)
 
-        errors = _validate_transition(app_dict, user, data.target_status, data.version)
-        if errors:
-            raise HTTPException(status_code=400, detail="；".join(errors))
+        result = validate_and_prepare_transition(conn, app_dict, user, data.target_status, data.version)
+        if not result["ok"]:
+            raise HTTPException(status_code=400, detail="；".join(result["errors"]))
 
-        if data.target_status in ("pending_verification", "verification_passed") and data.target_status != "returned_for_correction":
-            missing = _check_required_materials(conn, app_id, app_dict.get("visa_type"))
-            if missing and data.target_status == "verification_passed":
-                for mat_name in missing:
-                    conn.execute(
-                        """INSERT INTO exception_reasons
-                        (application_id, category, reason, detail, created_by, created_at, resolved)
-                        VALUES (?, 'material', '缺少必要材料', ?, ?, ?, 0)""",
-                        (app_id, f"缺少材料: {mat_name}", mat_name, user["id"], datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-                    )
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"材料问题：缺少必要材料 {missing}，无法通过核验",
-                )
+        write_status_change(conn, app_id, data.target_status, result["next_handler_role"], result["next_handler_id"])
 
-        next_handler_role = None
-        next_handler_id = None
-        if data.target_status == "pending_verification":
-            next_handler_role = "guide_supervisor"
-            next_handler_id = conn.execute(
-                "SELECT id FROM users WHERE role = 'guide_supervisor' LIMIT 1"
-            ).fetchone()
-            next_handler_id = next_handler_id["id"] if next_handler_id else None
-        elif data.target_status == "pending_review":
-            next_handler_role = "ops_manager"
-            next_handler_id = conn.execute(
-                "SELECT id FROM users WHERE role = 'ops_manager' LIMIT 1"
-            ).fetchone()
-            next_handler_id = next_handler_id["id"] if next_handler_id else None
-        elif data.target_status == "returned_for_correction":
-            next_handler_role = "scheduler"
-            next_handler_id = app_dict["created_by"]
-        elif data.target_status == "archived":
-            next_handler_role = None
-            next_handler_id = None
-        elif data.target_status in ("draft", "submitted"):
-            next_handler_role = "scheduler"
-            next_handler_id = app_dict["created_by"]
-        elif data.target_status in ("verification_failed", "review_rejected"):
-            next_handler_role = user["role"]
-            next_handler_id = user["id"]
-
-        conn.execute(
-            """UPDATE visa_applications
-            SET status = ?, current_handler_role = ?, current_handler_id = ?,
-                version = version + 1, updated_at = datetime('now', 'localtime')
-            WHERE id = ?""",
-            (data.target_status, next_handler_role, next_handler_id, app_id),
+        write_processing_record(
+            conn, app_id, result["action_label"],
+            app_dict["status"], data.target_status, user, data.comment
         )
-
-        action_map = {
-            "submitted": "提交申请",
-            "pending_verification": "开始核验",
-            "verification_passed": "核验通过",
-            "verification_failed": "核验失败",
-            "pending_review": "开始复核",
-            "review_passed": "复核通过",
-            "review_rejected": "复核驳回",
-            "archived": "归档",
-            "returned_for_correction": "退回补正",
-        }
-
-        conn.execute(
-            """INSERT INTO processing_records
-            (application_id, action, from_status, to_status, operator_id, operator_role, comment)
-            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (app_id, action_map.get(data.target_status, data.target_status),
-             app_dict["status"], data.target_status, user["id"], user["role"], data.comment),
+        write_audit_note(
+            conn, app_id, user,
+            f"{STATUS_DISPLAY.get(app_dict['status'], app_dict['status'])} → {STATUS_DISPLAY.get(data.target_status, data.target_status)}：{data.comment or '无备注'}",
+            "decision"
         )
 
         if data.target_status == "returned_for_correction":
-            conn.execute(
-                """INSERT INTO exception_reasons
-                (application_id, category, reason, detail, created_by, created_at, resolved)
-                VALUES (?, 'status', '退回补正', ?, ?, ?, 0)""",
-                (app_id, data.comment or "需要补正", user["id"], datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            write_exception_reason(
+                conn, app_id, user, "status", "退回补正",
+                data.comment or "需要补正材料或信息"
             )
 
         conn.commit()
@@ -330,6 +234,7 @@ def add_material(app_id: int, data: MaterialCreate, user_id: int = Query(...)):
         app = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
         if not app:
             raise HTTPException(status_code=404, detail="签证申请不存在")
+        from datetime import datetime
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         cursor = conn.execute(
             """INSERT INTO visa_materials
@@ -337,8 +242,20 @@ def add_material(app_id: int, data: MaterialCreate, user_id: int = Query(...)):
             VALUES (?, ?, ?, 'uploaded', ?)""",
             (app_id, data.material_type, data.material_name, now_str),
         )
+        mat_id = cursor.lastrowid
+
+        write_processing_record(
+            conn, app_id, "添加材料", app["status"], app["status"], user,
+            f"添加材料：{data.material_type} - {data.material_name}"
+        )
+        write_audit_note(
+            conn, app_id, user,
+            f"新增材料：{data.material_type}/{data.material_name}",
+            "general"
+        )
+
         conn.commit()
-        return {"id": cursor.lastrowid, "success": True}
+        return {"id": mat_id, "success": True}
     finally:
         conn.close()
 
@@ -355,9 +272,16 @@ def update_material(app_id: int, material_id: int, data: MaterialUpdate, user_id
         if not mat:
             raise HTTPException(status_code=404, detail="材料不存在")
 
+        app = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
+        if not app:
+            raise HTTPException(status_code=404, detail="签证申请不存在")
+
+        from datetime import datetime
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        old_status = mat["status"]
         sets = []
         params = []
+
         if data.status is not None:
             if data.status == "verified" and user["role"] not in ("guide_supervisor", "ops_manager"):
                 raise HTTPException(status_code=403, detail="权限问题：只有导游主管和运营负责人可以核验材料")
@@ -380,6 +304,27 @@ def update_material(app_id: int, material_id: int, data: MaterialUpdate, user_id
                 f"UPDATE visa_materials SET {', '.join(sets)} WHERE id = ?",
                 params,
             )
+
+            action_text = "更新材料"
+            if data.status and old_status != data.status:
+                status_label = {"uploaded": "已上传", "verified": "核验通过", "rejected": "核验驳回", "pending": "待上传"}
+                action_text = f"材料状态变更：{status_label.get(old_status, old_status)} → {status_label.get(data.status, data.status)}"
+                if data.status == "rejected":
+                    write_exception_reason(
+                        conn, app_id, user, "material", "材料核验驳回",
+                        f"{mat['material_name']}：{data.remark or '不符合要求'}"
+                    )
+
+            write_processing_record(
+                conn, app_id, action_text, app["status"], app["status"], user,
+                f"{mat['material_name']}（{mat['material_type']}）"
+            )
+            write_audit_note(
+                conn, app_id, user,
+                f"材料变更：{mat['material_name']} {action_text}" + (f"（{data.remark}）" if data.remark else ""),
+                "general"
+            )
+
             conn.commit()
         return {"success": True}
     finally:
@@ -394,11 +339,10 @@ def add_audit_note(app_id: int, data: AuditNoteCreate, user_id: int = Query(...)
         app = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
         if not app:
             raise HTTPException(status_code=404, detail="签证申请不存在")
-        conn.execute(
-            """INSERT INTO audit_notes
-            (application_id, author_id, author_role, content, note_type)
-            VALUES (?, ?, ?, ?, ?)""",
-            (app_id, user["id"], user["role"], data.content, data.note_type),
+        write_audit_note(conn, app_id, user, data.content, data.note_type)
+        write_processing_record(
+            conn, app_id, "添加备注", app["status"], app["status"], user,
+            f"[{data.note_type}] {data.content}"
         )
         conn.commit()
         return {"success": True}
@@ -414,11 +358,15 @@ def add_exception(app_id: int, data: ExceptionReasonCreate, user_id: int = Query
         app = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
         if not app:
             raise HTTPException(status_code=404, detail="签证申请不存在")
-        conn.execute(
-            """INSERT INTO exception_reasons
-            (application_id, category, reason, detail, created_by)
-            VALUES (?, ?, ?, ?, ?)""",
-            (app_id, data.category, data.reason, data.detail, user["id"]),
+        write_exception_reason(conn, app_id, user, data.category, data.reason, data.detail)
+        write_processing_record(
+            conn, app_id, "记录异常", app["status"], app["status"], user,
+            f"[{data.category}] {data.reason}：{data.detail or ''}"
+        )
+        write_audit_note(
+            conn, app_id, user,
+            f"异常记录：{data.reason}（{data.category}）{data.detail or ''}",
+            "exception"
         )
         conn.commit()
         return {"success": True}
@@ -440,6 +388,19 @@ def add_correction_request(app_id: int, data: CorrectionRequestCreate, user_id: 
             VALUES (?, ?, ?, ?, ?, 'pending', ?)""",
             (app_id, user["id"], user["role"], data.reason, data.required_materials, data.deadline),
         )
+        write_processing_record(
+            conn, app_id, "创建补正请求", app["status"], app["status"], user,
+            f"原因：{data.reason}；需补正：{data.required_materials}"
+        )
+        write_audit_note(
+            conn, app_id, user,
+            f"补正请求：{data.reason}，需补正材料 {data.required_materials}",
+            "correction"
+        )
+        write_exception_reason(
+            conn, app_id, user, "material", "资料需要补正",
+            f"{data.reason}；需补正：{data.required_materials}"
+        )
         conn.commit()
         return {"success": True}
     finally:
@@ -456,12 +417,24 @@ def create_submission_tracking(app_id: int, data: SubmissionTrackingCreate, user
         ).fetchone()
         if existing:
             raise HTTPException(status_code=400, detail="该申请已有递交跟踪记录，请使用更新接口")
+        app = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
+        if not app:
+            raise HTTPException(status_code=404, detail="签证申请不存在")
         conn.execute(
             """INSERT INTO submission_tracking
             (application_id, submission_channel, submission_date, tracking_no, expected_result_date, remark)
             VALUES (?, ?, ?, ?, ?, ?)""",
             (app_id, data.submission_channel, data.submission_date,
              data.tracking_no, data.expected_result_date, data.remark),
+        )
+        write_processing_record(
+            conn, app_id, "创建递交跟踪", app["status"], app["status"], user,
+            f"渠道：{data.submission_channel}，跟踪号：{data.tracking_no or '-'}"
+        )
+        write_audit_note(
+            conn, app_id, user,
+            f"递交跟踪创建：{data.submission_channel} {data.tracking_no or ''} {data.remark or ''}",
+            "general"
         )
         conn.commit()
         return {"success": True}
@@ -479,34 +452,52 @@ def update_submission_tracking(app_id: int, data: SubmissionTrackingUpdate, user
         ).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="递交跟踪记录不存在")
+        app = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()
         sets = []
         params = []
-        if data.submission_channel is not None:
+        changes = []
+        if data.submission_channel is not None and data.submission_channel != existing["submission_channel"]:
             sets.append("submission_channel = ?")
             params.append(data.submission_channel)
-        if data.submission_date is not None:
+            changes.append(f"渠道变更为 {data.submission_channel}")
+        if data.submission_date is not None and data.submission_date != existing["submission_date"]:
             sets.append("submission_date = ?")
             params.append(data.submission_date)
-        if data.tracking_no is not None:
+            changes.append(f"递交日期变更为 {data.submission_date}")
+        if data.tracking_no is not None and data.tracking_no != existing["tracking_no"]:
             sets.append("tracking_no = ?")
             params.append(data.tracking_no)
-        if data.expected_result_date is not None:
+            changes.append(f"跟踪号变更为 {data.tracking_no}")
+        if data.expected_result_date is not None and data.expected_result_date != existing["expected_result_date"]:
             sets.append("expected_result_date = ?")
             params.append(data.expected_result_date)
-        if data.actual_result_date is not None:
+            changes.append(f"预计出签日期变更为 {data.expected_result_date}")
+        if data.actual_result_date is not None and data.actual_result_date != existing["actual_result_date"]:
             sets.append("actual_result_date = ?")
             params.append(data.actual_result_date)
-        if data.result_status is not None:
+            changes.append(f"实际出签日期变更为 {data.actual_result_date}")
+        if data.result_status is not None and data.result_status != existing["result_status"]:
             sets.append("result_status = ?")
             params.append(data.result_status)
-        if data.remark is not None:
+            changes.append(f"结果状态变更为 {data.result_status}")
+        if data.remark is not None and data.remark != existing["remark"]:
             sets.append("remark = ?")
             params.append(data.remark)
+            changes.append(f"备注：{data.remark}")
         if sets:
             params.append(app_id)
             conn.execute(
                 f"UPDATE submission_tracking SET {', '.join(sets)} WHERE application_id = ?",
                 params,
+            )
+            write_processing_record(
+                conn, app_id, "更新递交跟踪", app["status"], app["status"], user,
+                "；".join(changes)
+            )
+            write_audit_note(
+                conn, app_id, user,
+                f"递交跟踪更新：{'；'.join(changes)}",
+                "general"
             )
             conn.commit()
         return {"success": True}
@@ -534,7 +525,7 @@ def update_application(app_id: int, data: dict, user_id: int = Query(...)):
         if data.get("version") != app_dict["version"]:
             raise HTTPException(
                 status_code=409,
-                detail=f"版本冲突：当前版本为 {app_dict['version']}，提交版本为 {data.get('version')}"
+                detail=f"状态问题：版本冲突，当前版本为 {app_dict['version']}，提交版本为 {data.get('version')}"
             )
 
         allowed_fields = [
@@ -543,10 +534,12 @@ def update_application(app_id: int, data: dict, user_id: int = Query(...)):
         ]
         sets = []
         params = []
+        changed = []
         for field in allowed_fields:
-            if field in data and data[field] is not None:
+            if field in data and data[field] is not None and data[field] != app_dict.get(field):
                 sets.append(f"{field} = ?")
                 params.append(data[field])
+                changed.append(f"{field}: {app_dict.get(field)} → {data[field]}")
         if sets:
             sets.append("version = version + 1")
             sets.append("updated_at = datetime('now', 'localtime')")
@@ -554,6 +547,15 @@ def update_application(app_id: int, data: dict, user_id: int = Query(...)):
             conn.execute(
                 f"UPDATE visa_applications SET {', '.join(sets)} WHERE id = ?",
                 params,
+            )
+            write_processing_record(
+                conn, app_id, "修改申请信息", app_dict["status"], app_dict["status"], user,
+                "；".join(changed)
+            )
+            write_audit_note(
+                conn, app_id, user,
+                f"申请信息修改：{'；'.join(changed)}",
+                "general"
             )
             conn.commit()
         row = conn.execute("SELECT * FROM visa_applications WHERE id = ?", (app_id,)).fetchone()

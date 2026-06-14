@@ -1,7 +1,14 @@
 from fastapi import APIRouter, HTTPException, Query
 from database import get_db
 from schemas import BatchAction, BatchResult, BatchResultItem
-from constants import STATUS_FLOW, STATUS_DISPLAY, ROLE_DISPLAY
+from constants import STATUS_DISPLAY
+from utils import (
+    validate_and_prepare_transition,
+    write_processing_record,
+    write_audit_note,
+    write_exception_reason,
+    write_status_change,
+)
 from datetime import datetime
 
 router = APIRouter(prefix="/api/batch", tags=["batch"])
@@ -34,76 +41,38 @@ def batch_transition(data: BatchAction, user_id: int = Query(...)):
                     continue
 
                 app_dict = dict(app)
-                current_status = app_dict["status"]
-                user_role = user["role"]
+                version = data.versions.get(str(app_id)) if data.versions else app_dict["version"]
 
-                if current_status not in STATUS_FLOW:
+                result = validate_and_prepare_transition(
+                    conn, app_dict, user, data.action, version
+                )
+                if not result["ok"]:
                     results.append(BatchResultItem(
                         application_id=app_id, success=False,
-                        reason=f"状态问题：当前状态 {STATUS_DISPLAY.get(current_status, current_status)} 不允许操作"
+                        reason="；".join(result["errors"])
                     ))
                     continue
 
-                if user_role not in STATUS_FLOW.get(current_status, {}):
-                    results.append(BatchResultItem(
-                        application_id=app_id, success=False,
-                        reason=f"权限问题：{ROLE_DISPLAY.get(user_role, user_role)} 无权在 {STATUS_DISPLAY.get(current_status, current_status)} 下操作"
-                    ))
-                    continue
-
-                allowed_targets = STATUS_FLOW[current_status].get(user_role, [])
-                if data.action not in allowed_targets:
-                    results.append(BatchResultItem(
-                        application_id=app_id, success=False,
-                        reason=f"状态问题：当前只能变更为 {[STATUS_DISPLAY.get(s, s) for s in allowed_targets]}，不能变更为 {STATUS_DISPLAY.get(data.action, data.action)}"
-                    ))
-                    continue
-
-                next_handler_role = None
-                next_handler_id = None
-                if data.action == "pending_verification":
-                    next_handler_role = "guide_supervisor"
-                    h = conn.execute(
-                        "SELECT id FROM users WHERE role = 'guide_supervisor' LIMIT 1"
-                    ).fetchone()
-                    next_handler_id = h["id"] if h else None
-                elif data.action == "pending_review":
-                    next_handler_role = "ops_manager"
-                    h = conn.execute(
-                        "SELECT id FROM users WHERE role = 'ops_manager' LIMIT 1"
-                    ).fetchone()
-                    next_handler_id = h["id"] if h else None
-                elif data.action == "returned_for_correction":
-                    next_handler_role = "scheduler"
-                    next_handler_id = app_dict["created_by"]
-
-                conn.execute(
-                    """UPDATE visa_applications
-                    SET status = ?, current_handler_role = ?, current_handler_id = ?,
-                        version = version + 1, updated_at = datetime('now', 'localtime')
-                    WHERE id = ?""",
-                    (data.action, next_handler_role, next_handler_id, app_id),
+                write_status_change(
+                    conn, app_id, data.action,
+                    result["next_handler_role"], result["next_handler_id"]
                 )
 
-                action_map = {
-                    "submitted": "提交申请",
-                    "pending_verification": "开始核验",
-                    "verification_passed": "核验通过",
-                    "verification_failed": "核验失败",
-                    "pending_review": "开始复核",
-                    "review_passed": "复核通过",
-                    "review_rejected": "复核驳回",
-                    "archived": "归档",
-                    "returned_for_correction": "退回补正",
-                }
-
-                conn.execute(
-                    """INSERT INTO processing_records
-                    (application_id, action, from_status, to_status, operator_id, operator_role, comment)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (app_id, f"批量-{action_map.get(data.action, data.action)}",
-                     current_status, data.action, user["id"], user["role"], data.comment),
+                write_processing_record(
+                    conn, app_id, f"批量-{result['action_label']}",
+                    app_dict["status"], data.action, user, data.comment
                 )
+                write_audit_note(
+                    conn, app_id, user,
+                    f"批量操作：{STATUS_DISPLAY.get(app_dict['status'], app_dict['status'])} → {STATUS_DISPLAY.get(data.action, data.action)}：{data.comment or '无备注'}",
+                    "decision"
+                )
+
+                if data.action == "returned_for_correction":
+                    write_exception_reason(
+                        conn, app_id, user, "status", "退回补正",
+                        data.comment or "需要补正材料或信息"
+                    )
 
                 results.append(BatchResultItem(application_id=app_id, success=True))
             except Exception as e:
@@ -131,30 +100,36 @@ def batch_advance_overdue(user_id: int = Query(...)):
 
         for app in overdue_apps:
             app_dict = dict(app)
+            app_id = app_dict["id"]
             try:
-                user_role = user["role"]
-                current_status = app_dict["status"]
-                allowed = STATUS_FLOW.get(current_status, {}).get(user_role, [])
-                if not allowed:
-                    results.append(BatchResultItem(
-                        application_id=app_dict["id"], success=False,
-                        reason=f"权限问题：{ROLE_DISPLAY.get(user_role, user_role)} 无法推进状态 {STATUS_DISPLAY.get(current_status, current_status)} 的逾期申请"
-                    ))
-                    continue
+                handler = conn.execute(
+                    "SELECT display_name, role FROM users WHERE id = ?",
+                    (app_dict["current_handler_id"],)
+                ).fetchone()
+                handler_label = f"{handler['display_name']}（{handler['role']}）" if handler else "未知"
 
-                conn.execute(
-                    """INSERT INTO exception_reasons
-                    (application_id, category, reason, detail, created_by, resolved)
-                    VALUES (?, 'deadline', '逾期批量推进', ?, ?, 0)""",
-                    (app_dict["id"], f"申请已逾期，截止日期 {app_dict['deadline']}", user["id"]),
+                write_exception_reason(
+                    conn, app_id, user, "deadline", "申请逾期",
+                    f"截止日期 {app_dict['deadline']}，当前状态：{STATUS_DISPLAY.get(app_dict['status'], app_dict['status'])}，责任处理人：{handler_label}"
                 )
+                write_processing_record(
+                    conn, app_id, "标记逾期",
+                    app_dict["status"], app_dict["status"], user,
+                    f"截止日期 {app_dict['deadline']}，责任处理人：{handler_label}"
+                )
+                write_audit_note(
+                    conn, app_id, user,
+                    f"逾期标记：截止 {app_dict['deadline']} 已逾期，责任处理人 {handler_label}",
+                    "exception"
+                )
+
                 results.append(BatchResultItem(
-                    application_id=app_dict["id"], success=True,
-                    reason=f"已标记逾期，当前可操作: {[STATUS_DISPLAY.get(s, s) for s in allowed]}"
+                    application_id=app_id, success=True,
+                    reason=f"已标记逾期，责任处理人：{handler_label}"
                 ))
             except Exception as e:
                 results.append(BatchResultItem(
-                    application_id=app_dict["id"], success=False, reason=str(e)
+                    application_id=app_id, success=False, reason=str(e)
                 ))
 
         conn.commit()
