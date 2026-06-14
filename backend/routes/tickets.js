@@ -1,7 +1,9 @@
+import fs from 'fs'
+import path from 'path'
 import { db } from '../db.js'
+import { CONFIG, STATUS, ROLES, STATUS_FLOW, MODULE_KEYS, MODULE_LABELS, ROLE_LABELS, STATUS_LABELS } from '../config.js'
 import { authHook } from '../middleware/auth.js'
 import { genId, now, genTicketCode, checkModuleCompleteness, validateTicketAction } from '../utils.js'
-import { STATUS, ROLES, STATUS_FLOW, MODULE_KEYS, MODULE_LABELS, ROLE_LABELS, STATUS_LABELS } from '../config.js'
 
 export default async function (fastify) {
   fastify.addHook('preHandler', authHook)
@@ -147,9 +149,13 @@ export default async function (fastify) {
     let newHandler = payload.next_handler || null
 
     if (payload.action === 'pass' || payload.action === 'submit') {
+      if (ticket.status === STATUS.VERIFY_FAILED) {
+        newStatus = STATUS.PENDING_VERIFY
+      }
       if (flow.nextRole) {
         newRole = flow.nextRole
       }
+      newHandler = payload.next_handler || null
     } else if (payload.action === 'complete') {
       newStatus = STATUS.VERIFY_DONE
       newRole = null
@@ -214,6 +220,9 @@ export default async function (fastify) {
         let newHandler = next_handler || null
 
         if (action === 'pass' || action === 'submit') {
+          if (ticket.status === STATUS.VERIFY_FAILED) {
+            newStatus = STATUS.PENDING_VERIFY
+          }
           if (flow.nextRole) newRole = flow.nextRole
         } else if (action === 'complete') {
           newStatus = STATUS.VERIFY_DONE
@@ -237,7 +246,12 @@ export default async function (fastify) {
         tx()
         results.push({ id, code: ticket.code, success: true, reason: '' })
       } catch (e) {
-        results.push({ id, success: false, reason: e.message })
+        const safeTicket = ticket || { id, status: 'unknown', version: 0 }
+        db.prepare('INSERT INTO process_records (id, ticket_id, handler_id, handler_name, handler_role, from_status, to_status, action, opinion, is_exception, exception_reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+          genId('pr_'), id, user.id, user.name, user.role, safeTicket.status || 'unknown', safeTicket.status || 'unknown', 'batch_' + action,
+          opinion || null, 1, e.message, safeTicket.version || 0, now()
+        )
+        results.push({ id, code: safeTicket.code, success: false, reason: e.message })
       }
     }
 
@@ -250,5 +264,53 @@ export default async function (fastify) {
         results
       }
     }
+  })
+
+  fastify.get('/api/tickets/:id/attachments', async (request) => {
+    const { id } = request.params
+    const list = db.prepare('SELECT * FROM attachments WHERE ticket_id = ? ORDER BY uploaded_at DESC').all(id)
+    return { code: 0, data: { list } }
+  })
+
+  fastify.post('/api/tickets/:id/attachments', async (request, reply) => {
+    const { id } = request.params
+    const user = request.user
+    const ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id)
+    if (!ticket) return reply.code(404).send({ code: 404, message: '单据不存在' })
+
+    const parts = request.parts()
+    const saved = []
+    for await (const part of parts) {
+      if (part.file) {
+        const safeName = part.filename || 'attachment'
+        const ext = (safeName.split('.').pop() || '').toLowerCase()
+        const storedName = genId('att_') + (ext ? '.' + ext : '')
+        const filePath = path.join(CONFIG.UPLOAD_DIR, storedName)
+        const fileBuff = await part.toBuffer()
+        fs.writeFileSync(filePath, fileBuff)
+        const attId = genId('a_')
+        db.prepare('INSERT INTO attachments (id, ticket_id, module_key, file_name, file_path, file_size, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+          attId, id, null, safeName, filePath, fileBuff.length, user.id, now()
+        )
+        saved.push({ id: attId, file_name: safeName, file_size: fileBuff.length, uploaded_at: now() })
+      }
+    }
+    return { code: 0, data: { saved } }
+  })
+
+  fastify.get('/api/attachments/:id/download', async (request, reply) => {
+    const { id } = request.params
+    const authHeader = request.headers.authorization
+    const queryToken = (request.query as any)?.token
+    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.slice(7) : queryToken
+    const { verifyToken } = await import('../utils.js')
+    if (!token || !verifyToken(token)) {
+      return reply.code(401).send({ code: 401, message: '未登录或登录已过期' })
+    }
+    const att = db.prepare('SELECT * FROM attachments WHERE id = ?').get(id)
+    if (!att) return reply.code(404).send({ code: 404, message: '附件不存在' })
+    if (!fs.existsSync(att.file_path)) return reply.code(404).send({ code: 404, message: '文件已丢失' })
+    reply.header('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(att.file_name))
+    return fs.createReadStream(att.file_path)
   })
 }

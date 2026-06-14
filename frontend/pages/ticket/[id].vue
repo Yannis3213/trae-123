@@ -130,6 +130,36 @@
           </div>
           <div v-if="notes.length === 0" class="text-gray">暂无备注</div>
         </div>
+
+        <div class="card mb-20">
+          <div class="flex justify-between items-center mb-10">
+            <h3 style="margin: 0;">附件</h3>
+            <el-upload
+              :show-file-list="false"
+              :action="`/api/tickets/${ticket?.id}/attachments`"
+              :headers="uploadHeaders"
+              :on-success="onUploadSuccess"
+              :on-error="onUploadError"
+              multiple
+            >
+              <el-button size="small" type="primary" :disabled="!canEditModule">上传附件</el-button>
+            </el-upload>
+          </div>
+          <div v-if="!canEditModule" class="text-gray mb-10" style="font-size: 12px;">非当前处理角色仅可查看附件</div>
+          <el-table :data="attachments" size="small" border>
+            <el-table-column label="文件名" prop="file_name" show-overflow-tooltip />
+            <el-table-column label="大小" width="80">
+              <template #default="{ row }">{{ formatSize(row.file_size) }}</template>
+            </el-table-column>
+            <el-table-column label="上传时间" prop="uploaded_at" width="160" />
+            <el-table-column label="操作" width="80">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="downloadAttachment(row.id)">下载</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="attachments.length === 0" class="text-gray mt-10">暂无附件</div>
+        </div>
       </el-col>
     </el-row>
 
@@ -270,6 +300,37 @@ const addNote = async () => {
   } catch (e: any) {
     ElMessage.error(e.response?.data?.message || '保存失败')
   }
+}
+
+const uploadHeaders = computed(() => ({
+  Authorization: `Bearer ${localStorage.getItem('token') || ''}`
+}))
+
+const formatSize = (bytes: number) => {
+  if (!bytes) return '0B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let i = 0
+  let n = bytes
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++ }
+  return n.toFixed(n < 10 && i > 0 ? 1 : 0) + units[i]
+}
+
+const downloadAttachment = (attId: string) => {
+  const token = localStorage.getItem('token') || ''
+  window.open(`/api/attachments/${attId}/download?token=${token}`, '_blank')
+}
+
+const onUploadSuccess = (resp: any) => {
+  if (resp?.code === 0) {
+    ElMessage.success(`成功上传 ${resp.data.saved.length} 个文件`)
+    loadDetail()
+  } else {
+    ElMessage.error(resp?.message || '上传失败')
+  }
+}
+
+const onUploadError = (err: any) => {
+  ElMessage.error(err?.message || '上传失败')
 }
 
 onMounted(loadDetail)

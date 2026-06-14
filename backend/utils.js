@@ -52,7 +52,9 @@ export const validateTicketAction = (ticket, user, payload) => {
     return { ok: false, errors: ['需求跟踪单不存在'] }
   }
 
-  if (payload.version !== undefined && payload.version !== ticket.version) {
+  if (payload.version === undefined || payload.version === null || payload.version === '') {
+    errors.push('缺少必填参数：version（当前单据版本号）')
+  } else if (Number(payload.version) !== ticket.version) {
     errors.push(`版本冲突：当前版本 v${ticket.version}，提交版本 v${payload.version}`)
   }
 
@@ -62,6 +64,8 @@ export const validateTicketAction = (ticket, user, payload) => {
 
   if (ticket.current_handler && ticket.current_handler !== user.id) {
     errors.push('越权操作：该单据已分配给其他处理人')
+  } else if (!ticket.current_handler) {
+    ticket.current_handler = user.id
   }
 
   const flow = STATUS_FLOW[user.role]

@@ -46,13 +46,13 @@ export const MODULE_LABELS = {
 
 export const STATUS_FLOW = {
   [ROLES.CSM]: {
-    from: [STATUS.PENDING_VERIFY],
+    from: [STATUS.PENDING_VERIFY, STATUS.VERIFY_FAILED],
     to: STATUS.PENDING_VERIFY,
     nextRole: ROLES.CONSULTANT
   },
   [ROLES.CONSULTANT]: {
     from: [STATUS.PENDING_VERIFY, STATUS.VERIFY_FAILED],
-    to: null,
+    to: STATUS.PENDING_VERIFY,
     nextRole: ROLES.LEADER
   },
   [ROLES.LEADER]: {
