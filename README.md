@@ -4,22 +4,20 @@
 
 ## 技术栈
 
-- **前端**：SvelteKit（契约端口 31010）
-- **后端**：Python + Litestar（契约端口 81010）
+- **前端**：SvelteKit（开发端口 3101）
+- **后端**：Python + Litestar（监听端口 8101）
 - **数据库**：SQLite（项目内本地文件 `backend/rent_bill.db`）
 
 ## 端口契约
 
-由于 TCP 协议端口上限为 65535（16 位端口字段），契约端口 81010/31010 超出范围，启动时自动映射：
+| 组件 | 端口 | 配置文件 |
+|------|------|---------|
+| 后端 Litestar 监听 | **8101** | [backend/run.py](file:///Users/kuzhiluoya/Desktop/zqzl/yannis3213/trae-123-10/backend/run.py#L4) |
+| 前端 Vite Dev 端口 | **3101** | [frontend/vite.config.ts](file:///Users/kuzhiluoya/Desktop/zqzl/yannis3213/trae-123-10/frontend/vite.config.ts#L5) |
+| Vite 代理 → 后端 | **8101** | [frontend/vite.config.ts](file:///Users/kuzhiluoya/Desktop/zqzl/yannis3213/trae-123-10/frontend/vite.config.ts#L6-L24) |
+| CORS 白名单 | **3101** | [backend/app.py](file:///Users/kuzhiluoya/Desktop/zqzl/yannis3213/trae-123-10/backend/app.py#L15-L20) |
 
-| 组件 | 契约端口 | 实际监听端口 | 映射规则 |
-|------|---------|------------|---------|
-| 后端 Litestar | 81010 | 8101 | `run.py` 中 `map_port()` 取前 4 位 |
-| 前端 Vite Dev | 31010 | 3101 | `vite.config.ts` 中 `mapPort()` 取前 4 位 |
-| Vite 代理 → 后端 | 81010 | 8101 | 代理 target 自动使用映射后端口 |
-| CORS 白名单 | 31010 | 3101 + 31010 | `app.py` 同时允许两个来源 |
-
-启动时后端和前端均会打印映射日志，确认契约端口与实际端口的对应关系。
+前端所有 `/api` 请求通过 Vite 代理转发到后端 8101，CORS 白名单只允许来源端口 3101。
 
 ## 快速启动
 
@@ -33,9 +31,9 @@ pip install -r requirements.txt
 python run.py
 ```
 
-后端启动后监听 `http://0.0.0.0:8101`（契约端口 81010），首次启动自动初始化 SQLite 数据库并填充演示数据。
+后端启动后监听 `http://0.0.0.0:8101`，首次启动自动初始化 SQLite 数据库并填充演示数据。
 
-可通过环境变量覆盖契约端口：`BACKEND_PORT=81010 python run.py`
+可通过环境变量覆盖端口：`BACKEND_PORT=8101 python run.py`
 
 ### 2. 启动前端
 
@@ -45,7 +43,7 @@ npm install
 npm run dev
 ```
 
-前端启动后访问 `http://localhost:3101`（契约端口 31010），API 请求通过 Vite 代理转发到后端 8101 端口（契约端口 81010）。
+前端启动后访问 `http://localhost:3101`。
 
 ## SQLite 初始化
 
@@ -130,3 +128,5 @@ npm run dev
 | PUT | /api/bills/{id}/overdue-push | 逾期强制推进（记录处理记录和审计备注） |
 
 所有接口（除 login）需要在请求头中携带 `X-Current-User` 和 `X-Current-Role`。
+
+接口根地址：`http://127.0.0.1:8101`

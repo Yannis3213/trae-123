@@ -13,12 +13,7 @@ from routes import (
 
 
 cors_config = CORSConfig(
-    allow_origins=[
-        "http://localhost:31010",
-        "http://127.0.0.1:31010",
-        "http://localhost:3101",
-        "http://127.0.0.1:3101",
-    ],
+    allow_origins=["http://localhost:3101", "http://127.0.0.1:3101"],
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=True,
