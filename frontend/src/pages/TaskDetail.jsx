@@ -298,7 +298,7 @@ export default function TaskDetail({ id }) {
     await api.addEvidence({
       task_id: id,
       ...data,
-      version: detail.task.version,
+      version: detail.version,
     })
     loadDetail()
   }
@@ -308,7 +308,7 @@ export default function TaskDetail({ id }) {
       task_id: id,
       passed,
       remark,
-      version: detail.task.version,
+      version: detail.version,
     })
     loadDetail()
   }
@@ -318,13 +318,13 @@ export default function TaskDetail({ id }) {
       task_id: id,
       passed,
       remark,
-      version: detail.task.version,
+      version: detail.version,
     })
     loadDetail()
   }
 
   const handleResubmit = async () => {
-    await api.resubmitTask(id, detail.task.version)
+    await api.resubmitTask(id, detail.version)
     loadDetail()
   }
 

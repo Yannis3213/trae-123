@@ -52,10 +52,10 @@ def get_detail(role, task_id):
 
 def audit_task(role, task_id, version, pass_flag=True, note=""):
     headers = {"Authorization": f"Bearer {tokens[role]}"}
-    body = {"version": version, "passed": pass_flag, "remark": note}
-    r = requests.post(f"{BASE}/tasks/{task_id}/audit", json=body, headers=headers)
+    body = {"task_id": task_id, "version": version, "passed": pass_flag, "remark": note}
+    r = requests.post(f"{BASE}/tasks/audit", json=body, headers=headers)
     print(f"  审核响应状态: {r.status_code}")
-    print(f"  审核响应内容: {r.text[:200]}")
+    print(f"  审核响应内容: {r.text[:300]}")
     if r.status_code == 200:
         try:
             data = r.json()
@@ -92,8 +92,8 @@ def main():
     mgr_tasks = get_list("manager")
 
     print(f"\n📊 列表数量验证: clerk={len(clerk_tasks)}, supervisor={len(super_tasks)}, manager={len(mgr_tasks)}")
-    assert len(clerk_tasks) == 6, f"clerk 应该有 6 条，实际 {len(clerk_tasks)}"
-    assert len(super_tasks) == 4, f"supervisor 应该有 4 条，实际 {len(super_tasks)}"
+    assert len(clerk_tasks) == 7, f"clerk 应该有 7 条，实际 {len(clerk_tasks)}"
+    assert len(super_tasks) == 5, f"supervisor 应该有 5 条，实际 {len(super_tasks)}"
     assert len(mgr_tasks) == 1, f"manager 应该有 1 条，实际 {len(mgr_tasks)}"
     print("✅ 列表数量正确")
 

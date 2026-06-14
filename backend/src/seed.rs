@@ -71,6 +71,7 @@ pub async fn seed_demo_data(pool: &DbPool) -> Result<(), sqlx::Error> {
     seed_returned_task(pool, &clerk_id, &supervisor_id).await?;
     seed_near_due_task(pool, &clerk_id, &supervisor_id).await?;
     seed_reviewed_task(pool, &clerk_id, &supervisor_id, &manager_id).await?;
+    seed_resubmitted_task(pool, &clerk_id, &supervisor_id).await?;
 
     println!("演示数据初始化完成");
     Ok(())
@@ -637,6 +638,10 @@ async fn seed_reviewed_task(
 
     let rec1 = new_uuid();
     let rec2 = new_uuid();
+    let rec3 = new_uuid();
+    let rec4 = new_uuid();
+    let rec5 = new_uuid();
+    let rec6 = new_uuid();
 
     sqlx::query(
         r#"
@@ -656,12 +661,248 @@ async fn seed_reviewed_task(
         r#"
         INSERT INTO task_records
         (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
-        VALUES (?, ?, '主管审核通过', 'pending_review', 'reviewed', ?, '李主管（客房审核主管）', 'supervisor', '质检合格，证据齐全，通过审核', 6, ?)
+        VALUES (?, ?, '添加清扫证据', 'pending_review', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '上传套房清扫记录单', 2, ?)
         "#,
     )
     .bind(&rec2)
     .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加房态证据', 'pending_review', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '上传房态更新截图', 3, ?)
+        "#,
+    )
+    .bind(&rec3)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加质检证据', 'pending_review', 'pending_review', ?, '李主管（客房审核主管）', 'supervisor', '主管现场质检并上传报告', 4, ?)
+        "#,
+    )
+    .bind(&rec4)
+    .bind(&task_id)
     .bind(supervisor_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '主管预审', 'pending_review', 'pending_review', ?, '李主管（客房审核主管）', 'supervisor', '证据齐全，准备正式审核', 5, ?)
+        "#,
+    )
+    .bind(&rec5)
+    .bind(&task_id)
+    .bind(supervisor_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '主管审核通过', 'pending_review', 'reviewed', ?, '李主管（客房审核主管）', 'supervisor', '质检合格，证据齐全，通过审核，提交经理复核', 6, ?)
+        "#,
+    )
+    .bind(&rec6)
+    .bind(&task_id)
+    .bind(supervisor_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+async fn seed_resubmitted_task(
+    pool: &DbPool,
+    clerk_id: &str,
+    supervisor_id: &str,
+) -> Result<(), sqlx::Error> {
+    let task_id = new_uuid();
+    let now = Utc::now();
+    let deadline = (now + Duration::days(2)).to_rfc3339();
+
+    sqlx::query(
+        r#"
+        INSERT INTO room_tasks
+        (id, room_number, task_type, title, description, status, current_handler_role,
+         created_by, created_by_name, assigned_to, assigned_to_name, deadline, version,
+         has_cleaning_evidence, has_quality_evidence, has_status_evidence,
+         is_overdue, is_near_due, created_at, updated_at)
+        VALUES (?, '206', 'deep_clean', '商务套房深度清洁', '第一次审核因有异味被退回，补正后重新提交审核',
+                'pending_review', 'supervisor', ?, '王小丫（前厅登记员）', ?, '李主管（客房审核主管）', ?, 6, 1, 1, 1, 0, 0, ?, ?)
+        "#,
+    )
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(supervisor_id)
+    .bind(&deadline)
+    .bind(now.to_rfc3339())
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    let att1 = new_uuid();
+    let att2 = new_uuid();
+    let att3 = new_uuid();
+
+    sqlx::query(
+        r#"
+        INSERT INTO attachments (id, task_id, type, file_name, file_url, description, uploaded_by, uploaded_by_name, created_at)
+        VALUES (?, ?, 'cleaning', '套房深度清洁记录.jpg', '/att/206_clean.jpg', '首次清扫记录', ?, '王小丫（前厅登记员）', ?)
+        "#,
+    )
+    .bind(&att1)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO attachments (id, task_id, type, file_name, file_url, description, uploaded_by, uploaded_by_name, created_at)
+        VALUES (?, ?, 'status', '房态更新截图.png', '/att/206_status.png', '房态更新为VD', ?, '王小丫（前厅登记员）', ?)
+        "#,
+    )
+    .bind(&att2)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO attachments (id, task_id, type, file_name, file_url, description, uploaded_by, uploaded_by_name, created_at)
+        VALUES (?, ?, 'quality', '补正后质检报告.jpg', '/att/206_quality2.jpg', '补正后重新质检，异味已消除', ?, '王小丫（前厅登记员）', ?)
+        "#,
+    )
+    .bind(&att3)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    let ex_id = new_uuid();
+    sqlx::query(
+        r#"
+        INSERT INTO exception_reasons (id, task_id, type, reason, operator_id, operator_name, created_at)
+        VALUES (?, ?, 'returned', '房间有异味，质检不合格，请重新清洁并上传新的质检证据', ?, '李主管（客房审核主管）', ?)
+        "#,
+    )
+    .bind(&ex_id)
+    .bind(&task_id)
+    .bind(supervisor_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    let rec1 = new_uuid();
+    let rec2 = new_uuid();
+    let rec3 = new_uuid();
+    let rec4 = new_uuid();
+    let rec5 = new_uuid();
+    let rec6 = new_uuid();
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '创建任务', NULL, 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '创建商务套房深度清洁任务', 1, ?)
+        "#,
+    )
+    .bind(&rec1)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加清扫证据', 'pending_review', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '上传深度清洁记录单', 2, ?)
+        "#,
+    )
+    .bind(&rec2)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加房态证据', 'pending_review', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '上传房态更新截图', 3, ?)
+        "#,
+    )
+    .bind(&rec3)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '主管审核退回', 'pending_review', 'returned', ?, '李主管（客房审核主管）', 'supervisor', '房间有异味，质检不合格，退回补正', 4, ?)
+        "#,
+    )
+    .bind(&rec4)
+    .bind(&task_id)
+    .bind(supervisor_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '添加质检证据（补正）', 'returned', 'returned', ?, '王小丫（前厅登记员）', 'clerk', '重新清洁后上传质检报告，异味已消除', 5, ?)
+        "#,
+    )
+    .bind(&rec5)
+    .bind(&task_id)
+    .bind(clerk_id)
+    .bind(now.to_rfc3339())
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO task_records
+        (id, task_id, action, from_status, to_status, operator_id, operator_name, operator_role, remark, version_after, created_at)
+        VALUES (?, ?, '补正重提', 'returned', 'pending_review', ?, '王小丫（前厅登记员）', 'clerk', '补正完成，重新提交审核', 6, ?)
+        "#,
+    )
+    .bind(&rec6)
+    .bind(&task_id)
+    .bind(clerk_id)
     .bind(now.to_rfc3339())
     .execute(pool)
     .await?;
