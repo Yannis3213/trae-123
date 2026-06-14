@@ -4,7 +4,7 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use tokio::sync::Mutex;
+use std::sync::Mutex;
 use rusqlite::params;
 use serde_json::json;
 use uuid::Uuid;
@@ -637,6 +637,7 @@ pub async fn batch_import(
         let mut is_conflict = false;
         let mut success = true;
         let mut plan_id: Option<String> = None;
+        let mut wrote_proc_record = false;
 
         if item.plan_no.trim().is_empty() {
             success = false;
@@ -680,11 +681,13 @@ pub async fn batch_import(
                     )?;
                 } else {
                     plan_id = Some(existing_id.clone());
-                    let _updated_version: i32 = {
+                    let (original_status, original_version): (String, i32) = {
                         let mut stmt = tx.prepare(
-                            "SELECT version FROM media_plans WHERE id = ?1"
+                            "SELECT status, version FROM media_plans WHERE id = ?1"
                         )?;
-                        stmt.query_row(params![existing_id], |r| r.get::<_, i32>(0))?
+                        stmt.query_row(params![existing_id], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)?))
+                        })?
                     };
                     tx.execute(
                         "UPDATE media_plans SET
@@ -707,10 +710,10 @@ pub async fn batch_import(
                         ],
                     )?;
                     let proc_ov = create_processing_record(
-                        &existing_id, "import",
+                        &existing_id, "import_overwrite",
                         &req.operator_id, &req.operator_name, operator_role.as_str(),
-                        "", "draft", _updated_version + 1, None, None,
-                        Some(format!("批量导入-覆盖更新，批次号：{}", batch_no))
+                        &original_status, &original_status, original_version + 1, None, None,
+                        Some(format!("批量导入-覆盖更新（原v{}→v{}），批次号：{}", original_version, original_version + 1, batch_no))
                     );
                     tx.execute(
                         "INSERT INTO processing_records VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
@@ -722,12 +725,14 @@ pub async fn batch_import(
                             proc_ov.remark, proc_ov.processed_at
                         ],
                     )?;
+                    wrote_proc_record = true;
                     let audit_ov = create_audit_note(
                         &existing_id, &req.operator_id, &req.operator_name, operator_role.as_str(),
                         "batch_import",
                         format!(
-                            "批量导入覆盖更新（批次{}）：客户={}，品牌={}，活动={}",
-                            batch_no, item.client_name, item.brand_name, item.campaign_name
+                            "批量导入覆盖更新（批次{}，原v{}→v{}）：客户={}，品牌={}，活动={}，原状态={}",
+                            batch_no, original_version, original_version + 1,
+                            item.client_name, item.brand_name, item.campaign_name, original_status
                         ),
                         None
                     );
@@ -775,39 +780,41 @@ pub async fn batch_import(
         if success {
             success_count += 1;
             if let Some(ref pid) = plan_id {
-                let proc = create_processing_record(
-                    pid, "import",
-                    &req.operator_id, &req.operator_name, operator_role.as_str(),
-                    "", "draft", 1, None, None,
-                    Some(format!("批量导入，批次号：{}", batch_no))
-                );
-                tx.execute(
-                    "INSERT INTO processing_records VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-                    params![
-                        proc.id, proc.plan_id, proc.action, proc.action_display,
-                        proc.operator_id, proc.operator_name, proc.operator_role,
-                        proc.from_status, proc.to_status, proc.version,
-                        proc.correction_reason, proc.reject_opinion,
-                        proc.remark, proc.processed_at
-                    ],
-                )?;
-                let audit_ind = create_audit_note(
-                    pid, &req.operator_id, &req.operator_name, operator_role.as_str(),
-                    "import",
-                    format!(
-                        "批量导入单条（批次{}）：编号={}，客户={}，品牌={}",
-                        batch_no, item.plan_no, item.client_name, item.brand_name
-                    ),
-                    None
-                );
-                tx.execute(
-                    "INSERT INTO audit_notes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                    params![
-                        audit_ind.id, audit_ind.plan_id, audit_ind.operator_id, audit_ind.operator_name,
-                        audit_ind.operator_role, audit_ind.note_type, audit_ind.content,
-                        audit_ind.exception_type, audit_ind.created_at
-                    ],
-                )?;
+                if !wrote_proc_record {
+                    let proc = create_processing_record(
+                        pid, "import",
+                        &req.operator_id, &req.operator_name, operator_role.as_str(),
+                        "", "draft", 1, None, None,
+                        Some(format!("批量导入，批次号：{}", batch_no))
+                    );
+                    tx.execute(
+                        "INSERT INTO processing_records VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                        params![
+                            proc.id, proc.plan_id, proc.action, proc.action_display,
+                            proc.operator_id, proc.operator_name, proc.operator_role,
+                            proc.from_status, proc.to_status, proc.version,
+                            proc.correction_reason, proc.reject_opinion,
+                            proc.remark, proc.processed_at
+                        ],
+                    )?;
+                    let audit_ind = create_audit_note(
+                        pid, &req.operator_id, &req.operator_name, operator_role.as_str(),
+                        "import",
+                        format!(
+                            "批量导入单条（批次{}）：编号={}，客户={}，品牌={}",
+                            batch_no, item.plan_no, item.client_name, item.brand_name
+                        ),
+                        None
+                    );
+                    tx.execute(
+                        "INSERT INTO audit_notes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                        params![
+                            audit_ind.id, audit_ind.plan_id, audit_ind.operator_id, audit_ind.operator_name,
+                            audit_ind.operator_role, audit_ind.note_type, audit_ind.content,
+                            audit_ind.exception_type, audit_ind.created_at
+                        ],
+                    )?;
+                }
             }
         } else {
             fail_count += 1;
@@ -990,6 +997,7 @@ fn process_single_plan(
         }
     };
 
+    // ========= 阶段一：校验（在事务外，异常记录直接写库留痕） =========
     if let Err(e) = validate_permission_for_action(&plan, operator_role, &req.operator_id, &item.action) {
         let ex = create_exception_record(
             Some(&plan.id), Some(batch_id), &classify_exception(&e),
@@ -999,7 +1007,6 @@ fn process_single_plan(
         let _ = insert_exception_record_internal(conn, &ex);
         return (false, Some(e.to_string()), Some(e.error_type().to_string()), None);
     }
-
     if let Err(e) = validate_version(&plan, item.version) {
         let ex = create_exception_record(
             Some(&plan.id), Some(batch_id), &classify_exception(&e),
@@ -1009,7 +1016,6 @@ fn process_single_plan(
         let _ = insert_exception_record_internal(conn, &ex);
         return (false, Some(e.to_string()), Some(e.error_type().to_string()), None);
     }
-
     if let Err(e) = check_time_limit(&plan.time_limit) {
         let ex = create_exception_record(
             Some(&plan.id), Some(batch_id), &classify_exception(&e),
@@ -1019,7 +1025,6 @@ fn process_single_plan(
         let _ = insert_exception_record_internal(conn, &ex);
         return (false, Some(e.to_string()), Some(e.error_type().to_string()), None);
     }
-
     if let Err(e) = validate_batch_action_prerequisites(&item.correction_reason, &item.reject_opinion, &item.action) {
         let ex = create_exception_record(
             Some(&plan.id), Some(batch_id), &classify_exception(&e),
@@ -1029,7 +1034,6 @@ fn process_single_plan(
         let _ = insert_exception_record_internal(conn, &ex);
         return (false, Some(e.to_string()), Some(e.error_type().to_string()), None);
     }
-
     let has_evidence = item.evidence_descriptions.as_ref().map_or(false, |v| !v.is_empty());
     if let Err(e) = validate_evidence(&item.action, has_evidence, plan.evidence_required) {
         let ex = create_exception_record(
@@ -1059,16 +1063,25 @@ fn process_single_plan(
     let next_handler_id = target.handler_id;
     let next_handler_role = target.handler_role;
 
-    let evidence_sql_results: Vec<()> = item.evidence_descriptions
-        .as_ref()
-        .map(|evs| evs.iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(idx, desc)| {
+    // ========= 阶段二：事务原子执行（附件 + UPDATE plan + processing_record + audit_note） =========
+    let tx = match conn.unchecked_transaction() {
+        Ok(t) => t,
+        Err(e) => {
+            return (false, Some(format!("开启事务失败: {}", e)),
+                Some("database".to_string()), None);
+        }
+    };
+
+    let do_work = || -> rusqlite::Result<(bool, Option<String>)> {
+        // 2.1 写附件（在事务内，若后续 UPDATE 失败会自动回滚）
+        let ev_descs: Vec<String> = item.evidence_descriptions
+            .as_ref()
+            .map(|evs| evs.iter().filter(|s| !s.trim().is_empty()).cloned().collect())
+            .unwrap_or_default();
+        for (idx, desc) in ev_descs.iter().enumerate() {
             let att_id = Uuid::new_v4().to_string();
             let fname = format!("批量证据_{}.txt", idx + 1);
-            match conn.execute(
+            tx.execute(
                 "INSERT INTO attachments (
                     id, plan_id, file_name, file_type, file_size,
                     evidence_description, uploaded_by, uploaded_at
@@ -1078,67 +1091,78 @@ fn process_single_plan(
                     desc.len() as i64, desc, req.operator_id,
                     Utc::now().to_rfc3339()
                 ],
-            ) {
-                Ok(_) => Some(()),
-                Err(_) => None,
+            )?;
+        }
+
+        // 2.2 UPDATE 计划单（带版本乐观锁）
+        let update_count = tx.execute(
+            "UPDATE media_plans SET
+                status = ?1, version = ?2, current_handler = ?3, current_handler_role = ?4,
+                auditor_id = ?5, auditor_name = ?6, reviewer_id = ?7, reviewer_name = ?8,
+                correction_reason = ?9, reject_opinion = ?10, updated_at = ?11
+            WHERE id = ?12 AND version = ?13",
+            params![
+                next_status.as_str(),
+                new_version,
+                next_handler_id,
+                next_handler_role,
+                target.auditor_id.as_deref(),
+                target.auditor_name.as_deref(),
+                target.reviewer_id.as_deref(),
+                target.reviewer_name.as_deref(),
+                item.correction_reason.as_deref(),
+                item.reject_opinion.as_deref(),
+                Utc::now().to_rfc3339(),
+                plan.id,
+                item.version
+            ],
+        )?;
+
+        if update_count == 0 {
+            return Ok((false, Some("版本冲突".to_string())));
+        }
+
+        // 2.3 写处理记录
+        let proc = create_processing_record(
+            &plan.id, &item.action,
+            &req.operator_id, &req.operator_name, operator_role.as_str(),
+            &plan.status, next_status.as_str(), new_version,
+            item.correction_reason.clone(), item.reject_opinion.clone(),
+            item.remark.clone()
+        );
+        insert_processing_record_internal(&tx, &proc)?;
+
+        // 2.4 写审计备注
+        let audit = create_audit_note(
+            &plan.id, &req.operator_id, &req.operator_name, operator_role.as_str(),
+            "batch_process",
+            format!(
+                "批量处理：{} → {}，{}（批次）",
+                current_status.display_name(),
+                next_status.display_name(),
+                get_action_display(&item.action)
+            ),
+            None
+        );
+        insert_audit_note_internal(&tx, &audit)?;
+
+        Ok((true, None))
+    };
+
+    match do_work() {
+        Ok((true, _)) => {
+            if let Err(e) = tx.commit() {
+                return (false, Some(format!("提交事务失败: {}", e)),
+                    Some("database".to_string()), None);
             }
-        })
-        .collect();
-    let _ = evidence_sql_results;
-
-    let update_res = conn.execute(
-        "UPDATE media_plans SET
-            status = ?1, version = ?2, current_handler = ?3, current_handler_role = ?4,
-            auditor_id = ?5, auditor_name = ?6, reviewer_id = ?7, reviewer_name = ?8,
-            correction_reason = ?9, reject_opinion = ?10, updated_at = ?11
-        WHERE id = ?12 AND version = ?13",
-        params![
-            next_status.as_str(),
-            new_version,
-            next_handler_id,
-            next_handler_role,
-            target.auditor_id.as_deref(),
-            target.auditor_name.as_deref(),
-            target.reviewer_id.as_deref(),
-            target.reviewer_name.as_deref(),
-            item.correction_reason.as_deref(),
-            item.reject_opinion.as_deref(),
-            Utc::now().to_rfc3339(),
-            plan.id,
-            item.version
-        ],
-    );
-
-    match update_res {
-        Ok(1) => {
-            let proc = create_processing_record(
-                &plan.id, &item.action,
-                &req.operator_id, &req.operator_name, operator_role.as_str(),
-                &plan.status, next_status.as_str(), new_version,
-                item.correction_reason.clone(), item.reject_opinion.clone(),
-                item.remark.clone()
-            );
-            let _ = insert_processing_record_internal(conn, &proc);
-
-            let audit = create_audit_note(
-                &plan.id, &req.operator_id, &req.operator_name, operator_role.as_str(),
-                "batch_process",
-                format!(
-                    "批量处理：{} → {}，{}（批次）",
-                    current_status.display_name(),
-                    next_status.display_name(),
-                    get_action_display(&item.action)
-                ),
-                None
-            );
-            let _ = insert_audit_note_internal(conn, &audit);
-
             (true, None, None, Some(next_status.as_str().to_string()))
         }
-        Ok(0) => {
+        Ok((false, reason)) => {
+            let _ = tx.rollback();
             let ex = create_exception_record(
                 Some(&plan.id), Some(batch_id), &ExceptionType::Version,
-                format!("版本冲突，提交版本v{}与实际不一致", item.version),
+                format!("版本冲突，提交版本v{}与实际不一致；{}",
+                    item.version, reason.unwrap_or_default()),
                 &req.operator_id, &req.operator_name
             );
             let _ = insert_exception_record_internal(conn, &ex);
@@ -1146,6 +1170,7 @@ fn process_single_plan(
                 Some("version".to_string()), None)
         }
         Err(e) => {
+            let _ = tx.rollback();
             (false, Some(format!("数据库错误: {}", e)),
                 Some("database".to_string()), None)
         }

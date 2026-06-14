@@ -5,7 +5,7 @@ pub mod middleware;
 pub mod error;
 
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use std::sync::Mutex;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use axum::{

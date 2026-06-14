@@ -97,7 +97,7 @@
 	export { formatTime };
 </script>
 
-<sveltehead><title>媒介计划单登记 · 媒介计划单管理系统</title></sveltehead>
+<svelte:head><title>媒介计划单登记 · 媒介计划单管理系统</title></svelte:head>
 
 <Toast type={toastType} message={toastMsg} detail={toastDet} onClose={() => { toastMsg = ''; }} />
 

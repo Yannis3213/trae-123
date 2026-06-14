@@ -659,7 +659,9 @@
 											<td><span class="ex-tag">{e.exception_type_display}</span></td>
 											<td style="max-width:420px">{e.description}</td>
 											<td>{e.operator_name}</td>
-											<td>{e.resolved ? '已处理' : '<span class="unresolved">未处理</span>'}</td>
+											<td>
+											{#if e.resolved}已处理{:else}<span class="unresolved">未处理</span>{/if}
+										</td>
 											<td>{formatTime(e.created_at)}</td>
 										</tr>
 									{/each}

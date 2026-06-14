@@ -1,5 +1,4 @@
 use rusqlite::{params, Connection, OptionalExtension};
-use std::sync::MutexGuard;
 use uuid::Uuid;
 use chrono::Utc;
 use crate::models::*;
@@ -167,27 +166,27 @@ fn seed_sample_data(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub fn get_media_plan(conn: &MutexGuard<Connection>, id: &str) -> rusqlite::Result<Option<MediaPlan>> {
-    get_media_plan_ref(&**conn, id)
-}
-
-pub fn get_media_plan_ref(conn: &Connection, id: &str) -> rusqlite::Result<Option<MediaPlan>> {
+pub fn get_media_plan(conn: &Connection, id: &str) -> rusqlite::Result<Option<MediaPlan>> {
     let mut stmt = conn.prepare("SELECT * FROM media_plans WHERE id = ?1")?;
     let result = stmt.query_row(params![id], row_to_media_plan).optional()?;
     Ok(result)
 }
 
-pub fn get_media_plan_by_no(conn: &MutexGuard<Connection>, plan_no: &str) -> rusqlite::Result<Option<MediaPlan>> {
-    get_media_plan_by_no_ref(&**conn, plan_no)
-}
-
-pub fn get_media_plan_by_no_ref(conn: &Connection, plan_no: &str) -> rusqlite::Result<Option<MediaPlan>> {
+pub fn get_media_plan_by_no(conn: &Connection, plan_no: &str) -> rusqlite::Result<Option<MediaPlan>> {
     let mut stmt = conn.prepare("SELECT * FROM media_plans WHERE plan_no = ?1")?;
     let result = stmt.query_row(params![plan_no], row_to_media_plan).optional()?;
     Ok(result)
 }
 
-fn row_to_media_plan(row: &rusqlite::Row) -> rusqlite::Result<MediaPlan> {
+pub fn get_media_plan_ref(conn: &Connection, id: &str) -> rusqlite::Result<Option<MediaPlan>> {
+    get_media_plan(conn, id)
+}
+
+pub fn get_media_plan_by_no_ref(conn: &Connection, plan_no: &str) -> rusqlite::Result<Option<MediaPlan>> {
+    get_media_plan_by_no(conn, plan_no)
+}
+
+pub fn row_to_media_plan(row: &rusqlite::Row) -> rusqlite::Result<MediaPlan> {
     Ok(MediaPlan {
         id: row.get(0)?,
         plan_no: row.get(1)?,
@@ -217,7 +216,7 @@ fn row_to_media_plan(row: &rusqlite::Row) -> rusqlite::Result<MediaPlan> {
     })
 }
 
-pub fn insert_processing_record(conn: &MutexGuard<Connection>, record: &ProcessingRecord) -> rusqlite::Result<()> {
+pub fn insert_processing_record(conn: &Connection, record: &ProcessingRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO processing_records (
             id, plan_id, action, action_display, operator_id, operator_name, operator_role,
@@ -233,7 +232,7 @@ pub fn insert_processing_record(conn: &MutexGuard<Connection>, record: &Processi
     Ok(())
 }
 
-pub fn insert_audit_note(conn: &MutexGuard<Connection>, note: &AuditNote) -> rusqlite::Result<()> {
+pub fn insert_audit_note(conn: &Connection, note: &AuditNote) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO audit_notes (
             id, plan_id, operator_id, operator_name, operator_role, note_type, content, exception_type, created_at
@@ -246,7 +245,7 @@ pub fn insert_audit_note(conn: &MutexGuard<Connection>, note: &AuditNote) -> rus
     Ok(())
 }
 
-pub fn insert_exception_record(conn: &MutexGuard<Connection>, record: &ExceptionRecord) -> rusqlite::Result<()> {
+pub fn insert_exception_record(conn: &Connection, record: &ExceptionRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO exception_records (
             id, plan_id, batch_id, exception_type, exception_type_display, description,
@@ -261,7 +260,7 @@ pub fn insert_exception_record(conn: &MutexGuard<Connection>, record: &Exception
     Ok(())
 }
 
-pub fn insert_import_batch(conn: &MutexGuard<Connection>, batch: &ImportBatch) -> rusqlite::Result<()> {
+pub fn insert_import_batch(conn: &Connection, batch: &ImportBatch) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO import_batches (
             id, batch_no, source, total_count, success_count, fail_count,
@@ -275,7 +274,7 @@ pub fn insert_import_batch(conn: &MutexGuard<Connection>, batch: &ImportBatch) -
     Ok(())
 }
 
-pub fn insert_import_record(conn: &MutexGuard<Connection>, record: &ImportRecord) -> rusqlite::Result<()> {
+pub fn insert_import_record(conn: &Connection, record: &ImportRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO import_records (
             id, batch_id, row_no, plan_no, success, error_message, is_duplicate, is_conflict, plan_id
