@@ -15,16 +15,25 @@ import (
 )
 
 type CreateBillingChangeRequest struct {
-	StationName   string    `json:"station_name"`
-	ChargerNo     string    `json:"charger_no"`
-	ChangeType    string    `json:"change_type"`
-	OldRate       float64   `json:"old_rate"`
-	NewRate       float64   `json:"new_rate"`
-	EffectiveDate string    `json:"effective_date"`
-	Reason        string    `json:"reason"`
-	Remarks       string    `json:"remarks,omitempty"`
-	VerifyDays    int       `json:"verify_days"`
-	ReviewDays    int       `json:"review_days"`
+	StationName   string           `json:"station_name"`
+	ChargerNo     string           `json:"charger_no"`
+	ChangeType    string           `json:"change_type"`
+	OldRate       float64          `json:"old_rate"`
+	NewRate       float64          `json:"new_rate"`
+	EffectiveDate string           `json:"effective_date"`
+	Reason        string           `json:"reason"`
+	Remarks       string           `json:"remarks,omitempty"`
+	VerifyDays    int              `json:"verify_days"`
+	ReviewDays    int              `json:"review_days"`
+	Attachments   []AttachmentInput `json:"attachments,omitempty"`
+}
+
+type AttachmentInput struct {
+	FileName     string `json:"file_name"`
+	FileType     string `json:"file_type"`
+	FileSize     int64  `json:"file_size"`
+	EvidenceType string `json:"evidence_type"`
+	Description  string `json:"description"`
 }
 
 type VerifyRequest struct {
@@ -208,7 +217,7 @@ func CreateBillingChange(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	bc := models.BillingChange{
 		ID:                 uuid.NewString(),
-		OrderNo:            fmt.Sprintf("BC-%d-%04d", now.Year(), time.Now().Unix()%10000),
+		OrderNo:            fmt.Sprintf("BC-%d-%d", now.Year(), now.UnixNano()),
 		StationName:        req.StationName,
 		ChargerNo:          req.ChargerNo,
 		ChangeType:         req.ChangeType,
@@ -271,6 +280,21 @@ func CreateBillingChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, att := range req.Attachments {
+		_, err = tx.Exec(`
+			INSERT INTO attachments (
+				id, billing_change_id, file_name, file_type, file_size, evidence_type,
+				uploaded_by, uploaded_at, description
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, uuid.NewString(), bc.ID, att.FileName, att.FileType, att.FileSize, att.EvidenceType,
+			userID, now, att.Description)
+		if err != nil {
+			tx.Rollback()
+			http.Error(w, `{"error":"failed to save attachment"}`, http.StatusInternalServerError)
+			return
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		http.Error(w, `{"error":"failed to commit transaction"}`, http.StatusInternalServerError)
 		return
@@ -279,9 +303,30 @@ func CreateBillingChange(w http.ResponseWriter, r *http.Request) {
 	bc.CurrentHandlerName = getUserName(bc.CurrentHandler)
 	bc.CreatedByName = getUserName(bc.CreatedBy)
 
+	attachments := make([]models.Attachment, 0)
+	attachRows, _ := models.DB.Query(`
+		SELECT id, billing_change_id, file_name, file_type, file_size, evidence_type,
+		       uploaded_by, uploaded_at, COALESCE(description, '')
+		FROM attachments WHERE billing_change_id = ? ORDER BY uploaded_at ASC
+	`, bc.ID)
+	if attachRows != nil {
+		for attachRows.Next() {
+			var a models.Attachment
+			_ = attachRows.Scan(&a.ID, &a.BillingChangeID, &a.FileName, &a.FileType,
+				&a.FileSize, &a.EvidenceType, &a.UploadedBy, &a.UploadedAt, &a.Description)
+			a.UploadedByName = getUserName(a.UploadedBy)
+			attachments = append(attachments, a)
+		}
+		attachRows.Close()
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(bc)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"success":       true,
+		"billing_change": bc,
+		"attachments":   attachments,
+	})
 }
 
 func GetBillingChange(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +393,19 @@ func GetBillingChange(w http.ResponseWriter, r *http.Request) {
 	}
 	recordRows.Close()
 
+	auditRows, _ := models.DB.Query(`
+		SELECT id, action, status, operator, operator_role, operated_at, remarks, COALESCE(ip_address, '')
+		FROM audit_trails WHERE billing_change_id = ? ORDER BY operated_at ASC
+	`, id)
+	var audits []models.AuditTrail
+	for auditRows.Next() {
+		var a models.AuditTrail
+		_ = auditRows.Scan(&a.ID, &a.Action, &a.Status, &a.Operator, &a.OperatorRole, &a.OperatedAt, &a.Remarks, &a.IpAddress)
+		a.OperatorName = getUserName(a.Operator)
+		audits = append(audits, a)
+	}
+	auditRows.Close()
+
 	exceptionRows, _ := models.DB.Query(`
 		SELECT id, exception_type, exception_code, description, status, reported_by, reported_at, resolution, resolved_at, is_resolved
 		FROM exception_reasons WHERE billing_change_id = ? ORDER BY reported_at DESC
@@ -363,9 +421,10 @@ func GetBillingChange(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"billing_change":  bc,
-		"attachments":     attachments,
+		"billing_change":     bc,
+		"attachments":        attachments,
+		"audit_trails":       audits,
 		"processing_records": records,
-		"exception_reasons": exceptions,
+		"exception_reasons":  exceptions,
 	})
 }

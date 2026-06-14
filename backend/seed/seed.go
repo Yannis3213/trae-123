@@ -409,7 +409,7 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
 		})
 	}
 
-	if status == "verified" || status == "to_review" || status == "completed" {
+	if status == "to_review" || status == "completed" {
 		actions = append(actions, struct {
 			action   string
 			status   string
@@ -419,26 +419,11 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
 			offset   time.Duration
 		}{
 			action:   "verify_pass",
-			status:   "verified",
-			operator: createdBy,
-			role:     "maintenance_engineer",
-			remarks:  "核验通过，材料齐全",
-			offset:   -16 * time.Hour,
-		})
-		actions = append(actions, struct {
-			action   string
-			status   string
-			operator string
-			role     string
-			remarks  string
-			offset   time.Duration
-		}{
-			action:   "submit_to_review",
 			status:   "to_review",
 			operator: createdBy,
 			role:     "maintenance_engineer",
-			remarks:  "提交复核",
-			offset:   -12 * time.Hour,
+			remarks:  "核验完成：材料齐全，依据充分，提交复核",
+			offset:   -16 * time.Hour,
 		})
 	}
 
@@ -488,10 +473,10 @@ func seedAuditTrails(db *sql.DB, id, orderNo, status, createdBy string) error {
 			offset   time.Duration
 		}{
 			action:   "verify_pass",
-			status:   "verified",
+			status:   "to_review",
 			operator: createdBy,
 			role:     "maintenance_engineer",
-			remarks:  "核验通过",
+			remarks:  "核验完成",
 			offset:   -15 * time.Hour,
 		})
 		actions = append(actions, struct {
@@ -534,15 +519,15 @@ func seedProcessingRecords(db *sql.DB, id, status, createdBy string, maintenance
 
 	now := time.Now()
 
-	if status == "verified" || status == "to_review" || status == "completed" {
+	if status == "to_review" || status == "completed" {
 		_, err := db.Exec(`
 			INSERT INTO processing_records (
 				id, billing_change_id, action, from_status, to_status,
 				operator, operator_role, processed_at, comments, version, processing_time_seconds
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, uuid.NewString(), id, "verify", "to_verify", "verified",
+		`, uuid.NewString(), id, "verify", "to_verify", "to_review",
 			maintenanceID, "maintenance_engineer", now.Add(-16*time.Hour),
-			"核验通过，证据材料齐全，调整依据充分", 1, 3600)
+			"核验完成，证据材料齐全，调整依据充分，提交复核", 1, 3600)
 		if err != nil {
 			return err
 		}
@@ -619,7 +604,7 @@ func seedAttachments(db *sql.DB, id, status, createdBy string, stationID string)
 		},
 	}
 
-	if status == "verified" || status == "to_review" || status == "completed" {
+	if status == "to_verify" || status == "to_review" || status == "completed" || status == "review_fail" {
 		attachments = append(attachments, struct {
 			fileName     string
 			fileType     string

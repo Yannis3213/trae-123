@@ -339,6 +339,65 @@
               <input v-model.number="createForm.review_days" type="number" min="1" class="input" />
             </div>
           </div>
+          <div class="pt-2 border-t border-gray-100">
+            <label class="label mb-3">附件证据 <span class="text-red-500 text-xs">(核验前需上传三类必填)</span></label>
+            <div class="grid grid-cols-3 gap-3">
+              <div class="border rounded-lg p-3 bg-gray-50 hover:bg-blue-50 transition">
+                <div class="flex items-center gap-2 mb-2">
+                  <input type="checkbox" v-model="createForm.attach_flags.application_form" id="att-1" class="w-4 h-4" />
+                  <label for="att-1" class="font-medium text-sm">调价申请单</label>
+                </div>
+                <div class="space-y-2" v-if="createForm.attach_flags.application_form">
+                  <input v-model="createForm.attach_files.application_form.file_name" type="text" class="input text-xs py-1.5" placeholder="文件名" />
+                  <input v-model="createForm.attach_files.application_form.description" type="text" class="input text-xs py-1.5" placeholder="备注(选填)" />
+                  <div class="text-xs text-green-600 flex items-center gap-1">
+                    <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" /></svg>
+                    已上传
+                  </div>
+                </div>
+              </div>
+              <div class="border rounded-lg p-3 bg-gray-50 hover:bg-blue-50 transition">
+                <div class="flex items-center gap-2 mb-2">
+                  <input type="checkbox" v-model="createForm.attach_flags.operation_log" id="att-2" class="w-4 h-4" />
+                  <label for="att-2" class="font-medium text-sm">设备运行日志</label>
+                </div>
+                <div class="space-y-2" v-if="createForm.attach_flags.operation_log">
+                  <input v-model="createForm.attach_files.operation_log.file_name" type="text" class="input text-xs py-1.5" placeholder="文件名" />
+                  <input v-model="createForm.attach_files.operation_log.description" type="text" class="input text-xs py-1.5" placeholder="备注(选填)" />
+                  <div class="text-xs text-green-600 flex items-center gap-1">
+                    <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" /></svg>
+                    已上传
+                  </div>
+                </div>
+              </div>
+              <div class="border rounded-lg p-3 bg-gray-50 hover:bg-blue-50 transition">
+                <div class="flex items-center gap-2 mb-2">
+                  <input type="checkbox" v-model="createForm.attach_flags.official_document" id="att-3" class="w-4 h-4" />
+                  <label for="att-3" class="font-medium text-sm">官方调价文件</label>
+                </div>
+                <div class="space-y-2" v-if="createForm.attach_flags.official_document">
+                  <input v-model="createForm.attach_files.official_document.file_name" type="text" class="input text-xs py-1.5" placeholder="文件名" />
+                  <input v-model="createForm.attach_files.official_document.description" type="text" class="input text-xs py-1.5" placeholder="备注(选填)" />
+                  <div class="text-xs text-green-600 flex items-center gap-1">
+                    <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" /></svg>
+                    已上传
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="mt-2 flex gap-3 text-xs text-gray-500">
+              <span v-if="createForm.attach_flags.application_form && createForm.attach_flags.operation_log && createForm.attach_flags.official_document" class="text-green-600 font-medium">
+                ✅ 三类证据已齐全，可通过核验
+              </span>
+              <span v-else class="text-orange-600">
+                ⚠️ 还需上传: {{ [
+                  !createForm.attach_flags.application_form && '调价申请单',
+                  !createForm.attach_flags.operation_log && '设备运行日志',
+                  !createForm.attach_flags.official_document && '官方调价文件'
+                ].filter(Boolean).join('、')}}
+              </span>
+            </div>
+          </div>
         </div>
         <div class="p-6 border-t border-gray-200 bg-gray-50 flex justify-end gap-3">
           <button @click="showCreateModal = false" class="btn btn-secondary">取消</button>
@@ -470,6 +529,7 @@ const total = computed(() => billing.total)
 const loading = computed(() => billing.loading)
 const statistics = computed(() => billing.statistics)
 const batchResults = computed(() => billing.batchResults)
+const refreshTrigger = computed(() => billing.refreshTrigger)
 
 const page = ref(1)
 const pageSize = ref(10)
@@ -501,7 +561,17 @@ const createForm = ref({
   effective_date: '',
   reason: '',
   verify_days: 3,
-  review_days: 7
+  review_days: 7,
+  attach_flags: {
+    application_form: false,
+    operation_log: false,
+    official_document: false
+  },
+  attach_files: {
+    application_form: { file_name: '调价申请单.pdf', description: '' },
+    operation_log: { file_name: '设备运行日志.xlsx', description: '' },
+    official_document: { file_name: '发改委调价文件.pdf', description: '' }
+  }
 })
 
 const canCreate = computed(() => auth.user?.role === 'station_attendant')
@@ -596,7 +666,31 @@ function resetFilters() {
 
 async function submitCreate() {
   try {
-    await billing.create(createForm.value)
+    const formData = { ...createForm.value }
+    delete (formData as any).attach_flags
+    delete (formData as any).attach_files
+    const attachments: any[] = []
+    const evidenceTypes: Record<string, { file_type: string; file_size: number }> = {
+      application_form: { file_type: 'application/pdf', file_size: 102400 },
+      operation_log: { file_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', file_size: 204800 },
+      official_document: { file_type: 'application/pdf', file_size: 153600 }
+    }
+    for (const [et, checked] of Object.entries(createForm.value.attach_flags)) {
+      if (checked) {
+        const af = (createForm.value.attach_files as any)[et]
+        const meta = evidenceTypes[et]
+        attachments.push({
+          evidence_type: et,
+          file_name: af?.file_name || `${et}.pdf`,
+          file_type: meta.file_type,
+          file_size: meta.file_size,
+          description: af?.description || ''
+        })
+      }
+    }
+    ;(formData as any).attachments = attachments
+
+    await billing.create(formData)
     showCreateModal.value = false
     createForm.value = {
       station_name: '',
@@ -607,7 +701,17 @@ async function submitCreate() {
       effective_date: '',
       reason: '',
       verify_days: 3,
-      review_days: 7
+      review_days: 7,
+      attach_flags: {
+        application_form: false,
+        operation_log: false,
+        official_document: false
+      },
+      attach_files: {
+        application_form: { file_name: '调价申请单.pdf', description: '' },
+        operation_log: { file_name: '设备运行日志.xlsx', description: '' },
+        official_document: { file_name: '发改委调价文件.pdf', description: '' }
+      }
     }
     error.value = ''
     await loadList()
@@ -665,6 +769,10 @@ async function submitBatchReview() {
     error.value = e.data?.error || '批量处理失败'
   }
 }
+
+watch(refreshTrigger, () => {
+  loadList()
+})
 
 onMounted(() => {
   loadList()

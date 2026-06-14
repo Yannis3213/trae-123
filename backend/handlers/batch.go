@@ -91,7 +91,7 @@ func processSingleVerify(id, userID, userRole string, pass bool, comments, ip st
 
 	var toStatus models.BillingStatus
 	if pass {
-		toStatus = models.StatusVerified
+		toStatus = models.StatusToReview
 		requiredEvidence := []string{"application_form", "operation_log", "official_document"}
 		if err := validateEvidence(&bc, requiredEvidence); err != nil {
 			return BatchResultDetail{
@@ -672,9 +672,9 @@ func BatchProcessExpiration(w http.ResponseWriter, r *http.Request) {
 func processSingleExpiration(id, userID, userRole, comments, ip string) BatchResultDetail {
 	var bc models.BillingChange
 	err := models.DB.QueryRow(`
-		SELECT id, status, current_handler, current_handler_role, version, order_no, verify_deadline, review_deadline
+		SELECT id, status, current_handler, current_handler_role, version, order_no, verify_deadline, review_deadline, created_by
 		FROM billing_changes WHERE id = ?
-	`, id).Scan(&bc.ID, &bc.Status, &bc.CurrentHandler, &bc.CurrentHandlerRole, &bc.Version, &bc.OrderNo, &bc.VerifyDeadline, &bc.ReviewDeadline)
+	`, id).Scan(&bc.ID, &bc.Status, &bc.CurrentHandler, &bc.CurrentHandlerRole, &bc.Version, &bc.OrderNo, &bc.VerifyDeadline, &bc.ReviewDeadline, &bc.CreatedBy)
 	if err != nil {
 		return BatchResultDetail{
 			ID:        id,
@@ -716,6 +716,63 @@ func processSingleExpiration(id, userID, userRole, comments, ip string) BatchRes
 		}
 	}
 
+	var toStatus models.BillingStatus
+	var action string
+	var processingAction string
+	var newHandler string
+	var newHandlerRole models.Role
+	var newHandlerName string
+	var processingTime int
+	var successMessage string
+
+	switch bc.Status {
+	case models.StatusToVerify:
+		toStatus = models.StatusToReview
+		action = "verify_pass"
+		processingAction = "verify_pass"
+		processingTime = 3600
+		successMessage = "逾期核验通过，已推进至待复核"
+		requiredEvidence := []string{"application_form", "operation_log", "official_document"}
+		if err := validateEvidence(&bc, requiredEvidence); err != nil {
+			return BatchResultDetail{
+				ID:        id,
+				OrderNo:   bc.OrderNo,
+				Success:   false,
+				Message:   err.(*ValidationError).Message,
+				ErrorCode: err.(*ValidationError).Code,
+			}
+		}
+		newHandler, newHandlerName = getUserByRole(string(models.RoleOperationManager))
+		newHandlerRole = models.RoleOperationManager
+	case models.StatusToReview:
+		toStatus = models.StatusCompleted
+		action = "review_pass"
+		processingAction = "review"
+		processingTime = 7200
+		successMessage = "逾期复核通过，已归档完成"
+		newHandler = bc.CreatedBy
+		newHandlerRole = models.RoleStationAttendant
+		newHandlerName = getUserName(newHandler)
+	default:
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   "当前状态不支持逾期推进",
+			ErrorCode: "INVALID_STATUS",
+		}
+	}
+
+	if err := validateStatusTransition(bc.Status, toStatus, models.Role(userRole)); err != nil {
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   err.(*ValidationError).Message,
+			ErrorCode: err.(*ValidationError).Code,
+		}
+	}
+
 	tx, err := models.DB.Begin()
 	if err != nil {
 		return BatchResultDetail{
@@ -731,10 +788,11 @@ func processSingleExpiration(id, userID, userRole, comments, ip string) BatchRes
 
 	_, err = tx.Exec(`
 		UPDATE billing_changes 
-		SET is_expired = 1, is_overdue = 1, exception_reason = ?, exception_code = ?,
-		    version = ?, updated_at = ?
+		SET status = ?, current_handler = ?, current_handler_role = ?, 
+		    version = ?, updated_at = ?, exception_reason = ?, exception_code = ?, is_overdue = ?
 		WHERE id = ?
-	`, "已逾期，请尽快处理，超时将影响绩效考核", expType, newVersion, time.Now(), id)
+	`, toStatus, newHandler, newHandlerRole, newVersion, time.Now(),
+		"", "", 0, id)
 	if err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
@@ -746,7 +804,7 @@ func processSingleExpiration(id, userID, userRole, comments, ip string) BatchRes
 		}
 	}
 
-	if err := createExceptionReason(tx, id, "timeout", expType, "单据已逾期，请立即处理", bc.Status, userID); err != nil {
+	if err := createExceptionReason(tx, id, "timeout", expType, "单据已逾期，已自动推进", toStatus, userID); err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
 			ID:        id,
@@ -757,7 +815,18 @@ func processSingleExpiration(id, userID, userRole, comments, ip string) BatchRes
 		}
 	}
 
-	if err := createAuditTrail(tx, id, "expiration_push", bc.Status, userID, models.Role(userRole), "逾期批量推进: "+comments, ip); err != nil {
+	if err := createProcessingRecord(tx, id, processingAction, bc.Status, toStatus, userID, models.Role(userRole), comments, newVersion, processingTime); err != nil {
+		tx.Rollback()
+		return BatchResultDetail{
+			ID:        id,
+			OrderNo:   bc.OrderNo,
+			Success:   false,
+			Message:   "创建处理记录失败",
+			ErrorCode: "RECORD_ERROR",
+		}
+	}
+
+	if err := createAuditTrail(tx, id, action, toStatus, userID, models.Role(userRole), "逾期批量推进: "+successMessage+" - "+comments, ip); err != nil {
 		tx.Rollback()
 		return BatchResultDetail{
 			ID:        id,
@@ -778,15 +847,17 @@ func processSingleExpiration(id, userID, userRole, comments, ip string) BatchRes
 		}
 	}
 
+	bc.Status = toStatus
 	bc.Version = newVersion
-	bc.IsExpired = true
-	bc.IsOverdue = true
+	bc.CurrentHandler = newHandler
+	bc.CurrentHandlerRole = newHandlerRole
+	bc.CurrentHandlerName = newHandlerName
 
 	return BatchResultDetail{
 		ID:      id,
 		OrderNo: bc.OrderNo,
 		Success: true,
-		Message: "逾期推进成功，已标记异常并通知处理人",
+		Message: successMessage,
 		Data:    bc,
 	}
 }

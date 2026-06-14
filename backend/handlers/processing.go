@@ -3,6 +3,7 @@ package handlers
 import (
 	"backend/middleware"
 	"backend/models"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -23,21 +24,18 @@ func (e *ValidationError) Error() string {
 func validateStatusTransition(from, to models.BillingStatus, role models.Role) error {
 	validTransitions := map[models.BillingStatus]map[models.BillingStatus][]models.Role{
 		models.StatusToVerify: {
-			models.StatusVerified:   {models.RoleMaintenanceEng},
+			models.StatusToReview:   {models.RoleMaintenanceEng},
 			models.StatusVerifyFail: {models.RoleMaintenanceEng},
 		},
-		models.StatusVerified: {
-			models.StatusToReview: {models.RoleMaintenanceEng},
+		models.StatusVerifyFail: {
+			models.StatusToVerify: {models.RoleStationAttendant},
 		},
 		models.StatusToReview: {
 			models.StatusCompleted:  {models.RoleOperationManager},
 			models.StatusReviewFail: {models.RoleOperationManager},
 		},
-		models.StatusVerifyFail: {
-			models.StatusToVerify: {models.RoleStationAttendant},
-		},
 		models.StatusReviewFail: {
-			models.StatusVerified: {models.RoleMaintenanceEng},
+			models.StatusToReview: {models.RoleMaintenanceEng},
 		},
 	}
 
@@ -153,12 +151,8 @@ func getExpirationStatus(bc *models.BillingChange) (string, string) {
 	return "normal", ""
 }
 
-func createAuditTrail(tx interface{}, bcID string, action string, status models.BillingStatus, operator string, role models.Role, remarks string, ip string) error {
-	dbTx, _ := tx.(interface {
-		Exec(query string, args ...interface{}) (interface{}, error)
-	})
-
-	_, err := dbTx.Exec(`
+func createAuditTrail(tx *sql.Tx, bcID string, action string, status models.BillingStatus, operator string, role models.Role, remarks string, ip string) error {
+	_, err := tx.Exec(`
 		INSERT INTO audit_trails (
 			id, billing_change_id, action, status, operator, operator_role, operated_at, remarks, ip_address
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -166,12 +160,8 @@ func createAuditTrail(tx interface{}, bcID string, action string, status models.
 	return err
 }
 
-func createProcessingRecord(tx interface{}, bcID string, action string, fromStatus, toStatus models.BillingStatus, operator string, role models.Role, comments string, version int, processingTime int) error {
-	dbTx, _ := tx.(interface {
-		Exec(query string, args ...interface{}) (interface{}, error)
-	})
-
-	_, err := dbTx.Exec(`
+func createProcessingRecord(tx *sql.Tx, bcID string, action string, fromStatus, toStatus models.BillingStatus, operator string, role models.Role, comments string, version int, processingTime int) error {
+	_, err := tx.Exec(`
 		INSERT INTO processing_records (
 			id, billing_change_id, action, from_status, to_status, operator, operator_role, 
 			processed_at, comments, version, processing_time_seconds
@@ -180,12 +170,8 @@ func createProcessingRecord(tx interface{}, bcID string, action string, fromStat
 	return err
 }
 
-func createExceptionReason(tx interface{}, bcID string, exceptionType, exceptionCode, description string, status models.BillingStatus, reportedBy string) error {
-	dbTx, _ := tx.(interface {
-		Exec(query string, args ...interface{}) (interface{}, error)
-	})
-
-	_, err := dbTx.Exec(`
+func createExceptionReason(tx *sql.Tx, bcID string, exceptionType, exceptionCode, description string, status models.BillingStatus, reportedBy string) error {
+	_, err := tx.Exec(`
 		INSERT INTO exception_reasons (
 			id, billing_change_id, exception_type, exception_code, description, 
 			status, reported_by, reported_at, is_resolved
@@ -248,7 +234,7 @@ func VerifyBillingChange(w http.ResponseWriter, r *http.Request) {
 	var toStatus models.BillingStatus
 	var action string
 	if req.Pass {
-		toStatus = models.StatusVerified
+		toStatus = models.StatusToReview
 		action = "verify_pass"
 
 		requiredEvidence := []string{"application_form", "operation_log", "official_document"}
@@ -560,7 +546,7 @@ func ReturnBillingChange(w http.ResponseWriter, r *http.Request) {
 	if bc.Status == models.StatusVerifyFail {
 		toStatus = models.StatusToVerify
 	} else if bc.Status == models.StatusReviewFail {
-		toStatus = models.StatusVerified
+		toStatus = models.StatusToReview
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

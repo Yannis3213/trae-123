@@ -544,6 +544,22 @@
         </div>
       </div>
 
+      <div v-if="success" class="fixed bottom-4 right-4 max-w-md alert alert-success">
+        <div class="flex items-center justify-between gap-4">
+          <span>{{ success }}</span>
+          <div class="flex items-center gap-2">
+            <button @click="navigateTo('/')" class="text-green-700 hover:text-green-900 text-sm font-medium underline">
+              返回列表
+            </button>
+            <button @click="success = ''" class="text-green-600 hover:text-green-800">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div v-if="error" class="fixed bottom-4 right-4 max-w-md alert alert-error">
         <div class="flex items-center justify-between">
           <span>{{ error }}</span>
@@ -581,6 +597,7 @@ const exceptionReasons = computed(() => billing.exceptionReasons)
 const loading = computed(() => billing.loading)
 
 const error = ref('')
+const success = ref('')
 
 const showVerifyModal = ref(false)
 const showVerifyFailModal = ref(false)
@@ -691,6 +708,7 @@ async function submitVerify(pass: boolean) {
     showVerifyFailModal.value = false
     verifyForm.value = { comments: '', exception_type: 'missing_evidence' }
     error.value = ''
+    success.value = pass ? '核验完成，已推送至运营经理复核' : '核验失败处理完成'
     await loadDetail()
   } catch (e: any) {
     error.value = e.data?.error || '核验失败'
@@ -714,6 +732,7 @@ async function submitReview(pass: boolean) {
     showReviewFailModal.value = false
     reviewForm.value = { comments: '', exception_type: 'rate_exceed' }
     error.value = ''
+    success.value = pass ? '复核完成，单据已归档' : '复核失败处理完成'
     await loadDetail()
   } catch (e: any) {
     error.value = e.data?.error || '复核失败'
@@ -739,6 +758,7 @@ async function submitReturn() {
     showReturnModal.value = false
     returnForm.value = { comments: '', requirements: [] }
     error.value = ''
+    success.value = '退回补正成功'
     await loadDetail()
   } catch (e: any) {
     error.value = e.data?.error || '退回失败'

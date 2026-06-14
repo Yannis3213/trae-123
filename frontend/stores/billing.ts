@@ -13,7 +13,8 @@ export const useBillingStore = defineStore('billing', {
     expirationStats: [] as any[],
     batchResults: [] as BatchResultDetail[],
     loading: false,
-    total: 0
+    total: 0,
+    refreshTrigger: 0
   }),
 
   actions: {
@@ -65,13 +66,15 @@ export const useBillingStore = defineStore('billing', {
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
-        return await $fetch(`${config.public.apiBase}/billing-changes`, {
+        const result = await $fetch(`${config.public.apiBase}/billing-changes`, {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
           body: data
         })
+        this.refreshTrigger++
+        return result
       } catch (error: any) {
         throw error
       } finally {
@@ -84,13 +87,15 @@ export const useBillingStore = defineStore('billing', {
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
-        return await $fetch<any>(`${config.public.apiBase}/billing-changes/${id}/verify`, {
+        const result = await $fetch<any>(`${config.public.apiBase}/billing-changes/${id}/verify`, {
           method: 'PUT',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
           body: data
         })
+        this.refreshTrigger++
+        return result
       } catch (error: any) {
         throw error
       } finally {
@@ -103,13 +108,15 @@ export const useBillingStore = defineStore('billing', {
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
-        return await $fetch<any>(`${config.public.apiBase}/billing-changes/${id}/review`, {
+        const result = await $fetch<any>(`${config.public.apiBase}/billing-changes/${id}/review`, {
           method: 'PUT',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
           body: data
         })
+        this.refreshTrigger++
+        return result
       } catch (error: any) {
         throw error
       } finally {
@@ -122,13 +129,15 @@ export const useBillingStore = defineStore('billing', {
       try {
         const auth = useAuthStore()
         const config = useRuntimeConfig()
-        return await $fetch<any>(`${config.public.apiBase}/billing-changes/${id}/return`, {
+        const result = await $fetch<any>(`${config.public.apiBase}/billing-changes/${id}/return`, {
           method: 'PUT',
           headers: {
             'Authorization': `Bearer ${auth.token}`
           },
           body: data
         })
+        this.refreshTrigger++
+        return result
       } catch (error: any) {
         throw error
       } finally {
@@ -149,6 +158,7 @@ export const useBillingStore = defineStore('billing', {
           body: { ids, pass, comments }
         })
         this.batchResults = response.results
+        this.refreshTrigger++
         return response
       } catch (error: any) {
         throw error
@@ -170,6 +180,7 @@ export const useBillingStore = defineStore('billing', {
           body: { ids, pass, comments }
         })
         this.batchResults = response.results
+        this.refreshTrigger++
         return response
       } catch (error: any) {
         throw error
@@ -191,6 +202,7 @@ export const useBillingStore = defineStore('billing', {
           body: { ids, pass: true, comments }
         })
         this.batchResults = response.results
+        this.refreshTrigger++
         return response
       } catch (error: any) {
         throw error

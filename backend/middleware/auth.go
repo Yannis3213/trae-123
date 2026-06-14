@@ -35,7 +35,7 @@ func AuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
-		ctx = context.WithValue(ctx, UserRoleKey, claims.Role)
+		ctx = context.WithValue(ctx, UserRoleKey, string(claims.Role))
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
