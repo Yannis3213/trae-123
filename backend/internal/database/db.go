@@ -298,6 +298,7 @@ func seedInitialData() error {
 			t.status, t.priority, t.responsible_person, t.current_handler, t.is_overdue, t.is_missing,
 			t.exception_tags, t.return_reason, t.created_at, now)
 		if err != nil {
+			log.Printf("Seed transfer %s error: %v", t.id, err)
 			return err
 		}
 	}

@@ -362,17 +362,31 @@ func BatchProcess(c echo.Context) error {
 		}
 
 		if nextStatus == models.StatusApproved {
-			auditSQL := `INSERT INTO audit_notes (id, transfer_id, note, created_by, created_at)
-				VALUES (?, ?, ?, ?, ?)`
-			note := "批量审核通过，已提交薪酬主管进行预算校验和薪酬调整确认"
-			_, err = tx.Exec(auditSQL, newUUID(), transferID, note, userName, now.Format(time.RFC3339))
+			auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+				VALUES (?, ?, ?, ?, ?, ?)`
+			noteContent := "批量审核通过，已提交薪酬主管进行预算校验和薪酬调整确认"
+			_, err = tx.Exec(auditSQL, newUUID(), transferID, "批量审核备注", noteContent, userName, now.Format(time.RFC3339))
+			if err != nil {
+				tx.Rollback()
+				result["errorReason"] = "创建审计备注失败: " + err.Error()
+				failCount++
+				results = append(results, result)
+				continue
+			}
 		}
 
 		if nextStatus == models.StatusSynced {
-			auditSQL := `INSERT INTO audit_notes (id, transfer_id, note, created_by, created_at)
-				VALUES (?, ?, ?, ?, ?)`
-			note := getRoleHandler(role) + "批量最终确认通过，异动已同步生效"
-			_, err = tx.Exec(auditSQL, newUUID(), transferID, note, userName, now.Format(time.RFC3339))
+			auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+				VALUES (?, ?, ?, ?, ?, ?)`
+			noteContent := getRoleHandler(role) + "批量最终确认通过，异动已同步生效"
+			_, err = tx.Exec(auditSQL, newUUID(), transferID, "批量同步备注", noteContent, userName, now.Format(time.RFC3339))
+			if err != nil {
+				tx.Rollback()
+				result["errorReason"] = "创建审计备注失败: " + err.Error()
+				failCount++
+				results = append(results, result)
+				continue
+			}
 		}
 
 		if err := tx.Commit(); err != nil {
@@ -398,6 +412,53 @@ func BatchProcess(c echo.Context) error {
 		"results":      results,
 		"processedAt":  now,
 	})
+}
+
+func ListBatches(c echo.Context) error {
+	db := database.GetDB()
+
+	query := `SELECT id, batch_no, source, source_file_name, total_count,
+		success_count, fail_count, imported_by, imported_at, status
+		FROM batch_imports ORDER BY imported_at DESC`
+
+	rows, err := db.Query(query)
+	if err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "查询批次列表失败: "+err.Error())
+	}
+	defer rows.Close()
+
+	type BatchSummary struct {
+		ID            string `json:"id"`
+		BatchNo       string `json:"batchNo"`
+		Source        string `json:"source"`
+		SourceFileName string `json:"sourceFileName,omitempty"`
+		TotalCount    int    `json:"totalCount"`
+		SuccessCount  int    `json:"successCount"`
+		FailCount     int    `json:"failCount"`
+		ImportedBy    string `json:"importedBy,omitempty"`
+		ImportedAt    string `json:"importedAt"`
+		Status        string `json:"status"`
+	}
+
+	batches := []BatchSummary{}
+	for rows.Next() {
+		var b BatchSummary
+		var importedAt string
+		var sourceFileName, importedBy sql.NullString
+
+		err := rows.Scan(&b.ID, &b.BatchNo, &b.Source, &sourceFileName,
+			&b.TotalCount, &b.SuccessCount, &b.FailCount,
+			&importedBy, &importedAt, &b.Status)
+		if err != nil {
+			continue
+		}
+		b.SourceFileName = sourceFileName.String
+		b.ImportedBy = importedBy.String
+		b.ImportedAt = importedAt
+		batches = append(batches, b)
+	}
+
+	return successResponse(c, batches)
 }
 
 func GetBatchResults(c echo.Context) error {

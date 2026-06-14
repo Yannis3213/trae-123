@@ -498,21 +498,21 @@ func ProcessTransfer(c echo.Context) error {
 	}
 
 	if nextStatus == models.StatusApproved {
-		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note, created_by, created_at)
-			VALUES (?, ?, ?, ?, ?)`
-		note := "人事专员审核通过，已提交薪酬主管进行预算校验和薪酬调整确认"
-		_, err = tx.Exec(auditSQL, newUUID(), id, note, userName, now.Format(time.RFC3339))
+		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`
+		noteContent := "人事专员审核通过，已提交薪酬主管进行预算校验和薪酬调整确认"
+		_, err = tx.Exec(auditSQL, newUUID(), id, "审核备注", noteContent, userName, now.Format(time.RFC3339))
 		if err != nil {
 			return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
 		}
 	}
 
 	if nextStatus == models.StatusSynced {
-		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note, created_by, created_at)
-			VALUES (?, ?, ?, ?, ?)`
+		auditSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`
 		roleName := getRoleHandler(role)
-		note := roleName + "最终确认通过，异动已同步生效"
-		_, err = tx.Exec(auditSQL, newUUID(), id, note, userName, now.Format(time.RFC3339))
+		noteContent := roleName + "最终确认通过，异动已同步生效"
+		_, err = tx.Exec(auditSQL, newUUID(), id, "同步备注", noteContent, userName, now.Format(time.RFC3339))
 		if err != nil {
 			return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
 		}
@@ -624,6 +624,14 @@ func ReturnTransfer(c echo.Context) error {
 		return errorResponse(c, http.StatusInternalServerError, "创建异常记录失败: "+err.Error())
 	}
 
+	auditNoteSQL := `INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`
+	auditContent := "退回原因: " + req.ReturnReason + " | 补正要求: " + req.CorrectionReason
+	_, err = tx.Exec(auditNoteSQL, newUUID(), id, "退回备注", auditContent, userName, now.Format(time.RFC3339))
+	if err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
+	}
+
 	if err := tx.Commit(); err != nil {
 		return errorResponse(c, http.StatusInternalServerError, "提交事务失败: "+err.Error())
 	}
@@ -650,6 +658,92 @@ func GetTransferAudit(c echo.Context) error {
 		"processingRecords": records,
 		"auditNotes":        notes,
 		"exceptionReasons":  exceptions,
+	})
+}
+
+func AddAuditNote(c echo.Context) error {
+	db := database.GetDB()
+	id := c.Param("id")
+	userName := getCurrentUserName(c)
+
+	var req struct {
+		NoteType string `json:"noteType"`
+		Content  string `json:"content"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "请求参数错误: "+err.Error())
+	}
+	if req.Content == "" {
+		return errorResponse(c, http.StatusBadRequest, "备注内容不能为空")
+	}
+
+	var exists string
+	err := db.QueryRow("SELECT id FROM transfers WHERE id = ?", id).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return errorResponse(c, http.StatusNotFound, "异动申请不存在")
+	}
+
+	now := time.Now()
+	noteType := req.NoteType
+	if noteType == "" {
+		noteType = "审计备注"
+	}
+
+	_, err = db.Exec(`INSERT INTO audit_notes (id, transfer_id, note_type, content, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, newUUID(), id, noteType, req.Content, userName, now.Format(time.RFC3339))
+	if err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "创建审计备注失败: "+err.Error())
+	}
+
+	return successResponse(c, map[string]interface{}{
+		"transferId": id,
+		"noteType":   noteType,
+		"content":    req.Content,
+		"createdBy":  userName,
+		"createdAt":  now,
+	})
+}
+
+func AddAttachment(c echo.Context) error {
+	db := database.GetDB()
+	id := c.Param("id")
+	userName := getCurrentUserName(c)
+
+	var req struct {
+		FileName     string `json:"fileName"`
+		EvidenceType string `json:"evidenceType"`
+		FileType     string `json:"fileType"`
+		FileSize     int64  `json:"fileSize"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "请求参数错误: "+err.Error())
+	}
+	if req.FileName == "" {
+		return errorResponse(c, http.StatusBadRequest, "文件名不能为空")
+	}
+
+	var exists string
+	err := db.QueryRow("SELECT id FROM transfers WHERE id = ?", id).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return errorResponse(c, http.StatusNotFound, "异动申请不存在")
+	}
+
+	now := time.Now()
+	attID := newUUID()
+
+	_, err = db.Exec(`INSERT INTO attachments (id, transfer_id, file_name, file_type, file_size, uploaded_by, uploaded_at, evidence_type)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, attID, id, req.FileName, req.FileType, req.FileSize, userName, now.Format(time.RFC3339), req.EvidenceType)
+	if err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "创建附件记录失败: "+err.Error())
+	}
+
+	return successResponse(c, map[string]interface{}{
+		"id":           attID,
+		"transferId":   id,
+		"fileName":     req.FileName,
+		"evidenceType": req.EvidenceType,
+		"uploadedBy":   userName,
+		"uploadedAt":   now,
 	})
 }
 

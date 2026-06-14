@@ -161,7 +161,7 @@ export class ReturnDialog extends LitElement {
     super();
     this.formData = {
       returnReason: '',
-      correctionRequirement: '',
+      correctionReason: '',
       remark: '',
     };
     this.submitting = false;
@@ -190,7 +190,7 @@ export class ReturnDialog extends LitElement {
       this.errorMessage = '请填写退回原因';
       return;
     }
-    if (!this.formData.correctionRequirement) {
+    if (!this.formData.correctionReason) {
       this.errorMessage = '请填写补正要求';
       return;
     }
@@ -250,8 +250,8 @@ export class ReturnDialog extends LitElement {
             <label class="form-label required">补正要求</label>
             <textarea
               class="form-textarea"
-              name="correctionRequirement"
-              .value=${this.formData.correctionRequirement}
+              name="correctionReason"
+              .value=${this.formData.correctionReason}
               placeholder="请明确说明需要补正的具体内容和要求，便于申请人修改"
               @input=${this.handleInput}
             ></textarea>

@@ -60,7 +60,7 @@ export const api = {
 
   listTransfers: (params = {}) => {
     const query = new URLSearchParams(params).toString();
-    return request(`/transfers${query ? `?${query}` : '');
+    return request(`/transfers${query ? `?${query}` : ''}`);
   },
 
   getTransfer: (id) => request(`/transfers/${id}`),
@@ -90,12 +90,24 @@ export const api = {
 
   getTransferAudit: (id) => request(`/transfers/${id}/audit`),
 
+  addAuditNote: (id, data) => request(`/transfers/${id}/audit-note`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+
+  addAttachment: (id, data) => request(`/transfers/${id}/attachments`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+
   getStatistics: () => request('/statistics'),
 
   batchImport: (data) => request('/batch/import', {
     method: 'POST',
     body: JSON.stringify(data),
   }),
+
+  listBatches: () => request('/batch/list'),
 
   batchProcess: (data) => request('/batch/process', {
     method: 'POST',

@@ -46,12 +46,15 @@ func main() {
 			transfer.POST("/:id/process", handlers.ProcessTransfer)
 			transfer.POST("/:id/return", handlers.ReturnTransfer)
 			transfer.GET("/:id/audit", handlers.GetTransferAudit)
+			transfer.POST("/:id/audit-note", handlers.AddAuditNote)
+			transfer.POST("/:id/attachments", handlers.AddAttachment)
 		}
 
 		batch := api.Group("/batch")
 		{
 			batch.POST("/import", handlers.BatchImport)
 			batch.POST("/process", handlers.BatchProcess)
+			batch.GET("/list", handlers.ListBatches)
 			batch.GET("/results/:batchId", handlers.GetBatchResults)
 			batch.POST("/retry", handlers.BatchRetry)
 			batch.GET("/audit/:batchId", handlers.GetBatchAudit)

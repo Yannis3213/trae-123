@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit';
-import { api, formatDateTime, STATUS_MAP, TRANSFER_TYPES, formatDate } from '../api.js';
+import { api, formatDateTime, STATUS_MAP, TRANSFER_TYPES, formatDate, ROLES } from '../api.js';
 
 export class BatchResults extends LitElement {
   static styles = css`
@@ -299,6 +299,7 @@ export class BatchResults extends LitElement {
     selectedBatchId: { type: String },
     batchResults: { type: Object },
     batchAudit: { type: Array },
+    batchAuditNotes: { type: Array },
     filter: { type: String },
     selectedItems: { type: Object },
     loading: { type: Boolean },
@@ -312,6 +313,7 @@ export class BatchResults extends LitElement {
     this.selectedBatchId = '';
     this.batchResults = null;
     this.batchAudit = [];
+    this.batchAuditNotes = [];
     this.filter = 'all';
     this.selectedItems = new Set();
     this.loading = false;
@@ -337,35 +339,8 @@ export class BatchResults extends LitElement {
   async loadBatches() {
     this.loading = true;
     try {
-      const result = await api.listTransfers({ pageSize: 100 });
-      const batchMap = new Map();
-      
-      (result.list || []).forEach((t) => {
-        if (t.batchId) {
-          if (!batchMap.has(t.batchId)) {
-            batchMap.set(t.batchId, {
-              batchId: t.batchId,
-              source: t.source,
-              ledgerBatchNo: t.ledgerBatchNo,
-              createdAt: t.createdAt,
-              createdBy: t.createdBy,
-              total: 0,
-              success: 0,
-              failed: 0,
-              pending: 0,
-            });
-          }
-          const batch = batchMap.get(t.batchId);
-          batch.total++;
-          if (t.status === 'synced') batch.success++;
-          else if (t.status === 'returned') batch.failed++;
-          else batch.pending++;
-        }
-      });
-
-      this.batches = Array.from(batchMap.values()).sort(
-        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-      );
+      const result = await api.listBatches();
+      this.batches = result || [];
     } catch (error) {
       console.error('加载批次列表失败:', error);
     } finally {
@@ -391,7 +366,9 @@ export class BatchResults extends LitElement {
   async loadAudit() {
     if (!this.selectedBatchId) return;
     try {
-      this.batchAudit = await api.getBatchAudit(this.selectedBatchId);
+      const result = await api.getBatchAudit(this.selectedBatchId);
+      this.batchAudit = result?.processingRecords || [];
+      this.batchAuditNotes = result?.auditNotes || [];
       this.showAudit = true;
     } catch (error) {
       console.error('加载批次审计失败:', error);
@@ -446,7 +423,7 @@ export class BatchResults extends LitElement {
         itemIds: Array.from(this.selectedItems),
       });
 
-      alert(`重试完成！成功：${result.successCount} 条，失败：${result.failedCount} 条`);
+      alert(`重试完成！成功：${result.successCount} 条，失败：${result.failCount} 条`);
       this.loadResults();
       this.dispatchEvent(new CustomEvent('refresh'));
     } catch (error) {
@@ -503,8 +480,8 @@ export class BatchResults extends LitElement {
             : this.batches.map(
                 (batch) => html`
                   <div
-                    class="batch-item ${this.selectedBatchId === batch.batchId ? 'active' : ''}"
-                    @click=${() => this.selectBatch(batch.batchId)}
+                    class="batch-item ${this.selectedBatchId === batch.id ? 'active' : ''}"
+                    @click=${() => this.selectBatch(batch.id)}
                   >
                     <div class="batch-header">
                       <div class="batch-title">
@@ -512,27 +489,27 @@ export class BatchResults extends LitElement {
                           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                           <polyline points="14,2 14,8 20,8"></polyline>
                         </svg>
-                        批次：${batch.batchId}
-                        ${batch.ledgerBatchNo ? html`<span style="font-size:12px;color:#8c8c8c;">(台账: ${batch.ledgerBatchNo})</span>` : ''}
+                        ${batch.batchNo || batch.id}
+                        ${batch.source ? html`<span style="font-size:12px;color:#8c8c8c;">(${batch.source})</span>` : ''}
                       </div>
-                      <span style="font-size:12px;color:#8c8c8c;">${formatDateTime(batch.createdAt)}</span>
+                      <span style="font-size:12px;color:#8c8c8c;">${formatDateTime(batch.importedAt)}</span>
                     </div>
                     <div class="batch-meta">
                       <span>来源：${batch.source || '未知'}</span>
-                      <span>导入人：${batch.createdBy || '系统'}</span>
+                      <span>导入人：${batch.importedBy || '系统'}</span>
                     </div>
                     <div class="batch-stats">
                       <span class="stat-item stat-total">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                           <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                         </svg>
-                        共 ${batch.total} 条
+                        共 ${batch.totalCount} 条
                       </span>
                       <span class="stat-item stat-success">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                           <polyline points="20,6 9,17 4,12"></polyline>
                         </svg>
-                        成功 ${batch.success}
+                        成功 ${batch.successCount}
                       </span>
                       <span class="stat-item stat-failed">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -540,14 +517,7 @@ export class BatchResults extends LitElement {
                           <line x1="15" y1="9" x2="9" y2="15"></line>
                           <line x1="9" y1="9" x2="15" y2="15"></line>
                         </svg>
-                        失败 ${batch.failed}
-                      </span>
-                      <span class="stat-item stat-pending">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <circle cx="12" cy="12" r="10"></circle>
-                          <polyline points="12,6 12,12 16,14"></polyline>
-                        </svg>
-                        处理中 ${batch.pending}
+                        失败 ${batch.failCount}
                       </span>
                     </div>
                   </div>
@@ -681,7 +651,10 @@ export class BatchResults extends LitElement {
                             </tr>
                           `
                         : filteredItems.map(
-                            (item) => html`
+                            (item) => {
+                              let rowData = {};
+                              try { rowData = JSON.parse(item.rowData || '{}'); } catch(e) {}
+                              return html`
                               <tr
                                 class="${item.status === 'failed' || item.transferStatus === 'returned'
                                   ? 'row-failed'
@@ -701,24 +674,29 @@ export class BatchResults extends LitElement {
                                       `
                                     : ''}
                                 </td>
-                                <td>${item.employeeId}</td>
-                                <td>${item.employeeName}</td>
-                                <td>${item.department}</td>
-                                <td>${TRANSFER_TYPES[item.transferType] || item.transferType}</td>
-                                <td>${formatDate(item.effectiveDate)}</td>
+                                <td>${rowData.employeeId || '-'}</td>
+                                <td>${rowData.employeeName || '-'}</td>
+                                <td>${rowData.department || '-'}</td>
+                                <td>${TRANSFER_TYPES[rowData.transferType] || rowData.transferType || '-'}</td>
+                                <td>${rowData.effectiveDate || '-'}</td>
                                 <td>${this.getResultBadge(item.status)}</td>
                                 <td>
-                                  <span class="status-badge status-${item.transferStatus}">
-                                    ${STATUS_MAP[item.transferStatus]?.name || item.transferStatus}
-                                  </span>
+                                  ${item.transferId
+                                    ? html`<a href="javascript:void(0)" style="color:#1890ff;" @click=${() => {
+                                        this.dispatchEvent(new CustomEvent('select-transfer', { detail: { id: item.transferId } }));
+                                      }}>${item.transferId}</a>`
+                                    : '-'}
                                 </td>
                                 <td>
-                                  ${item.status === 'success' || item.transferStatus === 'synced'
+                                  ${item.status === 'success'
                                     ? html`<span class="success-reason">✓ ${item.successReason || '处理成功'}</span>`
-                                    : html`<span class="error-reason">✗ ${item.errorMessage || item.failureReason || '未知错误'}</span>`}
+                                    : item.status === 'failed'
+                                    ? html`<span class="error-reason">✗ ${item.errorReason || '未知错误'}</span>`
+                                    : html`<span style="color:#faad14;">处理中</span>`}
                                 </td>
                               </tr>
-                            `
+                            `;
+                            }
                           )}
                     </tbody>
                   </table>
@@ -732,26 +710,36 @@ export class BatchResults extends LitElement {
                             <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"></path>
                             <polyline points="12,6 12,12 16,14"></polyline>
                           </svg>
-                          批量审计记录 (${this.batchAudit.length})
+                          批量审计记录 (处理 ${this.batchAudit.length} | 备注 ${this.batchAuditNotes.length})
                         </div>
-                        ${this.batchAudit.length === 0
+                        ${this.batchAudit.length === 0 && this.batchAuditNotes.length === 0
                           ? html`<div style="padding:20px;text-align:center;color:#8c8c8c;">暂无审计记录</div>`
-                          : this.batchAudit.map(
+                          : ''}
+                        ${this.batchAudit.map(
                               (audit) => html`
                                 <div class="audit-item">
                                   <div class="audit-header">
-                                    <span>${audit.action}</span>
+                                    <span>${audit.action} ${audit.toStatus ? STATUS_MAP[audit.toStatus]?.name || audit.toStatus : ''}</span>
                                     <span class="audit-time">${formatDateTime(audit.createdAt)}</span>
                                   </div>
                                   <div style="color:#595959;">
-                                    ${audit.operatorName || audit.operatorId} (${audit.role})
-                                    ${audit.remark ? ` - ${audit.remark}` : ''}
-                                    ${audit.successCount !== undefined
-                                      ? html`<span style="color:#52c41a;margin-left:8px;">成功:${audit.successCount}</span>`
-                                      : ''}
-                                    ${audit.failedCount !== undefined
-                                      ? html`<span style="color:#f5222d;margin-left:8px;">失败:${audit.failedCount}</span>`
-                                      : ''}
+                                    ${audit.handlerName || audit.handlerId} (${ROLES[audit.handlerRole]?.name || audit.handlerRole || ''})
+                                    ${audit.result ? ` - ${audit.result}` : ''}
+                                    ${audit.remark ? html`<div style="font-size:12px;color:#8c8c8c;margin-top:4px;">备注: ${audit.remark}</div>` : ''}
+                                  </div>
+                                </div>
+                              `
+                            )}
+                        ${this.batchAuditNotes.map(
+                              (note) => html`
+                                <div class="audit-item" style="border-left:3px solid #faad14;">
+                                  <div class="audit-header">
+                                    <span>${note.noteType || '审计备注'}</span>
+                                    <span class="audit-time">${formatDateTime(note.createdAt)}</span>
+                                  </div>
+                                  <div style="color:#595959;">
+                                    ${note.content}
+                                    ${note.createdBy ? html`<span style="color:#8c8c8c;"> - ${note.createdBy}</span>` : ''}
                                   </div>
                                 </div>
                               `

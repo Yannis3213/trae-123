@@ -412,13 +412,13 @@ export class BatchImport extends LitElement {
         items,
       });
 
-      alert(`导入完成！成功：${result.successCount} 条，失败：${result.failedCount} 条`);
+      alert(`导入完成！成功：${result.successCount} 条，失败：${result.failCount} 条`);
       
       this.dispatchEvent(new CustomEvent('import-success', {
         detail: result,
       }));
 
-      if (result.failedCount > 0) {
+      if (result.failCount > 0) {
         this.dispatchEvent(new CustomEvent('view-results', {
           detail: { batchId: result.batchId },
         }));
