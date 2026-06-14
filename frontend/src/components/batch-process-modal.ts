@@ -16,6 +16,7 @@ export class BatchProcessModal extends LitElement {
   @state() correctionReason = '';
   @state() auditRemark = '';
   @state() evidenceNote = '';
+  @state() processResult = '';
 
   static styles = css`
     :host { display: block; }
@@ -39,18 +40,48 @@ export class BatchProcessModal extends LitElement {
     return username ? (map[username] || username) : '-';
   }
 
-  getAvailableActions(): { value: string; label: string; needsCorrection: boolean }[] {
+  getAvailableActions(): {
+    value: string;
+    label: string;
+    needsResult: boolean;
+    needsCorrection: boolean;
+    needsAudit: boolean;
+  }[] {
     const { role } = this.user;
-    const actions: { value: string; label: string; needsCorrection: boolean }[] = [];
+    const actions: {
+      value: string;
+      label: string;
+      needsResult: boolean;
+      needsCorrection: boolean;
+      needsAudit: boolean;
+    }[] = [];
 
     if (role === 'planner') {
-      actions.push({ value: 'dispatch', label: '批量派发', needsCorrection: true });
+      actions.push({
+        value: 'dispatch',
+        label: '批量派发',
+        needsResult: false,
+        needsCorrection: true,
+        needsAudit: false,
+      });
     }
     if (role === 'foreman') {
-      actions.push({ value: 'process', label: '批量处理完成', needsCorrection: false });
+      actions.push({
+        value: 'process',
+        label: '批量处理完成',
+        needsResult: true,
+        needsCorrection: false,
+        needsAudit: false,
+      });
     }
     if (role === 'manager') {
-      actions.push({ value: 'review', label: '批量复核通过', needsCorrection: false });
+      actions.push({
+        value: 'review',
+        label: '批量复核通过',
+        needsResult: false,
+        needsCorrection: false,
+        needsAudit: true,
+      });
     }
 
     return actions;
@@ -84,8 +115,13 @@ export class BatchProcessModal extends LitElement {
     }
 
     const actionInfo = this.getAvailableActions().find(a => a.value === this.selectedAction);
+
     if (actionInfo?.needsCorrection && !this.correctionReason.trim()) {
       this.error = '请填写补正原因';
+      return;
+    }
+    if (actionInfo?.needsResult && !this.processResult.trim()) {
+      this.error = '请填写处理结果';
       return;
     }
 
@@ -105,7 +141,7 @@ export class BatchProcessModal extends LitElement {
         current_version: o.current_version,
         action: this.selectedAction,
         correction_reason: this.correctionReason || undefined,
-        result: actionInfo?.needsCorrection ? undefined : '批量处理完成',
+        result: actionInfo?.needsResult ? this.processResult : undefined,
         audit_remark: this.auditRemark || undefined,
         evidence_note: this.evidenceNote || undefined,
         has_evidence: true,
@@ -139,6 +175,7 @@ export class BatchProcessModal extends LitElement {
     this.correctionReason = '';
     this.auditRemark = '';
     this.evidenceNote = '';
+    this.processResult = '';
     this.error = '';
   }
 
@@ -209,55 +246,60 @@ export class BatchProcessModal extends LitElement {
                       </select>
                     </div>
 
-                    ${this.selectedAction && actions.find(a => a.value === this.selectedAction)?.needsCorrection
-                      ? html`
-                          <div class="form-group">
-                            <label class="form-label">
-                              补正原因<span class="required">*</span>
-                            </label>
-                            <textarea
-                              class="form-textarea"
-                              .value=${this.correctionReason}
-                              @input=${(e: any) => (this.correctionReason = e.target.value)}
-                              placeholder="请填写补正原因，说明批量处理的理由和注意事项"
-                            ></textarea>
-                          </div>
-                        `
-                      : ''
+                    ${this.selectedAction === 'dispatch' ? html`
+                        <div class="form-group">
+                          <label class="form-label">
+                            补正原因<span class="required">*</span>
+                          </label>
+                          <textarea
+                            class="form-textarea"
+                            .value=${this.correctionReason}
+                            @input=${(e: any) => (this.correctionReason = e.target.value)}
+                            placeholder="请填写补正原因，说明派发理由和注意事项"
+                          ></textarea>
+                        </div>
+                      ` : ''
                     }
 
-                    ${this.selectedAction && this.user.role === 'manager'
-                      ? html`
-                          <div class="form-group">
-                            <label class="form-label">
-                              审计备注
-                            </label>
-                            <textarea
-                              class="form-textarea"
-                              .value=${this.auditRemark}
-                              @input=${(e: any) => (this.auditRemark = e.target.value)}
-                              placeholder="请填写审计备注（可选）"
-                            ></textarea>
-                          </div>
-                        `
-                      : ''
+                    ${this.selectedAction === 'process' ? html`
+                        <div class="form-group">
+                          <label class="form-label">
+                            处理结果<span class="required">*</span>
+                          </label>
+                          <textarea
+                            class="form-textarea"
+                            .value=${this.processResult}
+                            @input=${(e: any) => (this.processResult = e.target.value)}
+                            placeholder="请详细描述处理结果"
+                          ></textarea>
+                        </div>
+                        <div class="form-group">
+                          <label class="form-label">
+                            异常原因/证据说明
+                          </label>
+                          <textarea
+                            class="form-textarea"
+                            .value=${this.evidenceNote}
+                            @input=${(e: any) => (this.evidenceNote = e.target.value)}
+                            placeholder="请填写异常原因或证据说明（可选）"
+                          ></textarea>
+                        </div>
+                      ` : ''
                     }
 
-                    ${this.selectedAction && this.user.role === 'foreman'
-                      ? html`
-                          <div class="form-group">
-                            <label class="form-label">
-                              异常原因/证据说明
-                            </label>
-                            <textarea
-                              class="form-textarea"
-                              .value=${this.evidenceNote}
-                              @input=${(e: any) => (this.evidenceNote = e.target.value)}
-                              placeholder="请填写异常原因或证据说明（可选）"
-                            ></textarea>
-                          </div>
-                        `
-                      : ''
+                    ${this.selectedAction === 'review' ? html`
+                        <div class="form-group">
+                          <label class="form-label">
+                            审计备注
+                          </label>
+                          <textarea
+                            class="form-textarea"
+                            .value=${this.auditRemark}
+                            @input=${(e: any) => (this.auditRemark = e.target.value)}
+                            placeholder="请填写复核意见（可选）"
+                          ></textarea>
+                        </div>
+                      ` : ''
                     }
 
                     ${this.selectedAction

@@ -101,15 +101,15 @@ INSERT OR IGNORE INTO inspection_orders (order_no, title, description, equipment
 ('INSP-2026-0603', '焊接机器人周检', '焊接机器人焊缝检测精度校准', 'EQ-WELD-003', '1号焊接机器人', 'medium', 'closed', datetime('now', '-5 days'), '李四', 'manager', 'planner', '[]', 'inspection'),
 ('INSP-2026-0604', ' conveyor belt 维修验收', '生产线传送带更换后验收', 'EQ-CONV-004', 'A线传送带', 'low', 'pending_dispatch', datetime('now', '-2 days'), '李四', 'planner', 'planner', '["逾期", "待验收"]', 'acceptance');
 
-INSERT OR IGNORE INTO processing_records (order_id, order_version, action, status_from, status_to, handler_role, handler_username, handler_name, result, audit_remark, evidence_required, has_evidence) VALUES 
-(1, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建设备点检单', '月底集中处理设备点检单批次1', 0, 1),
-(2, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建故障报修单', '紧急报修，需要24小时内处理', 1, 1),
-(2, 2, 'dispatch', 'pending_dispatch', 'processing', 'planner', 'planner', '张三（生产计划员）', '派发给车间主任处理', '主轴异响需拆解检查', 1, 1),
-(3, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建设备点检单', '正常周检', 0, 1),
-(3, 2, 'dispatch', 'pending_dispatch', 'processing', 'planner', 'planner', '张三（生产计划员）', '派发给车间主任处理', '焊缝精度检测', 0, 1),
-(3, 3, 'process', 'processing', 'closed', 'foreman', 'foreman', '李四（车间主任）', '检测合格，精度在允许范围内', '各项指标正常', 1, 1),
-(3, 4, 'review', 'closed', 'closed', 'manager', 'manager', '王五（厂务经理）', '复核通过', '同意关闭', 0, 1),
-(4, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建维修验收单', '传送带更换完成待验收', 1, 0);
+INSERT OR IGNORE INTO processing_records (order_id, order_version, action, status_from, status_to, handler_role, handler_username, handler_name, result, return_reason, correction_reason, audit_remark, evidence_required, has_evidence, abnormal_reason) VALUES 
+(1, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建设备点检单', NULL, NULL, '月底集中处理设备点检单批次1', 0, 1, NULL),
+(2, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建故障报修单', NULL, NULL, '紧急报修，需要24小时内处理', 1, 1, NULL),
+(2, 2, 'dispatch', 'pending_dispatch', 'processing', 'planner', 'planner', '张三（生产计划员）', '派发给车间主任处理', NULL, '主轴异响需拆解检查', NULL, 1, 1, NULL),
+(3, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建设备点检单', NULL, NULL, '正常周检', 0, 1, NULL),
+(3, 2, 'dispatch', 'pending_dispatch', 'processing', 'planner', 'planner', '张三（生产计划员）', '派发给车间主任处理', NULL, '焊缝精度检测', NULL, 0, 1, NULL),
+(3, 3, 'process', 'processing', 'processing', 'foreman', 'foreman', '李四（车间主任）', '检测合格，精度在允许范围内', NULL, NULL, NULL, 1, 1, '焊缝均匀，无异常'),
+(3, 4, 'review', 'processing', 'closed', 'manager', 'manager', '王五（厂务经理）', '复核通过', NULL, NULL, '同意关闭', 0, 1, NULL),
+(4, 1, 'create', NULL, 'pending_dispatch', 'planner', 'planner', '张三（生产计划员）', '创建维修验收单', NULL, NULL, '传送带更换完成待验收', 1, 0, NULL);
 
 INSERT OR IGNORE INTO abnormal_logs (order_id, abnormal_type, description, detected_by, evidence_data) VALUES 
 (2, 'equipment_fault', '主轴运行时异响明显，轴承可能磨损', 'planner', '{"audio_evidence": "spindle_noise.wav", "duration": "30s"}'),
