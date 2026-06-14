@@ -4,15 +4,20 @@ import { ApiErrorClass } from '../services/recordService.js';
 
 export const recordsRoutes: FastifyPluginCallback = (fastify: FastifyInstance, _opts, done) => {
   fastify.get('/api/records', async (request, reply) => {
-    const { status, module, group, keyword, handlerRole, handlerName } = request.query as any;
-    const records = service.getRecords({ status, module, group, keyword, handlerRole, handlerName });
+    const { status, module, group, keyword, handlerRole, handlerName, queue } = request.query as any;
+    const user = request.currentUser;
+    const filters: any = { status, module, group, keyword, handlerRole, handlerName };
+    if (queue === 'mine') {
+      filters.handlerName = user.displayName;
+    }
+    const records = service.getRecords(filters, user);
     return records;
   });
 
   fastify.get('/api/records/:id', async (request, reply) => {
     const { id } = request.params as any;
     try {
-      const detail = service.getRecordDetail(id);
+      const detail = service.getRecordDetail(id, request.currentUser);
       return detail;
     } catch (e: any) {
       if (e instanceof ApiErrorClass) {
@@ -148,12 +153,12 @@ export const recordsRoutes: FastifyPluginCallback = (fastify: FastifyInstance, _
   });
 
   fastify.get('/api/warnings', async (request, reply) => {
-    const warnings = service.getWarnings();
+    const warnings = service.getWarnings(request.currentUser);
     return warnings;
   });
 
   fastify.get('/api/stats', async (request, reply) => {
-    const stats = service.getStats();
+    const stats = service.getStats(request.currentUser);
     return stats;
   });
 

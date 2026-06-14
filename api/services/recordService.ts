@@ -44,7 +44,51 @@ function findTransition(currentStatus: string, action: string) {
   return flows.find(f => f.action === action) || null;
 }
 
+function getRemainingHours(deadlineStr: string): number {
+  const deadline = new Date(deadlineStr);
+  const now = new Date();
+  return (deadline.getTime() - now.getTime()) / (1000 * 60 * 60);
+}
+
+function getWarningGroup(remainingHours: number): WarningGroup | null {
+  if (remainingHours < 0) return '逾期';
+  if (remainingHours <= 48) return '临期';
+  return '正常';
+}
+
+function enrichRecord(record: any, user: User | null): LossRecord {
+  const remaining = getRemainingHours(record.deadline || record.deadlineStr);
+  const group = getWarningGroup(remaining);
+  const isOverdue = remaining < 0;
+  const isMyTask = user
+    ? record.current_handler === user.displayName && record.status !== '已归档'
+    : false;
+  let canAct = false;
+  if (user && isMyTask) {
+    const transition = findTransition(record.status, 'submit')
+      || findTransition(record.status, 'approve')
+      || findTransition(record.status, 'reject')
+      || findTransition(record.status, 'resubmit')
+      || findTransition(record.status, 'archive');
+    if (transition && transition.requiredRole === user.role && !isOverdue) {
+      canAct = true;
+    }
+  }
+  return {
+    ...record,
+    isOverdue,
+    warningGroup: group,
+    isMyTask,
+    canAct,
+    remainingHours: Math.round(remaining * 10) / 10,
+  } as LossRecord;
+}
+
 function validateTransition(record: any, action: string, user: User, version: number) {
+  if (record.status === '已归档') {
+    throw new ApiErrorClass(409, '记录已归档，不可再操作', '状态冲突');
+  }
+
   const transition = findTransition(record.status, action);
   if (!transition) {
     throw new ApiErrorClass(409, `当前状态"${record.status}"不支持操作"${action}"`, '状态冲突');
@@ -60,6 +104,12 @@ function validateTransition(record: any, action: string, user: User, version: nu
 
   if (record.version !== version) {
     throw new ApiErrorClass(409, `版本冲突，当前版本为${record.version}，提交版本为${version}`, '状态冲突');
+  }
+
+  const remaining = getRemainingHours(record.deadline);
+  if (remaining < 0) {
+    const hoursPast = Math.abs(Math.round(remaining * 10) / 10);
+    throw new ApiErrorClass(422, `已超过截止时间${hoursPast}小时，请在详情中申请延期或回到补正动作`, '时限超期');
   }
 }
 
@@ -78,16 +128,95 @@ export function getRecords(filters: {
   keyword?: string;
   handlerRole?: string;
   handlerName?: string;
-}): LossRecord[] {
-  return recordRepo.findAll(filters);
+}, user: User): LossRecord[] {
+  const raw = recordRepo.findAll(filters);
+  return raw.map((r: any) => {
+    const normalized = {
+      id: r.id,
+      record_no: r.recordNo,
+      recordNo: r.recordNo,
+      product_name: r.productName,
+      productName: r.productName,
+      product_category: r.productCategory,
+      productCategory: r.productCategory,
+      loss_quantity: r.lossQuantity,
+      lossQuantity: r.lossQuantity,
+      loss_amount: r.lossAmount,
+      lossAmount: r.lossAmount,
+      loss_reason: r.lossReason,
+      lossReason: r.lossReason,
+      exception_type: r.exceptionType,
+      exceptionType: r.exceptionType,
+      status: r.status,
+      business_module: r.businessModule,
+      businessModule: r.businessModule,
+      current_handler: r.currentHandler,
+      currentHandler: r.currentHandler,
+      current_handler_role: r.currentHandlerRole,
+      currentHandlerRole: r.currentHandlerRole,
+      created_by: r.createdBy,
+      createdBy: r.createdBy,
+      deadline: r.deadline,
+      deadlineStr: r.deadline,
+      version: r.version,
+      created_at: r.createdAt,
+      createdAt: r.createdAt,
+      updated_at: r.updatedAt,
+      updatedAt: r.updatedAt,
+    };
+    return enrichRecord(normalized, user);
+  });
 }
 
-export function getRecordDetail(id: string): LossRecordDetail {
+export function getRecordDetail(id: string, user: User): LossRecordDetail {
   const detail = recordRepo.findById(id);
   if (!detail) {
     throw new ApiErrorClass(404, '记录不存在', '状态冲突');
   }
-  return detail;
+  const rawForEnrich: any = {
+    ...detail,
+    record_no: detail.recordNo,
+    product_name: detail.productName,
+    product_category: detail.productCategory,
+    loss_quantity: detail.lossQuantity,
+    loss_amount: detail.lossAmount,
+    loss_reason: detail.lossReason,
+    exception_type: detail.exceptionType,
+    business_module: detail.businessModule,
+    current_handler: detail.currentHandler,
+    current_handler_role: detail.currentHandlerRole,
+    created_by: detail.createdBy,
+    deadline: detail.deadline,
+    deadlineStr: detail.deadline,
+    created_at: detail.createdAt,
+    updated_at: detail.updatedAt,
+  };
+  const enriched = enrichRecord(rawForEnrich, user) as any;
+
+  let lastOpinion = '';
+  let lastAuditNote = '';
+  let lastHandlerName = '';
+  let lastHandlerRole = '';
+  if (detail.processingRecords && detail.processingRecords.length > 0) {
+    const last = detail.processingRecords[detail.processingRecords.length - 1];
+    lastOpinion = last.opinion || '';
+    lastAuditNote = last.auditNote || '';
+    lastHandlerName = last.handlerName;
+    lastHandlerRole = last.handlerRole;
+  }
+
+  return {
+    ...detail,
+    isOverdue: enriched.isOverdue,
+    warningGroup: enriched.warningGroup,
+    isMyTask: enriched.isMyTask,
+    canAct: enriched.canAct,
+    remainingHours: enriched.remainingHours,
+    lastOpinion,
+    lastAuditNote,
+    lastHandlerName,
+    lastHandlerRole,
+  };
 }
 
 export function createRecord(data: {
@@ -102,7 +231,7 @@ export function createRecord(data: {
   const count = recordRepo.findAll({}).length;
   const recordNo = `SH-2026-${String(count + 1).padStart(4, '0')}`;
 
-  return recordRepo.create({
+  const created = recordRepo.create({
     id: uuidv4(),
     recordNo,
     productName: data.productName,
@@ -118,6 +247,26 @@ export function createRecord(data: {
     createdBy: user.id,
     deadline: data.deadline,
   });
+
+  const normalized: any = {
+    ...created,
+    record_no: created.recordNo,
+    product_name: created.productName,
+    product_category: created.productCategory,
+    loss_quantity: created.lossQuantity,
+    loss_amount: created.lossAmount,
+    loss_reason: created.lossReason,
+    exception_type: created.exceptionType,
+    business_module: created.businessModule,
+    current_handler: created.currentHandler,
+    current_handler_role: created.currentHandlerRole,
+    created_by: created.createdBy,
+    deadline: created.deadline,
+    deadlineStr: created.deadline,
+    created_at: created.createdAt,
+    updated_at: created.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function submitRecord(id: string, user: User, version: number): LossRecord {
@@ -150,7 +299,26 @@ export function submitRecord(id: string, user: User, version: number): LossRecor
     auditNote: '',
   });
 
-  return recordRepo.findAll({}).find(r => r.id === id)!;
+  const updated = recordRepo.findAll({}).find(r => r.id === id)!;
+  const normalized: any = {
+    ...updated,
+    record_no: updated.recordNo,
+    product_name: updated.productName,
+    product_category: updated.productCategory,
+    loss_quantity: updated.lossQuantity,
+    loss_amount: updated.lossAmount,
+    loss_reason: updated.lossReason,
+    exception_type: updated.exceptionType,
+    business_module: updated.businessModule,
+    current_handler: updated.currentHandler,
+    current_handler_role: updated.currentHandlerRole,
+    created_by: updated.createdBy,
+    deadline: updated.deadline,
+    deadlineStr: updated.deadline,
+    created_at: updated.createdAt,
+    updated_at: updated.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function approveRecord(id: string, user: User, version: number, opinion: string, auditNote: string): LossRecord {
@@ -191,7 +359,26 @@ export function approveRecord(id: string, user: User, version: number, opinion: 
     });
   }
 
-  return recordRepo.findAll({}).find(r => r.id === id)!;
+  const updated = recordRepo.findAll({}).find(r => r.id === id)!;
+  const normalized: any = {
+    ...updated,
+    record_no: updated.recordNo,
+    product_name: updated.productName,
+    product_category: updated.productCategory,
+    loss_quantity: updated.lossQuantity,
+    loss_amount: updated.lossAmount,
+    loss_reason: updated.lossReason,
+    exception_type: updated.exceptionType,
+    business_module: updated.businessModule,
+    current_handler: updated.currentHandler,
+    current_handler_role: updated.currentHandlerRole,
+    created_by: updated.createdBy,
+    deadline: updated.deadline,
+    deadlineStr: updated.deadline,
+    created_at: updated.createdAt,
+    updated_at: updated.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function rejectRecord(id: string, user: User, version: number, opinion: string, auditNote: string): LossRecord {
@@ -232,7 +419,26 @@ export function rejectRecord(id: string, user: User, version: number, opinion: s
     });
   }
 
-  return recordRepo.findAll({}).find(r => r.id === id)!;
+  const updated = recordRepo.findAll({}).find(r => r.id === id)!;
+  const normalized: any = {
+    ...updated,
+    record_no: updated.recordNo,
+    product_name: updated.productName,
+    product_category: updated.productCategory,
+    loss_quantity: updated.lossQuantity,
+    loss_amount: updated.lossAmount,
+    loss_reason: updated.lossReason,
+    exception_type: updated.exceptionType,
+    business_module: updated.businessModule,
+    current_handler: updated.currentHandler,
+    current_handler_role: updated.currentHandlerRole,
+    created_by: updated.createdBy,
+    deadline: updated.deadline,
+    deadlineStr: updated.deadline,
+    created_at: updated.createdAt,
+    updated_at: updated.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function resubmitRecord(id: string, user: User, version: number): LossRecord {
@@ -265,7 +471,26 @@ export function resubmitRecord(id: string, user: User, version: number): LossRec
     auditNote: '',
   });
 
-  return recordRepo.findAll({}).find(r => r.id === id)!;
+  const updated = recordRepo.findAll({}).find(r => r.id === id)!;
+  const normalized: any = {
+    ...updated,
+    record_no: updated.recordNo,
+    product_name: updated.productName,
+    product_category: updated.productCategory,
+    loss_quantity: updated.lossQuantity,
+    loss_amount: updated.lossAmount,
+    loss_reason: updated.lossReason,
+    exception_type: updated.exceptionType,
+    business_module: updated.businessModule,
+    current_handler: updated.currentHandler,
+    current_handler_role: updated.currentHandlerRole,
+    created_by: updated.createdBy,
+    deadline: updated.deadline,
+    deadlineStr: updated.deadline,
+    created_at: updated.createdAt,
+    updated_at: updated.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function archiveRecord(id: string, user: User, version: number, opinion: string, auditNote: string): LossRecord {
@@ -306,7 +531,26 @@ export function archiveRecord(id: string, user: User, version: number, opinion: 
     });
   }
 
-  return recordRepo.findAll({}).find(r => r.id === id)!;
+  const updated = recordRepo.findAll({}).find(r => r.id === id)!;
+  const normalized: any = {
+    ...updated,
+    record_no: updated.recordNo,
+    product_name: updated.productName,
+    product_category: updated.productCategory,
+    loss_quantity: updated.lossQuantity,
+    loss_amount: updated.lossAmount,
+    loss_reason: updated.lossReason,
+    exception_type: updated.exceptionType,
+    business_module: updated.businessModule,
+    current_handler: updated.currentHandler,
+    current_handler_role: updated.currentHandlerRole,
+    created_by: updated.createdBy,
+    deadline: updated.deadline,
+    deadlineStr: updated.deadline,
+    created_at: updated.createdAt,
+    updated_at: updated.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function supplementRecord(id: string, user: User, data: { fileName: string; fileUrl: string }): LossRecord {
@@ -325,7 +569,26 @@ export function supplementRecord(id: string, user: User, data: { fileName: strin
     uploadedBy: user.id,
   });
 
-  return recordRepo.findAll({}).find(r => r.id === id)!;
+  const found = recordRepo.findAll({}).find(r => r.id === id)!;
+  const normalized: any = {
+    ...found,
+    record_no: found.recordNo,
+    product_name: found.productName,
+    product_category: found.productCategory,
+    loss_quantity: found.lossQuantity,
+    loss_amount: found.lossAmount,
+    loss_reason: found.lossReason,
+    exception_type: found.exceptionType,
+    business_module: found.businessModule,
+    current_handler: found.currentHandler,
+    current_handler_role: found.currentHandlerRole,
+    created_by: found.createdBy,
+    deadline: found.deadline,
+    deadlineStr: found.deadline,
+    created_at: found.createdAt,
+    updated_at: found.updatedAt,
+  };
+  return enrichRecord(normalized, user);
 }
 
 export function batchProcess(ids: string[], action: string, user: User): BatchResult[] {
@@ -338,6 +601,11 @@ export function batchProcess(ids: string[], action: string, user: User): BatchRe
       continue;
     }
 
+    if (raw.status === '已归档') {
+      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: '记录已归档' });
+      continue;
+    }
+
     const transition = findTransition(raw.status, action);
     if (!transition) {
       results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: `状态"${raw.status}"不支持该操作` });
@@ -345,12 +613,25 @@ export function batchProcess(ids: string[], action: string, user: User): BatchRe
     }
 
     if (user.role !== transition.requiredRole) {
-      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: '权限不足' });
+      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: '权限不足：角色不匹配' });
       continue;
     }
 
     if (raw.current_handler !== user.displayName) {
-      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: '当前处理人不是您' });
+      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: `当前处理人为"${raw.current_handler}"，非您的待办` });
+      continue;
+    }
+
+    const remaining = getRemainingHours(raw.deadline);
+    if (remaining < 0) {
+      recordRepo.update(id, { exceptionType: '时限超期' });
+      const hoursPast = Math.abs(Math.round(remaining * 10) / 10);
+      results.push({
+        recordId: id,
+        recordNo: raw.record_no,
+        success: false,
+        reason: `时限超期：已超过截止时间${hoursPast}小时，请进入详情补正动作并申请延期`,
+      });
       continue;
     }
 
@@ -360,16 +641,16 @@ export function batchProcess(ids: string[], action: string, user: User): BatchRe
           submitRecord(id, user, raw.version);
           break;
         case 'approve':
-          approveRecord(id, user, raw.version, '', '');
+          approveRecord(id, user, raw.version, '批量审核通过', '批量办理');
           break;
         case 'reject':
-          rejectRecord(id, user, raw.version, '', '');
+          rejectRecord(id, user, raw.version, '批量退回', '批量办理');
           break;
         case 'resubmit':
           resubmitRecord(id, user, raw.version);
           break;
         case 'archive':
-          archiveRecord(id, user, raw.version, '', '');
+          archiveRecord(id, user, raw.version, '批量归档', '批量办理');
           break;
         default:
           results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: '不支持的操作' });
@@ -377,7 +658,13 @@ export function batchProcess(ids: string[], action: string, user: User): BatchRe
       }
       results.push({ recordId: id, recordNo: raw.record_no, success: true, reason: null });
     } catch (e: any) {
-      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: e.message });
+      const msg = e.message || '未知错误';
+      if (msg.includes('附件')) {
+        recordRepo.update(id, { exceptionType: '材料缺失' });
+      } else if (msg.includes('版本') || msg.includes('归档') || msg.includes('状态')) {
+        recordRepo.update(id, { exceptionType: '状态冲突' });
+      }
+      results.push({ recordId: id, recordNo: raw.record_no, success: false, reason: msg });
     }
   }
 
@@ -388,15 +675,15 @@ export function getAuditTrail(recordId: string): ProcessingRecord[] {
   return processingRepo.findByRecordId(recordId);
 }
 
-export function getWarnings(): { normal: WarningItem[]; nearExpiry: WarningItem[]; overdue: WarningItem[] } {
-  const records = recordRepo.findAll({});
+export function getWarnings(user: User): { normal: WarningItem[]; nearExpiry: WarningItem[]; overdue: WarningItem[] } {
+  const all = recordRepo.findAll({});
   const now = new Date();
 
   const normal: WarningItem[] = [];
   const nearExpiry: WarningItem[] = [];
   const overdue: WarningItem[] = [];
 
-  for (const record of records) {
+  for (const record of all) {
     if (record.status === '已归档') continue;
 
     const deadline = new Date(record.deadline);
@@ -425,22 +712,39 @@ export function getWarnings(): { normal: WarningItem[]; nearExpiry: WarningItem[
     }
   }
 
+  const sortFn = (a: WarningItem, b: WarningItem) => a.remainingHours - b.remainingHours;
+  normal.sort(sortFn);
+  nearExpiry.sort(sortFn);
+  overdue.sort(sortFn);
+
   return { normal, nearExpiry, overdue };
 }
 
-export function getStats(): { total: number; byStatus: Record<string, number>; byModule: Record<string, number> } {
+export function getStats(user: User): { total: number; byStatus: Record<string, number>; byModule: Record<string, number>; myPending: number; overdueCount: number } {
   const records = recordRepo.findAll({});
   const byStatus = recordRepo.countByStatus();
 
   const byModule: Record<string, number> = {};
+  let myPending = 0;
+  let overdueCount = 0;
+
   for (const record of records) {
     byModule[record.businessModule] = (byModule[record.businessModule] || 0) + 1;
+    if (record.currentHandler === user.displayName && record.status !== '已归档') {
+      myPending++;
+    }
+    const remaining = getRemainingHours(record.deadline);
+    if (remaining < 0 && record.status !== '已归档') {
+      overdueCount++;
+    }
   }
 
   return {
     total: records.length,
     byStatus,
     byModule,
+    myPending,
+    overdueCount,
   };
 }
 

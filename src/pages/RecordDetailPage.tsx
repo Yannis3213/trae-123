@@ -1,9 +1,48 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ChevronLeft, Upload, AlertTriangle, FileText } from 'lucide-react';
+import { ChevronLeft, Upload, AlertTriangle, FileText, Clock, UserCheck, ArrowDown } from 'lucide-react';
 import useStore from '../store/useStore';
 import StatusBadge from '../components/StatusBadge';
 import { ROLE_MAP } from '../../shared/types';
+import type { WarningGroup } from '../../shared/types';
+
+function getWarningBannerStyle(group?: WarningGroup, isOverdue?: boolean) {
+  if (isOverdue || group === '逾期') {
+    return {
+      bg: 'bg-red-50',
+      border: 'border-red-300',
+      text: 'text-red-700',
+      iconBg: 'bg-red-100',
+      icon: 'text-red-600',
+    };
+  }
+  if (group === '临期') {
+    return {
+      bg: 'bg-[#FFF3E0]',
+      border: 'border-[#FFB74D]',
+      text: 'text-[#E65100]',
+      iconBg: 'bg-[#FFE0B2]',
+      icon: 'text-[#F57C00]',
+    };
+  }
+  return {
+    bg: 'bg-[#E8F5E9]',
+    border: 'border-[#A5D6A7]',
+    text: 'text-[#1B5E20]',
+    iconBg: 'bg-[#C8E6C9]',
+    icon: 'text-[#2E7D32]',
+  };
+}
+
+function formatRemainingHoursDetail(remainingHours?: number, group?: WarningGroup, isOverdue?: boolean) {
+  if (remainingHours === undefined || remainingHours === null) return '时限信息未知';
+  const h = remainingHours;
+  if (isOverdue || group === '逾期') {
+    const absH = Math.abs(h);
+    return `已逾期 ${absH.toFixed(1)} 小时`;
+  }
+  return `剩余 ${h.toFixed(1)} 小时`;
+}
 
 export default function RecordDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -43,8 +82,14 @@ export default function RecordDetailPage() {
   const r = currentRecord;
   const userRole = user ? ROLE_MAP[user.username] || user.role : '';
 
+  const isActionsDisabled = r.isMyTask !== true || r.isOverdue === true || r.canAct !== true;
+  const disabledReasons: string[] = [];
+  if (r.isMyTask !== true) disabledReasons.push(`当前处理人为 ${r.currentHandler}`);
+  if (r.isOverdue === true) disabledReasons.push('记录已时限超期，请先补正');
+  if (r.canAct !== true) disabledReasons.push('当前状态无法办理');
+
   const handleSubmit = async () => {
-    if (!id) return;
+    if (!id || isActionsDisabled) return;
     setActionError(null);
     try {
       await submitRecord(id, r.version);
@@ -54,7 +99,7 @@ export default function RecordDetailPage() {
   };
 
   const handleResubmit = async () => {
-    if (!id) return;
+    if (!id || isActionsDisabled) return;
     setActionError(null);
     try {
       await resubmitRecord(id, r.version);
@@ -64,7 +109,7 @@ export default function RecordDetailPage() {
   };
 
   const handleApprove = async () => {
-    if (!id) return;
+    if (!id || isActionsDisabled) return;
     setActionError(null);
     try {
       await approveRecord(id, r.version, opinion, auditNote);
@@ -76,7 +121,7 @@ export default function RecordDetailPage() {
   };
 
   const handleReject = async () => {
-    if (!id) return;
+    if (!id || isActionsDisabled) return;
     setActionError(null);
     try {
       await rejectRecord(id, r.version, opinion, auditNote);
@@ -88,7 +133,7 @@ export default function RecordDetailPage() {
   };
 
   const handleArchive = async () => {
-    if (!id) return;
+    if (!id || isActionsDisabled) return;
     setActionError(null);
     try {
       await archiveRecord(id, r.version, opinion, auditNote);
@@ -112,11 +157,22 @@ export default function RecordDetailPage() {
     }
   };
 
+  const scrollToSupplement = () => {
+    setShowSupplement(true);
+    setTimeout(() => {
+      const el = document.getElementById('supplement-section');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
+  };
+
   const showSubmit = userRole === '损耗登记员' && (r.status === '待提交' || r.status === '重新提交');
   const showResubmit = userRole === '损耗登记员' && r.status === '已退回';
   const showSupplementBtn = userRole === '损耗登记员' && (r.status === '已退回' || r.status === '待提交' || r.status === '重新提交');
   const showApproveReject = userRole === '损耗审核主管' && r.status === '审核中';
   const showArchiveReject = userRole === '生鲜超市复核负责人' && r.status === '复核中';
+
+  const warningStyle = getWarningBannerStyle(r.warningGroup, r.isOverdue);
+  const overdueHours = r.remainingHours ? Math.abs(r.remainingHours) : 0;
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
@@ -141,14 +197,111 @@ export default function RecordDetailPage() {
         <span className="text-xs text-gray-400">v{r.version}</span>
       </div>
 
-      {r.exceptionType && (
+      {r.isOverdue === true && (
+        <div className="bg-red-50 border-2 border-red-400 rounded-lg p-4 flex items-start gap-3">
+          <AlertTriangle size={22} className="text-red-600 mt-0.5 shrink-0" />
+          <div className="flex-1">
+            <div className="font-bold text-red-700 text-base">⚠ 时限超期</div>
+            <div className="text-sm text-red-600 mt-1">
+              该记录已超过截止时间 {overdueHours.toFixed(1)} 小时。请先申请延期或进行补正动作后重新提交。详情页操作按钮已自动禁用。
+            </div>
+          </div>
+        </div>
+      )}
+
+      {r.isMyTask ? (
+        <div className={`${warningStyle.bg} border-2 ${warningStyle.border} rounded-lg p-4 flex items-center gap-3`}>
+          <div className={`${warningStyle.iconBg} w-10 h-10 rounded-full flex items-center justify-center shrink-0`}>
+            <UserCheck size={20} className={warningStyle.icon} />
+          </div>
+          <div>
+            <div className={`font-semibold ${warningStyle.text}`}>
+              ✓ 当前由我办理（{r.currentHandlerRole}）
+            </div>
+            <div className="text-xs text-gray-500 mt-0.5">
+              处理人：{r.currentHandler}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-gray-50 border-2 border-gray-300 rounded-lg p-4 flex items-center gap-3">
+          <div className="bg-gray-200 w-10 h-10 rounded-full flex items-center justify-center shrink-0">
+            <UserCheck size={20} className="text-gray-500" />
+          </div>
+          <div>
+            <div className="font-semibold text-gray-700">
+              由 {r.currentHandler} 办理（{r.currentHandlerRole}）
+            </div>
+            <div className="text-xs text-gray-500 mt-0.5">
+              该记录当前不在您的待办队列中
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className={`${warningStyle.bg} border ${warningStyle.border} rounded-lg p-4`}>
+        <div className="flex items-center gap-3">
+          <div className={`${warningStyle.iconBg} w-12 h-12 rounded-lg flex items-center justify-center shrink-0`}>
+            <Clock size={24} className={warningStyle.icon} />
+          </div>
+          <div className="flex-1">
+            <div className={`text-sm font-medium ${warningStyle.text}`}>时限状态</div>
+            <div className={`text-lg font-bold mt-0.5 ${warningStyle.text}`}>
+              {r.isOverdue ? '已逾期' : r.warningGroup || '正常'}
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-xs text-gray-500">{formatRemainingHoursDetail(r.remainingHours, r.warningGroup, r.isOverdue)}</div>
+            <div className="text-sm text-gray-700 mt-1">
+              截止：{new Date(r.deadline).toLocaleString('zh-CN')}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {r.exceptionType != null && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
           <AlertTriangle size={20} className="text-red-500 mt-0.5 shrink-0" />
-          <div>
+          <div className="flex-1">
             <div className="font-semibold text-red-700">异常信息：{r.exceptionType}</div>
             <div className="text-sm text-red-600 mt-1">
               该记录存在异常类型「{r.exceptionType}」，请关注并妥善处理。
             </div>
+            {showSupplementBtn && (
+              <button
+                onClick={scrollToSupplement}
+                className="mt-3 inline-flex items-center gap-1 text-sm text-red-700 hover:text-red-800 font-medium underline"
+              >
+                回到补正动作 <ArrowDown size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {r.lastHandlerName && (
+        <div className="bg-primary-50 border border-primary-200 rounded-lg p-4">
+          <div className="text-sm font-semibold text-primary-700 mb-3 flex items-center gap-2">
+            <UserCheck size={16} /> 上一处理人意见
+          </div>
+          <div className="space-y-2 text-sm">
+            <div>
+              <span className="text-gray-500">上一处理人：</span>
+              <span className="font-medium text-gray-800">{r.lastHandlerName}</span>
+              <span className="text-gray-400 ml-1">（{r.lastHandlerRole}）</span>
+            </div>
+            {r.lastOpinion && (
+              <div>
+                <span className="text-gray-500">办理意见：</span>
+                <span className="text-gray-800">{r.lastOpinion}</span>
+              </div>
+            )}
+            {r.lastAuditNote && (
+              <div>
+                <span className="text-gray-500">审计备注：</span>
+                <span className="text-gray-800">{r.lastAuditNote}</span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -182,7 +335,9 @@ export default function RecordDetailPage() {
           </div>
           <div>
             <span className="text-gray-500">截止时间</span>
-            <div className="font-medium text-gray-800 mt-0.5">
+            <div className={`font-medium mt-0.5 ${
+              r.isOverdue ? 'text-red-600' : r.warningGroup === '临期' ? 'text-[#E65100]' : 'text-gray-800'
+            }`}>
               {new Date(r.deadline).toLocaleString('zh-CN')}
             </div>
           </div>
@@ -303,12 +458,23 @@ export default function RecordDetailPage() {
       )}
 
       {(showSubmit || showResubmit || showApproveReject || showArchiveReject || showSupplementBtn) && (
-        <div className="bg-white rounded-lg border border-gray-200 p-5">
+        <div id="supplement-section" className="bg-white rounded-lg border border-gray-200 p-5">
           <h3 className="text-sm font-semibold text-gray-700 mb-4">操作</h3>
 
           {actionError && (
             <div className="mb-4 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">
               {actionError}
+            </div>
+          )}
+
+          {isActionsDisabled && disabledReasons.length > 0 && (
+            <div className="mb-4 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg">
+              <div className="text-xs text-amber-700 font-medium mb-1">操作按钮已禁用，原因如下：</div>
+              <ul className="list-disc list-inside text-xs text-amber-600 space-y-0.5">
+                {disabledReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -339,8 +505,10 @@ export default function RecordDetailPage() {
             {showSubmit && (
               <button
                 onClick={handleSubmit}
-                disabled={loading}
-                className="px-5 py-2 bg-primary-600 text-white text-sm rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50"
+                disabled={loading || isActionsDisabled}
+                className={`px-5 py-2 bg-primary-600 text-white text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  !isActionsDisabled ? 'hover:bg-primary-700' : ''
+                }`}
               >
                 {r.status === '重新提交' ? '提交审核' : '提交'}
               </button>
@@ -348,8 +516,10 @@ export default function RecordDetailPage() {
             {showResubmit && (
               <button
                 onClick={handleResubmit}
-                disabled={loading}
-                className="px-5 py-2 bg-primary-600 text-white text-sm rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50"
+                disabled={loading || isActionsDisabled}
+                className={`px-5 py-2 bg-primary-600 text-white text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  !isActionsDisabled ? 'hover:bg-primary-700' : ''
+                }`}
               >
                 重新提交
               </button>
@@ -366,15 +536,19 @@ export default function RecordDetailPage() {
               <>
                 <button
                   onClick={handleApprove}
-                  disabled={loading}
-                  className="px-5 py-2 bg-primary-600 text-white text-sm rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50"
+                  disabled={loading || isActionsDisabled}
+                  className={`px-5 py-2 bg-primary-600 text-white text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    !isActionsDisabled ? 'hover:bg-primary-700' : ''
+                  }`}
                 >
                   审核通过
                 </button>
                 <button
                   onClick={handleReject}
-                  disabled={loading}
-                  className="px-5 py-2 bg-warning-600 text-white text-sm rounded-lg hover:bg-warning-700 transition-colors disabled:opacity-50"
+                  disabled={loading || isActionsDisabled}
+                  className={`px-5 py-2 bg-[#E65100] text-white text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    !isActionsDisabled ? 'hover:bg-[#BF360C]' : ''
+                  }`}
                 >
                   退回
                 </button>
@@ -384,21 +558,31 @@ export default function RecordDetailPage() {
               <>
                 <button
                   onClick={handleArchive}
-                  disabled={loading}
-                  className="px-5 py-2 bg-primary-600 text-white text-sm rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50"
+                  disabled={loading || isActionsDisabled}
+                  className={`px-5 py-2 bg-primary-600 text-white text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    !isActionsDisabled ? 'hover:bg-primary-700' : ''
+                  }`}
                 >
                   归档
                 </button>
                 <button
                   onClick={handleReject}
-                  disabled={loading}
-                  className="px-5 py-2 bg-warning-600 text-white text-sm rounded-lg hover:bg-warning-700 transition-colors disabled:opacity-50"
+                  disabled={loading || isActionsDisabled}
+                  className={`px-5 py-2 bg-[#E65100] text-white text-sm rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    !isActionsDisabled ? 'hover:bg-[#BF360C]' : ''
+                  }`}
                 >
                   退回
                 </button>
               </>
             )}
           </div>
+
+          {isActionsDisabled && disabledReasons.length > 0 && (
+            <div className="mt-3 text-xs text-gray-400">
+              {disabledReasons.join('；')}
+            </div>
+          )}
 
           {showSupplement && (
             <div className="mt-4 p-4 bg-gray-50 rounded-lg space-y-3">

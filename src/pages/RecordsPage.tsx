@@ -1,10 +1,10 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Filter, ArrowRight } from 'lucide-react';
+import { Search, Filter, ArrowRight, Clock } from 'lucide-react';
 import useStore from '../store/useStore';
 import StatusBadge from '../components/StatusBadge';
 import BatchResultModal from '../components/BatchResultModal';
-import type { RecordStatus, BatchResult } from '../../shared/types';
+import type { RecordStatus, BatchResult, WarningGroup } from '../../shared/types';
 import { ROLE_MAP } from '../../shared/types';
 
 const STATUS_TABS: { label: string; value: string }[] = [
@@ -24,32 +24,53 @@ const MODULE_OPTIONS = [
   { label: '损耗记录登记', value: '损耗记录登记' },
 ];
 
-function getDeadlineStyle(deadline: string) {
-  const now = Date.now();
-  const dl = new Date(deadline).getTime();
-  const diff = dl - now;
-  const hours = diff / (1000 * 60 * 60);
-  if (hours < 0) return 'text-red-600 font-semibold';
-  if (hours < 48) return 'text-warning-600 font-semibold';
+function getDeadlineStyle(deadline: string, warningGroup?: WarningGroup) {
+  if (warningGroup === '逾期') return 'text-red-600 font-semibold';
+  if (warningGroup === '临期') return 'text-[#E65100] font-semibold';
   return 'text-gray-600';
 }
 
-function formatDeadline(deadline: string) {
-  const now = Date.now();
-  const dl = new Date(deadline).getTime();
-  const diff = dl - now;
-  const hours = Math.abs(diff / (1000 * 60 * 60));
-  const d = Math.floor(hours / 24);
-  const h = Math.floor(hours % 24);
-
-  if (diff < 0) return `逾期 ${d}天${h}小时`;
-  if (diff < 48 * 60 * 60 * 1000) return `剩余 ${d}天${h}小时`;
+function formatDeadline(deadline: string, warningGroup?: WarningGroup, remainingHours?: number) {
+  if (warningGroup === '逾期') {
+    const h = Math.abs(remainingHours ?? 0);
+    const d = Math.floor(h / 24);
+    const hr = Math.floor(h % 24);
+    return d > 0 ? `逾期 ${d}天${hr}小时` : `逾期 ${hr}小时`;
+  }
+  if (warningGroup === '临期') {
+    const h = remainingHours ?? 0;
+    const d = Math.floor(h / 24);
+    const hr = Math.floor(h % 24);
+    return d > 0 ? `剩余 ${d}天${hr}小时` : `剩余 ${hr}小时`;
+  }
   return new Date(deadline).toLocaleDateString('zh-CN');
+}
+
+function getWarningBadgeStyle(group?: WarningGroup) {
+  switch (group) {
+    case '逾期':
+      return 'bg-red-100 text-red-700 border-red-200';
+    case '临期':
+      return 'bg-[#FFF3E0] text-[#E65100] border-[#FFCC80]';
+    default:
+      return 'bg-[#E8F5E9] text-[#1B5E20] border-[#C8E6C9]';
+  }
+}
+
+function formatRemainingHours(remainingHours?: number, group?: WarningGroup) {
+  if (remainingHours === undefined || remainingHours === null) return '-';
+  const h = remainingHours;
+  if (group === '逾期') {
+    const absH = Math.abs(h);
+    return `已逾期${absH.toFixed(1)}小时`;
+  }
+  return `剩${h.toFixed(1)}小时`;
 }
 
 export default function RecordsPage() {
   const {
     records,
+    myRecords,
     filters,
     selectedIds,
     stats,
@@ -61,11 +82,15 @@ export default function RecordsPage() {
     clearSelectedIds,
     setFilters,
     batchProcess,
+    selectAllMyActionable,
+    batchResults,
+    showBatchModal,
+    setBatchResults,
   } = useStore();
 
   const [keyword, setKeyword] = useState(filters.keyword || '');
   const [moduleFilter, setModuleFilter] = useState(filters.module || '');
-  const [batchResults, setBatchResults] = useState<BatchResult[] | null>(null);
+  const [queue, setQueue] = useState(filters.queue || 'all');
 
   useEffect(() => {
     fetchRecords();
@@ -74,6 +99,7 @@ export default function RecordsPage() {
 
   useEffect(() => {
     fetchRecords();
+    fetchStats();
   }, [filters]);
 
   const handleStatusTab = (status: string) => {
@@ -89,17 +115,21 @@ export default function RecordsPage() {
     setFilters({ ...filters, module: value || undefined });
   };
 
+  const handleQueueChange = (q: string) => {
+    setQueue(q);
+    setFilters({ ...filters, queue: q });
+  };
+
   const handleBatchAction = async (action: string) => {
     if (selectedIds.length === 0) return;
     try {
-      const results = await batchProcess(selectedIds, action);
-      setBatchResults(results);
+      await batchProcess(action);
     } catch {
-      // error handled in store
     }
   };
 
   const userRole = user ? ROLE_MAP[user.username] || user.role : '';
+  const username = user?.username || '';
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -109,36 +139,95 @@ export default function RecordsPage() {
     return counts;
   }, [records]);
 
+  const selectedStatuses = useMemo(() => {
+    const s = new Set<string>();
+    selectedIds.forEach((id) => {
+      const r = records.find((x) => x.id === id);
+      if (r) s.add(r.status);
+    });
+    return Array.from(s);
+  }, [selectedIds, records]);
+
   const batchActions = useMemo(() => {
-    const actions: { label: string; action: string; color: string }[] = [];
-    if (userRole === '损耗登记员') {
-      actions.push({ label: '批量提交', action: 'submit', color: 'bg-primary-600 hover:bg-primary-700' });
+    const actions: { label: string; action: string; color: string; disabled?: boolean }[] = [];
+    if (username === 'clerk01' || userRole === '损耗登记员') {
+      const canSubmit = selectedStatuses.length > 0 && selectedStatuses.every((s) => s === '待提交' || s === '重新提交');
+      const canResubmit = selectedStatuses.length > 0 && selectedStatuses.every((s) => s === '已退回');
+      actions.push({
+        label: '批量提交',
+        action: 'submit',
+        color: 'bg-primary-600 hover:bg-primary-700',
+        disabled: !canSubmit,
+      });
+      actions.push({
+        label: '批量重新提交',
+        action: 'resubmit',
+        color: 'bg-primary-600 hover:bg-primary-700',
+        disabled: !canResubmit,
+      });
     }
-    if (userRole === '损耗审核主管') {
-      actions.push({ label: '批量审核', action: 'approve', color: 'bg-primary-600 hover:bg-primary-700' });
-      actions.push({ label: '批量退回', action: 'reject', color: 'bg-warning-600 hover:bg-warning-700' });
+    if (username === 'supervisor01' || userRole === '损耗审核主管') {
+      const canApprove = selectedStatuses.length > 0 && selectedStatuses.every((s) => s === '审核中');
+      actions.push({
+        label: '批量审核通过',
+        action: 'approve',
+        color: 'bg-primary-600 hover:bg-primary-700',
+        disabled: !canApprove,
+      });
+      actions.push({
+        label: '批量退回',
+        action: 'reject',
+        color: 'bg-[#E65100] hover:bg-[#BF360C]',
+        disabled: !canApprove,
+      });
     }
-    if (userRole === '生鲜超市复核负责人') {
-      actions.push({ label: '批量归档', action: 'archive', color: 'bg-primary-600 hover:bg-primary-700' });
-      actions.push({ label: '批量退回', action: 'reject', color: 'bg-warning-600 hover:bg-warning-700' });
+    if (username === 'reviewer01' || userRole === '生鲜超市复核负责人') {
+      const canArchive = selectedStatuses.length > 0 && selectedStatuses.every((s) => s === '复核中');
+      actions.push({
+        label: '批量归档',
+        action: 'archive',
+        color: 'bg-primary-600 hover:bg-primary-700',
+        disabled: !canArchive,
+      });
+      actions.push({
+        label: '批量退回',
+        action: 'reject',
+        color: 'bg-[#E65100] hover:bg-[#BF360C]',
+        disabled: !canArchive,
+      });
     }
     return actions;
-  }, [userRole]);
+  }, [username, userRole, selectedStatuses]);
 
-  const allSelected = records.length > 0 && records.every((r) => selectedIds.includes(r.id));
-
-  const toggleSelectAll = () => {
-    if (allSelected) {
-      clearSelectedIds();
-    } else {
-      const ids = records.map((r) => r.id);
-      useStore.setState({ selectedIds: ids });
-    }
-  };
+  const myActionableRecords = records.filter((r) => r.isMyTask && r.canAct && !r.isOverdue);
+  const allMyActionableSelected =
+    myActionableRecords.length > 0 && myActionableRecords.every((r) => selectedIds.includes(r.id));
 
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-4 flex-wrap">
+        <div className="inline-flex bg-white rounded-lg border border-gray-200 overflow-hidden">
+          <button
+            onClick={() => handleQueueChange('all')}
+            className={`px-4 py-2 text-sm transition-colors ${
+              queue === 'all' || queue === undefined
+                ? 'bg-primary-600 text-white'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+          >
+            全部待办
+          </button>
+          <button
+            onClick={() => handleQueueChange('mine')}
+            className={`px-4 py-2 text-sm transition-colors border-l border-gray-200 ${
+              queue === 'mine'
+                ? 'bg-primary-600 text-white'
+                : 'text-gray-600 hover:bg-gray-100'
+            }`}
+          >
+            我待办 ({myRecords.length})
+          </button>
+        </div>
         {STATUS_TABS.map((tab) => (
           <button
             key={tab.value}
@@ -156,6 +245,23 @@ export default function RecordsPage() {
           </button>
         ))}
       </div>
+
+      {stats && (
+        <div className="grid grid-cols-3 gap-3">
+          <div className="bg-white rounded-lg border border-gray-200 p-4">
+            <div className="text-3xl font-bold text-[#1B5E20]">{stats.myPending || 0}</div>
+            <div className="text-sm text-gray-500 mt-1">我待办数</div>
+          </div>
+          <div className="bg-white rounded-lg border border-gray-200 p-4">
+            <div className="text-3xl font-bold text-red-600">{stats.overdueCount || 0}</div>
+            <div className="text-sm text-gray-500 mt-1">逾期数</div>
+          </div>
+          <div className="bg-white rounded-lg border border-gray-200 p-4">
+            <div className="text-3xl font-bold text-primary-700">{records.length}</div>
+            <div className="text-sm text-gray-500 mt-1">总数</div>
+          </div>
+        </div>
+      )}
 
       {stats && (
         <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
@@ -205,11 +311,17 @@ export default function RecordsPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200">
-                <th className="px-4 py-3 text-left">
+                <th className="px-4 py-3 text-left w-10">
                   <input
                     type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleSelectAll}
+                    checked={allMyActionableSelected}
+                    onChange={() => {
+                      if (allMyActionableSelected) {
+                        clearSelectedIds();
+                      } else {
+                        selectAllMyActionable();
+                      }
+                    }}
                     className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
                   />
                 </th>
@@ -218,9 +330,10 @@ export default function RecordsPage() {
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">损耗数量</th>
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">损耗金额</th>
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">异常原因</th>
+                <th className="px-4 py-3 text-left text-gray-500 font-medium">归属</th>
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">状态</th>
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">业务模块</th>
-                <th className="px-4 py-3 text-left text-gray-500 font-medium">当前处理人</th>
+                <th className="px-4 py-3 text-left text-gray-500 font-medium">时限</th>
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">截止时间</th>
                 <th className="px-4 py-3 text-left text-gray-500 font-medium">操作</th>
               </tr>
@@ -228,59 +341,98 @@ export default function RecordsPage() {
             <tbody>
               {loading && records.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-gray-400">
+                  <td colSpan={12} className="px-4 py-12 text-center text-gray-400">
                     加载中...
                   </td>
                 </tr>
               )}
               {!loading && records.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-gray-400">
+                  <td colSpan={12} className="px-4 py-12 text-center text-gray-400">
                     暂无记录
                   </td>
                 </tr>
               )}
-              {records.map((record) => (
-                <tr key={record.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                  <td className="px-4 py-3">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(record.id)}
-                      onChange={() => toggleSelectId(record.id)}
-                      className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                    />
-                  </td>
-                  <td className="px-4 py-3 text-gray-700 font-mono text-xs">{record.recordNo}</td>
-                  <td className="px-4 py-3 text-gray-800 font-medium">{record.productName}</td>
-                  <td className="px-4 py-3 text-gray-700">{record.lossQuantity}</td>
-                  <td className="px-4 py-3 text-gray-700">¥{record.lossAmount.toFixed(2)}</td>
-                  <td className="px-4 py-3 text-gray-600 max-w-[200px] truncate">{record.lossReason}</td>
-                  <td className="px-4 py-3"><StatusBadge status={record.status} /></td>
-                  <td className="px-4 py-3 text-gray-600">{record.businessModule}</td>
-                  <td className="px-4 py-3 text-gray-600">{record.currentHandler}</td>
-                  <td className={`px-4 py-3 ${getDeadlineStyle(record.deadline)}`}>
-                    {formatDeadline(record.deadline)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <Link
-                      to={`/records/${record.id}`}
-                      className="inline-flex items-center gap-1 text-primary-600 hover:text-primary-700 text-sm"
-                    >
-                      查看详情 <ArrowRight size={14} />
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {records.map((record) => {
+                const canSelect = record.isMyTask === true && record.canAct === true && record.isOverdue !== true;
+                return (
+                  <tr key={record.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        checked={canSelect ? selectedIds.includes(record.id) : false}
+                        disabled={!canSelect}
+                        onChange={() => toggleSelectId(record.id, canSelect)}
+                        className={`rounded border-gray-300 text-primary-600 focus:ring-primary-500 ${
+                          !canSelect ? 'opacity-50 cursor-not-allowed' : ''
+                        }`}
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-gray-700 font-mono text-xs">{record.recordNo}</td>
+                    <td className="px-4 py-3 text-gray-800 font-medium">{record.productName}</td>
+                    <td className="px-4 py-3 text-gray-700">{record.lossQuantity}</td>
+                    <td className="px-4 py-3 text-gray-700">¥{record.lossAmount.toFixed(2)}</td>
+                    <td className="px-4 py-3 text-gray-600 max-w-[200px] truncate">{record.lossReason}</td>
+                    <td className="px-4 py-3">
+                      {record.isMyTask ? (
+                        <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-[#E8F5E9] text-[#1B5E20] border border-[#C8E6C9]">
+                          我的待办
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-gray-100 text-gray-600 border border-gray-200">
+                          待办：{record.currentHandler}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3"><StatusBadge status={record.status} /></td>
+                    <td className="px-4 py-3 text-gray-600">{record.businessModule}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium border ${getWarningBadgeStyle(record.warningGroup)}`}>
+                          <Clock size={12} />
+                          {record.warningGroup || '正常'}
+                        </span>
+                        <span className={`text-xs ${
+                          record.warningGroup === '逾期'
+                            ? 'text-red-600'
+                            : record.warningGroup === '临期'
+                            ? 'text-[#E65100]'
+                            : 'text-gray-500'
+                        }`}>
+                          {formatRemainingHours(record.remainingHours, record.warningGroup)}
+                        </span>
+                      </div>
+                    </td>
+                    <td className={`px-4 py-3 ${getDeadlineStyle(record.deadline, record.warningGroup)}`}>
+                      {formatDeadline(record.deadline, record.warningGroup, record.remainingHours)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <Link
+                        to={`/records/${record.id}`}
+                        className="inline-flex items-center gap-1 text-primary-600 hover:text-primary-700 text-sm"
+                      >
+                        查看详情 <ArrowRight size={14} />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </div>
 
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-white rounded-lg shadow-xl border border-gray-200 px-6 py-3 flex items-center gap-4 z-40">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-white rounded-lg shadow-xl border border-gray-200 px-6 py-3 flex items-center gap-4 z-40 flex-wrap">
           <span className="text-sm text-gray-600">
-            已选择 <strong className="text-primary-700">{selectedIds.length}</strong> 条记录
+            已选择 <strong className="text-primary-700">{selectedIds.length}</strong> 条
           </span>
+          <button
+            onClick={selectAllMyActionable}
+            className="px-3 py-1.5 text-sm border border-primary-200 text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
+          >
+            一键选择我的可办理
+          </button>
           <button
             onClick={clearSelectedIds}
             className="text-sm text-gray-400 hover:text-gray-600"
@@ -292,7 +444,10 @@ export default function RecordsPage() {
             <button
               key={ba.action}
               onClick={() => handleBatchAction(ba.action)}
-              className={`px-4 py-1.5 text-sm text-white rounded-lg transition-colors ${ba.color}`}
+              disabled={ba.disabled}
+              className={`px-4 py-1.5 text-sm text-white rounded-lg transition-colors ${ba.color} ${
+                ba.disabled ? 'opacity-50 cursor-not-allowed' : ''
+              }`}
             >
               {ba.label}
             </button>
@@ -300,10 +455,10 @@ export default function RecordsPage() {
         </div>
       )}
 
-      {batchResults && (
+      {showBatchModal && batchResults && (
         <BatchResultModal
           results={batchResults}
-          onClose={() => setBatchResults(null)}
+          onClose={() => setBatchResults(null, false)}
         />
       )}
     </div>

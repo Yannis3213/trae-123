@@ -21,6 +21,11 @@ export interface LossRecord {
   version: number;
   createdAt: string;
   updatedAt: string;
+  isOverdue?: boolean;
+  warningGroup?: WarningGroup;
+  isMyTask?: boolean;
+  canAct?: boolean;
+  remainingHours?: number;
 }
 
 export interface ProcessingRecord {
@@ -95,6 +100,10 @@ export interface LossRecordDetail extends LossRecord {
   attachments: Attachment[];
   processingRecords: ProcessingRecord[];
   auditNotes: AuditNote[];
+  lastOpinion?: string;
+  lastAuditNote?: string;
+  lastHandlerName?: string;
+  lastHandlerRole?: string;
 }
 
 export const ROLE_MAP: Record<string, string> = {
