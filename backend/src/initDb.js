@@ -103,6 +103,12 @@ db.exec(`
     abnormal_reason TEXT,
     before_status TEXT,
     after_status TEXT,
+    -- 越权审计专用字段
+    unauthorized_type TEXT,
+    denied_resource TEXT,
+    process_stage TEXT,
+    target_role TEXT,
+    target_handler TEXT,
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES sign_orders(id) ON DELETE CASCADE
   );
@@ -337,6 +343,52 @@ const logs = [
 logs.forEach(l => logStmt.run(...l));
 console.log('操作日志数据插入完成');
 
+// 插入三类典型越权场景的审计日志（演示数据）
+const auditStmt = db.prepare(`INSERT OR IGNORE INTO operation_logs (
+  order_id, operation_type, operator_role, operator_id, operator_name,
+  content, abnormal_reason, before_status, after_status,
+  unauthorized_type, denied_resource, process_stage, target_role, target_handler, create_time
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+
+const auditLogs = [
+  [3, 'unauthorized_access', 'nurse', 1, '导诊护士-王芳',
+    '越权访问被拒绝：尝试提交已流转至医生队列的签约服务单', '该订单不在您的处理队列中（重新提交状态已流转至医生队列）',
+    null, null,
+    'queue_mismatch', '/api/orders/3/submit', '提交环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(2, 'hour').format('YYYY-MM-DD HH:mm:ss')],
+
+  [3, 'unauthorized_access', 'nurse', 1, '导诊护士-王芳',
+    '越权访问被拒绝：尝试更新医生已签收的服务计划证据', '该订单不在您的处理队列中（重新提交状态已流转至医生队列）',
+    null, null,
+    'queue_mismatch', '/api/evidences/9', '证据更新环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(2, 'hour').add(5, 'minute').format('YYYY-MM-DD HH:mm:ss')],
+
+  [7, 'unauthorized_access', 'doctor', 3, '全科医生-张伟',
+    '越权访问被拒绝：尝试查看非本人负责的签约服务单详情', '该订单不属于您的负责范围（责任医生为刘敏）',
+    null, null,
+    'doctor_mismatch', '/api/orders/7', '详情查看环节', 'doctor', '全科医生-刘敏', now.subtract(1, 'day').add(5, 'hour').format('YYYY-MM-DD HH:mm:ss')],
+
+  [7, 'unauthorized_access', 'doctor', 3, '全科医生-张伟',
+    '越权访问被拒绝：尝试审批非本人负责的签约服务单', '该订单不属于您的负责范围（责任医生为刘敏）',
+    null, null,
+    'doctor_mismatch', '/api/orders/7/doctor-process', '医生办理环节', 'doctor', '全科医生-刘敏', now.subtract(1, 'day').add(5, 'hour').add(8, 'minute').format('YYYY-MM-DD HH:mm:ss')],
+
+  [11, 'unauthorized_access', 'doctor', 3, '全科医生-张伟',
+    '越权访问被拒绝：尝试处理刘敏的患者马丽华异常记录', '该订单不属于您的负责范围（责任医生为刘敏）',
+    null, null,
+    'doctor_mismatch', '/api/exceptions/.../resolve', '异常处理环节', 'doctor', '全科医生-刘敏', now.subtract(1, 'day').add(5, 'hour').add(15, 'minute').format('YYYY-MM-DD HH:mm:ss')],
+
+  [4, 'unauthorized_access', 'nurse', 2, '导诊护士-李静',
+    '越权访问被拒绝：尝试批量提交已进入医生审核的订单', '该订单不在您的处理队列中',
+    null, null,
+    'queue_mismatch', '/api/orders/batch submit', '批量操作环节', 'doctor', '全科医生-张伟', now.subtract(12, 'hour').format('YYYY-MM-DD HH:mm:ss')],
+
+  [14, 'unauthorized_access', 'doctor', 4, '全科医生-刘敏',
+    '越权访问被拒绝：尝试对已复核完成的曹国栋订单进行二次审批', '该订单不在您的处理队列中（已完成）',
+    null, null,
+    'queue_mismatch', '/api/orders/14/doctor-process', '医生办理环节', 'director', '医务科主任-陈刚', now.subtract(8, 'hour').format('YYYY-MM-DD HH:mm:ss')],
+];
+auditLogs.forEach(l => auditStmt.run(...l));
+console.log('越权审计场景数据插入完成');
+
 const ledgerStmt = db.prepare(`INSERT OR IGNORE INTO offline_ledgers (
   order_id, batch_id, batch_no, source, original_content, diff_content,
   is_duplicate, duplicate_order_no, is_intercepted, intercept_reason, created_by
@@ -389,6 +441,8 @@ console.log(`   - 用户: ${db.prepare('SELECT COUNT(*) FROM users').get()['COUN
 console.log(`   - 批次: ${db.prepare('SELECT COUNT(*) FROM batches').get()['COUNT(*)']} 个`);
 console.log(`   - 签约服务单: ${db.prepare('SELECT COUNT(*) FROM sign_orders').get()['COUNT(*)']} 条`);
 console.log(`   - 证据: ${db.prepare('SELECT COUNT(*) FROM evidences').get()['COUNT(*)']} 条`);
-console.log(`   - 操作日志: ${db.prepare('SELECT COUNT(*) FROM operation_logs').get()['COUNT(*)']} 条`);
+const totalLogs = db.prepare('SELECT COUNT(*) FROM operation_logs').get()['COUNT(*)'];
+const auditCount = db.prepare("SELECT COUNT(*) FROM operation_logs WHERE operation_type = 'unauthorized_access'").get()['COUNT(*)'];
+console.log(`   - 操作日志: ${totalLogs} 条（含越权审计: ${auditCount} 条）`);
 console.log(`   - 线下台账: ${db.prepare('SELECT COUNT(*) FROM offline_ledgers').get()['COUNT(*)']} 条`);
 console.log(`   - 异常记录: ${db.prepare('SELECT COUNT(*) FROM exceptions').get()['COUNT(*)']} 条`);

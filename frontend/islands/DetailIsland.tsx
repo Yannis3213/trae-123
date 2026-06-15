@@ -487,6 +487,7 @@ function OpsTab({ d }: { d: any }) {
     return: "rose", abnormal: "orange",
     evidence_upload: "sky", evidence_verify: "teal",
     complete: "gray",
+    unauthorized_access: "red",
   };
   const OP_LABEL: Record<string, string> = {
     create: "录入", submit: "提交", resubmit: "重新提交", correct: "补正",
@@ -494,7 +495,13 @@ function OpsTab({ d }: { d: any }) {
     director_review: "主任复核", director_approve: "主任通过", director_reject: "主任退回",
     return: "退回", abnormal: "异常",
     evidence_upload: "证据上传", evidence_verify: "证据核验",
-    complete: "完成",
+    complete: "完成", unauthorized_access: "越权拦截",
+  };
+  const UNAUTH_TYPE_LABEL: Record<string, string> = {
+    queue_mismatch: "队列不匹配",
+    doctor_mismatch: "责任医生不匹配",
+    role_mismatch: "角色权限不足",
+    handler_mismatch: "处理人不匹配",
   };
 
   return (
@@ -532,6 +539,16 @@ function OpsTab({ d }: { d: any }) {
                   {op.abnormal_reason && (
                     <div class="text-orange-700 bg-orange-50/60 rounded p-1.5 border border-orange-100">
                       ⚠️ 异常原因：{op.abnormal_reason}
+                    </div>
+                  )}
+                  {op.operation_type === "unauthorized_access" && op.unauthorized_type && (
+                    <div class="text-red-700 bg-red-50/60 rounded p-2 border border-red-200 space-y-1">
+                      <div class="font-semibold text-xs mb-1">🛡️ 越权访问审计详情</div>
+                      <div>类型：<span class="font-medium">{UNAUTH_TYPE_LABEL[op.unauthorized_type] || op.unauthorized_type}</span></div>
+                      {op.process_stage && <div>处理环节：<span class="font-mono text-xs">{op.process_stage}</span></div>}
+                      {op.denied_resource && <div>被拒绝资源：<span class="font-mono text-xs text-red-600">{op.denied_resource}</span></div>}
+                      {op.target_role && <div>目标处理角色：<span class="font-medium">{ROLE_LABEL[op.target_role] || op.target_role}</span></div>}
+                      {op.target_handler && <div>实际处理人：<span class="font-medium">{op.target_handler}</span></div>}
                     </div>
                   )}
                   {op.before_status && op.after_status && op.before_status !== op.after_status && (
