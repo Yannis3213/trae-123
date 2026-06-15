@@ -154,8 +154,58 @@ function enrichRequestList(db, rows, today) {
   });
 }
 
+function validateClearException(db, req, user) {
+  const perm = ROLE_PERMISSIONS[user.role] || {};
+  const id = req.id;
+
+  if (!req.has_exception) {
+    return { ok: false, message: '该申领单当前无异常', type: 'NO_EXCEPTION' };
+  }
+
+  const exType = req.exception_type || '';
+  const attachCount = db.prepare('SELECT COUNT(*) AS c FROM attachments WHERE request_id = ?').get(id).c;
+  const today = getToday();
+
+  if (exType === 'MATERIAL_MISSING') {
+    if (!req.materials && attachCount === 0) {
+      return { ok: false, message: '无法清除异常：仍缺少申领材料，请先补正材料', type: 'EXCEPTION_BLOCKED', exception: { type: 'MATERIAL_MISSING' } };
+    }
+  }
+  if (exType === 'APPROVE_TIMEOUT' || exType === 'DEADLINE_EXCEEDED') {
+    if (new Date(req.deadline) < new Date(today)) {
+      return { ok: false, message: '无法清除异常：仍处于逾期状态，请先调整截止日期', type: 'EXCEPTION_BLOCKED', exception: { type: 'DEADLINE_EXCEEDED' } };
+    }
+  }
+  if (exType === 'STOCK_EVIDENCE_MISSING') {
+    return { ok: false, message: '无法清除异常：库存扣减证据缺失，请在扣减时提供凭证', type: 'EXCEPTION_BLOCKED', exception: { type: 'STOCK_EVIDENCE_MISSING' } };
+  }
+
+  if (!perm.canReview && !perm.canDeductStock && user.role !== ROLES.ADMIN_CLERK && user.role !== ROLES.APPLICANT) {
+    return { ok: false, message: '越权：您无权清除异常', type: 'PERMISSION_DENIED' };
+  }
+
+  return { ok: true };
+}
+
+function validateResetDeadline(req, user) {
+  const perm = ROLE_PERMISSIONS[user.role] || {};
+  if (!perm.canReview) {
+    return { ok: false, message: '越权：只有行政经理可调整截止日期', type: 'PERMISSION_DENIED' };
+  }
+  return { ok: true };
+}
+
+function validateFixMaterial(req, user) {
+  const perm = ROLE_PERMISSIONS[user.role] || {};
+  if (user.role !== ROLES.ADMIN_CLERK && user.role !== ROLES.APPLICANT && !perm.canReview) {
+    return { ok: false, message: '越权：您无权补正材料', type: 'PERMISSION_DENIED' };
+  }
+  return { ok: true };
+}
+
 module.exports = {
   PORT, FRONTEND_URL, ROLES, STATUS, STATUS_FLOW, ROLE_PERMISSIONS,
   authenticate, getToday, getDeadlineGroup, getRequestFull,
-  calcReviewStatus, calcStockStatus, enrichRequestList
+  calcReviewStatus, calcStockStatus, enrichRequestList,
+  validateClearException, validateResetDeadline, validateFixMaterial
 };

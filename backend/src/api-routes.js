@@ -1,6 +1,6 @@
 const Router = require('koa-router');
 const { getDb } = require('./db');
-const { authenticate, ROLES, STATUS, STATUS_FLOW, ROLE_PERMISSIONS, getToday, getDeadlineGroup, getRequestFull, enrichRequestList } = require('./common');
+const { authenticate, ROLES, STATUS, STATUS_FLOW, ROLE_PERMISSIONS, getToday, getDeadlineGroup, getRequestFull, enrichRequestList, validateClearException, validateResetDeadline, validateFixMaterial } = require('./common');
 const { v4: uuid } = require('uuid');
 
 const router = new Router({ prefix: '/api' });
@@ -590,27 +590,44 @@ router.post('/supply-requests/batch', async (ctx) => {
 
       else if (action === 'fix-exception') {
         if (!remark) { row.message = '必须填写补正说明'; results.push(row); continue; }
+        if (!req.has_exception) { row.message = '该申领单当前无异常'; row.type = 'NO_EXCEPTION'; results.push(row); continue; }
+        const ceCheck = validateClearException(db, req, user);
+        if (!ceCheck.ok) {
+          row.message = ceCheck.message;
+          row.type = ceCheck.type;
+          if (ceCheck.exception) row.exception = ceCheck.exception;
+          results.push(row); continue;
+        }
+        const exType = req.exception_type || '';
         const newV = req.version + 1;
         db.prepare(`UPDATE supply_requests SET has_exception = 0, exception_reason = NULL, exception_type = NULL,
           version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
           .run(newV, id);
         db.prepare(`INSERT INTO processing_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`)
-          .run(uuid(), id, '补正异常', req.status, req.status,
-               user.id, user.display_name, user.role, `补正说明：${remark}`, evidence, null, req.version, newV);
+          .run(uuid(), id, '批量补正异常', req.status, req.status,
+               user.id, user.display_name, user.role, `补正说明：${remark}`, evidence, `已清除：${exType}`, req.version, newV);
         row.success = true; row.message = '异常已清除'; row.version = newV;
       }
 
       else if (action === 'reset-deadline') {
-        if (!perm.canReview) { row.message = '越权：无截止日期调整权限'; results.push(row); continue; }
+        const rdCheck = validateResetDeadline(req, user);
+        if (!rdCheck.ok) { row.message = rdCheck.message; row.type = rdCheck.type; results.push(row); continue; }
         if (!deadline_reset) { row.message = '必须指定新的截止日期'; results.push(row); continue; }
         const newV = req.version + 1;
-        db.prepare(`UPDATE supply_requests SET deadline = ?, has_exception = 0, exception_reason = NULL, exception_type = NULL,
-          version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
-          .run(deadline_reset, newV, id);
+        const cleared = req.has_exception && (req.exception_type === 'APPROVE_TIMEOUT' || req.exception_type === 'DEADLINE_EXCEEDED');
+        let sql = 'UPDATE supply_requests SET deadline = ?, version = ?, updated_at = CURRENT_TIMESTAMP';
+        const uArgs = [deadline_reset, newV];
+        if (cleared) {
+          sql += ', has_exception = 0, exception_reason = NULL, exception_type = NULL';
+        }
+        sql += ' WHERE id = ?';
+        uArgs.push(id);
+        db.prepare(sql).run(...uArgs);
         db.prepare(`INSERT INTO processing_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`)
-          .run(uuid(), id, '调整截止日期', req.status, req.status,
-               user.id, user.display_name, user.role, `截止日期调整为 ${deadline_reset}，原：${req.deadline}`, remark, null, req.version, newV);
-        row.success = true; row.message = `截止日期已调整为 ${deadline_reset}`; row.version = newV;
+          .run(uuid(), id, '批量调整截止日', req.status, req.status,
+               user.id, user.display_name, user.role, `截止日期调整为 ${deadline_reset}，原：${req.deadline}`, remark,
+               cleared ? '已清除：APPROVE_TIMEOUT' : null, req.version, newV);
+        row.success = true; row.message = cleared ? `截止日期已调整为 ${deadline_reset}，逾期异常已清除` : `截止日期已调整为 ${deadline_reset}`; row.version = newV;
       }
 
       results.push(row);
@@ -734,6 +751,12 @@ router.post('/supply-requests/:id/fix-material', async (ctx) => {
     ctx.body = { success: false, message: '越权：您无权补正材料', type: 'PERMISSION_DENIED' };
     return;
   }
+  const vCheck = validateFixMaterial(req, user);
+  if (!vCheck.ok) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: vCheck.message, type: vCheck.type };
+    return;
+  }
   if (!materials && (!attachments || attachments.length === 0)) {
     ctx.status = 400;
     ctx.body = { success: false, message: '请提供材料清单或附件', type: 'MATERIAL_REQUIRED' };
@@ -798,6 +821,12 @@ router.post('/supply-requests/:id/reset-deadline', async (ctx) => {
   if (!perm.canReview) {
     ctx.status = 403;
     ctx.body = { success: false, message: '越权：只有行政经理可调整截止日期', type: 'PERMISSION_DENIED' };
+    return;
+  }
+  const rdCheck = validateResetDeadline(req, user);
+  if (!rdCheck.ok) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: rdCheck.message, type: rdCheck.type };
     return;
   }
   if (!deadline) {
@@ -891,37 +920,14 @@ router.post('/supply-requests/:id/clear-exception', async (ctx) => {
     return;
   }
 
+  const ceCheck = validateClearException(db, req, user);
+  if (!ceCheck.ok) {
+    ctx.status = ceCheck.type === 'PERMISSION_DENIED' ? 403 : 422;
+    ctx.body = { success: false, message: ceCheck.message, type: ceCheck.type, exception: ceCheck.exception };
+    return;
+  }
+
   const exType = req.exception_type || '';
-  const attachCount = db.prepare('SELECT COUNT(*) AS c FROM attachments WHERE request_id = ?').get(id).c;
-  const today = getToday();
-
-  if (exType === 'MATERIAL_MISSING') {
-    if (!req.materials && attachCount === 0) {
-      ctx.status = 422;
-      ctx.body = { success: false, message: '无法清除异常：仍缺少申领材料，请先补正材料', type: 'EXCEPTION_BLOCKED', exception: { type: 'MATERIAL_MISSING' } };
-      return;
-    }
-  }
-  if (exType === 'APPROVE_TIMEOUT' || exType === 'DEADLINE_EXCEEDED') {
-    if (new Date(req.deadline) < new Date(today)) {
-      ctx.status = 422;
-      ctx.body = { success: false, message: '无法清除异常：仍处于逾期状态，请先调整截止日期', type: 'EXCEPTION_BLOCKED', exception: { type: 'DEADLINE_EXCEEDED' } };
-      return;
-    }
-  }
-  if (exType === 'STOCK_EVIDENCE_MISSING') {
-    ctx.status = 422;
-    ctx.body = { success: false, message: '无法清除异常：库存扣减证据缺失，请在扣减时提供凭证', type: 'EXCEPTION_BLOCKED', exception: { type: 'STOCK_EVIDENCE_MISSING' } };
-    return;
-  }
-
-  if (!perm.canReview && !perm.canDeductStock && user.role !== ROLES.ADMIN_CLERK && user.role !== ROLES.APPLICANT) {
-    ctx.status = 403;
-    ctx.body = { success: false, message: '越权：您无权清除异常', type: 'PERMISSION_DENIED' };
-    return;
-  }
-
-  const newVersion = req.version + 1;
   const tx = db.transaction(() => {
     db.prepare(`
       UPDATE supply_requests SET has_exception = 0, exception_reason = NULL, exception_type = NULL,

@@ -116,6 +116,7 @@ export interface BatchResultDetail {
   message: string;
   status?: RequestStatus;
   version?: number;
+  type?: string;
   exception?: { type: string };
 }
 

@@ -107,8 +107,10 @@ import { SupplyRequest, BatchResult, OfficeSupply } from '../../types';
             <span style="color: {{d.success?'#237804':'#8c0014'}}; font-size:14px;">{{ d.success?'✅':'❌' }}</span>
             <span style="font-family:monospace; font-weight:500;">{{ d.request_no }}</span>
             <span style="color:#595959; flex:1;">{{ d.message }}</span>
-            <span *ngIf="d.exception?.type" class="tag tag-exception">{{ d.exception.type }}</span>
-            <button class="btn btn-sm btn-default" [routerLink]="['/requests', d.request_id]">→ 查看详情</button>
+            <span *ngIf="d.type && !d.success" class="tag tag-exception">{{ d.type }}</span>
+            <span *ngIf="d.exception?.type" class="tag tag-exception" style="margin-left:2px;">{{ d.exception.type }}</span>
+            <button *ngIf="!d.success" class="btn btn-sm btn-warning" [routerLink]="['/requests', d.request_id]">去补正</button>
+            <button *ngIf="d.success" class="btn btn-sm btn-default" [routerLink]="['/requests', d.request_id]">详情</button>
           </div>
         </div>
       </div>
