@@ -5,10 +5,14 @@ export interface BatchItem {
   id: string
   index: number
   rawData: string
+  originalData?: any
   receiptId?: string
   receiptNo?: string
   success: boolean
+  skipped?: boolean
   failReason?: string
+  skipReason?: string
+  errorMessage?: string
 }
 
 export interface Batch {
@@ -35,15 +39,21 @@ export interface BatchListResponse {
 }
 
 function mapBatchItemFromBackend(raw: any): BatchItem {
-  const originalData = typeof raw.originalData === 'string' ? raw.originalData : JSON.stringify(raw.originalData || {})
+  const originalDataObj = typeof raw.originalData === 'string' 
+    ? (() => { try { return JSON.parse(raw.originalData) } catch { return {} } })() 
+    : (raw.originalData || {})
   return {
     id: String(raw.id),
     index: raw.rowIndex,
-    rawData: originalData,
+    rawData: typeof raw.originalData === 'string' ? raw.originalData : JSON.stringify(originalDataObj),
+    originalData: originalDataObj,
     receiptId: raw.certReceiptId ? String(raw.certReceiptId) : undefined,
     receiptNo: raw.receiptNo || undefined,
     success: raw.success,
-    failReason: raw.errorMessage || undefined,
+    skipped: raw.skipped,
+    failReason: raw.errorMessage || raw.failReason || undefined,
+    skipReason: raw.skipReason || undefined,
+    errorMessage: raw.errorMessage || undefined,
   }
 }
 

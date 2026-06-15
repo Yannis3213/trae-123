@@ -28,10 +28,16 @@ export class ImportBatchItem {
   @Column({ default: false })
   success: boolean;
 
+  @Column({ default: false })
+  skipped: boolean;
+
   @Column({ type: 'text', nullable: true })
   errorMessage: string;
 
-  @CreateDateColumn()
+  @Column({ type: 'text', nullable: true })
+  skipReason: string;
+
+  @Column({ type: 'datetime', nullable: true })
   processedAt: Date;
 
   @ManyToOne(() => ImportBatch, (b) => b.items)

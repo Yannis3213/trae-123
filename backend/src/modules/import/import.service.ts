@@ -214,13 +214,15 @@ export class ImportService {
 
       const pr = new ProcessRecord();
       pr.certReceiptId = saved.id;
-      pr.actionType = ActionType.CREATE;
+      pr.actionType = ActionType.IMPORT_CREATE;
       pr.fromStatus = null;
       pr.toStatus = CertStatus.DRAFT;
       pr.operatorId = user.id;
       pr.operatorName = user.realName;
       pr.processResult = `离线导入创建（批次:${batchId}）`;
       pr.version = 1;
+      pr.processedAt = new Date();
+      pr.evidenceFiles = '[]';
       await manager.save(ProcessRecord, pr);
 
       return saved;
@@ -258,13 +260,15 @@ export class ImportService {
 
       const pr = new ProcessRecord();
       pr.certReceiptId = saved.id;
-      pr.actionType = ActionType.SUBMIT;
+      pr.actionType = ActionType.IMPORT_OVERRIDE;
       pr.fromStatus = existing.status;
       pr.toStatus = existing.status;
       pr.operatorId = user.id;
       pr.operatorName = user.realName;
       pr.processResult = `离线导入覆盖更新`;
       pr.version = existing.version;
+      pr.processedAt = new Date();
+      pr.evidenceFiles = '[]';
       await manager.save(ProcessRecord, pr);
 
       return saved;
@@ -320,7 +324,7 @@ export class ImportService {
     const duplicateList = [];
     const conflictList = [];
     for (const item of items) {
-      if (!item.success && item.errorMessage) {
+      if (!item.success && !item.skipped && item.errorMessage) {
         if (item.errorMessage.includes('重复')) {
           const originalData = item.getOriginalDataObj();
           duplicateList.push({
@@ -328,6 +332,8 @@ export class ImportService {
             rowIndex: item.rowIndex,
             receiptNo: originalData?.receiptNo || null,
             errorMessage: item.errorMessage,
+            originalData,
+            failReason: item.errorMessage,
           });
         } else if (item.errorMessage.includes('冲突')) {
           const originalData = item.getOriginalDataObj();
@@ -336,6 +342,8 @@ export class ImportService {
             rowIndex: item.rowIndex,
             receiptNo: originalData?.receiptNo || null,
             errorMessage: item.errorMessage,
+            originalData,
+            failReason: item.errorMessage,
           });
         }
       }
@@ -370,6 +378,7 @@ export class ImportService {
 
     let retrySuccess = 0;
     let retryFail = 0;
+    let retrySkipped = 0;
     const results = [];
 
     for (const batchItem of failedItems) {
@@ -378,9 +387,22 @@ export class ImportService {
         results.push({
           rowIndex: batchItem.rowIndex,
           success: false,
+          skipped: false,
           error: '原始数据无效',
         });
         retryFail++;
+        continue;
+      }
+
+      if (batchItem.skipped) {
+        retrySkipped++;
+        results.push({
+          rowIndex: batchItem.rowIndex,
+          receiptNo: itemData.receiptNo,
+          success: false,
+          skipped: true,
+          reason: batchItem.skipReason || '已跳过，无法重试',
+        });
         continue;
       }
 
@@ -391,9 +413,15 @@ export class ImportService {
 
         if (existingReceipt) {
           const updated = await this.updateExistingReceipt(existingReceipt, itemData, user);
+          if (!updated.importBatchId) {
+            updated.importBatchId = id;
+            await this.certReceiptRepository.save(updated);
+          }
           batchItem.certReceiptId = updated.id;
           batchItem.success = true;
+          batchItem.skipped = false;
           batchItem.errorMessage = null;
+          batchItem.skipReason = null;
           batchItem.processedAt = new Date();
           await this.importBatchItemRepository.save(batchItem);
           retrySuccess++;
@@ -401,13 +429,17 @@ export class ImportService {
             rowIndex: batchItem.rowIndex,
             receiptNo: itemData.receiptNo,
             success: true,
+            skipped: false,
+            type: 'IMPORT_RETRY_OVERRIDE',
             certReceiptId: updated.id,
           });
         } else {
           const created = await this.createReceiptFromImport(itemData, id, user);
           batchItem.certReceiptId = created.id;
           batchItem.success = true;
+          batchItem.skipped = false;
           batchItem.errorMessage = null;
+          batchItem.skipReason = null;
           batchItem.processedAt = new Date();
           await this.importBatchItemRepository.save(batchItem);
           retrySuccess++;
@@ -415,24 +447,30 @@ export class ImportService {
             rowIndex: batchItem.rowIndex,
             receiptNo: itemData.receiptNo,
             success: true,
+            skipped: false,
+            type: 'IMPORT_RETRY_CREATE',
             certReceiptId: created.id,
           });
         }
       } catch (e: any) {
+        batchItem.success = false;
+        batchItem.skipped = false;
         batchItem.errorMessage = e.message || '重试失败';
+        batchItem.processedAt = new Date();
         await this.importBatchItemRepository.save(batchItem);
         retryFail++;
         results.push({
           rowIndex: batchItem.rowIndex,
           receiptNo: itemData.receiptNo,
           success: false,
+          skipped: false,
           error: e.message || '重试失败',
         });
       }
     }
 
     batch.successCount += retrySuccess;
-    batch.failCount = Math.max(0, batch.failCount - retrySuccess);
+    batch.failCount = Math.max(0, batch.failCount - retrySuccess - retrySkipped);
     if (batch.failCount === 0 && batch.successCount > 0) {
       batch.status = ImportBatchStatus.COMPLETED;
     } else if (batch.successCount > 0 && batch.failCount > 0) {
@@ -480,26 +518,86 @@ export class ImportService {
 
       if (shouldSkip) {
         skippedCount++;
+        const skipReason = batchItem.errorMessage || '按策略跳过';
+        batchItem.skipped = true;
+        batchItem.skipReason = skipReason;
+        batchItem.processedAt = new Date();
+        await this.importBatchItemRepository.save(batchItem);
+
+        const itemData = batchItem.getOriginalDataObj();
+        if (itemData?.receiptNo) {
+          const existingReceipt = await this.certReceiptRepository.findOne({
+            where: { receiptNo: itemData.receiptNo },
+          });
+          if (existingReceipt) {
+            const pr = new ProcessRecord();
+            pr.certReceiptId = existingReceipt.id;
+            pr.actionType = ActionType.IMPORT_SKIP;
+            pr.fromStatus = existingReceipt.status;
+            pr.toStatus = existingReceipt.status;
+            pr.operatorId = user.userId;
+            pr.operatorName = user.username;
+            pr.processResult = '离线导入跳过';
+            pr.rejectReason = skipReason;
+            pr.remark = `导入批次 #${id}：按策略跳过该单据`;
+            pr.version = existingReceipt.version;
+            pr.processedAt = new Date();
+            pr.evidenceFiles = '[]';
+            await this.processRecordRepository.save(pr);
+          }
+        }
+
         results.push({
           batchItemId: batchItem.id,
           rowIndex: batchItem.rowIndex,
           receiptNo: batchItem.getOriginalDataObj()?.receiptNo,
           success: false,
           skipped: true,
-          reason: batchItem.errorMessage || '按策略跳过',
+          reason: skipReason,
+          processedAt: batchItem.processedAt,
         });
         continue;
       }
 
       if (!shouldOverride && !shouldSkip) {
         skippedCount++;
+        const skipReason = batchItem.errorMessage || '未选择覆盖，按策略跳过';
+        batchItem.skipped = true;
+        batchItem.skipReason = skipReason;
+        batchItem.processedAt = new Date();
+        await this.importBatchItemRepository.save(batchItem);
+
+        const itemData = batchItem.getOriginalDataObj();
+        if (itemData?.receiptNo) {
+          const existingReceipt = await this.certReceiptRepository.findOne({
+            where: { receiptNo: itemData.receiptNo },
+          });
+          if (existingReceipt) {
+            const pr = new ProcessRecord();
+            pr.certReceiptId = existingReceipt.id;
+            pr.actionType = ActionType.IMPORT_SKIP;
+            pr.fromStatus = existingReceipt.status;
+            pr.toStatus = existingReceipt.status;
+            pr.operatorId = user.userId;
+            pr.operatorName = user.username;
+            pr.processResult = '离线导入跳过';
+            pr.rejectReason = skipReason;
+            pr.remark = `导入批次 #${id}：未选择覆盖，按策略跳过`;
+            pr.version = existingReceipt.version;
+            pr.processedAt = new Date();
+            pr.evidenceFiles = '[]';
+            await this.processRecordRepository.save(pr);
+          }
+        }
+
         results.push({
           batchItemId: batchItem.id,
           rowIndex: batchItem.rowIndex,
           receiptNo: batchItem.getOriginalDataObj()?.receiptNo,
           success: false,
           skipped: true,
-          reason: batchItem.errorMessage || '未选择覆盖，按策略跳过',
+          reason: skipReason,
+          processedAt: batchItem.processedAt,
         });
         continue;
       }
@@ -525,9 +623,15 @@ export class ImportService {
 
         if (existingReceipt) {
           const updated = await this.updateExistingReceipt(existingReceipt, itemData, user);
+          if (!updated.importBatchId) {
+            updated.importBatchId = id;
+            await this.certReceiptRepository.save(updated);
+          }
           batchItem.certReceiptId = updated.id;
           batchItem.success = true;
+          batchItem.skipped = false;
           batchItem.errorMessage = null;
+          batchItem.skipReason = null;
           batchItem.processedAt = new Date();
           await this.importBatchItemRepository.save(batchItem);
           successCount++;
@@ -544,7 +648,9 @@ export class ImportService {
           const created = await this.createReceiptFromImport(itemData, id, user);
           batchItem.certReceiptId = created.id;
           batchItem.success = true;
+          batchItem.skipped = false;
           batchItem.errorMessage = null;
+          batchItem.skipReason = null;
           batchItem.processedAt = new Date();
           await this.importBatchItemRepository.save(batchItem);
           successCount++;
@@ -559,7 +665,10 @@ export class ImportService {
           });
         }
       } catch (e: any) {
+        batchItem.success = false;
+        batchItem.skipped = false;
         batchItem.errorMessage = e.message || '确认覆盖失败';
+        batchItem.processedAt = new Date();
         await this.importBatchItemRepository.save(batchItem);
         failCount++;
         results.push({

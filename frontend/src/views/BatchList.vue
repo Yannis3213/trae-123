@@ -32,7 +32,97 @@
         </el-button>
       </div>
       
-      <el-table :data="list" v-loading="loading" stripe border>
+      <el-table 
+        :data="list" 
+        v-loading="loading" 
+        stripe 
+        border 
+        row-key="id"
+      >
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div v-if="(row.duplicateList && row.duplicateList.length > 0) || (row.conflictList && row.conflictList.length > 0)">
+              <div class="expand-title" style="padding: 12px 24px 8px">
+                <el-alert
+                  type="info"
+                  :closable="false"
+                  show-icon
+                  style="margin-bottom: 12px"
+                >
+                  <span>本批次存在
+                    <el-tag type="warning" size="small" effect="plain" style="margin: 0 4px">{{ row.duplicateList?.length || 0 }}</el-tag> 条重复数据，
+                    <el-tag type="danger" size="small" effect="plain" style="margin: 0 4px">{{ row.conflictList?.length || 0 }}</el-tag> 条冲突数据。
+                    可勾选需要<strong style="color: var(--primary-color)">覆盖</strong>的条目，未勾选的将跳过。
+                  </span>
+                </el-alert>
+              </div>
+              <div style="padding: 0 24px 16px">
+                <div v-if="row.duplicateList && row.duplicateList.length > 0" style="margin-bottom: 16px">
+                  <div class="section-subtitle" style="font-weight: 600; margin-bottom: 8px">
+                    <el-icon style="color: var(--warning-color); margin-right: 4px"><Warning /></el-icon>
+                    重复数据（{{ row.duplicateList.length }} 条）
+                  </div>
+                  <el-table
+                    :data="row.duplicateList"
+                    size="small"
+                    border
+                    :ref="(el: any) => { if (el) listDuplicateTableMap[row.id] = el }"
+                    @selection-change="(sel: any[]) => handleListDuplicateSelection(row.id, sel)"
+                  >
+                    <el-table-column type="selection" width="55" />
+                    <el-table-column label="序号" type="index" width="70" />
+                    <el-table-column label="领取单号" prop="receiptNo" width="200" />
+                    <el-table-column label="原始数据" min-width="280">
+                      <template #default="{ row: inner }">
+                        <span style="font-family: monospace; font-size: 12px; color: var(--text-secondary)">
+                          {{ inner.originalData ? JSON.stringify(inner.originalData) : inner.rawData }}
+                        </span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="处理策略" width="140">
+                      <template #default="{ row: inner }">
+                        <el-tag v-if="listDuplicateStrategy[row.id]?.[inner.id] === 'override'" type="warning" effect="plain">覆盖已有</el-tag>
+                        <el-tag v-else type="info" effect="plain">跳过</el-tag>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+                <div v-if="row.conflictList && row.conflictList.length > 0">
+                  <div class="section-subtitle" style="font-weight: 600; margin-bottom: 8px">
+                    <el-icon style="color: var(--danger-color); margin-right: 4px"><WarningFilled /></el-icon>
+                    线上线下冲突（{{ row.conflictList.length }} 条）
+                  </div>
+                  <el-table
+                    :data="row.conflictList"
+                    size="small"
+                    border
+                    :ref="(el: any) => { if (el) listConflictTableMap[row.id] = el }"
+                    @selection-change="(sel: any[]) => handleListConflictSelection(row.id, sel)"
+                  >
+                    <el-table-column type="selection" width="55" />
+                    <el-table-column label="序号" type="index" width="70" />
+                    <el-table-column label="领取单号" prop="receiptNo" width="200" />
+                    <el-table-column label="冲突说明" min-width="250">
+                      <template #default="{ row: inner }">
+                        <span style="color: var(--danger-color)">{{ inner.failReason || inner.errorMessage }}</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="处理策略" width="140">
+                      <template #default="{ row: inner }">
+                        <el-tag v-if="listConflictStrategy[row.id]?.[inner.id] === 'override'" type="danger" effect="plain">覆盖线上</el-tag>
+                        <el-tag v-else type="info" effect="plain">跳过</el-tag>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+            </div>
+            <div v-else style="padding: 16px 24px; color: var(--text-secondary)">
+              <el-icon style="margin-right: 6px"><CircleCheck /></el-icon>
+              本批次无待处理的重复/冲突条目
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="批次号" width="200">
           <template #default="{ row }">
             <el-link type="primary" :underline="false" @click="goDetail(row.id)">
@@ -90,7 +180,7 @@
               重试失败项
             </el-button>
             <el-button
-              v-if="row.status === BatchStatus.PARTIAL_SUCCESS || row.status === BatchStatus.FAILED"
+              v-if="(row.duplicateList && row.duplicateList.length > 0) || (row.conflictList && row.conflictList.length > 0)"
               type="success"
               size="small"
               link
@@ -118,29 +208,32 @@
     
     <el-dialog
       v-model="confirmImportVisible"
-      title="确认导入"
-      width="480px"
+      title="确认导入策略"
+      width="560px"
       :close-on-click-modal="false"
     >
       <el-alert
-        type="warning"
+        type="info"
         show-icon
         :closable="false"
         style="margin-bottom: 16px"
       >
-        检测到存在与线上数据冲突的记录，是否覆盖？
+        <p>批次 <strong>{{ currentBatch?.batchNo }}</strong> 存在：</p>
+        <p style="margin-top: 6px">
+          <el-tag type="warning" effect="plain" style="margin-right: 8px">{{ currentBatch?.duplicateList?.length || 0 }} 条重复数据</el-tag>
+          <el-tag type="danger" effect="plain">{{ currentBatch?.conflictList?.length || 0 }} 条冲突数据</el-tag>
+        </p>
+        <p style="margin-top: 12px">请<strong style="color: var(--primary-color)">关闭弹窗后</strong>，在列表行展开区域勾选需要覆盖的条目，未勾选的将被跳过。</p>
       </el-alert>
-      <el-form label-width="100px">
-        <el-form-item label="冲突处理">
-          <el-radio-group v-model="overwriteOption">
-            <el-radio :label="false">跳过冲突项</el-radio>
-            <el-radio :label="true">覆盖现有数据</el-radio>
-          </el-radio-group>
+      <el-form label-width="120px">
+        <el-form-item label="快速设置">
+          <el-button type="primary" plain size="small" @click="applyAllOverrideToCurrent">全部覆盖</el-button>
+          <el-button type="info" plain size="small" style="margin-left: 8px" @click="applyAllSkipToCurrent">全部跳过</el-button>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="confirmImportVisible = false">取消</el-button>
-        <el-button type="primary" @click="doConfirmImport">确认导入</el-button>
+        <el-button type="primary" @click="doConfirmImport">按当前策略执行导入</el-button>
       </template>
     </el-dialog>
 
@@ -295,7 +388,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import dayjs from 'dayjs'
-import { Upload, Search, Refresh, Plus, Delete } from '@element-plus/icons-vue'
+import { Upload, Search, Refresh, Plus, Delete, Warning, WarningFilled, CircleCheck } from '@element-plus/icons-vue'
 import { getBatchListApi, confirmImportApi, retryBatchItemApi, createImportBatchApi, type Batch, type CreateImportBatchParams } from '@/api/batch'
 import { BatchStatus, BatchStatusMap } from '@/utils/constants'
 
@@ -318,6 +411,104 @@ const listImportResult = reactive({
   skippedCount: 0,
   results: [] as any[]
 })
+
+const listDuplicateTableMap = reactive<Record<string, any>>({})
+const listConflictTableMap = reactive<Record<string, any>>({})
+const listDuplicateStrategy = reactive<Record<string, Record<string, 'skip' | 'override'>>>({})
+const listConflictStrategy = reactive<Record<string, Record<string, 'skip' | 'override'>>>({})
+
+function handleListDuplicateSelection(batchId: string, selection: any[]) {
+  if (!listDuplicateStrategy[batchId]) {
+    listDuplicateStrategy[batchId] = {}
+  }
+  const selectedIds = new Set(selection.map((s: any) => s.id))
+  const batch = list.value.find(b => b.id === batchId)
+  if (batch?.duplicateList) {
+    batch.duplicateList.forEach(item => {
+      listDuplicateStrategy[batchId][item.id] = selectedIds.has(item.id) ? 'override' : 'skip'
+    })
+  }
+}
+
+function handleListConflictSelection(batchId: string, selection: any[]) {
+  if (!listConflictStrategy[batchId]) {
+    listConflictStrategy[batchId] = {}
+  }
+  const selectedIds = new Set(selection.map((s: any) => s.id))
+  const batch = list.value.find(b => b.id === batchId)
+  if (batch?.conflictList) {
+    batch.conflictList.forEach(item => {
+      listConflictStrategy[batchId][item.id] = selectedIds.has(item.id) ? 'override' : 'skip'
+    })
+  }
+}
+
+function initializeRowStrategies(row: Batch) {
+  if (!listDuplicateStrategy[row.id]) {
+    listDuplicateStrategy[row.id] = {}
+    if (row.duplicateList) {
+      row.duplicateList.forEach(item => {
+        listDuplicateStrategy[row.id][item.id] = 'skip'
+      })
+    }
+  }
+  if (!listConflictStrategy[row.id]) {
+    listConflictStrategy[row.id] = {}
+    if (row.conflictList) {
+      row.conflictList.forEach(item => {
+        listConflictStrategy[row.id][item.id] = 'skip'
+      })
+    }
+  }
+}
+
+function applyAllOverrideToCurrent() {
+  if (!currentBatch.value) return
+  initializeRowStrategies(currentBatch.value)
+  if (currentBatch.value.duplicateList) {
+    currentBatch.value.duplicateList.forEach(item => {
+      listDuplicateStrategy[currentBatch.value!.id][item.id] = 'override'
+    })
+    if (listDuplicateTableMap[currentBatch.value.id]) {
+      currentBatch.value.duplicateList.forEach(item => {
+        listDuplicateTableMap[currentBatch.value!.id].toggleRowSelection(item, true)
+      })
+    }
+  }
+  if (currentBatch.value.conflictList) {
+    currentBatch.value.conflictList.forEach(item => {
+      listConflictStrategy[currentBatch.value!.id][item.id] = 'override'
+    })
+    if (listConflictTableMap[currentBatch.value.id]) {
+      currentBatch.value.conflictList.forEach(item => {
+        listConflictTableMap[currentBatch.value!.id].toggleRowSelection(item, true)
+      })
+    }
+  }
+  ElMessage.success(`已将当前批次所有条目设为「覆盖」`)
+}
+
+function applyAllSkipToCurrent() {
+  if (!currentBatch.value) return
+  initializeRowStrategies(currentBatch.value)
+  if (currentBatch.value.duplicateList) {
+    currentBatch.value.duplicateList.forEach(item => {
+      listDuplicateStrategy[currentBatch.value!.id][item.id] = 'skip'
+    })
+    if (listDuplicateTableMap[currentBatch.value.id]) {
+      listDuplicateTableMap[currentBatch.value.id].clearSelection()
+    }
+  }
+  if (currentBatch.value.conflictList) {
+    currentBatch.value.conflictList.forEach(item => {
+      listConflictStrategy[currentBatch.value!.id][item.id] = 'skip'
+    })
+    if (listConflictTableMap[currentBatch.value.id]) {
+      listConflictTableMap[currentBatch.value.id].clearSelection()
+    }
+  }
+  ElMessage.success(`已将当前批次所有条目设为「跳过」`)
+}
 
 const importFormVisible = ref(false)
 const importFormRef = ref<FormInstance>()
@@ -504,27 +695,50 @@ async function handleRetryFail(row: Batch) {
 
 function handleConfirmImport(row: Batch) {
   currentBatch.value = row
-  overwriteOption.value = false
+  initializeRowStrategies(row)
   confirmImportVisible.value = true
 }
 
 async function doConfirmImport() {
   if (!currentBatch.value) return
   try {
-    const confirmOverride = overwriteOption.value
-    let overrideIds: number[] | undefined = undefined
-    let skipIds: number[] | undefined = undefined
+    initializeRowStrategies(currentBatch.value)
     
-    if (confirmOverride && currentBatch.value.conflictList) {
-      overrideIds = currentBatch.value.conflictList.map(item => parseInt(item.id, 10))
-    } else if (!confirmOverride && currentBatch.value.conflictList) {
-      skipIds = currentBatch.value.conflictList.map(item => parseInt(item.id, 10))
+    const overrideIds: number[] = []
+    const skipIds: number[] = []
+
+    const dupStrategy = listDuplicateStrategy[currentBatch.value.id]
+    if (dupStrategy && currentBatch.value.duplicateList) {
+      currentBatch.value.duplicateList.forEach(item => {
+        const strategy = dupStrategy[item.id] || 'skip'
+        const itemId = parseInt(item.id, 10)
+        if (strategy === 'override') {
+          overrideIds.push(itemId)
+        } else {
+          skipIds.push(itemId)
+        }
+      })
     }
+
+    const cftStrategy = listConflictStrategy[currentBatch.value.id]
+    if (cftStrategy && currentBatch.value.conflictList) {
+      currentBatch.value.conflictList.forEach(item => {
+        const strategy = cftStrategy[item.id] || 'skip'
+        const itemId = parseInt(item.id, 10)
+        if (strategy === 'override') {
+          overrideIds.push(itemId)
+        } else {
+          skipIds.push(itemId)
+        }
+      })
+    }
+
+    const confirmOverride = overrideIds.length > 0
 
     const res = await confirmImportApi(currentBatch.value.id, { 
       confirmOverride, 
-      overrideIds,
-      skipIds
+      overrideIds: overrideIds.length > 0 ? overrideIds : undefined,
+      skipIds: skipIds.length > 0 ? skipIds : undefined
     })
 
     listImportResult.successCount = res.data?.successCount || 0

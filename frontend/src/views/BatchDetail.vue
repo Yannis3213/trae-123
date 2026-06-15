@@ -89,10 +89,22 @@
                   重复数据（{{ detail.duplicateList.length }} 条）
                 </span>
               </template>
-              <el-table :data="detail.duplicateList" size="small" border stripe ref="duplicateTableRef">
+              <el-table 
+                :data="detail.duplicateList" 
+                size="small" 
+                border 
+                stripe 
+                ref="duplicateTableRef"
+                @selection-change="handleDuplicateSelectionChange"
+              >
                 <el-table-column type="selection" width="55" :selectable="() => true" />
                 <el-table-column label="序号" type="index" width="70" />
-                <el-table-column label="原始数据" prop="rawData" min-width="300" />
+                <el-table-column label="原始数据" prop="rawData" min-width="300">
+                  <template #default="{ row }">
+                    <span v-if="row.originalData">{{ JSON.stringify(row.originalData) }}</span>
+                    <span v-else>{{ row.rawData }}</span>
+                  </template>
+                </el-table-column>
                 <el-table-column label="已有单据号" prop="receiptNo" width="200" />
                 <el-table-column label="处理策略" width="160">
                   <template #default="{ row }">
@@ -110,13 +122,25 @@
                   线上线下冲突（{{ detail.conflictList.length }} 条）
                 </span>
               </template>
-              <el-table :data="detail.conflictList" size="small" border stripe ref="conflictTableRef">
+              <el-table 
+                :data="detail.conflictList" 
+                size="small" 
+                border 
+                stripe 
+                ref="conflictTableRef"
+                @selection-change="handleConflictSelectionChange"
+              >
                 <el-table-column type="selection" width="55" :selectable="() => true" />
                 <el-table-column label="序号" type="index" width="70" />
-                <el-table-column label="原始数据" prop="rawData" min-width="250" />
+                <el-table-column label="原始数据" prop="rawData" min-width="250">
+                  <template #default="{ row }">
+                    <span v-if="row.originalData">{{ JSON.stringify(row.originalData) }}</span>
+                    <span v-else>{{ row.rawData }}</span>
+                  </template>
+                </el-table-column>
                 <el-table-column label="冲突说明" min-width="250">
                   <template #default="{ row }">
-                    <span style="color: var(--danger-color)">{{ row.failReason }}</span>
+                    <span style="color: var(--danger-color)">{{ row.failReason || row.errorMessage }}</span>
                   </template>
                 </el-table-column>
                 <el-table-column label="已有单据号" prop="receiptNo" width="200" />
@@ -138,6 +162,7 @@
               <el-radio-group v-model="itemFilter" size="default" @change="filterItems">
                 <el-radio-button label="all">全部</el-radio-button>
                 <el-radio-button label="success">成功</el-radio-button>
+                <el-radio-button label="skipped">跳过</el-radio-button>
                 <el-radio-button label="fail">失败</el-radio-button>
               </el-radio-group>
             </div>
@@ -145,7 +170,12 @@
           
           <el-table :data="filteredItems" border stripe>
             <el-table-column label="序号" width="80" align="center" prop="index" />
-            <el-table-column label="原始数据" min-width="300" prop="rawData" show-overflow-tooltip />
+            <el-table-column label="原始数据" min-width="300" prop="rawData" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.originalData" style="font-family: monospace; font-size: 12px">{{ JSON.stringify(row.originalData) }}</span>
+                <span v-else>{{ row.rawData }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="对应单据号" width="200">
               <template #default="{ row }">
                 <el-link
@@ -159,11 +189,15 @@
                 <span v-else class="muted">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="处理结果" width="100" align="center">
+            <el-table-column label="处理结果" width="110" align="center">
               <template #default="{ row }">
                 <el-tag v-if="row.success" type="success" effect="light">
                   <el-icon><CircleCheckFilled /></el-icon>
                   成功
+                </el-tag>
+                <el-tag v-else-if="row.skipped" type="info" effect="light">
+                  <el-icon><Minus /></el-icon>
+                  跳过
                 </el-tag>
                 <el-tag v-else type="danger" effect="light">
                   <el-icon><CircleCloseFilled /></el-icon>
@@ -171,16 +205,18 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="失败原因" min-width="250">
+            <el-table-column label="说明" min-width="250">
               <template #default="{ row }">
-                <span v-if="row.failReason" style="color: var(--danger-color)">{{ row.failReason }}</span>
+                <span v-if="row.success" style="color: var(--success-color)">处理成功</span>
+                <span v-else-if="row.skipped" style="color: var(--text-secondary)">{{ row.skipReason || '按策略跳过' }}</span>
+                <span v-else-if="row.failReason" style="color: var(--danger-color)">{{ row.failReason }}</span>
                 <span v-else class="muted">-</span>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="120" fixed="right" align="center">
               <template #default="{ row }">
                 <el-button
-                  v-if="!row.success"
+                  v-if="!row.success && !row.skipped"
                   type="warning"
                   size="small"
                   link
@@ -298,7 +334,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import {
   ArrowLeft, RefreshRight, Check, Warning, WarningFilled,
-  CircleCheckFilled, CircleCloseFilled
+  CircleCheckFilled, CircleCloseFilled, Minus
 } from '@element-plus/icons-vue'
 import {
   getBatchDetailApi,
@@ -340,7 +376,8 @@ onMounted(() => {
 const filteredItems = computed(() => {
   const items = detail.value?.items || []
   if (itemFilter.value === 'success') return items.filter(i => i.success)
-  if (itemFilter.value === 'fail') return items.filter(i => !i.success)
+  if (itemFilter.value === 'skipped') return items.filter(i => i.skipped)
+  if (itemFilter.value === 'fail') return items.filter(i => !i.success && !i.skipped)
   return items
 })
 
@@ -442,6 +479,22 @@ function showConfirmDialog() {
   defaultConflictStrategy.value = 'skip'
   applyDefaultDuplicate()
   applyDefaultConflict()
+}
+
+function handleDuplicateSelectionChange(selection: any[]) {
+  if (!detail.value?.duplicateList) return
+  const selectedIds = new Set(selection.map((s: any) => s.id))
+  detail.value.duplicateList.forEach(item => {
+    duplicateStrategyMap[item.id] = selectedIds.has(item.id) ? 'override' : 'skip'
+  })
+}
+
+function handleConflictSelectionChange(selection: any[]) {
+  if (!detail.value?.conflictList) return
+  const selectedIds = new Set(selection.map((s: any) => s.id))
+  detail.value.conflictList.forEach(item => {
+    conflictStrategyMap[item.id] = selectedIds.has(item.id) ? 'override' : 'skip'
+  })
 }
 
 function applyDefaultDuplicate() {
