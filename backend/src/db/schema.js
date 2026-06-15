@@ -142,6 +142,12 @@ export function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_exceptions_claim ON exception_records(claim_id);
     CREATE INDEX IF NOT EXISTS idx_batch_results_op ON batch_operation_results(batch_operation_id);
   `);
+
+  const columns = db.prepare("PRAGMA table_info(batch_operation_results)").all();
+  const hasRetryCount = columns.some(c => c.name === 'retry_count');
+  if (!hasRetryCount) {
+    db.exec("ALTER TABLE batch_operation_results ADD COLUMN retry_count INTEGER DEFAULT 0");
+  }
 }
 
 export function getDb() {

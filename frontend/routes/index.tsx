@@ -261,7 +261,7 @@ const Index: Component<PageProps> = () => {
           __html: `
             let currentPage = 1;
             let pageSize = 10;
-            let selectedClaims = new Set();
+            let selectedClaims = new Map();
             
             async function loadStats() {
               try {
@@ -343,7 +343,8 @@ const Index: Component<PageProps> = () => {
                   <tr class="hover:bg-gray-50 transition-colors">
                     <td class="px-4 py-3">
                       <input type="checkbox" \${isSelected ? 'checked' : ''} 
-                        onchange="toggleSelect(\${claim.id}, this.checked)" class="rounded">
+                        data-version="\${claim.version}"
+                        onchange="toggleSelect(\${claim.id}, this.checked, parseInt(this.dataset.version))" class="rounded">
                     </td>
                     <td class="px-4 py-3 font-mono text-sm text-blue-600">\${claim.claim_no}</td>
                     <td class="px-4 py-3 text-sm text-gray-800">\${claim.company_name}</td>
@@ -390,8 +391,8 @@ const Index: Component<PageProps> = () => {
               loadClaims();
             }
             
-            function toggleSelect(id, checked) {
-              if (checked) selectedClaims.add(id);
+            function toggleSelect(id, checked, version) {
+              if (checked) selectedClaims.set(id, version);
               else selectedClaims.delete(id);
               updateBatchButton();
             }
@@ -401,7 +402,8 @@ const Index: Component<PageProps> = () => {
               rows.forEach(cb => {
                 cb.checked = checkbox.checked;
                 const id = parseInt(cb.closest('tr').querySelector('a').href.split('/').pop());
-                if (checkbox.checked) selectedClaims.add(id);
+                const version = parseInt(cb.dataset.version);
+                if (checkbox.checked) selectedClaims.set(id, version);
                 else selectedClaims.delete(id);
               });
               updateBatchButton();
@@ -495,7 +497,8 @@ const Index: Component<PageProps> = () => {
               e.preventDefault();
               const formData = new FormData(e.target);
               const data = Object.fromEntries(formData.entries());
-              data.claim_ids = Array.from(selectedClaims);
+              data.claim_ids = Array.from(selectedClaims.keys());
+              data.claim_versions = Object.fromEntries(selectedClaims);
               
               try {
                 const res = await fetch(API_BASE + '/batch/process', {

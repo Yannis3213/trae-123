@@ -25,6 +25,7 @@ const BatchResults: Component<PageProps> = () => {
             const urlParams = new URLSearchParams(window.location.search);
             const batchId = urlParams.get('id');
             const batchNo = urlParams.get('batch');
+            let currentResults = [];
             
             function getStatusClass(status) {
               return statusColors[status] || 'bg-gray-100 text-gray-800';
@@ -95,6 +96,7 @@ const BatchResults: Component<PageProps> = () => {
             }
             
             function renderOperationResult(data) {
+              currentResults = data.results;
               const container = document.getElementById('resultContent');
               const hasFailures = data.results.some(r => !r.success);
               
@@ -194,10 +196,21 @@ const BatchResults: Component<PageProps> = () => {
             window.retryFailed = async function() {
               if (!confirm('确定要重试所有失败项吗？')) return;
               
+              const failedItems = currentResults.filter(r => !r.success);
+              const claimIds = failedItems.map(r => r.claim_id);
+              const claimVersions = {};
+              failedItems.forEach(r => {
+                claimVersions[String(r.claim_id)] = r.version ?? r.claim_version ?? 1;
+              });
+              
               try {
                 const res = await fetch(API_BASE + '/batch/results/' + batchId + '/retry', {
                   method: 'POST',
-                  headers: getAuthHeaders()
+                  headers: getAuthHeaders(),
+                  body: JSON.stringify({ 
+                    claim_ids: claimIds,
+                    claim_versions: claimVersions
+                  })
                 });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || '重试失败');
@@ -210,11 +223,19 @@ const BatchResults: Component<PageProps> = () => {
             };
             
             window.retrySingle = async function(claimId) {
+              const claim = currentResults.find(r => r.claim_id === claimId);
+              const version = claim?.version ?? claim?.claim_version ?? 1;
+              const claimVersions = {};
+              claimVersions[String(claimId)] = version;
+              
               try {
                 const res = await fetch(API_BASE + '/batch/results/' + batchId + '/retry', {
                   method: 'POST',
                   headers: getAuthHeaders(),
-                  body: JSON.stringify({ claim_ids: [claimId] })
+                  body: JSON.stringify({ 
+                    claim_ids: [claimId],
+                    claim_versions: claimVersions
+                  })
                 });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || '重试失败');
