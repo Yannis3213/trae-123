@@ -99,6 +99,19 @@ export interface ImportBatch {
   remark: string | null;
 }
 
+export interface DiffItem {
+  field: string;
+  label: string;
+  old_value: string;
+  new_value: string;
+}
+
+export interface ValidationCheckItem {
+  code: string;
+  message: string;
+  level: 'FATAL' | 'WARN';
+}
+
 export interface ImportRecord {
   id: number;
   batch_id: number;
@@ -107,8 +120,15 @@ export interface ImportRecord {
   merchant_name: string | null;
   application_id: number | null;
   status: string;
+  status_text?: string;
   error_message: string | null;
+  error_code?: string | null;
   raw_data: string | null;
+  source?: string;
+  offline_ledger_no?: string | null;
+  is_exception_written?: number | null;
+  diff_result_parsed?: DiffItem[] | null;
+  validation_summary_parsed?: ValidationCheckItem[];
   created_at: string;
 }
 

@@ -162,6 +162,7 @@ function initDatabase() {
   addColumnIfMissing('import_records', 'offline_ledger_no', 'TEXT');
   addColumnIfMissing('import_records', 'diff_result', 'TEXT');
   addColumnIfMissing('import_records', 'is_exception_written', 'INTEGER DEFAULT 0');
+  addColumnIfMissing('import_records', 'validation_summary', 'TEXT');
 
   addColumnIfMissing('credit_applications', 'previous_status', 'TEXT');
   addColumnIfMissing('credit_applications', 'previous_module', 'TEXT');

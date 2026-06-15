@@ -2,7 +2,12 @@ const express = require('express');
 const router = express.Router();
 const db = require('../utils/db');
 const { authMiddleware } = require('../middleware/auth');
-const { ValidationError } = require('../utils/validator');
+const {
+  ValidationError,
+  validateAccountPeriodMaterials,
+  validateLimitReviewTimeline,
+  validateEffectiveConfirmationEvidence
+} = require('../utils/validator');
 const { getStatusText, getRoleText } = require('../utils/status');
 
 function generateBatchNo() {
@@ -116,6 +121,83 @@ function writeExceptionBackToQueue(application, errorCode, errorMessage, importR
   return true;
 }
 
+function validateBatchItem(item, batchSource, batchId, operator, operatorRole) {
+  const errors = [];
+  const relatedApp = null;
+
+  if (!item.merchant_name || !String(item.merchant_name).trim()) {
+    errors.push({ code: 'MISSING_MERCHANT_NAME', message: '商家名称不能为空', level: 'FATAL' });
+  }
+
+  let applicationNo = item.application_no;
+  let existing = null;
+
+  if (applicationNo) {
+    existing = db.prepare(
+      `SELECT id, status, source, status_text, current_module, version, current_handler, current_handler_role,
+              import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no
+       FROM credit_applications WHERE application_no = ?`
+    ).get(applicationNo);
+
+    if (existing) {
+      if (existing.source === 'OFFLINE_IMPORT' && batchSource === 'OFFLINE_IMPORT') {
+        errors.push({
+          code: 'DUPLICATE_BACKFILL',
+          message: `申请单号 ${applicationNo} 已存在，禁止重复回填`,
+          level: 'FATAL',
+          relatedApp: existing
+        });
+      }
+      if (existing.source && existing.source !== batchSource) {
+        const sourceLabel = existing.source === 'ONLINE' ? '线上' : '线下';
+        errors.push({
+          code: 'ONLINE_OFFLINE_CONFLICT',
+          message: `申请单号 ${applicationNo} 已存在${sourceLabel}记录，存在线上线下冲突`,
+          level: 'FATAL',
+          relatedApp: existing
+        });
+      }
+      if (existing.import_batch_id && existing.import_batch_id !== parseInt(batchId)) {
+        errors.push({
+          code: 'OVERWRITE_REQUEST',
+          message: '该申请已被其他批次导入，禁止覆盖',
+          level: 'FATAL',
+          relatedApp: existing
+        });
+      }
+
+      if (errors.length === 0) {
+        try {
+          validateAccountPeriodMaterials(existing.id);
+        } catch (e) {
+          errors.push({ code: e.code || 'MISSING_MATERIAL', message: e.message, level: 'WARN', relatedApp: existing });
+        }
+
+        try {
+          validateLimitReviewTimeline(existing);
+        } catch (e) {
+          errors.push({ code: e.code || 'OVERTIME', message: e.message, level: 'WARN', relatedApp: existing });
+        }
+
+        try {
+          validateEffectiveConfirmationEvidence(existing.id);
+        } catch (e) {
+          errors.push({ code: e.code || 'EVIDENCE_MISSING', message: e.message, level: 'WARN', relatedApp: existing });
+        }
+      }
+    }
+  }
+
+  return {
+    valid: errors.filter(e => e.level === 'FATAL').length === 0,
+    fatalErrors: errors.filter(e => e.level === 'FATAL'),
+    warnErrors: errors.filter(e => e.level === 'WARN'),
+    allErrors: errors,
+    applicationNo,
+    relatedApp: errors.length > 0 ? errors[0].relatedApp : existing
+  };
+}
+
 router.get('/', authMiddleware, (req, res) => {
   const { page = 1, pageSize = 20, source, status } = req.query;
 
@@ -173,7 +255,11 @@ router.get('/:batchId', authMiddleware, (req, res) => {
     SELECT r.*,
       CASE r.status WHEN 'SUCCESS' THEN '成功' WHEN 'FAILED' THEN '失败' ELSE r.status END AS status_text
     FROM import_records r WHERE batch_id = ? ORDER BY row_index
-  `).all(batchId);
+  `).all(batchId).map(r => ({
+    ...r,
+    diff_result_parsed: r.diff_result ? (() => { try { return JSON.parse(r.diff_result); } catch { return null; } })() : null,
+    validation_summary_parsed: r.validation_summary ? (() => { try { return JSON.parse(r.validation_summary); } catch { return []; } })() : []
+  }));
 
   res.json({
     batch,
@@ -211,13 +297,14 @@ router.get('/:batchId/records', authMiddleware, (req, res) => {
     ${whereSql}
     ORDER BY row_index
     LIMIT ? OFFSET ?
-  `).all(...params, parseInt(pageSize), offset);
+  `).all(...params, parseInt(pageSize), offset).map(r => ({
+    ...r,
+    diff_result_parsed: r.diff_result ? (() => { try { return JSON.parse(r.diff_result); } catch { return null; } })() : null,
+    validation_summary_parsed: r.validation_summary ? (() => { try { return JSON.parse(r.validation_summary); } catch { return []; } })() : []
+  }));
 
   res.json({
-    list: records.map(r => ({
-      ...r,
-      diff_result_parsed: r.diff_result ? (() => { try { return JSON.parse(r.diff_result); } catch { return null; } })() : null
-    })),
+    list: records,
     total: countResult.total,
     page: parseInt(page),
     pageSize: parseInt(pageSize)
@@ -246,70 +333,36 @@ router.post('/import', authMiddleware, (req, res) => {
   let exceptionWrittenCount = 0;
   const results = [];
 
-  const insertRecordStmt = db.prepare(`
-    INSERT INTO import_records (
-      batch_id, row_index, application_no, merchant_name, application_id,
-      status, error_message, error_code, raw_data, source, offline_ledger_no,
-      diff_result, is_exception_written
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const updateRecordExceptionWritten = db.prepare(`
-    UPDATE import_records SET is_exception_written = 1 WHERE id = ?
-  `);
-
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const rowIndex = i + 1;
     const rawData = JSON.stringify(item);
     const offlineLedgerNo = item.offline_ledger_no || null;
 
+    const preCheck = validateBatchItem(item, source, batchId, user.username, user.role);
+    const validationSummary = JSON.stringify(preCheck.allErrors);
+    let applicationNo = preCheck.applicationNo || generateApplicationNo();
+
     let processed;
     try {
       const processItem = db.transaction(() => {
-        let applicationNo = item.application_no;
-
-        if (!item.merchant_name || !String(item.merchant_name).trim()) {
+        if (!preCheck.valid) {
+          const fatal = preCheck.fatalErrors[0];
           throw Object.assign(
-            new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME'),
-            { _skipExceptionWrite: true }
+            new ValidationError(fatal.message, fatal.code),
+            {
+              relatedApp: fatal.relatedApp || null,
+              _skipExceptionWrite: fatal.code === 'MISSING_MERCHANT_NAME',
+              _validationSummary: validationSummary,
+              _applicationNo: applicationNo,
+              _warnErrors: preCheck.warnErrors
+            }
           );
-        }
-
-        if (applicationNo) {
-          const existing = db.prepare(
-            'SELECT id, status, source, status_text, current_module, version FROM credit_applications WHERE application_no = ?'
-          ).get(applicationNo);
-
-          if (existing) {
-            if (existing.source === 'OFFLINE_IMPORT' && source === 'OFFLINE_IMPORT') {
-              throw Object.assign(
-                new ValidationError(`申请单号 ${applicationNo} 已存在，禁止重复回填`, 'DUPLICATE_BACKFILL'),
-                { relatedApp: existing }
-              );
-            }
-            if (existing.source && existing.source !== source) {
-              const sourceLabel = existing.source === 'ONLINE' ? '线上' : '线下';
-              throw Object.assign(
-                new ValidationError(`申请单号 ${applicationNo} 已存在${sourceLabel}记录，存在线上线下冲突`, 'ONLINE_OFFLINE_CONFLICT'),
-                { relatedApp: existing }
-              );
-            }
-          }
-        } else {
-          applicationNo = generateApplicationNo();
         }
 
         const existingApp = db.prepare(
           'SELECT id, import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no, status, status_text, current_module, version FROM credit_applications WHERE application_no = ?'
         ).get(applicationNo);
-
-        if (existingApp && existingApp.import_batch_id && existingApp.import_batch_id !== batchId) {
-          throw Object.assign(
-            new ValidationError('该申请已被其他批次导入，禁止覆盖', 'OVERWRITE_REQUEST'),
-            { relatedApp: existingApp }
-          );
-        }
 
         let appId = null;
         let diffResult = null;
@@ -403,6 +456,17 @@ router.post('/import', authMiddleware, (req, res) => {
           );
         }
 
+        db.prepare(`
+          INSERT INTO import_records (
+            batch_id, row_index, application_no, merchant_name, application_id,
+            status, error_message, error_code, raw_data, source, offline_ledger_no,
+            diff_result, is_exception_written, validation_summary
+          ) VALUES (?, ?, ?, ?, ?, 'SUCCESS', NULL, NULL, ?, ?, ?, ?, 0, ?)
+        `).run(
+          batchId, rowIndex, applicationNo, item.merchant_name || null, appId,
+          rawData, source, offlineLedgerNo, diffResult, validationSummary
+        );
+
         successCount++;
         return {
           status: 'SUCCESS',
@@ -422,8 +486,10 @@ router.post('/import', authMiddleware, (req, res) => {
       const errorMessage = e.message || '未知错误';
       let exceptionWritten = 0;
       let appId = e.relatedApp ? e.relatedApp.id : null;
+      const valSummary = e._validationSummary || validationSummary;
+      const finalAppNo = e._applicationNo || item.application_no || applicationNo;
 
-      const writebackTx = db.transaction(() => {
+      const failTx = db.transaction(() => {
         let written = 0;
         if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE' && !e._skipExceptionWrite) {
           writeExceptionBackToQueue(
@@ -448,11 +514,23 @@ router.post('/import', authMiddleware, (req, res) => {
           `第${rowIndex}行[${errorCode}]: ${errorMessage}${written ? '（已回写申请队列）' : ''}`
         );
 
-        return written;
+        db.prepare(`
+          INSERT INTO import_records (
+            batch_id, row_index, application_no, merchant_name, application_id,
+            status, error_message, error_code, raw_data, source, offline_ledger_no,
+            diff_result, is_exception_written, validation_summary
+          ) VALUES (?, ?, ?, ?, ?, 'FAILED', ?, ?, ?, ?, ?, NULL, ?, ?)
+        `).run(
+          batchId, rowIndex, finalAppNo, item.merchant_name || null, appId,
+          errorMessage, errorCode, rawData, source, offlineLedgerNo, written, valSummary
+        );
+
+        return { written, recordId: null };
       });
 
       try {
-        exceptionWritten = writebackTx();
+        const r = failTx();
+        exceptionWritten = r.written;
         if (exceptionWritten) exceptionWrittenCount++;
       } catch (wbErr) {
         console.error('异常回写或审计记录失败:', wbErr);
@@ -462,27 +540,11 @@ router.post('/import', authMiddleware, (req, res) => {
         status: 'FAILED',
         errorMessage,
         errorCode,
-        applicationNo: item.application_no || null,
+        applicationNo: finalAppNo,
         appId,
         diffResult: null,
         exceptionWritten
       };
-    }
-
-    const recordResult = insertRecordStmt.run(
-      batchId, rowIndex, processed.applicationNo, item.merchant_name || null, processed.appId,
-      processed.status, processed.errorMessage, processed.errorCode, rawData,
-      source, offlineLedgerNo, processed.diffResult, processed.exceptionWritten
-    );
-
-    if (processed.exceptionWritten && recordResult.lastInsertRowid) {
-      db.prepare(`
-        UPDATE exception_reasons
-        SET import_record_id = ?
-        WHERE batch_id = ? AND import_record_id IS NULL
-        ORDER BY id DESC LIMIT 1
-      `).run(recordResult.lastInsertRowid, batchId);
-      updateRecordExceptionWritten.run(recordResult.lastInsertRowid);
     }
 
     results.push({
@@ -496,7 +558,8 @@ router.post('/import', authMiddleware, (req, res) => {
       offline_ledger_no: offlineLedgerNo,
       source,
       exception_written: processed.exceptionWritten === 1,
-      diff_result_parsed: processed.diffResult ? (() => { try { return JSON.parse(processed.diffResult); } catch { return null; } })() : null
+      diff_result_parsed: processed.diffResult ? (() => { try { return JSON.parse(processed.diffResult); } catch { return null; } })() : null,
+      validation_summary_parsed: (() => { try { return JSON.parse(validationSummary); } catch { return []; } })()
     });
   }
 
@@ -646,34 +709,33 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
   const results = [];
 
   for (const record of failedRecords) {
+    const item = JSON.parse(record.raw_data || '{}');
+    const preCheck = validateBatchItem(item, batch.source, batchId, user.username, user.role);
+    const validationSummary = JSON.stringify(preCheck.allErrors);
+    let applicationNo = preCheck.applicationNo || item.application_no || record.application_no || generateApplicationNo();
+
     let result;
 
     try {
       const process = db.transaction(() => {
         let appId = record.application_id;
-        const item = JSON.parse(record.raw_data || '{}');
-        if (!item.merchant_name || !String(item.merchant_name).trim()) {
-          throw Object.assign(
-            new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME'),
-            { _skipExceptionWrite: true }
-          );
-        }
 
-        let applicationNo = item.application_no || record.application_no;
-        if (!applicationNo) {
-          applicationNo = generateApplicationNo();
+        if (!preCheck.valid) {
+          const fatal = preCheck.fatalErrors[0];
+          throw Object.assign(
+            new ValidationError(fatal.message, fatal.code),
+            {
+              relatedApp: fatal.relatedApp || null,
+              _skipExceptionWrite: fatal.code === 'MISSING_MERCHANT_NAME',
+              _validationSummary: validationSummary,
+              _applicationNo: applicationNo
+            }
+          );
         }
 
         const existingApp = db.prepare(
           'SELECT id, import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no, status, status_text, current_module, version, source FROM credit_applications WHERE application_no = ?'
         ).get(applicationNo);
-
-        if (existingApp && existingApp.import_batch_id && existingApp.import_batch_id !== parseInt(batchId)) {
-          throw Object.assign(
-            new ValidationError('该申请已被其他批次导入，禁止覆盖', 'OVERWRITE_REQUEST'),
-            { relatedApp: existingApp }
-          );
-        }
 
         if (existingApp) {
           db.prepare(`
@@ -720,9 +782,9 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
         db.prepare(`
           UPDATE import_records
           SET status = 'SUCCESS', error_message = NULL, error_code = NULL,
-              application_id = ?, is_exception_written = 0
+              application_id = ?, is_exception_written = 0, validation_summary = ?
           WHERE id = ?
-        `).run(appId, record.id);
+        `).run(appId, validationSummary, record.id);
 
         return { retryOk: true, errorMsg: null, errCode: null, appId, exceptionWritten: 0 };
       });
@@ -733,12 +795,13 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
       const errCode = e.code || 'UNKNOWN_ERROR';
       const errorMsg = e.message;
       let appId = e.relatedApp ? e.relatedApp.id : null;
+      const valSummary = e._validationSummary || validationSummary;
 
       const wbTx = db.transaction(() => {
         let written = 0;
         db.prepare(`
-          UPDATE import_records SET error_message = ?, error_code = ? WHERE id = ?
-        `).run(`${errCode}: ${errorMsg}`, errCode, record.id);
+          UPDATE import_records SET error_message = ?, error_code = ?, validation_summary = ? WHERE id = ?
+        `).run(`${errCode}: ${errorMsg}`, errCode, valSummary, record.id);
 
         if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE' && !e._skipExceptionWrite) {
           writeExceptionBackToQueue(
@@ -773,6 +836,7 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
       application_id: result.appId,
       status: result.retryOk ? 'SUCCESS' : 'FAILED',
       error_message: result.errorMsg,
+      error_code: result.errCode,
       exception_written: result.exceptionWritten === 1
     });
   }
