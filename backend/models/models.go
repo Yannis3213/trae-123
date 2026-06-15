@@ -181,8 +181,9 @@ type ProcessRecordQuery struct {
 type NodeProcessRequest struct {
 	OrderID uint        `json:"order_id" binding:"required"`
 	Node    ServiceNode `json:"node" binding:"required"`
+	Version int         `json:"version" binding:"required"`
 	Remark  string      `json:"remark"`
-	Result  string      `json:"result"`
+	Result  string      `json:"result" binding:"required"`
 }
 
 type PaginatedResponse struct {

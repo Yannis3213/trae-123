@@ -245,73 +245,12 @@
         <div class="card">
           <h3 class="mb-20">办理操作</h3>
           
-          <div v-if="order.status === 'completed'" class="alert alert-success">
-            该服务单已办结，无法继续操作。
-          </div>
-          
-          <div v-else-if="!canProcess" class="alert alert-warning">
+          <div v-if="order.status !== 'completed' && !canProcess" class="alert alert-warning">
             您不是当前单据的处理人或无权操作此单据。
           </div>
           
-          <template v-else>
-            <div v-if="order.status === 'completed'" class="node-operations">
-              <div v-if="!order.followup_status || order.followup_status !== 'completed'">
-                <h4 class="mb-10">回访确认</h4>
-                <div class="form-item">
-                  <label class="form-label">回访结果</label>
-                  <select v-model="nodeForm.followup_result" class="form-select">
-                    <option value="">请选择回访结果</option>
-                    <option value="completed">已完成</option>
-                    <option value="failed">未联系上</option>
-                    <option value="pending">待跟进</option>
-                  </select>
-                </div>
-                <div class="form-item">
-                  <label class="form-label">回访备注</label>
-                  <textarea v-model="nodeForm.followup_remark" class="form-input" rows="3" placeholder="请输入回访详情"></textarea>
-                </div>
-                <button 
-                  class="btn btn-primary w-full mt-10" 
-                  @click="handleNodeProcess('followup')"
-                  :disabled="processingNode || !nodeForm.followup_result"
-                >
-                  {{ processingNode ? '提交中...' : '确认回访' }}
-                </button>
-              </div>
-              
-              <div v-if="order.followup_status === 'completed' && (!order.archive_status || order.archive_status !== 'completed')" class="mt-20">
-                <h4 class="mb-10">留痕归档</h4>
-                <div class="form-item">
-                  <label class="form-label">归档状态</label>
-                  <select v-model="nodeForm.archive_result" class="form-select">
-                    <option value="">请选择归档状态</option>
-                    <option value="completed">已归档</option>
-                    <option value="pending">待归档</option>
-                  </select>
-                </div>
-                <div class="form-item">
-                  <label class="form-label">归档备注</label>
-                  <textarea v-model="nodeForm.archive_remark" class="form-input" rows="3" placeholder="请输入归档详情"></textarea>
-                </div>
-                <button 
-                  class="btn btn-primary w-full mt-10" 
-                  @click="handleNodeProcess('archive')"
-                  :disabled="processingNode || !nodeForm.archive_result"
-                >
-                  {{ processingNode ? '提交中...' : '确认归档' }}
-                </button>
-              </div>
-              
-              <div v-if="order.followup_status === 'completed' && order.archive_status === 'completed'" class="alert alert-success">
-                全部节点已完成，服务单已办结归档。
-              </div>
-              
-              <div v-if="nodeErrorMsg" class="alert alert-danger mt-20">
-                {{ nodeErrorMsg }}
-              </div>
-            </div>
-            
-            <div v-else-if="authStore.userRole === 'advisor' && order.status === 'pending_supplement'">
+          <template v-if="order.status !== 'completed' && canProcess">
+            <div v-if="authStore.userRole === 'advisor' && order.status === 'pending_supplement'">
               <div class="form-item">
                 <label class="form-label">操作</label>
                 <select v-model="selectedAction" class="form-select">
@@ -376,6 +315,74 @@
             
             <div v-if="errorMsg" class="alert alert-danger mt-20">
               {{ errorMsg }}
+            </div>
+          </template>
+          
+          <template v-if="order.status === 'completed'">
+            <div v-if="!canProcessNode" class="alert alert-warning">
+              {{ getNodeAccessHint() }}
+            </div>
+            
+            <template v-else>
+              <div v-if="!order.followup_status || order.followup_status !== 'completed'">
+                <h4 class="mb-10">回访确认</h4>
+                <div class="form-item">
+                  <label class="form-label">回访结果</label>
+                  <select v-model="nodeForm.followup_result" class="form-select">
+                    <option value="">请选择回访结果</option>
+                    <option value="completed">已完成</option>
+                    <option value="failed">未联系上</option>
+                    <option value="pending">待跟进</option>
+                  </select>
+                </div>
+                <div class="form-item">
+                  <label class="form-label">回访备注</label>
+                  <textarea v-model="nodeForm.followup_remark" class="form-input" rows="3" placeholder="请输入回访详情"></textarea>
+                </div>
+                <button 
+                  class="btn btn-primary w-full mt-10" 
+                  @click="handleNodeProcess('followup')"
+                  :disabled="processingNode || !nodeForm.followup_result"
+                >
+                  {{ processingNode ? '提交中...' : '确认回访' }}
+                </button>
+              </div>
+              
+              <div v-if="order.followup_status === 'completed' && (!order.archive_status || order.archive_status !== 'completed')" class="mt-20">
+                <h4 class="mb-10">留痕归档</h4>
+                <div v-if="order.followup_status !== 'completed'" class="alert alert-warning">
+                  请先完成回访确认后再进行归档。
+                </div>
+                <template v-else>
+                  <div class="form-item">
+                    <label class="form-label">归档状态</label>
+                    <select v-model="nodeForm.archive_result" class="form-select">
+                      <option value="">请选择归档状态</option>
+                      <option value="completed">已归档</option>
+                      <option value="pending">待归档</option>
+                    </select>
+                  </div>
+                  <div class="form-item">
+                    <label class="form-label">归档备注</label>
+                    <textarea v-model="nodeForm.archive_remark" class="form-input" rows="3" placeholder="请输入归档详情"></textarea>
+                  </div>
+                  <button 
+                    class="btn btn-primary w-full mt-10" 
+                    @click="handleNodeProcess('archive')"
+                    :disabled="processingNode || !nodeForm.archive_result"
+                  >
+                    {{ processingNode ? '提交中...' : '确认归档' }}
+                  </button>
+                </template>
+              </div>
+              
+              <div v-if="order.followup_status === 'completed' && order.archive_status === 'completed'" class="alert alert-success">
+                全部节点已完成，服务单已办结归档。
+              </div>
+            </template>
+            
+            <div v-if="nodeErrorMsg" class="alert alert-danger mt-20">
+              {{ nodeErrorMsg }}
             </div>
           </template>
         </div>
@@ -484,6 +491,67 @@ const supplementActions = computed(() => {
   return actions
 })
 
+const canProcessNode = computed(() => {
+  if (!order.value || order.value.status !== 'completed') return false
+  
+  const role = authStore.userRole
+  const username = authStore.user?.username
+  
+  const currentNode = order.value.service_node || 'advisory'
+  const followupDone = order.value.followup_status === 'completed'
+  const archiveDone = order.value.archive_status === 'completed'
+  
+  if (followupDone && archiveDone) return false
+  
+  if (role === 'advisor' && !followupDone) {
+    if (order.value.advisor && order.value.advisor !== username) return false
+    return true
+  }
+  
+  if (role === 'compliance') {
+    if (followupDone && !archiveDone) {
+      if (order.value.compliance && order.value.compliance !== username) return false
+      return true
+    }
+  }
+  
+  return false
+})
+
+function getNodeAccessHint() {
+  if (!order.value) return ''
+  if (order.value.status !== 'completed') return ''
+  
+  const role = authStore.userRole
+  const username = authStore.user?.username
+  const followupDone = order.value.followup_status === 'completed'
+  const archiveDone = order.value.archive_status === 'completed'
+  
+  if (followupDone && archiveDone) {
+    return '全部节点已完成，服务单已办结归档。'
+  }
+  
+  if (role === 'advisor') {
+    if (followupDone) return '回访确认已完成，请等待合规专员进行归档操作。'
+    if (order.value.advisor && order.value.advisor !== username) {
+      return '该服务单的理财顾问是 ' + order.value.advisor + '，您无权操作回访确认。'
+    }
+  }
+  
+  if (role === 'compliance') {
+    if (!followupDone) return '请先由理财顾问完成回访确认。'
+    if (order.value.compliance && order.value.compliance !== username) {
+      return '该服务单的合规专员是 ' + order.value.compliance + '，您无权操作归档。'
+    }
+  }
+  
+  if (role === 'manager') {
+    return '经理角色无需参与节点办理操作。'
+  }
+  
+  return '您无权操作此服务单的节点办理。'
+}
+
 onMounted(() => {
   loadDetail()
 })
@@ -550,7 +618,8 @@ async function handleNodeProcess(node: string) {
   try {
     const body: any = {
       order_id: orderId.value,
-      node: node
+      node: node,
+      version: order.value.version
     }
     
     if (node === 'followup') {

@@ -716,7 +716,7 @@ func processSupplementEvidence(tx *gorm.DB, order *models.InvestmentAdvisoryOrde
 func ProcessNode(c *gin.Context) {
 	var req models.NodeProcessRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "请求参数错误"})
 		return
 	}
 
@@ -729,12 +729,78 @@ func ProcessNode(c *gin.Context) {
 	}
 
 	if order.Status != models.StatusCompleted {
+		saveAuditNote(order.ID, "status_conflict", username, role, "节点操作拦截：服务单未办结，当前状态为"+string(order.Status), order.Version)
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "服务单未办结，无法进行节点操作"})
 		return
 	}
 
-	tx := database.DB.Begin()
+	if req.Version != order.Version {
+		content := fmt.Sprintf("版本冲突：提交版本%d与当前版本%d不一致，节点操作被拦截", req.Version, order.Version)
+		saveAuditNote(order.ID, "version_conflict", username, role, content, order.Version)
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "版本冲突，请刷新后重试"})
+		return
+	}
 
+	if !order.HasRequiredEvidence {
+		saveAuditNote(order.ID, "missing_evidence", username, role, "节点操作拦截：缺少必填证据材料", order.Version)
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "缺少必填证据材料，无法进行节点操作"})
+		return
+	}
+
+	followupDone := order.FollowupStatus == "completed"
+	archiveDone := order.ArchiveStatus == "completed"
+
+	switch req.Node {
+	case models.NodeFollowup:
+		if followupDone {
+			saveAuditNote(order.ID, "status_conflict", username, role, "节点操作拦截：回访确认已完成，无需重复操作", order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "回访确认已完成"})
+			return
+		}
+
+		if role != models.RoleAdvisor {
+			saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非理财顾问尝试进行回访确认", order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "只有理财顾问可以进行回访确认"})
+			return
+		}
+
+		if order.Advisor != "" && order.Advisor != username {
+			saveAuditNote(order.ID, "handler_conflict", username, role, "处理人冲突：回访确认操作人应为"+order.Advisor, order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "您不是该服务单的理财顾问，无权进行回访确认"})
+			return
+		}
+
+	case models.NodeArchive:
+		if archiveDone {
+			saveAuditNote(order.ID, "status_conflict", username, role, "节点操作拦截：留痕归档已完成，无需重复操作", order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "留痕归档已完成"})
+			return
+		}
+
+		if !followupDone {
+			saveAuditNote(order.ID, "status_conflict", username, role, "节点顺序冲突：跳过回访确认直接尝试归档", order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "请先完成回访确认后再进行归档"})
+			return
+		}
+
+		if role != models.RoleCompliance {
+			saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非合规专员尝试进行留痕归档", order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "只有合规专员可以进行留痕归档"})
+			return
+		}
+
+		if order.Compliance != "" && order.Compliance != username {
+			saveAuditNote(order.ID, "handler_conflict", username, role, "处理人冲突：归档操作人应为"+order.Compliance, order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "您不是该服务单的合规专员，无权进行归档"})
+			return
+		}
+
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "未知节点类型"})
+		return
+	}
+
+	tx := database.DB.Begin()
 	now := time.Now()
 
 	switch req.Node {
@@ -759,6 +825,8 @@ func ProcessNode(c *gin.Context) {
 		}
 		tx.Create(&processRecord)
 
+		saveAuditNote(order.ID, "followup_confirm", username, role, "回访确认完成："+req.Remark, order.Version)
+
 	case models.NodeArchive:
 		order.ServiceNode = models.NodeArchive
 		order.ArchiveStatus = req.Result
@@ -780,10 +848,7 @@ func ProcessNode(c *gin.Context) {
 		}
 		tx.Create(&processRecord)
 
-	default:
-		tx.Rollback()
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "未知节点类型"})
-		return
+		saveAuditNote(order.ID, "archive_complete", username, role, "留痕归档完成："+req.Remark, order.Version)
 	}
 
 	if err := tx.Save(&order).Error; err != nil {
