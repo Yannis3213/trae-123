@@ -176,20 +176,20 @@ def batch_import():
 
                                 rec = ProcessingRecord(
                                     filing_id=existing.id,
-                                    action=ProcessingRecord.ACTION_RE_SUBMIT,
+                                    action=ProcessingRecord.ACTION_OVERRIDE,
                                     from_status=old_override_status,
                                     to_status=MerchantFiling.STATUS_PENDING_SIGN,
                                     operator_id=user.id,
                                     operator_name=user.real_name,
                                     operator_role=user.role,
                                     result=ProcessingRecord.RESULT_SUCCESS,
-                                    remark=f'批量导入覆盖（批次：{batch.batch_no}，原状态：{existing.STATUS_NAMES.get(old_override_status)}）'
+                                    remark=f'批量导入覆盖（批次：{batch.batch_no}，{MerchantFiling.STATUS_NAMES.get(old_override_status, old_override_status)} → {MerchantFiling.STATUS_NAMES.get(MerchantFiling.STATUS_PENDING_SIGN)}）'
                                 )
                                 db.session.add(rec)
 
                                 note = AuditNote(
                                     filing_id=existing.id,
-                                    note_content=f'分管领导【{user.real_name}】执行批量覆盖导入，批次：{batch.batch_no}，原状态：{existing.STATUS_NAMES.get(old_override_status)}',
+                                    note_content=f'分管领导【{user.real_name}】执行覆盖导入，批次：{batch.batch_no}，原状态：{MerchantFiling.STATUS_NAMES.get(old_override_status, old_override_status)}，覆盖为：{MerchantFiling.STATUS_NAMES.get(MerchantFiling.STATUS_PENDING_SIGN)}',
                                     operator_id=user.id,
                                     operator_name=user.real_name,
                                     operator_role=user.role
@@ -685,7 +685,7 @@ def batch_process():
                 if filing.status != MerchantFiling.STATUS_PENDING_SIGN or filing.workflow_stage != MerchantFiling.STAGE_CONFIRM:
                     results.append({
                         'filing_id': fid, 'filing_no': filing.filing_no, 'success': False,
-                        'error': f'状态【{filing.STATUS_NAMES.get(filing.status)} / {filing.WORKFLOW_STAGES.get(filing.workflow_stage)}】不允许签收，请先完成现场核查'
+                        'error': f'状态【{filing.STATUS_NAMES.get(filing.status)} / {filing.STAGE_NAMES.get(filing.workflow_stage)}】不允许签收，请先完成现场核查'
                     })
                     continue
                 old_status = filing.status

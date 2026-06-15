@@ -5,6 +5,32 @@ from config import Config
 
 db = SQLAlchemy()
 
+MIGRATIONS = [
+    ('batch_item_results', 'conflict_filing_id', 'INTEGER'),
+    ('batch_item_results', 'conflict_filing_no', 'VARCHAR(50)'),
+    ('batch_item_results', 'conflict_status', 'VARCHAR(30)'),
+    ('batch_item_results', 'is_override', 'BOOLEAN DEFAULT 0'),
+]
+
+
+def run_migrations(app):
+    with app.app_context():
+        for table, column, col_type in MIGRATIONS:
+            try:
+                result = db.session.execute(
+                    db.text(f"PRAGMA table_info({table})")
+                ).fetchall()
+                existing_columns = [row[1] for row in result]
+                if column not in existing_columns:
+                    db.session.execute(
+                        db.text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+                    )
+                    db.session.commit()
+                    app.logger.info(f'Migration: added {table}.{column}')
+            except Exception as e:
+                db.session.rollback()
+                app.logger.warning(f'Migration skipped {table}.{column}: {e}')
+
 
 def create_app():
     app = Flask(__name__)
@@ -33,6 +59,7 @@ def create_app():
 
     with app.app_context():
         db.create_all()
+        run_migrations(app)
         from services.init_service import init_seed_data
         init_seed_data()
 

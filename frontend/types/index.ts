@@ -129,9 +129,26 @@ export interface BatchItemResult {
   error_code?: string;
   error_code_name?: string;
   error_message?: string;
+  conflict_filing_id?: number;
+  conflict_filing_no?: string;
+  conflict_status?: string;
+  is_override?: boolean;
   retry_count: number;
   last_retry_at?: string;
   created_at?: string;
+}
+
+export interface ImportRow {
+  merchant_name: string;
+  business_license?: string;
+  merchant_type?: string;
+  legal_person?: string;
+  contact_phone?: string;
+  address?: string;
+  business_scope?: string;
+  deadline?: string;
+  priority?: string;
+  override_existing_id?: number;
 }
 
 export interface ApiResponse<T> {

@@ -5,7 +5,7 @@ import AppLayout from '../AppLayout';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
-import { ImportBatch, ApiResponse, PaginationData, BatchItemResult } from '@/types';
+import { ImportBatch, ApiResponse, PaginationData, BatchItemResult, ImportRow } from '@/types';
 
 const sampleBatchItems = [
   { merchant_name: '兴旺超市', business_license: '91110105MA99999001', merchant_type: '零售', legal_person: '王老板', contact_phone: '13900139001', address: '兴旺路1号', deadline: '2024-07-01' },
@@ -26,7 +26,7 @@ export default function BatchPage() {
 
   const [batchName, setBatchName] = useState('');
   const [source, setSource] = useState('离线台账导入');
-  const [importItems, setImportItems] = useState<any[]>(sampleBatchItems);
+  const [importItems, setImportItems] = useState<ImportRow[]>(sampleBatchItems as ImportRow[]);
   const [importResult, setImportResult] = useState<{ batch: ImportBatch; items: BatchItemResult[] } | null>(null);
   const [allowOverride, setAllowOverride] = useState(false);
 
@@ -112,7 +112,7 @@ export default function BatchPage() {
   };
 
   const handleSetOverrideTarget = (rowIdx: number, filingId: number) => {
-    const newItems = [...importItems];
+    const newItems: ImportRow[] = [...importItems];
     if (newItems[rowIdx]) {
       newItems[rowIdx] = { ...newItems[rowIdx], override_existing_id: filingId };
       setImportItems(newItems);
@@ -266,7 +266,7 @@ export default function BatchPage() {
             <button className="btn btn-primary" onClick={handleImport} disabled={loading}>
               {loading ? '导入中...' : '开始批量导入'}
             </button>
-            <button className="btn btn-secondary" onClick={() => setImportItems([...sampleBatchItems])}>
+            <button className="btn btn-secondary" onClick={() => setImportItems([...sampleBatchItems] as ImportRow[])}>
               重置示例数据
             </button>
           </div>

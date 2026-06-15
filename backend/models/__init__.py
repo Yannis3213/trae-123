@@ -206,6 +206,7 @@ class ProcessingRecord(db.Model):
     ACTION_SITE_CHECK = 'site_check'
     ACTION_CONFIRM = 'confirm'
     ACTION_RE_SUBMIT = 'resubmit'
+    ACTION_OVERRIDE = 'override'
 
     ACTION_NAMES = {
         ACTION_SUBMIT: '提交',
@@ -213,7 +214,8 @@ class ProcessingRecord(db.Model):
         ACTION_RETURN: '退回',
         ACTION_SITE_CHECK: '现场核查',
         ACTION_CONFIRM: '确认签收',
-        ACTION_RE_SUBMIT: '重新提交'
+        ACTION_RE_SUBMIT: '重新提交',
+        ACTION_OVERRIDE: '覆盖导入'
     }
 
     RESULT_SUCCESS = 'success'
