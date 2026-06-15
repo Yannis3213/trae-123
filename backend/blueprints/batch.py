@@ -67,6 +67,7 @@ def batch_import():
     items = data.get('items', [])
     batch_name = data.get('batch_name', '批量导入')
     source = data.get('source', '离线台账导入')
+    allow_override = data.get('allow_override', False)
 
     if not items:
         return jsonify({
@@ -94,24 +95,86 @@ def batch_import():
     fail_count = 0
     result_items = []
 
+    seen_licenses_in_batch = {}
+
     for idx, item in enumerate(items):
         row_idx = idx + 1
-        merchant_name = item.get('merchant_name', '')
-        business_license = item.get('business_license', '')
+        merchant_name = item.get('merchant_name', '').strip()
+        business_license = item.get('business_license', '').strip()
+        override_existing_id = item.get('override_existing_id')
 
         error_code = None
         error_message = None
         filing_id = None
+        is_override = False
 
         try:
             if not merchant_name:
                 error_code = BatchItemResult.ERROR_MISSING_FIELD
-                error_message = f'第{row_idx}行：缺少商户名称'
-            elif business_license and MerchantFiling.query.filter_by(business_license=business_license).first():
-                existing = MerchantFiling.query.filter_by(business_license=business_license).first()
-                error_code = BatchItemResult.ERROR_DUPLICATE
-                error_message = f'第{row_idx}行：统一社会信用代码【{business_license}】已存在，备案单号：{existing.filing_no}'
+                error_message = f'第{row_idx}行：缺少商户名称（必填）'
+            elif business_license:
+                if business_license in seen_licenses_in_batch:
+                    prev_row = seen_licenses_in_batch[business_license]
+                    error_code = BatchItemResult.ERROR_DUPLICATE
+                    error_message = f'第{row_idx}行：统一社会信用代码【{business_license}】与本批次第{prev_row}行重复，属于同批重复'
+                else:
+                    existing = MerchantFiling.query.filter_by(business_license=business_license).first()
+                    if existing:
+                        if allow_override and override_existing_id == existing.id:
+                            if user.role != User.ROLE_LEADER:
+                                error_code = BatchItemResult.ERROR_PERMISSION
+                                error_message = f'第{row_idx}行：覆盖已存在数据【{existing.filing_no}】需要分管领导权限，当前角色无权限覆盖权限'
+                            elif existing.status not in [MerchantFiling.STATUS_DRAFT, MerchantFiling.STATUS_EXCEPTION_RETURN]:
+                                error_code = BatchItemResult.ERROR_CONFLICT
+                                error_message = f'第{row_idx}行：线上数据【{existing.filing_no}】状态为【{existing.status_name}】，不允许覆盖，仅草稿或异常回传状态可覆盖'
+                            else:
+                                is_override = True
+                                old_override_status = existing.status
+                                existing.merchant_name = merchant_name
+                                existing.merchant_type = item.get('merchant_type', existing.merchant_type)
+                                existing.legal_person = item.get('legal_person', existing.legal_person)
+                                existing.contact_phone = item.get('contact_phone', existing.contact_phone)
+                                existing.address = item.get('address', existing.address)
+                                existing.business_scope = item.get('business_scope', existing.business_scope)
+                                existing.version += 1
+                                existing.status = MerchantFiling.STATUS_PENDING_SIGN
+                                existing.workflow_stage = MerchantFiling.STAGE_REVIEW
+                                existing.batch_id = batch.id
+                                existing.current_handler = handler.real_name if handler else None
+                                existing.current_handler_id = handler.id if handler else None
+                                filing_id = existing.id
+                                success_count += 1
+
+                                rec = ProcessingRecord(
+                                    filing_id=existing.id,
+                                    action=ProcessingRecord.ACTION_SUBMIT,
+                                    from_status=old_override_status,
+                                    to_status=MerchantFiling.STATUS_PENDING_SIGN,
+                                    operator_id=user.id,
+                                    operator_name=user.real_name,
+                                    operator_role=user.role,
+                                    result=ProcessingRecord.RESULT_SUCCESS,
+                                    remark=f'批量导入覆盖（批次：{batch.batch_no}，覆盖原备案单）'
+                                )
+                                db.session.add(rec)
+
+                                exc = ExceptionReason(
+                                    filing_id=existing.id,
+                                    reason_type=ExceptionReason.TYPE_STATE_CONFLICT,
+                                    reason_detail=f'离线台账覆盖线上数据，批次：{batch.batch_no}',
+                                    operator_id=user.id,
+                                    operator_name=user.real_name
+                                )
+                                db.session.add(exc)
+                        else:
+                            error_code = BatchItemResult.ERROR_DUPLICATE
+                            error_message = f'第{row_idx}行：统一社会信用代码【{business_license}】已存在，备案单号：{existing.filing_no}，如需覆盖请指定 override_existing_id 并开启 allow_override'
+                    else:
+                        seen_licenses_in_batch[business_license] = row_idx
             else:
+                seen_licenses_in_batch[business_license] = row_idx
+
+            if not error_code and not is_override:
                 deadline = None
                 if item.get('deadline'):
                     try:
@@ -163,7 +226,6 @@ def batch_import():
         except Exception as e:
             error_code = BatchItemResult.ERROR_VALIDATION
             error_message = f'第{row_idx}行：处理异常 - {str(e)}'
-            fail_count += 1
 
         if error_code:
             fail_count += 1
@@ -176,7 +238,8 @@ def batch_import():
             business_license=business_license,
             success=(error_code is None),
             error_code=error_code,
-            error_message=error_message
+            error_message=error_message,
+            retry_count=0
         )
         db.session.add(result_item)
         result_items.append(result_item)
@@ -232,26 +295,58 @@ def batch_retry(batch_id):
         error_code = None
         error_message = None
 
+        item.last_retry_at = datetime.utcnow()
+
         try:
             if not merchant_name:
                 error_code = BatchItemResult.ERROR_MISSING_FIELD
-                error_message = '缺少商户名称'
+                error_message = f'第{item.row_index}行：缺少商户名称，无法重试，请修正数据后重新导入'
             elif business_license and MerchantFiling.query.filter(
                 MerchantFiling.business_license == business_license,
                 MerchantFiling.id != item.filing_id
             ).first():
                 existing = MerchantFiling.query.filter_by(business_license=business_license).first()
                 error_code = BatchItemResult.ERROR_DUPLICATE
-                error_message = f'统一社会信用代码【{business_license}】已存在，备案单号：{existing.filing_no}'
+                error_message = f'第{item.row_index}行：统一社会信用代码【{business_license}】已存在，备案单号：{existing.filing_no}'
             else:
                 if item.filing_id:
                     filing = MerchantFiling.query.get(item.filing_id)
                     if filing:
+                        old_status = filing.status
                         filing.status = MerchantFiling.STATUS_PENDING_SIGN
                         filing.workflow_stage = MerchantFiling.STAGE_REVIEW
                         filing.version += 1
                         filing.current_handler = handler.real_name if handler else None
                         filing.current_handler_id = handler.id if handler else None
+                        filing.return_reason = None
+
+                        tags_to_remove = ['缺材料', '证据不足', '状态冲突']
+                        tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in tags_to_remove]
+                        filing.exception_tags = ','.join(tags) if tags else None
+
+                        for exc in filing.exception_reasons.filter(
+                            ExceptionReason.reason_type.in_([
+                                ExceptionReason.TYPE_MISSING_MATERIAL,
+                                ExceptionReason.TYPE_EVIDENCE_INSUFFICIENT,
+                                ExceptionReason.TYPE_STATE_CONFLICT
+                            ]),
+                            ExceptionReason.resolved == False
+                        ):
+                            exc.resolved = True
+                            exc.resolved_at = datetime.utcnow()
+
+                        rec = ProcessingRecord(
+                            filing_id=filing.id,
+                            action=ProcessingRecord.ACTION_RE_SUBMIT,
+                            from_status=old_status,
+                            to_status=MerchantFiling.STATUS_PENDING_SIGN,
+                            operator_id=user.id,
+                            operator_name=user.real_name,
+                            operator_role=user.role,
+                            result=ProcessingRecord.RESULT_SUCCESS,
+                            remark=f'批量重试成功（批次：{batch.batch_no}）'
+                        )
+                        db.session.add(rec)
                 else:
                     filing = MerchantFiling(
                         filing_no=generate_filing_no(),
@@ -273,24 +368,35 @@ def batch_retry(batch_id):
                     db.session.flush()
                     item.filing_id = filing.id
 
+                    rec = ProcessingRecord(
+                        filing_id=filing.id,
+                        action=ProcessingRecord.ACTION_SUBMIT,
+                        from_status=MerchantFiling.STATUS_DRAFT,
+                        to_status=MerchantFiling.STATUS_PENDING_SIGN,
+                        operator_id=user.id,
+                        operator_name=user.real_name,
+                        operator_role=user.role,
+                        result=ProcessingRecord.RESULT_SUCCESS,
+                        remark=f'批量重试导入成功（批次：{batch.batch_no}）'
+                    )
+                    db.session.add(rec)
+
                 item.success = True
                 item.error_code = None
                 item.error_message = None
-                item.retry_count = (item.retry_count or 0) + 1
-                item.last_retry_at = datetime.now()
                 new_success += 1
 
         except Exception as e:
             error_code = BatchItemResult.ERROR_VALIDATION
             error_message = f'重试异常 - {str(e)}'
-            item.retry_count = (item.retry_count or 0) + 1
-            item.last_retry_at = datetime.now()
-            new_fail += 1
 
         if error_code:
+            item.retry_count = (item.retry_count or 0) + 1
             item.error_code = error_code
             item.error_message = error_message
             new_fail += 1
+        else:
+            item.retry_count = (item.retry_count or 0) + 1
 
         result_items.append(item)
 

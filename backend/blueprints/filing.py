@@ -240,9 +240,33 @@ def submit_filing(filing_id):
         filing.workflow_stage = MerchantFiling.STAGE_REVIEW
     filing.version += 1
     filing.return_reason = None
+
+    street_clerks = User.query.filter_by(role=User.ROLE_STREET).all()
+    if is_resubmit and filing.workflow_stage == MerchantFiling.STAGE_SITE_CHECK:
+        filing.current_handler = user.real_name
+        filing.current_handler_id = user.id
+    elif street_clerks:
+        filing.current_handler = street_clerks[0].real_name
+        filing.current_handler_id = street_clerks[0].id
+    else:
+        filing.current_handler = None
+        filing.current_handler_id = None
+
     if is_resubmit:
-        tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in ['缺材料', '证据不足', '状态冲突']]
+        tags_to_remove = ['缺材料', '证据不足', '状态冲突']
+        tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in tags_to_remove]
         filing.exception_tags = ','.join(tags) if tags else None
+
+        for exc in filing.exception_reasons.filter(
+            ExceptionReason.reason_type.in_([
+                ExceptionReason.TYPE_MISSING_MATERIAL,
+                ExceptionReason.TYPE_EVIDENCE_INSUFFICIENT,
+                ExceptionReason.TYPE_STATE_CONFLICT
+            ]),
+            ExceptionReason.resolved == False
+        ):
+            exc.resolved = True
+            exc.resolved_at = datetime.utcnow()
 
     record = ProcessingRecord(
         filing_id=filing.id,
@@ -295,9 +319,15 @@ def review_filing(filing_id):
         filing.workflow_stage = MerchantFiling.STAGE_SITE_CHECK
         filing.version += 1
 
-        leaders = User.query.filter_by(role=User.ROLE_LEADER).all()
-        filing.current_handler = leaders[0].real_name if leaders else None
-        filing.current_handler_id = leaders[0].id if leaders else None
+        filing.current_handler = user.real_name
+        filing.current_handler_id = user.id
+
+        for exc in filing.exception_reasons.filter_by(reason_type=ExceptionReason.TYPE_MISSING_MATERIAL, resolved=False):
+            exc.resolved = True
+            exc.resolved_at = datetime.utcnow()
+
+        current_tags = [t for t in (filing.exception_tags or '').split(',') if t and t != '缺材料']
+        filing.exception_tags = ','.join(current_tags) if current_tags else None
 
         record = ProcessingRecord(
             filing_id=filing.id,
@@ -322,18 +352,28 @@ def review_filing(filing_id):
         filing.return_reason = return_reason
         filing.version += 1
 
-        creators = User.query.filter_by(role=User.ROLE_COMMUNITY).all()
-        filing.current_handler = creators[0].real_name if creators else filing.responsible_person
-        filing.current_handler_id = creators[0].id if creators else None
+        creator = User.query.get(filing.created_by) if filing.created_by else None
+        if creator and creator.role == User.ROLE_COMMUNITY:
+            filing.current_handler = creator.real_name
+            filing.current_handler_id = creator.id
+        else:
+            creators = User.query.filter_by(role=User.ROLE_COMMUNITY).all()
+            filing.current_handler = creators[0].real_name if creators else filing.responsible_person
+            filing.current_handler_id = creators[0].id if creators else None
 
         current_tags = [t for t in (filing.exception_tags or '').split(',') if t]
-        if '缺材料' not in current_tags and not filing.has_materials:
+        if not filing.has_materials and '缺材料' not in current_tags:
             current_tags.append('缺材料')
+        if old_status in [MerchantFiling.STATUS_SIGN_COMPLETE, MerchantFiling.STATUS_PENDING_SIGN] and '状态冲突' not in current_tags:
+            current_tags.append('状态冲突')
         filing.exception_tags = ','.join(current_tags) if current_tags else '缺材料'
 
+        reason_type = ExceptionReason.TYPE_MISSING_MATERIAL if not filing.has_materials else ExceptionReason.TYPE_DATA_ERROR
+        if old_status in [MerchantFiling.STATUS_SIGN_COMPLETE, MerchantFiling.STATUS_PENDING_SIGN] and filing.has_materials:
+            reason_type = ExceptionReason.TYPE_STATE_CONFLICT
         exc = ExceptionReason(
             filing_id=filing.id,
-            reason_type=ExceptionReason.TYPE_MISSING_MATERIAL if not filing.has_materials else ExceptionReason.TYPE_DATA_ERROR,
+            reason_type=reason_type,
             reason_detail=return_reason,
             operator_id=user.id,
             operator_name=user.real_name
@@ -395,6 +435,16 @@ def site_check_filing(filing_id):
         filing.workflow_stage = MerchantFiling.STAGE_CONFIRM
         filing.version += 1
 
+        for exc in filing.exception_reasons.filter(ExceptionReason.reason_type.in_([
+            ExceptionReason.TYPE_EVIDENCE_INSUFFICIENT,
+            ExceptionReason.TYPE_OVERDUE
+        ]), ExceptionReason.resolved == False):
+            exc.resolved = True
+            exc.resolved_at = datetime.utcnow()
+
+        current_tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in ['证据不足', '超时逾期']]
+        filing.exception_tags = ','.join(current_tags) if current_tags else None
+
         record = ProcessingRecord(
             filing_id=filing.id,
             action=ProcessingRecord.ACTION_SITE_CHECK,
@@ -419,9 +469,14 @@ def site_check_filing(filing_id):
         filing.return_reason = return_reason
         filing.version += 1
 
-        creators = User.query.filter_by(role=User.ROLE_COMMUNITY).all()
-        filing.current_handler = creators[0].real_name if creators else filing.responsible_person
-        filing.current_handler_id = creators[0].id if creators else None
+        creator = User.query.get(filing.created_by) if filing.created_by else None
+        if creator and creator.role == User.ROLE_COMMUNITY:
+            filing.current_handler = creator.real_name
+            filing.current_handler_id = creator.id
+        else:
+            creators = User.query.filter_by(role=User.ROLE_COMMUNITY).all()
+            filing.current_handler = creators[0].real_name if creators else filing.responsible_person
+            filing.current_handler_id = creators[0].id if creators else None
 
         current_tags = [t for t in (filing.exception_tags or '').split(',') if t]
         if '证据不足' not in current_tags:
@@ -480,8 +535,12 @@ def confirm_filing(filing_id):
     filing.current_handler = None
     filing.current_handler_id = None
 
-    current_tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in ['超时逾期']]
-    filing.exception_tags = ','.join(current_tags) if current_tags else None
+    for exc in filing.exception_reasons.filter_by(resolved=False):
+        exc.resolved = True
+        exc.resolved_at = datetime.utcnow()
+
+    current_tags = []
+    filing.exception_tags = None
 
     record = ProcessingRecord(
         filing_id=filing.id,

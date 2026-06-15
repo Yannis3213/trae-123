@@ -37,16 +37,55 @@ def get_audit_trail(filing_id):
 def audit_batch(batch_id):
     data = request.get_json() or {}
     user = g.current_user
+    audit_note = data.get('audit_note', '').strip()
 
     batch = ImportBatch.query.get(batch_id)
     if not batch:
         return jsonify({'success': False, 'error': '批次不存在', 'error_code': 'batch_not_found'}), 404
 
+    if not audit_note:
+        return jsonify({
+            'success': False,
+            'error': '审计备注不能为空',
+            'error_code': 'missing_audit_note'
+        }), 400
+
+    if batch.audited:
+        return jsonify({
+            'success': False,
+            'error': '该批次已审计，不可重复审计',
+            'error_code': 'already_audited'
+        }), 400
+
     batch.audited = True
     batch.audited_by = user.id
-    batch.audited_at = datetime.now()
-    batch.audit_note = data.get('audit_note', '')
+    batch.audited_at = datetime.utcnow()
+    batch.audit_note = audit_note
     batch.status = ImportBatch.STATUS_AUDITED
+
+    for filing in batch.filings:
+        note = AuditNote(
+            filing_id=filing.id,
+            note_content=f'批量审计【{batch.batch_no}】：{audit_note}',
+            operator_id=user.id,
+            operator_name=user.real_name,
+            operator_role=user.role
+        )
+        db.session.add(note)
+
+        if filing.status not in [MerchantFiling.STATUS_SIGN_COMPLETE, MerchantFiling.STATUS_EXCEPTION_RETURN]:
+            rec = ProcessingRecord(
+                filing_id=filing.id,
+                action='audit',
+                from_status=filing.status,
+                to_status=filing.status,
+                operator_id=user.id,
+                operator_name=user.real_name,
+                operator_role=user.role,
+                result=ProcessingRecord.RESULT_SUCCESS,
+                remark=f'批次【{batch.batch_no}】批量审计：{audit_note}'
+            )
+            db.session.add(rec)
 
     db.session.commit()
 
