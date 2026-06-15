@@ -25,6 +25,7 @@
   let batchResults: BatchResult[] = [];
   let batchSuccessCount = 0;
   let batchFailedCount = 0;
+  let currentBatchNo = '';
 
   async function loadCases() {
     loading = true;
@@ -96,6 +97,7 @@
       batchResults = result.results;
       batchSuccessCount = result.successCount;
       batchFailedCount = result.failedCount;
+      currentBatchNo = result.batchNo || '';
       showBatchModal = false;
       showResultModal = true;
     } catch (e: any) {
@@ -273,6 +275,7 @@
 {#if showResultModal}
   <BatchResultModal
     title={batchAction === 'approve' ? '批量审核结果' : '批量退回结果'}
+    batchNo={currentBatchNo}
     results={batchResults}
     successCount={batchSuccessCount}
     failedCount={batchFailedCount}

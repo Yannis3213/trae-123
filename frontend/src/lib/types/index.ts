@@ -16,15 +16,31 @@ export interface User {
   createdAt?: string;
 }
 
+export interface BatchOperation {
+  id: number;
+  batchNo: string;
+  action: string;
+  operator: string;
+  operatorRole: string;
+  totalCount: number;
+  successCount: number;
+  failedCount: number;
+  remark?: string;
+  fileSummary?: string;
+  createdAt: string;
+}
+
 export interface Attachment {
   id: number;
   caseId: number;
+  batchId?: number;
   fileName: string;
   fileType?: string;
   fileSize?: number;
   uploadedBy: string;
   uploadedAt: string;
   evidenceType: EvidenceType;
+  batch?: BatchOperation;
 }
 
 export interface AttachmentInput {
@@ -36,6 +52,7 @@ export interface AttachmentInput {
 export interface ProcessRecord {
   id: number;
   caseId: number;
+  batchId?: number;
   operator: string;
   operatorRole: string;
   action: string;
@@ -164,6 +181,7 @@ export interface WarningQueue {
 }
 
 export interface BatchProcessResponse {
+  batchNo?: string;
   successCount: number;
   failedCount: number;
   results: BatchResult[];

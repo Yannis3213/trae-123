@@ -91,15 +91,31 @@
   {:else}
     <div class="space-y-2">
       {#each attachments as att}
-        <div class="flex items-center justify-between bg-gray-50 rounded-md px-3 py-2">
-          <div class="flex items-center gap-2 text-sm text-gray-700">
-            <span>{fileIcon(att.fileName)}</span>
-            <span>{att.fileName}</span>
-            <span class="text-gray-400 text-xs">{formatSize(att.fileSize)}</span>
-            {#if att.uploadedBy}
-              <span class="text-gray-400 text-xs">上传人：{att.uploadedBy}</span>
-            {/if}
+        <div class="bg-gray-50 rounded-md px-3 py-2">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2 text-sm text-gray-700">
+              <span>{fileIcon(att.fileName)}</span>
+              <span>{att.fileName}</span>
+              <span class="text-gray-400 text-xs">{formatSize(att.fileSize)}</span>
+              {#if att.uploadedBy}
+                <span class="text-gray-400 text-xs">上传人：{att.uploadedBy}</span>
+              {/if}
+            </div>
           </div>
+          {#if att.batch}
+            <div class="mt-1.5 pt-1.5 border-t border-gray-200">
+              <div class="text-xs text-blue-600">
+                来源批次：<span class="font-medium">{att.batch.batchNo}</span>
+                <span class="text-gray-500 ml-2">
+                  {att.batch.action === 'approve' ? '核保通过' : att.batch.action === 'archive' ? '复核归档' : att.batch.action === 'return' ? '退回补正' : att.batch.action}
+                  · 共 {att.batch.totalCount} 件，成功 {att.batch.successCount} 件，失败 {att.batch.failedCount} 件
+                </span>
+              </div>
+              {#if att.batch.remark}
+                <div class="text-xs text-gray-500 mt-1">批次备注：{att.batch.remark}</div>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/each}
       {#each newFiles as att, idx}

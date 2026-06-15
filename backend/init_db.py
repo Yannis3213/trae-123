@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 sys.path.insert(0, os.path.dirname(__file__))
 
 from app.database import Base, engine, SessionLocal
-from app.models import User, ClaimCase, Attachment, ProcessRecord, AuditNote, ExceptionReason
+from app.models import User, ClaimCase, Attachment, ProcessRecord, AuditNote, ExceptionReason, BatchOperation
 from app.utils.helpers import (
     ROLE_REGISTRAR, ROLE_AUDITOR, ROLE_REVIEWER,
     STATUS_PENDING_SUPPLEMENT, STATUS_UNDER_REVIEW,
@@ -116,23 +116,50 @@ def init_db():
         db.add_all(attachments)
         db.flush()
 
+        batch_operations = [
+            BatchOperation(
+                id=1, batch_no="BAT-APV-20250601120001", action="approve",
+                operator="auditor1", operator_role=ROLE_AUDITOR,
+                total_count=3, success_count=2, failed_count=1,
+                remark="月底集中处理第一批核保",
+                file_summary="本次批量上传 2 份赔付材料：赔付计算书.pdf、银行转账凭证.pdf",
+                created_at=two_days_ago
+            ),
+            BatchOperation(
+                id=2, batch_no="BAT-ARC-20250602140001", action="archive",
+                operator="reviewer1", operator_role=ROLE_REVIEWER,
+                total_count=2, success_count=1, failed_count=1,
+                remark="月底集中复核归档",
+                file_summary="",
+                created_at=yesterday
+            ),
+        ]
+        db.add_all(batch_operations)
+        db.flush()
+
+        attachments[10].batch_id = 1
+        attachments[13].batch_id = 2
+        attachments[14].batch_id = 2
+        attachments[17].batch_id = 1
+        db.flush()
+
         process_records = [
             ProcessRecord(id=1, case_id=1, operator="registrar1", operator_role=ROLE_REGISTRAR, action="创建案件", from_status=None, to_status=STATUS_PENDING_SUPPLEMENT, remark="创建张先生交通事故理赔案件", version=1),
             ProcessRecord(id=2, case_id=2, operator="registrar1", operator_role=ROLE_REGISTRAR, action="创建案件", from_status=None, to_status=STATUS_PENDING_SUPPLEMENT, remark="李女士医疗险理赔案件", version=1),
             ProcessRecord(id=3, case_id=2, operator="registrar1", operator_role=ROLE_REGISTRAR, action="提交补正", from_status=STATUS_PENDING_SUPPLEMENT, to_status=STATUS_UNDER_REVIEW, remark="已补齐住院费用清单、诊断证明等材料", version=2),
             ProcessRecord(id=4, case_id=3, operator="registrar2", operator_role=ROLE_REGISTRAR, action="创建案件", from_status=None, to_status=STATUS_PENDING_SUPPLEMENT, remark="王小姐家财险理赔案件", version=1),
             ProcessRecord(id=5, case_id=3, operator="registrar2", operator_role=ROLE_REGISTRAR, action="提交补正", from_status=STATUS_PENDING_SUPPLEMENT, to_status=STATUS_UNDER_REVIEW, remark="已提交财产损失清单和照片", version=2),
-            ProcessRecord(id=6, case_id=3, operator="auditor1", operator_role=ROLE_AUDITOR, action="退回补正", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_RETURNED, remark="缺少维修发票和物业证明，需补正", version=2),
+            ProcessRecord(id=6, case_id=3, operator="auditor1", operator_role=ROLE_AUDITOR, action="退回补正", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_RETURNED, remark="[BAT-RTR-20250531100001] 缺少维修发票和物业证明，需补正", version=2),
             ProcessRecord(id=7, case_id=4, operator="registrar2", operator_role=ROLE_REGISTRAR, action="创建案件", from_status=None, to_status=STATUS_PENDING_SUPPLEMENT, remark="赵先生重疾险理赔案件", version=1),
             ProcessRecord(id=8, case_id=4, operator="registrar2", operator_role=ROLE_REGISTRAR, action="提交补正", from_status=STATUS_PENDING_SUPPLEMENT, to_status=STATUS_UNDER_REVIEW, remark="已提交完整诊断材料", version=2),
-            ProcessRecord(id=9, case_id=4, operator="auditor1", operator_role=ROLE_AUDITOR, action="审核通过", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_UNDER_REVIEW, remark="材料齐全，符合赔付条件", version=2),
+            ProcessRecord(id=9, case_id=4, operator="auditor1", operator_role=ROLE_AUDITOR, action="批量审核通过", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_UNDER_REVIEW, remark="[BAT-APV-20250601120001] 月底集中处理第一批核保，赔付金额300000", version=2, batch_id=1),
             ProcessRecord(id=10, case_id=5, operator="registrar1", operator_role=ROLE_REGISTRAR, action="创建案件", from_status=None, to_status=STATUS_PENDING_SUPPLEMENT, remark="陈女士意外险理赔", version=1),
             ProcessRecord(id=11, case_id=5, operator="registrar1", operator_role=ROLE_REGISTRAR, action="提交补正", from_status=STATUS_PENDING_SUPPLEMENT, to_status=STATUS_UNDER_REVIEW, remark="已提交医疗发票和病历", version=2),
             ProcessRecord(id=12, case_id=5, operator="auditor1", operator_role=ROLE_AUDITOR, action="审核通过", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_UNDER_REVIEW, remark="材料齐全", version=2),
-            ProcessRecord(id=13, case_id=5, operator="reviewer1", operator_role=ROLE_REVIEWER, action="复核归档", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_COMPLETED, remark="复核通过，案件办结", version=3),
+            ProcessRecord(id=13, case_id=5, operator="reviewer1", operator_role=ROLE_REVIEWER, action="批量复核归档", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_COMPLETED, remark="[BAT-ARC-20250602140001] 月底集中复核归档", version=3, batch_id=2),
             ProcessRecord(id=14, case_id=6, operator="registrar1", operator_role=ROLE_REGISTRAR, action="创建案件", from_status=None, to_status=STATUS_PENDING_SUPPLEMENT, remark="刘先生重疾险理赔案件", version=1),
             ProcessRecord(id=15, case_id=6, operator="registrar1", operator_role=ROLE_REGISTRAR, action="提交补正", from_status=STATUS_PENDING_SUPPLEMENT, to_status=STATUS_UNDER_REVIEW, remark="已提交材料", version=2),
-            ProcessRecord(id=16, case_id=6, operator="auditor1", operator_role=ROLE_AUDITOR, action="审核通过", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_UNDER_REVIEW, remark="材料", version=2),
+            ProcessRecord(id=16, case_id=6, operator="auditor1", operator_role=ROLE_AUDITOR, action="批量审核通过", from_status=STATUS_UNDER_REVIEW, to_status=STATUS_UNDER_REVIEW, remark="[BAT-APV-20250601120001] 月底集中处理第一批核保，赔付金额200000", version=2, batch_id=1),
         ]
         db.add_all(process_records)
         db.flush()

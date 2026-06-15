@@ -46,11 +46,31 @@ class ClaimCase(Base):
     exception_reasons = relationship("ExceptionReason", back_populates="claim_case", cascade="all, delete-orphan")
 
 
+class BatchOperation(Base):
+    __tablename__ = "batch_operations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    batch_no = Column(String(50), unique=True, nullable=False)
+    action = Column(String(30), nullable=False)
+    operator = Column(String(50), nullable=False)
+    operator_role = Column(String(20), nullable=False)
+    total_count = Column(Integer, default=0)
+    success_count = Column(Integer, default=0)
+    failed_count = Column(Integer, default=0)
+    remark = Column(Text)
+    file_summary = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    attachments = relationship("Attachment", back_populates="batch")
+    process_records = relationship("ProcessRecord", back_populates="batch")
+
+
 class Attachment(Base):
     __tablename__ = "attachments"
 
     id = Column(Integer, primary_key=True, index=True)
     case_id = Column(Integer, ForeignKey("claim_cases.id"), nullable=False)
+    batch_id = Column(Integer, ForeignKey("batch_operations.id"))
     file_name = Column(String(200), nullable=False)
     file_type = Column(String(50))
     file_size = Column(Integer)
@@ -59,6 +79,7 @@ class Attachment(Base):
     evidence_type = Column(String(20), nullable=False)
 
     claim_case = relationship("ClaimCase", back_populates="attachments")
+    batch = relationship("BatchOperation", back_populates="attachments")
 
 
 class ProcessRecord(Base):
@@ -66,6 +87,7 @@ class ProcessRecord(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     case_id = Column(Integer, ForeignKey("claim_cases.id"), nullable=False)
+    batch_id = Column(Integer, ForeignKey("batch_operations.id"))
     operator = Column(String(50), nullable=False)
     operator_role = Column(String(20), nullable=False)
     action = Column(String(50), nullable=False)
@@ -76,6 +98,7 @@ class ProcessRecord(Base):
     version = Column(Integer)
 
     claim_case = relationship("ClaimCase", back_populates="process_records")
+    batch = relationship("BatchOperation", back_populates="process_records")
 
 
 class AuditNote(Base):

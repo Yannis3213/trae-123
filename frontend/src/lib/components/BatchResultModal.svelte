@@ -4,6 +4,7 @@
   export let successCount = 0;
   export let failedCount = 0;
   export let title = '批量处理结果';
+  export let batchNo = '';
   export let onClose: (() => void) | undefined = undefined;
 </script>
 
@@ -12,6 +13,11 @@
     <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
       <div>
         <h3 class="text-lg font-semibold text-gray-800">{title}</h3>
+        {#if batchNo}
+          <p class="text-xs text-blue-600 mt-1">
+            批次号：<span class="font-mono font-medium">{batchNo}</span>
+          </p>
+        {/if}
         <p class="text-sm text-gray-500 mt-0.5">
           成功 <span class="text-green-600 font-medium">{successCount}</span> 条，
           失败 <span class="text-red-600 font-medium">{failedCount}</span> 条

@@ -36,15 +36,34 @@ class AttachmentInput(BaseModel):
     file_size: Optional[int] = 0
 
 
+class BatchOperationSchema(BaseModel):
+    id: int
+    batch_no: str
+    action: str
+    operator: str
+    operator_role: str
+    total_count: int
+    success_count: int
+    failed_count: int
+    remark: Optional[str] = None
+    file_summary: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class AttachmentSchema(BaseModel):
     id: int
     case_id: int
+    batch_id: Optional[int] = None
     file_name: str
     file_type: Optional[str] = None
     file_size: Optional[int] = None
     uploaded_by: str
     uploaded_at: datetime
     evidence_type: str
+    batch: Optional[BatchOperationSchema] = None
 
     class Config:
         from_attributes = True
