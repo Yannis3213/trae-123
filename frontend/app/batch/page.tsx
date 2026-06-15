@@ -111,6 +111,15 @@ export default function BatchPage() {
     }
   };
 
+  const handleSetOverrideTarget = (rowIdx: number, filingId: number) => {
+    const newItems = [...importItems];
+    if (newItems[rowIdx]) {
+      newItems[rowIdx] = { ...newItems[rowIdx], override_existing_id: filingId };
+      setImportItems(newItems);
+      showMsg('success', `已将第 ${rowIdx + 1} 行设为覆盖模式，目标备案单 ID: ${filingId}`);
+    }
+  };
+
   const handleAuditBatch = async () => {
     const batchId = selectedBatch?.id;
     if (!batchId) return;
@@ -187,16 +196,23 @@ export default function BatchPage() {
           </div>
 
           <div className="form-row" style={{ marginTop: 12 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={allowOverride}
-                onChange={(e) => setAllowOverride(e.target.checked)}
-              />
-              <span style={{ fontSize: 13 }}>
-                <strong>允许覆盖线上已有数据</strong>（需分管领导权限，仅草稿/异常回传状态可覆盖，覆盖后自动写入审计记录）
+            {user?.role === 'leader' && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={allowOverride}
+                  onChange={(e) => setAllowOverride(e.target.checked)}
+                />
+                <span style={{ fontSize: 13 }}>
+                  <strong>允许覆盖线上已有数据</strong>（仅草稿/异常回传状态可覆盖，覆盖后自动写入审计记录，仅分管领导可用）
+                </span>
+              </label>
+            )}
+            {user?.role !== 'leader' && (
+              <span style={{ fontSize: 12, color: 'var(--gray-400)' }}>
+                💡 如需覆盖线上已有数据，请联系分管领导操作
               </span>
-            </label>
+            )}
           </div>
 
           <div className="form-group">
@@ -214,6 +230,7 @@ export default function BatchPage() {
                     <th>法人</th>
                     <th>联系电话</th>
                     <th>地址</th>
+                    {allowOverride && user?.role === 'leader' && <th style={{ width: 120 }}>覆盖目标ID</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -226,6 +243,15 @@ export default function BatchPage() {
                       <td>{item.legal_person || '-'}</td>
                       <td>{item.contact_phone || '-'}</td>
                       <td>{item.address || '-'}</td>
+                      {allowOverride && user?.role === 'leader' && (
+                        <td>
+                          {item.override_existing_id ? (
+                            <span style={{ color: 'var(--primary)', fontWeight: 600 }}>{item.override_existing_id}</span>
+                          ) : (
+                            <span style={{ color: 'var(--gray-400)' }}>-</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -408,12 +434,31 @@ export default function BatchPage() {
                           <span style={{ color: 'var(--danger)' }}>
                             [{item.error_code_name || item.error_code}] {item.error_message}
                           </span>
+                          {item.conflict_filing_no && (
+                            <div style={{ marginTop: 4, fontSize: 12, color: 'var(--gray-500)' }}>
+                              线上冲突备案单：{item.conflict_filing_no}（ID: {item.conflict_filing_id}，状态: {item.conflict_status}）
+                              {user?.role === 'leader' && allowOverride && (
+                                <button
+                                  className="btn btn-primary btn-xs"
+                                  style={{ marginLeft: 8 }}
+                                  onClick={() => handleSetOverrideTarget(item.row_index - 1, item.conflict_filing_id!)}
+                                >
+                                  设为覆盖目标
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {(item.retry_count || 0) > 0 && (
                             <span style={{ marginLeft: 12, color: 'var(--gray-500)' }}>
                               已重试 {item.retry_count} 次
                               {item.last_retry_at && `，最后重试：${item.last_retry_at}`}
                             </span>
                           )}
+                        </div>
+                      )}
+                      {item.success && item.is_override && (
+                        <div style={{ fontSize: 12, marginTop: 4, color: 'var(--warning)' }}>
+                          ⚠️ 本行为覆盖导入，原备案单状态已被更新
                         </div>
                       )}
                     </div>

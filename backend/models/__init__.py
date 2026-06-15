@@ -378,6 +378,10 @@ class BatchItemResult(db.Model):
     success = db.Column(db.Boolean, default=False)
     error_code = db.Column(db.String(50))
     error_message = db.Column(db.Text)
+    conflict_filing_id = db.Column(db.Integer)
+    conflict_filing_no = db.Column(db.String(50))
+    conflict_status = db.Column(db.String(30))
+    is_override = db.Column(db.Boolean, default=False)
     retry_count = db.Column(db.Integer, default=0)
     last_retry_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -412,6 +416,10 @@ class BatchItemResult(db.Model):
             'error_code': self.error_code,
             'error_code_name': self.ERROR_NAMES.get(self.error_code, self.error_code) if self.error_code else None,
             'error_message': self.error_message,
+            'conflict_filing_id': self.conflict_filing_id,
+            'conflict_filing_no': self.conflict_filing_no,
+            'conflict_status': self.conflict_status,
+            'is_override': self.is_override,
             'retry_count': self.retry_count,
             'last_retry_at': self.last_retry_at.strftime('%Y-%m-%d %H:%M:%S') if self.last_retry_at else None,
             'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S') if self.created_at else None

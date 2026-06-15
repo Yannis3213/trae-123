@@ -60,7 +60,7 @@ def get_batch(batch_id):
 
 
 @batch_bp.route('/import', methods=['POST'])
-@role_required(User.ROLE_COMMUNITY)
+@login_required
 def batch_import():
     data = request.get_json()
     user = g.current_user
@@ -75,6 +75,20 @@ def batch_import():
             'error': '导入数据为空',
             'error_code': 'empty_import'
         }), 400
+
+    if user.role not in [User.ROLE_COMMUNITY, User.ROLE_LEADER]:
+        return jsonify({
+            'success': False,
+            'error': '当前角色无批量导入权限',
+            'error_code': 'permission_denied'
+        }), 403
+
+    if allow_override and user.role != User.ROLE_LEADER:
+        return jsonify({
+            'success': False,
+            'error': '覆盖导入仅分管领导可用，请关闭覆盖开关或切换角色',
+            'error_code': 'permission_denied'
+        }), 403
 
     batch = ImportBatch(
         batch_no=generate_batch_no(),
@@ -107,6 +121,9 @@ def batch_import():
         error_message = None
         filing_id = None
         is_override = False
+        conflict_filing_id = None
+        conflict_filing_no = None
+        conflict_status = None
 
         try:
             if not merchant_name:
@@ -120,10 +137,13 @@ def batch_import():
                 else:
                     existing = MerchantFiling.query.filter_by(business_license=business_license).first()
                     if existing:
+                        conflict_filing_id = existing.id
+                        conflict_filing_no = existing.filing_no
+                        conflict_status = existing.status
                         if allow_override and override_existing_id == existing.id:
                             if user.role != User.ROLE_LEADER:
                                 error_code = BatchItemResult.ERROR_PERMISSION
-                                error_message = f'第{row_idx}行：覆盖已存在数据【{existing.filing_no}】需要分管领导权限，当前角色无权限覆盖权限'
+                                error_message = f'第{row_idx}行：覆盖已存在数据【{existing.filing_no}】需要分管领导权限，当前角色无权限覆盖'
                             elif existing.status not in [MerchantFiling.STATUS_DRAFT, MerchantFiling.STATUS_EXCEPTION_RETURN]:
                                 error_code = BatchItemResult.ERROR_CONFLICT
                                 error_message = f'第{row_idx}行：线上数据【{existing.filing_no}】状态为【{existing.status_name}】，不允许覆盖，仅草稿或异常回传状态可覆盖'
@@ -142,30 +162,39 @@ def batch_import():
                                 existing.batch_id = batch.id
                                 existing.current_handler = handler.real_name if handler else None
                                 existing.current_handler_id = handler.id if handler else None
+                                existing.return_reason = None
+                                existing.exception_tags = None
+
+                                for old_exc in existing.exception_reasons.filter(
+                                    ExceptionReason.resolved == False
+                                ):
+                                    old_exc.resolved = True
+                                    old_exc.resolved_at = datetime.utcnow()
+
                                 filing_id = existing.id
                                 success_count += 1
 
                                 rec = ProcessingRecord(
                                     filing_id=existing.id,
-                                    action=ProcessingRecord.ACTION_SUBMIT,
+                                    action=ProcessingRecord.ACTION_RE_SUBMIT,
                                     from_status=old_override_status,
                                     to_status=MerchantFiling.STATUS_PENDING_SIGN,
                                     operator_id=user.id,
                                     operator_name=user.real_name,
                                     operator_role=user.role,
                                     result=ProcessingRecord.RESULT_SUCCESS,
-                                    remark=f'批量导入覆盖（批次：{batch.batch_no}，覆盖原备案单）'
+                                    remark=f'批量导入覆盖（批次：{batch.batch_no}，原状态：{existing.STATUS_NAMES.get(old_override_status)}）'
                                 )
                                 db.session.add(rec)
 
-                                exc = ExceptionReason(
+                                note = AuditNote(
                                     filing_id=existing.id,
-                                    reason_type=ExceptionReason.TYPE_STATE_CONFLICT,
-                                    reason_detail=f'离线台账覆盖线上数据，批次：{batch.batch_no}',
+                                    note_content=f'分管领导【{user.real_name}】执行批量覆盖导入，批次：{batch.batch_no}，原状态：{existing.STATUS_NAMES.get(old_override_status)}',
                                     operator_id=user.id,
-                                    operator_name=user.real_name
+                                    operator_name=user.real_name,
+                                    operator_role=user.role
                                 )
-                                db.session.add(exc)
+                                db.session.add(note)
                         else:
                             error_code = BatchItemResult.ERROR_DUPLICATE
                             error_message = f'第{row_idx}行：统一社会信用代码【{business_license}】已存在，备案单号：{existing.filing_no}，如需覆盖请指定 override_existing_id 并开启 allow_override'
@@ -239,6 +268,10 @@ def batch_import():
             success=(error_code is None),
             error_code=error_code,
             error_message=error_message,
+            conflict_filing_id=conflict_filing_id,
+            conflict_filing_no=conflict_filing_no,
+            conflict_status=conflict_status,
+            is_override=is_override,
             retry_count=0
         )
         db.session.add(result_item)
