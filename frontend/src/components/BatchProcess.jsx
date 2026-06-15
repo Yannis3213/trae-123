@@ -53,6 +53,14 @@ export default function BatchProcess({ onRefresh }) {
     setSelectedIds(applications.map((app) => app.id));
   }
 
+  function getVersionsMap() {
+    const map = {};
+    for (const app of applications) {
+      map[app.id] = app.version;
+    }
+    return map;
+  }
+
   function deselectAll() {
     setSelectedIds([]);
   }
@@ -90,8 +98,13 @@ export default function BatchProcess({ onRefresh }) {
     setProcessing(true);
     setResults(null);
     try {
+      const versionsMap = getVersionsMap();
+      const items = selectedIds.map((id) => ({
+        application_id: id,
+        version: versionsMap[id] ?? 1,
+      }));
       const data = await batchProcess({
-        application_ids: selectedIds,
+        items,
         action,
         role: currentRole,
         handler: currentHandler,

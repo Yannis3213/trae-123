@@ -125,8 +125,14 @@ pub struct ProcessResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct BatchProcessItem {
+    pub application_id: String,
+    pub version: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BatchProcessRequest {
-    pub application_ids: Vec<String>,
+    pub items: Vec<BatchProcessItem>,
     pub action: String,
     pub role: String,
     pub handler: String,

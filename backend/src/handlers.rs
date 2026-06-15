@@ -669,24 +669,62 @@ pub async fn batch_process(
 
     let mut results = Vec::new();
 
-    for app_id in &body.application_ids {
-        let existing = match query_application(&conn, app_id) {
-            Ok(Some(a)) => a,
-            Ok(None) => {
-                results.push(BatchProcessItemResult {
-                    application_id: app_id.clone(),
-                    employee_name: String::new(),
-                    success: false,
-                    message: "申请记录不存在".to_string(),
-                });
-                continue;
-            }
+    for item in &body.items {
+        let app_id = &item.application_id;
+        let req_version = item.version;
+
+        let existing_opt = match query_application(&conn, app_id) {
+            Ok(a) => a,
             Err(e) => {
                 results.push(BatchProcessItemResult {
                     application_id: app_id.clone(),
                     employee_name: String::new(),
                     success: false,
                     message: e,
+                });
+                continue;
+            }
+        };
+
+        let (existing, emp_name) = match existing_opt {
+            Some(a) => {
+                let emp_name = a.employee_name.clone();
+                let actual_version = a.version;
+                if req_version != actual_version {
+                    let msg = format!(
+                        "版本冲突：该申请已被他人更新（当前版本v{}，您提交的版本v{}），请刷新后重试",
+                        actual_version, req_version
+                    );
+                    insert_audit_note(&conn, app_id, &format!("批量版本冲突拦截：{}", msg), "系统");
+                    insert_exception_reason(&conn, app_id, "version_conflict", &format!("{}尝试批量操作版本不匹配，请求v{}实际v{}", &body.handler, req_version, actual_version), "系统");
+                    let _ = conn.execute(
+                        "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                        rusqlite::params![
+                            uuid::Uuid::new_v4().to_string(),
+                            app_id,
+                            "batch_version_conflict",
+                            &body.handler,
+                            &body.role,
+                            &format!("批量操作版本冲突拦截：{}", msg),
+                            Utc::now().to_rfc3339(),
+                        ],
+                    );
+                    results.push(BatchProcessItemResult {
+                        application_id: app_id.clone(),
+                        employee_name: emp_name,
+                        success: false,
+                        message: msg,
+                    });
+                    continue;
+                }
+                (a, emp_name)
+            }
+            None => {
+                results.push(BatchProcessItemResult {
+                    application_id: app_id.clone(),
+                    employee_name: String::new(),
+                    success: false,
+                    message: "申请记录不存在".to_string(),
                 });
                 continue;
             }
@@ -699,12 +737,27 @@ pub async fn batch_process(
             &body.role,
             &body.handler,
             &body.comment,
-            existing.version,
+            req_version,
         );
+
+        if !result.success {
+            let _ = conn.execute(
+                "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                rusqlite::params![
+                    uuid::Uuid::new_v4().to_string(),
+                    app_id,
+                    &format!("batch_{}_failed", body.action),
+                    &body.handler,
+                    &body.role,
+                    &format!("批量{}失败：{}", body.action, result.message),
+                    Utc::now().to_rfc3339(),
+                ],
+            );
+        }
 
         results.push(BatchProcessItemResult {
             application_id: app_id.clone(),
-            employee_name: existing.employee_name.clone(),
+            employee_name: emp_name,
             success: result.success,
             message: result.message,
         });
