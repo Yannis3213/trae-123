@@ -50,7 +50,16 @@ export const api = {
 
   getForm: async (id: string) => {
     const data = await request<any>(`/api/forms/${id}`);
-    return data?.form || data;
+    if (data?.form) {
+      return {
+        ...data.form,
+        supplements: data.supplements || [],
+        exceptions: data.exceptions || [],
+        timeline_events: data.timeline_events || [],
+        audit_notes: data.audit_notes || [],
+      };
+    }
+    return data;
   },
 
   createForm: (data: any) =>

@@ -6,7 +6,7 @@ export type Section = 'report' | 'treatment' | 'recheck';
 
 export type Severity = 'low' | 'medium' | 'high';
 
-export type ExceptionType = 'missing_material' | 'conflict' | 'overdue';
+export type ExceptionType = 'missing_material' | 'conflict' | 'overdue' | 'returned';
 
 export interface User {
   id: string;
@@ -188,4 +188,5 @@ export const EXCEPTION_LABELS: Record<ExceptionType, string> = {
   missing_material: '材料缺失',
   conflict: '信息冲突',
   overdue: '逾期',
+  returned: '已退回',
 };

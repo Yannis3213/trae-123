@@ -3,38 +3,47 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { api } from '../lib/api';
+import type { Section } from '../lib/types';
+import { SECTION_LABELS } from '../lib/types';
 
 interface Props {
-  open: boolean;
   formId: string;
-  currentSection: string;
+  currentSection: Section;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export default function AdvanceFormDialog({ open, formId, currentSection, onClose, onSuccess }: Props) {
+export default function AdvanceFormDialog({ formId, currentSection, onClose, onSuccess }: Props) {
   const [action, setAction] = useState<'approve' | 'reject' | 'return'>('approve');
   const [comment, setComment] = useState('');
-  const [advisorName, setAdvisorName] = useState('');
+  const [advisorName, setAdvisorName] = useState('农技员李老师');
   const [treatmentAdvice, setTreatmentAdvice] = useState('');
-  const [recheckerName, setRecheckerName] = useState('');
+  const [recheckerName, setRecheckerName] = useState('田间管理员小王');
   const [recheckResult, setRecheckResult] = useState('');
   const [isPassed, setIsPassed] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  if (!open) return null;
+  const nextSection =
+    currentSection === 'report'
+      ? 'treatment'
+      : currentSection === 'treatment'
+      ? 'recheck'
+      : 'recheck';
+
+  const showTreatmentFields = currentSection === 'report' && action === 'approve';
+  const showRecheckFields = (currentSection === 'treatment' || currentSection === 'recheck') && action === 'approve';
 
   const handleSubmit = async () => {
     setLoading(true);
     setError('');
     try {
       const data: any = { action, comment };
-      if (currentSection === 'treatment' && action === 'approve') {
+      if (showTreatmentFields) {
         data.advisor_name = advisorName;
         data.treatment_advice = treatmentAdvice;
       }
-      if (currentSection === 'recheck' && action === 'approve') {
+      if (showRecheckFields) {
         data.rechecker_name = recheckerName;
         data.recheck_result = recheckResult;
         data.is_passed = isPassed;
@@ -49,14 +58,20 @@ export default function AdvanceFormDialog({ open, formId, currentSection, onClos
     }
   };
 
-  const ACTION_LABELS = { approve: '通过', reject: '驳回', return: '退回' };
-  const ACTION_COLORS = { approve: 'bg-status-complete hover:bg-green-700', reject: 'bg-status-failed hover:bg-red-700', return: 'bg-accent hover:bg-accent-dark' };
+  const ACTION_LABELS = { approve: '通过', reject: '驳回', return: '退回补正' };
+  const ACTION_COLORS = {
+    approve: 'bg-status-complete hover:bg-green-700',
+    reject: 'bg-status-failed hover:bg-red-700',
+    return: 'bg-accent hover:bg-amber-700',
+  };
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={onClose}>
       <div className="bg-white rounded-xl w-full max-w-md mx-4 shadow-xl" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 py-4 border-b">
-          <h2 className="text-lg font-semibold text-text-primary">推进处理单</h2>
+          <h2 className="text-lg font-semibold text-text-primary">
+            办理审核 - {SECTION_LABELS[currentSection]}段
+          </h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
             <X className="w-5 h-5" />
           </button>
@@ -84,32 +99,32 @@ export default function AdvanceFormDialog({ open, formId, currentSection, onClos
             </div>
           </div>
 
-          {currentSection === 'treatment' && action === 'approve' && (
+          {showTreatmentFields && (
             <>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">审核人姓名</label>
-                <input value={advisorName} onChange={e => setAdvisorName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none" placeholder="审核人姓名" />
+                <label className="block text-sm font-medium text-text-secondary mb-1">农技员姓名</label>
+                <input value={advisorName} onChange={e => setAdvisorName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none" placeholder="农技员姓名" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">处置建议</label>
-                <textarea value={treatmentAdvice} onChange={e => setTreatmentAdvice(e.target.value)} rows={3} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none resize-none" placeholder="请输入处置建议" />
+                <label className="block text-sm font-medium text-text-secondary mb-1">处置建议 *</label>
+                <textarea value={treatmentAdvice} onChange={e => setTreatmentAdvice(e.target.value)} rows={4} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none resize-none" placeholder="请输入详细的处置建议" />
               </div>
             </>
           )}
 
-          {currentSection === 'recheck' && action === 'approve' && (
+          {showRecheckFields && (
             <>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">复核人姓名</label>
-                <input value={recheckerName} onChange={e => setRecheckerName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none" placeholder="复核人姓名" />
+                <label className="block text-sm font-medium text-text-secondary mb-1">复查人姓名</label>
+                <input value={recheckerName} onChange={e => setRecheckerName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none" placeholder="复查人姓名" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">复查结果</label>
-                <textarea value={recheckResult} onChange={e => setRecheckResult(e.target.value)} rows={3} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none resize-none" placeholder="请输入复查结果" />
+                <label className="block text-sm font-medium text-text-secondary mb-1">复查结果 *</label>
+                <textarea value={recheckResult} onChange={e => setRecheckResult(e.target.value)} rows={4} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none resize-none" placeholder="请输入复查结果" />
               </div>
               <div className="flex items-center gap-2">
                 <input type="checkbox" id="isPassed" checked={isPassed} onChange={e => setIsPassed(e.target.checked)} className="rounded border-gray-300" />
-                <label htmlFor="isPassed" className="text-sm text-text-secondary">复查通过</label>
+                <label htmlFor="isPassed" className="text-sm text-text-secondary">复查通过（不通过则核验失败）</label>
               </div>
             </>
           )}

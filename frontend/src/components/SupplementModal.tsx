@@ -7,20 +7,18 @@ import type { Section } from '../lib/types';
 import { SECTION_LABELS } from '../lib/types';
 
 interface Props {
-  open: boolean;
   formId: string;
+  currentSection: Section;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export default function SupplementModal({ open, formId, onClose, onSuccess }: Props) {
-  const [section, setSection] = useState<Section>('report');
+export default function SupplementModal({ formId, currentSection, onClose, onSuccess }: Props) {
+  const [section, setSection] = useState<Section>(currentSection);
   const [content, setContent] = useState('');
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  if (!open) return null;
 
   const handleSubmit = async () => {
     if (!content || !reason) {

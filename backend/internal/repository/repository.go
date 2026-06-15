@@ -209,12 +209,12 @@ func (r *Repository) SeedData() error {
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-03-15",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "田间观测发现稻飞虱密度达到防治指标，约每丛15头",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
 			},
 		},
 		{
@@ -226,81 +226,85 @@ func (r *Repository) SeedData() error {
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-04-01",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "小麦条锈病初期症状，需及时防控",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交病害报告", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交病害报告", CreatedAt: now},
 			},
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "玉米田杂草危害报告", Location: "南片区2号田",
+				ID: uuid.New().String(), Title: "玉米田杂草危害-处置建议待审核", Location: "南片区2号田",
 				PestType: "weed", Description: "玉米田杂草丛生，影响玉米生长", Severity: "low",
-				Status: "verify_complete", CurrentSection: "treatment", IsOverdue: false, OverdueDays: 0,
+				Status: "pending_verify", CurrentSection: "treatment", IsOverdue: false, OverdueDays: 0,
 				HasException: false, ExceptionType: nil, CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-05-01",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "杂草覆盖率约30%，主要为马唐和牛筋草",
 			},
 			treatment: &model.TreatmentSection{
-				ID: uuid.New().String(), FormID: "", AdvisorName: "审核员李老师",
+				ID: uuid.New().String(), FormID: "", AdvisorName: "农技员李老师",
 				AdviceTime: now, TreatmentAdvice: "建议使用烟嘧磺隆进行茎叶处理，注意安全间隔期",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交草害报告", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "verify_complete",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "审核通过，已添加防治建议", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交草害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 通过，已填写处置建议", CreatedAt: now},
 			},
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "果树红蜘蛛虫害报告", Location: "北片区果园",
+				ID: uuid.New().String(), Title: "果树红蜘蛛-复查登记待核验", Location: "北片区果园",
 				PestType: "insect", Description: "苹果树红蜘蛛大面积发生", Severity: "high",
-				Status: "recheck_complete", CurrentSection: "recheck", IsOverdue: false, OverdueDays: 0,
+				Status: "pending_verify", CurrentSection: "recheck", IsOverdue: false, OverdueDays: 0,
 				HasException: false, ExceptionType: nil, CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-02-28",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "红蜘蛛密度较高，叶片受害明显",
 			},
 			treatment: &model.TreatmentSection{
-				ID: uuid.New().String(), FormID: "", AdvisorName: "审核员李老师",
+				ID: uuid.New().String(), FormID: "", AdvisorName: "农技员李老师",
 				AdviceTime: now, TreatmentAdvice: "建议使用阿维菌素或螺螨酯进行防治",
 			},
 			recheck: &model.RecheckSection{
-				ID: uuid.New().String(), FormID: "", RecheckerName: "审核员李老师",
-				RecheckTime: now, RecheckResult: "防治效果良好，红蜘蛛密度下降至安全水平", IsPassed: true,
+				ID: uuid.New().String(), FormID: "", RecheckerName: "田间管理员小王",
+				RecheckTime: now, RecheckResult: "防治后虫口密度明显下降，需确认效果", IsPassed: true,
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "verify_complete",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "审核通过", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "recheck", FromStatus: "verify_complete", ToStatus: "recheck_complete",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "复核通过，防治有效", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 通过，进入处置建议段", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[处置建议段] 通过，进入复查登记段", CreatedAt: now},
+			},
+			audits: []model.AuditNote{
+				{ID: uuid.New().String(), FormID: "", Content: "复查结果请仔细核实，确保防治有效",
+					Author: "审批员张主任", AuthorRole: "approver", CreatedAt: now},
 			},
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "水稻田二化螟虫害-逾期未处理", Location: "东片区5号田",
+				ID: uuid.New().String(), Title: "水稻田二化螟-逾期未处理", Location: "东片区5号田",
 				PestType: "insect", Description: "二化螟危害严重，枯心苗明显", Severity: "high",
 				Status: "pending_verify", CurrentSection: "report", IsOverdue: true, OverdueDays: 45,
-				HasException: true, ExceptionType: nil, CreatedBy: userIDs["registrar"],
+				HasException: true, ExceptionType: strPtr("overdue"), CreatedBy: userIDs["registrar"],
 				CreatedAt: "2024-10-15T08:00:00Z", UpdatedAt: now, Deadline: "2024-12-01",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: "2024-10-15T08:00:00Z", FieldNotes: "二化螟危害严重，枯心率约15%",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: "2024-10-15T08:00:00Z"},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: "2024-10-15T08:00:00Z"},
 				{ID: uuid.New().String(), FormID: "", Action: "overdue", FromStatus: "pending_verify", ToStatus: "pending_verify",
 					Operator: "system", OperatorRole: "system", Comment: "该表单已逾期45天", CreatedAt: now},
 			},
@@ -308,53 +312,67 @@ func (r *Repository) SeedData() error {
 				{ID: uuid.New().String(), FormID: "", Content: "该表单已严重逾期，请尽快处理",
 					Author: "审批员张主任", AuthorRole: "approver", CreatedAt: now},
 			},
+			exceptions: []model.ExceptionRecord{
+				{ID: uuid.New().String(), FormID: "", ExceptionType: "overdue",
+					Reason: "逾期45天未处理，严重影响防治时机", Operator: "system", CreatedAt: now},
+			},
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "小麦赤霉病-逾期未处理", Location: "西片区9号田",
+				ID: uuid.New().String(), Title: "小麦赤霉病-逾期待复查", Location: "西片区9号田",
 				PestType: "disease", Description: "小麦赤霉病发生，穗部受害", Severity: "high",
-				Status: "verify_complete", CurrentSection: "treatment", IsOverdue: true, OverdueDays: 30,
-				HasException: true, ExceptionType: nil, CreatedBy: userIDs["registrar"],
+				Status: "pending_verify", CurrentSection: "recheck", IsOverdue: true, OverdueDays: 30,
+				HasException: true, ExceptionType: strPtr("overdue"), CreatedBy: userIDs["registrar"],
 				CreatedAt: "2024-09-20T09:00:00Z", UpdatedAt: now, Deadline: "2024-11-15",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: "2024-09-20T09:00:00Z", FieldNotes: "赤霉病穗发病率约10%",
 			},
 			treatment: &model.TreatmentSection{
-				ID: uuid.New().String(), FormID: "", AdvisorName: "审核员李老师",
+				ID: uuid.New().String(), FormID: "", AdvisorName: "农技员李老师",
 				AdviceTime: "2024-09-25T10:00:00Z", TreatmentAdvice: "建议使用多菌灵或氰烯菌酯防治",
+			},
+			recheck: &model.RecheckSection{
+				ID: uuid.New().String(), FormID: "", RecheckerName: "田间管理员小王",
+				RecheckTime: "2024-10-10T10:00:00Z", RecheckResult: "第一次防治后效果不明显，需二次施药", IsPassed: false,
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交病害报告", CreatedAt: "2024-09-20T09:00:00Z"},
-				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "verify_complete",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "审核通过", CreatedAt: "2024-09-25T10:00:00Z"},
-				{ID: uuid.New().String(), FormID: "", Action: "overdue", FromStatus: "verify_complete", ToStatus: "verify_complete",
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交病害报告", CreatedAt: "2024-09-20T09:00:00Z"},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 通过", CreatedAt: "2024-09-22T10:00:00Z"},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[处置建议段] 通过", CreatedAt: "2024-09-25T10:00:00Z"},
+				{ID: uuid.New().String(), FormID: "", Action: "overdue", FromStatus: "pending_verify", ToStatus: "pending_verify",
 					Operator: "system", OperatorRole: "system", Comment: "该表单已逾期30天", CreatedAt: now},
 			},
 			audits: []model.AuditNote{
 				{ID: uuid.New().String(), FormID: "", Content: "逾期严重，需紧急跟进处理",
 					Author: "审批员张主任", AuthorRole: "approver", CreatedAt: now},
 			},
+			exceptions: []model.ExceptionRecord{
+				{ID: uuid.New().String(), FormID: "", ExceptionType: "overdue",
+					Reason: "逾期30天，复查登记迟迟未完成", Operator: "system", CreatedAt: now},
+			},
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "蔬菜田蚜虫虫害-材料缺失", Location: "南片区温室A",
+				ID: uuid.New().String(), Title: "蔬菜田蚜虫-缺材料待补正", Location: "南片区温室A",
 				PestType: "insect", Description: "大棚蔬菜蚜虫危害，需补充田间调查数据", Severity: "medium",
 				Status: "verify_failed", CurrentSection: "report", IsOverdue: false, OverdueDays: 0,
 				HasException: true, ExceptionType: strPtr("missing_material"), CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-03-20",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "蚜虫危害初步观察，调查数据不完整",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "reject", FromStatus: "pending_verify", ToStatus: "verify_failed",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "田间调查数据不完整，请补充材料", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "return", FromStatus: "pending_verify", ToStatus: "verify_failed",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 退回补正，田间调查数据不完整", CreatedAt: now},
 			},
 			exceptions: []model.ExceptionRecord{
 				{ID: uuid.New().String(), FormID: "", ExceptionType: "missing_material",
@@ -363,21 +381,21 @@ func (r *Repository) SeedData() error {
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "水稻纹枯病-材料缺失", Location: "东片区8号田",
+				ID: uuid.New().String(), Title: "水稻纹枯病-缺照片待补正", Location: "东片区8号田",
 				PestType: "disease", Description: "水稻纹枯病发生，病斑信息不全", Severity: "medium",
 				Status: "verify_failed", CurrentSection: "report", IsOverdue: false, OverdueDays: 0,
 				HasException: true, ExceptionType: strPtr("missing_material"), CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-04-10",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "纹枯病初步观察，病斑照片未上传",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交病害报告", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "reject", FromStatus: "pending_verify", ToStatus: "verify_failed",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "病斑照片缺失，请补充", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交病害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "return", FromStatus: "pending_verify", ToStatus: "verify_failed",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 退回补正，病斑照片缺失", CreatedAt: now},
 			},
 			exceptions: []model.ExceptionRecord{
 				{ID: uuid.New().String(), FormID: "", ExceptionType: "missing_material",
@@ -386,21 +404,21 @@ func (r *Repository) SeedData() error {
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "棉花棉铃虫-退回修改", Location: "北片区12号田",
+				ID: uuid.New().String(), Title: "棉花棉铃虫-驳回待修改", Location: "北片区12号田",
 				PestType: "insect", Description: "棉铃虫危害报告需修改", Severity: "medium",
 				Status: "verify_failed", CurrentSection: "report", IsOverdue: false, OverdueDays: 0,
 				HasException: true, ExceptionType: strPtr("returned"), CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-05-15",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "棉铃虫危害初步记录，描述有误需修改",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "return", FromStatus: "pending_verify", ToStatus: "verify_failed",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "报告内容有误，请修改后重新提交", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "reject", FromStatus: "pending_verify", ToStatus: "verify_failed",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 核验驳回，报告内容有误", CreatedAt: now},
 			},
 			exceptions: []model.ExceptionRecord{
 				{ID: uuid.New().String(), FormID: "", ExceptionType: "returned",
@@ -409,21 +427,27 @@ func (r *Repository) SeedData() error {
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "大豆田草地贪夜蛾-退回重报", Location: "南片区6号田",
+				ID: uuid.New().String(), Title: "大豆草地贪夜蛾-退回重报", Location: "南片区6号田",
 				PestType: "insect", Description: "草地贪夜蛾入侵报告需重新核实", Severity: "high",
-				Status: "verify_failed", CurrentSection: "report", IsOverdue: false, OverdueDays: 0,
+				Status: "verify_failed", CurrentSection: "treatment", IsOverdue: false, OverdueDays: 0,
 				HasException: true, ExceptionType: strPtr("returned"), CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-03-25",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "疑似草地贪夜蛾，需进一步确认",
+			},
+			treatment: &model.TreatmentSection{
+				ID: uuid.New().String(), FormID: "", AdvisorName: "农技员李老师",
+				AdviceTime: now, TreatmentAdvice: "建议使用氯虫苯甲酰胺防治",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 通过", CreatedAt: now},
 				{ID: uuid.New().String(), FormID: "", Action: "return", FromStatus: "pending_verify", ToStatus: "verify_failed",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "物种鉴定不确定，请重新核实后提交", CreatedAt: now},
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[处置建议段] 退回，物种鉴定存疑", CreatedAt: now},
 			},
 			exceptions: []model.ExceptionRecord{
 				{ID: uuid.New().String(), FormID: "", ExceptionType: "returned",
@@ -432,19 +456,19 @@ func (r *Repository) SeedData() error {
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "茶园茶小绿叶蝉-数据冲突", Location: "西片区茶园B",
+				ID: uuid.New().String(), Title: "茶园茶小绿叶蝉-并发冲突", Location: "西片区茶园B",
 				PestType: "insect", Description: "茶小绿叶蝉报告与相邻区域报告数据冲突", Severity: "medium",
 				Status: "verify_failed", CurrentSection: "report", IsOverdue: false, OverdueDays: 0,
 				HasException: true, ExceptionType: strPtr("conflict"), CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-04-20",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "茶小绿叶蝉虫口密度与隔壁茶园报告差距过大",
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
 				{ID: uuid.New().String(), FormID: "", Action: "conflict", FromStatus: "pending_verify", ToStatus: "verify_failed",
 					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "与相邻区域数据冲突，需核实", CreatedAt: now},
 			},
@@ -455,33 +479,39 @@ func (r *Repository) SeedData() error {
 		},
 		{
 			form: model.PestForm{
-				ID: uuid.New().String(), Title: "柑橘园锈壁虱虫害-正常流程", Location: "南片区柑橘园",
+				ID: uuid.New().String(), Title: "柑橘园锈壁虱-已完成归档", Location: "南片区柑橘园",
 				PestType: "insect", Description: "柑橘锈壁虱危害，果实出现黑皮果", Severity: "medium",
 				Status: "archived", CurrentSection: "recheck", IsOverdue: false, OverdueDays: 0,
 				HasException: false, ExceptionType: nil, CreatedBy: userIDs["registrar"],
 				CreatedAt: now, UpdatedAt: now, Deadline: "2025-02-15",
 			},
 			report: model.ReportSection{
-				ID: uuid.New().String(), FormID: "", ReporterName: "登记员小王",
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
 				ReportTime: now, FieldNotes: "锈壁虱危害导致黑皮果，影响果实品质",
 			},
 			treatment: &model.TreatmentSection{
-				ID: uuid.New().String(), FormID: "", AdvisorName: "审核员李老师",
+				ID: uuid.New().String(), FormID: "", AdvisorName: "农技员李老师",
 				AdviceTime: now, TreatmentAdvice: "建议使用螺螨酯或浏阳霉素防治，注意保护天敌",
 			},
 			recheck: &model.RecheckSection{
-				ID: uuid.New().String(), FormID: "", RecheckerName: "审核员李老师",
+				ID: uuid.New().String(), FormID: "", RecheckerName: "田间管理员小王",
 				RecheckTime: now, RecheckResult: "防治效果良好，黑皮果比例下降", IsPassed: true,
 			},
 			timelines: []model.TimelineEvent{
 				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
-					Operator: "登记员小王", OperatorRole: "registrar", Comment: "提交虫害报告", CreatedAt: now},
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交虫害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 通过", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[处置建议段] 通过", CreatedAt: now},
 				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "verify_complete",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "审核通过", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "recheck", FromStatus: "verify_complete", ToStatus: "recheck_complete",
-					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "复核通过", CreatedAt: now},
-				{ID: uuid.New().String(), FormID: "", Action: "archive", FromStatus: "recheck_complete", ToStatus: "archived",
-					Operator: "审批员张主任", OperatorRole: "approver", Comment: "归档完成", CreatedAt: now},
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[复查登记段] 通过，核验完成", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "archive", FromStatus: "verify_complete", ToStatus: "archived",
+					Operator: "审批员张主任", OperatorRole: "approver", Comment: "复核归档完成", CreatedAt: now},
+			},
+			audits: []model.AuditNote{
+				{ID: uuid.New().String(), FormID: "", Content: "流程规范，记录完整，同意归档",
+					Author: "审批员张主任", AuthorRole: "approver", CreatedAt: now},
 			},
 		},
 	}
@@ -623,7 +653,7 @@ func (r *Repository) ListForms(role, userID, status string, page, size int) ([]m
 			where = "WHERE status = ?"
 			args = append(args, status)
 		} else {
-			where = "WHERE status IN ('pending_verify', 'verify_complete', 'recheck_complete')"
+			where = "WHERE status IN ('pending_verify', 'verify_failed', 'verify_complete')"
 		}
 	default:
 		where = ""

@@ -56,8 +56,12 @@ func (c *Controller) ListForms(ctx echo.Context) error {
 
 func (c *Controller) GetForm(ctx echo.Context) error {
 	id := ctx.Param("id")
+	claims := middleware.GetClaims(ctx)
+	if claims == nil {
+		return ctx.JSON(http.StatusUnauthorized, map[string]string{"error": "未认证"})
+	}
 
-	result, err := c.Svc.GetForm(id)
+	result, err := c.Svc.GetForm(id, claims.Role, claims.UserID)
 	if err != nil {
 		return ctx.JSON(http.StatusNotFound, map[string]string{"error": err.Error()})
 	}

@@ -75,18 +75,36 @@ func (s *Service) ListForms(role, userID, status string, page, size int) (*FormL
 }
 
 type FormDetail struct {
-	Form        *model.PestForm          `json:"form"`
-	Supplements []model.SupplementRecord `json:"supplements"`
-	Exceptions  []model.ExceptionRecord  `json:"exceptions"`
+	Form           *model.PestForm          `json:"form"`
+	Supplements    []model.SupplementRecord `json:"supplements"`
+	Exceptions     []model.ExceptionRecord  `json:"exceptions"`
+	TimelineEvents []model.TimelineEvent    `json:"timeline_events"`
+	AuditNotes     []model.AuditNote        `json:"audit_notes"`
 }
 
-func (s *Service) GetForm(id string) (*FormDetail, error) {
+func (s *Service) GetForm(id, role, userID string) (*FormDetail, error) {
 	form, err := s.Repo.GetFormByID(id)
 	if err != nil {
 		return nil, fmt.Errorf("查询表单失败: %w", err)
 	}
 	if form == nil {
 		return nil, fmt.Errorf("表单不存在")
+	}
+
+	switch role {
+	case "registrar":
+		if form.CreatedBy != userID {
+			return nil, fmt.Errorf("无权查看此表单")
+		}
+	case "reviewer":
+		allowed := map[string]bool{
+			"pending_verify":  true,
+			"verify_failed":   true,
+			"verify_complete": true,
+		}
+		if !allowed[form.Status] {
+			return nil, fmt.Errorf("无权查看此表单")
+		}
 	}
 
 	supplements, err := s.Repo.GetSupplementRecords(id)
@@ -105,10 +123,28 @@ func (s *Service) GetForm(id string) (*FormDetail, error) {
 		exceptions = []model.ExceptionRecord{}
 	}
 
+	timeline, err := s.Repo.GetTimelineEvents(id)
+	if err != nil {
+		return nil, fmt.Errorf("查询时间线失败: %w", err)
+	}
+	if timeline == nil {
+		timeline = []model.TimelineEvent{}
+	}
+
+	auditNotes, err := s.Repo.GetAuditNotes(id)
+	if err != nil {
+		return nil, fmt.Errorf("查询审计备注失败: %w", err)
+	}
+	if auditNotes == nil {
+		auditNotes = []model.AuditNote{}
+	}
+
 	return &FormDetail{
-		Form:        form,
-		Supplements: supplements,
-		Exceptions:  exceptions,
+		Form:           form,
+		Supplements:    supplements,
+		Exceptions:     exceptions,
+		TimelineEvents: timeline,
+		AuditNotes:     auditNotes,
 	}, nil
 }
 
@@ -176,8 +212,8 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		if role != "reviewer" {
 			return fmt.Errorf("只有审核员可以审核表单")
 		}
-		if form.Status != "pending_verify" && form.Status != "verify_complete" {
-			return fmt.Errorf("当前状态不允许审核操作")
+		if form.Status != "pending_verify" {
+			return fmt.Errorf("只有待核验状态的表单可以审核")
 		}
 
 		tx, err := s.Repo.BeginTx()
@@ -187,8 +223,9 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		defer tx.Rollback()
 
 		var newStatus, newSection string
-		if form.Status == "pending_verify" {
-			newStatus = "verify_complete"
+		switch form.CurrentSection {
+		case "report":
+			newStatus = "pending_verify"
 			newSection = "treatment"
 			if req.AdvisorName != "" && req.TreatmentAdvice != "" {
 				treatment := &model.TreatmentSection{
@@ -196,14 +233,14 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 					AdviceTime: now, TreatmentAdvice: req.TreatmentAdvice,
 				}
 				if err := s.Repo.CreateTreatmentSection(tx, treatment); err != nil {
-					return fmt.Errorf("创建防治建议失败: %w", err)
+					return fmt.Errorf("创建处置建议失败: %w", err)
 				}
 			}
-		} else {
-			newStatus = "recheck_complete"
+		case "treatment":
+			newStatus = "pending_verify"
 			newSection = "recheck"
 			if req.RecheckerName != "" && req.RecheckResult != "" {
-				isPassed := false
+				isPassed := true
 				if req.IsPassed != nil {
 					isPassed = *req.IsPassed
 				}
@@ -212,9 +249,27 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 					RecheckTime: now, RecheckResult: req.RecheckResult, IsPassed: isPassed,
 				}
 				if err := s.Repo.CreateRecheckSection(tx, recheck); err != nil {
-					return fmt.Errorf("创建复核记录失败: %w", err)
+					return fmt.Errorf("创建复查记录失败: %w", err)
 				}
 			}
+		case "recheck":
+			newStatus = "verify_complete"
+			newSection = "recheck"
+			if req.RecheckerName != "" && req.RecheckResult != "" {
+				isPassed := true
+				if req.IsPassed != nil {
+					isPassed = *req.IsPassed
+				}
+				recheck := &model.RecheckSection{
+					ID: uuid.New().String(), FormID: formID, RecheckerName: req.RecheckerName,
+					RecheckTime: now, RecheckResult: req.RecheckResult, IsPassed: isPassed,
+				}
+				if err := s.Repo.CreateRecheckSection(tx, recheck); err != nil {
+					return fmt.Errorf("创建复查记录失败: %w", err)
+				}
+			}
+		default:
+			return fmt.Errorf("未知的处理段落: %s", form.CurrentSection)
 		}
 
 		if err := s.Repo.UpdateFormStatus(tx, formID, newStatus, newSection, form.HasException, form.ExceptionType); err != nil {
@@ -225,7 +280,7 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 			ID: uuid.New().String(), FormID: formID, Action: "approve",
 			FromStatus: form.Status, ToStatus: newStatus,
 			Operator: userName, OperatorRole: role,
-			Comment: req.Comment, CreatedAt: now,
+			Comment: fmt.Sprintf("[%s段] 通过审核。%s", sectionLabel(form.CurrentSection), req.Comment), CreatedAt: now,
 		}
 		if err := s.Repo.CreateTimelineEvent(tx, timeline); err != nil {
 			return fmt.Errorf("创建时间线失败: %w", err)
@@ -237,8 +292,8 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		if role != "reviewer" {
 			return fmt.Errorf("只有审核员可以驳回表单")
 		}
-		if form.Status != "pending_verify" && form.Status != "verify_complete" {
-			return fmt.Errorf("当前状态不允许驳回操作")
+		if form.Status != "pending_verify" {
+			return fmt.Errorf("只有待核验状态的表单可以驳回")
 		}
 
 		tx, err := s.Repo.BeginTx()
@@ -247,7 +302,7 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		}
 		defer tx.Rollback()
 
-		if err := s.Repo.UpdateFormStatus(tx, formID, "verify_failed", "report", true, strPtr("returned")); err != nil {
+		if err := s.Repo.UpdateFormStatus(tx, formID, "verify_failed", form.CurrentSection, true, strPtr("returned")); err != nil {
 			return fmt.Errorf("更新表单状态失败: %w", err)
 		}
 
@@ -255,7 +310,7 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 			ID: uuid.New().String(), FormID: formID, Action: "reject",
 			FromStatus: form.Status, ToStatus: "verify_failed",
 			Operator: userName, OperatorRole: role,
-			Comment: req.Comment, CreatedAt: now,
+			Comment: fmt.Sprintf("[%s段] 核验驳回。%s", sectionLabel(form.CurrentSection), req.Comment), CreatedAt: now,
 		}
 		if err := s.Repo.CreateTimelineEvent(tx, timeline); err != nil {
 			return fmt.Errorf("创建时间线失败: %w", err)
@@ -275,8 +330,8 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		if role != "reviewer" {
 			return fmt.Errorf("只有审核员可以退回表单")
 		}
-		if form.Status != "pending_verify" && form.Status != "verify_complete" {
-			return fmt.Errorf("当前状态不允许退回操作")
+		if form.Status != "pending_verify" {
+			return fmt.Errorf("只有待核验状态的表单可以退回")
 		}
 
 		tx, err := s.Repo.BeginTx()
@@ -285,7 +340,7 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		}
 		defer tx.Rollback()
 
-		if err := s.Repo.UpdateFormStatus(tx, formID, "verify_failed", "report", true, strPtr("returned")); err != nil {
+		if err := s.Repo.UpdateFormStatus(tx, formID, "verify_failed", form.CurrentSection, true, strPtr("missing_material")); err != nil {
 			return fmt.Errorf("更新表单状态失败: %w", err)
 		}
 
@@ -293,14 +348,14 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 			ID: uuid.New().String(), FormID: formID, Action: "return",
 			FromStatus: form.Status, ToStatus: "verify_failed",
 			Operator: userName, OperatorRole: role,
-			Comment: req.Comment, CreatedAt: now,
+			Comment: fmt.Sprintf("[%s段] 退回补正。%s", sectionLabel(form.CurrentSection), req.Comment), CreatedAt: now,
 		}
 		if err := s.Repo.CreateTimelineEvent(tx, timeline); err != nil {
 			return fmt.Errorf("创建时间线失败: %w", err)
 		}
 
 		exception := &model.ExceptionRecord{
-			ID: uuid.New().String(), FormID: formID, ExceptionType: "returned",
+			ID: uuid.New().String(), FormID: formID, ExceptionType: "missing_material",
 			Reason: req.Comment, Operator: userName, CreatedAt: now,
 		}
 		if err := s.Repo.CreateExceptionRecord(tx, exception); err != nil {
@@ -313,8 +368,8 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		if role != "approver" {
 			return fmt.Errorf("只有审批员可以归档表单")
 		}
-		if form.Status != "recheck_complete" {
-			return fmt.Errorf("只有复核完成的表单可以归档")
+		if form.Status != "verify_complete" {
+			return fmt.Errorf("只有核验完成的表单可以归档")
 		}
 
 		tx, err := s.Repo.BeginTx()
@@ -344,6 +399,19 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 	}
 }
 
+func sectionLabel(section string) string {
+	switch section {
+	case "report":
+		return "病虫害上报"
+	case "treatment":
+		return "处置建议"
+	case "recheck":
+		return "复查登记"
+	default:
+		return section
+	}
+}
+
 func (s *Service) SupplementForm(formID string, req *model.SupplementRequest, userName string) error {
 	form, err := s.Repo.GetFormByID(formID)
 	if err != nil {
@@ -351,6 +419,9 @@ func (s *Service) SupplementForm(formID string, req *model.SupplementRequest, us
 	}
 	if form == nil {
 		return fmt.Errorf("表单不存在")
+	}
+	if form.Status != "verify_failed" {
+		return fmt.Errorf("只有核验失败的表单可以补充材料")
 	}
 
 	now := model.NowISO()
@@ -376,11 +447,20 @@ func (s *Service) SupplementForm(formID string, req *model.SupplementRequest, us
 		}
 	}
 
+	newStatus := "pending_verify"
+	newSection := form.CurrentSection
+	if newSection == "" {
+		newSection = "report"
+	}
+	if err := s.Repo.UpdateFormStatus(tx, formID, newStatus, newSection, form.HasException, form.ExceptionType); err != nil {
+		return fmt.Errorf("更新表单状态失败: %w", err)
+	}
+
 	timeline := &model.TimelineEvent{
 		ID: uuid.New().String(), FormID: formID, Action: "supplement",
-		FromStatus: form.Status, ToStatus: form.Status,
+		FromStatus: form.Status, ToStatus: newStatus,
 		Operator: userName, OperatorRole: "registrar",
-		Comment: fmt.Sprintf("补充%s段内容: %s", req.Section, req.Reason), CreatedAt: now,
+		Comment: fmt.Sprintf("补充%s段材料，原因: %s", req.Section, req.Reason), CreatedAt: now,
 	}
 	if err := s.Repo.CreateTimelineEvent(tx, timeline); err != nil {
 		return fmt.Errorf("创建时间线失败: %w", err)

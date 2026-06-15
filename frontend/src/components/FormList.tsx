@@ -1,26 +1,30 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Plus, AlertTriangle, Clock, FileX, Search, ChevronRight } from 'lucide-react';
+import { Plus, AlertTriangle, Clock, FileX, Search, ChevronRight, FileText, Stethoscope, ClipboardCheck } from 'lucide-react';
 import { api } from '../lib/api';
-import type { PestForm, FormStatus } from '../lib/types';
-import { STATUS_LABELS, EXCEPTION_LABELS } from '../lib/types';
+import type { PestForm, FormStatus, Section } from '../lib/types';
+import { STATUS_LABELS, EXCEPTION_LABELS, SECTION_LABELS } from '../lib/types';
 import CreateFormModal from './CreateFormModal';
 
-const STATUS_TABS: { key: FormStatus | 'all' | 'recheck_complete'; label: string }[] = [
+const STATUS_TABS: { key: FormStatus | 'all'; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'pending_verify', label: '待核验' },
   { key: 'verify_failed', label: '核验失败' },
   { key: 'verify_complete', label: '核验完成' },
-  { key: 'recheck_complete', label: '复查完成' },
 ];
 
 const STATUS_COLORS: Record<string, string> = {
   pending_verify: 'bg-status-pending/20 text-yellow-800',
   verify_failed: 'bg-status-failed/20 text-red-800',
   verify_complete: 'bg-status-complete/20 text-green-800',
-  recheck_complete: 'bg-blue-100 text-blue-800',
   archived: 'bg-status-archived/20 text-gray-700',
+};
+
+const SECTION_ICONS: Record<Section, typeof FileText> = {
+  report: FileText,
+  treatment: Stethoscope,
+  recheck: ClipboardCheck,
 };
 
 const EXCEPTION_ICONS: Record<string, typeof AlertTriangle> = {
@@ -36,7 +40,16 @@ export default function FormList() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showCreate, setShowCreate] = useState(false);
   const [searchText, setSearchText] = useState('');
-  const role = typeof window !== 'undefined' ? localStorage.getItem('userRole') : '';
+
+  const getRole = (): string => {
+    if (typeof window === 'undefined') return '';
+    const userStr = localStorage.getItem('user');
+    if (userStr) {
+      try { return JSON.parse(userStr).role || ''; } catch {}
+    }
+    return localStorage.getItem('userRole') || '';
+  };
+  const role = getRole();
 
   const fetchForms = async () => {
     setLoading(true);
@@ -142,6 +155,7 @@ export default function FormList() {
                 <th className="py-3 px-4 text-left">单号</th>
                 <th className="py-3 px-4 text-left">标题</th>
                 <th className="py-3 px-4 text-left">上报人</th>
+                <th className="py-3 px-4 text-left">阶段</th>
                 <th className="py-3 px-4 text-left">状态</th>
                 <th className="py-3 px-4 text-left">逾期天数</th>
                 <th className="py-3 px-4 text-left">操作</th>
@@ -178,6 +192,19 @@ export default function FormList() {
                       </div>
                     </td>
                     <td className="py-3 px-4 text-sm text-text-secondary">{form.report?.reporter_name || '-'}</td>
+                    <td className="py-3 px-4">
+                      {form.status === 'archived' ? (
+                        <span className="text-sm text-gray-400">已归档</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-sm text-text-secondary">
+                          {(() => {
+                            const SectionIcon = SECTION_ICONS[form.current_section as Section] || FileText;
+                            return <SectionIcon className="w-4 h-4 text-primary" />;
+                          })()}
+                          {SECTION_LABELS[form.current_section as Section] || form.current_section}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-3 px-4">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-medium ${STATUS_COLORS[form.status]}`}>
                         {STATUS_LABELS[form.status]}
