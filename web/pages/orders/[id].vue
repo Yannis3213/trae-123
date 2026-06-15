@@ -23,34 +23,41 @@
         <div class="card">
           <h3 class="mb-20">连续办理进度</h3>
           <div class="node-steps">
-            <div class="node-step" :class="{ active: true, done: true }">
+            <div class="node-step" :class="{ active: order.status !== 'completed', done: order.status === 'completed' }">
               <div class="node-icon">1</div>
               <div class="node-label">投顾服务</div>
-              <div class="node-status text-success">已完成</div>
+              <div class="node-status">
+                <span v-if="order.status === 'completed'" class="text-success">已完成</span>
+                <span v-else class="text-warning">进行中</span>
+              </div>
             </div>
-            <div class="node-line" :class="{ done: order.service_node === 'followup' || order.service_node === 'archive' }"></div>
-            <div class="node-step" :class="{ active: order.service_node === 'followup', done: order.followup_status === 'completed' || order.service_node === 'archive' }">
+            <div class="node-line" :class="{ done: order.status === 'completed' && (order.service_node === 'followup' || order.service_node === 'archive') }"></div>
+            <div class="node-step" :class="{ active: order.service_node === 'followup' && order.status === 'completed', done: order.followup_status === 'completed' || order.service_node === 'archive' }">
               <div class="node-icon">2</div>
               <div class="node-label">回访确认</div>
               <div class="node-status">
                 <span v-if="order.followup_status === 'completed'" class="text-success">已完成</span>
-                <span v-else-if="order.service_node === 'followup'" class="text-warning">进行中</span>
+                <span v-else-if="order.service_node === 'followup' && order.status === 'completed'" class="text-warning">进行中</span>
                 <span v-else class="text-muted">待办理</span>
               </div>
             </div>
             <div class="node-line" :class="{ done: order.service_node === 'archive' && order.archive_status === 'completed' }"></div>
-            <div class="node-step" :class="{ active: order.service_node === 'archive', done: order.archive_status === 'completed' }">
+            <div class="node-step" :class="{ active: order.service_node === 'archive' && order.status === 'completed', done: order.archive_status === 'completed' }">
               <div class="node-icon">3</div>
               <div class="node-label">留痕归档</div>
               <div class="node-status">
                 <span v-if="order.archive_status === 'completed'" class="text-success">已完成</span>
-                <span v-else-if="order.service_node === 'archive'" class="text-warning">进行中</span>
+                <span v-else-if="order.service_node === 'archive' && order.status === 'completed'" class="text-warning">进行中</span>
                 <span v-else class="text-muted">待办理</span>
               </div>
             </div>
           </div>
           
-          <div v-if="order.status === 'completed' && (order.service_node === 'followup' || order.service_node === 'archive' || !order.service_node)" class="mt-20">
+          <div v-if="order.status === 'completed' && order.current_handler && order.service_node !== 'advisory'" class="mt-20 node-handler-hint">
+            <span class="text-primary">当前节点：{{ getNodeName(order.service_node) }}｜当前处理人：{{ order.current_handler }}</span>
+          </div>
+          
+          <div v-if="order.status === 'completed'" class="mt-20">
             <div v-if="order.followup_time" class="info-item mt-10">
               <div class="info-label">回访确认时间</div>
               <div class="info-value">{{ formatDateTime(order.followup_time) }}</div>
@@ -648,6 +655,15 @@ async function handleNodeProcess(node: string) {
   } finally {
     processingNode.value = false
   }
+}
+
+function getNodeName(node: string) {
+  const map: Record<string, string> = {
+    'followup': '回访确认',
+    'archive': '留痕归档',
+    'advisory': '投顾服务'
+  }
+  return map[node] || node || '投顾服务'
 }
 
 function getStatusLabel(status: string) {

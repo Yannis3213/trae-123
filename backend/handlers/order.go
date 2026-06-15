@@ -577,7 +577,9 @@ func processManagerPass(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, rema
 	fromStatus := order.Status
 	order.Status = models.StatusCompleted
 	order.Manager = username
-	order.CurrentHandler = ""
+	order.ServiceNode = models.NodeFollowup
+	order.CurrentHandler = order.Advisor
+	order.FollowupStatus = "pending"
 	order.Version++
 
 	var unresolvedExceptions []models.ExceptionReason
@@ -601,14 +603,17 @@ func processManagerPass(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, rema
 		Action:       "经理办结",
 		Operator:     username,
 		OperatorRole: role,
-		Remark:       remark,
+		Remark:       remark + "，已交接给理财顾问进行回访确认",
 		IsSupplement: false,
 		IsReturn:     false,
 	}
 	tx.Create(&processRecord)
 
+	saveAuditNote(order.ID, "manager_pass_to_followup", username, role,
+		"经理办结完成，进入回访确认节点，CurrentHandler 切换为 "+order.Advisor, order.Version)
+
 	tx.Commit()
-	return &models.BatchResult{OrderID: order.ID, Success: true, Message: "经理复核通过，服务单已办结"}
+	return &models.BatchResult{OrderID: order.ID, Success: true, Message: "经理复核通过，服务单已办结，已进入回访确认节点"}
 }
 
 func processManagerReturn(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, username string, role models.UserRole) *models.BatchResult {

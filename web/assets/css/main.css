@@ -573,6 +573,14 @@ tr:hover {
   background: #67c23a;
 }
 
+.node-handler-hint {
+  padding: 10px 16px;
+  background: #ecf5ff;
+  border: 1px solid #b3d8ff;
+  border-radius: 4px;
+  font-size: 14px;
+}
+
 .node-operations h4 {
   font-size: 16px;
   font-weight: 500;

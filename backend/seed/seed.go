@@ -40,21 +40,21 @@ func Seed() {
 	orders := []models.InvestmentAdvisoryOrder{
 		{
 			OrderNo:             "TGFW20240601001",
-			CustomerName:        "客户A-正常流转",
+			CustomerName:        "客户A-正常流转待回访",
 			CustomerAccount:     "88880001",
 			ProductName:         "稳健型理财组合A",
 			ServiceType:         "投资顾问服务",
-			ServiceNode:         models.NodeAdvisory,
-			Status:              models.StatusPendingSupplement,
+			ServiceNode:         models.NodeFollowup,
+			Status:              models.StatusCompleted,
 			CurrentHandler:      "advisor01",
 			Advisor:             "advisor01",
-			Compliance:          "",
-			Manager:             "",
-			Version:             1,
+			Compliance:          "compliance02",
+			Manager:             "manager01",
+			Version:             4,
 			DueDate:             now.AddDate(0, 0, 7),
 			IsOverdue:           false,
 			HasRequiredEvidence: true,
-			Remark:              "这是一个正常流转的样例单据，将从待补正到复核中再到办结",
+			Remark:              "真实流转样例：待补正→复核中→办结→回访确认（经理办结后自动进入回访节点，current_handler 切换为 advisor01）",
 			FollowupStatus:      "pending",
 			ArchiveStatus:       "pending",
 		},
@@ -194,7 +194,7 @@ func Seed() {
 			DueDate:             now.AddDate(0, 0, -5),
 			IsOverdue:           false,
 			HasRequiredEvidence: true,
-			Remark:              "已办结的历史单据，待回访确认",
+			Remark:              "已办结，经理办结后自动进入回访确认节点，current_handler 为 advisor01",
 			FollowupStatus:      "pending",
 			ArchiveStatus:       "pending",
 		},
@@ -254,8 +254,8 @@ func Seed() {
 			DueDate:             now.AddDate(0, 0, -10),
 			IsOverdue:           false,
 			HasRequiredEvidence: true,
-			Remark:              "已完成投顾服务，正在进行客户回访确认",
-			FollowupStatus:      "processing",
+			Remark:              "已完成投顾服务，经理办结后自动进入回访确认节点，current_handler 为 advisor02",
+			FollowupStatus:      "pending",
 			ArchiveStatus:       "pending",
 		},
 		{
@@ -530,6 +530,9 @@ func Seed() {
 
 	processRecords := []models.ProcessRecord{
 		{OrderID: 1, FromStatus: "", ToStatus: models.StatusPendingSupplement, Action: "创建", Operator: "advisor01", OperatorRole: models.RoleAdvisor, Remark: "理财顾问创建投顾服务单", IsSupplement: false, IsReturn: false},
+		{OrderID: 1, FromStatus: models.StatusPendingSupplement, ToStatus: models.StatusUnderReview, Action: "提交复核", Operator: "advisor01", OperatorRole: models.RoleAdvisor, Remark: "材料齐全，提交复核", IsSupplement: false, IsReturn: false},
+		{OrderID: 1, FromStatus: models.StatusUnderReview, ToStatus: models.StatusUnderReview, Action: "合规通过", Operator: "compliance02", OperatorRole: models.RoleCompliance, Remark: "合规审查通过，提交经理复核", IsSupplement: false, IsReturn: false},
+		{OrderID: 1, FromStatus: models.StatusUnderReview, ToStatus: models.StatusCompleted, Action: "经理办结", Operator: "manager01", OperatorRole: models.RoleManager, Remark: "经理复核通过办结，已交接给理财顾问进行回访确认", IsSupplement: false, IsReturn: false},
 		{OrderID: 2, FromStatus: "", ToStatus: models.StatusPendingSupplement, Action: "创建", Operator: "advisor01", OperatorRole: models.RoleAdvisor, Remark: "创建单据，材料不齐待补正", IsSupplement: false, IsReturn: false},
 		{OrderID: 3, FromStatus: "", ToStatus: models.StatusPendingSupplement, Action: "创建", Operator: "advisor02", OperatorRole: models.RoleAdvisor, Remark: "创建单据", IsSupplement: false, IsReturn: false},
 		{OrderID: 3, FromStatus: models.StatusPendingSupplement, ToStatus: models.StatusUnderReview, Action: "提交复核", Operator: "advisor02", OperatorRole: models.RoleAdvisor, Remark: "材料齐全，提交合规审查", IsSupplement: false, IsReturn: false},
@@ -547,7 +550,7 @@ func Seed() {
 		{OrderID: 8, FromStatus: "", ToStatus: models.StatusPendingSupplement, Action: "创建", Operator: "advisor01", OperatorRole: models.RoleAdvisor, Remark: "创建单据", IsSupplement: false, IsReturn: false},
 		{OrderID: 8, FromStatus: models.StatusPendingSupplement, ToStatus: models.StatusUnderReview, Action: "提交复核", Operator: "advisor01", OperatorRole: models.RoleAdvisor, Remark: "提交复核", IsSupplement: false, IsReturn: false},
 		{OrderID: 8, FromStatus: models.StatusUnderReview, ToStatus: models.StatusUnderReview, Action: "合规通过", Operator: "compliance01", OperatorRole: models.RoleCompliance, Remark: "合规通过", IsSupplement: false, IsReturn: false},
-		{OrderID: 8, FromStatus: models.StatusUnderReview, ToStatus: models.StatusCompleted, Action: "经理办结", Operator: "manager01", OperatorRole: models.RoleManager, Remark: "经理复核通过，办结归档，待回访确认", IsSupplement: false, IsReturn: false},
+		{OrderID: 8, FromStatus: models.StatusUnderReview, ToStatus: models.StatusCompleted, Action: "经理办结", Operator: "manager01", OperatorRole: models.RoleManager, Remark: "经理复核通过办结，已交接给理财顾问进行回访确认", IsSupplement: false, IsReturn: false},
 		{OrderID: 9, FromStatus: "", ToStatus: models.StatusPendingSupplement, Action: "创建", Operator: "advisor02", OperatorRole: models.RoleAdvisor, Remark: "创建单据", IsSupplement: false, IsReturn: false},
 		{OrderID: 9, FromStatus: models.StatusPendingSupplement, ToStatus: models.StatusUnderReview, Action: "提交复核", Operator: "advisor02", OperatorRole: models.RoleAdvisor, Remark: "提交复核", IsSupplement: false, IsReturn: false},
 		{OrderID: 10, FromStatus: "", ToStatus: models.StatusPendingSupplement, Action: "创建", Operator: "advisor02", OperatorRole: models.RoleAdvisor, Remark: "创建测试单据", IsSupplement: false, IsReturn: false},
@@ -623,9 +626,11 @@ func Seed() {
 	}
 
 	auditNotes := []models.AuditNote{
+		{OrderID: 1, ExceptionType: "manager_pass_to_followup", Operator: "manager01", OperatorRole: models.RoleManager, Content: "经理办结完成，进入回访确认节点，CurrentHandler 切换为 advisor01", Version: 4},
 		{OrderID: 2, ExceptionType: "missing_evidence", Operator: "compliance01", OperatorRole: models.RoleCompliance, Content: "系统检测到提交时缺少必填证据材料，拦截操作并记录审计", Version: 1},
 		{OrderID: 5, ExceptionType: "status_conflict", Operator: "advisor01", OperatorRole: models.RoleAdvisor, Content: "单据被退回后状态变更为待补正，原版本已过期，需要重新提交", Version: 2},
 		{OrderID: 5, ExceptionType: "return_supplement", Operator: "compliance01", OperatorRole: models.RoleCompliance, Content: "合规审查未通过，退回补正，原因：资产证明文件不清晰", Version: 2},
+		{OrderID: 8, ExceptionType: "manager_pass_to_followup", Operator: "manager01", OperatorRole: models.RoleManager, Content: "经理办结完成，进入回访确认节点，CurrentHandler 切换为 advisor01", Version: 3},
 		{OrderID: 10, ExceptionType: "version_conflict", Operator: "system", OperatorRole: "", Content: "检测到用户可能使用旧版本数据提交，系统将进行版本校验拦截", Version: 2},
 	}
 
