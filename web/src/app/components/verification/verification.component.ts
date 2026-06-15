@@ -162,7 +162,14 @@ export class VerificationComponent implements OnInit {
 
   batchApprove() {
     this.api.batchProcess({ record_ids: this.selectedIds, action: 'approve', remark: '批量审核通过' }).subscribe({
-      next: (res) => { this.batchResult = res; this.selectedIds = []; this.loadRecords(); this.loadStats(); },
+      next: (res) => {
+        this.batchResult = res;
+        const failed = res.results.filter(r => !r.success);
+        const keptIds = failed.map(r => r.record_id);
+        this.selectedIds = keptIds;
+        this.loadRecords();
+        this.loadStats();
+      },
       error: (e) => { alert(e.message || '批量处理失败'); }
     });
   }

@@ -138,8 +138,17 @@ pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Resul
 
     if let Some(ref status) = query.status {
         if !status.is_empty() {
-            sql.push_str(" AND status = ?");
-            params.push(Box::new(status.clone()));
+            let parts: Vec<&str> = status.split(',').collect();
+            if parts.len() > 1 {
+                let placeholders: Vec<&str> = (0..parts.len()).map(|_| "?").collect();
+                sql.push_str(&format!(" AND status IN ({})", placeholders.join(",")));
+                for p in parts {
+                    params.push(Box::new(p.to_string()));
+                }
+            } else {
+                sql.push_str(" AND status = ?");
+                params.push(Box::new(status.clone()));
+            }
         }
     }
     if let Some(ref role) = query.role {
@@ -347,7 +356,8 @@ pub fn process_record(conn: &Connection, id: i64, req: &models::ProcessRecordReq
 
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     if existing.due_date < today && existing.status != "returned" {
-        add_exception_reason(conn, id, &format!("超期处理：到期日{}，当前{}处理", existing.due_date, today), user)?;
+        add_exception_reason(conn, id, &format!("超期拦截：到期日{}，已逾期，需先处理超期事项再推进", existing.due_date), user)?;
+        return Err(format!("超期拦截：到期日{}，记录已逾期，保持待处理状态，请先处理超期", existing.due_date));
     }
 
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -435,17 +445,34 @@ pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecord
 
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let remark = req.remark.as_deref().unwrap_or("");
+    let (new_status, to_status_label) = if existing.status == "returned" {
+        ("pending_review", "pending_review")
+    } else {
+        (existing.status.as_str(), existing.status.as_str())
+    };
 
     conn.execute(
-        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, remark=?1, updated_at=?2 WHERE id=?3 AND version=?4",
-        rusqlite::params![remark, now, id, req.version],
+        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, status=?1, remark=?2, updated_at=?3 WHERE id=?4 AND version=?5",
+        rusqlite::params![new_status, remark, now, id, req.version],
     ).map_err(|e| e.to_string())?;
 
     if conn.changes() == 0 {
         return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
     }
 
-    add_processing_record(conn, id, "complete_materials", &existing.status, &existing.status, user, "补齐材料")?;
+    add_processing_record(conn, id, "complete_materials", &existing.status, to_status_label, user, &format!("补齐材料{}", if remark.is_empty() { "".to_string() } else { format!("：{}", remark) }))?;
+
+    conn.execute(
+        "INSERT INTO attachments (record_id, file_name, file_type, file_size, uploaded_by, uploaded_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![id, "补正材料凭证.pdf", "application/pdf", 102400, user.id, now],
+    ).map_err(|e| e.to_string())?;
+
+    conn.execute(
+        "INSERT INTO audit_notes (record_id, content, author_id, author_name, author_role, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![id, format!("窗口人员{}已补齐相关材料，确认材料齐全", user.display_name), user.id, user.display_name, user.role, now],
+    ).map_err(|e| e.to_string())?;
 
     get_record_by_id(conn, id)?.ok_or("Failed to retrieve updated record".into())
 }

@@ -198,6 +198,9 @@ export class RegistrationComponent implements OnInit {
       next: (updated) => {
         const idx = this.records.findIndex(x => x.id === r.id);
         if (idx >= 0) this.records[idx] = updated;
+        if (this.detailRecord && this.detailRecord.id === r.id) {
+          this.detailRecord = updated;
+        }
         this.loadStats();
       },
       error: (e) => { alert(e.message || '操作失败'); }
@@ -216,7 +219,14 @@ export class RegistrationComponent implements OnInit {
           if (r.success) {
             const idx = this.records.findIndex(x => x.id === r.record_id);
             if (idx >= 0) {
-              this.records[idx] = { ...this.records[idx], has_all_materials: true, version: this.records[idx].version + 1 };
+              const rec = this.records[idx];
+              const newStatus = rec.status === 'returned' ? 'pending_review' : rec.status;
+              this.records[idx] = { ...rec, has_all_materials: true, version: rec.version + 1, status: newStatus };
+            }
+            if (this.detailRecord && this.detailRecord.id === r.record_id) {
+              const rec = this.detailRecord;
+              const newStatus = rec.status === 'returned' ? 'pending_review' : rec.status;
+              this.detailRecord = { ...rec, has_all_materials: true, version: rec.version + 1, status: newStatus };
             }
           }
         });

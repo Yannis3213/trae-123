@@ -1,9 +1,11 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Router, NavigationEnd } from '@angular/router';
 import { ApiService } from '../../services/api.service';
 import { AuthService } from '../../services/auth.service';
 import { RecordDetailComponent } from '../record-detail/record-detail.component';
 import { DueWarningItem } from '../../models/interfaces';
+import { filter } from 'rxjs/operators';
 
 interface WarningGroup {
   handler_name: string;
@@ -88,9 +90,12 @@ export class DueWarningsComponent implements OnInit {
   groups: WarningGroup[] = [];
   detailRecord: any = null;
 
-  constructor(private api: ApiService, public auth: AuthService) {}
+  constructor(private api: ApiService, public auth: AuthService, private router: Router) {}
 
-  ngOnInit() { this.loadWarnings(); }
+  ngOnInit() {
+    this.loadWarnings();
+    this.router.events.pipe(filter(e => e instanceof NavigationEnd)).subscribe(() => this.loadWarnings());
+  }
 
   loadWarnings() {
     this.api.getDueWarnings().subscribe({

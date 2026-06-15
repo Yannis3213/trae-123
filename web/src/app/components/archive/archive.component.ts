@@ -153,7 +153,14 @@ export class ArchiveComponent implements OnInit {
 
   batchSync() {
     this.api.batchProcess({ record_ids: this.selectedIds, action: 'sync', remark: '批量同步' }).subscribe({
-      next: (res) => { this.batchResult = res; this.selectedIds = []; this.loadRecords(); this.loadStats(); },
+      next: (res) => {
+        this.batchResult = res;
+        const failed = res.results.filter(r => !r.success);
+        const keptIds = failed.map(r => r.record_id);
+        this.selectedIds = keptIds;
+        this.loadRecords();
+        this.loadStats();
+      },
       error: (e) => { alert(e.message || '批量处理失败'); }
     });
   }
