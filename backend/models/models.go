@@ -103,10 +103,13 @@ type ExceptionLog struct {
 }
 
 type BatchResult struct {
-	InvoiceID   int    `json:"invoice_id"`
-	InvoiceNo   string `json:"invoice_no"`
-	Success     bool   `json:"success"`
-	Message     string `json:"message"`
+	InvoiceID  int    `json:"invoice_id"`
+	InvoiceNo  string `json:"invoice_no"`
+	Success    bool   `json:"success"`
+	Message    string `json:"message"`
+	NewStatus  string `json:"new_status,omitempty"`
+	NewVersion int    `json:"new_version,omitempty"`
+	NewHandler string `json:"new_handler,omitempty"`
 }
 
 type InvoiceListResponse struct {

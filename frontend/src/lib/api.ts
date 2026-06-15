@@ -79,6 +79,9 @@ export interface BatchResult {
   invoice_no: string;
   success: boolean;
   message: string;
+  new_status?: string;
+  new_version?: number;
+  new_handler?: string;
 }
 
 export interface InvoiceListResponse {

@@ -460,10 +460,13 @@ func ReviewInvoice(c echo.Context) error {
 	var responsiblePerson string
 	var currentHandler string
 	var invoiceNo string
+	var dueDate interface{}
+	var verificationResult sql.NullString
+	var entryConfirmation sql.NullString
 	err = tx.QueryRow(`
-		SELECT status, version, responsible_person, current_handler, invoice_no
+		SELECT status, version, responsible_person, current_handler, invoice_no, due_date, verification_result, entry_confirmation
 		FROM invoices WHERE id = ?
-	`, id).Scan(&currentStatus, &currentVersion, &responsiblePerson, &currentHandler, &invoiceNo)
+	`, id).Scan(&currentStatus, &currentVersion, &responsiblePerson, &currentHandler, &invoiceNo, &dueDate, &verificationResult, &entryConfirmation)
 	if err == sql.ErrNoRows {
 		return utils.NotFound(c, "发票处理单不存在")
 	}
@@ -472,11 +475,11 @@ func ReviewInvoice(c echo.Context) error {
 	}
 
 	if req.Version != currentVersion {
-		return utils.Conflict(c, "版本不匹配，请刷新后重试")
+		return utils.Conflict(c, fmt.Sprintf("版本冲突，当前版本为 v%d，请刷新后重试", currentVersion))
 	}
 
 	if currentHandler != user.Username {
-		return utils.Forbidden(c, "您不是当前处理人，无法操作此单据")
+		return utils.Forbidden(c, fmt.Sprintf("当前处理人为 %s，您无权操作", currentHandler))
 	}
 
 	var targetStatus string
@@ -490,6 +493,15 @@ func ReviewInvoice(c echo.Context) error {
 		}
 		if currentStatus != string(models.StatusPendingReview) {
 			return utils.Conflict(c, fmt.Sprintf("当前状态为%s，无法审核通过", middleware.GetStatusDisplayName(models.InvoiceStatus(currentStatus))))
+		}
+
+		dueTime := database.ParseTime(dueDate)
+		if !dueTime.IsZero() && time.Now().After(dueTime) {
+			return utils.Conflict(c, fmt.Sprintf("已逾期（截止日期：%s），请先到详情页补正后再推进", dueTime.Format("2006-01-02")))
+		}
+
+		if !verificationResult.Valid || verificationResult.String == "" || !entryConfirmation.Valid || entryConfirmation.String == "" {
+			return utils.Conflict(c, "缺少必要证据：验真匹配结果或入账确认未填写，请先到详情页补录证据")
 		}
 		targetStatus = string(models.StatusReviewPassed)
 		action = "审核通过"
@@ -588,10 +600,13 @@ func ArchiveInvoice(c echo.Context) error {
 	var currentVersion int
 	var currentHandler string
 	var invoiceNo string
+	var dueDate interface{}
+	var verificationResult sql.NullString
+	var entryConfirmation sql.NullString
 	err = tx.QueryRow(`
-		SELECT status, version, current_handler, invoice_no
+		SELECT status, version, current_handler, invoice_no, due_date, verification_result, entry_confirmation
 		FROM invoices WHERE id = ?
-	`, id).Scan(&currentStatus, &currentVersion, &currentHandler, &invoiceNo)
+	`, id).Scan(&currentStatus, &currentVersion, &currentHandler, &invoiceNo, &dueDate, &verificationResult, &entryConfirmation)
 	if err == sql.ErrNoRows {
 		return utils.NotFound(c, "发票处理单不存在")
 	}
@@ -600,7 +615,7 @@ func ArchiveInvoice(c echo.Context) error {
 	}
 
 	if req.Version != currentVersion {
-		return utils.Conflict(c, "版本不匹配，请刷新后重试")
+		return utils.Conflict(c, fmt.Sprintf("版本冲突，当前版本为 v%d，请刷新后重试", currentVersion))
 	}
 
 	if user.Role != models.RoleFinanceManager {
@@ -612,7 +627,16 @@ func ArchiveInvoice(c echo.Context) error {
 	}
 
 	if currentHandler != user.Username {
-		return utils.Forbidden(c, "您不是当前处理人，无法操作此单据")
+		return utils.Forbidden(c, fmt.Sprintf("当前处理人为 %s，您无权操作", currentHandler))
+	}
+
+	dueTime := database.ParseTime(dueDate)
+	if !dueTime.IsZero() && time.Now().After(dueTime) {
+		return utils.Conflict(c, fmt.Sprintf("已逾期（截止日期：%s），请先到详情页补正后再推进", dueTime.Format("2006-01-02")))
+	}
+
+	if !verificationResult.Valid || verificationResult.String == "" || !entryConfirmation.Valid || entryConfirmation.String == "" {
+		return utils.Conflict(c, "缺少必要证据：验真匹配结果或入账确认未填写，请先到详情页补录证据")
 	}
 
 	_, err = tx.Exec(`
@@ -859,10 +883,194 @@ func ResubmitInvoice(c echo.Context) error {
 	}
 
 	return utils.Success(c, map[string]interface{}{
-		"id":      id,
-		"status":  string(models.StatusPendingReview),
-		"version": currentVersion + 1,
-		"message": "提交成功",
+		"id":              id,
+		"status":          string(models.StatusPendingReview),
+		"version":         currentVersion + 1,
+		"current_handler": "feiwu_lisi",
+		"message":         "提交成功",
+	})
+}
+
+func SupplementMaterials(c echo.Context) error {
+	user := middleware.GetCurrentUser(c)
+	if user == nil {
+		return utils.Unauthorized(c, "请先登录")
+	}
+
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		return utils.BadRequest(c, "无效的ID")
+	}
+
+	var req struct {
+		Version            int      `json:"version"`
+		Attachments        []string `json:"attachments"`
+		VerificationResult string   `json:"verification_result"`
+		EntryConfirmation  string   `json:"entry_confirmation"`
+		Remark             string   `json:"remark"`
+	}
+	if err = c.Bind(&req); err != nil {
+		return utils.BadRequest(c, "参数错误")
+	}
+
+	if len(req.Attachments) == 0 {
+		return utils.BadRequest(c, "请至少补充一个附件")
+	}
+
+	result := ValidateInvoiceOperation(c, id, req.Version, "supplement", false)
+	if !result.Valid {
+		return utils.Conflict(c, result.Message)
+	}
+
+	inv := result.Invoice
+
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return utils.Error(c, 500, "系统错误")
+	}
+	defer tx.Rollback()
+
+	for _, attName := range req.Attachments {
+		_, err = tx.Exec(`
+			INSERT INTO attachments (invoice_id, file_name, file_type, file_size, uploaded_by)
+			VALUES (?, ?, ?, ?, ?)
+		`, id, attName, "补录附件", 0, user.Username)
+		if err != nil {
+			return utils.Error(c, 500, "保存补录附件失败")
+		}
+	}
+
+	newVerification := inv.VerificationResult
+	if req.VerificationResult != "" {
+		newVerification = req.VerificationResult
+	}
+
+	newEntry := inv.EntryConfirmation
+	if req.EntryConfirmation != "" {
+		newEntry = req.EntryConfirmation
+	}
+
+	newExceptionTags := inv.ExceptionTags
+	hasMissingTag := false
+	for i, tag := range newExceptionTags {
+		if tag == "缺材料" || tag == "待补录" {
+			newExceptionTags = append(newExceptionTags[:i], newExceptionTags[i+1:]...)
+			hasMissingTag = true
+			break
+		}
+	}
+	_ = hasMissingTag
+
+	var attachmentNames []string
+	rows, _ := tx.Query(`SELECT file_name FROM attachments WHERE invoice_id = ?`, id)
+	for rows.Next() {
+		var name string
+		rows.Scan(&name)
+		attachmentNames = append(attachmentNames, name)
+	}
+	rows.Close()
+
+	_, err = tx.Exec(`
+		UPDATE invoices 
+		SET verification_result = ?, entry_confirmation = ?, exception_tags = ?, 
+		    version = version + 1, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ? AND version = ?
+	`, newVerification, newEntry, database.ToJSONArray(newExceptionTags), id, req.Version)
+	if err != nil {
+		return utils.Error(c, 500, "更新失败")
+	}
+
+	resultMsg := "补录成功，来自财务共享中心-月底集中处理发票处理单系统"
+	_, err = tx.Exec(`
+		INSERT INTO processing_records
+		(invoice_id, action, operator, operator_role, from_status, to_status, result, audit_remark, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, id, "补录材料", user.Username, string(user.Role),
+		inv.Status, inv.Status, resultMsg, req.Remark, req.Version+1)
+	if err != nil {
+		return utils.Error(c, 500, "记录处理日志失败")
+	}
+
+	if req.Remark != "" {
+		_, err = tx.Exec(`
+			INSERT INTO audit_remarks (invoice_id, remark, operator, operator_role)
+			VALUES (?, ?, ?, ?)
+		`, id, req.Remark, user.Username, string(user.Role))
+		if err != nil {
+			return utils.Error(c, 500, "记录审计备注失败")
+		}
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO exception_logs
+		(invoice_id, exception_type, description, evidence, reported_by)
+		VALUES (?, ?, ?, ?, ?)
+	`, id, "材料补录", fmt.Sprintf("补充了 %d 个附件：%s", len(req.Attachments), strings.Join(req.Attachments, "、")),
+		fmt.Sprintf("补录人：%s", user.Name), user.Username)
+	if err != nil {
+		return utils.Error(c, 500, "记录异常日志失败")
+	}
+
+	if err = tx.Commit(); err != nil {
+		return utils.Error(c, 500, "提交失败")
+	}
+
+	var updatedAttachments []models.Attachment
+	attRows, _ := database.DB.Query(`
+		SELECT id, invoice_id, file_name, file_type, file_size, uploaded_by, uploaded_at
+		FROM attachments WHERE invoice_id = ? ORDER BY id DESC
+	`, id)
+	for attRows.Next() {
+		var att models.Attachment
+		var uploadedAt interface{}
+		attRows.Scan(&att.ID, &att.InvoiceID, &att.FileName, &att.FileType,
+			&att.FileSize, &att.UploadedBy, &uploadedAt)
+		att.UploadedAt = database.ParseTime(uploadedAt)
+		updatedAttachments = append(updatedAttachments, att)
+	}
+	attRows.Close()
+
+	var updatedRecords []models.ProcessingRecord
+	recRows, _ := database.DB.Query(`
+		SELECT id, invoice_id, action, operator, operator_role, from_status, to_status,
+		result, return_reason, audit_remark, version, created_at
+		FROM processing_records WHERE invoice_id = ? ORDER BY id DESC
+	`, id)
+	for recRows.Next() {
+		var rec models.ProcessingRecord
+		var createdAt interface{}
+		recRows.Scan(&rec.ID, &rec.InvoiceID, &rec.Action, &rec.Operator,
+			&rec.OperatorRole, &rec.FromStatus, &rec.ToStatus, &rec.Result,
+			&rec.ReturnReason, &rec.AuditRemark, &rec.Version, &createdAt)
+		rec.CreatedAt = database.ParseTime(createdAt)
+		updatedRecords = append(updatedRecords, rec)
+	}
+	recRows.Close()
+
+	var updatedRemarks []models.AuditRemark
+	remarkRows, _ := database.DB.Query(`
+		SELECT id, invoice_id, remark, operator, operator_role, created_at
+		FROM audit_remarks WHERE invoice_id = ? ORDER BY id DESC
+	`, id)
+	for remarkRows.Next() {
+		var remark models.AuditRemark
+		var createdAt interface{}
+		remarkRows.Scan(&remark.ID, &remark.InvoiceID, &remark.Remark,
+			&remark.Operator, &remark.OperatorRole, &createdAt)
+		remark.CreatedAt = database.ParseTime(createdAt)
+		updatedRemarks = append(updatedRemarks, remark)
+	}
+	remarkRows.Close()
+
+	return utils.Success(c, map[string]interface{}{
+		"id":                 id,
+		"status":             string(inv.Status),
+		"version":            req.Version + 1,
+		"current_handler":    inv.CurrentHandler,
+		"message":            resultMsg,
+		"attachments":        updatedAttachments,
+		"processing_records": updatedRecords,
+		"audit_remarks":      updatedRemarks,
 	})
 }
 
@@ -889,109 +1097,180 @@ func BatchReview(c echo.Context) error {
 		return utils.Forbidden(c, "您没有批量处理权限")
 	}
 
+	action := "review"
+	if user.Role == models.RoleFinanceManager && req.Pass {
+		action = "archive"
+	}
+	if !req.Pass {
+		action = "return"
+	}
+	requiredEvidence := req.Pass
+
 	results := make([]models.BatchResult, 0, len(req.IDs))
 
 	for _, id := range req.IDs {
-		invoiceNo := ""
-		success := false
-		message := ""
-
-		var currentStatus string
-		var currentVersion int
-		var currentHandler string
-		var responsiblePerson string
+		var inv models.Invoice
+		var exceptionTagsJSON string
+		var createdAt, updatedAt interface{}
 		err := database.DB.QueryRow(`
-			SELECT status, version, current_handler, responsible_person, invoice_no
+			SELECT id, invoice_no, supplier_name, amount, invoice_date, status, priority,
+			current_handler, responsible_person, due_date, exception_tags, tax_amount, total_amount,
+			verification_result, entry_confirmation, version, created_at, updated_at
 			FROM invoices WHERE id = ?
-		`, id).Scan(&currentStatus, &currentVersion, &currentHandler, &responsiblePerson, &invoiceNo)
+		`, id).Scan(
+			&inv.ID, &inv.InvoiceNo, &inv.SupplierName, &inv.Amount, &inv.InvoiceDate,
+			&inv.Status, &inv.Priority, &inv.CurrentHandler, &inv.ResponsiblePerson,
+			&inv.DueDate, &exceptionTagsJSON, &inv.TaxAmount, &inv.TotalAmount,
+			&inv.VerificationResult, &inv.EntryConfirmation, &inv.Version,
+			&createdAt, &updatedAt,
+		)
 
 		if err == sql.ErrNoRows {
-			message = "发票处理单不存在"
-		} else if err != nil {
-			message = "查询失败"
-		} else if currentHandler != user.Username {
-			message = "您不是当前处理人"
-		} else if user.Role == models.RoleExpenseAccountant && currentStatus != string(models.StatusPendingReview) {
-			message = fmt.Sprintf("状态为%s，费用会计无法处理", middleware.GetStatusDisplayName(models.InvoiceStatus(currentStatus)))
-		} else if user.Role == models.RoleFinanceManager && currentStatus != string(models.StatusReviewPassed) {
-			message = fmt.Sprintf("状态为%s，财务经理无法处理", middleware.GetStatusDisplayName(models.InvoiceStatus(currentStatus)))
-		} else {
-			tx, txErr := database.DB.Begin()
-			if txErr != nil {
-				message = "系统错误"
-			} else {
-				var targetStatus string
-				var action string
-				var returnReason string
-				var resultMsg string
-				var nextHandler string
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: "未知", Success: false, Message: "发票处理单不存在",
+			})
+			continue
+		}
+		if err != nil {
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: "未知", Success: false, Message: "查询失败",
+			})
+			continue
+		}
 
-				if req.Pass {
-					if user.Role == models.RoleExpenseAccountant {
-						targetStatus = string(models.StatusReviewPassed)
-						action = "审核通过"
-						resultMsg = "批量审核通过"
-						nextHandler = "caiwu_wangwu"
-					} else if user.Role == models.RoleFinanceManager {
-						targetStatus = string(models.StatusSynced)
-						action = "归档"
-						resultMsg = "财务共享中心-月底集中处理发票处理单系统批量归档"
-						nextHandler = ""
-					}
-				} else {
-					if req.Reason == "" {
-						message = "退回原因不能为空"
-						tx.Rollback()
-						results = append(results, models.BatchResult{
-							InvoiceID: id, InvoiceNo: invoiceNo, Success: false, Message: message,
-						})
-						continue
-					}
-					targetStatus = string(models.StatusReturned)
-					action = "退回"
-					returnReason = req.Reason
-					resultMsg = "批量退回"
-					nextHandler = responsiblePerson
-				}
+		inv.ExceptionTags = database.ParseJSONArray(exceptionTagsJSON)
+		inv.CreatedAt = database.ParseTime(createdAt)
+		inv.UpdatedAt = database.ParseTime(updatedAt)
 
-				_, updateErr := tx.Exec(`
-					UPDATE invoices 
-					SET status = ?, current_handler = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
-					WHERE id = ? AND version = ?
-				`, targetStatus, nextHandler, id, currentVersion)
+		if inv.CurrentHandler != user.Username {
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false,
+				Message: fmt.Sprintf("当前处理人为 %s，您无权操作", inv.CurrentHandler),
+			})
+			continue
+		}
 
-				if updateErr != nil {
-					message = "更新失败"
-					tx.Rollback()
-				} else {
-					_, recordErr := tx.Exec(`
-						INSERT INTO processing_records
-						(invoice_id, action, operator, operator_role, from_status, to_status, result, return_reason, version)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-					`, id, action, user.Username, string(user.Role), currentStatus, targetStatus,
-						resultMsg, returnReason, currentVersion+1)
+		if !middleware.IsValidTransitionAllowed(inv.Status, user.Role, action) {
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false,
+				Message: fmt.Sprintf("状态为「%s」，%s无权执行此操作",
+					middleware.GetStatusDisplayName(inv.Status),
+					middleware.GetRoleDisplayName(user.Role)),
+			})
+			continue
+		}
 
-					if recordErr != nil {
-						message = "记录处理日志失败"
-						tx.Rollback()
-					} else {
-						if commitErr := tx.Commit(); commitErr != nil {
-							message = "提交失败"
-						} else {
-							success = true
-							message = action + "成功"
-						}
-					}
+		if action != "supplement" && action != "resubmit" {
+			dueDate, dateErr := time.Parse("2006-01-02", inv.DueDate)
+			if dateErr == nil {
+				today := time.Now().Truncate(24 * time.Hour)
+				dueDate = dueDate.Truncate(24 * time.Hour)
+				if dueDate.Before(today) {
+					results = append(results, models.BatchResult{
+						InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false,
+						Message: fmt.Sprintf("已逾期（截止日期：%s），请先到详情页补正后再推进", inv.DueDate),
+					})
+					continue
 				}
 			}
 		}
 
-		results = append(results, models.BatchResult{
-			InvoiceID: id,
-			InvoiceNo: invoiceNo,
-			Success:   success,
-			Message:   message,
-		})
+		if requiredEvidence {
+			if inv.VerificationResult == "" || inv.EntryConfirmation == "" {
+				results = append(results, models.BatchResult{
+					InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false,
+					Message: "缺少必要证据：验真匹配结果或入账确认未填写，请先到详情页补录证据",
+				})
+				continue
+			}
+		}
+
+		if action == "return" && req.Reason == "" {
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false,
+				Message: "退回原因不能为空",
+			})
+			continue
+		}
+
+		tx, txErr := database.DB.Begin()
+		if txErr != nil {
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "系统错误",
+			})
+			continue
+		}
+
+		var targetStatus string
+		var actionName string
+		var returnReason string
+		var resultMsg string
+		var nextHandler string
+
+		if req.Pass {
+			if user.Role == models.RoleExpenseAccountant {
+				targetStatus = string(models.StatusReviewPassed)
+				actionName = "审核通过"
+				resultMsg = "批量审核通过"
+				nextHandler = "caiwu_wangwu"
+			} else if user.Role == models.RoleFinanceManager {
+				targetStatus = string(models.StatusSynced)
+				actionName = "归档"
+				resultMsg = "财务共享中心-月底集中处理发票处理单系统批量归档"
+				nextHandler = ""
+			}
+		} else {
+			targetStatus = string(models.StatusReturned)
+			actionName = "退回"
+			returnReason = req.Reason
+			resultMsg = "批量退回"
+			nextHandler = inv.ResponsiblePerson
+		}
+
+		_, updateErr := tx.Exec(`
+			UPDATE invoices 
+			SET status = ?, current_handler = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+			WHERE id = ? AND version = ?
+		`, targetStatus, nextHandler, id, inv.Version)
+
+		if updateErr != nil {
+			tx.Rollback()
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "版本冲突或更新失败",
+			})
+			continue
+		}
+
+		_, recordErr := tx.Exec(`
+			INSERT INTO processing_records
+			(invoice_id, action, operator, operator_role, from_status, to_status, result, return_reason, version)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, id, actionName, user.Username, string(user.Role), inv.Status, targetStatus,
+			resultMsg, returnReason, inv.Version+1)
+
+		if recordErr != nil {
+			tx.Rollback()
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "记录处理日志失败",
+			})
+			continue
+		}
+
+		if commitErr := tx.Commit(); commitErr != nil {
+			results = append(results, models.BatchResult{
+				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "提交失败",
+			})
+		} else {
+			results = append(results, models.BatchResult{
+				InvoiceID:   id,
+				InvoiceNo:   inv.InvoiceNo,
+				Success:     true,
+				Message:     actionName + "成功",
+				NewStatus:   targetStatus,
+				NewVersion:  inv.Version + 1,
+				NewHandler:  nextHandler,
+			})
+		}
 	}
 
 	return utils.Success(c, map[string]interface{}{

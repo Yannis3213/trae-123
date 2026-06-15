@@ -57,6 +57,7 @@ func main() {
 	auth.POST("/invoices/:id/archive", handlers.ArchiveInvoice)
 	auth.POST("/invoices/:id/return", handlers.ReturnInvoice)
 	auth.POST("/invoices/:id/resubmit", handlers.ResubmitInvoice)
+	auth.POST("/invoices/:id/supplement", handlers.SupplementMaterials)
 	auth.POST("/invoices/batch-review", handlers.BatchReview)
 	auth.POST("/invoices/:id/audit-remark", handlers.AddAuditRemark)
 

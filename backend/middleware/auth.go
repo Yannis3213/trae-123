@@ -1,11 +1,9 @@
 package middleware
 
 import (
-	"database/sql"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 	"invoice-system/models"
@@ -15,12 +13,6 @@ import (
 type UserContext struct {
 	echo.Context
 	User *models.User
-}
-
-type ValidationResult struct {
-	Valid   bool
-	Message string
-	Invoice *models.Invoice
 }
 
 func AuthMiddleware() echo.MiddlewareFunc {
@@ -171,6 +163,11 @@ func IsValidTransitionAllowed(currentStatus models.InvoiceStatus, role models.Ro
 		}
 		return false
 	case "resubmit":
+		if role == models.RoleReimbursementSpecialist {
+			return currentStatus == models.StatusReturned || currentStatus == models.StatusMaterialsMissing
+		}
+		return false
+	case "supplement":
 		if role == models.RoleReimbursementSpecialist {
 			return currentStatus == models.StatusReturned || currentStatus == models.StatusMaterialsMissing
 		}
