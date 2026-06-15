@@ -110,6 +110,19 @@ function validateActionPrerequisites(order, action, actionConfig, version, user,
     return result;
   }
 
+  if ((order.status === STATUS.ACCEPTED || order.status === STATUS.VERIFIED)
+    && order.current_handler
+    && [ROLE.VET, ROLE.SUPERVISOR].includes(user.role)
+    && actionConfig.nameEn !== 'accept') {
+    if (order.current_handler !== user.username) {
+      result.valid = false;
+      result.reason = `非当前处理人，经办人是${order.current_handler}`;
+      result.auditLog = buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
+        result.reason, user.username, user.role, `当前处理人:${order.current_handler}`, ip, order.order_no);
+      return result;
+    }
+  }
+
   if (actionConfig.requireReason) {
     const req = arguments[6];
     if (!req || !req.remark) {
@@ -422,6 +435,404 @@ router.get('/stats', authMiddleware, (req, res) => {
       missingCount: missing,
       nursingTodayCount: nursingToday,
       totalCount: total
+    }
+  });
+});
+
+router.get('/audit/list', authMiddleware, (req, res) => {
+  const { page = 1, pageSize = 20, result = '', action = '', orderId = '', batchNo = '' } = req.query;
+  let where = [];
+  let params = [];
+  if (result) { where.push('result = ?'); params.push(result); }
+  if (action) { where.push('action LIKE ?'); params.push(`%${action}%`); }
+  if (orderId) { where.push('order_id = ?'); params.push(parseInt(orderId)); }
+  if (batchNo) { where.push('(details LIKE ? OR action LIKE ?)'); params.push(`%${batchNo}%`, `%${batchNo}%`); }
+  const whereStr = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const total = db.prepare(`SELECT COUNT(*) as cnt FROM audit_logs ${whereStr}`).get(...params).cnt;
+  const offset = (parseInt(page) - 1) * parseInt(pageSize);
+  const logs = db.prepare(`
+    SELECT al.*, u.real_name as operator_name, co.order_no, co.import_batch_id as batch_no
+    FROM audit_logs al
+    LEFT JOIN users u ON al.operator = u.username
+    LEFT JOIN care_orders co ON al.order_id = co.id
+    ${whereStr}
+    ORDER BY al.id DESC LIMIT ? OFFSET ?
+  `).all(...params, parseInt(pageSize), offset);
+  res.json({
+    code: 200,
+    data: logs.map(log => ({
+      ...log,
+      orderId: log.order_id,
+      orderNo: log.order_no || '',
+      batchNo: log.batch_no || '',
+      canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+        !log.reason?.includes('单据不存在') && !log.reason?.includes('越权') && !log.reason?.includes('非当前处理人') === false
+    })),
+    total,
+    page: parseInt(page),
+    pageSize: parseInt(pageSize)
+  });
+});
+
+router.get('/audit/batches', authMiddleware, (req, res) => {
+  const batches = db.prepare(`
+    SELECT b.*, u.real_name as importer_name
+    FROM import_batches b LEFT JOIN users u ON b.imported_by = u.username
+    ORDER BY b.id DESC
+  `).all();
+
+  const batchesWithLogs = batches.map(batch => {
+    const logs = db.prepare(`
+      SELECT al.*, u.real_name as operator_name, co.order_no, co.import_batch_id as batch_no
+      FROM audit_logs al
+      LEFT JOIN users u ON al.operator = u.username
+      LEFT JOIN care_orders co ON al.order_id = co.id
+      WHERE al.details LIKE ? OR al.action LIKE ? OR co.import_batch_id = ?
+      ORDER BY al.id DESC
+    `).all(`%${batch.batch_no}%`, `%${batch.batch_no}%`, batch.batch_no);
+
+    const successCount = logs.filter(l => l.result === 'SUCCESS' && l.order_id).length;
+    const failCount = logs.filter(l => l.result !== 'SUCCESS' && l.order_id).length;
+
+    const formattedLogs = logs.map(log => ({
+      ...log,
+      orderId: log.order_id,
+      orderNo: log.order_no || '',
+      batchNo: log.batch_no || batch.batch_no,
+      canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+        !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+    }));
+
+    return {
+      ...batch,
+      logs: formattedLogs,
+      logCount: logs.length,
+      successCount,
+      failCount,
+      hasFailures: failCount > 0,
+      statusText: batch.status === 'COMPLETED'
+        ? (failCount > 0 ? '部分成功' : '全部成功')
+        : batch.status
+    };
+  });
+
+  res.json({ code: 200, data: batchesWithLogs });
+});
+
+router.get('/audit/batch/:batchNo', authMiddleware, (req, res) => {
+  const batchNo = req.params.batchNo;
+  const logs = db.prepare(`
+    SELECT al.*, u.real_name as operator_name, co.order_no, co.import_batch_id as batch_no
+    FROM audit_logs al
+    LEFT JOIN users u ON al.operator = u.username
+    LEFT JOIN care_orders co ON al.order_id = co.id
+    WHERE al.details LIKE ? OR al.action LIKE ? OR co.import_batch_id = ?
+    ORDER BY al.id DESC
+  `).all(`%${batchNo}%`, `%${batchNo}%`, batchNo);
+
+  const batch = db.prepare('SELECT * FROM import_batches WHERE batch_no = ?').get(batchNo);
+
+  res.json({
+    code: 200,
+    data: {
+      batch,
+      logs: logs.map(log => ({
+        ...log,
+        orderId: log.order_id,
+        orderNo: log.order_no || '',
+        batchNo: log.batch_no || batchNo,
+        canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+          !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+      }))
+    }
+  });
+});
+
+router.get('/audit/recent', authMiddleware, (req, res) => {
+  const { limit = 10, role = '' } = req.query;
+  let where = [];
+  let params = [];
+  if (role && role !== 'DIRECTOR') {
+    where.push('(al.operator = ? OR al.result IN (?, ?))');
+    params.push(req.user.username, 'PARTIAL', 'FAIL');
+  }
+  const whereStr = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const logs = db.prepare(`
+    SELECT al.*, u.real_name as operator_name, co.order_no, co.import_batch_id as batch_no
+    FROM audit_logs al
+    LEFT JOIN users u ON al.operator = u.username
+    LEFT JOIN care_orders co ON al.order_id = co.id
+    ${whereStr}
+    ORDER BY al.id DESC LIMIT ?
+  `).all(...params, parseInt(limit));
+
+  const formatted = logs.map(log => ({
+    id: log.id,
+    action: log.action,
+    result: log.result,
+    reason: log.reason,
+    details: log.details,
+    orderId: log.order_id,
+    orderNo: log.order_no || '',
+    batchNo: log.batch_no || '',
+    operator: log.operator_name || log.operator,
+    operator_name: log.operator_name || log.operator,
+    operator_role: log.operator_role,
+    operatorRole: log.operator_role,
+    ip: log.ip_address,
+    ip_address: log.ip_address,
+    created_at: log.created_at,
+    createdAt: log.created_at,
+    remark: log.reason || log.details || '-',
+    canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+      !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+  }));
+
+  res.json({ code: 200, data: formatted });
+});
+
+router.post('/batch/action', authMiddleware, (req, res) => {
+  const { ids, action, versionMap, remark } = req.body;
+  if (!ids || !ids.length || !action) {
+    return res.status(400).json({ code: 400, message: '请选择单据和操作类型' });
+  }
+
+  const userRole = req.user.role;
+  const actionConfig = ACTION_CONFIG[action];
+
+  if (!actionConfig) {
+    return res.status(400).json({ code: 400, message: '无效的操作类型' });
+  }
+
+  if (!actionConfig.allowedRoles.includes(userRole)) {
+    writeAudit(null, '批量操作越权', 'FAIL', `${userRole}尝试${actionConfig.name}`,
+      req.user.username, userRole, `ids:${ids.join(',')}`, req.ip);
+    return res.status(403).json({ code: 403, message: `当前角色无此批量${actionConfig.name}权限` });
+  }
+
+  const results = [];
+  const auditLogs = [];
+  const failedIds = [];
+  const processRecords = [];
+
+  for (const id of ids) {
+    try {
+      const order = getOrderById(id);
+      const v = versionMap && versionMap[id];
+      const actionReq = action === 'reject' ? { remark } : null;
+
+      const validation = validateActionPrerequisites(order, action, actionConfig, v, req.user, req.ip, actionReq);
+      if (!validation.valid) {
+        if (validation.auditLog) {
+          auditLogs.push(validation.auditLog);
+          writeAuditLog(validation.auditLog);
+        }
+        const canRetry = !validation.reason?.includes('单据不存在') && !validation.reason?.includes('越权');
+        results.push({
+          id, orderNo: order?.order_no || '', batchNo: order?.import_batch_id || '',
+          success: false, reason: validation.reason, retryable: canRetry,
+          auditLog: validation.auditLog
+        });
+        if (canRetry) failedIds.push(id);
+        continue;
+      }
+
+      const txResult = executeActionTx(order, actionConfig, req.user, remark,
+        action === 'reject' ? remark : null, validation.evidenceChecked, req.ip);
+      writeAuditLog(txResult.successAuditLog);
+      auditLogs.push(txResult.successAuditLog);
+      processRecords.push({ orderId: id, action: actionConfig.name, version: txResult.newVersion });
+      results.push({
+        id, orderNo: order.order_no, batchNo: order.import_batch_id || '',
+        success: true, reason: null, retryable: false,
+        newVersion: txResult.newVersion, auditLog: txResult.successAuditLog
+      });
+    } catch (e) {
+      const errLog = buildAuditLog(id, `批量${actionConfig.name}失败`, 'FAIL', e.message,
+        req.user.username, userRole, null, req.ip);
+      auditLogs.push(errLog);
+      writeAuditLog(errLog);
+      results.push({
+        id, orderNo: '', batchNo: '',
+        success: false, reason: e.message, retryable: true, auditLog: errLog
+      });
+      failedIds.push(id);
+    }
+  }
+
+  const success = results.filter(r => r.success).length;
+  const fail = results.filter(r => !r.success).length;
+
+  const overallResult = success === ids.length ? 'SUCCESS' : (success > 0 ? 'PARTIAL' : 'FAIL');
+  const overallLog = buildAuditLog(null, `批量${actionConfig.name}`, overallResult,
+    `共${ids.length}条,成功${success}条,失败${fail}条`, req.user.username, userRole,
+    results.map(r => `${r.orderNo || '#' + r.id}:${r.success ? 'OK' : r.reason}`).join(' | '), req.ip);
+  writeAuditLog(overallLog);
+  auditLogs.push(overallLog);
+
+  const formattedLogs = auditLogs.map((log, idx) => ({
+    id: log.id || (Date.now() + idx),
+    orderId: log.orderId,
+    orderNo: log.orderNo || '',
+    batchNo: log.batchNo || '',
+    action: log.action,
+    result: log.result,
+    reason: log.reason,
+    details: log.details,
+    operator: log.operator,
+    operator_name: log.operator,
+    operator_role: log.operatorRole,
+    ip_address: log.ip,
+    created_at: log.createdAt,
+    canRetry: log.result !== 'SUCCESS' && log.orderId && log.reason &&
+      !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+  }));
+
+  res.json({
+    code: 200,
+    message: `批量${actionConfig.name}完成：成功${success}条，失败${fail}条`,
+    data: {
+      total: ids.length,
+      success,
+      fail,
+      failedIds,
+      results,
+      processRecords,
+      auditLogs: formattedLogs,
+      actionName: actionConfig.name,
+      retryHint: fail > 0 ? `可修正问题后重新勾选失败项执行（共${failedIds.length}条可重试）` : null
+    }
+  });
+});
+
+router.post('/batch/import', authMiddleware, roleMiddleware(ROLE.REGISTER), (req, res) => {
+  const { items, source, batchNo, fileName } = req.body;
+  if (!items || !Array.isArray(items)) {
+    return res.status(400).json({ code: 400, message: '导入数据格式错误' });
+  }
+  if (!source) return res.status(400).json({ code: 400, message: '导入来源必填' });
+
+  const finalBatchNo = batchNo || ('BATCH' + new Date().toISOString().slice(0, 10).replace(/-/g, '') +
+    String(Math.floor(Math.random() * 900) + 100));
+
+  const existing = db.prepare('SELECT id FROM care_orders WHERE import_batch_id = ?').get(finalBatchNo);
+  if (existing) {
+    writeAudit(null, '批量导入失败', 'FAIL', `批次号重复:${finalBatchNo}`,
+      req.user.username, req.user.role, '重复回填被拦截', req.ip);
+    return res.status(400).json({ code: 400, message: `批次号${finalBatchNo}已存在，禁止重复回填` });
+  }
+
+  const results = [];
+  const auditLogs = [];
+  let success = 0, fail = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const orderNo = item.order_no || ('ZY' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + String(100 + i + Math.floor(Math.random() * 900)));
+
+    const dupe = db.prepare('SELECT id FROM care_orders WHERE order_no = ?').get(orderNo);
+    if (dupe) {
+      fail++;
+      const failReason = `单号重复，数据库已存在此单据`;
+      results.push({ index: i, orderNo, batchNo: finalBatchNo, success: false, reason: failReason, retryable: false });
+      const log = buildAuditLog(null, '导入拦截-重复单号', 'FAIL', failReason, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip, orderNo, finalBatchNo);
+      auditLogs.push(log); writeAuditLog(log);
+      continue;
+    }
+
+    const required = ['pet_name', 'pet_type', 'owner_name', 'owner_phone', 'admit_date', 'primary_diagnosis'];
+    const missing = required.filter(f => !item[f]);
+    if (missing.length) {
+      fail++;
+      const failReason = `必填字段缺失:${missing.join(',')}`;
+      results.push({ index: i, orderNo, batchNo: finalBatchNo, success: false, reason: failReason, retryable: true });
+      const log = buildAuditLog(null, '导入拦截-字段缺失', 'FAIL', failReason, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip, orderNo, finalBatchNo);
+      auditLogs.push(log); writeAuditLog(log);
+      continue;
+    }
+
+    if (item.offline_conflict_flag === '1') {
+      fail++;
+      const failReason = '线上线下数据冲突，该单据线下已做其他处理，导入阻断';
+      results.push({ index: i, orderNo, batchNo: finalBatchNo, success: false, reason: failReason, retryable: false });
+      const log = buildAuditLog(null, '导入拦截-线上线下冲突', 'FAIL', failReason, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip, orderNo, finalBatchNo);
+      auditLogs.push(log); writeAuditLog(log);
+      continue;
+    }
+    if (item.overwrite_flag === '1') {
+      fail++;
+      const failReason = '检测到覆盖请求，已阻断导入，请用更新接口修改';
+      results.push({ index: i, orderNo, batchNo: finalBatchNo, success: false, reason: failReason, retryable: false });
+      const log = buildAuditLog(null, '导入拦截-覆盖请求', 'FAIL', failReason, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip, orderNo, finalBatchNo);
+      auditLogs.push(log); writeAuditLog(log);
+      continue;
+    }
+
+    try {
+      const r = db.prepare(`
+        INSERT INTO care_orders (order_no, pet_name, pet_type, pet_breed, pet_gender, pet_age, pet_weight,
+          owner_name, owner_phone, admit_date, expected_discharge_date, primary_diagnosis, attending_vet,
+          nursing_level, ward, cage_no, status, created_by, import_batch_id, import_source, is_offline_import,
+          is_material_missing)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, 1, ?)
+      `).run(orderNo, item.pet_name, item.pet_type, item.pet_breed || null, item.pet_gender || null,
+        item.pet_age || null, item.pet_weight || null, item.owner_name, item.owner_phone,
+        item.admit_date, item.expected_discharge_date || null, item.primary_diagnosis,
+        item.attending_vet || null, item.nursing_level || null, item.ward || null, item.cage_no || null,
+        req.user.username, finalBatchNo, source, source === '离线台账导入' ? 1 : 0,
+        item.is_material_missing ? 1 : 0);
+
+      db.prepare(`INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after)
+        VALUES (?, '批量导入创建', NULL, 'PENDING', ?, ?, ?, 1, 1)`)
+        .run(r.lastInsertRowid, req.user.username, req.user.role, `来源:${source}; 批次:${finalBatchNo}`);
+
+      const log = buildAuditLog(r.lastInsertRowid, '批量导入创建', 'SUCCESS', null, req.user.username, req.user.role, `批次:${finalBatchNo};来源:${source}`, req.ip, orderNo, finalBatchNo);
+      auditLogs.push(log); writeAuditLog(log);
+      success++;
+      results.push({ index: i, orderNo, batchNo: finalBatchNo, success: true, reason: null, retryable: false, id: r.lastInsertRowid });
+    } catch (e) {
+      fail++;
+      const failReason = e.message;
+      results.push({ index: i, orderNo, batchNo: finalBatchNo, success: false, reason: failReason, retryable: true });
+      const log = buildAuditLog(null, '导入异常', 'FAIL', failReason, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip, orderNo, finalBatchNo);
+      auditLogs.push(log); writeAuditLog(log);
+    }
+  }
+
+  db.prepare(`
+    INSERT INTO import_batches (batch_no, source, file_name, total_count, success_count, fail_count, imported_by, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(finalBatchNo, source, fileName || null, items.length, success, fail, req.user.username,
+    success === items.length ? 'COMPLETED' : (success > 0 ? 'PARTIAL' : 'FAILED'));
+
+  const overallLog = buildAuditLog(null, `批量导入-${source}`, success === items.length ? 'SUCCESS' : (success > 0 ? 'PARTIAL' : 'FAIL'),
+    `批次:${finalBatchNo},共${items.length}条,成功${success}条,失败${fail}条`,
+    req.user.username, req.user.role,
+    `批次号:${finalBatchNo};失败原因:${results.filter(r => !r.success).map(r => `${r.orderNo}:${r.reason}`).join('; ')}`,
+    req.ip, null, finalBatchNo);
+  writeAuditLog(overallLog); auditLogs.push(overallLog);
+
+  res.json({
+    code: 200, message: `导入完成：成功${success}条，失败${fail}条`,
+    data: {
+      batchNo: finalBatchNo, total: items.length, success, fail, results,
+      auditLogs: auditLogs.map((log, idx) => ({
+        id: log.id || (Date.now() + idx),
+        orderId: log.orderId,
+        orderNo: log.orderNo || '',
+        batchNo: log.batchNo || finalBatchNo,
+        action: log.action,
+        result: log.result,
+        reason: log.reason,
+        details: log.details,
+        operator: log.operator,
+        operator_name: log.operator,
+        operator_role: log.operatorRole,
+        ip_address: log.ip,
+        created_at: log.createdAt,
+        canRetry: log.result !== 'SUCCESS' && log.orderId && log.reason &&
+          !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+      }))
     }
   });
 });
@@ -950,340 +1361,6 @@ router.post('/:id/attachment', authMiddleware, (req, res) => {
       }
     }
   });
-});
-
-router.post('/batch/action', authMiddleware, (req, res) => {
-  const { ids, action, versionMap, remark } = req.body;
-  if (!ids || !ids.length || !action) {
-    return res.status(400).json({ code: 400, message: '请选择单据和操作类型' });
-  }
-
-  const userRole = req.user.role;
-  const actionConfig = ACTION_CONFIG[action];
-
-  if (!actionConfig) {
-    return res.status(400).json({ code: 400, message: '无效的操作类型' });
-  }
-
-  if (!actionConfig.allowedRoles.includes(userRole)) {
-    writeAudit(null, '批量操作越权', 'FAIL', `${userRole}尝试${actionConfig.name}`,
-      req.user.username, userRole, `ids:${ids.join(',')}`, req.ip);
-    return res.status(403).json({ code: 403, message: `当前角色无此批量${actionConfig.name}权限` });
-  }
-
-  const results = [];
-  const auditLogs = [];
-  const failedIds = [];
-
-  for (const id of ids) {
-    try {
-      const order = getOrderById(id);
-      const v = versionMap && versionMap[id];
-      const actionReq = action === 'reject' ? { remark } : null;
-
-      const validation = validateActionPrerequisites(order, action, actionConfig, v, req.user, req.ip, actionReq);
-      if (!validation.valid) {
-        if (validation.auditLog) {
-          auditLogs.push(validation.auditLog);
-          writeAuditLog(validation.auditLog);
-        }
-        results.push({
-          id, orderNo: order?.order_no || '', success: false,
-          reason: validation.reason,
-          retryable: !validation.reason?.includes('单据不存在'),
-          auditLog: validation.auditLog
-        });
-        failedIds.push(id);
-        continue;
-      }
-
-      const txResult = executeActionTx(order, actionConfig, req.user, remark,
-        action === 'reject' ? remark : null, validation.evidenceChecked, req.ip);
-      writeAuditLog(txResult.successAuditLog);
-      auditLogs.push(txResult.successAuditLog);
-      results.push({
-        id, orderNo: order.order_no, success: true,
-        reason: null, newVersion: txResult.newVersion,
-        auditLog: txResult.successAuditLog
-      });
-    } catch (e) {
-      const errLog = buildAuditLog(id, `批量${actionConfig.name}失败`, 'FAIL', e.message,
-        req.user.username, userRole, null, req.ip);
-      auditLogs.push(errLog);
-      writeAuditLog(errLog);
-      results.push({ id, orderNo: '', success: false, reason: e.message, retryable: true, auditLog: errLog });
-      failedIds.push(id);
-    }
-  }
-
-  const success = results.filter(r => r.success).length;
-  const fail = results.filter(r => !r.success).length;
-
-  const overallResult = success === ids.length ? 'SUCCESS' : (success > 0 ? 'PARTIAL' : 'FAIL');
-  const overallLog = buildAuditLog(null, `批量${actionConfig.name}`, overallResult,
-    `共${ids.length}条,成功${success}条,失败${fail}条`, req.user.username, userRole,
-    results.map(r => `${r.orderNo}:${r.success ? 'OK' : r.reason}`).join(' | '), req.ip);
-  writeAuditLog(overallLog);
-  auditLogs.push(overallLog);
-
-  const formattedLogs = auditLogs.map(log => ({
-    id: log.id || Date.now() + Math.random(),
-    orderId: log.orderId,
-    orderNo: log.orderNo || '',
-    action: log.action,
-    result: log.result,
-    reason: log.reason,
-    details: log.details,
-    operator: log.operator,
-    operator_name: log.operator,
-    operator_role: log.operatorRole,
-    ip_address: log.ip,
-    created_at: log.createdAt,
-    canRetry: log.result !== 'SUCCESS' && log.orderId && log.reason &&
-      !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
-  }));
-
-  res.json({
-    code: 200,
-    message: `批量${actionConfig.name}完成：成功${success}条，失败${fail}条`,
-    data: {
-      total: ids.length,
-      success,
-      fail,
-      failedIds,
-      results,
-      auditLogs: formattedLogs,
-      actionName: actionConfig.name,
-      retryHint: fail > 0 ? '可修正问题后重新勾选失败项执行' : null
-    }
-  });
-});
-
-router.post('/batch/import', authMiddleware, roleMiddleware(ROLE.REGISTER), (req, res) => {
-  const { items, source, batchNo, fileName } = req.body;
-  if (!items || !Array.isArray(items)) {
-    return res.status(400).json({ code: 400, message: '导入数据格式错误' });
-  }
-  if (!source) return res.status(400).json({ code: 400, message: '导入来源必填' });
-
-  const finalBatchNo = batchNo || ('BATCH' + new Date().toISOString().slice(0, 10).replace(/-/g, '') +
-    String(Math.floor(Math.random() * 900) + 100));
-
-  const existing = db.prepare('SELECT id FROM care_orders WHERE import_batch_id = ?').get(finalBatchNo);
-  if (existing) {
-    writeAudit(null, '批量导入失败', 'FAIL', `批次号重复:${finalBatchNo}`,
-      req.user.username, req.user.role, '重复回填被拦截', req.ip);
-    return res.status(400).json({ code: 400, message: `批次号${finalBatchNo}已存在，禁止重复回填` });
-  }
-
-  const results = [];
-  let success = 0, fail = 0;
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const orderNo = item.order_no || ('ZY' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + String(100 + i + Math.floor(Math.random() * 900)));
-
-    const dupe = db.prepare('SELECT id FROM care_orders WHERE order_no = ?').get(orderNo);
-    if (dupe) {
-      fail++;
-      results.push({ index: i, orderNo, success: false, reason: `单号重复，数据库已存在此单据` });
-      writeAudit(null, '导入拦截-重复单号', 'FAIL', orderNo, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip);
-      continue;
-    }
-
-    const required = ['pet_name', 'pet_type', 'owner_name', 'owner_phone', 'admit_date', 'primary_diagnosis'];
-    const missing = required.filter(f => !item[f]);
-    if (missing.length) {
-      fail++;
-      results.push({ index: i, orderNo, success: false, reason: `必填字段缺失:${missing.join(',')}` });
-      continue;
-    }
-
-    if (item.offline_conflict_flag === '1') {
-      fail++;
-      results.push({ index: i, orderNo, success: false, reason: '线上线下数据冲突，该单据线下已做其他处理，导入阻断' });
-      writeAudit(null, '导入拦截-线上线下冲突', 'FAIL', orderNo, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip);
-      continue;
-    }
-    if (item.overwrite_flag === '1') {
-      fail++;
-      results.push({ index: i, orderNo, success: false, reason: '检测到覆盖请求，已阻断导入，请用更新接口修改' });
-      writeAudit(null, '导入拦截-覆盖请求', 'FAIL', orderNo, req.user.username, req.user.role, `批次:${finalBatchNo}`, req.ip);
-      continue;
-    }
-
-    try {
-      const r = db.prepare(`
-        INSERT INTO care_orders (order_no, pet_name, pet_type, pet_breed, pet_gender, pet_age, pet_weight,
-          owner_name, owner_phone, admit_date, expected_discharge_date, primary_diagnosis, attending_vet,
-          nursing_level, ward, cage_no, status, created_by, import_batch_id, import_source, is_offline_import,
-          is_material_missing)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, 1, ?)
-      `).run(orderNo, item.pet_name, item.pet_type, item.pet_breed || null, item.pet_gender || null,
-        item.pet_age || null, item.pet_weight || null, item.owner_name, item.owner_phone,
-        item.admit_date, item.expected_discharge_date || null, item.primary_diagnosis,
-        item.attending_vet || null, item.nursing_level || null, item.ward || null, item.cage_no || null,
-        req.user.username, finalBatchNo, source, source === '离线台账导入' ? 1 : 0,
-        item.is_material_missing ? 1 : 0);
-
-      db.prepare(`INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after)
-        VALUES (?, '批量导入创建', NULL, 'PENDING', ?, ?, ?, 1, 1)`)
-        .run(r.lastInsertRowid, req.user.username, req.user.role, `来源:${source}; 批次:${finalBatchNo}`);
-      success++;
-      results.push({ index: i, orderNo, success: true, reason: null, id: r.lastInsertRowid });
-    } catch (e) {
-      fail++;
-      results.push({ index: i, orderNo, success: false, reason: e.message });
-    }
-  }
-
-  db.prepare(`
-    INSERT INTO import_batches (batch_no, source, file_name, total_count, success_count, fail_count, imported_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(finalBatchNo, source, fileName || null, items.length, success, fail, req.user.username);
-
-  writeAudit(null, `批量导入-${source}`, success === items.length ? 'SUCCESS' : (success > 0 ? 'PARTIAL' : 'FAIL'),
-    `批次:${finalBatchNo},共${items.length}条,成功${success}条,失败${fail}条`,
-    req.user.username, req.user.role, results.filter(r => !r.success).map(r => r.reason).join('; '), req.ip);
-
-  res.json({
-    code: 200, message: `导入完成：成功${success}条，失败${fail}条`,
-    data: { batchNo: finalBatchNo, total: items.length, success, fail, results }
-  });
-});
-
-router.get('/audit/list', authMiddleware, (req, res) => {
-  const { page = 1, pageSize = 20, result = '', action = '', orderId = '', batchNo = '' } = req.query;
-  let where = [];
-  let params = [];
-  if (result) { where.push('result = ?'); params.push(result); }
-  if (action) { where.push('action LIKE ?'); params.push(`%${action}%`); }
-  if (orderId) { where.push('order_id = ?'); params.push(parseInt(orderId)); }
-  if (batchNo) { where.push('details LIKE ?'); params.push(`%${batchNo}%`); }
-  const whereStr = where.length ? 'WHERE ' + where.join(' AND ') : '';
-  const total = db.prepare(`SELECT COUNT(*) as cnt FROM audit_logs ${whereStr}`).get(...params).cnt;
-  const offset = (parseInt(page) - 1) * parseInt(pageSize);
-  const logs = db.prepare(`
-    SELECT al.*, u.real_name as operator_name, co.order_no
-    FROM audit_logs al
-    LEFT JOIN users u ON al.operator = u.username
-    LEFT JOIN care_orders co ON al.order_id = co.id
-    ${whereStr}
-    ORDER BY al.id DESC LIMIT ? OFFSET ?
-  `).all(...params, parseInt(pageSize), offset);
-  res.json({
-    code: 200,
-    data: logs.map(log => ({
-      ...log,
-      orderNo: log.order_no || '',
-      canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
-        !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
-    })),
-    total,
-    page: parseInt(page),
-    pageSize: parseInt(pageSize)
-  });
-});
-
-router.get('/audit/batches', authMiddleware, (req, res) => {
-  const batches = db.prepare(`
-    SELECT b.*, u.real_name as importer_name
-    FROM import_batches b LEFT JOIN users u ON b.imported_by = u.username
-    ORDER BY b.id DESC
-  `).all();
-
-  const batchesWithLogs = batches.map(batch => {
-    const logs = db.prepare(`
-      SELECT al.*, u.real_name as operator_name, co.order_no
-      FROM audit_logs al
-      LEFT JOIN users u ON al.operator = u.username
-      LEFT JOIN care_orders co ON al.order_id = co.id
-      WHERE al.details LIKE ? OR al.action LIKE ?
-      ORDER BY al.id DESC
-    `).all(`%${batch.batch_no}%`, `%${batch.batch_no}%`);
-
-    const successCount = logs.filter(l => l.result === 'SUCCESS' && l.order_id).length;
-    const failCount = logs.filter(l => l.result !== 'SUCCESS' && l.order_id).length;
-
-    return {
-      ...batch,
-      logs,
-      logCount: logs.length,
-      successCount,
-      failCount,
-      hasFailures: failCount > 0,
-      statusText: batch.status === 'COMPLETED'
-        ? (failCount > 0 ? '部分成功' : '全部成功')
-        : batch.status
-    };
-  });
-
-  res.json({ code: 200, data: batchesWithLogs });
-});
-
-router.get('/audit/batch/:batchNo', authMiddleware, (req, res) => {
-  const batchNo = req.params.batchNo;
-  const logs = db.prepare(`
-    SELECT al.*, u.real_name as operator_name, co.order_no
-    FROM audit_logs al
-    LEFT JOIN users u ON al.operator = u.username
-    LEFT JOIN care_orders co ON al.order_id = co.id
-    WHERE al.details LIKE ? OR al.action LIKE ?
-    ORDER BY al.id DESC
-  `).all(`%${batchNo}%`, `%${batchNo}%`);
-
-  const batch = db.prepare('SELECT * FROM import_batches WHERE batch_no = ?').get(batchNo);
-
-  res.json({
-    code: 200,
-    data: {
-      batch,
-      logs: logs.map(log => ({
-        ...log,
-        orderNo: log.order_no || '',
-        canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
-          !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
-      }))
-    }
-  });
-});
-
-router.get('/audit/recent', authMiddleware, (req, res) => {
-  const { limit = 10, role = '' } = req.query;
-  let where = [];
-  let params = [];
-  if (role && role !== 'DIRECTOR') {
-    where.push('(operator = ? OR result IN (?, ?))');
-    params.push(req.user.username, 'PARTIAL', 'FAIL');
-  }
-  const whereStr = where.length ? 'WHERE ' + where.join(' AND ') : '';
-  const logs = db.prepare(`
-    SELECT al.*, u.real_name as operator_name, co.order_no
-    FROM audit_logs al
-    LEFT JOIN users u ON al.operator = u.username
-    LEFT JOIN care_orders co ON al.order_id = co.id
-    ${whereStr}
-    ORDER BY al.id DESC LIMIT ?
-  `).all(...params, parseInt(limit));
-
-  const formatted = logs.map(log => ({
-    id: log.id,
-    action: log.action,
-    result: log.result,
-    reason: log.reason,
-    details: log.details,
-    orderId: log.order_id,
-    orderNo: log.order_no || '',
-    operator: log.operator_name || log.operator,
-    operatorRole: log.operator_role,
-    ip: log.ip_address,
-    createdAt: log.created_at,
-    remark: log.reason || log.details || '-',
-    canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
-      !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
-  }));
-
-  res.json({ code: 200, data: formatted });
 });
 
 module.exports = router;

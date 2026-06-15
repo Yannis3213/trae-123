@@ -147,7 +147,7 @@ async function loadReminders() {
 
 async function loadProcess() {
   try {
-    const res = await request.get('/audit/recent', { params: { limit: 10 } })
+    const res = await request.get('/orders/audit/recent', { params: { limit: 10, role: userStore.role } })
     if (res.code === 200) {
       recentProcess.value = res.data.slice(0, 6)
       alerts.value = res.data.filter(a => ['WARN', 'FAIL', 'PARTIAL'].includes(a.result)).slice(0, 5)
