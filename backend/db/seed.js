@@ -4,6 +4,10 @@ const bcrypt = require('bcryptjs');
 function seed() {
   console.log('开始初始化 seed 数据...');
 
+  db.prepare('DELETE FROM audit_trails').run();
+  db.prepare('DELETE FROM defect_orders').run();
+  db.prepare('DELETE FROM users').run();
+
   const users = [
     { username: 'zhujun', password: 'zhujun123', role: 'registrar', real_name: '朱骏' },
     { username: 'chenggong', password: 'chenggong123', role: 'auditor', real_name: '程功' },
@@ -11,7 +15,7 @@ function seed() {
   ];
 
   const insertUser = db.prepare(
-    'INSERT OR IGNORE INTO users (username, password, role, real_name) VALUES (?, ?, ?, ?)'
+    'INSERT INTO users (username, password, role, real_name) VALUES (?, ?, ?, ?)'
   );
 
   users.forEach(user => {
@@ -149,7 +153,7 @@ function seed() {
   ];
 
   const insertDefect = db.prepare(`
-    INSERT OR IGNORE INTO defect_orders 
+    INSERT INTO defect_orders 
     (defect_no, title, description, severity, module, status, current_handler, submitter, due_date, responsible_person, warning_level, audit_remark, archive_handler, archive_time, version)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);

@@ -50,6 +50,52 @@ function getRoleFilter(role) {
   }
 }
 
+const actionRoleMap = {
+  create: ['registrar'],
+  submit_review: ['registrar'],
+  process: ['auditor'],
+  archive: ['reviewer'],
+  audit: ['auditor'],
+  batch_submit: ['registrar'],
+  batch_process: ['auditor'],
+  batch_archive: ['reviewer'],
+  batch_audit: ['auditor']
+};
+
+const actionNameMap = {
+  create: '创建',
+  submit_review: '提交审核',
+  process: '办理',
+  archive: '归档',
+  audit: '审核',
+  batch_submit: '批量提交',
+  batch_process: '批量办理',
+  batch_archive: '批量归档',
+  batch_audit: '批量审核'
+};
+
+function validateOperatorPermission(operator, actionType) {
+  if (!operator) {
+    return { valid: false, message: '缺少操作人信息' };
+  }
+  
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(operator);
+  
+  if (!user) {
+    return { valid: false, message: '操作人不存在' };
+  }
+  
+  const allowedRoles = actionRoleMap[actionType];
+  if (!allowedRoles || !allowedRoles.includes(user.role)) {
+    return { 
+      valid: false, 
+      message: `${roleLabels[user.role]}无权执行${actionNameMap[actionType]}操作` 
+    };
+  }
+  
+  return { valid: true, user, role: user.role };
+}
+
 function formatDefect(defect) {
   return {
     ...defect,
@@ -179,7 +225,12 @@ app.get('/api/defects/:id', (req, res) => {
 });
 
 app.post('/api/defects', (req, res) => {
-  const { title, description, severity, module, due_date, responsible_person, submitter } = req.body;
+  const { title, description, severity, module, submitter, due_date, responsible_person } = req.body;
+
+  const permission = validateOperatorPermission(submitter, 'create');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
 
   if (!title || !severity || !submitter) {
     return res.status(400).json({ success: false, message: '必填项不能为空' });
@@ -223,6 +274,11 @@ app.post('/api/defects/:id/submit-review', (req, res) => {
   const { id } = req.params;
   const { operator, remark } = req.body;
 
+  const permission = validateOperatorPermission(operator, 'submit_review');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
+
   const defect = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
   
   if (!defect) {
@@ -259,13 +315,18 @@ app.post('/api/defects/:id/audit', (req, res) => {
   const { id } = req.params;
   const { operator, result: auditResult, remark } = req.body;
 
+  const permission = validateOperatorPermission(operator, 'audit');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
+
   const defect = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
   
   if (!defect) {
     return res.status(404).json({ success: false, message: '缺陷处理单不存在' });
   }
 
-  if (defect.status !== 'reviewing') {
+  if (defect.status !== 'reviewing' || defect.current_handler !== 'chenggong') {
     return res.status(400).json({ success: false, message: '当前状态不允许审核' });
   }
 
@@ -274,14 +335,14 @@ app.post('/api/defects/:id/audit', (req, res) => {
   if (auditResult === 'pass') {
     db.prepare(`
       UPDATE defect_orders 
-      SET status = 'completed', current_handler = 'mengxiang', version = ?, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
+      SET current_handler = 'mengxiang', version = ?, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
       WHERE id = ?
-    `).run(newVersion, remark || '修复验证通过', id);
+    `).run(newVersion, remark || '办理完成，提交复核归档', id);
 
     db.prepare(`
       INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
-      VALUES (?, '审核通过', 'reviewing', 'completed', ?, ?, ?)
-    `).run(id, operator, remark || '修复验证通过', newVersion);
+      VALUES (?, '审核通过（办理完成）', 'reviewing', 'reviewing', ?, ?, ?)
+    `).run(id, operator, remark || '办理完成，提交复核归档', newVersion);
   } else {
     db.prepare(`
       UPDATE defect_orders 
@@ -307,6 +368,11 @@ app.post('/api/defects/:id/audit', (req, res) => {
 app.post('/api/defects/:id/process', (req, res) => {
   const { id } = req.params;
   const { operator, result: processResult, remark } = req.body;
+
+  const permission = validateOperatorPermission(operator, 'process');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
 
   const defect = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
   
@@ -357,6 +423,11 @@ app.post('/api/defects/:id/archive', (req, res) => {
   const { id } = req.params;
   const { operator, result: archiveResult, remark } = req.body;
 
+  const permission = validateOperatorPermission(operator, 'archive');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
+
   const defect = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
   
   if (!defect) {
@@ -404,6 +475,11 @@ app.post('/api/defects/:id/archive', (req, res) => {
 
 app.post('/api/defects/batch-submit', (req, res) => {
   const { ids, operator } = req.body;
+
+  const permission = validateOperatorPermission(operator, 'batch_submit');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ success: false, message: '请选择要提交的缺陷处理单' });
@@ -461,6 +537,11 @@ app.post('/api/defects/batch-submit', (req, res) => {
 app.post('/api/defects/batch-audit', (req, res) => {
   const { ids, operator, result: auditResult, remark } = req.body;
 
+  const permission = validateOperatorPermission(operator, 'batch_audit');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
+
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ success: false, message: '请选择要审核的缺陷处理单' });
   }
@@ -468,22 +549,22 @@ app.post('/api/defects/batch-audit', (req, res) => {
   const placeholders = ids.map(() => '?').join(',');
   const defects = db.prepare(`
     SELECT * FROM defect_orders 
-    WHERE id IN (${placeholders}) AND status = 'reviewing'
+    WHERE id IN (${placeholders}) AND status = 'reviewing' AND current_handler = 'chenggong'
   `).all(...ids);
 
   let successCount = 0;
   let failCount = 0;
   const results = [];
 
-  const newStatus = auditResult === 'pass' ? 'completed' : 'pending_correction';
+  const newStatus = auditResult === 'pass' ? 'reviewing' : 'pending_correction';
   const newHandler = auditResult === 'pass' ? 'mengxiang' : 'zhujun';
-  const actionName = auditResult === 'pass' ? '批量审核通过' : '批量审核驳回';
-  const remarkText = remark || (auditResult === 'pass' ? '批量修复验证通过' : '批量驳回需补正');
+  const actionName = auditResult === 'pass' ? '批量审核通过（办理完成）' : '批量审核驳回';
+  const remarkText = remark || (auditResult === 'pass' ? '批量办理完成，提交复核归档' : '批量驳回需补正');
 
   const updateStmt = db.prepare(`
     UPDATE defect_orders 
     SET status = ?, current_handler = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
-    WHERE id = ? AND status = 'reviewing'
+    WHERE id = ? AND status = 'reviewing' AND current_handler = 'chenggong'
   `);
 
   const auditStmt = db.prepare(`
@@ -521,6 +602,11 @@ app.post('/api/defects/batch-audit', (req, res) => {
 
 app.post('/api/defects/batch-process', (req, res) => {
   const { ids, operator, result: processResult, remark } = req.body;
+
+  const permission = validateOperatorPermission(operator, 'batch_process');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ success: false, message: '请选择要办理的缺陷处理单' });
@@ -582,6 +668,11 @@ app.post('/api/defects/batch-process', (req, res) => {
 
 app.post('/api/defects/batch-archive', (req, res) => {
   const { ids, operator, result: archiveResult, remark } = req.body;
+
+  const permission = validateOperatorPermission(operator, 'batch_archive');
+  if (!permission.valid) {
+    return res.status(403).json({ success: false, message: permission.message });
+  }
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ success: false, message: '请选择要归档的缺陷处理单' });
