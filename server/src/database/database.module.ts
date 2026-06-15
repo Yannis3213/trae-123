@@ -77,7 +77,7 @@ function createTables(db: Database.Database) {
       id TEXT PRIMARY KEY,
       declaration_id TEXT NOT NULL REFERENCES declarations(id) ON DELETE CASCADE,
       reason TEXT NOT NULL,
-      category TEXT NOT NULL CHECK(category IN ('missing_attachment','curve_check_failed','timeout','status_conflict','other')),
+      category TEXT NOT NULL CHECK(category IN ('missing_attachment','curve_check_failed','timeout','status_conflict','review_return','processing_return','other')),
       recorded_by TEXT NOT NULL REFERENCES users(id),
       recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
     );

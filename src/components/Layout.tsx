@@ -49,7 +49,7 @@ export default function Layout() {
         deadline: createForm.deadline + ' 23:59:59',
       };
       if (createForm.required_attachments) {
-        data.required_attachments = JSON.stringify(createForm.required_attachments.split(',').map((s: string) => s.trim()).filter(Boolean));
+        data.required_attachments = createForm.required_attachments.split(',').map((s: string) => s.trim()).filter(Boolean);
       }
       await createDeclaration(data);
       setShowCreate(false);

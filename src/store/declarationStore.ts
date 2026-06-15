@@ -40,10 +40,10 @@ interface DeclarationState {
   setFilters: (filters: Partial<DeclarationState['filters']>) => void;
   fetchList: () => Promise<void>;
   fetchDetail: (id: number) => Promise<void>;
-  createDeclaration: (data: { serial_no: string; title: string; type: string; deadline: string; required_attachments?: string }) => Promise<Declaration>;
+  createDeclaration: (data: { serial_no: string; title: string; type: string; deadline: string; required_attachments?: string[] }) => Promise<Declaration>;
   changeStatus: (id: number, data: { toStatus: string; version: number; remark?: string; reason?: string }) => Promise<void>;
   batchProcess: (items: BatchItem[]) => Promise<BatchResult[]>;
-  batchOverdue: (items: { declarationId: number; version: number }[]) => Promise<BatchResult[]>;
+  batchOverdue: (items: { declarationId: number; version: number; toStatus: string }[]) => Promise<BatchResult[]>;
   addAttachment: (data: { declaration_id: number; file_name: string; file_type: string; file_size: number; category: string }) => Promise<void>;
   deleteAttachment: (id: number) => Promise<void>;
   fetchAudit: (declarationId: number) => Promise<void>;

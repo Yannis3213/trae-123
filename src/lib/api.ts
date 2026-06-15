@@ -149,7 +149,7 @@ export const declarationApi = {
     return request<Declaration[]>(`/declarations${qs ? `?${qs}` : ''}`);
   },
   detail: (id: number) => request<Declaration>(`/declarations/${id}`),
-  create: (data: { serial_no: string; title: string; type: string; deadline: string; required_attachments?: string }) =>
+  create: (data: { serial_no: string; title: string; type: string; deadline: string; required_attachments?: string[] }) =>
     request<Declaration>('/declarations', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -164,7 +164,7 @@ export const declarationApi = {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),
-  batchOverdue: (items: { declarationId: number; version: number }[]) =>
+  batchOverdue: (items: { declarationId: number; version: number; toStatus: string }[]) =>
     request<BatchResult[]>('/declarations/batch-overdue', {
       method: 'POST',
       body: JSON.stringify({ items }),

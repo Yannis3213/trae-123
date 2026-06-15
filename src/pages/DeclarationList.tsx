@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 
 const tabConfig: Record<string, { label: string; statuses: string[] }> = {
   registration: { label: '交易申报单登记', statuses: ['pending', 'returned'] },
-  processing: { label: '过程核验', statuses: ['transferred', 'processing'] },
+  processing: { label: '过程核验', statuses: ['transferred', 'processing', 'returned'] },
   review: { label: '复核归档', statuses: ['reviewed'] },
   archived: { label: '已归档', statuses: ['archived'] },
 };

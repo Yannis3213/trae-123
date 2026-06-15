@@ -72,7 +72,8 @@ export default function DeclarationDetail() {
       return;
     }
     try {
-      await changeStatus(declId as any, { toStatus: 'pending', version: d.version, reason: returnReason });
+      const targetStatus = d.status === 'reviewed' ? 'returned' : 'pending';
+      await changeStatus(declId as any, { toStatus: targetStatus, version: d.version, reason: returnReason });
       setShowReturnModal(false);
       setReturnReason('');
     } catch (e: any) {

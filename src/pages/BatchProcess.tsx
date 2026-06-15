@@ -8,7 +8,8 @@ import type { Declaration, BatchResult } from '@/lib/api';
 
 const processingActions = [
   { value: 'archived', label: '批量归档', statuses: ['reviewed'] },
-  { value: 'pending', label: '批量退回补正', statuses: ['processing', 'reviewed'] },
+  { value: 'returned', label: '批量复核退回', statuses: ['reviewed'] },
+  { value: 'pending', label: '批量退回补正', statuses: ['processing'] },
   { value: 'transferred', label: '批量认领', statuses: ['pending'] },
 ];
 
@@ -76,14 +77,27 @@ export default function BatchProcess() {
       return;
     }
 
+    if (action === 'returned' && !reason.trim()) {
+      addToast('error', '复核退回需填写原因');
+      return;
+    }
+
     setProcessing(true);
     try {
       if (mode === 'overdue') {
+        const nextStatusMap: Record<string, string> = {
+          pending: 'transferred',
+          transferred: 'processing',
+          processing: 'reviewed',
+          reviewed: 'archived',
+          returned: 'processing',
+        };
         const items = filteredList
           .filter((d) => selected.has(d.id))
           .map((d) => ({
             declarationId: d.id,
             version: d.version,
+            toStatus: nextStatusMap[d.status] || d.status,
           }));
         const res = await batchOverdue(items);
         handleBatchResults(res, filteredList);
@@ -94,7 +108,7 @@ export default function BatchProcess() {
             declarationId: d.id,
             toStatus: action,
             version: d.version,
-            ...(action === 'pending' ? { reason } : {}),
+            ...((action === 'pending' || action === 'returned') ? { reason } : {}),
           }));
         const res = await batchProcess(items as any);
         handleBatchResults(res, filteredList);
