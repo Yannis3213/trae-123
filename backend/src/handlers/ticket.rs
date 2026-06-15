@@ -1,5 +1,5 @@
 use actix_web::{web, HttpResponse};
-use sqlx::{SqlitePool, Row};
+use sqlx::SqlitePool;
 use uuid::Uuid;
 use chrono::Utc;
 use serde::Deserialize;
