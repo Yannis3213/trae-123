@@ -4,6 +4,95 @@ import { batchApi } from '../services/api';
 import type { BatchImportItem, BatchImportResponse } from '../types/batch';
 import Button from '../components/Button';
 
+const parseCSV = (text: string): BatchImportItem[] => {
+  const lines = text.split('\n').filter(l => l.trim());
+  if (lines.length < 2) return [];
+
+  const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+  const items: BatchImportItem[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const values = lines[i].split(',');
+    const obj: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      obj[h] = values[idx]?.trim() || '';
+    });
+
+    const quantity = Number(obj.quantity || obj.qty || 0);
+
+    const item: BatchImportItem = {
+      title: obj.title || '',
+      sku: obj.sku || obj.sku_code || '',
+      quantity: isNaN(quantity) ? 0 : quantity,
+      reason: obj.reason || '',
+      source_type: obj.source_type || obj.sourcetype || 'inventory_check',
+      batch_no: obj.batch_no || obj.batchno || undefined,
+      offline_ledger: obj.offline_ledger || obj.offledger || undefined,
+      description: obj.description || obj.desc || undefined,
+      order_no: obj.order_no || obj.orderno || undefined,
+    };
+
+    if (item.title && item.sku) {
+      items.push(item);
+    }
+  }
+
+  return items;
+};
+
+const parseJSON = (text: string): BatchImportItem[] => {
+  try {
+    const data = JSON.parse(text);
+    if (Array.isArray(data)) {
+      return data.map(item => ({
+        title: item.title || '',
+        sku: item.sku || '',
+        quantity: Number(item.quantity || 0),
+        reason: item.reason || '',
+        source_type: item.source_type || 'inventory_check',
+        batch_no: item.batch_no || undefined,
+        offline_ledger: item.offline_ledger || undefined,
+        description: item.description || undefined,
+        order_no: item.order_no || undefined,
+      }));
+    }
+    if (data.items && Array.isArray(data.items)) {
+      return data.items.map((item: any) => ({
+        title: item.title || '',
+        sku: item.sku || '',
+        quantity: Number(item.quantity || 0),
+        reason: item.reason || '',
+        source_type: item.source_type || 'inventory_check',
+        batch_no: item.batch_no || undefined,
+        offline_ledger: item.offline_ledger || undefined,
+        description: item.description || undefined,
+        order_no: item.order_no || undefined,
+      }));
+    }
+    return [];
+  } catch (e) {
+    console.error('JSON 解析失败:', e);
+    return [];
+  }
+};
+
+const parseFile = async (file: File): Promise<BatchImportItem[]> => {
+  const text = await file.text();
+  const fileName = file.name.toLowerCase();
+
+  if (fileName.endsWith('.csv')) {
+    return parseCSV(text);
+  } else if (fileName.endsWith('.json')) {
+    return parseJSON(text);
+  }
+
+  try {
+    return parseJSON(text);
+  } catch {
+    return parseCSV(text);
+  }
+};
+
 const BatchImport: Component = () => {
   const navigate = useNavigate();
   const [file, setFile] = createSignal<File | null>(null);
@@ -11,21 +100,43 @@ const BatchImport: Component = () => {
   const [dragOver, setDragOver] = createSignal(false);
   const [importResult, setImportResult] = createSignal<BatchImportResponse | null>(null);
   const [importMode, setImportMode] = createSignal<'file' | 'demo'>('file');
+  const [parsedCount, setParsedCount] = createSignal<number>(0);
+  const [parsedItems, setParsedItems] = createSignal<BatchImportItem[]>([]);
 
-  const handleFileChange = (e: Event) => {
+  const handleFileChange = async (e: Event) => {
     const target = e.target as HTMLInputElement;
     const selectedFile = target.files?.[0];
     if (selectedFile) {
       setFile(selectedFile);
+      try {
+        const items = await parseFile(selectedFile);
+        setParsedItems(items);
+        setParsedCount(items.length);
+      } catch (err) {
+        console.error('文件解析失败:', err);
+        alert('文件解析失败：' + err);
+        setParsedItems([]);
+        setParsedCount(0);
+      }
     }
   };
 
-  const handleDrop = (e: DragEvent) => {
+  const handleDrop = async (e: DragEvent) => {
     e.preventDefault();
     setDragOver(false);
     const droppedFile = e.dataTransfer?.files[0];
     if (droppedFile) {
       setFile(droppedFile);
+      try {
+        const items = await parseFile(droppedFile);
+        setParsedItems(items);
+        setParsedCount(items.length);
+      } catch (err) {
+        console.error('文件解析失败:', err);
+        alert('文件解析失败：' + err);
+        setParsedItems([]);
+        setParsedCount(0);
+      }
     }
   };
 
@@ -87,9 +198,14 @@ const BatchImport: Component = () => {
   const handleImportFile = async () => {
     if (!file()) return;
 
+    const items = parsedItems();
+    if (items.length === 0) {
+      alert('未能从文件中解析出有效数据，请检查文件格式');
+      return;
+    }
+
     setImporting(true);
     try {
-      const items = generateDemoData();
       const result = await batchApi.import({
         file_name: file()!.name,
         source: 'file',
@@ -106,6 +222,8 @@ const BatchImport: Component = () => {
   const resetForm = () => {
     setFile(null);
     setImportResult(null);
+    setParsedCount(0);
+    setParsedItems([]);
   };
 
   const viewResults = () => {
@@ -194,7 +312,7 @@ const BatchImport: Component = () => {
                     </div>
                     <div class="ml-3">
                       <p class="text-sm font-medium text-gray-900">{file()!.name}</p>
-                      <p class="text-xs text-gray-500">{(file()!.size / 1024).toFixed(2)} KB</p>
+                      <p class="text-xs text-gray-500">{(file()!.size / 1024).toFixed(2)} KB · 解析到 {parsedCount()} 条数据</p>
                     </div>
                   </div>
                   <button

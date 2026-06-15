@@ -93,12 +93,20 @@ type ImportBatch struct {
 }
 
 type ImportResult struct {
-	ID         uint   `gorm:"primaryKey" json:"id"`
-	BatchNo    string `gorm:"size:50;index" json:"batch_no"`
-	RowIndex   int    `json:"row_index"`
-	OrderNo    string `gorm:"size:50" json:"order_no"`
-	Success    bool   `json:"success"`
-	Message    string `gorm:"type:text" json:"message"`
+	ID            uint   `gorm:"primaryKey" json:"id"`
+	BatchNo       string `gorm:"size:50;index" json:"batch_no"`
+	RowIndex      int    `json:"row_index"`
+	OrderNo       string `gorm:"size:50" json:"order_no"`
+	Title         string `gorm:"size:200" json:"title"`
+	SKU           string `gorm:"size:100" json:"sku"`
+	Quantity      int    `json:"quantity"`
+	Reason        string `gorm:"type:text" json:"reason"`
+	SourceType    string `gorm:"size:50" json:"source_type"`
+	ItemBatchNo   string `gorm:"size:100" json:"item_batch_no"`
+	OfflineLedger string `gorm:"size:200" json:"offline_ledger"`
+	Description   string `gorm:"type:text" json:"description"`
+	Success       bool   `json:"success"`
+	Message       string `gorm:"type:text" json:"message"`
 }
 
 type LoginRequest struct {

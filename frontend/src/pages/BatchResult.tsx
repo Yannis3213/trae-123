@@ -1,7 +1,7 @@
 import { createSignal, createEffect, type Component, For, Show } from 'solid-js';
 import { useParams, useNavigate, A } from '@solidjs/router';
 import { batchApi } from '../services/api';
-import type { BatchResultsResponse, ImportResult } from '../types/batch';
+import type { BatchResultsResponse, ImportResult, BatchRetryResponse } from '../types/batch';
 import EmptyState from '../components/EmptyState';
 import Button from '../components/Button';
 import { formatDate } from '../utils/format';
@@ -68,7 +68,11 @@ const BatchResult: Component = () => {
 
     setRetrying(true);
     try {
-      alert('重试功能需要后端支持，当前为演示模式');
+      const retryResult: BatchRetryResponse = await batchApi.retry(batchNo());
+      await loadData();
+      alert(`重试完成：成功 ${retryResult.success_count} 条，失败 ${retryResult.fail_count} 条`);
+    } catch (err) {
+      alert('重试失败：' + err);
     } finally {
       setRetrying(false);
     }

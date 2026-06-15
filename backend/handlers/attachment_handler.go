@@ -19,7 +19,7 @@ import (
 func GetAttachments(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
-		utils.Error(c, utils.ErrCodeBadRequest, "无效的订单ID")
+		utils.Error(c, utils.ErrCodeBadRequest, "请求参数错误：无效的订单ID")
 		return
 	}
 
@@ -32,20 +32,20 @@ func GetAttachments(c *gin.Context) {
 func UploadAttachment(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
-		utils.Error(c, utils.ErrCodeBadRequest, "无效的订单ID")
+		utils.Error(c, utils.ErrCodeBadRequest, "请求参数错误：无效的订单ID")
 		return
 	}
 
 	var order models.AdjustmentOrder
 	result := database.DB.First(&order, id)
 	if result.Error != nil {
-		utils.Error(c, utils.ErrCodeNotFound, "订单不存在")
+		utils.Error(c, utils.ErrCodeNotFound, "资源不存在：订单不存在")
 		return
 	}
 
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		utils.Error(c, utils.ErrCodeBadRequest, "请选择要上传的文件")
+		utils.Error(c, utils.ErrCodeBadRequest, "请求参数错误：请选择要上传的文件")
 		return
 	}
 	defer file.Close()
@@ -57,7 +57,7 @@ func UploadAttachment(c *gin.Context) {
 
 	uploadDir := "./uploads"
 	if err := os.MkdirAll(uploadDir, 0755); err != nil {
-		utils.Error(c, utils.ErrCodeInternal, "创建上传目录失败")
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：创建上传目录失败")
 		return
 	}
 
@@ -67,13 +67,13 @@ func UploadAttachment(c *gin.Context) {
 
 	out, err := os.Create(filePath)
 	if err != nil {
-		utils.Error(c, utils.ErrCodeInternal, "保存文件失败")
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：保存文件失败")
 		return
 	}
 	defer out.Close()
 
 	if _, err := io.Copy(out, file); err != nil {
-		utils.Error(c, utils.ErrCodeInternal, "保存文件失败")
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：保存文件失败")
 		return
 	}
 
@@ -81,6 +81,12 @@ func UploadAttachment(c *gin.Context) {
 
 	username, _ := c.Get("username")
 	role, _ := c.Get("role")
+
+	tx := database.DB.Begin()
+	if tx.Error != nil {
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：启动事务失败")
+		return
+	}
 
 	attachment := models.Attachment{
 		OrderID:      uint(id),
@@ -92,8 +98,9 @@ func UploadAttachment(c *gin.Context) {
 		EvidenceType: evidenceType,
 	}
 
-	if err := database.DB.Create(&attachment).Error; err != nil {
-		utils.Error(c, utils.ErrCodeInternal, "上传附件失败")
+	if err := tx.Create(&attachment).Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：上传附件失败")
 		return
 	}
 
@@ -102,11 +109,21 @@ func UploadAttachment(c *gin.Context) {
 		Action:       "上传附件",
 		Operator:     username.(string),
 		OperatorRole: role.(string),
-		Detail:       "上传附件: " + header.Filename,
+		Detail:       "上传附件: " + header.Filename + "，证据类型: " + evidenceType,
 		IP:           c.ClientIP(),
 		CreatedAt:    time.Now(),
 	}
-	database.DB.Create(&auditLog)
+	if err := tx.Create(&auditLog).Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：记录审计日志失败")
+		return
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：提交事务失败")
+		return
+	}
 
 	utils.Success(c, attachment)
 }
@@ -114,26 +131,55 @@ func UploadAttachment(c *gin.Context) {
 func DeleteAttachment(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
-		utils.Error(c, utils.ErrCodeBadRequest, "无效的附件ID")
+		utils.Error(c, utils.ErrCodeBadRequest, "请求参数错误：无效的附件ID")
 		return
 	}
 
 	var attachment models.Attachment
 	result := database.DB.First(&attachment, id)
 	if result.Error != nil {
-		utils.Error(c, utils.ErrCodeNotFound, "附件不存在")
+		utils.Error(c, utils.ErrCodeNotFound, "资源不存在：附件不存在")
 		return
 	}
 
 	username, _ := c.Get("username")
+	role, _ := c.Get("role")
 
 	if attachment.UploadedBy != username.(string) {
-		utils.Error(c, utils.ErrCodePermission, "无权删除此附件")
+		utils.Error(c, utils.ErrCodePermission, "权限异常：无权删除此附件")
 		return
 	}
 
-	if err := database.DB.Delete(&attachment).Error; err != nil {
-		utils.Error(c, utils.ErrCodeInternal, "删除附件失败")
+	tx := database.DB.Begin()
+	if tx.Error != nil {
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：启动事务失败")
+		return
+	}
+
+	if err := tx.Delete(&attachment).Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：删除附件失败")
+		return
+	}
+
+	auditLog := models.AuditLog{
+		OrderID:      attachment.OrderID,
+		Action:       "删除附件",
+		Operator:     username.(string),
+		OperatorRole: role.(string),
+		Detail:       "删除附件: " + attachment.FileName,
+		IP:           c.ClientIP(),
+		CreatedAt:    time.Now(),
+	}
+	if err := tx.Create(&auditLog).Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：记录审计日志失败")
+		return
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：提交事务失败")
 		return
 	}
 

@@ -53,6 +53,7 @@ func main() {
 			{
 				batch.POST("/import", middleware.RoleMiddleware(config.RoleWarehouseKeeper), handlers.BatchImport)
 				batch.POST("/process", handlers.BatchProcess)
+				batch.POST("/:batch_no/retry", middleware.RoleMiddleware(config.RoleWarehouseKeeper), handlers.BatchRetry)
 				batch.GET("/:batch_no/results", handlers.GetBatchResults)
 			}
 		}

@@ -95,7 +95,7 @@ const OrderForm: Component = () => {
         sku: sku(),
         quantity: Number(quantity()),
         reason: reason(),
-        source_type: sourceType,
+        source_type: sourceType(),
         batch_no: batchNo() || null,
         offline_ledger: offlineLedger() || null,
       };
@@ -131,7 +131,7 @@ const OrderForm: Component = () => {
         sku: sku(),
         quantity: Number(quantity()),
         reason: reason(),
-        source_type: sourceType,
+        source_type: sourceType(),
         batch_no: batchNo() || null,
         offline_ledger: offlineLedger() || null,
       };

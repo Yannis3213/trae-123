@@ -16,6 +16,7 @@ import type {
   BatchProcessRequest,
   BatchProcessResult,
   BatchResultsResponse,
+  BatchRetryResponse,
   DashboardStats,
 } from '../types/batch';
 
@@ -132,6 +133,9 @@ export const batchApi = {
 
   getResults: (batchNo: string): Promise<BatchResultsResponse> =>
     api.get(`/batch/${batchNo}/results`),
+
+  retry: (batchNo: string): Promise<BatchRetryResponse> =>
+    api.post(`/batch/${batchNo}/retry`),
 };
 
 export const dashboardApi = {

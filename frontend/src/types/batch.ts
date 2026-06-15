@@ -67,6 +67,13 @@ export interface BatchResultsResponse {
   results: ImportResult[];
 }
 
+export interface BatchRetryResponse {
+  batch_no: string;
+  total_count: number;
+  success_count: number;
+  fail_count: number;
+}
+
 export interface DashboardStats {
   total_count: number;
   draft_count: number;
