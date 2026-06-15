@@ -1,0 +1,27 @@
+[package]
+name = "complaint-service"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+actix-web = "4.4"
+actix-cors = "0.7"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "sqlite", "chrono"] }
+chrono = { version = "0.4", features = ["serde"] }
+jsonwebtoken = "9.2"
+bcrypt = "0.15"
+tokio = { version = "1.35", features = ["full"] }
+uuid = { version = "1.6", features = ["v4", "serde"] }
+anyhow = "1.0"
+thiserror = "1.0"
+env_logger = "0.10"
+log = "0.4"
+actix-multipart = "0.6"
+futures-util = "0.3"
+
+[dev-dependencies]
+
+[profile.release]
+opt-level = 3
