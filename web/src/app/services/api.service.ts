@@ -69,6 +69,12 @@ export class ApiService {
     );
   }
 
+  completeMaterials(id: number, req: UpdateRecordRequest): Observable<MeterReadingRecord> {
+    return this.http.post<ApiResponse<MeterReadingRecord>>(`${this.baseUrl}/records/${id}/complete-materials`, req, { headers: this.getHeaders() }).pipe(
+      map(res => { if (!res.success || !res.data) throw new Error(res.error || '补齐材料失败'); return res.data; })
+    );
+  }
+
   batchProcess(req: BatchProcessRequest): Observable<BatchProcessResponse> {
     return this.http.post<ApiResponse<BatchProcessResponse>>(`${this.baseUrl}/records/batch-process`, req, { headers: this.getHeaders() }).pipe(
       map(res => { if (!res.success || !res.data) throw new Error(res.error || '批量处理失败'); return res.data; })

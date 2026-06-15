@@ -187,6 +187,7 @@ pub struct StatsOverview {
 pub struct DueWarningItem {
     pub record: MeterReadingRecord,
     pub due_status: String,
+    pub handler_name: String,
 }
 
 #[derive(Debug, Deserialize)]

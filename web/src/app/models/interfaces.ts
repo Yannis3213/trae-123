@@ -156,6 +156,7 @@ export interface StatsOverview {
 export interface DueWarningItem {
   record: MeterReadingRecord;
   due_status: string;
+  handler_name: string;
 }
 
 export interface ApiResponse<T> {

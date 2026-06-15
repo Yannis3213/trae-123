@@ -26,6 +26,7 @@ pub fn build_router(db: Db) -> Router {
         .route("/api/records/:id", get(get_record).put(update_record))
         .route("/api/records/:id/process", post(process_record))
         .route("/api/records/:id/return", post(return_record_handler))
+        .route("/api/records/:id/complete-materials", post(complete_materials_handler))
         .route("/api/records/batch-process", post(batch_process))
         .route("/api/records/:id/attachments", get(get_attachments).post(add_attachment))
         .route("/api/records/:id/processing-records", get(get_processing_records))
@@ -188,6 +189,26 @@ async fn return_record_handler(
         Err(_) => return Json(models::ApiResponse::err("数据库锁定")),
     };
     match crate::db::return_record(&conn, id, &req, &user) {
+        Ok(record) => Json(models::ApiResponse::ok(record)),
+        Err(e) => Json(models::ApiResponse::err(e)),
+    }
+}
+
+async fn complete_materials_handler(
+    State(db): State<Db>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(req): Json<models::UpdateRecordRequest>,
+) -> Json<models::ApiResponse<models::MeterReadingRecord>> {
+    let user = match get_current_user(&headers, &db) {
+        Ok(u) => u,
+        Err(e) => return Json(models::ApiResponse::err(e)),
+    };
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(_) => return Json(models::ApiResponse::err("数据库锁定")),
+    };
+    match crate::db::complete_materials(&conn, id, &req, &user) {
         Ok(record) => Json(models::ApiResponse::ok(record)),
         Err(e) => Json(models::ApiResponse::err(e)),
     }

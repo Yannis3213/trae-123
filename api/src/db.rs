@@ -311,11 +311,33 @@ pub fn process_record(conn: &Connection, id: i64, req: &models::ProcessRecordReq
         return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
     }
 
-    let next_status = match (existing.status.as_str(), user.role.as_str()) {
-        ("pending_review", "supervisor") => "review_passed",
-        ("review_passed", "manager") => "synchronized",
+    let action = req.action.as_str();
+    if action == "complete_materials" {
+        let update_req = models::UpdateRecordRequest {
+            reading_value: None,
+            previous_reading: None,
+            reading_date: None,
+            reading_type: None,
+            due_date: None,
+            remark: req.remark.clone(),
+            has_all_materials: Some(true),
+            version: req.version,
+        };
+        return complete_materials(conn, id, &update_req, user);
+    }
+    if action == "return" {
+        let return_req = models::ReturnRecordRequest {
+            remark: req.remark.clone().unwrap_or("退回".to_string()),
+            version: req.version,
+        };
+        return return_record(conn, id, &return_req, user);
+    }
+
+    let next_status = match (action, existing.status.as_str(), user.role.as_str()) {
+        ("approve", "pending_review", "supervisor") => "review_passed",
+        ("sync", "review_passed", "manager") => "synchronized",
         _ => return Err(format!(
-            "越权操作：{}角色无法将状态从{}推进", user.role, existing.status
+            "越权操作：{}角色无法将状态从{}通过{}动作推进", user.role, existing.status, action
         )),
     };
 
@@ -346,8 +368,12 @@ pub fn process_record(conn: &Connection, id: i64, req: &models::ProcessRecordReq
         return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
     }
 
-    let action = format!("推进至{}", next_status);
-    add_processing_record(conn, id, &action, &existing.status, next_status, user, remark)?;
+    let action_label = match action {
+        "approve" => "审核通过",
+        "sync" => "同步归档",
+        _ => action,
+    };
+    add_processing_record(conn, id, action_label, &existing.status, next_status, user, remark)?;
 
     get_record_by_id(conn, id)?.ok_or("Failed to retrieve processed record".into())
 }
@@ -365,11 +391,12 @@ pub fn return_record(conn: &Connection, id: i64, req: &models::ReturnRecordReque
     }
 
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let window_staff_id = get_first_window_staff_id(conn).unwrap_or(1);
 
     conn.execute(
         "UPDATE meter_reading_records SET status='returned', version=version+1, handler_role='window_staff', \
-         updated_at=?1 WHERE id=?2 AND version=?3",
-        rusqlite::params![now, id, req.version],
+         handler_id=?1, updated_at=?2 WHERE id=?3 AND version=?4",
+        rusqlite::params![window_staff_id, now, id, req.version],
     ).map_err(|e| e.to_string())?;
 
     if conn.changes() == 0 {
@@ -380,6 +407,47 @@ pub fn return_record(conn: &Connection, id: i64, req: &models::ReturnRecordReque
     add_exception_reason(conn, id, &format!("退回补正：{}", req.remark), user)?;
 
     get_record_by_id(conn, id)?.ok_or("Failed to retrieve returned record".into())
+}
+
+fn get_first_window_staff_id(conn: &Connection) -> Result<i64, String> {
+    let id: Option<i64> = conn.query_row(
+        "SELECT id FROM users WHERE role='window_staff' LIMIT 1",
+        [],
+        |row| row.get(0),
+    ).ok();
+    Ok(id.unwrap_or(1))
+}
+
+pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecordRequest, user: &models::User) -> Result<models::MeterReadingRecord, String> {
+    let existing = get_record_by_id(conn, id)?.ok_or("记录不存在")?;
+    if existing.version != req.version {
+        return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
+    }
+    if existing.status == "synchronized" {
+        return Err("已同步的记录不允许修改材料状态".into());
+    }
+    if user.role != "window_staff" {
+        return Err("仅窗口人员可补齐材料".into());
+    }
+    if existing.has_all_materials {
+        return Err("材料已齐全，无需重复操作".into());
+    }
+
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let remark = req.remark.as_deref().unwrap_or("");
+
+    conn.execute(
+        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, remark=?1, updated_at=?2 WHERE id=?3 AND version=?4",
+        rusqlite::params![remark, now, id, req.version],
+    ).map_err(|e| e.to_string())?;
+
+    if conn.changes() == 0 {
+        return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
+    }
+
+    add_processing_record(conn, id, "complete_materials", &existing.status, &existing.status, user, "补齐材料")?;
+
+    get_record_by_id(conn, id)?.ok_or("Failed to retrieve updated record".into())
 }
 
 pub fn add_processing_record(conn: &Connection, record_id: i64, action: &str, from_status: &str, to_status: &str, user: &models::User, remark: &str) -> Result<(), String> {
@@ -542,23 +610,54 @@ pub fn get_stats_overview(conn: &Connection) -> Result<models::StatsOverview, St
 }
 
 pub fn get_due_warnings(conn: &Connection) -> Result<Vec<models::DueWarningItem>, String> {
-    let records = list_records(conn, &models::RecordListQuery {
-        status: None, role: None, due_status: None, keyword: None,
-    })?;
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let soon = (chrono::Local::now() + chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
 
-    let items: Vec<models::DueWarningItem> = records.into_iter().filter_map(|r| {
-        if r.status == "synchronized" { return None; }
-        let due_status = if r.due_date < today {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, m.meter_code, m.customer_name, m.customer_address, m.reading_value, \
+         m.previous_reading, m.water_usage, m.reading_date, m.reading_type, m.status, m.version, \
+         m.handler_id, m.handler_role, m.due_date, m.has_all_materials, m.remark, m.created_at, \
+         m.updated_at, COALESCE(u.display_name, '未指派') as handler_name \
+         FROM meter_reading_records m \
+         LEFT JOIN users u ON m.handler_id = u.id \
+         WHERE m.status != 'synchronized' \
+         ORDER BY m.due_date ASC, m.status ASC"
+    ).map_err(|e| e.to_string())?;
+
+    let items = stmt.query_map([], |row| {
+        let record = models::MeterReadingRecord {
+            id: row.get(0)?,
+            meter_code: row.get(1)?,
+            customer_name: row.get(2)?,
+            customer_address: row.get(3)?,
+            reading_value: row.get(4)?,
+            previous_reading: row.get(5)?,
+            water_usage: row.get(6)?,
+            reading_date: row.get(7)?,
+            reading_type: row.get(8)?,
+            status: row.get(9)?,
+            version: row.get(10)?,
+            handler_id: row.get(11)?,
+            handler_role: row.get(12)?,
+            due_date: row.get(13)?,
+            has_all_materials: row.get::<_, i64>(14)? != 0,
+            remark: row.get(15)?,
+            created_at: row.get(16)?,
+            updated_at: row.get(17)?,
+        };
+        let handler_name: String = row.get(18)?;
+        let due_date: String = row.get(13)?;
+        let due_status = if due_date < today {
             "overdue".to_string()
-        } else if r.due_date <= soon {
+        } else if due_date <= soon {
             "due_soon".to_string()
         } else {
             "normal".to_string()
         };
-        Some(models::DueWarningItem { record: r, due_status })
-    }).collect();
+        Ok(models::DueWarningItem { record, due_status, handler_name })
+    }).map_err(|e| e.to_string())?
+    .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+
     Ok(items)
 }
 

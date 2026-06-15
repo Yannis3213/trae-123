@@ -194,8 +194,12 @@ export class RegistrationComponent implements OnInit {
   onDetailRefresh() { this.detailRecord = null; this.loadRecords(); this.loadStats(); }
 
   completeMaterials(r: MeterReadingRecord) {
-    this.api.updateRecord(r.id, { version: r.version, has_all_materials: true }).subscribe({
-      next: () => { this.loadRecords(); this.loadStats(); },
+    this.api.completeMaterials(r.id, { version: r.version, has_all_materials: true }).subscribe({
+      next: (updated) => {
+        const idx = this.records.findIndex(x => x.id === r.id);
+        if (idx >= 0) this.records[idx] = updated;
+        this.loadStats();
+      },
       error: (e) => { alert(e.message || '操作失败'); }
     });
   }
@@ -206,7 +210,19 @@ export class RegistrationComponent implements OnInit {
       action: 'complete_materials',
       remark: '批量补齐材料'
     }).subscribe({
-      next: (res) => { this.batchResult = res; this.selectedIds = []; this.loadRecords(); this.loadStats(); },
+      next: (res) => {
+        this.batchResult = res;
+        res.results.forEach(r => {
+          if (r.success) {
+            const idx = this.records.findIndex(x => x.id === r.record_id);
+            if (idx >= 0) {
+              this.records[idx] = { ...this.records[idx], has_all_materials: true, version: this.records[idx].version + 1 };
+            }
+          }
+        });
+        this.selectedIds = [];
+        this.loadStats();
+      },
       error: (e) => { alert(e.message || '批量处理失败'); }
     });
   }
