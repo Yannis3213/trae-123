@@ -373,6 +373,7 @@ func ListQuotes(c echo.Context) error {
 	var quotes []models.RepairQuote
 	offset := (page - 1) * pageSize
 	if err := db.Preload("Creator").Preload("Handler").Preload("Attachments").
+		Preload("AbnormalReasons").Preload("ImportBatch").
 		Order("created_at DESC").
 		Offset(offset).Limit(pageSize).
 		Find(&quotes).Error; err != nil {

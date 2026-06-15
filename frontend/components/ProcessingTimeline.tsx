@@ -137,6 +137,22 @@ export default function ProcessingTimeline({ records }: { records: ProcessingRec
                       {record.evidence_check_result}
                     </div>
                   )}
+
+                  {record.diff_fields && record.diff_fields.length > 0 && (
+                    <div className="mt-2 text-sm bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
+                      <div className="font-medium text-amber-700 mb-1">差异字段：</div>
+                      <div className="flex flex-wrap gap-1">
+                        {record.diff_fields.map((field) => (
+                          <span
+                            key={field}
+                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-700 rounded-full"
+                          >
+                            {field}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )

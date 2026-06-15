@@ -32,7 +32,7 @@ import dayjs from 'dayjs'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import Layout from '@/components/Layout'
 import ProcessingTimeline from '@/components/ProcessingTimeline'
-import { STATUS_LABELS, STATUS_COLORS } from '@/components/QuoteCard'
+import { getDisplayStatus, getDisplayStatusColor, ABNORMAL_TYPE_LABELS } from '@/components/QuoteCard'
 import { quotesApi } from '@/lib/api'
 import { useAuthStore, getRoleLabel } from '@/lib/auth'
 import type { RepairQuote, AttachmentType, ProcessingRecord, AuditNote, QuoteStatus } from '@/types'
@@ -311,9 +311,9 @@ export default function QuoteDetailPage() {
                 <div className="flex items-center gap-3">
                   <h1 className="text-xl font-bold text-gray-900">{quote.quote_no}</h1>
                   <span
-                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${STATUS_COLORS[quote.status]}`}
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getDisplayStatusColor(quote.status)}`}
                   >
-                    {STATUS_LABELS[quote.status]}
+                    {getDisplayStatus(quote.status)}
                   </span>
                   {quote.is_overdue && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
@@ -410,7 +410,7 @@ export default function QuoteDetailPage() {
                   <div className="text-sm text-gray-900">{quote.fault_desc}</div>
                 </div>
 
-                {(quote.import_batch?.batch_no || quote.import_batch_no || quote.data_source === 'import' || quote.offline_ledger_no) && (
+                {(quote.import_batch?.batch_no || quote.import_batch_no || quote.data_source === 'import' || quote.offline_ledger_no || (quote.abnormal_reasons && quote.abnormal_reasons.length > 0)) && (
                   <div className="mt-4 pt-4 border-t border-gray-100">
                     <div className="text-sm font-medium text-gray-900 mb-3">导入信息</div>
                     <div className="grid grid-cols-2 gap-4">
@@ -450,6 +450,50 @@ export default function QuoteDetailPage() {
                         />
                       )}
                     </div>
+
+                    {quote.abnormal_reasons && quote.abnormal_reasons.length > 0 && (
+                      <div className="mt-4 pt-4 border-t border-gray-100">
+                        <div className="flex items-center gap-2 mb-3">
+                          <AlertTriangle className="w-4 h-4 text-red-500" />
+                          <span className="text-sm font-medium text-gray-900">异常原因</span>
+                        </div>
+                        <div className="space-y-2">
+                          {quote.abnormal_reasons.map((reason) => (
+                            <div
+                              key={reason.id}
+                              className={`p-3 rounded-lg border ${
+                                reason.resolved
+                                  ? 'bg-green-50 border-green-200'
+                                  : 'bg-red-50 border-red-200'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="flex-1">
+                                  <div className="flex items-center gap-2 mb-1">
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700">
+                                      {ABNORMAL_TYPE_LABELS[reason.type] || reason.type}
+                                    </span>
+                                    <span
+                                      className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${
+                                        reason.resolved
+                                          ? 'bg-green-100 text-green-700'
+                                          : 'bg-orange-100 text-orange-700'
+                                      }`}
+                                    >
+                                      {reason.resolved ? '已解决' : '未解决'}
+                                    </span>
+                                  </div>
+                                  <div className="text-sm text-gray-700">{reason.description}</div>
+                                </div>
+                                <div className="text-xs text-gray-400 flex-shrink-0">
+                                  {dayjs(reason.created_at).format('MM-DD HH:mm')}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -571,22 +615,34 @@ export default function QuoteDetailPage() {
                       暂无审计备注
                     </div>
                   ) : (
-                    auditNotes.map((note) => (
-                      <div key={note.id} className="flex gap-3">
-                        <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                          <User className="w-4 h-4 text-blue-600" />
-                        </div>
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-gray-900">{note.operator_name}</span>
-                            <span className="text-xs text-gray-400">
-                              {dayjs(note.created_at).format('YYYY-MM-DD HH:mm')}
-                            </span>
+                    auditNotes.map((note) => {
+                      const isImportConflict = note.content.includes('导入失败') ||
+                        note.content.includes('重复导入') ||
+                        note.content.includes('导入冲突') ||
+                        note.content.includes('重复')
+
+                      return (
+                        <div key={note.id} className="flex gap-3">
+                          <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+                            <User className="w-4 h-4 text-blue-600" />
                           </div>
-                          <p className="text-sm text-gray-600 mt-1">{note.content}</p>
+                          <div className="flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-medium text-gray-900">{note.operator_name}</span>
+                              <span className="text-xs text-gray-400">
+                                {dayjs(note.created_at).format('YYYY-MM-DD HH:mm')}
+                              </span>
+                              {isImportConflict && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700">
+                                  导入冲突
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-sm text-gray-600 mt-1">{note.content}</p>
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      )
+                    })
                   )}
                 </div>
               </div>
@@ -596,12 +652,17 @@ export default function QuoteDetailPage() {
               <div className="bg-white rounded-xl border border-gray-200 p-6">
                 <h2 className="text-lg font-semibold text-gray-900 mb-4">处理流程</h2>
                 <div className="space-y-3">
-                  {['pending_review', 'audited', 'completed', 'archived'].map((s, idx) => {
-                    const statusOrder = ['pending_review', 'returned', 'audited', 'completed', 'archived']
-                    const currentIdx = statusOrder.indexOf(quote.status)
-                    const stepIdx = statusOrder.indexOf(s)
-                    const isDone = stepIdx <= currentIdx
-                    const isCurrent = stepIdx === currentIdx
+                  {(['pending_review', 'returned', 'completed_group'] as const).map((s, idx) => {
+                    const isCompletedGroup = s === 'completed_group'
+                    const actualStatuses: QuoteStatus[] = isCompletedGroup ? ['audited', 'completed', 'archived'] : [s as QuoteStatus]
+                    const isCurrent = isCompletedGroup
+                      ? actualStatuses.includes(quote.status)
+                      : quote.status === s
+                    const isDone = isCompletedGroup
+                      ? actualStatuses.includes(quote.status)
+                      : (['pending_review', 'returned', 'audited', 'completed', 'archived'].indexOf(quote.status) >=
+                         ['pending_review', 'returned', 'audited', 'completed', 'archived'].indexOf(s as QuoteStatus))
+                    const displayLabel = isCompletedGroup ? '签收完成' : getDisplayStatus(s as QuoteStatus)
 
                     return (
                       <div key={s} className="flex items-center gap-3">
@@ -630,7 +691,7 @@ export default function QuoteDetailPage() {
                                 : 'text-gray-400'
                             }`}
                           >
-                            {STATUS_LABELS[s as keyof typeof STATUS_LABELS]}
+                            {displayLabel}
                           </div>
                         </div>
                       </div>

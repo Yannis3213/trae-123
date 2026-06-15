@@ -95,6 +95,7 @@ export interface ProcessingRecord {
   return_opinion: string
   previous_handler_result: string
   evidence_check_result: string
+  diff_fields?: string[]
   created_at: string
   operator?: User | null
 }

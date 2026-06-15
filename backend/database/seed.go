@@ -231,6 +231,205 @@ func Seed() error {
 		}
 	}
 
+	batchNo2 := "IMP2024060002"
+	var importBatch2 models.ImportBatch
+	if err := DB.Where("batch_no = ?", batchNo2).First(&importBatch2).Error; err != nil {
+		importBatch2 = models.ImportBatch{
+			BatchNo:      batchNo2,
+			FileName:     "2024年6月线下台账导入批次2-重复版.xlsx",
+			TotalCount:   3,
+			SuccessCount: 0,
+			FailCount:    3,
+			ImportedBy:   userMap["registrar01"].ID,
+			ImportedAt:   time.Date(2024, 6, 2, 14, 30, 0, 0, time.Local),
+			Source:       "batch_retry",
+		}
+		if err := DB.Create(&importBatch2).Error; err != nil {
+			log.Printf("Failed to create import batch 2: %v", err)
+		}
+	}
+
+	quote5ID := uuid.New()
+	actualAmount5 := 3200.00
+	quote5 := models.RepairQuote{
+		ID:              quote5ID,
+		QuoteNo:         "Q2024060005",
+		CustomerName:    "孙丽",
+		Phone:           "13800138005",
+		DeviceType:      "空调",
+		DeviceModel:     "美的KFR-72LW",
+		FaultDesc:       "客户报修空调不制冷，客服待核实客户信息及保修情况",
+		EstimatedAmount: 3200.00,
+		ActualAmount:    &actualAmount5,
+		Status:          models.StatusPendingReview,
+		Version:         1,
+		CreatedBy:       userMap["registrar01"].ID,
+		CurrentHandler:  &userMap["cs01"].ID,
+		IsOverdue:       false,
+		EvidenceChecked: false,
+		NeedSupplement:  false,
+		ImportBatchNo:   &batchNo,
+		OfflineLedgerNo: strPtr("XZ20240601005"),
+		DataSource:      "offline",
+		CreatedAt:       time.Date(2024, 6, 12, 9, 0, 0, 0, time.Local),
+		UpdatedAt:       time.Date(2024, 6, 12, 11, 30, 0, 0, time.Local),
+		DeadlineAt:      &futureDeadline,
+	}
+	DB.Model(&models.RepairQuote{}).Where("quote_no = ?", quote5.QuoteNo).Count(&count)
+	if count == 0 {
+		if err := DB.Create(&quote5).Error; err != nil {
+			log.Printf("Failed to create quote Q2024060005: %v", err)
+		} else {
+			seedAttachmentsForQuote(quote5ID, userMap, true, true, false)
+			seedProcessingRecordsForQuote5(quote5ID, userMap)
+		}
+	}
+
+	quote6ID := uuid.New()
+	actualAmount6 := 1800.00
+	quote6 := models.RepairQuote{
+		ID:              quote6ID,
+		QuoteNo:         "Q2024060006",
+		CustomerName:    "周强",
+		Phone:           "13800138006",
+		DeviceType:      "冰箱",
+		DeviceModel:     "容声BCD-529WD11HP",
+		FaultDesc:       "冰箱不制冷，调度待安排上门维修师傅，客户急需处理",
+		EstimatedAmount: 1800.00,
+		ActualAmount:    &actualAmount6,
+		Status:          models.StatusPendingReview,
+		Version:         1,
+		CreatedBy:       userMap["registrar01"].ID,
+		CurrentHandler:  &userMap["dispatcher01"].ID,
+		IsOverdue:       false,
+		EvidenceChecked: true,
+		NeedSupplement:  false,
+		ImportBatchNo:   &batchNo,
+		OfflineLedgerNo: strPtr("XZ20240601006"),
+		DataSource:      "offline",
+		CreatedAt:       time.Date(2024, 6, 12, 10, 0, 0, 0, time.Local),
+		UpdatedAt:       time.Date(2024, 6, 12, 13, 0, 0, 0, time.Local),
+		DeadlineAt:      &futureDeadline,
+	}
+	DB.Model(&models.RepairQuote{}).Where("quote_no = ?", quote6.QuoteNo).Count(&count)
+	if count == 0 {
+		if err := DB.Create(&quote6).Error; err != nil {
+			log.Printf("Failed to create quote Q2024060006: %v", err)
+		} else {
+			seedAttachmentsForQuote(quote6ID, userMap, true, true, true)
+			seedProcessingRecordsForQuote6(quote6ID, userMap)
+		}
+	}
+
+	quote7ID := uuid.New()
+	actualAmount7 := 4500.00
+	quote7 := models.RepairQuote{
+		ID:              quote7ID,
+		QuoteNo:         "Q2024060007",
+		CustomerName:    "吴敏",
+		Phone:           "13800138007",
+		DeviceType:      "洗衣机",
+		DeviceModel:     "小天鹅TG100V868WMADY",
+		FaultDesc:       "洗衣机脱水时异响严重，已审核通过待复核归档",
+		EstimatedAmount: 4500.00,
+		ActualAmount:    &actualAmount7,
+		Status:          models.StatusAudited,
+		Version:         2,
+		CreatedBy:       userMap["registrar01"].ID,
+		CurrentHandler:  &userMap["reviewer01"].ID,
+		IsOverdue:       false,
+		EvidenceChecked: true,
+		NeedSupplement:  false,
+		CreatedAt:       time.Date(2024, 6, 10, 14, 0, 0, 0, time.Local),
+		UpdatedAt:       time.Date(2024, 6, 11, 16, 0, 0, 0, time.Local),
+		DeadlineAt:      &futureDeadline,
+	}
+	DB.Model(&models.RepairQuote{}).Where("quote_no = ?", quote7.QuoteNo).Count(&count)
+	if count == 0 {
+		if err := DB.Create(&quote7).Error; err != nil {
+			log.Printf("Failed to create quote Q2024060007: %v", err)
+		} else {
+			seedAttachmentsForQuote(quote7ID, userMap, true, true, true)
+			seedProcessingRecordsForQuote7(quote7ID, userMap)
+			seedAuditNotesForQuote7(quote7ID, userMap["auditor01"])
+		}
+	}
+
+	quote8ID := uuid.New()
+	actualAmount8 := 2200.00
+	quote8 := models.RepairQuote{
+		ID:                 quote8ID,
+		QuoteNo:            "Q2024060008",
+		CustomerName:       "郑华",
+		Phone:              "13800138008",
+		DeviceType:         "热水器",
+		DeviceModel:        "林内JSQ26-C05",
+		FaultDesc:          "热水器无法点火，此单已存在线上来源，离线导入冲突样例",
+		EstimatedAmount:    2200.00,
+		ActualAmount:       &actualAmount8,
+		Status:             models.StatusPendingReview,
+		Version:            1,
+		CreatedBy:          userMap["registrar01"].ID,
+		CurrentHandler:     &userMap["auditor01"].ID,
+		IsOverdue:          false,
+		EvidenceChecked:    false,
+		NeedSupplement:     false,
+		OfflineLedgerNo:    strPtr("XZ20240601008"),
+		DataSource:         "online",
+		HasOnlineConflict:  true,
+		CreatedAt:          time.Date(2024, 6, 8, 15, 0, 0, 0, time.Local),
+		UpdatedAt:          time.Date(2024, 6, 9, 10, 0, 0, 0, time.Local),
+		DeadlineAt:         &futureDeadline,
+	}
+	DB.Model(&models.RepairQuote{}).Where("quote_no = ?", quote8.QuoteNo).Count(&count)
+	if count == 0 {
+		if err := DB.Create(&quote8).Error; err != nil {
+			log.Printf("Failed to create quote Q2024060008: %v", err)
+		} else {
+			seedAttachmentsForQuote(quote8ID, userMap, true, true, true)
+			seedAbnormalReason(quote8ID, models.AbnormalStateConflict, "此离线台账号已存在线上单据，禁止覆盖导入")
+			seedAuditNotesForQuote(quote8ID, userMap["registrar01"], "导入冲突拦截：XZ20240601008 已为线上来源单据")
+		}
+	}
+
+	quote9ID := uuid.New()
+	actualAmount9 := 3600.00
+	quote9 := models.RepairQuote{
+		ID:              quote9ID,
+		QuoteNo:         "Q2024060009",
+		CustomerName:    "冯磊",
+		Phone:           "13800138009",
+		DeviceType:      "空调",
+		DeviceModel:     "海尔KFR-50LW",
+		FaultDesc:       "空调外机噪音大，之前已成功导入，再次导入被拦截的重复样例",
+		EstimatedAmount: 3600.00,
+		ActualAmount:    &actualAmount9,
+		Status:          models.StatusAudited,
+		Version:         2,
+		CreatedBy:       userMap["registrar01"].ID,
+		CurrentHandler:  &userMap["reviewer01"].ID,
+		IsOverdue:       false,
+		EvidenceChecked: true,
+		NeedSupplement:  false,
+		ImportBatchNo:   &batchNo,
+		OfflineLedgerNo: strPtr("XZ20240601009"),
+		DataSource:      "import",
+		CreatedAt:       time.Date(2024, 6, 9, 9, 0, 0, 0, time.Local),
+		UpdatedAt:       time.Date(2024, 6, 10, 14, 0, 0, 0, time.Local),
+		DeadlineAt:      &futureDeadline,
+	}
+	DB.Model(&models.RepairQuote{}).Where("quote_no = ?", quote9.QuoteNo).Count(&count)
+	if count == 0 {
+		if err := DB.Create(&quote9).Error; err != nil {
+			log.Printf("Failed to create quote Q2024060009: %v", err)
+		} else {
+			seedAttachmentsForQuote(quote9ID, userMap, true, true, true)
+			seedProcessingRecordsForQuote9(quote9ID, userMap)
+			seedAbnormalReason(quote9ID, models.AbnormalDuplicateSubmit, "此离线台账号已导入，禁止重复覆盖")
+			seedAuditNotesForQuote(quote9ID, userMap["registrar01"], "重复导入拦截：XZ20240601009 已在 IMP2024060001 批次导入")
+		}
+	}
+
 	log.Println("Database seeding completed successfully")
 	return nil
 }
@@ -436,6 +635,162 @@ func seedProcessingRecordsForQuote4(quoteID uuid.UUID, userMap map[string]*model
 	for _, r := range records {
 		DB.Create(&r)
 	}
+}
+
+func seedProcessingRecordsForQuote5(quoteID uuid.UUID, userMap map[string]*models.User) {
+	records := []models.ProcessingRecord{
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["registrar01"].ID,
+			OperatorName: userMap["registrar01"].Name,
+			OperatorRole: userMap["registrar01"].Role,
+			FromStatus:   "",
+			ToStatus:     models.StatusPendingReview,
+			Action:       "create",
+			Remark:       "新建维修报价单，转客服核实客户信息",
+			CreatedAt:    time.Date(2024, 6, 12, 9, 0, 0, 0, time.Local),
+		},
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["cs01"].ID,
+			OperatorName: userMap["cs01"].Name,
+			OperatorRole: userMap["cs01"].Role,
+			FromStatus:   models.StatusPendingReview,
+			ToStatus:     models.StatusPendingReview,
+			Action:       "verify_info",
+			Remark:       "客服已联系客户核实信息，客户信息正确，保修期内",
+			CreatedAt:    time.Date(2024, 6, 12, 10, 0, 0, 0, time.Local),
+		},
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["cs01"].ID,
+			OperatorName: userMap["cs01"].Name,
+			OperatorRole: userMap["cs01"].Role,
+			FromStatus:   models.StatusPendingReview,
+			ToStatus:     models.StatusPendingReview,
+			Action:       "upload_evidence",
+			Remark:       "客服上传支付凭证，报价确认单已有，发票待补",
+			CreatedAt:    time.Date(2024, 6, 12, 11, 30, 0, 0, time.Local),
+		},
+	}
+	for _, r := range records {
+		DB.Create(&r)
+	}
+}
+
+func seedProcessingRecordsForQuote6(quoteID uuid.UUID, userMap map[string]*models.User) {
+	records := []models.ProcessingRecord{
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["registrar01"].ID,
+			OperatorName: userMap["registrar01"].Name,
+			OperatorRole: userMap["registrar01"].Role,
+			FromStatus:   "",
+			ToStatus:     models.StatusPendingReview,
+			Action:       "create",
+			Remark:       "新建维修报价单，转调度安排师傅",
+			CreatedAt:    time.Date(2024, 6, 12, 10, 0, 0, 0, time.Local),
+		},
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["dispatcher01"].ID,
+			OperatorName: userMap["dispatcher01"].Name,
+			OperatorRole: userMap["dispatcher01"].Role,
+			FromStatus:   models.StatusPendingReview,
+			ToStatus:     models.StatusPendingReview,
+			Action:       "dispatch_receive",
+			Remark:       "调度收到单据，正在联系合适的维修师傅",
+			CreatedAt:    time.Date(2024, 6, 12, 11, 0, 0, 0, time.Local),
+		},
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["dispatcher01"].ID,
+			OperatorName: userMap["dispatcher01"].Name,
+			OperatorRole: userMap["dispatcher01"].Role,
+			FromStatus:   models.StatusPendingReview,
+			ToStatus:     models.StatusPendingReview,
+			Action:       "await_confirm",
+			Remark:       "已联系李师傅，等待确认上门时间，预计明天上午",
+			CreatedAt:    time.Date(2024, 6, 12, 13, 0, 0, 0, time.Local),
+		},
+	}
+	for _, r := range records {
+		DB.Create(&r)
+	}
+}
+
+func seedProcessingRecordsForQuote7(quoteID uuid.UUID, userMap map[string]*models.User) {
+	records := []models.ProcessingRecord{
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["registrar01"].ID,
+			OperatorName: userMap["registrar01"].Name,
+			OperatorRole: userMap["registrar01"].Role,
+			FromStatus:   "",
+			ToStatus:     models.StatusPendingReview,
+			Action:       "create",
+			Remark:       "新建维修报价单，信息填写完整",
+			CreatedAt:    time.Date(2024, 6, 10, 14, 0, 0, 0, time.Local),
+		},
+		{
+			QuoteID:               quoteID,
+			OperatorID:            userMap["auditor01"].ID,
+			OperatorName:          userMap["auditor01"].Name,
+			OperatorRole:          userMap["auditor01"].Role,
+			FromStatus:            models.StatusPendingReview,
+			ToStatus:              models.StatusAudited,
+			Action:                "audit_pass",
+			Remark:                "审核通过，信息完整，金额一致",
+			EvidenceCheckResult:   "all evidence verified",
+			PreviousHandlerResult: "登记员提交的材料完整，审核通过",
+			CreatedAt:             time.Date(2024, 6, 11, 16, 0, 0, 0, time.Local),
+		},
+	}
+	for _, r := range records {
+		DB.Create(&r)
+	}
+}
+
+func seedProcessingRecordsForQuote9(quoteID uuid.UUID, userMap map[string]*models.User) {
+	records := []models.ProcessingRecord{
+		{
+			QuoteID:      quoteID,
+			OperatorID:   userMap["registrar01"].ID,
+			OperatorName: userMap["registrar01"].Name,
+			OperatorRole: userMap["registrar01"].Role,
+			FromStatus:   "",
+			ToStatus:     models.StatusPendingReview,
+			Action:       "import",
+			Remark:       "导入来源: manual, 离线台账号: XZ20240601009",
+			CreatedAt:    time.Date(2024, 6, 9, 9, 0, 0, 0, time.Local),
+		},
+		{
+			QuoteID:               quoteID,
+			OperatorID:            userMap["auditor01"].ID,
+			OperatorName:          userMap["auditor01"].Name,
+			OperatorRole:          userMap["auditor01"].Role,
+			FromStatus:            models.StatusPendingReview,
+			ToStatus:              models.StatusAudited,
+			Action:                "audit_pass",
+			Remark:                "审核通过，信息完整",
+			EvidenceCheckResult:   "all evidence verified",
+			PreviousHandlerResult: "导入的材料完整，审核通过",
+			CreatedAt:             time.Date(2024, 6, 10, 14, 0, 0, 0, time.Local),
+		},
+	}
+	for _, r := range records {
+		DB.Create(&r)
+	}
+}
+
+func seedAuditNotesForQuote7(quoteID uuid.UUID, user *models.User) {
+	DB.Create(&models.AuditNote{
+		QuoteID:      quoteID,
+		OperatorID:   user.ID,
+		OperatorName: user.Name,
+		Content:      "审核通过，信息完整，附件齐全（报价确认单、支付凭证、发票），金额一致",
+		CreatedAt:    time.Date(2024, 6, 11, 16, 0, 0, 0, time.Local),
+	})
 }
 
 func seedAuditNotesForQuote(quoteID uuid.UUID, user *models.User, content string) {

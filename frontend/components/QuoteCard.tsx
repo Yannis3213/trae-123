@@ -4,20 +4,29 @@ import { Clock, AlertTriangle, CheckCircle, User, Phone } from 'lucide-react'
 import dayjs from 'dayjs'
 import type { RepairQuote, QuoteStatus } from '@/types'
 
-export const STATUS_LABELS: Record<QuoteStatus, string> = {
-  pending_review: '待签收',
-  returned: '异常回传',
-  audited: '审核通过',
-  completed: '处理完成',
-  archived: '已归档',
+export const COMPLETED_DISPLAY_STATUSES: QuoteStatus[] = ['audited', 'completed', 'archived']
+
+export function getDisplayStatus(status: QuoteStatus): string {
+  if (status === 'pending_review') return '待签收'
+  if (status === 'returned') return '异常回传'
+  if (COMPLETED_DISPLAY_STATUSES.includes(status)) return '签收完成'
+  return '待签收'
 }
 
-export const STATUS_COLORS: Record<QuoteStatus, string> = {
-  pending_review: 'bg-yellow-100 text-yellow-800',
-  returned: 'bg-red-100 text-red-800',
-  audited: 'bg-blue-100 text-blue-800',
-  completed: 'bg-green-100 text-green-800',
-  archived: 'bg-gray-100 text-gray-800',
+export function getDisplayStatusColor(status: QuoteStatus): string {
+  if (status === 'pending_review') return 'bg-yellow-100 text-yellow-800'
+  if (status === 'returned') return 'bg-red-100 text-red-800'
+  if (COMPLETED_DISPLAY_STATUSES.includes(status)) return 'bg-green-100 text-green-800'
+  return 'bg-yellow-100 text-yellow-800'
+}
+
+export const ABNORMAL_TYPE_LABELS: Record<string, string> = {
+  missing_material: '材料缺失',
+  overdue: '单据逾期',
+  state_conflict: '状态冲突',
+  duplicate_submit: '重复提交',
+  version_mismatch: '版本不匹配',
+  evidence_missing: '证据缺失',
 }
 
 interface QuoteCardProps {
@@ -62,9 +71,9 @@ export default function QuoteCard({ quote, selected, onSelect, onClick }: QuoteC
             </span>
           )}
           <span
-            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${STATUS_COLORS[quote.status]}`}
+            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getDisplayStatusColor(quote.status)}`}
           >
-            {STATUS_LABELS[quote.status]}
+            {getDisplayStatus(quote.status)}
           </span>
         </div>
       </div>
@@ -101,6 +110,32 @@ export default function QuoteCard({ quote, selected, onSelect, onClick }: QuoteC
           <div className="flex items-center gap-1 text-xs text-green-600 pt-1">
             <CheckCircle className="w-3 h-3" />
             证据已核验
+          </div>
+        )}
+
+        {(quote.offline_ledger_no || (quote.abnormal_reasons && quote.abnormal_reasons.length > 0) || quote.import_batch_no) && (
+          <div className="pt-2 border-t border-gray-100 space-y-1">
+            {quote.offline_ledger_no && (
+              <div className="flex items-center gap-2 text-xs text-gray-500">
+                <span>离线台账：{quote.offline_ledger_no}</span>
+                {quote.data_source && (
+                  <span className="text-gray-400">| 来源：{quote.data_source}</span>
+                )}
+              </div>
+            )}
+            {quote.abnormal_reasons && quote.abnormal_reasons.length > 0 && (
+              <div className="flex items-start gap-1 text-xs text-red-600">
+                <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
+                <span className="truncate">
+                  {ABNORMAL_TYPE_LABELS[quote.abnormal_reasons[0].type] || quote.abnormal_reasons[0].type}：{quote.abnormal_reasons[0].description}
+                </span>
+              </div>
+            )}
+            {quote.import_batch_no && (
+              <div className="text-xs text-blue-600">
+                批次：{quote.import_batch_no}
+              </div>
+            )}
           </div>
         )}
       </div>
