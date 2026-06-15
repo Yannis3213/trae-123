@@ -19,8 +19,8 @@ export default function AppShell({ children, active }: Props) {
 
   const loadUsers = async () => {
     try {
-      const res = await api.users();
-      setUsers(res.data);
+      const users = await api.users();
+      setUsers(users);
     } catch {}
   };
 

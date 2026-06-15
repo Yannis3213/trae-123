@@ -21,7 +21,7 @@ export function clearToken() {
 export async function request<T = any>(
   path: string,
   options: RequestInit = {}
-): Promise<ApiResponse<T>> {
+): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
@@ -48,7 +48,7 @@ export async function request<T = any>(
     throw new Error(data.message || `请求失败 (${response.status})`);
   }
 
-  return data;
+  return data.data as T;
 }
 
 export const api = {

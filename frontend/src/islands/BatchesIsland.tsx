@@ -12,8 +12,8 @@ export default function BatchesIsland() {
   const loadBatches = async () => {
     setLoading(true);
     try {
-      const res = await api.listBatches();
-      setBatches(res.data);
+      const batches = await api.listBatches();
+      setBatches(batches);
     } catch {} finally {
       setLoading(false);
     }

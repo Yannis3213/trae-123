@@ -1,6 +1,11 @@
 import { create } from 'zustand';
-import type { User } from './api';
-import { api, setToken as saveToken, clearToken as removeToken } from './api';
+import type { User } from '../lib/api';
+import { api, setToken as saveToken, clearToken as removeToken } from '../lib/api';
+
+interface LoginResult {
+  user: User;
+  token: string;
+}
 
 interface AuthState {
   user: User | null;
@@ -19,14 +24,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   login: async (username: string, password: string) => {
     const res = await api.login(username, password);
-    const { user, token } = res.data;
+    const { user, token } = res as LoginResult;
     saveToken(token);
     set({ user, token, isLoggedIn: true });
   },
 
   switchUser: async (username: string) => {
     const res = await api.switchRole(username);
-    const { user, token } = res.data;
+    const { user, token } = res as LoginResult;
     saveToken(token);
     set({ user, token, isLoggedIn: true });
   },
@@ -39,8 +44,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loadUser: async () => {
     if (!get().token) return;
     try {
-      const res = await api.me();
-      set({ user: res.data, isLoggedIn: true });
+      const user = await api.me();
+      set({ user, isLoggedIn: true });
     } catch {
       removeToken();
       set({ user: null, token: null, isLoggedIn: false });

@@ -962,9 +962,9 @@ func CorrectModuleHandler(w http.ResponseWriter, r *http.Request) {
 	moduleName := map[string]string{"inspection": "器材巡检", "loss": "损耗登记", "supplement": "补充确认"}[module]
 
 	_, err = tx.Exec(
-		`INSERT INTO processing_records (id, order_id, handler, handler_role, action, from_status, to_status, opinion, evidence)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		uuid.NewString(), orderID, user.Username, user.Role, "补正资料",
+		`INSERT INTO processing_records (id, order_id, handler, handler_role, action, action_key, action_label, from_status, to_status, opinion, evidence, is_batch)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		uuid.NewString(), orderID, user.Username, user.Role, "补正资料", "correct", "补正资料",
 		order.Status, order.Status, "补正"+moduleName, evidence,
 	)
 	if err != nil {
@@ -1048,7 +1048,7 @@ func CreateOrderHandler(w http.ResponseWriter, r *http.Request) {
 	supervisor := getSupervisor(user.Station)
 
 	_, err = tx.Exec(
-		`INSERT INTO inspection_orders (id, order_no, station, equipment_name, equipment_model, inspection_date, inspector, status, current_handler, version, due_date, import_source)
+		`INSERT INTO inspection_orders (id, order_no, station, equipment_name, equipment_model, inspection_date, inspector, status, current_handler, version, due_date, source)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?)`,
 		orderID, req.OrderNo, user.Station, req.EquipmentName, req.EquipmentModel,
 		req.InspectionDate, req.Inspector, supervisor, req.DueDate, req.Source,
@@ -1059,9 +1059,9 @@ func CreateOrderHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err = tx.Exec(
-		`INSERT INTO processing_records (id, order_id, handler, handler_role, action, from_status, to_status, opinion, evidence)
-		 VALUES (?, ?, ?, ?, ?, '', 'pending', ?, '')`,
-		uuid.NewString(), orderID, user.Username, user.Role, "创建单据",
+		`INSERT INTO processing_records (id, order_id, handler, handler_role, action, action_key, action_label, from_status, to_status, opinion, evidence, is_batch)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, '', 'pending', ?, '', 0)`,
+		uuid.NewString(), orderID, user.Username, user.Role, "创建单据", "create", "创建单据",
 		"创建器材巡检单，等待防火监督员接单",
 	)
 	if err != nil {
@@ -1453,10 +1453,10 @@ func ImportHandler(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 
 		_, err = tx.Exec(
-			`INSERT INTO inspection_orders (id, order_no, station, equipment_name, equipment_model, inspection_date, inspector, status, current_handler, version, due_date, import_batch_no, import_source)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?, ?)`,
+			`INSERT INTO inspection_orders (id, order_no, station, equipment_name, equipment_model, inspection_date, inspector, status, current_handler, version, due_date, import_batch_no, import_source, source)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?, ?, ?)`,
 			orderID, orderNo, station, equipmentName, equipmentModel,
-			inspectionDate, inspector, supervisor, dueDate, batchNo, req.Source,
+			inspectionDate, inspector, supervisor, dueDate, batchNo, req.Source, req.Source,
 		)
 
 		if err != nil {
@@ -1474,10 +1474,10 @@ func ImportHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		_, err = tx.Exec(
-			`INSERT INTO processing_records (id, order_id, handler, handler_role, action, from_status, to_status, opinion, evidence)
-			 VALUES (?, ?, ?, ?, ?, '', 'pending', ?, '')`,
-			uuid.NewString(), orderID, user.Username, user.Role, "导入创建",
-			fmt.Sprintf("通过%s批量导入创建", req.Source),
+			`INSERT INTO processing_records (id, order_id, handler, handler_role, action, action_key, action_label, from_status, to_status, opinion, evidence, batch_id, is_batch)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, '', 'pending', ?, ?, ?, 1)`,
+			uuid.NewString(), orderID, user.Username, user.Role, "导入创建", "import_create", "导入创建",
+			fmt.Sprintf("通过%s批量导入创建", req.Source), "", batchNo,
 		)
 		if err == nil {
 			refreshExceptionReasons(tx, orderID)
