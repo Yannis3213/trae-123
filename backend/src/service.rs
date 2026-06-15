@@ -444,7 +444,7 @@ impl VisitService {
                     .collect::<Result<Vec<_>, _>>()?;
 
                 let mut audit_stmt = conn.prepare(
-                    r#"SELECT id, visit_record_id, operator_id, operator_name, note, created_at
+                    r#"SELECT id, visit_record_id, note_type, operator_id, operator_name, note, created_at
                        FROM audit_notes WHERE visit_record_id = ?1 ORDER BY created_at DESC"#,
                 )?;
                 let audit_notes = audit_stmt
@@ -452,10 +452,11 @@ impl VisitService {
                         Ok(AuditNote {
                             id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
                             visit_record_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
-                            operator_id: Uuid::parse_str(&row.get::<_, String>(2)?).unwrap(),
-                            operator_name: row.get(3)?,
-                            note: row.get(4)?,
-                            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                            note_type: row.get(2)?,
+                            operator_id: Uuid::parse_str(&row.get::<_, String>(3)?).unwrap(),
+                            operator_name: row.get(4)?,
+                            note: row.get(5)?,
+                            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(6)?)
                                 .unwrap()
                                 .with_timezone(&Utc),
                         })
@@ -925,7 +926,7 @@ impl VisitService {
                         "SELECT id, file_name, evidence_type FROM attachments WHERE id IN ({})",
                         placeholders.join(", ")
                     );
-                    let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = att_ids.iter().map(|id| Box::new(id.clone()) as Vec<_>).collect();
+                    let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = att_ids.iter().map(|id| Box::new(id.clone()) as Box<dyn rusqlite::ToSql>).collect();
                     let params_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
 
                     let mut stmt = conn.prepare(&sql)?;
@@ -956,15 +957,15 @@ impl VisitService {
                     let audit_id = Uuid::new_v4();
                     conn.execute(
                         r#"INSERT INTO audit_notes
-                           (id, visit_record_id, note_type, note, created_by, created_by_name, created_at)
+                           (id, visit_record_id, note_type, operator_id, operator_name, note, created_at)
                            VALUES (?1,?2,?3,?4,?5,?6,?7)"#,
                         params![
                             audit_id.to_string(),
                             record_id.to_string(),
                             if is_dispatch { "dispatch_evidence".to_string() } else { "archive_evidence".to_string() },
-                            audit_note,
                             user_clone.id.to_string(),
                             user_clone.display_name,
+                            audit_note,
                             now.to_rfc3339(),
                         ],
                     )?;
@@ -1202,11 +1203,12 @@ impl VisitService {
                 let now = Utc::now();
                 conn.execute(
                     r#"INSERT INTO audit_notes
-                       (id, visit_record_id, operator_id, operator_name, note, created_at)
-                       VALUES (?1,?2,?3,?4,?5,?6)"#,
+                       (id, visit_record_id, note_type, operator_id, operator_name, note, created_at)
+                       VALUES (?1,?2,?3,?4,?5,?6,?7)"#,
                     params![
                         id.to_string(),
                         record_id.to_string(),
+                        "general",
                         user_clone.id.to_string(),
                         user_clone.display_name,
                         req.note,
@@ -1217,6 +1219,7 @@ impl VisitService {
                 Ok(AuditNote {
                     id,
                     visit_record_id: record_id,
+                    note_type: "general".to_string(),
                     operator_id: user_clone.id,
                     operator_name: user_clone.display_name,
                     note: req.note,

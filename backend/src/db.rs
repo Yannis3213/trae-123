@@ -113,6 +113,7 @@ impl Database {
             CREATE TABLE IF NOT EXISTS audit_notes (
                 id TEXT PRIMARY KEY,
                 visit_record_id TEXT NOT NULL,
+                note_type TEXT NOT NULL DEFAULT 'general',
                 operator_id TEXT NOT NULL,
                 operator_name TEXT NOT NULL,
                 note TEXT NOT NULL,
@@ -395,7 +396,7 @@ impl Database {
 
         let proc_demo = vec![
             (record1_id, dispatcher_id, "接警员小王", Role::Dispatcher,
-             "登记走访记录", None as Option<VisitStatus>, Some(VisitStatus::PendingDispatch),
+             "登记走访记录", Some(VisitStatus::PendingDispatch), Some(VisitStatus::PendingDispatch),
              Some("从离线台账批量导入".to_string()), 1, three_days_ago),
             (record3_id, dispatcher_id, "接警员小王", Role::Dispatcher,
              "派发给民警处理", Some(VisitStatus::PendingDispatch), Some(VisitStatus::Processing),
@@ -463,15 +464,16 @@ impl Database {
              chief_id, "张所长", one_day_ago),
         ];
 
-        for (record_id, note_type, note, created_by, created_by_name, created_at) in audit_demo {
+        for (record_id, note_type, note, operator_id, operator_name, created_at) in audit_demo {
             let audit_id = Uuid::new_v4();
             conn.execute(
                 r#"INSERT INTO audit_notes
-                   (id, visit_record_id, note_type, note, created_by, created_by_name, created_at)
+                   (id, visit_record_id, note_type, operator_id, operator_name, note, created_at)
                    VALUES (?1,?2,?3,?4,?5,?6,?7)"#,
                 params![
-                    audit_id.to_string(), record_id.to_string(), note_type, note,
-                    created_by.to_string(), created_by_name, created_at.to_rfc3339(),
+                    audit_id.to_string(), record_id.to_string(), note_type,
+                    operator_id.to_string(), operator_name, note,
+                    created_at.to_rfc3339(),
                 ],
             )?;
         }

@@ -110,6 +110,7 @@ export interface ProcessingRecord {
 export interface AuditNote {
   id: string;
   visit_record_id: string;
+  note_type: string;
   operator_id: string;
   operator_name: string;
   note: string;

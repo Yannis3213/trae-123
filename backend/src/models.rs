@@ -241,6 +241,7 @@ pub struct ProcessingRecord {
 pub struct AuditNote {
     pub id: Uuid,
     pub visit_record_id: Uuid,
+    pub note_type: String,
     pub operator_id: Uuid,
     pub operator_name: String,
     pub note: String,
