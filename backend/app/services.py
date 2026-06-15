@@ -335,24 +335,34 @@ def transition_status(
     anomaly_reason: Optional[str] = None,
 ) -> Tuple[bool, str, InspectionOrder]:
     order = get_inspection_order(db, order_id)
+    current_status = order.status
+
+    def _fail(msg: str, fail_action: str = "状态变更失败") -> Tuple[bool, str, InspectionOrder]:
+        fail_audit = AuditLog(
+            order_id=order.id,
+            operator_id=current_user["user_id"],
+            operator_name=current_user["name"],
+            operator_role=current_user["role"],
+            action=fail_action,
+            detail=f"{current_status} → {target_status} 失败：{msg}",
+        )
+        db.add(fail_audit)
+        db.flush()
+        return False, msg, order
 
     if expected_version is not None and order.version != expected_version:
-        return (
-            False,
+        return _fail(
             f"版本冲突：当前版本 {order.version}，提交版本 {expected_version}，请刷新后重试",
-            order,
+            "版本冲突",
         )
 
     if order.current_handler != current_user["role"] and target_status != "待补正":
-        return False, f"当前处理人为 {order.current_handler}，{current_user['role']} 无操作权限", order
-
-    current_status = order.status
+        return _fail(f"当前处理人为 {order.current_handler}，{current_user['role']} 无操作权限", "处理人权限不足")
 
     if not can_transition(current_user["role"], current_status, target_status):
-        return (
-            False,
+        return _fail(
             f"角色 {current_user['role']} 无法将状态从 {current_status} 变更为 {target_status}",
-            order,
+            "角色权限不足",
         )
 
     if is_anomaly_order(order) and target_status in ["办结"]:
@@ -363,19 +373,22 @@ def transition_status(
             reasons.append("材料缺料")
         if is_overdue(order):
             reasons.append("单据已逾期")
-        return False, f"异常单据不允许直接办结：{'，'.join(reasons)}，只能补正或退回", order
+        return _fail(
+            f"异常单据不允许直接办结：{'，'.join(reasons)}，只能补正或退回",
+            "异常单禁止办结",
+        )
 
     evidence_error = _check_required_evidence(db, order, target_status)
     if evidence_error:
-        return False, evidence_error, order
+        return _fail(evidence_error, "证据缺失")
 
     if is_overdue(order) and target_status == "复核中":
         if not anomaly_reason:
-            return False, "单据已逾期，推进时必须填写异常原因", order
+            return _fail("单据已逾期，推进时必须填写异常原因", "逾期缺异常原因")
 
     if current_status == "待补正" and target_status == "复核中" and order.material_status == "缺料":
         if not anomaly_reason:
-            return False, "缺料状态下推进必须填写异常原因", order
+            return _fail("缺料状态下推进必须填写异常原因", "缺料缺异常原因")
 
     if (
         target_status == "复核中"
@@ -383,7 +396,10 @@ def transition_status(
         and order.anomaly_type.strip()
         and not anomaly_reason
     ):
-        return False, f"存在异常({order.anomaly_type})，推进时必须填写异常原因", order
+        return _fail(
+            f"存在异常({order.anomaly_type})，推进时必须填写异常原因",
+            "异常缺异常原因",
+        )
 
     order.status = target_status
     order.current_handler = get_allowed_handlers(target_status)
@@ -409,13 +425,16 @@ def transition_status(
     )
     db.add(record)
 
+    detail_parts = [f"状态变更：{current_status} → {target_status}", f"备注：{remark or '无'}"]
+    if anomaly_reason:
+        detail_parts.append(f"异常原因：{anomaly_reason}")
     audit_log = AuditLog(
         order_id=order.id,
         operator_id=current_user["user_id"],
         operator_name=current_user["name"],
         operator_role=current_user["role"],
         action=action,
-        detail=f"状态变更：{current_status} → {target_status}，备注：{remark or '无'}",
+        detail="，".join(detail_parts),
     )
     db.add(audit_log)
 
@@ -474,17 +493,6 @@ def batch_transition_status(
                 operator=current_user["username"],
             )
             db.add(batch_op)
-
-            if not success:
-                fail_audit = AuditLog(
-                    order_id=order_id,
-                    operator_id=current_user["user_id"],
-                    operator_name=current_user["name"],
-                    operator_role=current_user["role"],
-                    action=f"批量操作失败",
-                    detail=f"批量变更到 {request.target_status} 失败：{message}",
-                )
-                db.add(fail_audit)
 
         except Exception as e:
             fail_count += 1

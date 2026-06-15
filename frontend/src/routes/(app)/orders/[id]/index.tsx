@@ -110,8 +110,11 @@ export default component$(() => {
         await loadOrder();
         setTimeout(() => (successMsg.value = ""), 3000);
       } else {
+        if (result.order) {
+          order.value = { ...order.value, ...result.order, attachments: order.value.attachments, processing_records: order.value.processing_records };
+        }
         error.value = result.message;
-        setTimeout(() => (error.value = ""), 3000);
+        setTimeout(() => (error.value = ""), 5000);
       }
     } catch (e: any) {
       error.value = e.message;

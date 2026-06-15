@@ -305,7 +305,7 @@ async def transition_order(
             import_batch_no=order.import_batch_no,
             import_source=order.import_source,
             is_overdue=is_overdue(order),
-        ) if success else None,
+        ),
     }
 
 

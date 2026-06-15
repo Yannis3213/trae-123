@@ -220,14 +220,14 @@ export async function transitionOrder(
     version?: number;
     anomaly_reason?: string;
   }
-): Promise<{ success: boolean; message: string; order?: InspectionOrder }> {
+): Promise<{ success: boolean; message: string; order: InspectionOrder }> {
   const params = new URLSearchParams();
   params.append("target_status", targetStatus);
   if (options?.remark) params.append("remark", options.remark);
   if (options?.version) params.append("version", String(options.version));
   if (options?.anomaly_reason) params.append("anomaly_reason", options.anomaly_reason);
 
-  return apiRequest<{ success: boolean; message: string; order?: InspectionOrder }>(
+  return apiRequest<{ success: boolean; message: string; order: InspectionOrder }>(
     `/inspection-orders/${id}/transition?${params.toString()}`,
     {
       method: "POST",
