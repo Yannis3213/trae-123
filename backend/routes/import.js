@@ -3,6 +3,7 @@ const db = require('../database/db');
 const dayjs = require('dayjs');
 const { authMiddleware, roleMiddleware } = require('../middleware/auth');
 const { getStatusName } = require('../utils/stateMachine');
+const { addProcessingRecord, addAuditLog, addExceptionLog } = require('../services/orderService');
 
 const router = new Router({ prefix: '/api/import' });
 
@@ -108,26 +109,19 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const addException = (orderId, orderNo, type, code, message, evidence) => {
-    db.prepare(`
-      INSERT INTO exception_logs 
-      (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type, evidence_content, batch_no)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(orderId || null, orderNo || '', type, code, message, user.realName, user.role, evidence, null, batchNo);
+  const logImportFailure = (orderId, orderNo, type, code, message, evidence) => {
+    addExceptionLog(orderId, orderNo, type, code, message, user.realName, user.role, evidence, batchNo);
 
-    if (orderId && orderNo) {
-      db.prepare(`
-        INSERT INTO processing_records 
-        (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version)
-        VALUES (?, ?, '导入失败', NULL, NULL, ?, 'registrar', ?, 1)
-      `).run(orderId, orderNo, user.realName, `${code}: ${message}`);
+    addProcessingRecord(
+      orderId, orderNo, '导入失败', null, null,
+      user.realName, user.role,
+      `${code}: ${message}`, 1
+    );
 
-      db.prepare(`
-        INSERT INTO audit_logs 
-        (order_id, order_no, action, operator, operator_role, audit_remark, batch_no)
-        VALUES (?, ?, '导入异常', ?, 'registrar', ?, ?)
-      `).run(orderId, orderNo, user.realName, message, batchNo);
-    }
+    addAuditLog(
+      orderId, orderNo, '导入异常',
+      user.realName, user.role, message, batchNo
+    );
   };
 
   for (let i = 0; i < orders.length; i++) {
@@ -136,7 +130,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
     
     try {
       if (!orderData.title || !orderData.applicant || !orderData.venue || !orderData.borrow_date) {
-        addException(null, orderData.order_no || `ROW${rowNo}`, 'validation_error', 'E003', 
+        logImportFailure(null, orderData.order_no || `ROW${rowNo}`, 'validation_error', 'E003', 
           `第${rowNo}行：必填项缺失（标题/申请人/场馆/借用日期）`, 'import_validation');
         results.push({ 
           index: i, 
@@ -162,7 +156,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
           if (existingSameSource.length > 0) {
             const existing = existingSameSource[0];
-            addException(existing.id, existing.order_no, 'duplicate_import', 'E005', 
+            logImportFailure(existing.id, existing.order_no, 'duplicate_import', 'E005', 
               `第${rowNo}行：重复回填，离线台账${orderData.offline_ledger_no}已通过${source === 'offline_import' ? '离线导入' : '线上录入'}创建`, 
               'duplicate_check');
             results.push({ 
@@ -181,7 +175,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
           if (existingDiffSource.length > 0) {
             const existing = existingDiffSource[0];
-            addException(existing.id, existing.order_no, 'online_offline_conflict', 'E002', 
+            logImportFailure(existing.id, existing.order_no, 'online_offline_conflict', 'E002', 
               `第${rowNo}行：线上线下冲突，台账${orderData.offline_ledger_no}已通过${existing.source === 'manual_create' ? '线上手工' : '其他渠道'}创建，来源：${existing.source}`, 
               'conflict_report');
             results.push({ 
@@ -209,7 +203,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
         if (existingOrder) {
           if (!allowOverwrite) {
-            addException(existingOrder.id, existingOrder.order_no, 'overwrite_blocked', 'E006', 
+            logImportFailure(existingOrder.id, existingOrder.order_no, 'overwrite_blocked', 'E006', 
               `第${rowNo}行：覆盖请求被拦截，单据号${orderData.order_no}已存在，如需覆盖请勾选"允许覆盖"`, 
               'overwrite_protection');
             results.push({ 
@@ -228,7 +222,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
             db.prepare('DELETE FROM equipment_items WHERE order_id = ?').run(existingOrder.id);
             db.prepare('DELETE FROM processing_records WHERE order_id = ?').run(existingOrder.id);
             db.prepare('DELETE FROM attachments WHERE order_id = ?').run(existingOrder.id);
-            addException(existingOrder.id, existingOrder.order_no, 'overwrite_performed', 'E007', 
+            logImportFailure(existingOrder.id, existingOrder.order_no, 'overwrite_performed', 'E007', 
               `第${rowNo}行：已覆盖原有单据${existingOrder.order_no}`, 
               'overwrite_execution');
           }
@@ -237,7 +231,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
       if (orderData.borrow_date && orderData.return_date) {
         if (dayjs(orderData.return_date).isBefore(orderData.borrow_date)) {
-          addException(null, orderData.order_no || `ROW${rowNo}`, 'validation_error', 'E003', 
+          logImportFailure(null, orderData.order_no || `ROW${rowNo}`, 'validation_error', 'E003', 
             `第${rowNo}行：归还日期不能早于借用日期`, 
             'date_validation');
           results.push({ 
@@ -289,7 +283,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
         for (const item of orderData.items) {
           itemIndex++;
           if (!item.equipment_name || !item.quantity) {
-            addException(orderId, orderNo, 'validation_error', 'E003', 
+            logImportFailure(orderId, orderNo, 'validation_error', 'E003', 
               `第${rowNo}行第${itemIndex}条器材：器材名称或数量缺失`, 
               'item_validation');
           }
@@ -320,17 +314,12 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
           .run(totalQty, totalValue, orderId);
       }
 
-      db.prepare(`
-        INSERT INTO audit_logs 
-        (order_id, order_no, action, operator, operator_role, audit_remark, batch_no)
-        VALUES (?, ?, '批量导入', ?, 'registrar', '导入创建', ?)
-      `).run(orderId, orderNo, user.realName, batchNo);
+      addAuditLog(orderId, orderNo, '批量导入', user.realName, user.role, '导入创建', batchNo);
 
-      db.prepare(`
-        INSERT INTO processing_records 
-        (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version)
-        VALUES (?, ?, '创建单据', NULL, 'draft', ?, 'registrar', '批量导入创建', 1)
-      `).run(orderId, orderNo, user.realName);
+      addProcessingRecord(
+        orderId, orderNo, '创建单据', null, 'draft',
+        user.realName, user.role, '批量导入创建', 1
+      );
 
       db.prepare('UPDATE equipment_orders SET audit_remark = ? WHERE id = ?')
         .run('草稿', orderId);
@@ -347,7 +336,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
       successCount++;
 
     } catch (err) {
-      addException(null, orderData?.order_no || `ROW${rowNo}`, 'system_error', 'E999', 
+      logImportFailure(null, orderData?.order_no || `ROW${rowNo}`, 'system_error', 'E999', 
         `第${rowNo}行：${err.message}`, 
         'exception');
       results.push({ 

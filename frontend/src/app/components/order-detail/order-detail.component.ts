@@ -1320,6 +1320,13 @@ export class OrderDetailComponent implements OnInit {
         if (res.code === 200) {
           this.order = res.data;
           this.editItems = [...(res.data.items || [])];
+          this.editForm = {
+            return_status: res.data.return_status || '',
+            acceptance_result: res.data.acceptance_result || '',
+            loss_confirmation: res.data.loss_confirmation || '',
+            has_loss: res.data.has_loss || 0,
+            loss_amount: res.data.loss_amount || 0
+          };
         }
         this.loading = false;
       },
@@ -1494,7 +1501,21 @@ export class OrderDetailComponent implements OnInit {
       next: (res) => {
         this.actionLoading = false;
         if (res.code === 200) {
-          alert('操作成功');
+          if (extra.return_status) {
+            this.editForm.return_status = extra.return_status;
+          }
+          if (extra.acceptance_result) {
+            this.editForm.acceptance_result = extra.acceptance_result;
+          }
+          if (extra.loss_confirmation) {
+            this.editForm.loss_confirmation = extra.loss_confirmation;
+          }
+          if (extra.has_loss !== undefined) {
+            this.editForm.has_loss = extra.has_loss;
+          }
+          if (extra.loss_amount !== undefined) {
+            this.editForm.loss_amount = extra.loss_amount;
+          }
           this.closeModal();
           this.loadOrderDetail(String(this.order.id));
         } else {
