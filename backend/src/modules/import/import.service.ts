@@ -350,7 +350,7 @@ export class ImportService {
     };
   }
 
-  async retry(id: number, user: CurrentUserPayload) {
+  async retry(id: number, user: CurrentUserPayload, itemIds?: number[]) {
     if (user.role === UserRole.APPROVAL_OFFICER) {
       throw new ForbiddenException('审批科员无重试权限');
     }
@@ -360,9 +360,13 @@ export class ImportService {
       throw new NotFoundException('导入批次不存在');
     }
 
-    const failedItems = await this.importBatchItemRepository.find({
+    let failedItems = await this.importBatchItemRepository.find({
       where: { batchId: id, success: false },
     });
+
+    if (itemIds && itemIds.length > 0) {
+      failedItems = failedItems.filter((item) => itemIds.includes(item.id));
+    }
 
     let retrySuccess = 0;
     let retryFail = 0;

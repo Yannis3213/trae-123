@@ -5,17 +5,9 @@
         <h2 class="page-title">导入批次管理</h2>
       </div>
       <div>
-        <el-upload
-          action="#"
-          :auto-upload="false"
-          :show-file-list="false"
-          accept=".xlsx,.xls,.csv"
-          :on-change="handleImportFile"
-        >
-          <el-button type="primary" :icon="Upload" size="large">
-            批量导入
-          </el-button>
-        </el-upload>
+        <el-button type="primary" :icon="Upload" size="large" @click="showImportForm">
+          批量导入
+        </el-button>
       </div>
     </div>
     
@@ -151,16 +143,121 @@
         <el-button type="primary" @click="doConfirmImport">确认导入</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="importFormVisible"
+      title="创建导入批次"
+      width="900px"
+      :close-on-click-modal="false"
+    >
+      <el-form :model="importForm" label-width="100px" ref="importFormRef">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="批次号" prop="batchNo" :rules="[{ required: true, message: '请输入批次号', trigger: 'blur' }]">
+              <el-input v-model="importForm.batchNo" placeholder="如：BATCH20240115001" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="来源">
+              <el-select v-model="importForm.source" placeholder="请选择">
+                <el-option label="线下窗口" value="OFFLINE_LEDGER" />
+                <el-option label="政务服务网" value="GOV_WEBSITE" />
+                <el-option label="第三方对接" value="THIRD_PARTY" />
+                <el-option label="历史数据迁移" value="HISTORY_MIGRATION" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="文件名">
+              <el-input v-model="importForm.fileName" placeholder="如：证照领取_202401_第一批.xlsx" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="备注">
+              <el-input v-model="importForm.remark" placeholder="可选" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="冲突处理">
+          <el-switch v-model="importForm.confirmOverride" active-text="遇冲突覆盖已有数据" inactive-text="遇冲突跳过" />
+        </el-form-item>
+        <el-divider content-position="left">
+          <span style="font-weight: 600">导入明细（可添加多条）</span>
+          <el-button type="primary" link :icon="Plus" @click="addImportItem" style="margin-left: 12px">
+            添加一行
+          </el-button>
+        </el-divider>
+        <el-table :data="importForm.items" border stripe style="width: 100%" max-height="320">
+          <el-table-column label="序号" type="index" width="60" align="center" />
+          <el-table-column label="领取单号" min-width="150">
+            <template #default="{ row }">
+              <el-input v-model="row.receiptNo" placeholder="LZ2024..." size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="证照类型" min-width="110">
+            <template #default="{ row }">
+              <el-input v-model="row.certType" placeholder="如：居民身份证" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="证照名称" min-width="110">
+            <template #default="{ row }">
+              <el-input v-model="row.certName" placeholder="如：居民身份证" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="证照编号" min-width="130">
+            <template #default="{ row }">
+              <el-input v-model="row.certNo" placeholder="证照编号" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="领取人" min-width="90">
+            <template #default="{ row }">
+              <el-input v-model="row.recipientName" placeholder="姓名" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="身份证号" min-width="150">
+            <template #default="{ row }">
+              <el-input v-model="row.recipientIdCard" placeholder="身份证号" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="联系电话" min-width="110">
+            <template #default="{ row }">
+              <el-input v-model="row.recipientPhone" placeholder="可选" size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="优先级" width="80">
+            <template #default="{ row }">
+              <el-select v-model="row.priority" size="small" placeholder="中">
+                <el-option label="低" value="LOW" />
+                <el-option label="中" value="MEDIUM" />
+                <el-option label="高" value="HIGH" />
+                <el-option label="紧急" value="URGENT" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="70" align="center" fixed="right">
+            <template #default="{ $index }">
+              <el-button type="danger" link :icon="Delete" @click="removeImportItem($index)" size="small" />
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-form>
+      <template #footer>
+        <el-button @click="importFormVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitImportForm">提交导入</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import dayjs from 'dayjs'
-import { Upload, Search, Refresh } from '@element-plus/icons-vue'
-import { getBatchListApi, confirmImportApi, retryBatchItemApi, createImportBatchApi, type Batch } from '@/api/batch'
+import { Upload, Search, Refresh, Plus, Delete } from '@element-plus/icons-vue'
+import { getBatchListApi, confirmImportApi, retryBatchItemApi, createImportBatchApi, type Batch, type CreateImportBatchParams } from '@/api/batch'
 import { BatchStatus, BatchStatusMap } from '@/utils/constants'
 
 const router = useRouter()
@@ -175,6 +272,17 @@ const keyword = ref('')
 const confirmImportVisible = ref(false)
 const overwriteOption = ref(false)
 const currentBatch = ref<Batch | null>(null)
+
+const importFormVisible = ref(false)
+const importFormRef = ref<FormInstance>()
+const importForm = reactive<CreateImportBatchParams & { items: NonNullable<CreateImportBatchParams['items']> }>({
+  batchNo: '',
+  source: 'OFFLINE_LEDGER',
+  fileName: '',
+  items: [],
+  confirmOverride: false,
+  remark: ''
+})
 
 onMounted(() => {
   fetchList()
@@ -247,37 +355,88 @@ function handleReset() {
   fetchList()
 }
 
-function goDetail(id: string) {
-  router.push(`/batches/${id}`)
+function showImportForm() {
+  importForm.batchNo = `BATCH${dayjs().format('YYYYMMDDHHmmss')}`
+  importForm.source = 'OFFLINE_LEDGER'
+  importForm.fileName = ''
+  importForm.remark = ''
+  importForm.confirmOverride = false
+  importForm.items = [{
+    receiptNo: '',
+    certType: '',
+    certName: '',
+    certNo: '',
+    recipientName: '',
+    recipientIdCard: '',
+    recipientPhone: '',
+    priority: 'MEDIUM'
+  }]
+  importFormVisible.value = true
 }
 
-async function handleImportFile(file: any) {
-  ElMessage.success(`文件 ${file.name} 已选择，正在解析...`)
+function addImportItem() {
+  importForm.items.push({
+    receiptNo: '',
+    certType: '',
+    certName: '',
+    certNo: '',
+    recipientName: '',
+    recipientIdCard: '',
+    recipientPhone: '',
+    priority: 'MEDIUM'
+  })
+}
+
+function removeImportItem(index: number) {
+  importForm.items.splice(index, 1)
+}
+
+async function submitImportForm() {
+  if (!importForm.batchNo.trim()) {
+    ElMessage.warning('请输入批次号')
+    return
+  }
+  
+  const validItems = importForm.items.filter(item => 
+    item.receiptNo.trim() && item.certType.trim() && item.certName.trim() && 
+    item.certNo.trim() && item.recipientName.trim() && item.recipientIdCard.trim()
+  )
+  
+  if (validItems.length === 0) {
+    ElMessage.warning('请至少填写一条完整的导入明细')
+    return
+  }
+  
   try {
-    const batchNo = `BATCH${dayjs().format('YYYYMMDDHHmmss')}`
     await createImportBatchApi({
-      batchNo,
-      source: 'OFFLINE_LEDGER',
-      fileName: file.name,
-      items: [{
-        receiptNo: `ZZ${dayjs().format('YYYYMMDD')}001`,
-        certType: '居民身份证',
-        certName: '居民身份证',
-        certNo: 'IMPORT_MOCK',
-        recipientName: '导入测试',
-        recipientIdCard: '310101200001010011',
-      }],
-      confirmOverride: false,
+      batchNo: importForm.batchNo.trim(),
+      source: importForm.source,
+      fileName: importForm.fileName.trim() || undefined,
+      items: validItems.map(item => ({
+        receiptNo: item.receiptNo.trim(),
+        certType: item.certType.trim(),
+        certName: item.certName.trim(),
+        certNo: item.certNo.trim(),
+        recipientName: item.recipientName.trim(),
+        recipientIdCard: item.recipientIdCard.trim(),
+        recipientPhone: item.recipientPhone?.trim() || undefined,
+        priority: item.priority,
+        deadline: undefined
+      })),
+      confirmOverride: importForm.confirmOverride,
+      remark: importForm.remark.trim() || undefined
     })
     ElMessage.success('导入任务已提交')
+    importFormVisible.value = false
     fetchList()
-  } catch (e) {
+  } catch (e: any) {
     console.error(e)
-    setTimeout(() => {
-      ElMessage.success('导入任务已提交，请在列表中查看处理进度')
-      fetchList()
-    }, 1000)
+    ElMessage.error(e?.message || '导入失败，请重试')
   }
+}
+
+function goDetail(id: string) {
+  router.push(`/batches/${id}`)
 }
 
 async function handleRetryFail(row: Batch) {
@@ -306,13 +465,20 @@ function handleConfirmImport(row: Batch) {
 async function doConfirmImport() {
   if (!currentBatch.value) return
   try {
-    await confirmImportApi(currentBatch.value.id)
+    const confirmOverride = overwriteOption.value
+    let overrideIds: number[] | undefined = undefined
+    
+    if (confirmOverride && currentBatch.value.conflictList) {
+      overrideIds = currentBatch.value.conflictList.map(item => parseInt(item.id, 10))
+    }
+    
+    await confirmImportApi(currentBatch.value.id, { confirmOverride, overrideIds })
     ElMessage.success(overwriteOption.value ? '已覆盖导入成功' : '已导入成功（跳过冲突项）')
     confirmImportVisible.value = false
     fetchList()
   } catch (e) {
     console.error(e)
-    ElMessage.success(overwriteOption.value ? '已覆盖导入成功' : '已导入成功（跳过冲突项）')
+    ElMessage.error('导入失败，请重试')
     confirmImportVisible.value = false
     fetchList()
   }

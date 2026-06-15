@@ -383,6 +383,9 @@ import {
   addAuditNoteApi,
   type Receipt,
   type Attachment,
+  type ProcessRecord,
+  type ExceptionInfo,
+  type AuditNote,
   type ExceptionReturnParams,
   type SignCompleteParams,
   type AddAuditNoteParams
@@ -732,8 +735,12 @@ function handleUploadChange(file: UploadFile) {
   ElMessage.success('上传成功')
 }
 
-function handlePreview(file: Attachment) {
-  ElMessage.info(`预览文件：${file.fileName}`)
+function handlePreview(file: Attachment | string) {
+  if (typeof file === 'string') {
+    window.open(file, '_blank')
+  } else {
+    ElMessage.info(`预览文件：${file.fileName}`)
+  }
 }
 
 function handleDownload(file: Attachment) {
@@ -741,7 +748,11 @@ function handleDownload(file: Attachment) {
 }
 
 function goBatchDetail(batchNo: string) {
-  router.push(`/batches/B${batchNo.replace(/\D/g, '').slice(-6)}`)
+  if (detail.value?.importBatchId) {
+    router.push(`/batches/${detail.value.importBatchId}`)
+  } else {
+    router.push('/batches')
+  }
 }
 </script>
 

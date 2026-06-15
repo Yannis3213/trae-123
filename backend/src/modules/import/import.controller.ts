@@ -8,7 +8,7 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { ImportService } from './import.service';
-import { CreateImportBatchDto, ConfirmImportDto } from './import.dto';
+import { CreateImportBatchDto, ConfirmImportDto, RetryBatchDto } from './import.dto';
 import { JwtAuthGuard } from '../../guards/jwt-auth.guard';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 
@@ -38,9 +38,10 @@ export class ImportController {
   @Post(':id/retry')
   async retry(
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RetryBatchDto,
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.importService.retry(id, user);
+    return this.importService.retry(id, user, dto.itemIds);
   }
 
   @Post(':id/confirm-import')

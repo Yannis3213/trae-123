@@ -121,7 +121,7 @@ function getStatusType(s?: ReceiptStatus) {
 }
 
 function handlePreview(url: string) {
-  window.open(url, '_blank')
+  emit('preview', url)
 }
 
 function getFileName(url: string) {

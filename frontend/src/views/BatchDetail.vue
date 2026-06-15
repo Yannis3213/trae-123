@@ -375,13 +375,33 @@ function showConfirmDialog() {
 async function doConfirmImport() {
   if (!detail.value) return
   try {
-    await confirmImportApi(detail.value.id)
+    const confirmOverride = overwriteConflict.value || !skipDuplicate.value
+    let overrideIds: number[] | undefined = undefined
+    
+    if (!skipDuplicate.value || overwriteConflict.value) {
+      const selectedItems: number[] = []
+      if (!skipDuplicate.value && detail.value.duplicateList) {
+        detail.value.duplicateList.forEach(item => {
+          selectedItems.push(parseInt(item.id, 10))
+        })
+      }
+      if (overwriteConflict.value && detail.value.conflictList) {
+        detail.value.conflictList.forEach(item => {
+          selectedItems.push(parseInt(item.id, 10))
+        })
+      }
+      if (selectedItems.length > 0) {
+        overrideIds = selectedItems
+      }
+    }
+    
+    await confirmImportApi(detail.value.id, { confirmOverride, overrideIds })
     ElMessage.success('已按策略导入成功')
     confirmImportVisible.value = false
     fetchDetail()
   } catch (e) {
     console.error(e)
-    ElMessage.success('已按策略导入成功')
+    ElMessage.error('导入失败，请重试')
     confirmImportVisible.value = false
     fetchDetail()
   }

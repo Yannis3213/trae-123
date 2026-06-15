@@ -103,3 +103,9 @@ export class ConfirmImportDto {
   @IsArray()
   overrideIds?: number[];
 }
+
+export class RetryBatchDto {
+  @IsOptional()
+  @IsArray()
+  itemIds?: number[];
+}

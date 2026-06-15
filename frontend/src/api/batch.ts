@@ -91,18 +91,22 @@ export function getBatchDetailApi(id: string) {
 }
 
 export function retryBatchItemApi(batchId: string, itemIds?: string[]) {
+  const data: { itemIds?: number[] } = {}
+  if (itemIds && itemIds.length > 0) {
+    data.itemIds = itemIds.map(id => parseInt(id, 10))
+  }
   return request<any, { data: Batch }>({
     url: `/import/batches/${batchId}/retry`,
     method: 'post',
-    data: itemIds ? { itemIds } : {}
+    data
   })
 }
 
-export function confirmImportApi(id: string) {
+export function confirmImportApi(id: string, params: { confirmOverride: boolean; overrideIds?: number[] }) {
   return request<any, { data: { success: number; fail: number } }>({
     url: `/import/batches/${id}/confirm-import`,
     method: 'post',
-    data: { confirmOverride: true }
+    data: params
   })
 }
 
