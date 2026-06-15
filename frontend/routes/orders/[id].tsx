@@ -1,35 +1,41 @@
 import { Handlers, type PageProps, RouteConfig } from "$fresh/server.ts";
 import DetailIsland from "../../islands/DetailIsland.tsx";
-import LayoutIsland from "../../islands/LayoutIsland.tsx";
+import LayoutIsland, { User } from "../../islands/LayoutIsland.tsx";
+import { API_BASE } from "../../utils/api.ts";
 
 interface Data {
-  role: string;
-  userName: string;
-  userId: number;
+  user: User;
   orderId: string;
 }
 
 export const handler: Handlers<Data> = {
-  GET(_req, ctx) {
-    let role = "nurse", userName = "导诊护士-王芳", userId = 1;
+  async GET(req, ctx) {
+    const cookie = req.headers.get("cookie") || "";
+    const url = new URL(req.url);
+
     try {
-      const s = localStorage.getItem("chc_user");
-      if (s) {
-        const u = JSON.parse(s);
-        role = u.role; userName = u.name; userId = u.id;
+      const resp = await fetch(`${API_BASE}/auth/me`, {
+        headers: { cookie },
+        credentials: "include",
+      });
+      const result = await resp.json();
+
+      if (!result.success || !result.data) {
+        return Response.redirect(new URL("/login", url).toString(), 302);
       }
-    } catch (_e) { /* ignore */ }
-    return ctx.render({ role, userName, userId, orderId: ctx.params.id });
+
+      return ctx.render({ user: result.data, orderId: ctx.params.id });
+    } catch (_e) {
+      return Response.redirect(new URL("/login", url).toString(), 302);
+    }
   },
 };
 
 export default function DetailPage({ data }: PageProps<Data>) {
   return (
-    <LayoutIsland role={data.role} userName={data.userName} userId={data.userId}>
+    <LayoutIsland user={data.user}>
       <DetailIsland
-        role={data.role}
-        userName={data.userName}
-        userId={data.userId}
+        user={data.user}
         orderId={data.orderId}
       />
     </LayoutIsland>

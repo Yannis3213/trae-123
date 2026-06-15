@@ -3,28 +3,37 @@ export const API_BASE = 'http://localhost:8010/api';
 export async function api<T = any>(
   path: string,
   options: RequestInit = {}
-): Promise<{ success: boolean; data?: T; message?: string }> {
+): Promise<{ success: boolean; data?: T; message?: string; code?: number | string }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };
 
-  const userStr = localStorage ? localStorage.getItem('chc_user') : null;
-  if (userStr) {
-    try {
-      const u = JSON.parse(userStr);
-      headers['X-Role'] = u.role || '';
-      headers['X-User-Id'] = u.id ? String(u.id) : '';
-    } catch (_e) { /* ignore */ }
-  }
-
   try {
-    const resp = await fetch(API_BASE + path, { ...options, headers });
+    const resp = await fetch(API_BASE + path, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
     const text = await resp.text();
-    try { return JSON.parse(text); } catch { return { success: resp.ok, message: text }; }
+    try {
+      const result = JSON.parse(text);
+      if (resp.status === 401 && result.code === 40101) {
+        if (typeof globalThis !== 'undefined' && globalThis.location) {
+          globalThis.location.href = '/login';
+        }
+      }
+      return result;
+    } catch {
+      return { success: resp.ok, message: text };
+    }
   } catch (e: any) {
     return { success: false, message: e.message || '网络错误' };
   }
+}
+
+export async function getCurrentUser(): Promise<{ success: boolean; data?: any; message?: string }> {
+  return api('/auth/me');
 }
 
 export const ROLE_LABEL: Record<string, string> = {

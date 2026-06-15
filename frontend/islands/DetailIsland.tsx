@@ -5,10 +5,11 @@ import {
   cls, formatDate, ROLE_LABEL
 } from "../utils/api.ts";
 import { DialogShell } from "./OrdersListIsland.tsx";
+import { User } from "./LayoutIsland.tsx";
 
-interface Props { role: string; userName: string; userId: number; orderId: string; }
+interface Props { user: User; orderId: string; }
 
-export default function DetailIsland({ role, userName, userId, orderId }: Props) {
+export default function DetailIsland({ user, orderId }: Props) {
   const loading = useSignal(true);
   const data = useSignal<any>(null);
   const toast = useSignal("");
@@ -37,20 +38,22 @@ export default function DetailIsland({ role, userName, userId, orderId }: Props)
   };
 
   const d = data.value;
+  const p = d?.permissions || {};
 
-  const canSubmit = role === "nurse" && d && ["pending_submit", "returned"].includes(d.status);
-  const canCorrect = role === "nurse" && d && d.status === "returned";
-  const canDoctorProcess = role === "doctor" && d && ["doctor_processing", "resubmitted"].includes(d.status);
-  const canDirectorReview = role === "director" && d && ["doctor_approved", "director_reviewing"].includes(d.status);
-  const canReturn = (role === "doctor" && d && ["doctor_processing", "resubmitted", "doctor_approved"].includes(d.status))
-    || (role === "director" && d && ["doctor_approved", "director_reviewing"].includes(d.status));
+  const canSubmit = !!p.can_submit;
+  const canCorrect = !!p.can_correct;
+  const canDoctorProcess = !!p.can_doctor_process;
+  const canDoctorReturn = !!p.can_doctor_return;
+  const canDirectorReview = !!p.can_director_review;
+  const canDirectorReturn = !!p.can_director_return;
+  const canReturn = canDoctorReturn || canDirectorReturn;
+  const canUpdateEvidence = !!p.can_update_evidence;
+  const canResolveException = !!p.can_resolve_exception;
 
-  // 操作
   const submitOrder = async () => {
     if (!confirm("确定提交该签约服务单至下一环节？")) return;
     const res = await api(`/orders/${orderId}/submit`, {
       method: "POST",
-      body: JSON.stringify({ operator_id: userId, operator_name: userName }),
     });
     showToast(res.message || "提交成功", res.success);
     if (res.success) load();
@@ -155,8 +158,8 @@ export default function DetailIsland({ role, userName, userId, orderId }: Props)
 
         <div class="p-5">
           {tab.value === "base" && <BaseTab d={d} />}
-          {tab.value === "evidence" && <EvidenceTab d={d} onChange={load} role={role} userName={userName} userId={userId} />}
-          {tab.value === "exception" && <ExceptionTab d={d} onChange={load} role={role} userName={userName} userId={userId} />}
+          {tab.value === "evidence" && <EvidenceTab d={d} onChange={load} canUpdate={canUpdateEvidence} userRole={user.role} />}
+          {tab.value === "exception" && <ExceptionTab d={d} onChange={load} canResolve={canResolveException} userRole={user.role} />}
           {tab.value === "ops" && <OpsTab d={d} />}
           {tab.value === "ledger" && <LedgerTab d={d} />}
         </div>
@@ -165,23 +168,19 @@ export default function DetailIsland({ role, userName, userId, orderId }: Props)
       {/* 各类操作弹窗 */}
       {preAction.value === "correct" && (
         <CorrectDialog d={d} onClose={() => (preAction.value = null)}
-          onSuccess={() => { showToast("补正成功"); preAction.value = null; load(); }}
-          userId={userId} userName={userName} />
+          onSuccess={() => { showToast("补正成功"); preAction.value = null; load(); }} />
       )}
       {preAction.value === "return" && (
-        <ReturnDialog d={d} role={role} onClose={() => (preAction.value = null)}
-          onSuccess={() => { showToast("退回成功"); preAction.value = null; load(); }}
-          userId={userId} userName={userName} />
+        <ReturnDialog d={d} role={user.role} onClose={() => (preAction.value = null)}
+          onSuccess={() => { showToast("退回成功"); preAction.value = null; load(); }} />
       )}
       {preAction.value === "doctor_process" && (
         <DoctorProcessDialog d={d} onClose={() => (preAction.value = null)}
-          onSuccess={() => { showToast("全科医生处理完成，已提交主任复核"); preAction.value = null; load(); }}
-          userId={userId} userName={userName} />
+          onSuccess={() => { showToast("全科医生处理完成，已提交主任复核"); preAction.value = null; load(); }} />
       )}
       {preAction.value === "director_review" && (
         <DirectorReviewDialog d={d} onClose={() => (preAction.value = null)}
-          onSuccess={() => { showToast("医务科主任复核通过"); preAction.value = null; load(); }}
-          userId={userId} userName={userName} />
+          onSuccess={() => { showToast("医务科主任复核通过"); preAction.value = null; load(); }} />
       )}
 
       {/* Toast */}
@@ -243,8 +242,8 @@ function BaseTab({ d }: { d: any }) {
 }
 
 // ============ 三段证据 ============
-function EvidenceTab({ d, onChange, role, userName, userId }:
-  { d: any; onChange: () => void; role: string; userName: string; userId: number }) {
+function EvidenceTab({ d, onChange, canUpdate, userRole }:
+  { d: any; onChange: () => void; canUpdate: boolean; userRole: string }) {
   const types = [
     { k: "sign", label: "第一段：家庭医生签约", icon: "📝", color: "blue" },
     { k: "service_plan", label: "第二段：服务计划", icon: "📋", color: "indigo" },
@@ -267,7 +266,7 @@ function EvidenceTab({ d, onChange, role, userName, userId }:
       method: "POST",
       body: JSON.stringify({
         ...updateForm.value,
-        log_order_id: d.id, operator_role: role, operator_id: userId, operator_name: userName,
+        log_order_id: d.id,
       }),
     });
     if (res.success) { updatingId.value = null; onChange(); }
@@ -300,9 +299,11 @@ function EvidenceTab({ d, onChange, role, userName, userId }:
               </div>
               <div class="flex items-center gap-2">
                 <span class={cls("badge", EVIDENCE_STATUS_STYLE[ev.status])}>{ev.status_label}</span>
-                <button class="btn !py-1 text-xs" onClick={() => openUpdate(ev)}>
-                  {role === "nurse" ? "更新上传" : role === "doctor" ? "核验" : "查看/批注"}
-                </button>
+                {canUpdate && (
+                  <button class="btn !py-1 text-xs" onClick={() => openUpdate(ev)}>
+                    {userRole === "nurse" ? "更新上传" : userRole === "doctor" ? "核验" : "查看/批注"}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -351,7 +352,7 @@ function EvidenceTab({ d, onChange, role, userName, userId }:
                 <option value="uploaded">已上传</option>
                 <option value="verified">已核验通过</option>
                 <option value="rejected">驳回</option>
-                {role === "doctor" && <option value="conflict">冲突(待复核)</option>}
+                {userRole === "doctor" && <option value="conflict">冲突(待复核)</option>}
               </select>
             </div>
             <div>
@@ -364,7 +365,7 @@ function EvidenceTab({ d, onChange, role, userName, userId }:
               <label class="block text-xs font-medium text-gray-600 mb-1">备注 / 核验意见</label>
               <textarea class="textarea min-h-[80px]" value={updateForm.value.remark}
                 onInput={(e) => (updateForm.value = { ...updateForm.value, remark: (e.target as HTMLTextAreaElement).value })}
-                placeholder={role === "nurse" ? "补正说明..." : role === "doctor" ? "核验意见/驳回原因..." : "批注意见..."} />
+                placeholder={userRole === "nurse" ? "补正说明..." : userRole === "doctor" ? "核验意见/驳回原因..." : "批注意见..."} />
             </div>
           </div>
           <div class="flex justify-end gap-2 mt-5 pt-4 border-t border-gray-100">
@@ -378,15 +379,15 @@ function EvidenceTab({ d, onChange, role, userName, userId }:
 }
 
 // ============ 异常记录 ============
-function ExceptionTab({ d, onChange, role, userName, userId }:
-  { d: any; onChange: () => void; role: string; userName: string; userId: number }) {
+function ExceptionTab({ d, onChange, canResolve, userRole }:
+  { d: any; onChange: () => void; canResolve: boolean; userRole: string }) {
   const resolveId = useSignal<number | null>(null);
   const resText = useSignal("");
 
   const doResolve = async () => {
     const res = await api(`/exceptions/${resolveId.value}/resolve`, {
       method: "POST",
-      body: JSON.stringify({ resolution: resText.value, operator_id: userId, operator_name: userName }),
+      body: JSON.stringify({ resolution: resText.value }),
     });
     if (res.success) { resolveId.value = null; onChange(); }
     else alert(res.message || "失败");
@@ -434,7 +435,7 @@ function ExceptionTab({ d, onChange, role, userName, userId }:
                 {e.handler_role ? ` · 处理人: ${ROLE_LABEL[e.handler_role]}` : ""}
               </div>
             </div>
-            {(e.status === "open" || e.status === "processing") && (role === e.handler_role || role === "director") && (
+            {canResolve && (e.status === "open" || e.status === "processing") && (
               <button class="btn btn-success !py-1 text-xs" onClick={() => { resolveId.value = e.id; resText.value = ""; }}>
                 处理解决
               </button>
@@ -583,8 +584,8 @@ function LedgerTab({ d }: { d: any }) {
 }
 
 // ============ 补正弹窗 ============
-function CorrectDialog({ d, onClose, onSuccess, userId, userName }:
-  { d: any; onClose: () => void; onSuccess: () => void; userId: number; userName: string }) {
+function CorrectDialog({ d, onClose, onSuccess }:
+  { d: any; onClose: () => void; onSuccess: () => void }) {
   const form = useSignal<any>({
     resident_name: d.resident_name,
     phone: d.phone, address: d.address,
@@ -612,7 +613,6 @@ function CorrectDialog({ d, onClose, onSuccess, userId, userName }:
         },
         evidence_updates: form.value.evidence_updates,
         correction_content: form.value.correction_content,
-        operator_id: userId, operator_name: userName,
       }),
     });
     if (res.success) onSuccess(); else alert(res.message || "失败");
@@ -700,8 +700,8 @@ function CorrectDialog({ d, onClose, onSuccess, userId, userName }:
 }
 
 // ============ 退回弹窗 ============
-function ReturnDialog({ d, role, onClose, onSuccess, userId, userName }:
-  { d: any; role: string; onClose: () => void; onSuccess: () => void; userId: number; userName: string }) {
+function ReturnDialog({ d, role, onClose, onSuccess }:
+  { d: any; role: string; onClose: () => void; onSuccess: () => void }) {
   const reason = useSignal("");
   const evidence_rejects = useSignal<{ evidence_id: number; reason: string }[]>(
     d.evidences.filter((e: any) => e.status !== "verified" && e.status !== "missing").map((e: any) => ({ evidence_id: e.id, reason: "" }))
@@ -712,10 +712,8 @@ function ReturnDialog({ d, role, onClose, onSuccess, userId, userName }:
     const res = await api(`/orders/${d.id}/return`, {
       method: "POST",
       body: JSON.stringify({
-        role,
         reject_reason: reason.value,
         evidence_rejects: evidence_rejects.value.filter(r => r.reason),
-        operator_id: userId, operator_name: userName,
       }),
     });
     if (res.success) onSuccess(); else alert(res.message || "失败");
@@ -785,8 +783,8 @@ function ReturnDialog({ d, role, onClose, onSuccess, userId, userName }:
 }
 
 // ============ 全科医生处理弹窗 ============
-function DoctorProcessDialog({ d, onClose, onSuccess, userId, userName }:
-  { d: any; onClose: () => void; onSuccess: () => void; userId: number; userName: string }) {
+function DoctorProcessDialog({ d, onClose, onSuccess }:
+  { d: any; onClose: () => void; onSuccess: () => void }) {
   const checks = useSignal<any[]>(
     d.evidences.map((e: any) => ({
       id: e.id, evidence_type: e.evidence_type,
@@ -800,7 +798,6 @@ function DoctorProcessDialog({ d, onClose, onSuccess, userId, userName }:
 
   const doSubmit = async () => {
     const body: any = {
-      operator_id: userId, operator_name: userName,
       check_remark: remark_.value,
       evidence_checks: checks.value,
     };
@@ -909,8 +906,8 @@ function DoctorProcessDialog({ d, onClose, onSuccess, userId, userName }:
 }
 
 // ============ 主任复核弹窗 ============
-function DirectorReviewDialog({ d, onClose, onSuccess, userId, userName }:
-  { d: any; onClose: () => void; onSuccess: () => void; userId: number; userName: string }) {
+function DirectorReviewDialog({ d, onClose, onSuccess }:
+  { d: any; onClose: () => void; onSuccess: () => void }) {
   const review_remark = useSignal("");
   const action = useSignal<"approve" | "reject">("approve");
   const reject_reason = useSignal("");
@@ -923,7 +920,6 @@ function DirectorReviewDialog({ d, onClose, onSuccess, userId, userName }:
         action: action.value,
         reject_reason: reject_reason.value,
         review_remark: review_remark.value,
-        operator_id: userId, operator_name: userName,
       }),
     });
     if (res.success) onSuccess(); else alert(res.message || "失败");

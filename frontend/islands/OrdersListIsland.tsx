@@ -2,8 +2,9 @@ import { useSignal, useComputed, effect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import {
   api, STATUS_STYLE, EVIDENCE_STATUS_LABEL, EVIDENCE_STATUS_STYLE,
-  cls, formatDate, ROLE_LABEL
+  cls, formatDate, ROLE_LABEL, getCurrentUser
 } from "../utils/api.ts";
+import { User } from "./LayoutIsland.tsx";
 
 interface OrderItem {
   id: number;
@@ -31,17 +32,24 @@ interface OrderItem {
   create_time: string;
   evidence_summary: { type: string; label: string; status: string; status_label: string }[];
   exception_summary: { total: number; open: number; processing: number; list: any[] };
+  can_submit: boolean;
+  can_correct: boolean;
+  can_doctor_process: boolean;
+  can_doctor_return: boolean;
+  can_director_review: boolean;
+  can_director_return: boolean;
 }
 
-interface Props { role: string; userName: string; userId: number; }
+interface Props { user: User; }
 
-export default function OrdersListIsland({ role, userName, userId }: Props) {
+export default function OrdersListIsland({ user: initialUser }: Props) {
   const loading = useSignal(true);
   const list = useSignal<OrderItem[]>([]);
   const total = useSignal(0);
   const page = useSignal(1);
   const pageSize = useSignal(10);
   const stats = useSignal<any>({});
+  const user = useSignal<User>(initialUser);
 
   const keyword = useSignal("");
   const filterType = useSignal("");
@@ -55,17 +63,17 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
   const showBatchDialog = useSignal<string>("");
   const toast = useSignal<string>("");
 
-  const role_ = role;
+  const role_ = user.value.role;
 
   const loadList = async () => {
     loading.value = true;
     const qp = new URLSearchParams({
-      role: role_,
       page: String(page.value),
       page_size: String(pageSize.value),
       keyword: keyword.value,
       filter_type: filterType.value,
       batch_id: selectedBatch.value,
+      scope: activeTab.value === "all" ? "all" : "queue",
     }).toString();
     const res = await api<any>(`/orders?${qp}`);
     loading.value = false;
@@ -76,7 +84,7 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
   };
 
   const loadStats = async () => {
-    const res = await api<any>(`/orders/stats?role=${role_}`);
+    const res = await api<any>(`/orders/stats`);
     if (res.success && res.data) stats.value = res.data;
   };
 
@@ -123,7 +131,7 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
       body: JSON.stringify({
         ids: Array.from(selectedIds.value),
         action,
-        payload: { ...extra, operator_id: userId, operator_name: userName },
+        payload: { ...extra },
       }),
     });
     showToast(res.message || (res.success ? "操作成功" : "操作失败"));
@@ -137,7 +145,6 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
   const submitOne = async (id: number) => {
     const res = await api(`/orders/${id}/submit`, {
       method: "POST",
-      body: JSON.stringify({ operator_id: userId, operator_name: userName }),
     });
     showToast(res.message || (res.success ? "提交成功" : "提交失败"));
     if (res.success) { loadList(); loadStats(); }
@@ -146,7 +153,7 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
   const totalPages = useComputed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
 
   const tabs = [
-    { key: "queue", label: role === "nurse" ? "我的工作队列" : role === "doctor" ? "我的待办" : "待我复核" },
+    { key: "queue", label: role_ === "nurse" ? "我的工作队列" : role_ === "doctor" ? "我的待办" : "待我复核" },
     { key: "all", label: "全部签约服务单" },
   ];
 
@@ -381,13 +388,13 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
                   <td>
                     <div class="flex items-center gap-1 flex-wrap">
                       <a href={`/orders/${o.id}`} class="text-xs text-blue-600 hover:underline">详情</a>
-                      {role_ === "nurse" && ["pending_submit", "returned"].includes(o.status) && (
+                      {o.can_submit && (
                         <>
                           <span class="text-gray-300">|</span>
                           <button class="text-xs text-green-600 hover:underline" onClick={() => submitOne(o.id)}>提交</button>
                         </>
                       )}
-                      {role_ === "doctor" && ["doctor_processing", "resubmitted"].includes(o.status) && (
+                      {o.can_doctor_process && (
                         <>
                           <span class="text-gray-300">|</span>
                           <button class="text-xs text-green-600 hover:underline"
@@ -396,7 +403,7 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
                           </button>
                         </>
                       )}
-                      {role_ === "director" && ["doctor_approved", "director_reviewing"].includes(o.status) && (
+                      {o.can_director_review && (
                         <>
                           <span class="text-gray-300">|</span>
                           <button class="text-xs text-green-600 hover:underline"
@@ -439,7 +446,7 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
       {showCreate.value && (
         <CreateOrderDialog onClose={() => (showCreate.value = false)}
           onSuccess={() => { showCreate.value = false; loadList(); loadStats(); }}
-          batches={batches.value} userId={userId} userName={userName} />
+          batches={batches.value} />
       )}
 
       {/* 批量医生处理弹窗 */}
@@ -451,13 +458,11 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
           ]}
           onClose={() => (showBatchDialog.value = "")}
           onConfirm={(vals) => {
-            // 此处逐条调用医生处理
             Promise.all(
               Array.from(selectedIds.value).map(id =>
                 api(`/orders/${id}/doctor-process`, {
                   method: "POST",
                   body: JSON.stringify({
-                    operator_id: userId, operator_name: userName,
                     evidence_checks: [], check_remark: vals.check_remark,
                   }),
                 })
@@ -486,7 +491,7 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
                 api(`/orders/${id}/director-review`, {
                   method: "POST",
                   body: JSON.stringify({
-                    action: "approve", operator_id: userId, operator_name: userName,
+                    action: "approve",
                     review_remark: vals.review_remark,
                   }),
                 })
@@ -513,8 +518,8 @@ export default function OrdersListIsland({ role, userName, userId }: Props) {
 
 // ============ 子组件：创建弹窗 ============
 function CreateOrderDialog({
-  onClose, onSuccess, batches, userId, userName,
-}: { onClose: () => void; onSuccess: () => void; batches: any[]; userId: number; userName: string; }) {
+  onClose, onSuccess, batches,
+}: { onClose: () => void; onSuccess: () => void; batches: any[]; }) {
   const form = useSignal<any>({
     resident_name: "", id_card: "", phone: "", address: "", age: "", gender: "男",
     doctor_id: "", doctor_name: "", sign_type: "家庭医生签约", sign_package: "基础包",
@@ -533,7 +538,7 @@ function CreateOrderDialog({
     submitting.value = true;
     const res = await api(`/orders`, {
       method: "POST",
-      body: JSON.stringify({ ...v, operator_id: userId, operator_name: userName, operator_username: "nurse01" }),
+      body: JSON.stringify(v),
     });
     submitting.value = false;
     if (res.success) { onSuccess(); } else { alert(res.message || "失败"); }

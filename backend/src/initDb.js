@@ -185,7 +185,7 @@ const orders = [
    'pending_submit', 'nurse', 'nurse', 1, null, null, null, null, null, 0, 0, null],
   ['QD20260610002', 1, '孙桂兰', '310101196008156732', '13900139002', '幸福里小区5号501室', 66, '女', 3, '张伟', '家庭医生签约', '基础包+糖尿病包', '2026-06-10', '2027-06-09',
    'returned', 'nurse', 'nurse', 1, now.subtract(6, 'day').format('YYYY-MM-DD HH:mm:ss'), null, null, null, null, 0, 0, null],
-  ['QD20260610003', 1, '周志强', '310101194811223344', '13700137003', '阳光家园8号102室', 78, '男', 4, '刘敏', '家庭医生签约', '高端家庭医生包', '2026-06-10', '2027-06-09',
+  ['QD20260610003', 1, '周志强', '310101194811223344', '13700137003', '阳光家园8号102室', 78, '男', 3, '张伟', '家庭医生签约', '高端家庭医生包', '2026-06-10', '2027-06-09',
    'resubmitted', 'doctor', 'doctor', 3, now.subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'), null, null, null, null, 0, 0, null],
   ['QD20260610004', 1, '吴秀英', '310101197205098877', '13600136004', '阳光家园15号203室', 54, '女', 3, '张伟', '家庭医生签约', '基础包+妇科专项', '2026-06-10', '2027-06-09',
    'doctor_approved', 'director', 'director', 5, now.subtract(5, 'day').format('YYYY-MM-DD HH:mm:ss'), now.subtract(3, 'day').format('YYYY-MM-DD HH:mm:ss'), null, null, null, 0, 0, null],

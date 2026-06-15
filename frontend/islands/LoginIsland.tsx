@@ -17,8 +17,6 @@ export default function LoginIsland() {
     });
     loading.value = false;
     if (res.success && res.data) {
-      localStorage.setItem("chc_user", JSON.stringify(res.data));
-      localStorage.setItem("chc_token", res.token || "");
       globalThis.location.href = "/";
     } else {
       err.value = res.message || "登录失败";
