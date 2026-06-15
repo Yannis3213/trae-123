@@ -17,6 +17,7 @@ import {
   formatDate,
   getStoredUser,
   getAvailableTransitions,
+  isAnomalyOrder,
   canHandleStatus,
 } from "~/lib/auth";
 
@@ -85,6 +86,12 @@ export default component$(() => {
 
   const executeTransition = $(async () => {
     if (!order.value) return;
+
+    if (orderIsAnomaly && targetStatus.value === "复核中" && !transitionAnomalyReason.value.trim()) {
+      error.value = "异常单据推进必须填写异常原因";
+      setTimeout(() => (error.value = ""), 3000);
+      return;
+    }
 
     try {
       const result = await transitionOrder(
@@ -232,12 +239,13 @@ export default component$(() => {
   }
 
   const availableTransitions = user.value
-    ? getAvailableTransitions(user.value.role, order.value.status)
+    ? getAvailableTransitions(user.value.role, order.value.status, order.value)
     : [];
   const canHandle = user.value
-    ? canHandleStatus(user.value.role, order.value.status)
+    ? canHandleStatus(user.value.role, order.value.status, order.value.current_handler)
     : false;
   const canEdit = order.value.status === "待补正" && canHandle;
+  const orderIsAnomaly = isAnomalyOrder(order.value);
 
   return (
     <div>
@@ -603,19 +611,26 @@ export default component$(() => {
                 onInput$={(e) => (transitionRemark.value = (e.target as HTMLTextAreaElement).value)}
               />
             </div>
-            {(order.value.is_overdue || order.value.material_status === "缺料") && targetStatus.value === "复核中" && (
+            {orderIsAnomaly && targetStatus.value === "复核中" && (
               <div class="form-group">
                 <label class="form-label" style="color: #dc2626;">异常原因（必填）</label>
                 <input
                   type="text"
                   class="form-input"
-                  placeholder={order.value.is_overdue ? "请说明逾期原因" : "请说明缺料原因"}
+                  placeholder={
+                    order.value.is_overdue
+                      ? "请说明逾期原因"
+                      : order.value.material_status === "缺料"
+                        ? "请说明缺料原因"
+                        : "请说明异常原因"
+                  }
                   value={transitionAnomalyReason.value}
                   onInput$={(e) => (transitionAnomalyReason.value = (e.target as HTMLInputElement).value)}
                 />
                 <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
                   {order.value.is_overdue && "⚠️ 该单据已逾期，必须说明原因"}
                   {order.value.material_status === "缺料" && "⚠️ 该单据为缺料状态，必须说明原因"}
+                  {order.value.anomaly_type && "⚠️ 该单据存在异常，必须说明原因"}
                 </div>
               </div>
             )}

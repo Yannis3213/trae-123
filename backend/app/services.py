@@ -30,6 +30,8 @@ from .auth import (
     can_transition,
     get_allowed_handlers,
     get_password_hash,
+    is_anomaly_order,
+    filter_transitions_for_anomaly,
 )
 from .models import User
 
@@ -287,6 +289,8 @@ def list_inspection_orders(
 def is_overdue(order: InspectionOrder) -> bool:
     if not order.deadline:
         return False
+    if order.status == "办结":
+        return False
     return datetime.utcnow() > order.deadline
 
 
@@ -347,6 +351,16 @@ def transition_status(
             order,
         )
 
+    if is_anomaly_order(order) and target_status in ["办结"]:
+        reasons = []
+        if order.anomaly_type and order.anomaly_type.strip():
+            reasons.append(f"存在异常({order.anomaly_type})")
+        if order.material_status == "缺料":
+            reasons.append("材料缺料")
+        if is_overdue(order):
+            reasons.append("单据已逾期")
+        return False, f"异常单据不允许直接办结：{'，'.join(reasons)}，只能补正或退回", order
+
     evidence_error = _check_required_evidence(db, order, target_status)
     if evidence_error:
         return False, evidence_error, order
@@ -358,6 +372,14 @@ def transition_status(
     if current_status == "待补正" and target_status == "复核中" and order.material_status == "缺料":
         if not anomaly_reason:
             return False, "缺料状态下推进必须填写异常原因", order
+
+    if (
+        target_status == "复核中"
+        and order.anomaly_type
+        and order.anomaly_type.strip()
+        and not anomaly_reason
+    ):
+        return False, f"存在异常({order.anomaly_type})，推进时必须填写异常原因", order
 
     order.status = target_status
     order.current_handler = get_allowed_handlers(target_status)
@@ -449,6 +471,17 @@ def batch_transition_status(
             )
             db.add(batch_op)
 
+            if not success:
+                fail_audit = AuditLog(
+                    order_id=order_id,
+                    operator_id=current_user["user_id"],
+                    operator_name=current_user["name"],
+                    operator_role=current_user["role"],
+                    action=f"批量操作失败",
+                    detail=f"批量变更到 {request.target_status} 失败：{message}",
+                )
+                db.add(fail_audit)
+
         except Exception as e:
             fail_count += 1
             try:
@@ -465,6 +498,27 @@ def batch_transition_status(
                     result_message=str(e),
                 )
             )
+
+            batch_op = BatchOperation(
+                batch_no=batch_no,
+                order_id=order_id,
+                order_no=order_no,
+                action=f"批量{request.target_status}",
+                success=False,
+                result_message=str(e),
+                operator=current_user["username"],
+            )
+            db.add(batch_op)
+
+            fail_audit = AuditLog(
+                order_id=order_id,
+                operator_id=current_user["user_id"],
+                operator_name=current_user["name"],
+                operator_role=current_user["role"],
+                action=f"批量操作异常",
+                detail=f"批量变更到 {request.target_status} 异常：{str(e)}",
+            )
+            db.add(fail_audit)
 
     db.commit()
 

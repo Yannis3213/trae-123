@@ -16,6 +16,7 @@ import {
   formatDateShort,
   getStoredUser,
   getAvailableTransitions,
+  isAnomalyOrder,
 } from "~/lib/auth";
 
 export default component$(() => {
@@ -112,15 +113,34 @@ export default component$(() => {
     }
   });
 
-  const getBulkActions = () => {
+  const getBulkActions = $(() => {
     if (!user.value || selectedIds.value.length === 0) return [];
     const role = user.value.role;
-    const firstSelected = orders.value.find((o) => selectedIds.value.includes(o.id));
-    if (!firstSelected) return [];
-    return getAvailableTransitions(role, firstSelected.status);
-  };
+    const selectedOrders = orders.value.filter((o) => selectedIds.value.includes(o.id));
+    if (selectedOrders.length === 0) return [];
 
-  const bulkActions = getBulkActions();
+    let common: string[] | null = null;
+    for (const order of selectedOrders) {
+      const allowed = getAvailableTransitions(role, order.status, order);
+      if (common === null) {
+        common = [...allowed];
+      } else {
+        common = common.filter((t) => allowed.includes(t));
+      }
+    }
+    return common || [];
+  });
+
+  const bulkActions = useSignal<string[]>([]);
+
+  useTask$(({ track }) => {
+    track(() => selectedIds.value);
+    track(() => orders.value);
+    track(() => user.value);
+    getBulkActions().then((actions) => {
+      bulkActions.value = actions;
+    });
+  });
 
   return (
     <div>
@@ -360,16 +380,19 @@ export default component$(() => {
                 onInput$={(e) => (batchRemark.value = (e.target as HTMLTextAreaElement).value)}
               />
             </div>
-            {(batchTargetStatus.value === "复核中") && (
+            {batchTargetStatus.value === "复核中" && orders.value.filter((o) => selectedIds.value.includes(o.id) && isAnomalyOrder(o)).length > 0 && (
               <div class="form-group">
-                <label class="form-label">异常原因（异常单据必填）</label>
+                <label class="form-label" style="color: #dc2626;">异常原因（选中单据含异常单，必填）</label>
                 <input
                   type="text"
                   class="form-input"
-                  placeholder="如有缺料、逾期等异常情况请说明"
+                  placeholder="选中单据中包含逾期/缺料/异常单据，请说明原因"
                   value={batchAnomalyReason.value}
                   onInput$={(e) => (batchAnomalyReason.value = (e.target as HTMLInputElement).value)}
                 />
+                <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
+                  ⚠️ 选中的单据中包含异常单据，推进时必须填写异常原因
+                </div>
               </div>
             )}
             <div class="modal-actions">

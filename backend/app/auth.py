@@ -34,6 +34,30 @@ ROLE_TRANSITION_MAP = {
     },
 }
 
+ANOMALY_BLOCKED_TARGETS = ["办结"]
+
+
+def is_anomaly_order(order) -> bool:
+    from .models import InspectionOrder
+    if not isinstance(order, InspectionOrder):
+        return False
+    if order.anomaly_type and order.anomaly_type.strip():
+        return True
+    if order.material_status == "缺料":
+        return True
+    if order.deadline and datetime.utcnow() > order.deadline and order.status != "办结":
+        return True
+    return False
+
+
+def filter_transitions_for_anomaly(
+    role: str, current_status: str, order
+) -> list:
+    base = ROLE_TRANSITION_MAP.get(role, {}).get(current_status, [])
+    if not is_anomaly_order(order):
+        return list(base)
+    return [t for t in base if t not in ANOMALY_BLOCKED_TARGETS]
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)

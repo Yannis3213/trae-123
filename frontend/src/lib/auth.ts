@@ -80,19 +80,44 @@ export function getMaterialStatusClass(status: string): string {
     : "status-badge material-normal";
 }
 
-export function canHandleStatus(userRole: string, orderStatus: string): boolean {
+export function canHandleStatus(
+  userRole: string,
+  orderStatus: string,
+  currentHandler?: string
+): boolean {
   const rolePermissions: Record<string, string[]> = {
     "会籍顾问": ["待补正"],
     "私教主管": ["待补正", "复核中"],
     "门店经理": ["待补正", "复核中", "办结"],
   };
-  return rolePermissions[userRole]?.includes(orderStatus) || false;
+  if (!rolePermissions[userRole]?.includes(orderStatus)) return false;
+  if (currentHandler && currentHandler !== userRole && orderStatus !== "待补正") return false;
+  return true;
 }
+
+export interface OrderLike {
+  status: string;
+  anomaly_type?: string | null;
+  material_status?: string;
+  is_overdue?: boolean;
+  deadline?: string | null;
+  current_handler?: string;
+}
+
+export function isAnomalyOrder(order: OrderLike): boolean {
+  if (order.anomaly_type && order.anomaly_type.trim()) return true;
+  if (order.material_status === "缺料") return true;
+  if (order.is_overdue) return true;
+  return false;
+}
+
+const ANOMALY_BLOCKED_TARGETS = ["办结"];
 
 export function canTransitionTo(
   userRole: string,
   currentStatus: string,
-  targetStatus: string
+  targetStatus: string,
+  order?: OrderLike | null
 ): boolean {
   const transitions: Record<string, Record<string, string[]>> = {
     "会籍顾问": {
@@ -108,12 +133,16 @@ export function canTransitionTo(
       "办结": [],
     },
   };
-  return transitions[userRole]?.[currentStatus]?.includes(targetStatus) || false;
+  const allowed = transitions[userRole]?.[currentStatus]?.includes(targetStatus) || false;
+  if (!allowed) return false;
+  if (order && isAnomalyOrder(order) && ANOMALY_BLOCKED_TARGETS.includes(targetStatus)) return false;
+  return true;
 }
 
 export function getAvailableTransitions(
   userRole: string,
-  currentStatus: string
+  currentStatus: string,
+  order?: OrderLike | null
 ): string[] {
   const transitions: Record<string, Record<string, string[]>> = {
     "会籍顾问": {
@@ -129,7 +158,16 @@ export function getAvailableTransitions(
       "办结": [],
     },
   };
-  return transitions[userRole]?.[currentStatus] || [];
+  let base: string[] = transitions[userRole]?.[currentStatus] || [];
+
+  if (order?.current_handler && order.current_handler !== userRole) {
+    base = base.filter((t) => t === "待补正");
+  }
+
+  if (order && isAnomalyOrder(order)) {
+    return base.filter((t) => !ANOMALY_BLOCKED_TARGETS.includes(t));
+  }
+  return base;
 }
 
 export function formatDate(dateStr: string): string {
