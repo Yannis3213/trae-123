@@ -42,6 +42,62 @@ pub fn row_to_task(row: &sqlx::sqlite::SqliteRow) -> Result<RenewalTask, sqlx::E
     })
 }
 
+pub fn build_role_filter(role: &Role, username: &str) -> (String, Vec<String>) {
+    let mut sql = String::new();
+    let mut params: Vec<String> = Vec::new();
+
+    if !matches!(role, Role::CsHead) {
+        match role {
+            Role::CustomerSuccessManager => {
+                sql.push_str(" AND (assignee_csm = ? OR owner_dept = '客户成功一部')");
+                params.push(username.to_string());
+            }
+            Role::DeliveryConsultant => {
+                sql.push_str(" AND assignee_consultant = ?");
+                params.push(username.to_string());
+            }
+            Role::RenewalRegistrar | Role::RenewalAuditor | Role::CsReviewLead => {
+                sql.push_str(" AND current_handler_role = ?");
+                params.push(role.as_str().to_string());
+            }
+            _ => {}
+        }
+    }
+
+    (sql, params)
+}
+
+pub fn can_view_task(task: &RenewalTask, role: &Role, username: &str) -> bool {
+    if matches!(role, Role::CsHead) {
+        return true;
+    }
+    match role {
+        Role::CustomerSuccessManager => {
+            task.assignee_csm.as_deref() == Some(username)
+                || task.owner_dept == "客户成功一部"
+        }
+        Role::DeliveryConsultant => {
+            task.assignee_consultant.as_deref() == Some(username)
+        }
+        Role::RenewalRegistrar | Role::RenewalAuditor | Role::CsReviewLead => {
+            task.current_handler_role.as_deref() == Some(role.as_str())
+        }
+        _ => false,
+    }
+}
+
+pub fn can_handle_task(task: &RenewalTask, role: &Role, username: &str) -> bool {
+    if matches!(role, Role::CsHead) {
+        return true;
+    }
+    match role {
+        Role::RenewalRegistrar | Role::RenewalAuditor | Role::CsReviewLead => {
+            task.current_handler.as_deref() == Some(username)
+        }
+        _ => can_view_task(task, role, username),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ListQuery {
     pub status: Option<String>,
@@ -58,33 +114,14 @@ pub async fn list_tasks(
     expiry_group: Option<String>,
     keyword: Option<String>,
 ) -> Result<Json<ApiResponse<Vec<TaskListItem>>>, Status> {
-    let auth_service = auth.lock().await;
+    let _auth_service = auth.lock().await;
 
     let role = current_user.role.clone().ok_or(Status::Unauthorized)?;
-
     let user = current_user.username.clone().unwrap_or_default();
-    let _user_obj = auth_service.get_user(&user);
 
-    let mut sql = "SELECT * FROM renewal_tasks WHERE 1=1".to_string();
-    let mut params: Vec<String> = Vec::new();
-
-    if !matches!(role, Role::CsHead) {
-        match role {
-            Role::CustomerSuccessManager => {
-                sql.push_str(" AND (assignee_csm = ? OR owner_dept = '客户成功一部')");
-                params.push(user.clone());
-            }
-            Role::DeliveryConsultant => {
-                sql.push_str(" AND assignee_consultant = ?");
-                params.push(user.clone());
-            }
-            Role::RenewalRegistrar | Role::RenewalAuditor | Role::CsReviewLead => {
-                sql.push_str(" AND current_handler_role = ?");
-                params.push(role.as_str().to_string());
-            }
-            _ => {}
-        }
-    }
+    let (role_filter, role_params) = build_role_filter(&role, &user);
+    let mut sql = format!("SELECT * FROM renewal_tasks WHERE 1=1{}", role_filter);
+    let mut params = role_params;
 
     if let Some(s) = &status {
         sql.push_str(" AND status = ?");
@@ -197,14 +234,21 @@ pub async fn get_stats(
     pool: &State<SqlitePool>,
     current_user: CurrentUser,
 ) -> Result<Json<ApiResponse<QueueStats>>, Status> {
-    let _role = current_user.role.clone().ok_or(Status::Unauthorized)?;
+    let role = current_user.role.clone().ok_or(Status::Unauthorized)?;
+    let user = current_user.username.clone().unwrap_or_default();
 
-    let rows: Vec<sqlx::sqlite::SqliteRow> = sqlx::query(
-        "SELECT status, expiry_date FROM renewal_tasks"
-    )
-    .fetch_all(&**pool)
-    .await
-    .map_err(|_| Status::InternalServerError)?;
+    let (role_filter, role_params) = build_role_filter(&role, &user);
+    let sql = format!("SELECT status, expiry_date FROM renewal_tasks WHERE 1=1{}", role_filter);
+
+    let mut query = sqlx::query(&sql);
+    for p in &role_params {
+        query = query.bind(p);
+    }
+
+    let rows: Vec<sqlx::sqlite::SqliteRow> = query
+        .fetch_all(&**pool)
+        .await
+        .map_err(|_| Status::InternalServerError)?;
 
     let mut stats = QueueStats {
         total: 0, pending_verification: 0, verification_failed: 0,
@@ -249,7 +293,8 @@ pub async fn get_task_detail(
     current_user: CurrentUser,
     id: &str,
 ) -> Result<Json<ApiResponse<TaskDetail>>, Status> {
-    current_user.role.clone().ok_or(Status::Unauthorized)?;
+    let role = current_user.role.clone().ok_or(Status::Unauthorized)?;
+    let user = current_user.username.clone().unwrap_or_default();
 
     let task_uuid = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?;
     let task_id = task_uuid.to_string();
@@ -263,6 +308,17 @@ pub async fn get_task_detail(
             Status::NotFound
         })?;
     let task = row_to_task(&row).map_err(|_| Status::InternalServerError)?;
+
+    if !can_view_task(&task, &role, &user) {
+        return Ok(Json(ApiResponse {
+            success: false,
+            data: None,
+            error: Some(format!(
+                "{}: 当前角色无权查看此任务详情",
+                AnomalyCategory::Permission.display_name()
+            )),
+        }));
+    }
 
     let risk_rows: Vec<sqlx::sqlite::SqliteRow> = sqlx::query(
         "SELECT * FROM renewal_risks WHERE task_id = ? ORDER BY assessment_date DESC"
@@ -485,6 +541,33 @@ pub async fn transition_task(
         .map_err(|_| Status::NotFound)?;
     let task = row_to_task(&row).map_err(|_| Status::InternalServerError)?;
 
+    if !can_handle_task(&task, &role, &user) {
+        let an_id = Uuid::new_v4();
+        let msg = format!(
+            "当前处理人是 {:?}，您（{}）无权操作此任务",
+            task.current_handler, user
+        );
+        sqlx::query(
+            "INSERT INTO anomaly_records (id, task_id, category, description, detected_at, detected_by, resolved)
+             VALUES (?, ?, ?, ?, ?, ?, 0)"
+        )
+        .bind(an_id.to_string())
+        .bind(&task_id)
+        .bind(AnomalyCategory::Permission.as_str())
+        .bind(&msg)
+        .bind(Utc::now().to_rfc3339())
+        .bind(&user)
+        .execute(&**pool)
+        .await.ok();
+
+        tx.rollback().await.ok();
+        return Ok(Json(ApiResponse {
+            success: false,
+            data: None,
+            error: Some(format!("{}: {}", AnomalyCategory::Permission.display_name(), msg)),
+        }));
+    }
+
     if let Some((cat, msg)) = check_version(body.version, task.version) {
         let an_id = Uuid::new_v4();
         sqlx::query(
@@ -497,9 +580,10 @@ pub async fn transition_task(
         .bind(&msg)
         .bind(Utc::now().to_rfc3339())
         .bind(&user)
-        .execute(&mut *tx)
+        .execute(&**pool)
         .await.ok();
 
+        tx.rollback().await.ok();
         return Ok(Json(ApiResponse {
             success: false,
             data: None,
@@ -519,7 +603,7 @@ pub async fn transition_task(
         .bind(&msg)
         .bind(Utc::now().to_rfc3339())
         .bind(&user)
-        .execute(&mut *tx)
+        .execute(&**pool)
         .await.ok();
     }
 
@@ -555,7 +639,7 @@ pub async fn transition_task(
             .bind(msg)
             .bind(Utc::now().to_rfc3339())
             .bind(&user)
-            .execute(&mut *tx)
+            .execute(&**pool)
             .await.ok();
         }
 

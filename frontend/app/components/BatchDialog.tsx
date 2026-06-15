@@ -8,11 +8,12 @@ import {
 interface Props {
   items: TaskListItem[];
   actions: string[];
+  initialAction?: string;
   onClose: () => void;
 }
 
-export default function BatchDialog({ items, actions, onClose }: Props) {
-  const [selectedAction, setSelectedAction] = useState<string>(actions[0] || "");
+export default function BatchDialog({ items, actions, initialAction, onClose }: Props) {
+  const [selectedAction, setSelectedAction] = useState<string>(initialAction || actions[0] || "");
   const [opinion, setOpinion] = useState("");
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<BatchResultItem[] | null>(null);

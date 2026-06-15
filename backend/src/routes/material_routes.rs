@@ -9,6 +9,58 @@ use chrono::Utc;
 use crate::models::*;
 use crate::middleware::CurrentUser;
 use super::auth_routes::ApiResponse;
+use super::task_routes::{row_to_task, can_view_task};
+
+async fn validate_task_access(
+    pool: &SqlitePool,
+    task_id: &str,
+    role: &Role,
+    user: &str,
+) -> Result<RenewalTask, (AnomalyCategory, String)> {
+    let task_uuid = Uuid::parse_str(task_id)
+        .map_err(|_| (AnomalyCategory::Material, "任务ID格式错误".to_string()))?;
+
+    let row = sqlx::query("SELECT * FROM renewal_tasks WHERE id = ?")
+        .bind(task_uuid.to_string())
+        .fetch_one(pool)
+        .await
+        .map_err(|_| (AnomalyCategory::Material, "任务不存在".to_string()))?;
+
+    let task = row_to_task(&row)
+        .map_err(|_| (AnomalyCategory::Status, "任务数据解析失败".to_string()))?;
+
+    if !can_view_task(&task, role, user) {
+        return Err((AnomalyCategory::Permission, "当前角色无权操作此任务的材料".to_string()));
+    }
+
+    if matches!(task.status, TaskStatus::Archived) {
+        return Err((AnomalyCategory::Status, "任务已归档，不能再修改材料".to_string()));
+    }
+
+    Ok(task)
+}
+
+async fn record_material_anomaly(
+    pool: &SqlitePool,
+    task_id: &str,
+    category: &AnomalyCategory,
+    description: &str,
+    user: &str,
+) {
+    let an_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO anomaly_records (id, task_id, category, description, detected_at, detected_by, resolved)
+         VALUES (?, ?, ?, ?, ?, ?, 0)"
+    )
+    .bind(an_id.to_string())
+    .bind(task_id)
+    .bind(category.as_str())
+    .bind(description)
+    .bind(Utc::now().to_rfc3339())
+    .bind(user)
+    .execute(pool)
+    .await.ok();
+}
 
 #[derive(Deserialize)]
 pub struct RiskInput {
@@ -33,6 +85,18 @@ pub async fn add_risk(
             data: None,
             error: Some(format!("{}: 当前角色无权补正续费风险", AnomalyCategory::Permission.display_name())),
         }));
+    }
+
+    match validate_task_access(&**pool, id, &role, &user).await {
+        Ok(_) => {}
+        Err((cat, msg)) => {
+            record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
+            return Ok(Json(ApiResponse {
+                success: false,
+                data: None,
+                error: Some(format!("{}: {}", cat.display_name(), msg)),
+            }));
+        }
     }
 
     let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();
@@ -99,6 +163,18 @@ pub async fn add_followup(
         }));
     }
 
+    match validate_task_access(&**pool, id, &role, &user).await {
+        Ok(_) => {}
+        Err((cat, msg)) => {
+            record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
+            return Ok(Json(ApiResponse {
+                success: false,
+                data: None,
+                error: Some(format!("{}: {}", cat.display_name(), msg)),
+            }));
+        }
+    }
+
     let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();
     let now = Utc::now();
 
@@ -162,6 +238,18 @@ pub async fn save_confirmation(
             data: None,
             error: Some(format!("{}: 当前角色无权维护商务确认", AnomalyCategory::Permission.display_name())),
         }));
+    }
+
+    match validate_task_access(&**pool, id, &role, &user).await {
+        Ok(_) => {}
+        Err((cat, msg)) => {
+            record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
+            return Ok(Json(ApiResponse {
+                success: false,
+                data: None,
+                error: Some(format!("{}: {}", cat.display_name(), msg)),
+            }));
+        }
     }
 
     let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();

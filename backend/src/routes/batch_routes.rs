@@ -14,7 +14,7 @@ use crate::services::state_machine::find_transition;
 use crate::services::validator::*;
 use crate::middleware::CurrentUser;
 use super::auth_routes::ApiResponse;
-use super::task_routes::row_to_task;
+use super::task_routes::{row_to_task, can_handle_task};
 
 #[derive(Deserialize)]
 pub struct BatchRequest {
@@ -135,14 +135,24 @@ async fn process_single_task(
 ) -> Result<(), (AnomalyCategory, String)> {
     let mut tx = pool.begin().await.map_err(|_| (AnomalyCategory::Status, "数据库事务启动失败".to_string()))?;
 
+    if !can_handle_task(task, role, user) {
+        let msg = format!(
+            "当前处理人是 {:?}，您（{}）无权操作此任务",
+            task.current_handler, user
+        );
+        record_anomaly(pool, task_id, batch_id, &AnomalyCategory::Permission, &msg, user).await;
+        tx.rollback().await.ok();
+        return Err((AnomalyCategory::Permission, msg));
+    }
+
     if let Some((cat, msg)) = check_version(request_version, task.version) {
-        record_anomaly(&mut tx, task_id, batch_id, &cat, &msg, user).await;
+        record_anomaly(pool, task_id, batch_id, &cat, &msg, user).await;
         tx.rollback().await.ok();
         return Err((cat, msg));
     }
 
     if let Some((cat, msg)) = check_timeliness(task) {
-        record_anomaly(&mut tx, task_id, batch_id, &cat, &msg, user).await;
+        record_anomaly(pool, task_id, batch_id, &cat, &msg, user).await;
         tx.rollback().await.ok();
         return Err((cat, msg));
     }
@@ -158,7 +168,7 @@ async fn process_single_task(
 
     if transition.requires_complete_material && !material.complete {
         for (cat, msg) in &material.anomalies {
-            record_anomaly(&mut tx, task_id, batch_id, cat, msg, user).await;
+            record_anomaly(pool, task_id, batch_id, cat, msg, user).await;
         }
         tx.rollback().await.ok();
         return Err((
@@ -262,7 +272,7 @@ async fn process_single_task(
 }
 
 async fn record_anomaly(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    pool: &SqlitePool,
     task_id: &str,
     batch_id: &Uuid,
     category: &AnomalyCategory,
@@ -282,6 +292,6 @@ async fn record_anomaly(
     .bind(Utc::now().to_rfc3339())
     .bind(user)
     .bind(batch_id.to_string())
-    .execute(&mut **tx)
+    .execute(pool)
     .await.ok();
 }

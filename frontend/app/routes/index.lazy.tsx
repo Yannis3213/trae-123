@@ -30,6 +30,7 @@ function Index() {
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchOpen, setBatchOpen] = useState(false);
+  const [batchAction, setBatchAction] = useState<string>("");
 
   const navigate = useNavigate();
   const { currentUser, allowedActions } = useAuth();
@@ -156,7 +157,7 @@ function Index() {
               const isSuccess = a.includes("通过") || a.includes("归档");
               const cls = isDanger ? "btn-danger" : isSuccess ? "btn-success" : "btn-warning";
               return (
-                <button key={a} className={`btn ${cls}`} onClick={() => setBatchOpen(true)}>
+                <button key={a} className={`btn ${cls}`} onClick={() => { setBatchAction(a); setBatchOpen(true); }}>
                   批量{a}
                 </button>
               );
@@ -287,6 +288,7 @@ function Index() {
         <BatchDialog
           items={selectedItems}
           actions={commonActions}
+          initialAction={batchAction}
           onClose={() => { setBatchOpen(false); loadData(); setSelected(new Set()); }}
         />
       )}

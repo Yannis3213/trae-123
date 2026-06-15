@@ -5,8 +5,7 @@ import {
 import { getRouterManifest } from "@tanstack/start/router-manifest";
 import createRouter from "./router";
 
-// @ts-expect-error - TanStack Start 1.52 internal types mismatch, runtime works
-export default createStartHandler({
+export default (createStartHandler as any)({
   createRouter,
   getRouterManifest,
-})(defaultStreamHandler);
+})(defaultStreamHandler as any);
