@@ -136,7 +136,7 @@ export default component$(() => {
                   <div style="display: flex; align-items: center; gap: 8px;">
                     <span style="font-size: 14px; color: var(--text-secondary);">总补正次数：</span>
                     <span class="correction-badge correction-badge-orange" style="font-size: 14px; padding: 4px 12px;">
-                      {stats.value.total_correction_count ?? 0} 次
+                      {stats.value.total_corrections ?? 0} 次
                     </span>
                   </div>
                   {(stats.value.status_counts?.returned ?? 0) > 0 && (
