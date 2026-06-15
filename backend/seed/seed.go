@@ -12,6 +12,7 @@ import (
 func Init() {
 	seedUsers()
 	seedOrders()
+	seedImportData()
 	log.Println("Demo data initialized successfully")
 }
 
@@ -741,6 +742,127 @@ func seedAttachments() {
 		result := database.DB.Create(&attachment)
 		if result.Error != nil {
 			log.Printf("Failed to create attachment: %v", result.Error)
+		}
+	}
+}
+
+func seedImportData() {
+	var batchCount int64
+	database.DB.Model(&models.ImportBatch{}).Count(&batchCount)
+	if batchCount > 0 {
+		log.Println("Import batches already exist, skipping...")
+		return
+	}
+
+	now := time.Now()
+
+	batches := []models.ImportBatch{
+		{
+			BatchNo:      "IMP20240115001",
+			FileName:     "库存调整批量导入_20240115.xlsx",
+			TotalCount:   5,
+			SuccessCount: 3,
+			FailCount:    2,
+			ImportedBy:   "keeper",
+			ImportedAt:   now,
+			Source:       "file_upload",
+		},
+	}
+
+	for _, batch := range batches {
+		result := database.DB.Create(&batch)
+		if result.Error != nil {
+			log.Printf("Failed to create import batch: %v", result.Error)
+		}
+	}
+
+	importResults := []models.ImportResult{
+		{
+			BatchNo:       "IMP20240115001",
+			RowIndex:      1,
+			OrderID:       1,
+			OrderNo:       "AO2024011500001",
+			Title:         "正常流转-库存盘点差异调整",
+			SKU:           "SKU-001",
+			Quantity:      50,
+			Reason:        "盘点差异",
+			SourceType:    "inventory_check",
+			ItemBatchNo:   "BATCH-2024-001",
+			OfflineLedger: "台账-2024-01-001",
+			Description:   "2024年1月盘点发现SKU-001数量差异，需要调整",
+			Success:       true,
+			Message:       "导入成功",
+		},
+		{
+			BatchNo:       "IMP20240115001",
+			RowIndex:      2,
+			OrderID:       2,
+			OrderNo:       "AO2024011500002",
+			Title:         "待核验-新品入库调整",
+			SKU:           "SKU-002",
+			Quantity:      100,
+			Reason:        "入库数量修正",
+			SourceType:    "purchase",
+			ItemBatchNo:   "BATCH-2024-002",
+			OfflineLedger: "台账-2024-01-002",
+			Description:   "新品SKU-002入库数量调整",
+			Success:       true,
+			Message:       "导入成功",
+		},
+		{
+			BatchNo:       "IMP20240115001",
+			RowIndex:      3,
+			OrderID:       3,
+			OrderNo:       "AO2024011500003",
+			Title:         "草稿-损耗调整单",
+			SKU:           "SKU-003",
+			Quantity:      20,
+			Reason:        "正常损耗",
+			SourceType:    "loss",
+			ItemBatchNo:   "BATCH-2024-003",
+			OfflineLedger: "",
+			Description:   "库存损耗调整，待完善",
+			Success:       true,
+			Message:       "导入成功",
+		},
+		{
+			BatchNo:       "IMP20240115001",
+			RowIndex:      4,
+			OrderID:       0,
+			OrderNo:       "AO2024011500009",
+			Title:         "",
+			SKU:           "SKU-009",
+			Quantity:      30,
+			Reason:        "调拨差异",
+			SourceType:    "transfer",
+			ItemBatchNo:   "BATCH-2024-009",
+			OfflineLedger: "",
+			Description:   "",
+			Success:       false,
+			Message:       "材料异常：缺少必填字段：title",
+		},
+		{
+			BatchNo:       "IMP20240115001",
+			RowIndex:      5,
+			OrderID:       0,
+			OrderNo:       "AO2024011500010",
+			Title:         "调整数量为0的单据",
+			SKU:           "SKU-010",
+			Quantity:      0,
+			Reason:        "测试",
+			SourceType:    "other",
+			ItemBatchNo:   "BATCH-2024-010",
+			OfflineLedger: "",
+			Description:   "",
+			Success:       false,
+			Message:       "材料异常：调整数量不能为0",
+		},
+	}
+
+	for _, importResult := range importResults {
+		result := database.DB.Create(&importResult)
+		if result.Error != nil {
+			log.Printf("Failed to create import result: %v", result.Error)
 		}
 	}
 }

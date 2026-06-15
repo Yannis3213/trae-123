@@ -96,6 +96,7 @@ type ImportResult struct {
 	ID            uint   `gorm:"primaryKey" json:"id"`
 	BatchNo       string `gorm:"size:50;index" json:"batch_no"`
 	RowIndex      int    `json:"row_index"`
+	OrderID       uint   `gorm:"index" json:"order_id"`
 	OrderNo       string `gorm:"size:50" json:"order_no"`
 	Title         string `gorm:"size:200" json:"title"`
 	SKU           string `gorm:"size:100" json:"sku"`

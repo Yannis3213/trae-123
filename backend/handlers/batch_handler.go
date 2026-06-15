@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func BatchImport(c *gin.Context) {
@@ -153,10 +154,11 @@ func parseJSONFile(file io.Reader) ([]models.BatchImportItem, error) {
 	return req.Items, nil
 }
 
-func createImportResult(batchNo string, rowIndex int, item models.BatchImportItem, orderNo string, success bool, message string) models.ImportResult {
+func createImportResult(batchNo string, rowIndex int, item models.BatchImportItem, orderID uint, orderNo string, success bool, message string) models.ImportResult {
 	return models.ImportResult{
 		BatchNo:       batchNo,
 		RowIndex:      rowIndex,
+		OrderID:       orderID,
 		OrderNo:       orderNo,
 		Title:         item.Title,
 		SKU:           item.SKU,
@@ -211,10 +213,10 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 			results[i] = models.BatchProcessResult{
 				ID:      0,
 				Success: false,
-				Message: "材料异常：同一批次内单据号重复",
+				Message: "状态异常：批次内存在重复单据号",
 			}
 
-			importResult := createImportResult(batchNo, i+1, item, orderNo, false, "材料异常：同一批次内单据号重复")
+			importResult := createImportResult(batchNo, i+1, item, 0, orderNo, false, "状态异常：批次内存在重复单据号")
 			tx.Create(&importResult)
 
 			auditLog := models.AuditLog{
@@ -222,7 +224,7 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 				Action:       "批量导入失败",
 				Operator:     username,
 				OperatorRole: role,
-				Detail:       "单据号: " + orderNo + "，失败原因: 同一批次内单据号重复",
+				Detail:       "单据号: " + orderNo + "，失败原因: 批次内存在重复单据号",
 				IP:           c.ClientIP(),
 				CreatedAt:    time.Now(),
 			}
@@ -239,10 +241,10 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 				results[i] = models.BatchProcessResult{
 					ID:      existingOrder.ID,
 					Success: false,
-					Message: "状态异常：单据已存在且非草稿状态，不允许覆盖",
+					Message: "状态异常：单据号已存在，状态冲突，不允许覆盖",
 				}
 
-				importResult := createImportResult(batchNo, i+1, item, orderNo, false, "状态异常：单据已存在且非草稿状态，不允许覆盖")
+				importResult := createImportResult(batchNo, i+1, item, existingOrder.ID, orderNo, false, "状态异常：单据号已存在，状态冲突，不允许覆盖")
 				tx.Create(&importResult)
 
 				auditLog := models.AuditLog{
@@ -250,7 +252,7 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 					Action:       "批量导入失败",
 					Operator:     username,
 					OperatorRole: role,
-					Detail:       "单据号: " + orderNo + "，失败原因: 单据已存在且非草稿状态",
+					Detail:       "单据号: " + orderNo + "，失败原因: 单据号已存在，状态冲突，不允许覆盖",
 					IP:           c.ClientIP(),
 					CreatedAt:    time.Now(),
 				}
@@ -261,26 +263,34 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 
 		if item.OfflineLedger != "" {
 			var ledgerCount int64
+			var existingOrderID uint
+			var existingOrder models.AdjustmentOrder
+			ledgerResult := tx.Model(&models.AdjustmentOrder{}).
+				Where("offline_ledger = ? AND status != ?", item.OfflineLedger, config.StatusArchived).
+				First(&existingOrder)
+			if ledgerResult.Error == nil {
+				existingOrderID = existingOrder.ID
+			}
 			tx.Model(&models.AdjustmentOrder{}).
 				Where("offline_ledger = ? AND status != ?", item.OfflineLedger, config.StatusArchived).
 				Count(&ledgerCount)
 			if ledgerCount > 0 {
 				batch.FailCount++
 				results[i] = models.BatchProcessResult{
-					ID:      0,
+					ID:      existingOrderID,
 					Success: false,
-					Message: "材料异常：线上线下冲突，该离线台账已存在未归档的单据",
+					Message: "状态异常：线下台账已存在，线上线下冲突",
 				}
 
-				importResult := createImportResult(batchNo, i+1, item, orderNo, false, "材料异常：线上线下冲突，该离线台账已存在未归档的单据")
+				importResult := createImportResult(batchNo, i+1, item, existingOrderID, orderNo, false, "状态异常：线下台账已存在，线上线下冲突")
 				tx.Create(&importResult)
 
 				auditLog := models.AuditLog{
-					OrderID:      0,
+					OrderID:      existingOrderID,
 					Action:       "批量导入失败",
 					Operator:     username,
 					OperatorRole: role,
-					Detail:       "单据号: " + orderNo + "，失败原因: 线上线下冲突，离线台账 " + item.OfflineLedger + " 已存在",
+					Detail:       "单据号: " + orderNo + "，失败原因: 线下台账已存在，线上线下冲突，离线台账 " + item.OfflineLedger,
 					IP:           c.ClientIP(),
 					CreatedAt:    time.Now(),
 				}
@@ -289,15 +299,25 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 			}
 		}
 
-		if item.Quantity == 0 {
+		var missingField string
+		if item.Title == "" {
+			missingField = "title"
+		} else if item.SKU == "" {
+			missingField = "sku"
+		} else if item.Reason == "" {
+			missingField = "reason"
+		} else if item.SourceType == "" {
+			missingField = "source_type"
+		}
+		if missingField != "" {
 			batch.FailCount++
 			results[i] = models.BatchProcessResult{
 				ID:      0,
 				Success: false,
-				Message: "材料异常：数量不能为0",
+				Message: "材料异常：缺少必填字段：" + missingField,
 			}
 
-			importResult := createImportResult(batchNo, i+1, item, orderNo, false, "材料异常：数量不能为0")
+			importResult := createImportResult(batchNo, i+1, item, 0, orderNo, false, "材料异常：缺少必填字段："+missingField)
 			tx.Create(&importResult)
 
 			auditLog := models.AuditLog{
@@ -305,7 +325,31 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 				Action:       "批量导入失败",
 				Operator:     username,
 				OperatorRole: role,
-				Detail:       "单据号: " + orderNo + "，失败原因: 数量不能为0",
+				Detail:       "单据号: " + orderNo + "，失败原因: 缺少必填字段：" + missingField,
+				IP:           c.ClientIP(),
+				CreatedAt:    time.Now(),
+			}
+			tx.Create(&auditLog)
+			continue
+		}
+
+		if item.Quantity == 0 {
+			batch.FailCount++
+			results[i] = models.BatchProcessResult{
+				ID:      0,
+				Success: false,
+				Message: "材料异常：调整数量不能为0",
+			}
+
+			importResult := createImportResult(batchNo, i+1, item, 0, orderNo, false, "材料异常：调整数量不能为0")
+			tx.Create(&importResult)
+
+			auditLog := models.AuditLog{
+				OrderID:      0,
+				Action:       "批量导入失败",
+				Operator:     username,
+				OperatorRole: role,
+				Detail:       "单据号: " + orderNo + "，失败原因: 调整数量不能为0",
 				IP:           c.ClientIP(),
 				CreatedAt:    time.Now(),
 			}
@@ -337,7 +381,7 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 				Message: "创建失败: " + err.Error(),
 			}
 
-			importResult := createImportResult(batchNo, i+1, item, orderNo, false, err.Error())
+			importResult := createImportResult(batchNo, i+1, item, 0, orderNo, false, err.Error())
 			tx.Create(&importResult)
 
 			auditLog := models.AuditLog{
@@ -360,7 +404,7 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 			Message: "导入成功",
 		}
 
-		importResult := createImportResult(batchNo, i+1, item, orderNo, true, "导入成功")
+		importResult := createImportResult(batchNo, i+1, item, order.ID, orderNo, true, "导入成功")
 		tx.Create(&importResult)
 
 		auditLog := models.AuditLog{
@@ -447,10 +491,16 @@ func BatchProcess(c *gin.Context) {
 		return
 	}
 
+	tx := database.DB.Begin()
+	if tx.Error != nil {
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：启动事务失败")
+		return
+	}
+
 	results := make([]models.BatchProcessResult, len(req.Items))
 
 	for i, item := range req.Items {
-		success, message := processSingleBatchItem(item, action, username.(string), role.(string), c.ClientIP())
+		success, message := processSingleBatchItem(tx, item, action, username.(string), role.(string), c.ClientIP())
 		results[i] = models.BatchProcessResult{
 			ID:      item.ID,
 			Success: success,
@@ -458,15 +508,16 @@ func BatchProcess(c *gin.Context) {
 		}
 	}
 
+	if err := tx.Commit().Error; err != nil {
+		tx.Rollback()
+		utils.Error(c, utils.ErrCodeInternal, "服务器内部错误：提交事务失败")
+		return
+	}
+
 	utils.Success(c, results)
 }
 
-func processSingleBatchItem(item models.BatchProcessItem, action string, username string, role string, clientIP string) (bool, string) {
-	tx := database.DB.Begin()
-	if tx.Error != nil {
-		return false, "服务器内部错误：启动事务失败"
-	}
-
+func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action string, username string, role string, clientIP string) (bool, string) {
 	var order models.AdjustmentOrder
 	if err := tx.First(&order, item.ID).Error; err != nil {
 		auditLog := models.AuditLog{
@@ -479,7 +530,6 @@ func processSingleBatchItem(item models.BatchProcessItem, action string, usernam
 			CreatedAt:    time.Now(),
 		}
 		tx.Create(&auditLog)
-		tx.Commit()
 		return false, "资源不存在：订单不存在"
 	}
 
@@ -494,7 +544,6 @@ func processSingleBatchItem(item models.BatchProcessItem, action string, usernam
 			CreatedAt:    time.Now(),
 		}
 		tx.Create(&auditLog)
-		tx.Commit()
 		return false, "版本冲突：版本不匹配，请刷新后重试"
 	}
 
@@ -739,11 +788,6 @@ func processSingleBatchItem(item models.BatchProcessItem, action string, usernam
 			CreatedAt:    now,
 		}
 		tx.Create(&auditLog)
-	}
-
-	if err := tx.Commit().Error; err != nil {
-		tx.Rollback()
-		return false, "服务器内部错误：提交事务失败"
 	}
 
 	return success, message

@@ -15,7 +15,7 @@ const BatchResult: Component = () => {
   const [filter, setFilter] = createSignal<'all' | 'success' | 'failed'>('all');
   const [retrying, setRetrying] = createSignal(false);
 
-  const batchNo = () => params.batch_no || '';
+  const batchNo = () => params.batchId || params.batch_no || '';
 
   const loadData = async () => {
     if (!batchNo()) return;
@@ -200,7 +200,7 @@ const BatchResult: Component = () => {
                 {(result) => (
                   <div class={`p-4 hover:bg-gray-50 transition-colors ${!result.success ? 'bg-red-50' : ''}`}>
                     <div class="flex items-start justify-between">
-                      <div class="flex items-start space-x-3">
+                      <div class="flex items-start space-x-3 flex-1">
                         <div class={`flex-shrink-0 h-8 w-8 rounded-full flex items-center justify-center
                           ${result.success ? 'bg-green-100' : 'bg-red-100'}
                         `}>
@@ -214,7 +214,7 @@ const BatchResult: Component = () => {
                             </svg>
                           )}
                         </div>
-                        <div>
+                        <div class="flex-1">
                           <div class="flex items-center space-x-2">
                             <span class="text-sm font-medium text-gray-900">第 {result.row_index} 行</span>
                             <span class={`text-xs px-2 py-0.5 rounded-full
@@ -228,7 +228,7 @@ const BatchResult: Component = () => {
                           </div>
                           <Show when={result.order_no}>
                             <p class="text-sm text-blue-600 mt-1">
-                              <A href={`/orders/${result.id}`}>{result.order_no}</A>
+                              <A href={`/orders/${result.order_id || result.id}`}>{result.order_no}</A>
                             </p>
                           </Show>
                           <Show when={!result.success && result.message}>
@@ -242,6 +242,14 @@ const BatchResult: Component = () => {
                           </Show>
                         </div>
                       </div>
+                      <Show when={result.order_id && result.order_id > 0}>
+                        <A
+                          href={`/orders/${result.order_id}`}
+                          class="ml-4 inline-flex items-center px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors"
+                        >
+                          查看单据
+                        </A>
+                      </Show>
                     </div>
                   </div>
                 )}

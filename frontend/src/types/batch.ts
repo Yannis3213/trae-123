@@ -15,6 +15,7 @@ export interface ImportResult {
   batch_no: string;
   row_index: number;
   order_no: string;
+  order_id?: number;
   success: boolean;
   message: string;
 }
@@ -50,6 +51,9 @@ export interface BatchProcessItem {
   version: number;
   action: string;
   remark?: string;
+  reason_type?: string;
+  reason?: string;
+  detail?: string;
 }
 
 export interface BatchProcessRequest {
@@ -58,6 +62,7 @@ export interface BatchProcessRequest {
 
 export interface BatchProcessResult {
   id: number;
+  order_id?: number;
   success: boolean;
   message: string;
 }
