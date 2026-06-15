@@ -415,6 +415,10 @@ pub fn action_name(action: &str) -> &str {
         "accept" => "接单处理",
         "process" => "处理中更新",
         "inspect" => "证据核查",
+        "submit_to_city_manager" => "提交城市经理确认",
+        "city_manager_confirm" => "城市经理确认",
+        "review_archive" => "复核归档",
+        "review_reject" => "复核驳回",
         "close" => "关闭工单",
         "return" => "退回补正",
         "reopen" => "重新打开",
@@ -422,6 +426,9 @@ pub fn action_name(action: &str) -> &str {
         "upload_evidence" => "上传证据",
         "review" => "复核归档",
         "batch_import" => "批量导入",
+        "batch_dispatch" => "批量派单",
+        "batch_close" => "批量关闭",
+        "batch_return" => "批量退回",
         _ => action,
     }
 }

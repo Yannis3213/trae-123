@@ -116,6 +116,7 @@ function TicketDetail() {
     const colors = {
       pending_dispatch: 'gold',
       processing: 'blue',
+      review: 'purple',
       closed: 'green',
       returned_for_correction: 'orange',
       overdue: 'red',
@@ -736,13 +737,15 @@ function TicketDetail() {
             name="action"
             label="处理操作"
             rules={[{ required: true, message: '请选择操作' }]}
-            initialValue="process"
+            initialValue="accept"
           >
             <Select>
               <Option value="accept">接单处理</Option>
               <Option value="inspect">证据核查</Option>
-              <Option value="forward_to_city_manager">转交城市经理</Option>
-              <Option value="process">处理进度更新</Option>
+              <Option value="submit_to_city_manager">提交城市经理确认</Option>
+              <Option value="city_manager_confirm">城市经理确认</Option>
+              <Option value="review_archive">复核归档</Option>
+              <Option value="review_reject">复核驳回</Option>
             </Select>
           </Form.Item>
           <Form.Item name="remark" label="处理说明">

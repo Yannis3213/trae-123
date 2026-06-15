@@ -20,10 +20,11 @@ pub async fn list_tickets(
     };
     let user_role = get_user_role(&req).unwrap_or_default();
 
+    let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(20);
+
     match db::list_tickets(&pool, &query.into_inner(), &user_id, &user_role).await {
         Ok((items, total)) => {
-            let page = query.page.unwrap_or(1);
-            let page_size = query.page_size.unwrap_or(20);
             HttpResponse::Ok().json(PaginatedResponse {
                 items,
                 total,
@@ -873,7 +874,7 @@ pub async fn reopen_ticket(
         operator_name: operator.name,
         operator_role: operator.role,
         operator_role_name: operator.role_name,
-        remark: body.remark.clone(),
+        remark: Some(body.reason.clone()),
         sequence: seq_no,
         created_at: Utc::now(),
     };
@@ -995,10 +996,9 @@ pub async fn add_note(
         id: Uuid::new_v4(),
         ticket_id,
         content: body.content.clone(),
-        created_by: user_id,
-        created_by_name: user.name,
-        created_by_role: user.role,
-        created_by_role_name: user.role_name,
+        author: user_id,
+        author_name: user.name,
+        author_role: user.role,
         created_at: Utc::now(),
     };
 

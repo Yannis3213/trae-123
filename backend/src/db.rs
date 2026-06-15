@@ -246,7 +246,7 @@ fn row_to_ticket(row: &SqliteRow) -> ComplaintTicket {
         online_offline_conflict: row.get::<Option<i32>, _>("online_offline_conflict").unwrap_or(0) != 0,
         conflict_details: row.get("conflict_details"),
         created_by: Uuid::parse_str(&row.get::<String, _>("created_by")).unwrap_or_default(),
-        created_by_name: row.get("created_by_name"),
+        created_by_name: row.get::<Option<String>, _>("created_by_name").unwrap_or_default(),
         created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<String, _>("created_at"))
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now()),
@@ -260,7 +260,7 @@ fn row_to_ticket(row: &SqliteRow) -> ComplaintTicket {
         review_status: review_status.clone(),
         reviewed_by: row.get::<Option<String>, _>("reviewed_by")
             .and_then(|s| Uuid::parse_str(&s).ok()),
-        reviewed_by_name: row.get("reviewed_by_name"),
+        reviewed_by_name: row.get::<Option<String>, _>("reviewed_by_name"),
         reviewed_at: row.get::<Option<String>, _>("reviewed_at")
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok().map(|d| d.with_timezone(&Utc))),
     }
@@ -278,7 +278,7 @@ fn row_to_attachment(row: &SqliteRow) -> Attachment {
         evidence_type: etype.clone(),
         evidence_name: evidence_type_name(&etype).to_string(),
         uploaded_by: Uuid::parse_str(&row.get::<String, _>("uploaded_by")).unwrap_or_default(),
-        uploaded_by_name: row.get("uploaded_by_name"),
+        uploaded_by_name: row.get::<Option<String>, _>("uploaded_by_name").unwrap_or_default(),
         uploaded_at: chrono::DateTime::parse_from_rfc3339(&row.get::<String, _>("uploaded_at"))
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now()),
@@ -296,7 +296,7 @@ fn row_to_record(row: &SqliteRow) -> ProcessingRecord {
         from_status: row.get("from_status"),
         to_status: row.get("to_status"),
         operator: Uuid::parse_str(&row.get::<String, _>("operator")).unwrap_or_default(),
-        operator_name: row.get("operator_name"),
+        operator_name: row.get::<Option<String>, _>("operator_name").unwrap_or_default(),
         operator_role: role.clone(),
         operator_role_name: role_name(&role).to_string(),
         remark: row.get("remark"),
@@ -313,8 +313,8 @@ fn row_to_note(row: &SqliteRow) -> AuditNote {
         ticket_id: Uuid::parse_str(&row.get::<String, _>("ticket_id")).unwrap_or_default(),
         content: row.get("content"),
         author: Uuid::parse_str(&row.get::<String, _>("author")).unwrap_or_default(),
-        author_name: row.get("author_name"),
-        author_role: row.get("author_role"),
+        author_name: row.get::<Option<String>, _>("author_name").unwrap_or_default(),
+        author_role: row.get::<String, _>("author_role"),
         created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<String, _>("created_at"))
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now()),
@@ -331,7 +331,7 @@ fn row_to_batch(row: &SqliteRow) -> ImportBatch {
         fail_count: row.get::<i32, _>("fail_count"),
         status: row.get("status"),
         imported_by: Uuid::parse_str(&row.get::<String, _>("imported_by")).unwrap_or_default(),
-        imported_by_name: row.get("imported_by_name"),
+        imported_by_name: row.get::<Option<String>, _>("imported_by_name").unwrap_or_default(),
         imported_at: chrono::DateTime::parse_from_rfc3339(&row.get::<String, _>("imported_at"))
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now()),
@@ -400,10 +400,12 @@ pub async fn get_ticket_by_id(pool: &SqlitePool, id: &Uuid) -> Result<Option<Com
         r#"
         SELECT t.*,
                u1.name as created_by_name,
-               u2.name as current_handler_name
+               u2.name as current_handler_name,
+               u3.name as reviewed_by_name
         FROM complaint_tickets t
         LEFT JOIN users u1 ON t.created_by = u1.id
         LEFT JOIN users u2 ON t.current_handler = u2.id
+        LEFT JOIN users u3 ON t.reviewed_by = u3.id
         WHERE t.id = ?
         "#
     )
@@ -419,10 +421,12 @@ pub async fn get_ticket_by_no(pool: &SqlitePool, ticket_no: &str) -> Result<Opti
         r#"
         SELECT t.*,
                u1.name as created_by_name,
-               u2.name as current_handler_name
+               u2.name as current_handler_name,
+               u3.name as reviewed_by_name
         FROM complaint_tickets t
         LEFT JOIN users u1 ON t.created_by = u1.id
         LEFT JOIN users u2 ON t.current_handler = u2.id
+        LEFT JOIN users u3 ON t.reviewed_by = u3.id
         WHERE t.ticket_no = ?
         "#
     )
@@ -508,10 +512,12 @@ pub async fn list_tickets(
         r#"
         SELECT t.*,
                u1.name as created_by_name,
-               u2.name as current_handler_name
+               u2.name as current_handler_name,
+               u3.name as reviewed_by_name
         FROM complaint_tickets t
         LEFT JOIN users u1 ON t.created_by = u1.id
         LEFT JOIN users u2 ON t.current_handler = u2.id
+        LEFT JOIN users u3 ON t.reviewed_by = u3.id
         {}
         ORDER BY t.created_at DESC
         LIMIT ? OFFSET ?

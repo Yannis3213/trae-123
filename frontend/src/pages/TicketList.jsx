@@ -111,6 +111,7 @@ function TicketList() {
     const colors = {
       pending_dispatch: 'gold',
       processing: 'blue',
+      review: 'purple',
       closed: 'green',
       returned_for_correction: 'orange',
       overdue: 'red',
@@ -218,7 +219,7 @@ function TicketList() {
       const values = await batchForm.validateFields()
       const result = await batchApi.process({
         ticket_ids: selectedRowKeys,
-        action: 'assign',
+        action: 'dispatch',
         handler_id: values.handler_id,
         remark: values.remark,
       })
@@ -383,6 +384,7 @@ function TicketList() {
             >
               <Option value="pending_dispatch">待派发</Option>
               <Option value="processing">处理中</Option>
+              <Option value="review">复核中</Option>
               <Option value="closed">已关闭</Option>
               <Option value="returned_for_correction">退回补正</Option>
             </Select>
