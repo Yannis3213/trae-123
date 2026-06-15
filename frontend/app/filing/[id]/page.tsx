@@ -300,7 +300,7 @@ export default function FilingDetailPage({ params }: { params: { id: string } })
                 style={{ width: 200 }}
                 placeholder="模拟文件名"
                 value={newAttachment.file_name}
-                onChange={(e) => setNewAttachment(a => ({ ...a, file_name: e.target.value })}
+                onChange={(e) => setNewAttachment(a => ({ ...a, file_name: e.target.value }))}
               />
               <select
                 className="form-input"

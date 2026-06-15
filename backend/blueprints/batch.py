@@ -486,12 +486,32 @@ def batch_process():
                         'error': f'状态【{filing.STATUS_NAMES.get(filing.status)}】不允许提交'
                     })
                     continue
+                old_status = filing.status
                 filing.status = MerchantFiling.STATUS_PENDING_SIGN
                 filing.workflow_stage = MerchantFiling.STAGE_REVIEW
                 filing.version += 1
                 filing.current_handler = handler_street.real_name if handler_street else None
                 filing.current_handler_id = handler_street.id if handler_street else None
-                rec = ProcessingRecord(filing_id=fid, action=ProcessingRecord.ACTION_SUBMIT,
+                filing.return_reason = None
+
+                tags_to_remove = ['缺材料', '证据不足', '状态冲突']
+                tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in tags_to_remove]
+                filing.exception_tags = ','.join(tags) if tags else None
+
+                for exc in filing.exception_reasons.filter(
+                    ExceptionReason.reason_type.in_([
+                        ExceptionReason.TYPE_MISSING_MATERIAL,
+                        ExceptionReason.TYPE_EVIDENCE_INSUFFICIENT,
+                        ExceptionReason.TYPE_STATE_CONFLICT
+                    ]),
+                    ExceptionReason.resolved == False
+                ):
+                    exc.resolved = True
+                    exc.resolved_at = datetime.utcnow()
+
+                rec_action = ProcessingRecord.ACTION_RE_SUBMIT if old_status == MerchantFiling.STATUS_EXCEPTION_RETURN else ProcessingRecord.ACTION_SUBMIT
+                rec = ProcessingRecord(filing_id=fid, action=rec_action,
+                                       from_status=old_status,
                                        to_status=filing.status, operator_id=user.id,
                                        operator_name=user.real_name, operator_role=user.role,
                                        result='success', remark=f'批量提交：{remark}')
@@ -508,23 +528,51 @@ def batch_process():
                     if not filing.has_materials:
                         results.append({
                             'filing_id': fid, 'filing_no': filing.filing_no, 'success': False,
-                            'error': '备案材料不完整'
+                            'error': '备案材料不完整，请先上传备案材料'
                         })
                         continue
+                    old_status = filing.status
                     filing.status = MerchantFiling.STATUS_SITE_CHECKING
                     filing.workflow_stage = MerchantFiling.STAGE_SITE_CHECK
                     filing.version += 1
+                    filing.current_handler = user.real_name
+                    filing.current_handler_id = user.id
+
+                    for exc in filing.exception_reasons.filter(
+                        ExceptionReason.reason_type == ExceptionReason.TYPE_MISSING_MATERIAL,
+                        ExceptionReason.resolved == False
+                    ):
+                        exc.resolved = True
+                        exc.resolved_at = datetime.utcnow()
+
+                    tags = [t for t in (filing.exception_tags or '').split(',') if t and t != '缺材料']
+                    filing.exception_tags = ','.join(tags) if tags else None
+
                     rec = ProcessingRecord(filing_id=fid, action=ProcessingRecord.ACTION_REVIEW,
+                                           from_status=old_status,
                                            to_status=filing.status, operator_id=user.id,
                                            operator_name=user.real_name, operator_role=user.role,
                                            result='success', remark=f'批量审核通过：{remark}')
                 else:
+                    old_status = filing.status
                     filing.status = MerchantFiling.STATUS_EXCEPTION_RETURN
                     filing.return_reason = return_reason
                     filing.version += 1
-                    filing.current_handler = handler_community.real_name if handler_community else filing.responsible_person
-                    filing.current_handler_id = handler_community.id if handler_community else None
+
+                    creator = User.query.get(filing.created_by)
+                    if creator and creator.role == User.ROLE_COMMUNITY:
+                        filing.current_handler = creator.real_name
+                        filing.current_handler_id = creator.id
+                    else:
+                        filing.current_handler = handler_community.real_name if handler_community else filing.responsible_person
+                        filing.current_handler_id = handler_community.id if handler_community else None
+
+                    tags = set((filing.exception_tags or '').split(','))
+                    tags.add('缺材料')
+                    filing.exception_tags = ','.join(sorted(t for t in tags if t))
+
                     rec = ProcessingRecord(filing_id=fid, action=ProcessingRecord.ACTION_RETURN,
+                                           from_status=old_status,
                                            to_status=filing.status, operator_id=user.id,
                                            operator_name=user.real_name, operator_role=user.role,
                                            result='fail', remark=f'批量退回：{return_reason}')
@@ -545,26 +593,52 @@ def batch_process():
                     if not filing.has_evidence:
                         results.append({
                             'filing_id': fid, 'filing_no': filing.filing_no, 'success': False,
-                            'error': '现场核查证据不足'
+                            'error': '现场核查证据不足，请先上传核查证据'
                         })
                         continue
+                    old_status = filing.status
                     filing.status = MerchantFiling.STATUS_PENDING_SIGN
                     filing.workflow_stage = MerchantFiling.STAGE_CONFIRM
                     filing.version += 1
                     filing.current_handler = handler_leader.real_name if handler_leader else None
                     filing.current_handler_id = handler_leader.id if handler_leader else None
+
+                    for exc in filing.exception_reasons.filter(
+                        ExceptionReason.reason_type == ExceptionReason.TYPE_EVIDENCE_INSUFFICIENT,
+                        ExceptionReason.resolved == False
+                    ):
+                        exc.resolved = True
+                        exc.resolved_at = datetime.utcnow()
+
+                    tags = [t for t in (filing.exception_tags or '').split(',') if t and t != '证据不足']
+                    filing.exception_tags = ','.join(tags) if tags else None
+
                     rec = ProcessingRecord(filing_id=fid, action=ProcessingRecord.ACTION_SITE_CHECK,
+                                           from_status=old_status,
                                            to_status=filing.status, operator_id=user.id,
                                            operator_name=user.real_name, operator_role=user.role,
                                            result='success', remark=f'批量核查通过：{remark}')
                 else:
+                    old_status = filing.status
                     filing.status = MerchantFiling.STATUS_EXCEPTION_RETURN
                     filing.workflow_stage = MerchantFiling.STAGE_SITE_CHECK
                     filing.return_reason = return_reason
                     filing.version += 1
-                    filing.current_handler = handler_community.real_name if handler_community else filing.responsible_person
-                    filing.current_handler_id = handler_community.id if handler_community else None
+
+                    creator = User.query.get(filing.created_by)
+                    if creator and creator.role == User.ROLE_COMMUNITY:
+                        filing.current_handler = creator.real_name
+                        filing.current_handler_id = creator.id
+                    else:
+                        filing.current_handler = handler_community.real_name if handler_community else filing.responsible_person
+                        filing.current_handler_id = handler_community.id if handler_community else None
+
+                    tags = set((filing.exception_tags or '').split(','))
+                    tags.add('证据不足')
+                    filing.exception_tags = ','.join(sorted(t for t in tags if t))
+
                     rec = ProcessingRecord(filing_id=fid, action=ProcessingRecord.ACTION_RETURN,
+                                           from_status=old_status,
                                            to_status=filing.status, operator_id=user.id,
                                            operator_name=user.real_name, operator_role=user.role,
                                            result='fail', remark=f'批量核查退回：{return_reason}')
@@ -575,18 +649,28 @@ def batch_process():
                 db.session.add(rec)
 
             elif action == 'confirm' and user.role == User.ROLE_LEADER:
-                if filing.status != MerchantFiling.STATUS_PENDING_SIGN:
+                if filing.status != MerchantFiling.STATUS_PENDING_SIGN or filing.workflow_stage != MerchantFiling.STAGE_CONFIRM:
                     results.append({
                         'filing_id': fid, 'filing_no': filing.filing_no, 'success': False,
-                        'error': f'状态【{filing.STATUS_NAMES.get(filing.status)}】不允许签收'
+                        'error': f'状态【{filing.STATUS_NAMES.get(filing.status)} / {filing.WORKFLOW_STAGES.get(filing.workflow_stage)}】不允许签收，请先完成现场核查'
                     })
                     continue
+                old_status = filing.status
                 filing.status = MerchantFiling.STATUS_SIGN_COMPLETE
                 filing.workflow_stage = MerchantFiling.STAGE_CONFIRM
                 filing.version += 1
                 filing.current_handler = None
                 filing.current_handler_id = None
+
+                for exc in filing.exception_reasons.filter(ExceptionReason.resolved == False):
+                    exc.resolved = True
+                    exc.resolved_at = datetime.utcnow()
+
+                tags = [t for t in (filing.exception_tags or '').split(',') if t and t not in ['缺材料', '证据不足', '超时逾期', '状态冲突']]
+                filing.exception_tags = ','.join(tags) if tags else None
+
                 rec = ProcessingRecord(filing_id=fid, action=ProcessingRecord.ACTION_CONFIRM,
+                                       from_status=old_status,
                                        to_status=filing.status, operator_id=user.id,
                                        operator_name=user.real_name, operator_role=user.role,
                                        result='success', remark=f'批量签收：{remark}')
@@ -612,6 +696,33 @@ def batch_process():
 
     success_count = sum(1 for r in results if r['success'])
     fail_count = sum(1 for r in results if not r['success'])
+
+    batch_ids = set()
+    for fid in filing_ids:
+        f = MerchantFiling.query.get(fid)
+        if f and f.batch_id:
+            batch_ids.add(f.batch_id)
+
+    for bid in batch_ids:
+        b = ImportBatch.query.get(bid)
+        if not b:
+            continue
+        filings_in_batch = MerchantFiling.query.filter_by(batch_id=bid).all()
+        if not filings_in_batch:
+            continue
+        total = len(filings_in_batch)
+        completed = sum(1 for f in filings_in_batch if f.status == MerchantFiling.STATUS_SIGN_COMPLETE)
+        exception = sum(1 for f in filings_in_batch if f.status == MerchantFiling.STATUS_EXCEPTION_RETURN)
+
+        if completed == total:
+            b.status = ImportBatch.STATUS_COMPLETED
+        elif exception > 0 or completed > 0:
+            b.status = ImportBatch.STATUS_PROCESSING
+
+        b.success_count = completed
+        b.fail_count = exception
+
+    db.session.commit()
 
     return jsonify({
         'success': True,

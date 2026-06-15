@@ -28,6 +28,7 @@ export default function BatchPage() {
   const [source, setSource] = useState('离线台账导入');
   const [importItems, setImportItems] = useState<any[]>(sampleBatchItems);
   const [importResult, setImportResult] = useState<{ batch: ImportBatch; items: BatchItemResult[] } | null>(null);
+  const [allowOverride, setAllowOverride] = useState(false);
 
   const [auditNote, setAuditNote] = useState('');
   const [selectedFailIds, setSelectedFailIds] = useState<number[]>([]);
@@ -64,6 +65,7 @@ export default function BatchPage() {
         batch_name: batchName || `批量导入${new Date().toLocaleDateString()}`,
         source,
         items: importItems,
+        allow_override: allowOverride,
       })) as ApiResponse<{ batch: ImportBatch; items: BatchItemResult[] }>;
       if (res.success && res.data) {
         setImportResult(res.data);
@@ -182,6 +184,19 @@ export default function BatchPage() {
                 placeholder="离线台账导入"
               />
             </div>
+          </div>
+
+          <div className="form-row" style={{ marginTop: 12 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={allowOverride}
+                onChange={(e) => setAllowOverride(e.target.checked)}
+              />
+              <span style={{ fontSize: 13 }}>
+                <strong>允许覆盖线上已有数据</strong>（需分管领导权限，仅草稿/异常回传状态可覆盖，覆盖后自动写入审计记录）
+              </span>
+            </label>
           </div>
 
           <div className="form-group">
