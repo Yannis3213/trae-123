@@ -1,6 +1,11 @@
 <script lang="ts">
+  import { createEventDispatcher } from 'svelte';
   import type { Attachment, AttachmentInput } from '$lib/types';
   import { evidenceTypeLabels } from '$lib/store/user';
+
+  const dispatch = createEventDispatcher<{
+    change: { files: AttachmentInput[]; all: (Attachment | AttachmentInput)[]; hasAny: boolean };
+  }>();
 
   export let attachments: Attachment[] = [];
   export let editable = false;
@@ -42,8 +47,7 @@
 
   function emitChange() {
     const all = [...attachments, ...newFiles.map(a => ({ ...a, id: -1, caseId: -1, uploadedBy: '', uploadedAt: '', evidenceType }))];
-    const ev = new CustomEvent('change', { detail: { files: newFiles, all, hasAny: all.length > 0 } });
-    dispatchEvent(ev);
+    dispatch('change', { files: newFiles, all, hasAny: all.length > 0 });
   }
 
   $: effectiveTitle = title || evidenceTypeLabels[evidenceType] || '证据材料';

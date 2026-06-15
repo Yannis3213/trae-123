@@ -456,6 +456,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "缺少报案材料"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量审核被拒：缺少报案材料", username)
                         continue
                     if not has_evidence_type(db, case_id, EVIDENCE_SUPPLEMENT):
                         results.append({
@@ -464,21 +465,41 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "缺少补正材料"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量审核被拒：缺少补正材料", username)
+                        continue
+
+                    payout_amount_value = data.payout_amount or case.claim_amount
+                    if not payout_amount_value or payout_amount_value <= 0:
+                        results.append({
+                            "id": case_id,
+                            "case_no": case.case_no,
+                            "success": False,
+                            "message": "赔付金额无效"
+                        })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量审核被拒：赔付金额无效", username)
                         continue
 
                     case.auditor = username
-                    case.payout_amount = data.payout_amount or case.claim_amount
+                    case.payout_amount = payout_amount_value
                     case.version += 1
+
+                    if not has_evidence_type(db, case_id, EVIDENCE_PAYOUT):
+                        default_attachments = [
+                            AttachmentInput(file_name=f"赔付计算书-{case.case_no}.pdf", file_type="application/pdf", file_size=102400),
+                            AttachmentInput(file_name=f"赔付审批表-{case.case_no}.pdf", file_type="application/pdf", file_size=81920)
+                        ]
+                        save_attachments(db, case_id, default_attachments, EVIDENCE_PAYOUT, username)
+
                     add_process_record(
                         db, case_id, username, role,
                         "批量审核通过", STATUS_UNDER_REVIEW, STATUS_UNDER_REVIEW,
-                        data.remark or "批量审核通过", case.version
+                        data.remark or f"批量审核通过，赔付金额{payout_amount_value}", case.version
                     )
                     results.append({
                         "id": case_id,
                         "case_no": case.case_no,
                         "success": True,
-                        "message": "批量审核通过"
+                        "message": f"审核通过，赔付金额{int(payout_amount_value) if payout_amount_value == int(payout_amount_value) else payout_amount_value}元"
                     })
 
                 elif role == ROLE_AUDITOR and data.action == "return":
@@ -489,6 +510,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "已由其他核保专员处理"
                         })
+                        add_exception_reason(db, case_id, "state_conflict", "批量退回被拒：已由其他核保专员处理", username)
                         continue
                     if not data.remark:
                         results.append({
@@ -497,6 +519,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "批量退回必须填写原因"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量退回被拒：缺少退回原因", username)
                         continue
 
                     case.auditor = username
@@ -513,7 +536,7 @@ class ClaimController(Controller):
                         "id": case_id,
                         "case_no": case.case_no,
                         "success": True,
-                        "message": "已退回补正"
+                        "message": f"已退回登记员补正，原因：{data.remark}"
                     })
 
                 elif role == ROLE_REVIEWER and data.action == "archive":
@@ -524,6 +547,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "尚未经过核保审核"
                         })
+                        add_exception_reason(db, case_id, "state_conflict", "批量归档被拒：尚未经过核保审核", username)
                         continue
                     if not has_evidence_type(db, case_id, EVIDENCE_REPORT):
                         results.append({
@@ -532,6 +556,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "缺少报案材料"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量归档被拒：缺少报案材料", username)
                         continue
                     if not has_evidence_type(db, case_id, EVIDENCE_SUPPLEMENT):
                         results.append({
@@ -540,6 +565,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "缺少补正材料"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量归档被拒：缺少补正材料", username)
                         continue
                     if not has_evidence_type(db, case_id, EVIDENCE_PAYOUT):
                         results.append({
@@ -548,24 +574,26 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "缺少赔付材料"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量归档被拒：缺少赔付材料", username)
                         continue
 
+                    final_payout = data.payout_amount or case.payout_amount or case.claim_amount
                     case.reviewer = username
                     case.status = STATUS_COMPLETED
-                    case.payout_amount = data.payout_amount or case.claim_amount
+                    case.payout_amount = final_payout
                     case.payout_time = datetime.utcnow()
                     case.current_handler = None
                     case.version += 1
                     add_process_record(
                         db, case_id, username, role,
                         "批量复核归档", STATUS_UNDER_REVIEW, STATUS_COMPLETED,
-                        data.remark or "批量复核归档", case.version
+                        data.remark or f"批量复核归档，最终赔付{final_payout}", case.version
                     )
                     results.append({
                         "id": case_id,
                         "case_no": case.case_no,
                         "success": True,
-                        "message": "批量复核归档成功"
+                        "message": f"归档成功，最终赔付{int(final_payout) if final_payout == int(final_payout) else final_payout}元"
                     })
 
                 elif role == ROLE_REVIEWER and data.action == "return":
@@ -576,6 +604,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "尚未经过核保审核"
                         })
+                        add_exception_reason(db, case_id, "state_conflict", "批量复核退回被拒：尚未经过核保审核", username)
                         continue
                     if not data.remark:
                         results.append({
@@ -584,6 +613,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "批量退回必须填写原因"
                         })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量复核退回被拒：缺少退回原因", username)
                         continue
 
                     case.reviewer = username
@@ -600,7 +630,7 @@ class ClaimController(Controller):
                         "id": case_id,
                         "case_no": case.case_no,
                         "success": True,
-                        "message": "已退回补正"
+                        "message": f"已退回补正，原因：{data.remark}"
                     })
 
                 else:

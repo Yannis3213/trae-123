@@ -236,8 +236,7 @@
         </div>
 
         <div class="flex justify-end gap-2">
-          <button on:click={loadCases} class="px-4 py-2 bg-gray-100 text-gray-700 rounded-md hover:bg-gray-200 text-sm"
-            on:click={loadDetail}>
+          <button on:click={loadDetail} class="px-4 py-2 bg-gray-100 text-gray-700 rounded-md hover:bg-gray-200 text-sm">
             刷新
           </button>
           <button on:click={submitAudit} disabled={submitting}
