@@ -52,7 +52,6 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
 
   const dispatchStateChange = (
     action: ActionType,
-    oldStatus: DocStatus,
     result: ActionResponse
   ) => {
     const updateEvent = new CustomEvent('doc-state-changed', {
@@ -63,8 +62,8 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
         audit_logs: result.audit_logs || [],
         field_diffs: result.field_diffs || [],
         stats: result.stats,
-        old_status: oldStatus,
-        new_status: result.document.status as DocStatus,
+        old_status: result.old_status,
+        new_status: result.new_status,
       },
     });
     window.dispatchEvent(updateEvent);
@@ -73,13 +72,12 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleAccept = async () => {
     if (!doc) return;
     try {
-      const oldStatus = doc.status as DocStatus;
       const result = await api.acceptDoc(doc.id);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      dispatchStateChange('accept', oldStatus, result);
+      dispatchStateChange('accept', result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -88,13 +86,12 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleVerify = async () => {
     if (!doc) return;
     try {
-      const oldStatus = doc.status as DocStatus;
       const result = await api.verifyDoc(doc.id);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      dispatchStateChange('verify', oldStatus, result);
+      dispatchStateChange('verify', result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -115,7 +112,6 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleSubmitCorrection = async () => {
     if (!doc) return;
     try {
-      const oldStatus = doc.status as DocStatus;
       let result;
       let actionType: ActionType;
       if (correctionType === 'request') {
@@ -130,7 +126,7 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      dispatchStateChange(actionType, oldStatus, result);
+      dispatchStateChange(actionType, result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -139,13 +135,12 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleSubmitCorrectionMaterial = async () => {
     if (!doc) return;
     try {
-      const oldStatus = doc.status as DocStatus;
       const result = await api.submitCorrection(doc.id);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      dispatchStateChange('correction_submit', oldStatus, result);
+      dispatchStateChange('correction_submit', result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }

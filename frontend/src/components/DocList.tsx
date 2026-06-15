@@ -116,7 +116,7 @@ export default function DocList({ userRole, onSelectDoc, selectedDocId }: DocLis
       const detail = e.detail as DocStateChangedDetail;
       if (!detail?.document) return;
 
-      const { document: updatedDoc, stats: newStats, new_status, old_status } = detail;
+      const { document: updatedDoc, stats: newStats, new_status, old_status, action } = detail;
       const currentFilter = statusFilterRef.current;
       const currentPage = pageRef.current;
       const isSelected = selectedDocIdRef.current === updatedDoc.id;
@@ -127,8 +127,9 @@ export default function DocList({ userRole, onSelectDoc, selectedDocId }: DocLis
 
       const oldMatches = statusMatchesFilter(old_status, currentFilter);
       const newMatches = statusMatchesFilter(new_status as DocStatus, currentFilter);
+      const statusChanged = old_status !== new_status;
 
-      if (newMatches) {
+      if (!statusChanged && newMatches) {
         setDocs((prevDocs) => {
           const exists = prevDocs.some((d) => d.id === updatedDoc.id);
           if (exists) {
@@ -139,7 +140,7 @@ export default function DocList({ userRole, onSelectDoc, selectedDocId }: DocLis
         return;
       }
 
-      if (oldMatches && !newMatches) {
+      if (statusChanged && oldMatches && !newMatches) {
         const prevDocs = docsRef.current;
         const remainingDocs = prevDocs.filter((d) => d.id !== updatedDoc.id);
         setDocs(remainingDocs);
@@ -157,6 +158,23 @@ export default function DocList({ userRole, onSelectDoc, selectedDocId }: DocLis
             fallbackDocId: null,
           });
         }
+        return;
+      }
+
+      if (statusChanged && !oldMatches && newMatches) {
+        await loadDataWithCurrentState();
+        return;
+      }
+
+      if (statusChanged && oldMatches && newMatches) {
+        setDocs((prevDocs) => {
+          const exists = prevDocs.some((d) => d.id === updatedDoc.id);
+          if (exists) {
+            return prevDocs.map((d) => (d.id === updatedDoc.id ? { ...d, ...updatedDoc } : d));
+          }
+          return prevDocs;
+        });
+        return;
       }
     };
 

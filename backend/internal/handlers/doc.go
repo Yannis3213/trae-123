@@ -416,7 +416,7 @@ func (h *DocHandler) getDocByID(id int64) (*models.OfficialDocument, error) {
 	return doc, nil
 }
 
-func (h *DocHandler) buildActionResponse(docID int64, message string) *models.ActionResponse {
+func (h *DocHandler) buildActionResponse(docID int64, message string, oldStatus string) *models.ActionResponse {
 	doc, _ := h.getDocByID(docID)
 	evidences, _ := h.getEvidences(docID)
 	auditLogs, _ := h.getAuditLogs(docID)
@@ -433,9 +433,16 @@ func (h *DocHandler) buildActionResponse(docID int64, message string) *models.Ac
 		fieldDiffs = []*models.FieldDiff{}
 	}
 
+	newStatus := ""
+	if doc != nil {
+		newStatus = string(doc.Status)
+	}
+
 	return &models.ActionResponse{
 		Status:     "success",
 		Message:    message,
+		OldStatus:  oldStatus,
+		NewStatus:  newStatus,
 		Document:   doc,
 		Evidences:  evidences,
 		AuditLogs:  auditLogs,
@@ -482,7 +489,7 @@ func (h *DocHandler) Accept(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "accept", currentStatus, "accepted", claims.UserID, claims.Name, claims.Role, "接单办理")
 
-	resp := h.buildActionResponse(id, "接单成功")
+	resp := h.buildActionResponse(id, "接单成功", currentStatus)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -526,7 +533,7 @@ func (h *DocHandler) Verify(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "verify", currentStatus, "verified", claims.UserID, claims.Name, claims.Role, "复核通过，完成归档")
 
-	resp := h.buildActionResponse(id, "验收通过")
+	resp := h.buildActionResponse(id, "验收通过", currentStatus)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -579,7 +586,7 @@ func (h *DocHandler) RequestCorrection(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "correction_request", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "发起补正："+req.Reason)
 
-	resp := h.buildActionResponse(id, "补正已发起")
+	resp := h.buildActionResponse(id, "补正已发起", currentStatus)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -631,7 +638,7 @@ func (h *DocHandler) ReturnCorrection(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "return_correction", currentStatus, "pending", claims.UserID, claims.Name, claims.Role, "退回补正："+req.Reason)
 
-	resp := h.buildActionResponse(id, "已退回补正")
+	resp := h.buildActionResponse(id, "已退回补正", currentStatus)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -675,7 +682,7 @@ func (h *DocHandler) SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "correction_submit", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "提交补正材料")
 
-	resp := h.buildActionResponse(id, "补正材料已提交")
+	resp := h.buildActionResponse(id, "补正材料已提交", currentStatus)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)

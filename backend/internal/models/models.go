@@ -127,6 +127,8 @@ type FieldDiff struct {
 type ActionResponse struct {
 	Status     string              `json:"status"`
 	Message    string              `json:"message"`
+	OldStatus  string              `json:"old_status"`
+	NewStatus  string              `json:"new_status"`
 	Document   *OfficialDocument   `json:"document"`
 	Evidences  []*DocEvidence      `json:"evidences"`
 	AuditLogs  []*AuditLog         `json:"audit_logs"`

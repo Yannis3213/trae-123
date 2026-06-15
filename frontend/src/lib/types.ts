@@ -97,6 +97,8 @@ export interface FieldDiff {
 export interface ActionResponse {
   status: string;
   message: string;
+  old_status: DocStatus;
+  new_status: DocStatus;
   document: OfficialDocument;
   evidences: DocEvidence[];
   audit_logs: AuditLog[];
