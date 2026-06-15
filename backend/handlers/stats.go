@@ -62,9 +62,32 @@ func GetStats(c echo.Context) error {
 		}
 	}
 
+	correctionQuery := `
+		SELECT COUNT(*)
+		FROM processing_records pr
+		JOIN applications a ON pr.application_id = a.id
+		WHERE pr.result IN ('returned', 'missing_materials')
+	`
+	correctionArgs := []interface{}{}
+
+	switch claims.Role {
+	case "customer_service":
+		correctionQuery += " AND a.status IN ('pending_dispatch', 'returned')"
+	case "safety_supervisor":
+		correctionQuery += " AND (a.status IN ('pending_dispatch', 'processing', 'returned', 'overdue') OR a.current_handler_id = ?)"
+		correctionArgs = append(correctionArgs, claims.UserID)
+	case "operations_manager":
+	default:
+	}
+
+	totalCorrections := 0
+	corrRow := db.DB.QueryRow(correctionQuery, correctionArgs...)
+	_ = corrRow.Scan(&totalCorrections)
+
 	return c.JSON(http.StatusOK, models.StatsResponse{
-		StatusCounts:  statusCounts,
-		HandlerCounts: handlerCounts,
-		Total:         total,
+		StatusCounts:     statusCounts,
+		HandlerCounts:    handlerCounts,
+		Total:            total,
+		TotalCorrections: totalCorrections,
 	})
 }

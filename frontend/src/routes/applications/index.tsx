@@ -119,6 +119,7 @@ export default component$(() => {
                       <th>地址</th>
                       <th>燃气类型</th>
                       <th>状态</th>
+                      <th>补正次数</th>
                       <th>当前处理人</th>
                       <th>截止日期</th>
                       <th>版本</th>
@@ -140,9 +141,30 @@ export default component$(() => {
                         </td>
                         <td>{app.gas_type}</td>
                         <td>
-                          <span class={`status-badge status-${app.status}`}>
-                            {STATUS_MAP[app.status] || app.status}
-                          </span>
+                          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                            <span class={`status-badge status-${app.status}`}>
+                              {STATUS_MAP[app.status] || app.status}
+                            </span>
+                            {app.correction_count > 0 && (app.status === 'returned' || app.status === 'pending_dispatch') && (
+                              <span
+                                class={`correction-badge correction-badge-sm ${app.status === 'returned' ? 'correction-badge-orange' : 'correction-badge-blue'}`}
+                                title={`补正次数: ${app.correction_count}`}
+                              >
+                                补正×{app.correction_count}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          {app.correction_count > 0 ? (
+                            <span
+                              class={`correction-badge correction-badge-sm ${app.status === 'returned' ? 'correction-badge-orange' : 'correction-badge-blue'}`}
+                            >
+                              {app.correction_count} 次
+                            </span>
+                          ) : (
+                            <span style="color: var(--text-light);">0</span>
+                          )}
                         </td>
                         <td>{app.current_handler_name || app.current_handler_id || '-'}</td>
                         <td>{app.deadline || '-'}</td>

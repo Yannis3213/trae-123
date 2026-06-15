@@ -49,6 +49,7 @@ func ListApplications(c echo.Context) error {
 	defer rows.Close()
 
 	applications := []models.Application{}
+	appIDs := []string{}
 	for rows.Next() {
 		var app models.Application
 		var handlerID sql.NullInt64
@@ -61,37 +62,22 @@ func ListApplications(c echo.Context) error {
 			app.CurrentHandlerID = &hid
 			app.CurrentHandlerName = getUserDisplayName(hid)
 		}
-		if deadline.Valid {
-			t, _ := time.Parse("2006-01-02 15:04:05-07:00", deadline.String)
-			if t.IsZero() {
-				t, _ = time.Parse("2006-01-02T15:04:05Z07:00", deadline.String)
-			}
-			if t.IsZero() {
-				t, _ = time.Parse("2006-01-02 15:04:05", deadline.String)
-			}
-			app.Deadline = &t
-		}
-		if createdAt.Valid {
-			t, _ := time.Parse("2006-01-02 15:04:05-07:00", createdAt.String)
-			if t.IsZero() {
-				t, _ = time.Parse("2006-01-02T15:04:05Z07:00", createdAt.String)
-			}
-			if t.IsZero() {
-				t, _ = time.Parse("2006-01-02 15:04:05", createdAt.String)
-			}
-			app.CreatedAt = &t
-		}
-		if updatedAt.Valid {
-			t, _ := time.Parse("2006-01-02 15:04:05-07:00", updatedAt.String)
-			if t.IsZero() {
-				t, _ = time.Parse("2006-01-02T15:04:05Z07:00", updatedAt.String)
-			}
-			if t.IsZero() {
-				t, _ = time.Parse("2006-01-02 15:04:05", updatedAt.String)
-			}
-			app.UpdatedAt = &t
-		}
+		app.Deadline = parseNullableTime(deadline)
+		app.CreatedAt = parseNullableTime(createdAt)
+		app.UpdatedAt = parseNullableTime(updatedAt)
+		appIDs = append(appIDs, strconv.Itoa(app.ID))
 		applications = append(applications, app)
+	}
+
+	correctionInfoMap := getCorrectionInfoBatch(appIDs)
+	for i := range applications {
+		appIDStr := strconv.Itoa(applications[i].ID)
+		if info, ok := correctionInfoMap[appIDStr]; ok {
+			applications[i].CorrectionCount = info.Count
+			applications[i].LastCorrectionReason = info.Reason
+			applications[i].LastCorrectionAt = info.At
+			applications[i].LastHandlerName = info.LastHandler
+		}
 	}
 
 	return c.JSON(http.StatusOK, applications)
@@ -120,6 +106,12 @@ func GetApplication(c echo.Context) error {
 	app.Deadline = parseNullableTime(deadline)
 	app.CreatedAt = parseNullableTime(createdAt)
 	app.UpdatedAt = parseNullableTime(updatedAt)
+
+	correctionCount, lastCorrectionReason, lastCorrectionAt, lastHandlerName := getCorrectionInfo(id)
+	app.CorrectionCount = correctionCount
+	app.LastCorrectionReason = lastCorrectionReason
+	app.LastCorrectionAt = lastCorrectionAt
+	app.LastHandlerName = lastHandlerName
 
 	attachments, _ := queryAttachments(id)
 	records, _ := queryProcessingRecords(id)
@@ -202,8 +194,15 @@ func ProcessApplication(c echo.Context) error {
 		return c.JSON(http.StatusConflict, map[string]string{"error": "版本冲突，请刷新后重试"})
 	}
 
+	correctionCount, _, _, _ := getCorrectionInfo(id)
+
 	var newStatus string
 	var newHandlerID *int
+	var actionText string
+	var notesText string
+
+	actionText = req.Action
+	notesText = req.Notes
 
 	switch app.Status {
 	case "pending_dispatch":
@@ -212,6 +211,12 @@ func ProcessApplication(c echo.Context) error {
 		}
 		newStatus = "processing"
 		newHandlerID = &claims.UserID
+		if correctionCount > 0 {
+			actionText = "补正后重新接单"
+			if notesText == "" {
+				notesText = fmt.Sprintf("补正后第%d次重新接单", correctionCount+1)
+			}
+		}
 
 	case "processing":
 		if claims.Role != "safety_supervisor" {
@@ -313,7 +318,7 @@ func ProcessApplication(c echo.Context) error {
 	}
 	_, err = db.DB.Exec(
 		"INSERT INTO processing_records (application_id, handler_id, action, result, notes, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		id, claims.UserID, req.Action, result, req.Notes, req.Version+1, now,
+		id, claims.UserID, actionText, result, notesText, req.Version+1, now,
 	)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -471,6 +476,11 @@ func ResubmitApplication(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
+
+	_, _ = db.DB.Exec(
+		"INSERT INTO audit_notes (application_id, operator_id, content, created_at) VALUES (?, ?, ?, ?)",
+		id, claims.UserID, "用户补正提交，已重新进入待派发队列", now,
+	)
 
 	app.Status = "pending_dispatch"
 	app.CurrentHandlerID = nil
@@ -749,6 +759,159 @@ func queryExceptionLogs(appID string) ([]models.ExceptionLog, error) {
 	return result, nil
 }
 
+func getCorrectionInfo(appID string) (count int, reason string, at *time.Time, lastHandler string) {
+	row := db.DB.QueryRow(`
+		SELECT COUNT(*)
+		FROM processing_records
+		WHERE application_id = ? AND result IN ('returned', 'missing_materials')
+	`, appID)
+	_ = row.Scan(&count)
+
+	var reasonStr sql.NullString
+	var createdAt sql.NullString
+	row = db.DB.QueryRow(`
+		SELECT notes, created_at
+		FROM processing_records
+		WHERE application_id = ? AND result IN ('returned', 'missing_materials')
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, appID)
+	err := row.Scan(&reasonStr, &createdAt)
+	if err == nil {
+		reason = reasonStr.String
+		at = parseNullableTime(createdAt)
+	}
+
+	var handlerName sql.NullString
+	row = db.DB.QueryRow(`
+		SELECT u.display_name
+		FROM processing_records pr
+		JOIN users u ON pr.handler_id = u.id
+		WHERE pr.application_id = ? AND u.role = 'safety_supervisor'
+		ORDER BY pr.created_at DESC
+		LIMIT 1
+	`, appID)
+	err = row.Scan(&handlerName)
+	if err == nil {
+		lastHandler = handlerName.String
+	}
+
+	return
+}
+
+func getCorrectionInfoBatch(appIDs []string) map[string]struct {
+	Count       int
+	Reason      string
+	At          *time.Time
+	LastHandler string
+} {
+	result := make(map[string]struct {
+		Count       int
+		Reason      string
+		At          *time.Time
+		LastHandler string
+	})
+
+	if len(appIDs) == 0 {
+		return result
+	}
+
+	placeholders := make([]string, len(appIDs))
+	args := make([]interface{}, len(appIDs))
+	for i, id := range appIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+
+	countQuery := fmt.Sprintf(`
+		SELECT application_id, COUNT(*) as cnt
+		FROM processing_records
+		WHERE application_id IN (%s) AND result IN ('returned', 'missing_materials')
+		GROUP BY application_id
+	`, joinStrings(placeholders, ","))
+
+	rows, err := db.DB.Query(countQuery, args...)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var appID string
+			var cnt int
+			if err := rows.Scan(&appID, &cnt); err == nil {
+				item := result[appID]
+				item.Count = cnt
+				result[appID] = item
+			}
+		}
+	}
+
+	latestQuery := fmt.Sprintf(`
+		SELECT pr.application_id, pr.notes, pr.created_at
+		FROM processing_records pr
+		INNER JOIN (
+			SELECT application_id, MAX(created_at) as max_at
+			FROM processing_records
+			WHERE application_id IN (%s) AND result IN ('returned', 'missing_materials')
+			GROUP BY application_id
+		) latest ON pr.application_id = latest.application_id AND pr.created_at = latest.max_at
+		WHERE pr.result IN ('returned', 'missing_materials')
+	`, joinStrings(placeholders, ","))
+
+	rows, err = db.DB.Query(latestQuery, args...)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var appID string
+			var notes sql.NullString
+			var createdAt sql.NullString
+			if err := rows.Scan(&appID, &notes, &createdAt); err == nil {
+				item := result[appID]
+				item.Reason = notes.String
+				item.At = parseNullableTime(createdAt)
+				result[appID] = item
+			}
+		}
+	}
+
+	handlerQuery := fmt.Sprintf(`
+		SELECT pr.application_id, u.display_name
+		FROM processing_records pr
+		JOIN users u ON pr.handler_id = u.id
+		WHERE pr.application_id IN (%s) AND u.role = 'safety_supervisor'
+		ORDER BY pr.created_at DESC
+	`, joinStrings(placeholders, ","))
+
+	rows, err = db.DB.Query(handlerQuery, args...)
+	if err == nil {
+		defer rows.Close()
+		found := make(map[string]bool)
+		for rows.Next() {
+			var appID string
+			var displayName string
+			if err := rows.Scan(&appID, &displayName); err == nil {
+				if !found[appID] {
+					item := result[appID]
+					item.LastHandler = displayName
+					result[appID] = item
+					found[appID] = true
+				}
+			}
+		}
+	}
+
+	return result
+}
+
+func joinStrings(arr []string, sep string) string {
+	result := ""
+	for i, s := range arr {
+		if i > 0 {
+			result += sep
+		}
+		result += s
+	}
+	return result
+}
+
 func parseNullableTime(ns sql.NullString) *time.Time {
 	if !ns.Valid {
 		return nil
@@ -800,11 +963,18 @@ func processSingleApplication(appID int, claims *models.Claims, req models.Batch
 		return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: "版本冲突"}
 	}
 
+	correctionCount, _, _, _ := getCorrectionInfo(idStr)
+
 	var newStatus string
 	var newHandlerID *int
 	var exceptionType string
 	var exceptionReason string
 	var writeException bool
+	var actionText string
+	var notesText string
+
+	actionText = req.Action
+	notesText = req.Notes
 
 	switch app.Status {
 	case "pending_dispatch":
@@ -816,6 +986,12 @@ func processSingleApplication(appID int, claims *models.Claims, req models.Batch
 		}
 		newStatus = "processing"
 		newHandlerID = &claims.UserID
+		if correctionCount > 0 {
+			actionText = "补正后重新接单"
+			if notesText == "" {
+				notesText = fmt.Sprintf("补正后第%d次重新接单", correctionCount+1)
+			}
+		}
 
 	case "processing":
 		if claims.Role != "safety_supervisor" {
@@ -919,7 +1095,7 @@ func processSingleApplication(appID int, claims *models.Claims, req models.Batch
 	}
 	_, _ = db.DB.Exec(
 		"INSERT INTO processing_records (application_id, handler_id, action, result, notes, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		idStr, claims.UserID, req.Action, result, req.Notes, req.Version+1, now,
+		idStr, claims.UserID, actionText, result, notesText, req.Version+1, now,
 	)
 
 	if writeException {

@@ -24,7 +24,7 @@ export default component$(() => {
     { key: 'pending_dispatch', label: '待派发', icon: '📨', bg: '#f9a825' },
     { key: 'processing', label: '处理中', icon: '⚙️', bg: '#1a73e8' },
     { key: 'pending_review', label: '待审核', icon: '📝', bg: '#7b1fa2' },
-    { key: 'returned', label: '已退回', icon: '↩️', bg: '#e65100' },
+    { key: 'returned', label: '待补正', icon: '↩️', bg: '#e65100' },
     { key: 'overdue', label: '已逾期', icon: '🔴', bg: '#c62828' },
     { key: 'closed', label: '已关闭', icon: '✅', bg: '#2e7d32' },
   ];
@@ -111,7 +111,7 @@ export default component$(() => {
               </span>
             </div>
             <div class="card-body">
-              <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+              <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px;">
                 {statusCards.map((card) => {
                   const count = stats.value.status_counts?.[card.key] ?? 0;
                   const total = stats.value.total || 1;
@@ -122,7 +122,7 @@ export default component$(() => {
                         {count}
                       </div>
                       <div style="font-size: 13px; color: var(--text-secondary);">
-                        {STATUS_MAP[card.key] || card.label}
+                        {card.key === 'returned' ? card.label : (STATUS_MAP[card.key] || card.label)}
                       </div>
                       <div style="margin-top: 4px; height: 4px; background: #e0e4e8; border-radius: 2px; overflow: hidden;">
                         <div style={`height: 100%; width: ${pct}%; background: var(--status-${card.key}); border-radius: 2px;`}></div>
@@ -130,6 +130,28 @@ export default component$(() => {
                     </div>
                   );
                 })}
+              </div>
+              <div style="padding-top: 16px; border-top: 1px solid var(--border);">
+                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 14px; color: var(--text-secondary);">总补正次数：</span>
+                    <span class="correction-badge correction-badge-orange" style="font-size: 14px; padding: 4px 12px;">
+                      {stats.value.total_correction_count ?? 0} 次
+                    </span>
+                  </div>
+                  {(stats.value.status_counts?.returned ?? 0) > 0 && (
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <span style="font-size: 14px; color: var(--text-secondary);">待补正申请：</span>
+                      <Link
+                        href="/applications?status=returned"
+                        class="correction-badge correction-badge-orange"
+                        style="font-size: 14px; padding: 4px 12px; text-decoration: none;"
+                      >
+                        {stats.value.status_counts.returned} 个 →
+                      </Link>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

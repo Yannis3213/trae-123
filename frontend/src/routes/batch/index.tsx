@@ -1,4 +1,4 @@
-import { component$, useSignal, useVisibleTask$, $ } from '@builder.io/qwik';
+import { component$, useSignal, useVisibleTask$, useComputed$, $ } from '@builder.io/qwik';
 import type { DocumentHead } from '@builder.io/qwik-city';
 import { Link } from '@builder.io/qwik-city';
 import { api, STATUS_MAP } from '../../utils/api';
@@ -13,6 +13,17 @@ export default component$(() => {
   const batchNotes = useSignal('');
   const submitting = useSignal(false);
   const results = useSignal<any>(null);
+
+  const selectedCorrectionCount = useComputed$(() => {
+    let count = 0;
+    for (const id of selectedIds.value) {
+      const app = applications.value.find((a) => a.id === id);
+      if (app && (app.correction_count || 0) > 0) {
+        count++;
+      }
+    }
+    return count;
+  });
 
   const loadApplications = $(async () => {
     loading.value = true;
@@ -121,6 +132,11 @@ export default component$(() => {
                     <span style="color: var(--text-secondary); font-size: 12px; margin-right: 8px;">
                       {app.current_handler_name || '未分配'}
                     </span>
+                    {app.correction_count > 0 && app.status === 'pending_dispatch' && (
+                      <span class="correction-badge correction-badge-sm correction-badge-blue" style="margin-right: 8px;">
+                        重新派发 · 第{app.correction_count}次
+                      </span>
+                    )}
                     <span class={`status-badge status-${app.status}`}>
                       {STATUS_MAP[app.status] || app.status}
                     </span>
@@ -169,7 +185,17 @@ export default component$(() => {
             </div>
             <div style="margin-bottom: 12px; font-size: 13px; color: var(--text-secondary);">
               已选择 {selectedIds.value.length} 项
+              {selectedCorrectionCount.value > 0 && (
+                <span style="margin-left: 8px; color: #ef6c00;">
+                  (含 {selectedCorrectionCount.value} 项补正后申请)
+                </span>
+              )}
             </div>
+            {batchResult.value === 'missing_materials' && selectedCorrectionCount.value > 0 && (
+              <div class="alert alert-warning" style="margin-bottom: 12px; font-size: 12px;">
+                ⚠️ 已选择的 {selectedIds.value.length} 项中有 {selectedCorrectionCount.value} 项之前已补正过
+              </div>
+            )}
             <button
               class="btn btn-primary"
               style="width: 100%;"
@@ -229,7 +255,12 @@ export default component$(() => {
                           <span style="color: #2e7d32; font-weight: 600;">处理成功</span>
                         ) : r.success && r.error_message ? (
                           <div style="text-align: right;">
-                            <div style="color: #ef6c00; font-weight: 600;">已退回补正</div>
+                            <div style="display: flex; align-items: center; gap: 6px; justify-content: flex-end;">
+                              <span class="correction-badge correction-badge-sm correction-badge-orange">
+                                补正
+                              </span>
+                              <span style="color: #ef6c00; font-weight: 600;">已退回补正</span>
+                            </div>
                             <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px; max-width: 300px;">
                               {r.error_message}
                             </div>

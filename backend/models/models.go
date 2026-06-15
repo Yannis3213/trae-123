@@ -11,18 +11,22 @@ type User struct {
 }
 
 type Application struct {
-	ID                 int        `json:"id"`
-	ApplicantName      string     `json:"applicant_name"`
-	ApplicantPhone     string     `json:"applicant_phone"`
-	Address            string     `json:"address"`
-	GasType            string     `json:"gas_type"`
-	Status             string     `json:"status"`
-	CurrentHandlerID   *int       `json:"current_handler_id"`
-	CurrentHandlerName string     `json:"current_handler_name"`
-	Version            int        `json:"version"`
-	Deadline           *time.Time `json:"deadline"`
-	CreatedAt          *time.Time `json:"created_at"`
-	UpdatedAt          *time.Time `json:"updated_at"`
+	ID                   int        `json:"id"`
+	ApplicantName        string     `json:"applicant_name"`
+	ApplicantPhone       string     `json:"applicant_phone"`
+	Address              string     `json:"address"`
+	GasType              string     `json:"gas_type"`
+	Status               string     `json:"status"`
+	CurrentHandlerID     *int       `json:"current_handler_id"`
+	CurrentHandlerName   string     `json:"current_handler_name"`
+	Version              int        `json:"version"`
+	Deadline             *time.Time `json:"deadline"`
+	CreatedAt            *time.Time `json:"created_at"`
+	UpdatedAt            *time.Time `json:"updated_at"`
+	CorrectionCount      int        `json:"correction_count"`
+	LastCorrectionReason string     `json:"last_correction_reason"`
+	LastCorrectionAt     *time.Time `json:"last_correction_at"`
+	LastHandlerName      string     `json:"last_handler_name"`
 }
 
 type Attachment struct {
@@ -139,7 +143,8 @@ type WarningItem struct {
 }
 
 type StatsResponse struct {
-	StatusCounts  map[string]int `json:"status_counts"`
-	HandlerCounts map[string]int `json:"handler_counts"`
-	Total         int            `json:"total"`
+	StatusCounts     map[string]int `json:"status_counts"`
+	HandlerCounts    map[string]int `json:"handler_counts"`
+	Total            int            `json:"total"`
+	TotalCorrections int            `json:"total_corrections"`
 }

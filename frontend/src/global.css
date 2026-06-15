@@ -1065,3 +1065,240 @@ table tbody tr {
   margin-top: auto;
   border-top: 1px solid var(--border-light);
 }
+
+.correction-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.correction-badge-sm {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+
+.correction-badge-orange {
+  background: #fff3e0;
+  color: #e65100;
+}
+
+.correction-badge-blue {
+  background: #e8f0fe;
+  color: #1a73e8;
+}
+
+.correction-badge-green {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.correction-alert {
+  border-radius: var(--radius-md);
+  padding: 16px 20px;
+  margin-bottom: 20px;
+  border-left: 4px solid;
+}
+
+.correction-alert-warning {
+  background: #fff8e1;
+  border-left-color: #f57f17;
+  border: 1px solid #ffecb3;
+  border-left: 4px solid #f57f17;
+}
+
+.correction-alert-info {
+  background: #e8f0fe;
+  border-left-color: #1a73e8;
+  border: 1px solid #c8d8f0;
+  border-left: 4px solid #1a73e8;
+}
+
+.correction-alert-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.correction-alert-icon {
+  font-size: 20px;
+}
+
+.correction-alert-title {
+  font-size: 16px;
+  font-weight: 700;
+  flex: 1;
+}
+
+.correction-alert-warning .correction-alert-title {
+  color: #e65100;
+}
+
+.correction-alert-info .correction-alert-title {
+  color: #1557b0;
+}
+
+.correction-alert-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.correction-info-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.correction-info-label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.correction-info-value {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.correction-alert-action {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.timeline-item.timeline-returned {
+  border-left: 3px solid #f57f17;
+  margin-left: -3px;
+  padding-left: 3px;
+  position: relative;
+}
+
+.timeline-item.timeline-returned::before {
+  background: #f57f17 !important;
+  border-color: #ffe0b2 !important;
+}
+
+.timeline-item.timeline-correction {
+  border-left: 3px solid #2e7d32;
+  margin-left: -3px;
+  padding-left: 3px;
+  position: relative;
+}
+
+.timeline-item.timeline-correction::before {
+  background: #2e7d32 !important;
+  border-color: #c8e6c9 !important;
+}
+
+.timeline-item.timeline-latest-correction {
+  background: #fff8e1;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px 20px;
+  margin-left: -12px;
+  margin-right: -12px;
+  animation: pulse-highlight 2s ease-in-out infinite;
+}
+
+@keyframes pulse-highlight {
+  0%, 100% {
+    background: #fff8e1;
+  }
+  50% {
+    background: #ffecb3;
+  }
+}
+
+.exception-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.exception-log-item {
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.exception-log-item.exception-overdue {
+  border-color: #ef9a9a;
+  background: #fff8f8;
+  border-left: 4px solid #c62828;
+}
+
+.exception-log-item.exception-warning {
+  border-color: #ffe0b2;
+  background: #fffaf0;
+  border-left: 4px solid #f57f17;
+}
+
+.exception-log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.exception-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg);
+  color: var(--text-secondary);
+}
+
+.exception-type-overdue {
+  background: #ffebee;
+  color: #c62828;
+}
+
+.exception-type-missing_materials {
+  background: #fff8e1;
+  color: #f57f17;
+}
+
+.exception-type-returned {
+  background: #fff3e0;
+  color: #e65100;
+}
+
+.exception-log-time {
+  font-size: 12px;
+  color: var(--text-light);
+}
+
+.exception-log-reason {
+  font-size: 14px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.exception-log-operator {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.action-panel-redispatch {
+  background: #e3f2fd;
+  border: 2px solid #1a73e8;
+}
+
+.action-panel-redispatch h3 {
+  color: #1557b0;
+}
+
+.alert-info {
+  background: #e8f0fe;
+  color: #1557b0;
+  border: 1px solid #c8d8f0;
+}

@@ -51,7 +51,12 @@ export default component$(() => {
   const appData = useComputed$(() => detail.value?.application || {});
   const records = useComputed$(() => detail.value?.processing_records || []);
   const notes = useComputed$(() => detail.value?.audit_notes || []);
+  const exceptionLogs = useComputed$(() => detail.value?.exception_logs || []);
   const appStatus = useComputed$(() => detail.value?.application?.status || '');
+  const correctionCount = useComputed$(() => detail.value?.application?.correction_count || 0);
+  const lastCorrectionReason = useComputed$(() => detail.value?.application?.last_correction_reason || '');
+  const lastCorrectionAt = useComputed$(() => detail.value?.application?.last_correction_at || '');
+  const lastHandlerName = useComputed$(() => detail.value?.application?.last_handler_name || '');
 
   const canProcess = useComputed$(() => {
     const r = user.value?.role || '';
@@ -102,6 +107,43 @@ export default component$(() => {
       }
     }
     return exceptions[0];
+  });
+
+  const latestCorrectionRecord = useComputed$(() => {
+    const recs = records.value;
+    for (let i = recs.length - 1; i >= 0; i--) {
+      const r = recs[i];
+      if (r.result === 'returned' || r.result === 'missing_materials' || (r.action && r.action.includes('补正'))) {
+        return { index: i, record: r };
+      }
+    }
+    return null;
+  });
+
+  const getCorrectionNumber = (recordIndex: number) => {
+    let num = 0;
+    for (let i = 0; i <= recordIndex && i < records.value.length; i++) {
+      const r = records.value[i];
+      if (r.result === 'returned' || r.result === 'missing_materials') {
+        num++;
+      }
+    }
+    return num;
+  };
+
+  const scrollToLatestCorrection = $(() => {
+    const el = document.getElementById('latest-correction-record');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+
+  const displayCorrectionReason = useComputed$(() => {
+    if (lastCorrectionReason.value) return lastCorrectionReason.value;
+    if (latestException.value?.reason) return latestException.value.reason;
+    if (latestException.value?.description) return latestException.value.description;
+    if (latestException.value?.notes) return latestException.value.notes;
+    return '暂无详细说明';
   });
 
   const handleProcess = $(async () => {
@@ -228,17 +270,66 @@ export default component$(() => {
             <div class={`alert alert-${message.value.type}`}>{message.value.text}</div>
           )}
 
-          {appStatus.value === 'returned' && latestException.value && (
-            <div class="alert alert-warning">
-              <div style="font-weight: 600; margin-bottom: 4px;">
-                {latestException.value.type === 'missing_materials' ? '缺料原因' : '退回原因'}：
+          {appStatus.value === 'returned' && (
+            <div class="correction-alert correction-alert-warning">
+              <div class="correction-alert-header">
+                <span class="correction-alert-icon">⚠️</span>
+                <span class="correction-alert-title">补正待办</span>
+                <span class="correction-badge correction-badge-orange">第 {correctionCount.value} 次补正</span>
               </div>
-              <div>{latestException.value.reason || latestException.value.description || latestException.value.notes || '无详细说明'}</div>
-              {latestException.value.created_at && (
-                <div style="font-size: 12px; margin-top: 6px; opacity: 0.8;">
-                  {latestException.value.type === 'missing_materials' ? '标记时间' : '退回时间'}：{formatTime(latestException.value.created_at)}
+              <div class="correction-alert-body">
+                <div class="correction-info-row">
+                  <span class="correction-info-label">最近补正原因：</span>
+                  <span class="correction-info-value">{displayCorrectionReason.value}</span>
+                </div>
+                {lastHandlerName.value && (
+                  <div class="correction-info-row">
+                    <span class="correction-info-label">上次处理人：</span>
+                    <span class="correction-info-value">{lastHandlerName.value}</span>
+                  </div>
+                )}
+                {lastCorrectionAt.value && (
+                  <div class="correction-info-row">
+                    <span class="correction-info-label">补正时间：</span>
+                    <span class="correction-info-value">{formatTime(lastCorrectionAt.value)}</span>
+                  </div>
+                )}
+              </div>
+              {canResubmit.value && (
+                <div class="correction-alert-action">
+                  <button
+                    class="btn btn-primary"
+                    onClick$={() => {
+                      const el = document.querySelector('.action-panel');
+                      if (el) el.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                  >
+                    补正提交
+                  </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {appStatus.value === 'pending_dispatch' && correctionCount.value > 0 && (
+            <div class="correction-alert correction-alert-info">
+              <div class="correction-alert-header">
+                <span class="correction-alert-icon">🔄</span>
+                <span class="correction-alert-title">补正后待重新派发</span>
+                <span class="correction-badge correction-badge-blue">第 {correctionCount.value} 次补正</span>
+              </div>
+              <div class="correction-alert-body">
+                <div class="correction-info-row">
+                  <span class="correction-info-label">最近补正原因：</span>
+                  <span class="correction-info-value">{displayCorrectionReason.value}</span>
+                </div>
+                {lastHandlerName.value && (
+                  <div class="correction-info-row">
+                    <span class="correction-info-label">上次处理人：</span>
+                    <span class="correction-info-value">{lastHandlerName.value}</span>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -379,25 +470,60 @@ export default component$(() => {
 
           {records.value.length > 0 && (
             <div class="section">
-              <h3 class="section-title">处理记录</h3>
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h3 class="section-title" style="margin-bottom: 0;">处理记录</h3>
+                {latestCorrectionRecord.value && (
+                  <button
+                    class="btn btn-secondary btn-sm"
+                    onClick$={scrollToLatestCorrection}
+                  >
+                    📍 定位到最新补正
+                  </button>
+                )}
+              </div>
               <div class="card">
                 <div class="card-body">
                   <div class="timeline">
-                    {records.value.map((record: any, idx: number) => (
-                      <div key={idx} class="timeline-item">
-                        <div class="timeline-dot"></div>
-                        <div class="timeline-content">
-                          <div class="timeline-header">
-                            <strong>{record.action}</strong>
-                            {record.result && (
-                              <span class={`result-badge result-${record.result}`}>{record.result}</span>
+                    {records.value.map((record: any, idx: number) => {
+                      const isReturned = record.result === 'returned' || record.result === 'missing_materials';
+                      const isCorrection = record.action && record.action.includes('补正');
+                      const isLatest = latestCorrectionRecord.value && latestCorrectionRecord.value.index === idx;
+                      const correctionNum = isReturned ? getCorrectionNumber(idx) : 0;
+                      return (
+                        <div
+                          key={idx}
+                          id={isLatest ? 'latest-correction-record' : undefined}
+                          class={`timeline-item ${isReturned ? 'timeline-returned' : ''} ${isCorrection ? 'timeline-correction' : ''} ${isLatest ? 'timeline-latest-correction' : ''}`}
+                        >
+                          <div class="timeline-dot"></div>
+                          <div class="timeline-content">
+                            <div class="timeline-header">
+                              <strong>{record.action}</strong>
+                              {record.result && (
+                                <span class={`result-badge result-${record.result}`}>{record.result}</span>
+                              )}
+                              {isReturned && correctionNum > 0 && (
+                                <span class="correction-badge correction-badge-sm correction-badge-orange">
+                                  第{correctionNum}次补正
+                                </span>
+                              )}
+                              {isCorrection && (
+                                <span class="correction-badge correction-badge-sm correction-badge-green">
+                                  补正提交
+                                </span>
+                              )}
+                              <span class="timeline-time">{formatTime(record.created_at)}</span>
+                            </div>
+                            {record.notes && <p style="color: var(--text-secondary); margin-top: 4px;">{record.notes}</p>}
+                            {record.operator_name && (
+                              <p style="font-size: 12px; color: var(--text-light); margin-top: 2px;">
+                                操作人：{record.operator_name || record.operator_id || '未知'}
+                              </p>
                             )}
-                            <span class="timeline-time">{formatTime(record.created_at)}</span>
                           </div>
-                          {record.notes && <p style="color: var(--text-secondary); margin-top: 4px;">{record.notes}</p>}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -418,6 +544,44 @@ export default component$(() => {
                       </li>
                     ))}
                   </ul>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {exceptionLogs.value.length > 0 && (
+            <div class="section">
+              <h3 class="section-title">异常日志</h3>
+              <div class="card">
+                <div class="card-body">
+                  <div class="exception-log-list">
+                    {exceptionLogs.value.map((log: any, idx: number) => {
+                      const logType = log.type || 'unknown';
+                      const isOverdue = logType === 'overdue';
+                      const isWarning = logType === 'missing_materials' || logType === 'returned';
+                      return (
+                        <div
+                          key={idx}
+                          class={`exception-log-item ${isOverdue ? 'exception-overdue' : ''} ${isWarning ? 'exception-warning' : ''}`}
+                        >
+                          <div class="exception-log-header">
+                            <span class={`exception-type-badge exception-type-${logType}`}>
+                              {log.type_label || logType}
+                            </span>
+                            <span class="exception-log-time">{formatTime(log.created_at)}</span>
+                          </div>
+                          <div class="exception-log-reason">
+                            {log.reason || log.description || log.notes || '无详细说明'}
+                          </div>
+                          {(log.operator_name || log.operator_id) && (
+                            <div class="exception-log-operator">
+                              操作人：{log.operator_name || log.operator_id}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -450,8 +614,12 @@ export default component$(() => {
           )}
 
           {canProcess.value && (
-            <div class="action-panel">
-              <h3>处理申请</h3>
+            <div class={`action-panel ${appStatus.value === 'pending_dispatch' && correctionCount.value > 0 ? 'action-panel-redispatch' : ''}`}>
+              <h3>
+                {appStatus.value === 'pending_dispatch' && correctionCount.value > 0 && user.value?.role === 'safety_supervisor'
+                  ? '重新接单处理'
+                  : '处理申请'}
+              </h3>
               <div class="form-group">
                 <label>处理结果</label>
                 <select
@@ -475,11 +643,15 @@ export default component$(() => {
                 />
               </div>
               <button
-                class="btn btn-primary"
+                class={`btn ${appStatus.value === 'pending_dispatch' && correctionCount.value > 0 && user.value?.role === 'safety_supervisor' ? 'btn-primary' : 'btn-primary'}`}
                 disabled={submitting.value}
                 onClick$={handleProcess}
               >
-                {submitting.value ? '提交中...' : '提交处理'}
+                {submitting.value
+                  ? '提交中...'
+                  : appStatus.value === 'pending_dispatch' && correctionCount.value > 0 && user.value?.role === 'safety_supervisor'
+                  ? '重新接单'
+                  : '提交处理'}
               </button>
             </div>
           )}
