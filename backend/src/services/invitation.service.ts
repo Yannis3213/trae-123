@@ -574,13 +574,15 @@ export class InvitationService {
         toStatus: newStatus,
         invitationId: id,
         operatorId: operator.id,
-        remark: remark || `执行${action}操作`,
+        remark: remark || (action === 'return' ? '主管退回登记员补正' : `执行${action}操作`),
       } as any);
       await manager.save(AuditLog, {
         action: AuditAction.STATUS_CHANGED,
         invitationId: id,
         userId: operator.id,
-        detail: `[主管办理] 状态变更: ${fromStatus} -> ${newStatus}, 阶段: ${fromStage} -> ${newStage}`,
+        detail: action === 'return'
+          ? `[主管退回补正] 状态变更: ${fromStatus} -> ${newStatus}，退回登记员补正`
+          : `[主管办理] 状态变更: ${fromStatus} -> ${newStatus}, 阶段: ${fromStage} -> ${newStage}`,
         oldValue: `${fromStage}|${fromStatus}`,
         newValue: `${newStage}|${newStatus}`,
       } as any);
@@ -666,8 +668,8 @@ export class InvitationService {
         resolveAll = true;
         createException = {
           category: ExceptionCategory.OTHER,
-          title: '复核驳回',
-          description: remark || '复核负责人驳回该邀约单',
+          title: '终审驳回',
+          description: remark || '复核负责人驳回该邀约单（终态）',
         };
         break;
       case 'return':
@@ -697,27 +699,34 @@ export class InvitationService {
         toStatus: newStatus,
         invitationId: id,
         operatorId: operator.id,
-        remark: remark || `复核执行${action}操作`,
+        remark: remark || (action === 'return' ? '复核退回主管补正' : `复核执行${action}操作`),
       } as any);
       await manager.save(AuditLog, {
         action: AuditAction.STATUS_CHANGED,
         invitationId: id,
         userId: operator.id,
-        detail: `[复核归档] 状态: ${fromStatus} -> ${newStatus}`,
+        detail: action === 'return'
+          ? `[复核退回补正] 状态: ${fromStatus} -> ${newStatus}，退回主管补正`
+          : `[复核归档] 状态: ${fromStatus} -> ${newStatus}`,
         oldValue: fromStatus,
         newValue: newStatus,
       } as any);
 
       if (createException) {
+        const isReturnAction = action === 'return';
         await manager.save(ExceptionReason, {
           category: createException.category,
           title: createException.title,
           description: createException.description,
           invitationId: id,
           reportedById: operator.id,
-          resolved: true,
-          resolvedAt: new Date().toISOString(),
-          resolution: '复核阶段已终审驳回',
+          resolved: isReturnAction ? false : true,
+          resolvedAt: isReturnAction ? undefined : new Date().toISOString(),
+          resolution: isReturnAction
+            ? '退回补正中，待相关角色补正后重新提交'
+            : action === 'reject'
+            ? '复核驳回，终审处理'
+            : '归档时终审处理',
         } as any);
         await manager.save(AuditLog, {
           action: AuditAction.EXCEPTION_REPORTED,
@@ -735,7 +744,7 @@ export class InvitationService {
         for (const ue of allUnresolved) {
           ue.resolved = true;
           ue.resolvedAt = new Date().toISOString();
-          ue.resolution = `复核${action === 'archive' ? '归档' : '驳回'}时终审处理`;
+          ue.resolution = `复核${action === 'archive' ? '归档' : '驳回'}时终审处理，异常自动关闭`;
           await manager.save(ue);
         }
         if (allUnresolved.length > 0) {

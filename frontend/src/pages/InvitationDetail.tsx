@@ -99,6 +99,7 @@ const InvitationDetail: React.FC = () => {
     open: boolean;
     action?: string;
     title?: string;
+    api?: 'process' | 'review';
   }>({ open: false });
   const [processForm] = Form.useForm();
 
@@ -436,7 +437,8 @@ const InvitationDetail: React.FC = () => {
               setProcessModal({
                 open: true,
                 action: 'return',
-                title: '退回登记员补正',
+                title: '主管退回登记员补正',
+                api: 'process',
               });
             }}
           >
@@ -579,7 +581,8 @@ const InvitationDetail: React.FC = () => {
               setProcessModal({
                 open: true,
                 action: 'return',
-                title: '退回主管补正',
+                title: '复核退回主管补正',
+                api: 'review',
               });
             }}
           >
@@ -1395,10 +1398,8 @@ const InvitationDetail: React.FC = () => {
           const action = processModal.action;
           if (action === 'submit') {
             handleSubmit();
-          } else if (
-            ['archive', 'reject', 'return'].includes(action || '')
-          ) {
-            handleReview(action as any);
+          } else if (processModal.api === 'review') {
+            handleReview(action as 'archive' | 'reject' | 'return');
           } else {
             handleProcess(action || '');
           }
