@@ -31,7 +31,9 @@ export class RequisitionService {
       .set('page', query.page.toString())
       .set('pageSize', query.pageSize.toString());
 
-    if (query.status) {
+    if (query.pendingArchive) {
+      params = params.set('pendingArchive', 'true');
+    } else if (query.status) {
       params = params.set('status', query.status);
     }
     if (query.warningLevel) {

@@ -61,8 +61,13 @@ export class RequisitionsService {
       );
     }
 
-    if (status) {
-      qb.andWhere('requisition.status = :status', { status });
+    if (status && !pendingArchive) {
+      if (status === RequisitionStatus.PENDING_VERIFY) {
+        qb.andWhere('requisition.status = :status', { status })
+          .andWhere('requisition.vetVerified = :vetVerified', { vetVerified: false });
+      } else {
+        qb.andWhere('requisition.status = :status', { status });
+      }
     }
 
     if (pendingArchive === true) {
@@ -748,13 +753,16 @@ export class RequisitionsService {
   }
 
   async getStatsSummary() {
-    const pendingVerify = await this.requisitionRepository.count({
-      where: { status: RequisitionStatus.PENDING_VERIFY },
-    });
     const pendingArchive = await this.requisitionRepository.count({
       where: {
         status: RequisitionStatus.PENDING_VERIFY,
         vetVerified: true,
+      },
+    });
+    const pendingVerify = await this.requisitionRepository.count({
+      where: {
+        status: RequisitionStatus.PENDING_VERIFY,
+        vetVerified: false,
       },
     });
     const verifyFailed = await this.requisitionRepository.count({

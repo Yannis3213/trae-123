@@ -105,6 +105,7 @@ export interface Requisition {
 
 export interface RequisitionQuery {
   status?: RequisitionStatus;
+  pendingArchive?: boolean;
   warningLevel?: WarningLevel;
   responsiblePerson?: string;
   keyword?: string;
