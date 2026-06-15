@@ -2,6 +2,7 @@ from datetime import datetime, date
 from typing import List, Optional, Tuple
 from django.db import transaction
 from django.utils import timezone
+from django.db import models as db_models
 from ..models import (
     MealServiceOrder, OrderStatus, Role, CheckStatus,
     MealArrangement, DietaryRestriction, SatisfactionFollowup,
@@ -15,6 +16,13 @@ from ..schemas import (
     MealServiceOrderCreateSchema, MealServiceOrderUpdateSchema,
     StatisticsSchema, PaginatedResponse, BatchImportResponse, BatchImportResultSchema
 )
+
+
+class ValidationError(Exception):
+    def __init__(self, message, error_type='validation'):
+        self.message = message
+        self.error_type = error_type
+        super().__init__(message)
 
 
 class MealServiceOrderService:
@@ -50,6 +58,8 @@ class MealServiceOrderService:
             'correct': '补正',
             'archive': '归档',
             'import': '导入',
+            'evidence_upload': '证据上传',
+            'evidence_delete': '证据删除',
             'other': '其他',
         }
         return types.get(op_type, op_type)
@@ -83,24 +93,44 @@ class MealServiceOrderService:
         can_correct = False
         can_edit = False
         can_archive = False
+        can_upload_evidence = False
+        can_delete_evidence = False
+        can_audit_form = False
+        can_verify_form = False
+        can_correct_form = False
 
         if order.status == OrderStatus.DRAFT:
             if user.role == Role.REGISTRAR:
                 can_submit = True
                 can_edit = True
+                can_upload_evidence = True
+                can_delete_evidence = True
+                can_correct_form = True
         elif order.status == OrderStatus.PENDING_AUDIT:
             if user.role == Role.AUDITOR:
                 can_audit_pass = True
                 can_audit_reject = True
+                can_audit_form = True
+            if user.role == Role.REGISTRAR:
+                can_upload_evidence = True
         elif order.status == OrderStatus.PENDING_VERIFY:
             if user.role == Role.VERIFIER:
                 can_verify_pass = True
                 can_verify_reject = True
                 can_archive = True
+                can_verify_form = True
+            if user.role == Role.AUDITOR:
+                can_upload_evidence = True
         elif order.status == OrderStatus.RETURNED:
             if user.role == Role.REGISTRAR:
                 can_correct = True
                 can_edit = True
+                can_upload_evidence = True
+                can_delete_evidence = True
+                can_correct_form = True
+        elif order.status == OrderStatus.ARCHIVED:
+            if user.role == Role.VERIFIER:
+                can_upload_evidence = True
 
         return {
             'can_submit': can_submit,
@@ -111,6 +141,11 @@ class MealServiceOrderService:
             'can_correct': can_correct,
             'can_edit': can_edit,
             'can_archive': can_archive,
+            'can_upload_evidence': can_upload_evidence,
+            'can_delete_evidence': can_delete_evidence,
+            'can_audit_form': can_audit_form,
+            'can_verify_form': can_verify_form,
+            'can_correct_form': can_correct_form,
         }
 
     @classmethod
@@ -263,6 +298,120 @@ class MealServiceOrderService:
         return f'{prefix}{count + 1:04d}'
 
     @classmethod
+    def _check_meal_dietary_match(cls, order: MealServiceOrder) -> Tuple[bool, str]:
+        if not hasattr(order, 'meal_arrangement') or not hasattr(order, 'dietary_restriction'):
+            return True, ''
+
+        ma = order.meal_arrangement
+        dr = order.dietary_restriction
+
+        if not dr.has_allergy and not dr.has_diet_taboo:
+            return True, ''
+
+        all_meals = f"{ma.breakfast} {ma.lunch} {ma.dinner} {ma.extra_meal}"
+
+        if dr.has_allergy and dr.allergy_items:
+            allergens = [a.strip() for a in dr.allergy_items.replace('，', ',').split(',') if a.strip()]
+            for allergen in allergens:
+                if allergen and allergen in all_meals:
+                    return False, f'餐食中包含过敏源：{allergen}'
+
+        if dr.has_diet_taboo and dr.taboo_items:
+            taboos = [t.strip() for t in dr.taboo_items.replace('，', ',').split(',') if t.strip()]
+            for taboo in taboos:
+                if taboo and taboo in all_meals:
+                    return False, f'餐食中包含禁忌食物：{taboo}'
+
+        return True, ''
+
+    @classmethod
+    def _check_required_evidences(cls, order: MealServiceOrder, stage: str) -> Tuple[bool, str]:
+        evidences = order.evidences.all()
+        evidence_types = [e.evidence_type for e in evidences]
+
+        if stage == 'submit':
+            return True, ''
+
+        elif stage == 'audit':
+            if 'dietary_check' not in evidence_types:
+                return False, '缺少禁忌校验证据'
+            return True, ''
+
+        elif stage == 'verify':
+            if 'dietary_check' not in evidence_types:
+                return False, '缺少禁忌校验证据'
+            if 'satisfaction' not in evidence_types:
+                return False, '缺少满意回访证据'
+            return True, ''
+
+        return True, ''
+
+    @classmethod
+    def _validate_for_submit(cls, order: MealServiceOrder, user: User) -> Tuple[bool, str]:
+        if order.status != OrderStatus.DRAFT:
+            return False, '状态冲突：只有草稿状态的服务单可以提交'
+
+        if user.role != Role.REGISTRAR:
+            return False, '越权：只有餐食服务登记员可以提交服务单'
+
+        if not hasattr(order, 'meal_arrangement'):
+            return False, '餐食安排信息缺失'
+
+        ma = order.meal_arrangement
+        if not ma.breakfast or not ma.lunch or not ma.dinner:
+            return False, '三餐信息不完整'
+
+        if ma.start_date > ma.end_date:
+            return False, '开始日期不能晚于结束日期'
+
+        if not hasattr(order, 'dietary_restriction'):
+            return False, '禁忌校验信息缺失'
+
+        valid, msg = cls._check_meal_dietary_match(order)
+        if not valid:
+            return False, f'餐食禁忌不匹配：{msg}'
+
+        return True, ''
+
+    @classmethod
+    def _validate_for_audit(cls, order: MealServiceOrder, user: User, version: int = None) -> Tuple[bool, str]:
+        if order.status != OrderStatus.PENDING_AUDIT:
+            return False, '状态冲突：只有待审核状态的服务单可以审核'
+
+        if user.role != Role.AUDITOR:
+            return False, '越权：只有餐食服务审核主管可以审核服务单'
+
+        if version is not None and version != order.version:
+            return False, f'旧版本冲突：当前版本为v{order.version}，您提交的是v{version}'
+
+        valid, msg = cls._check_required_evidences(order, 'audit')
+        if not valid:
+            return False, f'缺证据：{msg}'
+
+        valid, msg = cls._check_meal_dietary_match(order)
+        if not valid:
+            return False, f'餐食禁忌不匹配：{msg}'
+
+        return True, ''
+
+    @classmethod
+    def _validate_for_verify(cls, order: MealServiceOrder, user: User, version: int = None) -> Tuple[bool, str]:
+        if order.status != OrderStatus.PENDING_VERIFY:
+            return False, '状态冲突：只有待复核状态的服务单可以复核'
+
+        if user.role != Role.VERIFIER:
+            return False, '越权：只有养老护理院复核负责人可以复核服务单'
+
+        if version is not None and version != order.version:
+            return False, f'旧版本冲突：当前版本为v{order.version}，您提交的是v{version}'
+
+        valid, msg = cls._check_required_evidences(order, 'verify')
+        if not valid:
+            return False, f'缺证据：{msg}'
+
+        return True, ''
+
+    @classmethod
     def get_list(cls, user: User, page: int = 1, page_size: int = 10,
                  status: str = '', keyword: str = '') -> PaginatedResponse:
         queryset = MealServiceOrder.objects.all()
@@ -272,9 +421,9 @@ class MealServiceOrderService:
 
         if keyword:
             queryset = queryset.filter(
-                models.Q(order_no__icontains=keyword) |
-                models.Q(elder_name__icontains=keyword) |
-                models.Q(elder_id_card__icontains=keyword)
+                db_models.Q(order_no__icontains=keyword) |
+                db_models.Q(elder_name__icontains=keyword) |
+                db_models.Q(elder_id_card__icontains=keyword)
             )
 
         total = queryset.count()
@@ -441,43 +590,13 @@ class MealServiceOrderService:
         return cls._to_detail_schema(order, user)
 
     @classmethod
-    def _validate_meal_arrangement(cls, order: MealServiceOrder) -> Tuple[bool, str]:
-        if not hasattr(order, 'meal_arrangement'):
-            return False, '餐食安排信息缺失'
-
-        ma = order.meal_arrangement
-        if not ma.breakfast or not ma.lunch or not ma.dinner:
-            return False, '三餐信息不完整'
-
-        if ma.start_date > ma.end_date:
-            return False, '开始日期不能晚于结束日期'
-
-        return True, ''
-
-    @classmethod
-    def _validate_dietary_restriction(cls, order: MealServiceOrder) -> Tuple[bool, str]:
-        if not hasattr(order, 'dietary_restriction'):
-            return False, '禁忌校验信息缺失'
-        return True, ''
-
-    @classmethod
     @transaction.atomic
     def submit_order(cls, order_id: int, user: User) -> MealServiceOrderDetailSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        if order.status != OrderStatus.DRAFT:
-            raise ValueError('只有草稿状态的服务单可以提交')
-
-        if user.role != Role.REGISTRAR:
-            raise PermissionError('只有餐食服务登记员可以提交服务单')
-
-        valid, msg = cls._validate_meal_arrangement(order)
+        valid, msg = cls._validate_for_submit(order, user)
         if not valid:
-            raise ValueError(f'餐食安排校验不通过：{msg}')
-
-        valid, msg = cls._validate_dietary_restriction(order)
-        if not valid:
-            raise ValueError(f'禁忌校验不通过：{msg}')
+            raise ValueError(msg)
 
         old_status = order.status
         order.status = OrderStatus.PENDING_AUDIT
@@ -498,18 +617,18 @@ class MealServiceOrderService:
 
     @classmethod
     @transaction.atomic
-    def audit_pass(cls, order_id: int, remark: str, user: User) -> MealServiceOrderDetailSchema:
+    def audit_pass(cls, order_id: int, remark: str, user: User,
+                   check_remark: str = '', version: int = None) -> MealServiceOrderDetailSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        if order.status != OrderStatus.PENDING_AUDIT:
-            raise ValueError('只有待审核状态的服务单可以审核')
-
-        if user.role != Role.AUDITOR:
-            raise PermissionError('只有餐食服务审核主管可以审核服务单')
+        valid, msg = cls._validate_for_audit(order, user, version)
+        if not valid:
+            raise ValueError(msg)
 
         if hasattr(order, 'meal_arrangement'):
             ma = order.meal_arrangement
             ma.check_status = CheckStatus.PASSED
+            ma.check_remark = check_remark
             ma.checked_by = user
             ma.checked_at = timezone.now()
             ma.save()
@@ -517,7 +636,8 @@ class MealServiceOrderService:
         if hasattr(order, 'dietary_restriction'):
             dr = order.dietary_restriction
             dr.check_status = CheckStatus.PASSED
-            dr.check_result = '审核通过，禁忌信息已核对'
+            dr.check_result = '审核通过，禁忌信息与餐食安排匹配'
+            dr.check_remark = check_remark
             dr.checked_by = user
             dr.checked_at = timezone.now()
             dr.save()
@@ -531,7 +651,7 @@ class MealServiceOrderService:
         cls._add_operation_log(
             order=order,
             op_type='audit_pass',
-            desc='审核通过，进入待复核状态',
+            desc='审核通过，餐食禁忌校验一致，进入待复核状态',
             operator=user,
             from_status=old_status,
             to_status=order.status,
@@ -542,14 +662,30 @@ class MealServiceOrderService:
 
     @classmethod
     @transaction.atomic
-    def audit_reject(cls, order_id: int, remark: str, user: User) -> MealServiceOrderDetailSchema:
+    def audit_reject(cls, order_id: int, remark: str, user: User,
+                     reason_detail: str = '', version: int = None) -> MealServiceOrderDetailSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        if order.status != OrderStatus.PENDING_AUDIT:
-            raise ValueError('只有待审核状态的服务单可以审核')
+        valid, msg = cls._validate_for_audit(order, user, version)
+        if not valid:
+            raise ValueError(msg)
 
-        if user.role != Role.AUDITOR:
-            raise PermissionError('只有餐食服务审核主管可以审核服务单')
+        if hasattr(order, 'meal_arrangement'):
+            ma = order.meal_arrangement
+            ma.check_status = CheckStatus.FAILED
+            ma.check_remark = reason_detail or remark
+            ma.checked_by = user
+            ma.checked_at = timezone.now()
+            ma.save()
+
+        if hasattr(order, 'dietary_restriction'):
+            dr = order.dietary_restriction
+            dr.check_status = CheckStatus.FAILED
+            dr.check_result = reason_detail or remark
+            dr.check_remark = reason_detail or remark
+            dr.checked_by = user
+            dr.checked_at = timezone.now()
+            dr.save()
 
         old_status = order.status
         order.status = OrderStatus.RETURNED
@@ -561,7 +697,7 @@ class MealServiceOrderService:
         cls._add_operation_log(
             order=order,
             op_type='audit_reject',
-            desc='审核退回，需要补正',
+            desc=f'审核退回：{remark}',
             operator=user,
             from_status=old_status,
             to_status=order.status,
@@ -572,17 +708,22 @@ class MealServiceOrderService:
 
     @classmethod
     @transaction.atomic
-    def verify_pass(cls, order_id: int, remark: str, user: User) -> MealServiceOrderDetailSchema:
+    def verify_pass(cls, order_id: int, remark: str, user: User,
+                    satisfaction_level: str = '', followup_content: str = '',
+                    version: int = None) -> MealServiceOrderDetailSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        if order.status != OrderStatus.PENDING_VERIFY:
-            raise ValueError('只有待复核状态的服务单可以复核')
-
-        if user.role != Role.VERIFIER:
-            raise PermissionError('只有养老护理院复核负责人可以复核服务单')
+        valid, msg = cls._validate_for_verify(order, user, version)
+        if not valid:
+            raise ValueError(msg)
 
         if hasattr(order, 'satisfaction_followup'):
             sf = order.satisfaction_followup
+            sf.followup_date = date.today()
+            sf.satisfaction_level = satisfaction_level or '满意'
+            sf.followup_content = followup_content
+            sf.followup_by = user
+            sf.followup_at = timezone.now()
             sf.check_status = CheckStatus.PASSED
             sf.save()
 
@@ -595,7 +736,7 @@ class MealServiceOrderService:
         cls._add_operation_log(
             order=order,
             op_type='verify_pass',
-            desc='复核通过，已归档',
+            desc='复核通过，满意回访完成，已归档',
             operator=user,
             from_status=old_status,
             to_status=order.status,
@@ -606,14 +747,20 @@ class MealServiceOrderService:
 
     @classmethod
     @transaction.atomic
-    def verify_reject(cls, order_id: int, remark: str, user: User) -> MealServiceOrderDetailSchema:
+    def verify_reject(cls, order_id: int, remark: str, user: User,
+                      version: int = None) -> MealServiceOrderDetailSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        if order.status != OrderStatus.PENDING_VERIFY:
-            raise ValueError('只有待复核状态的服务单可以复核')
+        valid, msg = cls._validate_for_verify(order, user, version)
+        if not valid:
+            raise ValueError(msg)
 
-        if user.role != Role.VERIFIER:
-            raise PermissionError('只有养老护理院复核负责人可以复核服务单')
+        if hasattr(order, 'satisfaction_followup'):
+            sf = order.satisfaction_followup
+            sf.check_status = CheckStatus.FAILED
+            sf.followup_by = user
+            sf.followup_at = timezone.now()
+            sf.save()
 
         old_status = order.status
         order.status = OrderStatus.RETURNED
@@ -625,7 +772,7 @@ class MealServiceOrderService:
         cls._add_operation_log(
             order=order,
             op_type='verify_reject',
-            desc='复核退回，需要补正',
+            desc=f'复核退回：{remark}',
             operator=user,
             from_status=old_status,
             to_status=order.status,
@@ -640,10 +787,10 @@ class MealServiceOrderService:
         order = MealServiceOrder.objects.get(id=order_id)
 
         if order.status != OrderStatus.RETURNED:
-            raise ValueError('只有已退回状态的服务单可以补正')
+            raise ValueError('状态冲突：只有已退回状态的服务单可以补正')
 
         if user.role != Role.REGISTRAR:
-            raise PermissionError('只有餐食服务登记员可以补正服务单')
+            raise PermissionError('越权：只有餐食服务登记员可以补正服务单')
 
         if hasattr(order, 'meal_arrangement'):
             ma = order.meal_arrangement
@@ -679,6 +826,10 @@ class MealServiceOrderService:
             dr.check_status = CheckStatus.IN_PROGRESS
             dr.save()
 
+        valid, msg = cls._check_meal_dietary_match(order)
+        if not valid:
+            raise ValueError(f'餐食禁忌不匹配：{msg}，请调整后重新提交')
+
         old_status = order.status
         order.status = OrderStatus.PENDING_AUDIT
         order.return_reason = ''
@@ -699,12 +850,81 @@ class MealServiceOrderService:
         return cls._to_detail_schema(order, user)
 
     @classmethod
+    @transaction.atomic
+    def upload_evidence(cls, order_id: int, evidence_type: str, title: str,
+                        file_name: str, file_size: int, file_path: str,
+                        user: User, remark: str = '') -> EvidenceSchema:
+        order = MealServiceOrder.objects.get(id=order_id)
+
+        if order.status == OrderStatus.ARCHIVED and user.role != Role.VERIFIER:
+            raise PermissionError('越权：已归档服务单只有复核负责人可以上传证据')
+
+        evidence = Evidence.objects.create(
+            order=order,
+            evidence_type=evidence_type,
+            title=title,
+            file_name=file_name,
+            file_path=file_path,
+            file_size=file_size,
+            uploaded_by=user,
+            remark=remark,
+        )
+
+        cls._add_operation_log(
+            order=order,
+            op_type='evidence_upload',
+            desc=f'上传证据：{title}（{cls._get_evidence_type_display(evidence_type)}）',
+            operator=user,
+            from_status=order.status,
+            to_status=order.status,
+        )
+
+        return EvidenceSchema(
+            id=evidence.id,
+            evidence_type=evidence.evidence_type,
+            evidence_type_display=cls._get_evidence_type_display(evidence.evidence_type),
+            title=evidence.title,
+            file_name=evidence.file_name,
+            file_size=evidence.file_size,
+            uploaded_by=evidence.uploaded_by.real_name if evidence.uploaded_by else '',
+            uploaded_at=evidence.uploaded_at,
+            remark=evidence.remark,
+        )
+
+    @classmethod
+    @transaction.atomic
+    def delete_evidence(cls, order_id: int, evidence_id: int, user: User) -> bool:
+        order = MealServiceOrder.objects.get(id=order_id)
+        evidence = Evidence.objects.get(id=evidence_id, order_id=order_id)
+
+        if user.role != Role.REGISTRAR:
+            raise PermissionError('越权：只有登记员可以删除证据')
+
+        if order.status not in [OrderStatus.DRAFT, OrderStatus.RETURNED]:
+            raise ValueError('状态冲突：只有草稿或已退回状态可以删除证据')
+
+        title = evidence.title
+        evidence.delete()
+
+        cls._add_operation_log(
+            order=order,
+            op_type='evidence_delete',
+            desc=f'删除证据：{title}',
+            operator=user,
+            from_status=order.status,
+            to_status=order.status,
+        )
+
+        return True
+
+    @classmethod
     def batch_operation(cls, order_ids: List[int], operation: str, user: User) -> dict:
         results = []
         success_count = 0
         failed_count = 0
 
         for order_id in order_ids:
+            order = None
             try:
                 order = MealServiceOrder.objects.get(id=order_id)
 
@@ -720,22 +940,53 @@ class MealServiceOrderService:
                 results.append({
                     'order_id': order_id,
                     'order_no': order.order_no,
+                    'elder_name': order.elder_name,
                     'success': True,
+                    'error': None,
                 })
                 success_count += 1
+
             except MealServiceOrder.DoesNotExist:
                 results.append({
                     'order_id': order_id,
+                    'order_no': '',
+                    'elder_name': '',
                     'success': False,
                     'error': '服务单不存在',
+                    'error_type': 'not_found',
                 })
                 failed_count += 1
-            except (ValueError, PermissionError) as e:
+            except PermissionError as e:
                 results.append({
                     'order_id': order_id,
-                    'order_no': getattr(order, 'order_no', '') if 'order' in dir() else '',
+                    'order_no': order.order_no if order else '',
+                    'elder_name': order.elder_name if order else '',
                     'success': False,
                     'error': str(e),
+                    'error_type': 'permission',
+                })
+                failed_count += 1
+            except ValueError as e:
+                error_type = 'validation'
+                error_msg = str(e)
+                if '状态冲突' in error_msg:
+                    error_type = 'status_conflict'
+                elif '越权' in error_msg:
+                    error_type = 'permission'
+                elif '旧版本' in error_msg:
+                    error_type = 'version_conflict'
+                elif '缺证据' in error_msg:
+                    error_type = 'missing_evidence'
+                elif '不匹配' in error_msg:
+                    error_type = 'dietary_mismatch'
+
+                results.append({
+                    'order_id': order_id,
+                    'order_no': order.order_no if order else '',
+                    'elder_name': order.elder_name if order else '',
+                    'success': False,
+                    'error': error_msg,
+                    'error_type': error_type,
                 })
                 failed_count += 1
 
@@ -785,7 +1036,7 @@ class MealServiceOrderService:
                 ]).first()
 
                 if existing:
-                    raise ValueError(f'该老人存在进行中的服务单：{existing.order_no}')
+                    raise ValueError(f'重复回填拦截：该老人存在进行中的服务单 {existing.order_no}')
 
                 order_no = cls._generate_order_no()
 
@@ -839,7 +1090,9 @@ class MealServiceOrderService:
                     batch=batch,
                     original_content=original_content,
                     source='批量导入',
+                    difference='',
                     is_duplicate=False,
+                    duplicate_order_no='',
                     processed=True,
                     processed_by=user,
                     processed_at=timezone.now(),
@@ -857,14 +1110,35 @@ class MealServiceOrderService:
                     success=True,
                     order_no=order_no,
                     elder_name=elder_name,
+                    error=None,
                 ))
                 success_count += 1
 
             except Exception as e:
+                error_msg = str(e)
+                error_type = 'other'
+                if '重复' in error_msg:
+                    error_type = 'duplicate'
+                elif '空' in error_msg:
+                    error_type = 'missing_field'
+
+                OfflineLedger.objects.create(
+                    order_id=0,
+                    batch=batch,
+                    original_content=str(row_data),
+                    source='批量导入',
+                    difference=error_msg,
+                    is_duplicate='重复' in error_msg,
+                    duplicate_order_no='',
+                    processed=False,
+                    created_at=timezone.now(),
+                )
+
                 results.append(BatchImportResultSchema(
                     success=False,
+                    order_no=None,
                     elder_name=elder_name,
-                    error=str(e),
+                    error=error_msg,
                 ))
                 failed_count += 1
 
@@ -880,6 +1154,3 @@ class MealServiceOrderService:
             failed_count=failed_count,
             results=results,
         )
-
-
-from django.db import models

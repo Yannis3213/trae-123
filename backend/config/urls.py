@@ -9,6 +9,17 @@ api = NinjaAPI(
     description='餐食服务单管理系统 API'
 )
 
+
+@api.exception_handler(ValueError)
+def value_error_handler(request, exc):
+    return api.create_response(request, {'detail': str(exc)}, status=400)
+
+
+@api.exception_handler(PermissionError)
+def permission_error_handler(request, exc):
+    return api.create_response(request, {'detail': str(exc)}, status=403)
+
+
 api.add_router('', core_router)
 
 urlpatterns = [

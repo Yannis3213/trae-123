@@ -92,6 +92,7 @@ class Command(BaseCommand):
                 'room_no': '101室',
                 'nursing_level': '一级护理',
                 'status': OrderStatus.DRAFT,
+                'version': 1,
                 'breakfast': '小米粥、鸡蛋、馒头、小菜',
                 'lunch': '米饭、红烧肉、炒青菜、番茄蛋汤',
                 'dinner': '面条、清蒸鱼、炒菠菜',
@@ -107,6 +108,8 @@ class Command(BaseCommand):
                 'created_by': registrar,
                 'batch': batch,
                 'source': '批量导入',
+                'has_evidences': False,
+                'exception_desc': '',
             },
             {
                 'order_no_suffix': '0002',
@@ -115,6 +118,7 @@ class Command(BaseCommand):
                 'room_no': '102室',
                 'nursing_level': '二级护理',
                 'status': OrderStatus.PENDING_AUDIT,
+                'version': 2,
                 'breakfast': '豆浆、包子、鸡蛋',
                 'lunch': '米饭、宫保鸡丁、炒白菜、紫菜汤',
                 'dinner': '粥、包子、凉拌黄瓜',
@@ -130,6 +134,9 @@ class Command(BaseCommand):
                 'created_by': registrar,
                 'batch': None,
                 'source': '系统录入',
+                'has_evidences': True,
+                'evidence_types': ['meal_arrangement'],
+                'exception_desc': '',
             },
             {
                 'order_no_suffix': '0003',
@@ -138,6 +145,7 @@ class Command(BaseCommand):
                 'room_no': '201室',
                 'nursing_level': '三级护理',
                 'status': OrderStatus.PENDING_VERIFY,
+                'version': 3,
                 'breakfast': '牛奶、面包、鸡蛋、水果',
                 'lunch': '米饭、糖醋排骨、炒时蔬、冬瓜汤',
                 'dinner': '米饭、红烧豆腐、炒青菜',
@@ -153,6 +161,9 @@ class Command(BaseCommand):
                 'created_by': registrar,
                 'batch': batch,
                 'source': '批量导入',
+                'has_evidences': True,
+                'evidence_types': ['meal_arrangement', 'dietary_check'],
+                'exception_desc': '',
             },
             {
                 'order_no_suffix': '0004',
@@ -161,6 +172,7 @@ class Command(BaseCommand):
                 'room_no': '202室',
                 'nursing_level': '特护',
                 'status': OrderStatus.ARCHIVED,
+                'version': 4,
                 'breakfast': '米糊、蒸蛋、肉松',
                 'lunch': '软饭、肉末豆腐、碎青菜、蛋花汤',
                 'dinner': '粥、鱼泥、碎蔬菜',
@@ -176,6 +188,63 @@ class Command(BaseCommand):
                 'created_by': registrar,
                 'batch': batch,
                 'source': '批量导入',
+                'has_evidences': True,
+                'evidence_types': ['meal_arrangement', 'dietary_check', 'satisfaction'],
+                'exception_desc': '',
+            },
+            {
+                'order_no_suffix': '0005',
+                'elder_name': '周爷爷',
+                'elder_id_card': '110101193905127890',
+                'room_no': '301室',
+                'nursing_level': '一级护理',
+                'status': OrderStatus.RETURNED,
+                'version': 3,
+                'breakfast': '小米粥、鸡蛋、油条、小菜',
+                'lunch': '米饭、红烧肉、炒青菜、花生排骨汤',
+                'dinner': '面条、清蒸鱼、炒菠菜',
+                'extra_meal': '下午点心：牛奶、饼干',
+                'dietary_requirements': '低盐、低脂、软食',
+                'start_date': today - timedelta(days=3),
+                'end_date': today + timedelta(days=27),
+                'has_allergy': True,
+                'allergy_items': '花生',
+                'has_diet_taboo': True,
+                'taboo_items': '油炸食品、辛辣',
+                'chronic_disease': '高血压、高血脂',
+                'created_by': registrar,
+                'batch': None,
+                'source': '系统录入',
+                'has_evidences': True,
+                'evidence_types': ['meal_arrangement'],
+                'exception_desc': '餐食禁忌不匹配：餐食中包含过敏源花生，且有油炸食品',
+                'return_reason': '餐食安排与禁忌信息不匹配，含过敏源花生及油炸食品，请调整后重新提交',
+            },
+            {
+                'order_no_suffix': '0006',
+                'elder_name': '吴奶奶',
+                'elder_id_card': '110101194108204567',
+                'room_no': '302室',
+                'nursing_level': '二级护理',
+                'status': OrderStatus.PENDING_AUDIT,
+                'version': 2,
+                'breakfast': '牛奶、面包、鸡蛋',
+                'lunch': '米饭、红烧排骨、炒时蔬',
+                'dinner': '粥、包子、凉拌菜',
+                'extra_meal': '',
+                'dietary_requirements': '普通饮食',
+                'start_date': today - timedelta(days=2),
+                'end_date': today + timedelta(days=28),
+                'has_allergy': False,
+                'allergy_items': '',
+                'has_diet_taboo': True,
+                'taboo_items': '高糖、高盐',
+                'chronic_disease': '糖尿病',
+                'created_by': registrar,
+                'batch': batch,
+                'source': '批量导入',
+                'has_evidences': False,
+                'exception_desc': '缺少禁忌校验证据',
             },
         ]
 
@@ -192,11 +261,13 @@ class Command(BaseCommand):
                 room_no=data['room_no'],
                 nursing_level=data['nursing_level'],
                 status=data['status'],
-                version=1 if data['status'] == OrderStatus.DRAFT else 2,
+                version=data['version'],
                 batch=data['batch'],
                 source=data['source'],
                 created_by=data['created_by'],
                 updated_by=data['created_by'],
+                return_reason=data.get('return_reason', ''),
+                exception_desc=data.get('exception_desc', ''),
             )
 
             meal_arr = MealArrangement.objects.create(
@@ -318,14 +389,75 @@ class Command(BaseCommand):
                     remark='服务周期结束，回访满意',
                 )
 
+            if data.get('has_evidences') and data.get('evidence_types'):
+                evidence_titles = {
+                    'meal_arrangement': ('餐食安排确认单', '餐食安排确认单.pdf', 102400),
+                    'dietary_check': ('禁忌校验报告', '饮食禁忌校验报告.pdf', 204800),
+                    'satisfaction': ('满意度回访记录', '满意度回访记录.pdf', 153600),
+                    'other': ('其他证明材料', '其他材料.pdf', 51200),
+                }
+                for ev_type in data['evidence_types']:
+                    title, file_name, file_size = evidence_titles.get(ev_type, ('其他证据', 'evidence.pdf', 10240))
+                    Evidence.objects.create(
+                        order=order,
+                        evidence_type=ev_type,
+                        title=title,
+                        file_name=file_name,
+                        file_path=f'/media/evidences/{order.id}_{file_name}',
+                        file_size=file_size,
+                        uploaded_by=registrar if ev_type == 'meal_arrangement' else (auditor if ev_type == 'dietary_check' else verifier),
+                        remark='演示数据',
+                    )
+                    OperationLog.objects.create(
+                        order=order,
+                        operation_type='evidence_upload',
+                        operation_desc=f'上传证据：{title}',
+                        operator=registrar if ev_type == 'meal_arrangement' else (auditor if ev_type == 'dietary_check' else verifier),
+                        from_status=data['status'],
+                        to_status=data['status'],
+                    )
+
+            if data['status'] == OrderStatus.RETURNED:
+                meal_arr.check_status = CheckStatus.FAILED
+                meal_arr.check_remark = data.get('return_reason', '')
+                meal_arr.checked_by = auditor
+                meal_arr.checked_at = timezone.now() - timedelta(days=1)
+                meal_arr.save()
+
+                dietary.check_status = CheckStatus.FAILED
+                dietary.check_result = data.get('exception_desc', '')
+                dietary.check_remark = data.get('return_reason', '')
+                dietary.checked_by = auditor
+                dietary.checked_at = timezone.now() - timedelta(days=1)
+                dietary.save()
+
+                OperationLog.objects.create(
+                    order=order,
+                    operation_type='submit',
+                    operation_desc='提交餐食服务单',
+                    operator=registrar,
+                    from_status=OrderStatus.DRAFT,
+                    to_status=OrderStatus.PENDING_AUDIT,
+                )
+                OperationLog.objects.create(
+                    order=order,
+                    operation_type='audit_reject',
+                    operation_desc=f'审核退回：{data.get("return_reason", "")}',
+                    operator=auditor,
+                    from_status=OrderStatus.PENDING_AUDIT,
+                    to_status=OrderStatus.RETURNED,
+                    remark=data.get('return_reason', ''),
+                )
+
             if data['batch']:
                 original_content = f"老人姓名:{data['elder_name']},身份证号:{data['elder_id_card']},房间号:{data['room_no']},护理等级:{data['nursing_level']}"
+                difference = data.get('exception_desc', '')
                 OfflineLedger.objects.create(
                     order=order,
                     batch=data['batch'],
                     original_content=original_content,
                     source=data['source'],
-                    difference='',
+                    difference=difference,
                     is_duplicate=False,
                     processed=True,
                     processed_by=registrar,

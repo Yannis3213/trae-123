@@ -1,5 +1,5 @@
 import { useParams, useNavigate } from "@remix-run/react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { ORDER_STATUS, STATUS_COLORS, CHECK_STATUS } from "~/utils/constants";
 import { formatDateTime, formatDate } from "~/utils/api";
 
@@ -35,7 +35,19 @@ interface OrderDetail {
   can_correct: boolean;
   can_edit: boolean;
   can_archive: boolean;
+  can_upload_evidence: boolean;
+  can_delete_evidence: boolean;
+  can_audit_form: boolean;
+  can_verify_form: boolean;
+  can_correct_form: boolean;
 }
+
+const EVIDENCE_TYPES = [
+  { value: "meal_arrangement", label: "餐食安排证据" },
+  { value: "dietary_check", label: "禁忌校验证据" },
+  { value: "satisfaction", label: "满意回访证据" },
+  { value: "other", label: "其他证据" },
+];
 
 export default function OrderDetailPage() {
   const params = useParams();
@@ -44,9 +56,32 @@ export default function OrderDetailPage() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("basic");
   const [showCorrectModal, setShowCorrectModal] = useState(false);
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [showVerifyModal, setShowVerifyModal] = useState(false);
+  const [showEvidenceModal, setShowEvidenceModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectType, setRejectType] = useState<"audit" | "verify">("audit");
   const [remark, setRemark] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [auditForm, setAuditForm] = useState({
+    check_remark: "",
+    remark: "",
+  });
+
+  const [verifyForm, setVerifyForm] = useState({
+    satisfaction_level: "满意",
+    followup_content: "",
+    remark: "",
+  });
+
+  const [evidenceForm, setEvidenceForm] = useState({
+    evidence_type: "meal_arrangement",
+    title: "",
+    remark: "",
+    file: null as File | null,
+  });
+
   const [correctForm, setCorrectForm] = useState({
     remark: "",
     breakfast: "",
@@ -120,8 +155,13 @@ export default function OrderDetailPage() {
     }
   };
 
-  const handleAuditPass = async () => {
-    if (!order || !confirm("确定要审核通过此服务单吗？")) return;
+  const handleAuditPass = () => {
+    setShowAuditModal(true);
+    setAuditForm({ check_remark: "", remark: "" });
+  };
+
+  const handleAuditPassSubmit = async () => {
+    if (!order) return;
     const token = localStorage.getItem("token");
     try {
       const res = await fetch(`http://localhost:8006/api/orders/${order.id}/audit-pass`, {
@@ -130,10 +170,15 @@ export default function OrderDetailPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ remark: "" }),
+        body: JSON.stringify({
+          version: order.version,
+          check_remark: auditForm.check_remark,
+          remark: auditForm.remark,
+        }),
       });
       if (res.ok) {
         alert("审核通过");
+        setShowAuditModal(false);
         fetchDetail();
       } else {
         const data = await res.json().catch(() => ({}));
@@ -150,8 +195,13 @@ export default function OrderDetailPage() {
     setShowRejectModal(true);
   };
 
-  const handleVerifyPass = async () => {
-    if (!order || !confirm("确定要复核通过此服务单吗？")) return;
+  const handleVerifyPass = () => {
+    setShowVerifyModal(true);
+    setVerifyForm({ satisfaction_level: "满意", followup_content: "", remark: "" });
+  };
+
+  const handleVerifyPassSubmit = async () => {
+    if (!order) return;
     const token = localStorage.getItem("token");
     try {
       const res = await fetch(`http://localhost:8006/api/orders/${order.id}/verify-pass`, {
@@ -160,10 +210,16 @@ export default function OrderDetailPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ remark: "" }),
+        body: JSON.stringify({
+          version: order.version,
+          satisfaction_level: verifyForm.satisfaction_level,
+          followup_content: verifyForm.followup_content,
+          remark: verifyForm.remark,
+        }),
       });
       if (res.ok) {
         alert("复核通过，已归档");
+        setShowVerifyModal(false);
         fetchDetail();
       } else {
         const data = await res.json().catch(() => ({}));
@@ -198,7 +254,7 @@ export default function OrderDetailPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ remark }),
+        body: JSON.stringify({ version: order.version, remark }),
       });
       if (res.ok) {
         alert("退回成功");
@@ -241,6 +297,67 @@ export default function OrderDetailPage() {
     }
   };
 
+  const handleUploadEvidence = async () => {
+    if (!order) return;
+    if (!evidenceForm.title.trim()) {
+      alert("请填写证据标题");
+      return;
+    }
+    if (!evidenceForm.file) {
+      alert("请选择证据文件");
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    const formData = new FormData();
+    formData.append("evidence_type", evidenceForm.evidence_type);
+    formData.append("title", evidenceForm.title);
+    formData.append("remark", evidenceForm.remark);
+    formData.append("file", evidenceForm.file);
+
+    try {
+      const res = await fetch(`http://localhost:8006/api/orders/${order.id}/evidences`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: formData,
+      });
+      if (res.ok) {
+        alert("证据上传成功");
+        setShowEvidenceModal(false);
+        setEvidenceForm({ evidence_type: "meal_arrangement", title: "", remark: "", file: null });
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        fetchDetail();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || "上传失败");
+      }
+    } catch (error) {
+      alert("上传失败");
+    }
+  };
+
+  const handleDeleteEvidence = async (evidenceId: number) => {
+    if (!order || !confirm("确定要删除此证据吗？")) return;
+    const token = localStorage.getItem("token");
+    try {
+      const res = await fetch(`http://localhost:8006/api/orders/${order.id}/evidences/${evidenceId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        alert("删除成功");
+        fetchDetail();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(data.detail || "删除失败");
+      }
+    } catch (error) {
+      alert("删除失败");
+    }
+  };
+
   const handleEdit = () => {
     navigate(`/orders/${orderId}/edit`);
   };
@@ -253,6 +370,12 @@ export default function OrderDetailPage() {
       failed: "badge-danger",
     };
     return statusMap[status] || "badge-default";
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   };
 
   if (loading) {
@@ -291,7 +414,7 @@ export default function OrderDetailPage() {
             </span>
             <span className="badge badge-info">版本 v{order.version}</span>
           </div>
-          <div>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button className="btn btn-default" onClick={() => navigate(-1)}>
               返回列表
             </button>
@@ -300,32 +423,37 @@ export default function OrderDetailPage() {
                 编辑
               </button>
             )}
+            {order.can_upload_evidence && (
+              <button className="btn btn-primary" onClick={() => setShowEvidenceModal(true)}>
+                上传证据
+              </button>
+            )}
             {order.can_submit && (
               <button className="btn btn-success" onClick={handleSubmit}>
                 提交
               </button>
             )}
-            {order.can_audit_pass && (
-              <button className="btn btn-success" onClick={handleAuditPass}>
-                审核通过
-              </button>
+            {order.can_audit_form && (
+              <>
+                <button className="btn btn-success" onClick={handleAuditPass}>
+                  审核通过
+                </button>
+                <button className="btn btn-danger" onClick={handleAuditReject}>
+                  审核退回
+                </button>
+              </>
             )}
-            {order.can_audit_reject && (
-              <button className="btn btn-danger" onClick={handleAuditReject}>
-                审核退回
-              </button>
+            {order.can_verify_form && (
+              <>
+                <button className="btn btn-success" onClick={handleVerifyPass}>
+                  复核通过
+                </button>
+                <button className="btn btn-danger" onClick={handleVerifyReject}>
+                  复核退回
+                </button>
+              </>
             )}
-            {order.can_verify_pass && (
-              <button className="btn btn-success" onClick={handleVerifyPass}>
-                复核通过
-              </button>
-            )}
-            {order.can_verify_reject && (
-              <button className="btn btn-danger" onClick={handleVerifyReject}>
-                复核退回
-              </button>
-            )}
-            {order.can_correct && (
+            {order.can_correct_form && (
               <button className="btn btn-warning" onClick={() => setShowCorrectModal(true)}>
                 补正
               </button>
@@ -370,6 +498,10 @@ export default function OrderDetailPage() {
               <div className="detail-item">
                 <span className="detail-label">护理等级：</span>
                 <span className="detail-value">{order.nursing_level}</span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">版本号：</span>
+                <span className="detail-value">v{order.version}</span>
               </div>
               <div className="detail-item">
                 <span className="detail-label">来源：</span>
@@ -598,7 +730,16 @@ export default function OrderDetailPage() {
 
         {activeTab === "evidence" && (
           <div className="detail-section">
-            <div className="detail-section-title">证据材料</div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
+              <div className="detail-section-title" style={{ marginBottom: 0 }}>
+                证据材料
+              </div>
+              {order.can_upload_evidence && (
+                <button className="btn btn-primary btn-sm" onClick={() => setShowEvidenceModal(true)}>
+                  + 上传证据
+                </button>
+              )}
+            </div>
             {order.evidences.length === 0 ? (
               <div style={{ textAlign: "center", padding: "40px", color: "#9ca3af" }}>
                 暂无证据材料
@@ -610,20 +751,35 @@ export default function OrderDetailPage() {
                     <th>证据类型</th>
                     <th>标题</th>
                     <th>文件名</th>
+                    <th>文件大小</th>
                     <th>上传人</th>
                     <th>上传时间</th>
                     <th>备注</th>
+                    {order.can_delete_evidence && <th>操作</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {order.evidences.map((ev) => (
                     <tr key={ev.id}>
-                      <td>{ev.evidence_type_display}</td>
+                      <td>
+                        <span className="badge badge-info">{ev.evidence_type_display}</span>
+                      </td>
                       <td>{ev.title}</td>
                       <td>{ev.file_name}</td>
+                      <td>{formatFileSize(ev.file_size)}</td>
                       <td>{ev.uploaded_by}</td>
                       <td>{formatDateTime(ev.uploaded_at)}</td>
                       <td>{ev.remark || "-"}</td>
+                      {order.can_delete_evidence && (
+                        <td>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleDeleteEvidence(ev.id)}
+                          >
+                            删除
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -708,6 +864,187 @@ export default function OrderDetailPage() {
         )}
       </div>
 
+      {showEvidenceModal && (
+        <div className="modal-overlay" onClick={() => setShowEvidenceModal(false)}>
+          <div className="modal" style={{ width: "500px" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="modal-title">上传证据</div>
+              <button className="modal-close" onClick={() => setShowEvidenceModal(false)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">证据类型 *</label>
+                  <select
+                    className="form-select"
+                    value={evidenceForm.evidence_type}
+                    onChange={(e) => setEvidenceForm({ ...evidenceForm, evidence_type: e.target.value })}
+                  >
+                    {EVIDENCE_TYPES.map((type) => (
+                      <option key={type.value} value={type.value}>
+                        {type.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">证据标题 *</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={evidenceForm.title}
+                  onChange={(e) => setEvidenceForm({ ...evidenceForm, title: e.target.value })}
+                  placeholder="请输入证据标题"
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">证据文件 *</label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="form-input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setEvidenceForm({ ...evidenceForm, file });
+                  }}
+                />
+                {evidenceForm.file && (
+                  <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "4px" }}>
+                    已选择：{evidenceForm.file.name} ({formatFileSize(evidenceForm.file.size)})
+                  </div>
+                )}
+              </div>
+              <div className="form-group">
+                <label className="form-label">备注</label>
+                <textarea
+                  className="form-textarea"
+                  value={evidenceForm.remark}
+                  onChange={(e) => setEvidenceForm({ ...evidenceForm, remark: e.target.value })}
+                  placeholder="请输入备注信息"
+                  rows={3}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-default" onClick={() => setShowEvidenceModal(false)}>
+                取消
+              </button>
+              <button className="btn btn-primary" onClick={handleUploadEvidence}>
+                上传
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAuditModal && (
+        <div className="modal-overlay" onClick={() => setShowAuditModal(false)}>
+          <div className="modal" style={{ width: "500px" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="modal-title">审核通过办理</div>
+              <button className="modal-close" onClick={() => setShowAuditModal(false)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <div style={{ background: "#eff6ff", padding: "10px", borderRadius: "4px", marginBottom: "16px", fontSize: "13px", color: "#1d4ed8" }}>
+                当前版本：v{order?.version} | 办理岗位：餐食服务审核主管
+              </div>
+              <div className="form-group">
+                <label className="form-label">校验备注</label>
+                <textarea
+                  className="form-textarea"
+                  value={auditForm.check_remark}
+                  onChange={(e) => setAuditForm({ ...auditForm, check_remark: e.target.value })}
+                  placeholder="请输入校验备注"
+                  rows={3}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">审核意见</label>
+                <textarea
+                  className="form-textarea"
+                  value={auditForm.remark}
+                  onChange={(e) => setAuditForm({ ...auditForm, remark: e.target.value })}
+                  placeholder="请输入审核意见（可选）"
+                  rows={3}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-default" onClick={() => setShowAuditModal(false)}>
+                取消
+              </button>
+              <button className="btn btn-success" onClick={handleAuditPassSubmit}>
+                确认审核通过
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showVerifyModal && (
+        <div className="modal-overlay" onClick={() => setShowVerifyModal(false)}>
+          <div className="modal" style={{ width: "500px" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="modal-title">复核通过办理</div>
+              <button className="modal-close" onClick={() => setShowVerifyModal(false)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <div style={{ background: "#eff6ff", padding: "10px", borderRadius: "4px", marginBottom: "16px", fontSize: "13px", color: "#1d4ed8" }}>
+                当前版本：v{order?.version} | 办理岗位：养老护理院复核负责人
+              </div>
+              <div className="form-group">
+                <label className="form-label">满意度</label>
+                <select
+                  className="form-select"
+                  value={verifyForm.satisfaction_level}
+                  onChange={(e) => setVerifyForm({ ...verifyForm, satisfaction_level: e.target.value })}
+                >
+                  <option value="非常满意">非常满意</option>
+                  <option value="满意">满意</option>
+                  <option value="一般">一般</option>
+                  <option value="不满意">不满意</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">回访内容</label>
+                <textarea
+                  className="form-textarea"
+                  value={verifyForm.followup_content}
+                  onChange={(e) => setVerifyForm({ ...verifyForm, followup_content: e.target.value })}
+                  placeholder="请填写回访内容"
+                  rows={4}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">复核意见</label>
+                <textarea
+                  className="form-textarea"
+                  value={verifyForm.remark}
+                  onChange={(e) => setVerifyForm({ ...verifyForm, remark: e.target.value })}
+                  placeholder="请输入复核意见（可选）"
+                  rows={2}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-default" onClick={() => setShowVerifyModal(false)}>
+                取消
+              </button>
+              <button className="btn btn-success" onClick={handleVerifyPassSubmit}>
+                确认复核通过
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showRejectModal && (
         <div className="modal-overlay" onClick={() => setShowRejectModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -720,8 +1057,11 @@ export default function OrderDetailPage() {
               </button>
             </div>
             <div className="modal-body">
+              <div style={{ background: "#fef2f2", padding: "10px", borderRadius: "4px", marginBottom: "16px", fontSize: "13px", color: "#dc2626" }}>
+                当前版本：v{order?.version}
+              </div>
               <div className="form-group">
-                <label className="form-label">退回原因</label>
+                <label className="form-label">退回原因 *</label>
                 <textarea
                   className="form-textarea"
                   value={remark}
@@ -753,6 +1093,9 @@ export default function OrderDetailPage() {
               </button>
             </div>
             <div className="modal-body">
+              <div style={{ background: "#fffbeb", padding: "10px", borderRadius: "4px", marginBottom: "16px", fontSize: "13px", color: "#92400e" }}>
+                办理岗位：餐食服务登记员
+              </div>
               <div className="form-group">
                 <label className="form-label">补正说明 *</label>
                 <textarea

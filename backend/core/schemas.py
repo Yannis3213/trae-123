@@ -165,6 +165,11 @@ class MealServiceOrderDetailSchema(BaseModel):
     can_correct: bool = False
     can_edit: bool = False
     can_archive: bool = False
+    can_upload_evidence: bool = False
+    can_delete_evidence: bool = False
+    can_audit_form: bool = False
+    can_verify_form: bool = False
+    can_correct_form: bool = False
 
     class Config:
         from_attributes = True
@@ -210,6 +215,42 @@ class MealServiceOrderUpdateSchema(BaseModel):
 
 class AuditSchema(BaseModel):
     remark: Optional[str] = ''
+
+
+class AuditFormSchema(BaseModel):
+    version: int
+    remark: Optional[str] = ''
+    check_remark: Optional[str] = ''
+    reason_detail: Optional[str] = ''
+
+
+class VerifyFormSchema(BaseModel):
+    version: int
+    remark: Optional[str] = ''
+    satisfaction_level: Optional[str] = ''
+    followup_content: Optional[str] = ''
+
+
+class EvidenceUploadSchema(BaseModel):
+    evidence_type: str
+    title: str
+    remark: Optional[str] = ''
+
+
+class BatchOperationResultSchema(BaseModel):
+    order_id: int
+    order_no: str
+    elder_name: str
+    success: bool
+    error: Optional[str] = None
+    error_type: Optional[str] = None
+
+
+class BatchOperationResponse(BaseModel):
+    total_count: int
+    success_count: int
+    failed_count: int
+    results: List[BatchOperationResultSchema]
 
 
 class CorrectSchema(BaseModel):

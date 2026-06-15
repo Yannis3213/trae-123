@@ -9,7 +9,8 @@ from .schemas import (
     MealServiceOrderListSchema, MealServiceOrderDetailSchema,
     MealServiceOrderCreateSchema, MealServiceOrderUpdateSchema,
     StatisticsSchema, PaginatedResponse, AuditSchema,
-    CorrectSchema, BatchImportResponse,
+    CorrectSchema, BatchImportResponse, EvidenceSchema,
+    AuditFormSchema, VerifyFormSchema, BatchOperationResponse,
 )
 
 router = Router()
@@ -69,6 +70,16 @@ def get_orders(
     )
 
 
+@router.post('/orders/batch', response=BatchOperationResponse, tags=['批量操作'], auth=auth)
+def batch_operation(request, operation: str, order_ids: list[int]):
+    return MealServiceOrderService.batch_operation(order_ids, operation, request.user)
+
+
+@router.post('/orders/import', response=BatchImportResponse, tags=['批量导入'], auth=auth)
+def batch_import(request, file: UploadedFile = File(...)):
+    return MealServiceOrderService.batch_import(file, request.user)
+
+
 @router.get('/orders/{order_id}', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
 def get_order(request, order_id: int):
     return MealServiceOrderService.get_detail(order_id, request.user)
@@ -95,25 +106,37 @@ def submit_order(request, order_id: int):
 
 
 @router.post('/orders/{order_id}/audit-pass', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
-def audit_pass(request, order_id: int, payload: AuditSchema = None):
-    remark = payload.remark if payload else ''
-    return MealServiceOrderService.audit_pass(order_id, remark, request.user)
+def audit_pass(request, order_id: int, payload: AuditFormSchema):
+    return MealServiceOrderService.audit_pass(
+        order_id, payload.remark, request.user,
+        check_remark=payload.check_remark, version=payload.version
+    )
 
 
 @router.post('/orders/{order_id}/audit-reject', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
-def audit_reject(request, order_id: int, payload: AuditSchema):
-    return MealServiceOrderService.audit_reject(order_id, payload.remark, request.user)
+def audit_reject(request, order_id: int, payload: AuditFormSchema):
+    return MealServiceOrderService.audit_reject(
+        order_id, payload.remark, request.user,
+        reason_detail=payload.reason_detail, version=payload.version
+    )
 
 
 @router.post('/orders/{order_id}/verify-pass', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
-def verify_pass(request, order_id: int, payload: AuditSchema = None):
-    remark = payload.remark if payload else ''
-    return MealServiceOrderService.verify_pass(order_id, remark, request.user)
+def verify_pass(request, order_id: int, payload: VerifyFormSchema):
+    return MealServiceOrderService.verify_pass(
+        order_id, payload.remark, request.user,
+        satisfaction_level=payload.satisfaction_level,
+        followup_content=payload.followup_content,
+        version=payload.version
+    )
 
 
 @router.post('/orders/{order_id}/verify-reject', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
-def verify_reject(request, order_id: int, payload: AuditSchema):
-    return MealServiceOrderService.verify_reject(order_id, payload.remark, request.user)
+def verify_reject(request, order_id: int, payload: VerifyFormSchema):
+    return MealServiceOrderService.verify_reject(
+        order_id, payload.remark, request.user,
+        version=payload.version
+    )
 
 
 @router.post('/orders/{order_id}/correct', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
@@ -121,14 +144,35 @@ def correct_order(request, order_id: int, payload: CorrectSchema):
     return MealServiceOrderService.correct_order(order_id, payload, request.user)
 
 
-@router.post('/orders/batch', tags=['批量操作'], auth=auth)
-def batch_operation(request, operation: str, order_ids: list[int]):
-    return MealServiceOrderService.batch_operation(order_ids, operation, request.user)
+@router.post('/orders/{order_id}/evidences', response=EvidenceSchema, tags=['证据管理'], auth=auth)
+def upload_evidence(request, order_id: int, evidence_type: str, title: str,
+                    remark: str = '', file: UploadedFile = File(...)):
+    import os
+    from django.conf import settings
+    
+    upload_dir = os.path.join(settings.MEDIA_ROOT, 'evidences')
+    os.makedirs(upload_dir, exist_ok=True)
+    
+    file_path = os.path.join(upload_dir, f'{order_id}_{file.name}')
+    with open(file_path, 'wb') as f:
+        f.write(file.read())
+    
+    return MealServiceOrderService.upload_evidence(
+        order_id=order_id,
+        evidence_type=evidence_type,
+        title=title,
+        file_name=file.name,
+        file_size=file.size,
+        file_path=file_path,
+        user=request.user,
+        remark=remark,
+    )
 
 
-@router.post('/orders/import', response=BatchImportResponse, tags=['批量导入'], auth=auth)
-def batch_import(request, file: UploadedFile = File(...)):
-    return MealServiceOrderService.batch_import(file, request.user)
+@router.delete('/orders/{order_id}/evidences/{evidence_id}', tags=['证据管理'], auth=auth)
+def delete_evidence(request, order_id: int, evidence_id: int):
+    MealServiceOrderService.delete_evidence(order_id, evidence_id, request.user)
+    return {'message': '删除成功'}
 
 
 @router.get('/roles', tags=['系统'], auth=auth)
