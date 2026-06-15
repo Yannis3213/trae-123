@@ -4,7 +4,36 @@
 import { build } from "https://deno.land/x/fresh@1.6.8/src/build.ts";
 
 export const manifest = {
-  "routes": {},
+  "routes": {
+    "./routes/_app.tsx": {
+      "name": "./routes/_app.tsx",
+      "url": new URL("./routes/_app.tsx", import.meta.url).href,
+    },
+    "./routes/login.tsx": {
+      "name": "./routes/login.tsx",
+      "url": new URL("./routes/login.tsx", import.meta.url).href,
+    },
+    "./routes/index.tsx": {
+      "name": "./routes/index.tsx",
+      "url": new URL("./routes/index.tsx", import.meta.url).href,
+    },
+    "./routes/batch-import.tsx": {
+      "name": "./routes/batch-import.tsx",
+      "url": new URL("./routes/batch-import.tsx", import.meta.url).href,
+    },
+    "./routes/batch-results.tsx": {
+      "name": "./routes/batch-results.tsx",
+      "url": new URL("./routes/batch-results.tsx", import.meta.url).href,
+    },
+    "./routes/audit.tsx": {
+      "name": "./routes/audit.tsx",
+      "url": new URL("./routes/audit.tsx", import.meta.url).href,
+    },
+    "./routes/claim/[id].tsx": {
+      "name": "./routes/claim/[id].tsx",
+      "url": new URL("./routes/claim/[id].tsx", import.meta.url).href,
+    },
+  },
   "islands": {},
   "baseUrl": import.meta.url,
 };

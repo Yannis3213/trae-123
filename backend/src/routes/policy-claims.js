@@ -11,7 +11,7 @@ const app = new Hono();
 app.get('/', allRoles, async (c) => {
   const user = c.get('currentUser');
   const db = getDb();
-  const { status, module, page = 1, pageSize = 10, keyword, claim_no, company_name } = c.req.query();
+  const { status, module: moduleFilter, page = 1, pageSize = 10, keyword, claim_no, company_name } = c.req.query();
 
   let sql = `
     SELECT pc.*,
@@ -41,9 +41,9 @@ app.get('/', allRoles, async (c) => {
     sql += ` AND pc.status = ?`;
     params.push(status);
   }
-  if (module) {
+  if (moduleFilter) {
     sql += ` AND pc.current_module = ?`;
-    params.push(module);
+    params.push(moduleFilter);
   }
   if (keyword) {
     sql += ` AND (pc.company_name LIKE ? OR pc.claim_no LIKE ?)`;
@@ -93,11 +93,14 @@ app.get('/statistics', allRoles, async (c) => {
   const user = c.get('currentUser');
   const db = getDb();
 
-  const baseWhere = user.role === ROLES.SPECIALIST
-    ? `WHERE status = '待分派' OR status = '退回补正'`
-    : user.role === ROLES.SUPERVISOR
-      ? `WHERE current_module = '材料核验' AND status = '已转办'`
-      : `WHERE current_module = '政策兑现' AND status = '已转办'`;
+  let baseWhere = 'WHERE 1=1';
+  if (user.role === ROLES.SPECIALIST) {
+    baseWhere = `WHERE status = '待分派' OR status = '退回补正' OR current_handler = ${user.id}`;
+  } else if (user.role === ROLES.SUPERVISOR) {
+    baseWhere = `WHERE current_module = '材料核验' AND status = '已转办' OR current_handler = ${user.id}`;
+  } else if (user.role === ROLES.DIRECTOR) {
+    baseWhere = `WHERE current_module = '政策兑现' AND status = '已转办' OR current_handler = ${user.id}`;
+  }
 
   const stats = db.prepare(`
     SELECT
@@ -116,7 +119,7 @@ app.get('/statistics', allRoles, async (c) => {
       '退回补正' as type, COUNT(*) as count FROM policy_claims ${baseWhere} AND status = '退回补正'
     UNION ALL
     SELECT
-      '异常' as type, COUNT(*) as count FROM policy_claims ${baseWhere} AND exception_reason IS NOT NULL
+      '异常' as type, COUNT(*) as count FROM policy_claims ${baseWhere} AND exception_reason IS NOT NULL AND exception_reason != ''
   `).all();
 
   const moduleStats = db.prepare(`
@@ -147,7 +150,7 @@ app.post('/', specialistOnly, async (c) => {
   const data = await c.req.json();
   const db = getDb();
 
-  const { company_name, policy_type, claim_amount, offline_ledger_no, source } = data;
+  const { company_name, policy_type, claim_amount, offline_ledger_no, source, due_date, remark } = data;
 
   if (!company_name || !policy_type || !claim_amount) {
     return c.json({ error: '缺少必填字段' }, 400);
@@ -165,13 +168,13 @@ app.post('/', specialistOnly, async (c) => {
   const result = db.prepare(`
     INSERT INTO policy_claims (
       claim_no, company_name, policy_type, claim_amount, status, current_module,
-      current_handler, offline_ledger_no, source, due_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      current_handler, previous_handler, offline_ledger_no, source, due_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     claimNo, company_name, policy_type, Number(claim_amount),
-    '待分派', '政策兑现单登记', user.id,
+    '待分派', '政策兑现单登记', user.id, null,
     offline_ledger_no || null, source || '手动创建',
-    data.due_date || null
+    due_date || null
   );
 
   const claimId = result.lastInsertRowid;
@@ -186,12 +189,12 @@ app.post('/', specialistOnly, async (c) => {
     from_status: '待分派',
     to_status: '待分派',
     opinion: '创建政策兑现单',
-    remark: data.remark,
+    remark: remark || null,
     has_evidence: 0,
     version: 1
   });
 
-  logAudit(claimId, user, '创建', '政策兑现单登记', null, { claimNo, company_name, policy_type });
+  logAudit(claimId, user, '创建', '政策兑现单登记', null, { claimNo, company_name, policy_type, claim_amount });
 
   return c.json({
     id: claimId,
@@ -217,11 +220,16 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
   let exceptionReason = claim.exception_reason;
   let exceptionType = claim.exception_type;
 
+  const missingEvidence = getMissingEvidence(claim.id, claim.current_module);
+  const hasEvidence = missingEvidence.length === 0;
+
   if (action === 'correction' || claim.status === '退回补正') {
     newStatus = '待分派';
     newModule = '政策兑现单登记';
     newHandler = user.id;
     previousHandler = claim.current_handler;
+    previousOpinion = opinion || claim.previous_opinion;
+    previousRemark = remark || claim.previous_remark;
     exceptionReason = null;
     exceptionType = null;
 
@@ -235,21 +243,27 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
       from_status: claim.status,
       to_status: '待分派',
       opinion: opinion || '已补正',
-      remark,
-      correction_reason,
+      remark: remark || null,
+      correction_reason: correction_reason || null,
       has_evidence: 1,
+      evidence_missing: missingEvidence,
       version: claim.version
     });
 
     logAudit(claim.id, user, '补正', claim.current_module, claim.status, '待分派');
+
+    const unresolvedExceptions = db.prepare(`
+      UPDATE exception_records SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ?
+      WHERE claim_id = ? AND resolved = 0
+    `).run(user.id, claim.id);
 
   } else if (toStatus === '退回补正' || action === 'return') {
     newStatus = '退回补正';
     newModule = claim.current_module;
     newHandler = claim.previous_handler || getRoleHandlerId(ROLES.SPECIALIST);
     previousHandler = user.id;
-    previousOpinion = opinion;
-    previousRemark = remark;
+    previousOpinion = opinion || null;
+    previousRemark = remark || null;
     exceptionReason = return_reason;
     exceptionType = '退回补正';
 
@@ -264,11 +278,11 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
       action: '退回补正',
       from_status: claim.status,
       to_status: '退回补正',
-      opinion,
-      remark,
-      return_reason,
+      opinion: opinion || null,
+      remark: remark || null,
+      return_reason: return_reason,
       has_evidence: 0,
-      evidence_missing: getMissingEvidence(claim.id, claim.current_module),
+      evidence_missing: missingEvidence,
       version: claim.version
     });
 
@@ -279,8 +293,8 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
     newModule = '材料核验';
     newHandler = getRoleHandlerId(ROLES.SUPERVISOR);
     previousHandler = user.id;
-    previousOpinion = opinion;
-    previousRemark = remark;
+    previousOpinion = opinion || null;
+    previousRemark = remark || null;
 
     addProcessingRecord({
       claim_id: claim.id,
@@ -291,9 +305,10 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
       action: '转办',
       from_status: '待分派',
       to_status: '已转办',
-      opinion,
-      remark,
-      has_evidence: 1,
+      opinion: opinion || null,
+      remark: remark || null,
+      has_evidence: hasEvidence ? 1 : 0,
+      evidence_missing: missingEvidence,
       version: claim.version
     });
 
@@ -304,8 +319,8 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
     newModule = '政策兑现';
     newHandler = getRoleHandlerId(ROLES.DIRECTOR);
     previousHandler = user.id;
-    previousOpinion = opinion;
-    previousRemark = remark;
+    previousOpinion = opinion || null;
+    previousRemark = remark || null;
 
     addProcessingRecord({
       claim_id: claim.id,
@@ -316,9 +331,10 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
       action: '材料核验通过',
       from_status: '已转办',
       to_status: '已转办',
-      opinion,
-      remark,
+      opinion: opinion || null,
+      remark: remark || null,
       has_evidence: 1,
+      evidence_missing: [],
       version: claim.version
     });
 
@@ -329,8 +345,8 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
     newModule = '政策兑现';
     newHandler = null;
     previousHandler = user.id;
-    previousOpinion = opinion;
-    previousRemark = remark;
+    previousOpinion = opinion || null;
+    previousRemark = remark || null;
     exceptionReason = null;
     exceptionType = null;
 
@@ -343,9 +359,10 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
       action: '政策兑现完成',
       from_status: '已转办',
       to_status: '已回访',
-      opinion,
-      remark,
+      opinion: opinion || null,
+      remark: remark || null,
       has_evidence: 1,
+      evidence_missing: [],
       version: claim.version
     });
 
@@ -382,7 +399,19 @@ app.post('/:claimId/process', allRoles, preProcessValidation(), checkDuplicateSu
 app.post('/:claimId/attachment', allRoles, async (c) => {
   const user = c.get('currentUser');
   const { claimId } = c.req.param();
-  const data = await c.req.parseBody();
+  let data = {};
+  
+  try {
+    const contentType = c.req.header('content-type') || '';
+    if (contentType.includes('application/json')) {
+      data = await c.req.json();
+    } else if (contentType.includes('multipart/form-data')) {
+      const formData = await c.req.parseBody();
+      data = Object.fromEntries(formData.entries());
+    }
+  } catch (e) {
+    // 解析失败时使用空对象
+  }
 
   const db = getDb();
   const claim = db.prepare('SELECT * FROM policy_claims WHERE id = ?').get(claimId);
@@ -417,6 +446,21 @@ app.post('/:claimId/attachment', allRoles, async (c) => {
     has_evidence: 1,
     version: claim.version
   });
+
+  const newMissing = getMissingEvidence(claimId, claim.current_module);
+  if (newMissing.length === 0 && claim.exception_reason && claim.exception_reason.includes('缺材料')) {
+    db.prepare(`
+      UPDATE policy_claims SET exception_reason = NULL, exception_type = NULL
+      WHERE id = ?
+    `).run(claimId);
+    
+    db.prepare(`
+      UPDATE exception_records SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ?
+      WHERE claim_id = ? AND exception_type = '缺材料' AND resolved = 0
+    `).run(user.id, claimId);
+    
+    logAudit(claimId, user, '异常解决', claim.current_module, '缺材料', '已解决');
+  }
 
   return c.json({
     id: result.lastInsertRowid,

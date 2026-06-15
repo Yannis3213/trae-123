@@ -24,9 +24,19 @@ export function preProcessValidation() {
   return async (c, next) => {
     const user = c.get('currentUser');
     const { claimId } = c.req.param();
-    const body = await c.req.parseBody().catch(() => ({}));
-    const jsonBody = c.req.json ? await c.req.json().catch(() => ({})) : {};
-    const data = { ...body, ...jsonBody };
+    
+    let data = {};
+    try {
+      const contentType = c.req.header('content-type') || '';
+      if (contentType.includes('application/json')) {
+        data = await c.req.json();
+      } else if (contentType.includes('multipart/form-data')) {
+        const formData = await c.req.parseBody();
+        data = Object.fromEntries(formData.entries());
+      }
+    } catch (e) {
+      // 解析失败时使用空对象
+    }
 
     const db = getDb();
     const claim = db.prepare(`
@@ -51,7 +61,7 @@ export function preProcessValidation() {
       }, 409);
     }
 
-    if (data.version !== undefined && Number(data.version) !== claim.version) {
+    if (data.version !== undefined && data.version !== null && Number(data.version) !== claim.version) {
       return c.json({
         error: '版本冲突，当前单据已被更新，请刷新后重试',
         currentVersion: claim.version,
@@ -60,28 +70,49 @@ export function preProcessValidation() {
     }
 
     if (user.role === ROLES.SPECIALIST) {
-      if (!['correction', 'create', 'update_attachment'].includes(data.action || 'process') && claim.status !== '待分派') {
-        if (data.action === 'process' && claim.status !== '待分派') {
-          return c.json({ error: '招商专员只能处理"待分派"状态的单据' }, 403);
-        }
+      const allowedActions = ['correction', 'create', 'update_attachment', 'upload'];
+      const isCorrectionAction = data.action === 'correction' || claim.status === '退回补正';
+      
+      if (!isCorrectionAction && claim.status !== '待分派') {
+        return c.json({ 
+          error: '招商专员只能处理"待分派"或"退回补正"状态的单据',
+          currentStatus: claim.status,
+          userRole: user.role
+        }, 403);
+      }
+      
+      if (claim.status === '待分派' && claim.current_handler && claim.current_handler !== user.id) {
+        return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
       }
     } else if (user.role === ROLES.SUPERVISOR) {
       if (claim.status !== '已转办' || claim.current_module !== '材料核验') {
-        if (claim.current_handler !== user.id) {
-          return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
-        }
+        return c.json({ 
+          error: '招商主管只能处理"材料核验"模块的"已转办"单据',
+          currentStatus: claim.status,
+          currentModule: claim.current_module,
+          userRole: user.role
+        }, 403);
+      }
+      if (claim.current_handler && claim.current_handler !== user.id) {
+        return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
       }
     } else if (user.role === ROLES.DIRECTOR) {
       if (claim.status !== '已转办' || claim.current_module !== '政策兑现') {
-        if (claim.current_handler !== user.id) {
-          return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
-        }
+        return c.json({ 
+          error: '园区负责人只能处理"政策兑现"模块的"已转办"单据',
+          currentStatus: claim.status,
+          currentModule: claim.current_module,
+          userRole: user.role
+        }, 403);
+      }
+      if (claim.current_handler && claim.current_handler !== user.id) {
+        return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
       }
     }
 
     if (data.action === 'process' || data.toStatus) {
-      const toStatus = data.toStatus || (data.action === 'process' ? getNextStatus(claim.status, user.role) : null);
-      if (toStatus) {
+      const toStatus = data.toStatus || getNextStatus(claim.status, user.role);
+      if (toStatus && toStatus !== claim.status) {
         const statusCheck = validateStatusTransition(claim.status, toStatus);
         if (!statusCheck.valid) {
           return c.json({
@@ -93,7 +124,7 @@ export function preProcessValidation() {
     }
 
     const module = data.module || claim.current_module;
-    if (data.action !== 'correction' && data.action !== 'return') {
+    if (data.action !== 'correction' && data.action !== 'return' && data.action !== 'upload') {
       const missingEvidence = getMissingEvidence(claim.id, module);
       if (missingEvidence.length > 0) {
         return c.json({
@@ -120,7 +151,7 @@ export function preProcessValidation() {
         SELECT * FROM processing_records
         WHERE claim_id = ? ORDER BY created_at DESC LIMIT 1
       `).get(claim.id);
-      if (lastRecord && !lastRecord.has_evidence && lastRecord.action !== '创建并登记') {
+      if (lastRecord && !lastRecord.has_evidence && lastRecord.action !== '创建并登记' && !lastRecord.action.includes('创建')) {
         return c.json({
           error: '上一处理人未完成必要证据校验，需先补正',
           lastHandler: lastRecord.handler_name,
@@ -149,11 +180,13 @@ export function checkDuplicateSubmission() {
     const user = c.get('currentUser');
     const db = getDb();
 
+    const action = data.action || 'process';
+    
     const recentRecords = db.prepare(`
       SELECT * FROM processing_records
       WHERE claim_id = ? AND handler_id = ? AND action = ?
       ORDER BY created_at DESC LIMIT 1
-    `).get(claim.id, user.id, data.action || 'process');
+    `).get(claim.id, user.id, action);
 
     if (recentRecords) {
       const timeDiff = (new Date() - new Date(recentRecords.created_at)) / 1000;
@@ -173,10 +206,17 @@ export function checkOnlineOfflineConflict() {
     const data = c.get('validationData') || {};
     const claim = c.get('claim');
     const db = getDb();
+    const user = c.get('currentUser');
 
     if (data.claim_amount !== undefined && claim.offline_ledger_no) {
-      const diffInfo = claim.data_diff ? JSON.parse(claim.data_diff || '{}') : {};
-      if (diffInfo.offline_amount && Math.abs(Number(data.claim_amount) - Number(diffInfo.offline_amount)) > 0.01) {
+      let diffInfo = {};
+      try {
+        diffInfo = claim.data_diff ? JSON.parse(claim.data_diff || '{}') : {};
+      } catch (e) {
+        diffInfo = {};
+      }
+      
+      if (diffInfo.offline_amount !== undefined && Math.abs(Number(data.claim_amount) - Number(diffInfo.offline_amount)) > 0.01) {
         const conflictRecord = db.prepare(`
           SELECT * FROM exception_records
           WHERE claim_id = ? AND exception_type = '线上线下冲突' AND resolved = 0
@@ -190,7 +230,7 @@ export function checkOnlineOfflineConflict() {
             claim.id,
             '线上线下冲突',
             `线上金额(${data.claim_amount})与线下金额(${diffInfo.offline_amount})不一致`,
-            c.get('currentUser').id
+            user.id
           );
         }
         return c.json({
@@ -208,7 +248,7 @@ export function checkOnlineOfflineConflict() {
 export function checkOverwriteRequest() {
   return async (c, next) => {
     const data = c.get('validationData') || {};
-    if (data.overwrite === true) {
+    if (data.overwrite === true || data.overwrite === 'true') {
       return c.json({
         error: '覆盖请求被拦截，请使用补正流程'
       }, 403);

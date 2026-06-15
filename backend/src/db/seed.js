@@ -1,67 +1,42 @@
-import { initSchema, getDb } from './schema.js';
+import { getDb, initSchema } from './schema.js';
 import bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
-import { DEMO_USERS } from '../config.js';
 
-initSchema();
-const db = getDb();
+const year = new Date().getFullYear();
 
-db.exec('BEGIN TRANSACTION');
+async function seed() {
+  const db = getDb();
+  console.log('开始导入演示数据...');
 
-try {
-  const insertUser = db.prepare(`
-    INSERT OR REPLACE INTO users (id, username, password, name, role)
-    VALUES (?, ?, ?, ?, ?)
-  `);
+  const specialist = db.prepare('SELECT * FROM users WHERE role = ?').get('招商专员');
+  const supervisor = db.prepare('SELECT * FROM users WHERE role = ?').get('招商主管');
+  const director = db.prepare('SELECT * FROM users WHERE role = ?').get('园区负责人');
 
-  const users = {};
-  for (let i = 0; i < DEMO_USERS.length; i++) {
-    const user = DEMO_USERS[i];
-    const hashedPassword = bcrypt.hashSync(user.password, 10);
-    const userId = i + 1;
-    insertUser.run(userId, user.username, hashedPassword, user.name, user.role);
-    users[user.role] = { id: userId, ...user };
-    console.log(`用户: ${user.name} (${user.role}) - ${user.username}/${user.password}`);
+  if (!specialist || !supervisor || !director) {
+    console.error('请先运行 npm run init-db 初始化用户');
+    process.exit(1);
   }
 
-  const zhuanyuan = users['招商专员'];
-  const zhuguan = users['招商主管'];
-  const fuzeren = users['园区负责人'];
-
-  const insertBatch = db.prepare(`
-    INSERT INTO import_batches (batch_no, filename, source, imported_by, total_count, success_count, fail_count, offline_ledger_ref)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  const importBatchStmt = db.prepare(`
+    INSERT INTO import_batches (batch_no, filename, source, imported_by, total_count, success_count, fail_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const batchNo = 'BATCH' + Date.now().toString().slice(-8);
-  const batchResult = insertBatch.run(
-    batchNo,
-    '政策兑现单导入模板_2024.xlsx',
-    '离线台账导入',
-    zhuanyuan.id,
-    4,
-    4,
-    0,
-    'OFFLINE-LEDGER-2024-001'
-  );
-  const batchId = batchResult.lastInsertRowid;
-  console.log(`\n导入批次: ${batchNo}`);
-
-  const insertClaim = db.prepare(`
+  const claimStmt = db.prepare(`
     INSERT INTO policy_claims (
       claim_no, company_name, policy_type, claim_amount, status, current_module,
       current_handler, previous_handler, previous_opinion, previous_remark,
-      exception_reason, exception_type, version, batch_id, offline_ledger_no,
-      source, data_diff, is_overdue, is_timeout, due_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      exception_reason, exception_type, batch_id, offline_ledger_no, source,
+      data_diff, due_date, is_overdue, version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const insertAttachment = db.prepare(`
+  const attachmentStmt = db.prepare(`
     INSERT INTO attachments (claim_id, evidence_type, filename, file_path, uploaded_by)
     VALUES (?, ?, ?, ?, ?)
   `);
 
-  const insertRecord = db.prepare(`
+  const processingRecordStmt = db.prepare(`
     INSERT INTO processing_records (
       claim_id, module, handler_id, handler_name, handler_role, action,
       from_status, to_status, opinion, remark, correction_reason, return_reason,
@@ -69,167 +44,295 @@ try {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const insertException = db.prepare(`
-    INSERT INTO exception_records (claim_id, exception_type, exception_reason, detected_by, resolved)
-    VALUES (?, ?, ?, ?, ?)
-  `);
-
-  const insertAudit = db.prepare(`
+  const auditLogStmt = db.prepare(`
     INSERT INTO audit_logs (claim_id, user_id, user_name, action, module, old_value, new_value, batch_no)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const claimTypes = ['高新技术企业补贴', '研发费用加计扣除', '稳岗返还补贴', '产业扶持资金'];
-  const companies = ['科技创新有限公司', '智慧园区发展公司', '绿色能源科技公司', '数字经济产业公司'];
+  const exceptionRecordStmt = db.prepare(`
+    INSERT INTO exception_records (claim_id, exception_type, exception_reason, detected_by, resolved, resolved_by, resolved_at)
+    VALUES (?, ?, ?, ?, 0, NULL, NULL)
+  `);
 
-  const today = new Date();
-
-  // === 单据1: 正常流转 (处于"已转办"状态) ===
-  const claim1No = 'ZC-' + (today.getFullYear()) + '-0001';
-  const dueDate1 = new Date(today);
-  dueDate1.setDate(today.getDate() + 15);
-  const claim1Result = insertClaim.run(
-    claim1No, companies[0], claimTypes[0], 500000.00, '已转办', '材料核验',
-    zhuguan.id, zhuanyuan.id, '材料初步核验通过，建议进入政策兑现环节', '已完成登记模块审核',
-    null, null, 2, batchId, 'OFFLINE-001', '离线台账导入', null, 0, 0, dueDate1.toISOString().split('T')[0]
+  const batch1 = importBatchStmt.run(
+    `BATCH-${year}-001`,
+    'demo_import_001.xlsx',
+    '离线台账导入',
+    specialist.id,
+    4, 4, 0
   );
-  const claim1Id = claim1Result.lastInsertRowid;
+  const batchId = batch1.lastInsertRowid;
 
-  insertAttachment.run(claim1Id, 'registration_form', '登记表.pdf', '/uploads/reg_001.pdf', zhuanyuan.id);
-  insertAttachment.run(claim1Id, 'id_proof', '企业资质证明.pdf', '/uploads/id_001.pdf', zhuanyuan.id);
-  insertAttachment.run(claim1Id, 'material_checklist', '材料清单.pdf', '/uploads/mat_001.pdf', zhuanyuan.id);
-
-  insertRecord.run(
-    claim1Id, '政策兑现单登记', zhuanyuan.id, zhuanyuan.name, zhuanyuan.role, '创建并登记',
-    '待分派', '待分派', '已完成政策兑现单登记', '材料齐全，符合要求', null, null, 1, null, 1
+  // ==================== 样例1: 正常流转 ====================
+  const claim1 = claimStmt.run(
+    `ZC-${year}-0001`,
+    '科技创新有限公司',
+    '高新技术企业补贴',
+    500000.00,
+    '已转办',
+    '材料核验',
+    supervisor.id,
+    specialist.id,
+    '材料齐全，符合申报条件，建议转主管核验',
+    '企业为国家级高新技术企业，资质齐全',
+    null, null,
+    batchId,
+    `OFFLINE-${year}-0001`,
+    '批量导入',
+    JSON.stringify({ offline_amount: 500000.00, matched: true }),
+    new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    0,
+    2
   );
-  insertRecord.run(
-    claim1Id, '政策兑现单登记', zhuanyuan.id, zhuanyuan.name, zhuanyuan.role, '转办',
-    '待分派', '已转办', '已分派给主管处理', '请李主管审核材料', null, null, 1, null, 2
-  );
+  const claim1Id = claim1.lastInsertRowid;
 
-  insertAudit.run(claim1Id, zhuanyuan.id, zhuanyuan.name, '创建', '政策兑现单登记', null, '待分派', batchNo);
-  insertAudit.run(claim1Id, zhuanyuan.id, zhuanyuan.name, '状态变更', '政策兑现单登记', '待分派', '已转办', batchNo);
+  attachmentStmt.run(claim1Id, '营业执照', '营业执照.pdf', `/uploads/${uuidv4()}_营业执照.pdf`, specialist.id);
+  attachmentStmt.run(claim1Id, '高新技术企业证书', '高企证书.pdf', `/uploads/${uuidv4()}_高企证书.pdf`, specialist.id);
+  attachmentStmt.run(claim1Id, '财务报表', '2025年度财务报表.pdf', `/uploads/${uuidv4()}_财务报表.pdf`, specialist.id);
+  attachmentStmt.run(claim1Id, '申报书', '政策兑现申报书.pdf', `/uploads/${uuidv4()}_申报书.pdf`, specialist.id);
+  attachmentStmt.run(claim1Id, '纳税证明', '纳税证明.pdf', `/uploads/${uuidv4()}_纳税证明.pdf`, specialist.id);
 
-  console.log(`\n[正常流转] ${claim1No} - ${companies[0]} - 状态: 已转办`);
-
-  // === 单据2: 缺材料 (处于"待分派"状态，缺证据) ===
-  const claim2No = 'ZC-' + (today.getFullYear()) + '-0002';
-  const dueDate2 = new Date(today);
-  dueDate2.setDate(today.getDate() + 10);
-  const claim2Result = insertClaim.run(
-    claim2No, companies[1], claimTypes[1], 300000.00, '待分派', '材料核验',
-    zhuanyuan.id, null, null, null,
-    '材料核验缺项: 缺少 verification_report 和 material_checklist', '缺材料', 1, batchId, 'OFFLINE-002', '离线台账导入',
-    '系统检测到材料核验模块缺少2项必填证据', 0, 0, dueDate2.toISOString().split('T')[0]
-  );
-  const claim2Id = claim2Result.lastInsertRowid;
-
-  insertAttachment.run(claim2Id, 'registration_form', '登记表.pdf', '/uploads/reg_002.pdf', zhuanyuan.id);
-  insertAttachment.run(claim2Id, 'id_proof', '企业资质证明.pdf', '/uploads/id_002.pdf', zhuanyuan.id);
-
-  insertRecord.run(
-    claim2Id, '政策兑现单登记', zhuanyuan.id, zhuanyuan.name, zhuanyuan.role, '创建并登记',
-    '待分派', '待分派', '已完成登记', '材料不完整，缺少核验报告和清单', null, null, 0, 'verification_report,material_checklist', 1
+  processingRecordStmt.run(
+    claim1Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '创建并登记', '待分派', '待分派',
+    '从离线台账导入创建', '批量导入创建',
+    null, null, 0,
+    JSON.stringify(['营业执照', '高新技术企业证书', '财务报表', '申报书', '纳税证明']),
+    1
   );
 
-  insertException.run(claim2Id, '缺材料', '缺少材料核验必需的2项证据', zhuanyuan.id, 0);
-  insertAudit.run(claim2Id, zhuanyuan.id, zhuanyuan.name, '创建', '政策兑现单登记', null, '待分派', batchNo);
-  insertAudit.run(claim2Id, zhuanyuan.id, zhuanyuan.name, '异常记录', '材料核验', null, '缺材料', batchNo);
-
-  console.log(`[缺材料] ${claim2No} - ${companies[1]} - 状态: 待分派 - 异常: 缺2项材料`);
-
-  // === 单据3: 超时或逾期 (处于"已转办"状态，已逾期) ===
-  const claim3No = 'ZC-' + (today.getFullYear()) + '-0003';
-  const dueDate3 = new Date(today);
-  dueDate3.setDate(today.getDate() - 5);
-  const claim3Result = insertClaim.run(
-    claim3No, companies[2], claimTypes[2], 800000.00, '已转办', '政策兑现',
-    fuzeren.id, zhuguan.id, '材料核验通过，建议兑现80万补贴', '已完成材料核验，发现逾期但正常办理',
-    '该单据已超过办理期限5天，需加急处理', '逾期', 2, batchId, 'OFFLINE-003', '离线台账导入',
-    null, 1, 0, dueDate3.toISOString().split('T')[0]
-  );
-  const claim3Id = claim3Result.lastInsertRowid;
-
-  insertAttachment.run(claim3Id, 'registration_form', '登记表.pdf', '/uploads/reg_003.pdf', zhuanyuan.id);
-  insertAttachment.run(claim3Id, 'id_proof', '企业资质证明.pdf', '/uploads/id_003.pdf', zhuanyuan.id);
-  insertAttachment.run(claim3Id, 'material_checklist', '材料清单.pdf', '/uploads/mat_003.pdf', zhuguan.id);
-  insertAttachment.run(claim3Id, 'verification_report', '核验报告.pdf', '/uploads/ver_003.pdf', zhuguan.id);
-
-  insertRecord.run(
-    claim3Id, '政策兑现单登记', zhuanyuan.id, zhuanyuan.name, zhuanyuan.role, '创建并登记',
-    '待分派', '待分派', '已完成登记', '已逾期但仍在办理流程中', null, null, 1, null, 1
-  );
-  insertRecord.run(
-    claim3Id, '材料核验', zhuguan.id, zhuguan.name, zhuguan.role, '核验通过',
-    '待分派', '已转办', '材料核验通过，已逾期5天', '请主任复核，注意逾期情况', null, null, 1, null, 2
+  processingRecordStmt.run(
+    claim1Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '转办', '待分派', '已转办',
+    '材料齐全，符合申报条件，建议转主管核验',
+    '企业为国家级高新技术企业，资质齐全',
+    null, null, 1,
+    JSON.stringify([]),
+    2
   );
 
-  insertException.run(claim3Id, '逾期', '办理期限已超过5天', zhuguan.id, 0);
-  insertAudit.run(claim3Id, zhuanyuan.id, zhuanyuan.name, '创建', '政策兑现单登记', null, '待分派', batchNo);
-  insertAudit.run(claim3Id, zhuguan.id, zhuguan.name, '状态变更', '材料核验', '待分派', '已转办', batchNo);
+  auditLogStmt.run(claim1Id, specialist.id, specialist.name, '批量导入创建', '政策兑现单登记', null, '科技创新有限公司', `BATCH-${year}-001`);
+  auditLogStmt.run(claim1Id, specialist.id, specialist.name, '转办', '政策兑现单登记', '待分派', '已转办', null);
 
-  console.log(`[超时逾期] ${claim3No} - ${companies[2]} - 状态: 已转办 - 已逾期5天`);
+  console.log('✅ 样例1: 正常流转 - 科技创新有限公司 (ZC-xxxx-0001)');
 
-  // === 单据4: 退回补正 (处于"退回补正"状态) ===
-  const claim4No = 'ZC-' + (today.getFullYear()) + '-0004';
-  const dueDate4 = new Date(today);
-  dueDate4.setDate(today.getDate() + 20);
-  const claim4Result = insertClaim.run(
-    claim4No, companies[3], claimTypes[3], 1200000.00, '退回补正', '政策兑现',
-    zhuanyuan.id, zhuguan.id, '政策依据不充分，需补充政策文件', '退回补正: 缺少政策文件和审批函',
-    '退回补正: 缺少 policy_document 和 approval_letter，状态冲突', '退回补正', 2, batchId, 'OFFLINE-004', '离线台账导入',
-    '线上线下数据存在差异: 线下金额为120万，线上原申报为100万', 0, 0, dueDate4.toISOString().split('T')[0]
+  // ==================== 样例2: 缺材料 ====================
+  const claim2 = claimStmt.run(
+    `ZC-${year}-0002`,
+    '智慧园区发展有限公司',
+    '研发费用加计扣除',
+    280000.00,
+    '待分派',
+    '政策兑现单登记',
+    specialist.id,
+    null, null, null,
+    '缺材料: 缺少研发费用专项审计报告、研发人员名单',
+    '缺材料',
+    batchId,
+    `OFFLINE-${year}-0002`,
+    '批量导入',
+    JSON.stringify({ offline_amount: 280000.00, matched: true, missing_evidence: ['研发费用专项审计报告', '研发人员名单'] }),
+    new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    0,
+    1
   );
-  const claim4Id = claim4Result.lastInsertRowid;
+  const claim2Id = claim2.lastInsertRowid;
 
-  insertAttachment.run(claim4Id, 'registration_form', '登记表.pdf', '/uploads/reg_004.pdf', zhuanyuan.id);
-  insertAttachment.run(claim4Id, 'id_proof', '企业资质证明.pdf', '/uploads/id_004.pdf', zhuanyuan.id);
-  insertAttachment.run(claim4Id, 'material_checklist', '材料清单.pdf', '/uploads/mat_004.pdf', zhuanyuan.id);
-  insertAttachment.run(claim4Id, 'verification_report', '核验报告.pdf', '/uploads/ver_004.pdf', zhuguan.id);
+  attachmentStmt.run(claim2Id, '营业执照', '营业执照.pdf', `/uploads/${uuidv4()}_营业执照.pdf`, specialist.id);
+  attachmentStmt.run(claim2Id, '申报书', '政策兑现申报书.pdf', `/uploads/${uuidv4()}_申报书.pdf`, specialist.id);
+  attachmentStmt.run(claim2Id, '纳税证明', '纳税证明.pdf', `/uploads/${uuidv4()}_纳税证明.pdf`, specialist.id);
 
-  insertRecord.run(
-    claim4Id, '政策兑现单登记', zhuanyuan.id, zhuanyuan.name, zhuanyuan.role, '创建并登记',
-    '待分派', '待分派', '已完成登记', null, null, null, 1, null, 1
-  );
-  insertRecord.run(
-    claim4Id, '材料核验', zhuguan.id, zhuguan.name, zhuguan.role, '核验通过',
-    '待分派', '已转办', '材料核验通过', '请主任复核', null, null, 1, null, 2
-  );
-  insertRecord.run(
-    claim4Id, '政策兑现', fuzeren.id, fuzeren.name, fuzeren.role, '退回补正',
-    '已转办', '退回补正', '缺少政策文件和审批函', '状态冲突：线上线下数据不一致',
-    '需要补充政策依据文档', '缺少政策文件(approval_letter)和审批函(policy_document)', 0,
-    'policy_document,approval_letter', 2
+  processingRecordStmt.run(
+    claim2Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '创建并登记', '待分派', '待分派',
+    '从离线台账导入创建', '批量导入创建，缺2项证据',
+    null, null, 0,
+    JSON.stringify(['研发费用专项审计报告', '研发人员名单', '研发项目立项书']),
+    1
   );
 
-  insertException.run(claim4Id, '退回补正', '缺少政策文件，状态冲突', fuzeren.id, 0);
-  insertException.run(claim4Id, '状态冲突', '线上线下数据不一致，线下金额120万与线上100万冲突', fuzeren.id, 0);
-  insertAudit.run(claim4Id, zhuanyuan.id, zhuanyuan.name, '创建', '政策兑现单登记', null, '待分派', batchNo);
-  insertAudit.run(claim4Id, zhuguan.id, zhuguan.name, '状态变更', '材料核验', '待分派', '已转办', batchNo);
-  insertAudit.run(claim4Id, fuzeren.id, fuzeren.name, '退回补正', '政策兑现', '已转办', '退回补正', batchNo);
+  exceptionRecordStmt.run(
+    claim2Id, '缺材料',
+    '缺少研发费用专项审计报告、研发人员名单，无法进入下一步',
+    specialist.id
+  );
 
-  console.log(`[退回补正] ${claim4No} - ${companies[3]} - 状态: 退回补正 - 异常: 缺政策文件、状态冲突`);
+  auditLogStmt.run(claim2Id, specialist.id, specialist.name, '批量导入创建', '政策兑现单登记', null, '智慧园区发展有限公司', `BATCH-${year}-001`);
+  auditLogStmt.run(claim2Id, specialist.id, specialist.name, '异常标记', '政策兑现单登记', '正常', '缺材料', null);
 
-  db.exec('COMMIT');
+  console.log('✅ 样例2: 缺材料 - 智慧园区发展有限公司 (ZC-xxxx-0002)');
+
+  // ==================== 样例3: 超时逾期 ====================
+  const claim3 = claimStmt.run(
+    `ZC-${year}-0003`,
+    '绿色能源科技有限公司',
+    '稳岗返还补贴',
+    150000.00,
+    '已转办',
+    '政策兑现',
+    director.id,
+    supervisor.id,
+    '材料核验通过，提交负责人复核',
+    '企业社保缴纳人数符合稳岗返还条件',
+    null, null,
+    batchId,
+    `OFFLINE-${year}-0003`,
+    '批量导入',
+    JSON.stringify({ offline_amount: 150000.00, matched: true }),
+    new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    1,
+    3
+  );
+  const claim3Id = claim3.lastInsertRowid;
+
+  attachmentStmt.run(claim3Id, '营业执照', '营业执照.pdf', `/uploads/${uuidv4()}_营业执照.pdf`, specialist.id);
+  attachmentStmt.run(claim3Id, '社保缴纳证明', '社保缴纳证明.pdf', `/uploads/${uuidv4()}_社保缴纳证明.pdf`, specialist.id);
+  attachmentStmt.run(claim3Id, '稳岗承诺书', '稳岗承诺书.pdf', `/uploads/${uuidv4()}_稳岗承诺书.pdf`, specialist.id);
+  attachmentStmt.run(claim3Id, '申报书', '政策兑现申报书.pdf', `/uploads/${uuidv4()}_申报书.pdf`, specialist.id);
+  attachmentStmt.run(claim3Id, '纳税证明', '纳税证明.pdf', `/uploads/${uuidv4()}_纳税证明.pdf`, specialist.id);
+  attachmentStmt.run(claim3Id, '财务报表', '财务报表.pdf', `/uploads/${uuidv4()}_财务报表.pdf`, specialist.id);
+
+  processingRecordStmt.run(
+    claim3Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '创建并登记', '待分派', '待分派',
+    '从离线台账导入创建', '批量导入创建',
+    null, null, 0,
+    JSON.stringify(['社保缴纳证明', '稳岗承诺书']),
+    1
+  );
+
+  processingRecordStmt.run(
+    claim3Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '转办', '待分派', '已转办',
+    '材料基本齐全，转主管核验',
+    '注意企业可能存在人员变动，需核验社保',
+    null, null, 1,
+    JSON.stringify([]),
+    2
+  );
+
+  processingRecordStmt.run(
+    claim3Id, '材料核验', supervisor.id, supervisor.name, supervisor.role,
+    '材料核验通过', '已转办', '已转办',
+    '材料核验通过，提交负责人复核',
+    '企业社保缴纳人数符合稳岗返还条件',
+    null, null, 1,
+    JSON.stringify([]),
+    3
+  );
+
+  exceptionRecordStmt.run(
+    claim3Id, '逾期',
+    '已超过到期日5天，需尽快处理',
+    supervisor.id
+  );
+
+  auditLogStmt.run(claim3Id, specialist.id, specialist.name, '批量导入创建', '政策兑现单登记', null, '绿色能源科技有限公司', `BATCH-${year}-001`);
+  auditLogStmt.run(claim3Id, specialist.id, specialist.name, '转办', '政策兑现单登记', '待分派', '已转办', null);
+  auditLogStmt.run(claim3Id, supervisor.id, supervisor.name, '材料核验通过', '材料核验', '材料核验', '政策兑现', null);
+  auditLogStmt.run(claim3Id, supervisor.id, supervisor.name, '异常标记', '政策兑现', '正常', '逾期', null);
+
+  console.log('✅ 样例3: 超时逾期 - 绿色能源科技有限公司 (ZC-xxxx-0003)');
+
+  // ==================== 样例4: 退回补正/状态冲突 ====================
+  const claim4 = claimStmt.run(
+    `ZC-${year}-0004`,
+    '数字经济产业发展有限公司',
+    '产业扶持资金',
+    800000.00,
+    '退回补正',
+    '材料核验',
+    specialist.id,
+    supervisor.id,
+    '材料不完整，需补充政策文件依据',
+    '退回补正，请补充产业扶持政策依据文件',
+    '退回补正: 缺少产业扶持政策文件依据，需补充',
+    '退回补正',
+    batchId,
+    `OFFLINE-${year}-0004`,
+    '批量导入',
+    JSON.stringify({ offline_amount: 850000.00, matched: false, amount_diff: 50000 }),
+    new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    0,
+    3
+  );
+  const claim4Id = claim4.lastInsertRowid;
+
+  attachmentStmt.run(claim4Id, '营业执照', '营业执照.pdf', `/uploads/${uuidv4()}_营业执照.pdf`, specialist.id);
+  attachmentStmt.run(claim4Id, '申报书', '政策兑现申报书.pdf', `/uploads/${uuidv4()}_申报书.pdf`, specialist.id);
+  attachmentStmt.run(claim4Id, '财务报表', '财务报表.pdf', `/uploads/${uuidv4()}_财务报表.pdf`, specialist.id);
+  attachmentStmt.run(claim4Id, '纳税证明', '纳税证明.pdf', `/uploads/${uuidv4()}_纳税证明.pdf`, specialist.id);
+
+  processingRecordStmt.run(
+    claim4Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '创建并登记', '待分派', '待分派',
+    '从离线台账导入创建', '批量导入创建，注意金额与线下有差异',
+    null, null, 0,
+    JSON.stringify(['产业扶持政策文件', '项目立项批复', '验收报告']),
+    1
+  );
+
+  processingRecordStmt.run(
+    claim4Id, '政策兑现单登记', specialist.id, specialist.name, specialist.role,
+    '转办', '待分派', '已转办',
+    '材料基本齐全，转主管核验',
+    '注意线下金额85万，线上80万，有5万差异',
+    null, null, 1,
+    JSON.stringify([]),
+    2
+  );
+
+  processingRecordStmt.run(
+    claim4Id, '材料核验', supervisor.id, supervisor.name, supervisor.role,
+    '退回补正', '已转办', '退回补正',
+    '退回补正，请补充产业扶持政策依据文件',
+    '缺少产业扶持政策文件依据，且线上线下金额有差异',
+    null, '缺少产业扶持政策文件依据，需补充',
+    0,
+    JSON.stringify(['产业扶持政策文件']),
+    3
+  );
+
+  exceptionRecordStmt.run(
+    claim4Id, '退回补正',
+    '缺少产业扶持政策文件依据，需补充后重新提交',
+    supervisor.id
+  );
+
+  exceptionRecordStmt.run(
+    claim4Id, '状态冲突',
+    '线上金额80万与线下台账85万不一致，存在状态冲突',
+    supervisor.id
+  );
+
+  auditLogStmt.run(claim4Id, specialist.id, specialist.name, '批量导入创建', '政策兑现单登记', null, '数字经济产业发展有限公司', `BATCH-${year}-001`);
+  auditLogStmt.run(claim4Id, specialist.id, specialist.name, '转办', '政策兑现单登记', '待分派', '已转办', null);
+  auditLogStmt.run(claim4Id, supervisor.id, supervisor.name, '退回补正', '材料核验', '已转办', '退回补正', null);
+  auditLogStmt.run(claim4Id, supervisor.id, supervisor.name, '异常标记', '材料核验', '正常', '状态冲突', null);
+
+  console.log('✅ 样例4: 退回补正/状态冲突 - 数字经济产业发展有限公司 (ZC-xxxx-0004)');
+
+  const totalClaims = db.prepare('SELECT COUNT(*) as count FROM policy_claims').get().count;
+  const totalAttachments = db.prepare('SELECT COUNT(*) as count FROM attachments').get().count;
+  const totalRecords = db.prepare('SELECT COUNT(*) as count FROM processing_records').get().count;
+  const totalAuditLogs = db.prepare('SELECT COUNT(*) as count FROM audit_logs').get().count;
+  const totalExceptions = db.prepare('SELECT COUNT(*) as count FROM exception_records').get().count;
 
   console.log('\n========================================');
-  console.log('Seed 数据导入完成!');
+  console.log('演示数据导入完成!');
   console.log('========================================');
-  console.log(`\n导入批次: ${batchNo}`);
-  console.log(`\n四类演示单据:`);
-  console.log(`  1. ${claim1No} - 正常流转 - 已转办`);
-  console.log(`  2. ${claim2No} - 缺材料 - 待分派`);
-  console.log(`  3. ${claim3No} - 超时逾期 - 已转办`);
-  console.log(`  4. ${claim4No} - 退回补正 - 退回补正`);
-  console.log(`\n演示账号:`);
-  console.log(`  招商专员: zhuanyuan / 123456`);
-  console.log(`  招商主管: zhuguan / 123456`);
-  console.log(`  园区负责人: fuzeren / 123456`);
-  console.log('\n========================================');
-
-} catch (e) {
-  db.exec('ROLLBACK');
-  console.error('Seed 数据导入失败:', e);
-  process.exit(1);
+  console.log(`政策兑现单: ${totalClaims} 条`);
+  console.log(`附件材料: ${totalAttachments} 条`);
+  console.log(`处理记录: ${totalRecords} 条`);
+  console.log(`审计日志: ${totalAuditLogs} 条`);
+  console.log(`异常记录: ${totalExceptions} 条`);
+  console.log('========================================');
+  console.log('');
+  console.log('四类样例说明:');
+  console.log(`1. ZC-${year}-0001 正常流转 - 已转办/材料核验 - 5份材料齐全`);
+  console.log(`2. ZC-${year}-0002 缺材料 - 待分派/政策兑现单登记 - 缺2项证据`);
+  console.log(`3. ZC-${year}-0003 超时逾期 - 已转办/政策兑现 - 已逾期5天`);
+  console.log(`4. ZC-${year}-0004 退回补正/冲突 - 退回补正/材料核验 - 缺政策文件+金额冲突`);
 }
+
+seed().catch(console.error);
