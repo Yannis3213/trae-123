@@ -132,7 +132,7 @@ export async function saveConfirmation(id: string, body: {
 
 export async function addAuditNote(id: string, body: {
   content: string;
-  version?: number;
+  version: number;
 }): Promise<ApiResponse<string>> {
   return request<string>("POST", `/api/tasks/${id}/audit-note`, body);
 }

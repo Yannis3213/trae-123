@@ -159,12 +159,18 @@ async fn process_single_task(
 
     let material = check_material_completeness(pool, task).await;
 
-    let transition = find_transition(&task.status, action, role)
-        .ok_or_else(|| (
-            AnomalyCategory::Permission,
-            format!("角色「{}」无权对状态为「{}」的任务执行「{}」操作",
-                role.display_name(), task.status.display_name(), action)
-        ))?;
+    let transition = match find_transition(&task.status, action, role) {
+        Some(t) => t,
+        None => {
+            let msg = format!(
+                "角色「{}」无权对状态为「{}」的任务执行「{}」操作",
+                role.display_name(), task.status.display_name(), action
+            );
+            record_anomaly(pool, task_id, batch_id, &AnomalyCategory::Permission, &msg, user).await;
+            tx.rollback().await.ok();
+            return Err((AnomalyCategory::Permission, msg));
+        }
+    };
 
     if transition.requires_complete_material && !material.complete {
         for (cat, msg) in &material.anomalies {
@@ -214,12 +220,14 @@ async fn process_single_task(
     .await;
 
     if result.is_err() {
+        let msg = "版本冲突或更新失败，请刷新后重试".to_string();
+        record_anomaly(pool, task_id, batch_id, &AnomalyCategory::Status, &msg, user).await;
         tx.rollback().await.ok();
-        return Err((AnomalyCategory::Status, "版本冲突或更新失败，请刷新后重试".to_string()));
+        return Err((AnomalyCategory::Status, msg));
     }
 
     let pr_id = Uuid::new_v4();
-    sqlx::query(
+    let pr_result = sqlx::query(
         "INSERT INTO processing_records
          (id, task_id, action, from_status, to_status, handler, handler_role,
           opinion, processed_at, version_before, version_after)
@@ -237,8 +245,14 @@ async fn process_single_task(
     .bind(task.version)
     .bind(new_version)
     .execute(&mut *tx)
-    .await
-    .map_err(|_| (AnomalyCategory::Status, "处理记录写入失败".to_string()))?;
+    .await;
+
+    if pr_result.is_err() {
+        let msg = "处理记录写入失败".to_string();
+        record_anomaly(pool, task_id, batch_id, &AnomalyCategory::Status, &msg, user).await;
+        tx.rollback().await.ok();
+        return Err((AnomalyCategory::Status, msg));
+    }
 
     let audit_id = Uuid::new_v4();
     let rec_type = if transition.to.as_str().contains("failed") {
@@ -248,7 +262,7 @@ async fn process_single_task(
     } else {
         "forward"
     };
-    sqlx::query(
+    let au_result = sqlx::query(
         "INSERT INTO audit_notes
          (id, task_id, content, author, author_role, created_at, record_type)
          VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -263,8 +277,14 @@ async fn process_single_task(
     .bind(now.to_rfc3339())
     .bind(rec_type)
     .execute(&mut *tx)
-    .await
-    .map_err(|_| (AnomalyCategory::Status, "审计记录写入失败".to_string()))?;
+    .await;
+
+    if au_result.is_err() {
+        let msg = "审计记录写入失败".to_string();
+        record_anomaly(pool, task_id, batch_id, &AnomalyCategory::Status, &msg, user).await;
+        tx.rollback().await.ok();
+        return Err((AnomalyCategory::Status, msg));
+    }
 
     tx.commit().await.map_err(|_| (AnomalyCategory::Status, "事务提交失败".to_string()))?;
 

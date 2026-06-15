@@ -372,7 +372,7 @@ pub async fn save_confirmation(
 #[derive(Deserialize)]
 pub struct AuditNoteInput {
     pub content: String,
-    pub version: Option<i64>,
+    pub version: i64,
 }
 
 #[post("/api/tasks/<id>/audit-note", data = "<body>")]
@@ -385,7 +385,7 @@ pub async fn add_audit_note(
     let user = current_user.username.ok_or(Status::Unauthorized)?;
     let role = current_user.role.clone().ok_or(Status::Unauthorized)?;
 
-    let task = match validate_task_access(&**pool, id, &role, &user, body.version, false).await {
+    let task = match validate_task_access(&**pool, id, &role, &user, Some(body.version), true).await {
         Ok(t) => t,
         Err((cat, msg)) => {
             record_material_anomaly(&**pool, id, &cat, &msg, &user).await;

@@ -72,7 +72,7 @@ function TaskDetailPage() {
   const canPatchRisk = !!(detail && !isArchived && isCurrentHandler && canEditRisk());
   const canPatchFollowUp = !!(detail && !isArchived && isCurrentHandler && canEditFollowUp());
   const canPatchConfirmation = !!(detail && !isArchived && isCurrentHandler && canEditConfirmation());
-  const canAddAuditNote = !!(detail && !isArchived);
+  const canAddAuditNote = !!(detail && !isArchived && isCurrentHandler);
 
   if (loading) return <div style={{ padding: 40, textAlign: "center" }}>加载中...</div>;
   if (!detail) return <div style={{ padding: 40 }}>加载失败：{error}</div>;
