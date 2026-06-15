@@ -1,4 +1,5 @@
 export type RequisitionStatus = 'PENDING_VERIFY' | 'VERIFY_FAILED' | 'VERIFY_COMPLETED';
+export type FilterStatus = 'ALL' | 'PENDING_VERIFY' | 'PENDING_ARCHIVE' | 'VERIFY_FAILED' | 'VERIFY_COMPLETED';
 export type WarningLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type EvidenceType = 'feedStockIn' | 'batchRequisition' | 'consumptionCheck';
 export type CheckResult = 'PASS' | 'FAIL';
@@ -120,6 +121,7 @@ export interface RequisitionListResponse {
 
 export interface Statistics {
   pendingVerify: number;
+  pendingArchive: number;
   verifyFailed: number;
   verifyCompleted: number;
 }
@@ -136,6 +138,14 @@ export interface BatchOperationResult {
 
 export const statusLabels: Record<RequisitionStatus, string> = {
   PENDING_VERIFY: '待核验',
+  VERIFY_FAILED: '核验失败',
+  VERIFY_COMPLETED: '核验完成'
+};
+
+export const filterStatusLabels: Record<string, string> = {
+  ALL: '全部',
+  PENDING_VERIFY: '待核验',
+  PENDING_ARCHIVE: '待归档',
   VERIFY_FAILED: '核验失败',
   VERIFY_COMPLETED: '核验完成'
 };

@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsNumber, IsEnum, IsInt, Min } from 'class-validator';
+import { IsOptional, IsString, IsNumber, IsEnum, IsInt, Min, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 import { RequisitionStatus, WarningLevel } from '../../../entities/feed-requisition.entity';
 
@@ -18,6 +18,11 @@ export class QueryRequisitionDto {
   @IsOptional()
   @IsString()
   responsiblePerson?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  pendingArchive?: boolean;
 
   @IsOptional()
   @Type(() => Number)

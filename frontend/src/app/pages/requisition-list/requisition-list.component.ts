@@ -11,9 +11,11 @@ import { ModalComponent } from '../../components/modal/modal.component';
 import {
   Requisition,
   RequisitionStatus,
+  FilterStatus,
   WarningLevel,
   Statistics,
   statusLabels,
+  filterStatusLabels,
   getStatusLabel,
   warningLevelLabels,
   BatchOperationResult
@@ -41,6 +43,13 @@ import { UserRole } from '../../models/user.model';
             <span class="stat-label">待核验</span>
           </div>
         </div>
+        <div class="stat-card archive">
+          <div class="stat-icon">📦</div>
+          <div class="stat-info">
+            <span class="stat-value">{{ statistics.pendingArchive }}</span>
+            <span class="stat-label">待归档</span>
+          </div>
+        </div>
         <div class="stat-card failed">
           <div class="stat-icon">❌</div>
           <div class="stat-info">
@@ -62,8 +71,7 @@ import { UserRole } from '../../models/user.model';
           <div class="filter-item">
             <label class="filter-label">状态</label>
             <select class="filter-select" [(ngModel)]="filters.status" (change)="loadList()">
-              <option [value]="''">全部</option>
-              <option *ngFor="let label of statusLabelEntries" [value]="label[0]">
+              <option *ngFor="let label of filterStatusLabelEntries" [value]="label[0]">
                 {{ label[1] }}
               </option>
             </select>
@@ -206,7 +214,7 @@ import { UserRole } from '../../models/user.model';
       >
         <div class="batch-confirm">
           <p>确定要对选中的 <strong>{{ selectedIds.length }}</strong> 条领用单进行核验吗？</p>
-          <p class="tip">系统将自动核验证据完整性，不满足条件的单据将被跳过。</p>
+          <p class="tip">系统将自动核验证据完整性，只选择未核验（vetVerified=false）的单据，不满足条件的单据将被跳过。</p>
         </div>
       </app-modal>
 
@@ -220,7 +228,7 @@ import { UserRole } from '../../models/user.model';
       >
         <div class="batch-confirm">
           <p>确定要对选中的 <strong>{{ selectedIds.length }}</strong> 条领用单进行归档吗？</p>
-          <p class="tip">只有核验完成的单据才能归档。</p>
+          <p class="tip">只有已完成核验（待归档状态）的单据才能归档。</p>
         </div>
       </app-modal>
 
@@ -281,7 +289,7 @@ import { UserRole } from '../../models/user.model';
     }
     .stat-cards {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 16px;
     }
     .stat-card {
@@ -304,6 +312,9 @@ import { UserRole } from '../../models/user.model';
     }
     .stat-card.pending .stat-icon {
       background: #e6f7ff;
+    }
+    .stat-card.archive .stat-icon {
+      background: #fff7e6;
     }
     .stat-card.failed .stat-icon {
       background: #fff1f0;
@@ -609,14 +620,14 @@ import { UserRole } from '../../models/user.model';
 })
 export class RequisitionListComponent implements OnInit {
   list: Requisition[] = [];
-  statistics: Statistics = { pendingVerify: 0, verifyFailed: 0, verifyCompleted: 0 };
+  statistics: Statistics = { pendingVerify: 0, pendingArchive: 0, verifyFailed: 0, verifyCompleted: 0 };
   loading = false;
   page = 1;
   pageSize = 10;
   total = 0;
 
   filters = {
-    status: '' as RequisitionStatus | '',
+    status: 'ALL' as FilterStatus,
     warningLevel: '' as WarningLevel | '',
     responsiblePerson: '',
     keyword: ''
@@ -631,7 +642,7 @@ export class RequisitionListComponent implements OnInit {
   batchLoading = false;
   batchResult: BatchOperationResult | null = null;
 
-  statusLabelEntries = Object.entries(statusLabels);
+  filterStatusLabelEntries = Object.entries(filterStatusLabels);
   warningLevelEntries = Object.entries(warningLevelLabels);
 
   constructor(
@@ -680,7 +691,11 @@ export class RequisitionListComponent implements OnInit {
       page: this.page,
       pageSize: this.pageSize
     };
-    if (this.filters.status) query.status = this.filters.status;
+    if (this.filters.status === 'PENDING_ARCHIVE') {
+      query.pendingArchive = true;
+    } else if (this.filters.status && this.filters.status !== 'ALL') {
+      query.status = this.filters.status;
+    }
     if (this.filters.warningLevel) query.warningLevel = this.filters.warningLevel;
     if (this.filters.responsiblePerson) query.responsiblePerson = this.filters.responsiblePerson;
     if (this.filters.keyword) query.keyword = this.filters.keyword;
@@ -694,7 +709,7 @@ export class RequisitionListComponent implements OnInit {
 
   resetFilters(): void {
     this.filters = {
-      status: '',
+      status: 'ALL',
       warningLevel: '',
       responsiblePerson: '',
       keyword: ''

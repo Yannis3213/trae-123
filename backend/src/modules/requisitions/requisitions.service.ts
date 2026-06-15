@@ -47,7 +47,7 @@ export class RequisitionsService {
   ) {}
 
   async findAll(query: QueryRequisitionDto) {
-    const { keyword, status, warningLevel, responsiblePerson, page, pageSize } = query;
+    const { keyword, status, warningLevel, responsiblePerson, pendingArchive, page, pageSize } = query;
 
     const qb = this.requisitionRepository.createQueryBuilder('requisition');
 
@@ -63,6 +63,12 @@ export class RequisitionsService {
 
     if (status) {
       qb.andWhere('requisition.status = :status', { status });
+    }
+
+    if (pendingArchive === true) {
+      qb.andWhere('requisition.status = :pendingArchiveStatus', {
+        pendingArchiveStatus: RequisitionStatus.PENDING_VERIFY,
+      }).andWhere('requisition.vetVerified = :vetVerified', { vetVerified: true });
     }
 
     if (warningLevel) {
@@ -228,6 +234,12 @@ export class RequisitionsService {
   }
 
   async create(createDto: CreateRequisitionDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.CARER) {
+      const errorMsg = '只有批次管理员才能创建或修改领用单';
+      await this.addException(0, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
+    }
+
     const existing = await this.requisitionRepository.findOne({
       where: { requisitionNo: createDto.requisitionNo },
     });
@@ -249,6 +261,12 @@ export class RequisitionsService {
   }
 
   async update(id: number, updateDto: UpdateRequisitionDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.CARER) {
+      const errorMsg = '只有批次管理员才能创建或修改领用单';
+      await this.addException(id, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
+    }
+
     const requisition = await this.findOneEntity(id);
 
     if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
@@ -273,14 +291,16 @@ export class RequisitionsService {
   }
 
   async saveStockIn(id: number, dto: StockInDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.CARER) {
+      const errorMsg = '只有批次管理员才能编辑证据信息';
+      await this.addException(id, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
+    }
+
     const requisition = await this.findOneEntity(id);
 
     if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
       throw new BadRequestException('已归档的领用单不能修改');
-    }
-
-    if (user.role !== UserRole.CARER && user.role !== UserRole.FARM_MANAGER) {
-      throw new ForbiddenException('只有批次管理员可以提交入库信息');
     }
 
     const existing = await this.stockInRepository.findOne({ where: { requisitionId: id } });
@@ -328,14 +348,16 @@ export class RequisitionsService {
   }
 
   async saveBatchRequisition(id: number, dto: BatchRequisitionDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.CARER) {
+      const errorMsg = '只有批次管理员才能编辑证据信息';
+      await this.addException(id, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
+    }
+
     const requisition = await this.findOneEntity(id);
 
     if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
       throw new BadRequestException('已归档的领用单不能修改');
-    }
-
-    if (user.role !== UserRole.CARER && user.role !== UserRole.FARM_MANAGER) {
-      throw new ForbiddenException('只有批次管理员可以提交批次领用信息');
     }
 
     const existing = await this.batchRequisitionRepository.findOne({ where: { requisitionId: id } });
@@ -383,18 +405,16 @@ export class RequisitionsService {
   }
 
   async saveConsumptionCheck(id: number, dto: ConsumptionCheckDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.CARER) {
+      const errorMsg = '只有批次管理员才能编辑证据信息';
+      await this.addException(id, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
+    }
+
     const requisition = await this.findOneEntity(id);
 
     if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
       throw new BadRequestException('已归档的领用单不能修改');
-    }
-
-    if (
-      user.role !== UserRole.CARER &&
-      user.role !== UserRole.VET_MANAGER &&
-      user.role !== UserRole.FARM_MANAGER
-    ) {
-      throw new ForbiddenException('只有批次管理员、兽医主管和场长可以提交消耗核对信息');
     }
 
     const existing = await this.consumptionCheckRepository.findOne({ where: { requisitionId: id } });
@@ -434,10 +454,18 @@ export class RequisitionsService {
   }
 
   async verify(id: number, dto: VerifyDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.VET_MANAGER) {
+      const errorMsg = '只有兽医主管才能执行核验操作';
+      await this.addException(id, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
+    }
+
     const requisition = await this.findOneEntity(id);
 
-    if (user.role !== UserRole.VET_MANAGER && user.role !== UserRole.FARM_MANAGER) {
-      throw new ForbiddenException('只有兽医主管可以执行核验操作');
+    if (requisition.vetVerified === true) {
+      const errorMsg = '该单据已完成核验，不能重复执行';
+      await this.addException(id, ExceptionType.OPERATION_ERROR, errorMsg, errorMsg, user.name);
+      throw new BadRequestException(errorMsg);
     }
 
     if (
@@ -505,11 +533,13 @@ export class RequisitionsService {
   }
 
   async archive(id: number, dto: ArchiveDto, user: CurrentUserInfo) {
-    const requisition = await this.findOneEntity(id);
-
     if (user.role !== UserRole.FARM_MANAGER) {
-      throw new ForbiddenException('只有场长可以执行归档操作');
+      const errorMsg = '只有场长才能执行归档操作';
+      await this.addException(id, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
     }
+
+    const requisition = await this.findOneEntity(id);
 
     if (requisition.status !== RequisitionStatus.PENDING_VERIFY) {
       throw new BadRequestException('当前状态不支持归档操作');
@@ -557,22 +587,52 @@ export class RequisitionsService {
   }
 
   async batchVerify(dto: BatchOperateDto, user: CurrentUserInfo) {
-    if (user.role !== UserRole.VET_MANAGER && user.role !== UserRole.FARM_MANAGER) {
-      throw new ForbiddenException('只有兽医主管可以执行批量核验操作');
+    if (user.role !== UserRole.VET_MANAGER) {
+      const errorMsg = '只有兽医主管才能执行核验操作';
+      await this.addException(0, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
     }
 
     const results = [];
     const errors = [];
 
     for (const id of dto.ids) {
+      const requisition = await this.requisitionRepository.findOne({ where: { id } });
+
+      if (!requisition) {
+        errors.push({
+          id,
+          requisitionNo: '',
+          message: '单据不存在',
+        });
+        continue;
+      }
+
+      if (requisition.status !== RequisitionStatus.PENDING_VERIFY) {
+        errors.push({
+          id,
+          requisitionNo: requisition.requisitionNo,
+          message: '单据状态不是待核验，无法执行核验',
+        });
+        continue;
+      }
+
+      if (requisition.vetVerified === true) {
+        errors.push({
+          id,
+          requisitionNo: requisition.requisitionNo,
+          message: '单据已通过核验，无需重复核验',
+        });
+        continue;
+      }
+
       try {
         const result = await this.verify(id, { passed: true, remark: dto.remark }, user);
         results.push(result);
       } catch (e) {
-        const requisition = await this.requisitionRepository.findOne({ where: { id } });
         errors.push({
           id,
-          requisitionNo: requisition?.requisitionNo || '',
+          requisitionNo: requisition.requisitionNo,
           message: e.message,
         });
       }
@@ -588,21 +648,51 @@ export class RequisitionsService {
 
   async batchArchive(dto: BatchOperateDto, user: CurrentUserInfo) {
     if (user.role !== UserRole.FARM_MANAGER) {
-      throw new ForbiddenException('只有场长可以执行批量归档操作');
+      const errorMsg = '只有场长才能执行归档操作';
+      await this.addException(0, ExceptionType.PERMISSION_DENIED, errorMsg, errorMsg, user.name);
+      throw new ForbiddenException(errorMsg);
     }
 
     const results = [];
     const errors = [];
 
     for (const id of dto.ids) {
+      const requisition = await this.requisitionRepository.findOne({ where: { id } });
+
+      if (!requisition) {
+        errors.push({
+          id,
+          requisitionNo: '',
+          message: '单据不存在',
+        });
+        continue;
+      }
+
+      if (requisition.status !== RequisitionStatus.PENDING_VERIFY) {
+        errors.push({
+          id,
+          requisitionNo: requisition.requisitionNo,
+          message: '单据不是待归档状态，无法执行归档',
+        });
+        continue;
+      }
+
+      if (!requisition.vetVerified) {
+        errors.push({
+          id,
+          requisitionNo: requisition.requisitionNo,
+          message: '单据尚未经兽医主管核验，无法归档（不能跳过核验环节）',
+        });
+        continue;
+      }
+
       try {
         const result = await this.archive(id, { remark: dto.remark }, user);
         results.push(result);
       } catch (e) {
-        const requisition = await this.requisitionRepository.findOne({ where: { id } });
         errors.push({
           id,
-          requisitionNo: requisition?.requisitionNo || '',
+          requisitionNo: requisition.requisitionNo,
           message: e.message,
         });
       }
@@ -661,6 +751,12 @@ export class RequisitionsService {
     const pendingVerify = await this.requisitionRepository.count({
       where: { status: RequisitionStatus.PENDING_VERIFY },
     });
+    const pendingArchive = await this.requisitionRepository.count({
+      where: {
+        status: RequisitionStatus.PENDING_VERIFY,
+        vetVerified: true,
+      },
+    });
     const verifyFailed = await this.requisitionRepository.count({
       where: { status: RequisitionStatus.VERIFY_FAILED },
     });
@@ -672,6 +768,7 @@ export class RequisitionsService {
     return {
       total,
       pendingVerify,
+      pendingArchive,
       verifyFailed,
       verifyCompleted,
     };

@@ -780,12 +780,12 @@ export class RequisitionDetailComponent implements OnInit {
   ) {}
 
   get canEditEvidence(): boolean {
-    return this.authService.hasRole(['CARER', 'VET_MANAGER', 'FARM_MANAGER']) &&
+    return this.authService.hasRole('CARER') &&
            (this.requisition?.status === 'PENDING_VERIFY' || this.requisition?.status === 'VERIFY_FAILED');
   }
 
   get canVerify(): boolean {
-    return this.authService.hasRole(['VET_MANAGER', 'FARM_MANAGER']) &&
+    return this.authService.hasRole('VET_MANAGER') &&
            this.requisition?.status === 'PENDING_VERIFY' &&
            this.requisition?.vetVerified === false;
   }

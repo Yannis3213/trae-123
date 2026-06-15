@@ -46,13 +46,13 @@ export class RequisitionsController {
   }
 
   @Post()
-  @Roles(UserRole.CARER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.CARER)
   create(@Body() createDto: CreateRequisitionDto, @CurrentUser() user: CurrentUserInfo) {
     return this.requisitionsService.create(createDto, user);
   }
 
   @Put(':id')
-  @Roles(UserRole.CARER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.CARER)
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateDto: UpdateRequisitionDto,
@@ -67,7 +67,7 @@ export class RequisitionsController {
   }
 
   @Post(':id/stock-in')
-  @Roles(UserRole.CARER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.CARER)
   saveStockIn(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: StockInDto,
@@ -82,7 +82,7 @@ export class RequisitionsController {
   }
 
   @Post(':id/batch-requisition')
-  @Roles(UserRole.CARER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.CARER)
   saveBatchRequisition(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: BatchRequisitionDto,
@@ -97,7 +97,7 @@ export class RequisitionsController {
   }
 
   @Post(':id/consumption-check')
-  @Roles(UserRole.CARER, UserRole.VET_MANAGER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.CARER)
   saveConsumptionCheck(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ConsumptionCheckDto,
@@ -107,7 +107,7 @@ export class RequisitionsController {
   }
 
   @Post(':id/verify')
-  @Roles(UserRole.VET_MANAGER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.VET_MANAGER)
   verify(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: VerifyDto,
@@ -127,7 +127,7 @@ export class RequisitionsController {
   }
 
   @Post('batch-verify')
-  @Roles(UserRole.VET_MANAGER, UserRole.FARM_MANAGER)
+  @Roles(UserRole.VET_MANAGER)
   batchVerify(@Body() dto: BatchOperateDto, @CurrentUser() user: CurrentUserInfo) {
     return this.requisitionsService.batchVerify(dto, user);
   }
