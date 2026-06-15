@@ -1,4 +1,9 @@
 const db = require('./db');
+const {
+  getEvidenceTypeLabel,
+  normalizeEvidenceType,
+  getRequiredEvidenceTypes
+} = require('./status');
 
 class ValidationError extends Error {
   constructor(message, code = 'VALIDATION_ERROR') {
@@ -63,22 +68,17 @@ function validateDuplicateSubmit(application, action) {
 }
 
 function validateAccountPeriodMaterials(applicationId) {
-  const requiredTypes = ['business_license', 'tax_certificate', 'financial_statement'];
+  const requiredTypes = getRequiredEvidenceTypes('account_period');
   const attachments = db.prepare(`
     SELECT evidence_type FROM attachments
     WHERE application_id = ? AND module_type = 'account_period'
   `).all(applicationId);
 
-  const existingTypes = attachments.map(a => a.evidence_type);
+  const existingTypes = attachments.map(a => normalizeEvidenceType(a.evidence_type));
   const missing = requiredTypes.filter(t => !existingTypes.includes(t));
 
   if (missing.length > 0) {
-    const typeNames = {
-      business_license: '营业执照',
-      tax_certificate: '税务登记证',
-      financial_statement: '财务报表'
-    };
-    const missingNames = missing.map(t => typeNames[t] || t).join('、');
+    const missingNames = missing.map(t => getEvidenceTypeLabel('account_period', t) || t).join('、');
     throw new ValidationError(`账期授信材料不完整，缺少: ${missingNames}`, 'MISSING_MATERIAL');
   }
 }
@@ -106,22 +106,17 @@ function validateLimitReviewTimeline(application) {
 }
 
 function validateEffectiveConfirmationEvidence(applicationId) {
-  const requiredTypes = ['contract', 'approval_doc', 'signature'];
+  const requiredTypes = getRequiredEvidenceTypes('effective_confirmation');
   const attachments = db.prepare(`
     SELECT evidence_type FROM attachments
     WHERE application_id = ? AND module_type = 'effective_confirmation'
   `).all(applicationId);
 
-  const existingTypes = attachments.map(a => a.evidence_type);
+  const existingTypes = attachments.map(a => normalizeEvidenceType(a.evidence_type));
   const missing = requiredTypes.filter(t => !existingTypes.includes(t));
 
   if (missing.length > 0) {
-    const typeNames = {
-      contract: '授信合同',
-      approval_doc: '审批文件',
-      signature: '签字确认'
-    };
-    const missingNames = missing.map(t => typeNames[t] || t).join('、');
+    const missingNames = missing.map(t => getEvidenceTypeLabel('effective_confirmation', t) || t).join('、');
     throw new ValidationError(`生效确认证据不完整，缺少: ${missingNames}`, 'EVIDENCE_MISSING');
   }
 }

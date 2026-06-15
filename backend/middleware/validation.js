@@ -147,9 +147,10 @@ class UnifiedValidationChain {
   checkVersion() {
     if (this.config.requireVersion) {
       const clientVersion = this.req.body.version;
-      if (clientVersion !== undefined && clientVersion !== null) {
-        validateVersion(this.application, clientVersion);
+      if (clientVersion === undefined || clientVersion === null || clientVersion === '') {
+        throw new ValidationError('缺少版本号，请刷新页面后重试', 'MISSING_VERSION');
       }
+      validateVersion(this.application, parseInt(clientVersion, 10));
     }
     return this;
   }
@@ -227,27 +228,30 @@ class UnifiedValidationChain {
       if (e instanceof ValidationError) {
         if (this.application && e.code !== 'NOT_FOUND') {
           try {
-            db.prepare(`
-              INSERT INTO exception_reasons (application_id, module_type, reason_type, description, reported_by)
-              VALUES (?, ?, ?, ?, ?)
-            `).run(
-              this.application.id,
-              this.application.current_module || this.config.moduleType || 'system',
-              e.code,
-              e.message,
-              this.user.username
-            );
+            const persistFailTx = db.transaction(() => {
+              db.prepare(`
+                INSERT INTO exception_reasons (application_id, module_type, reason_type, description, reported_by)
+                VALUES (?, ?, ?, ?, ?)
+              `).run(
+                this.application.id,
+                this.application.current_module || this.config.moduleType || 'system',
+                e.code,
+                e.message,
+                this.user.username
+              );
 
-            db.prepare(`
-              INSERT INTO audit_notes (application_id, action, operator, operator_role, detail)
-              VALUES (?, ?, ?, ?, ?)
-            `).run(
-              this.application.id,
-              `VALIDATION_FAIL_${this.actionKey}`,
-              this.user.username,
-              this.user.role,
-              `校验失败[${e.code}]: ${e.message}`
-            );
+              db.prepare(`
+                INSERT INTO audit_notes (application_id, action, operator, operator_role, detail)
+                VALUES (?, ?, ?, ?, ?)
+              `).run(
+                this.application.id,
+                `VALIDATION_FAIL_${this.actionKey}`,
+                this.user.username,
+                this.user.role,
+                `校验失败[${e.code}]: ${e.message}`
+              );
+            });
+            persistFailTx();
           } catch (inner) {
             console.error('异常记录失败:', inner);
           }

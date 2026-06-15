@@ -319,40 +319,39 @@ const Batch: Component = () => {
               <button onClick={() => setShowImport(false)} class="text-gray-400 hover:text-gray-600">✕</button>
             </div>
 
-            <Show when={importResult()}>
-              {(result: any) => (
+            <Show when={importResult() !== null}>
                 <div class="space-y-4">
                   <div class="p-4 bg-green-50 border border-green-200 rounded-xl">
                     <div class="text-lg font-semibold text-green-800 mb-2">✅ 导入完成</div>
                     <div class="grid grid-cols-4 gap-4 text-center">
                       <div>
-                        <div class="text-2xl font-bold text-gray-900">{result.importResult?.().total_count || result.total_count}</div>
+                        <div class="text-2xl font-bold text-gray-900">{importResult()!.total_count}</div>
                         <div class="text-sm text-gray-500">总数</div>
                       </div>
                       <div>
-                        <div class="text-2xl font-bold text-green-600">{result.importResult?.().success_count || result.success_count}</div>
+                        <div class="text-2xl font-bold text-green-600">{importResult()!.success_count}</div>
                         <div class="text-sm text-green-600">成功</div>
                       </div>
                       <div>
-                        <div class="text-2xl font-bold text-red-600">{result.importResult?.().fail_count || result.fail_count}</div>
+                        <div class="text-2xl font-bold text-red-600">{importResult()!.fail_count}</div>
                         <div class="text-sm text-red-600">失败</div>
                       </div>
                       <div>
                         <div class="text-2xl font-bold text-orange-600">
-                          {result.importResult?.().exception_written_count || result.exception_written_count || 0}
+                          {importResult()!.exception_written_count || 0}
                         </div>
                         <div class="text-sm text-orange-600">异常已回写</div>
                       </div>
                     </div>
                   </div>
 
-                  <Show when={(result.importResult?.().exception_written_count || result.exception_written_count || 0) > 0}>
+                  <Show when={(importResult()!.exception_written_count || 0) > 0}>
                     <div class="p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-700 flex items-start gap-2">
                       <span class="text-lg">⚠️</span>
                       <div>
                         <div class="font-medium">异常已自动回写到申请队列</div>
                         <div class="text-xs mt-1 text-orange-600">
-                          {result.importResult?.().exception_written_count || result.exception_written_count} 条失败记录对应的授信申请已被标记为「异常」状态，并转交给商家运营角色处理。可在「授信申请列表」中按状态筛选查看。
+                          {importResult()!.exception_written_count} 条失败记录对应的授信申请已被标记为「异常」状态，并转交给商家运营角色处理。可在「授信申请列表」中按状态筛选查看。
                         </div>
                       </div>
                     </div>
@@ -375,7 +374,7 @@ const Batch: Component = () => {
                           </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-200">
-                          <For each={result.importResult?.().results || result.results}>
+                          <For each={importResult()!.results}>
                             {(r: ImportResultItem) => (
                               <tr class={r.status === 'FAILED' ? 'bg-red-50/40' : ''}>
                                 <td class="px-3 py-2">{r.row_index}</td>
@@ -445,7 +444,6 @@ const Batch: Component = () => {
                     </button>
                   </div>
                 </div>
-              )}
             </Show>
 
             <Show when={!importResult()}>

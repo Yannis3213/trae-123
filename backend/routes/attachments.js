@@ -3,36 +3,13 @@ const router = express.Router();
 const db = require('../utils/db');
 const { authMiddleware } = require('../middleware/auth');
 const { ValidationError } = require('../utils/validator');
-const { getModuleText } = require('../utils/status');
-
-const VALID_MODULE_TYPES = ['account_period', 'limit_review', 'effective_confirmation'];
-
-const EVIDENCE_TYPE_MAP = {
-  account_period: [
-    { key: 'BUSINESS_LICENSE', label: '营业执照' },
-    { key: 'TAX_CERTIFICATE', label: '税务登记证' },
-    { key: 'FINANCIAL_REPORT', label: '财务报表' },
-    { key: 'OTHER', label: '其他材料' }
-  ],
-  limit_review: [
-    { key: 'CREDIT_REPORT', label: '征信报告' },
-    { key: 'RISK_ASSESSMENT', label: '风险评估表' },
-    { key: 'APPROVAL_DOC', label: '审批文件' },
-    { key: 'OTHER', label: '其他材料' }
-  ],
-  effective_confirmation: [
-    { key: 'CONTRACT', label: '合同文件' },
-    { key: 'APPROVAL_FORM', label: '审批单' },
-    { key: 'SIGNATURE_PAGE', label: '签字页' },
-    { key: 'OTHER', label: '其他材料' }
-  ]
-};
-
-function getEvidenceTypeLabel(moduleType, evidenceType) {
-  const types = EVIDENCE_TYPE_MAP[moduleType] || [];
-  const found = types.find(t => t.key === evidenceType);
-  return found ? found.label : evidenceType;
-}
+const {
+  getModuleText,
+  EVIDENCE_TYPE_MAP,
+  VALID_MODULE_TYPES,
+  getEvidenceTypeLabel,
+  normalizeEvidenceType
+} = require('../utils/status');
 
 function validateUploaderPermission(user, application) {
   if (user.role === 'credit_clerk' && application.created_by !== user.username) {
@@ -61,7 +38,10 @@ function validateModuleAndEvidence(moduleType, evidenceType) {
 }
 
 function validateVersion(application, clientVersion) {
-  if (clientVersion !== undefined && clientVersion !== null && application.version !== parseInt(clientVersion)) {
+  if (clientVersion === undefined || clientVersion === null || clientVersion === '') {
+    throw new ValidationError('缺少版本号，请刷新页面后重试', 'MISSING_VERSION');
+  }
+  if (application.version !== parseInt(clientVersion, 10)) {
     throw new ValidationError(
       `版本冲突：当前版本v${application.version}，您的版本v${clientVersion}，请刷新后重试`,
       'VERSION_CONFLICT'
@@ -106,6 +86,7 @@ router.get('/:id/attachments', authMiddleware, (req, res) => {
     ORDER BY a.created_at DESC
   `).all(id).map(a => ({
     ...a,
+    evidence_type: normalizeEvidenceType(a.evidence_type),
     evidence_type_text: getEvidenceTypeLabel(a.module_type, a.evidence_type)
   }));
 

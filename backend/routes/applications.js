@@ -774,6 +774,16 @@ router.post('/:id/resolve-exception', authMiddleware, (req, res, next) => {
       return res.status(403).json({ error: '无权处理异常', code: 'PERMISSION_DENIED' });
     }
 
+    if (version === undefined || version === null || version === '') {
+      throw new ValidationError('缺少版本号，请刷新页面后重试', 'MISSING_VERSION');
+    }
+    if (parseInt(version, 10) !== application.version) {
+      throw new ValidationError(
+        `版本冲突：当前版本v${application.version}，您的版本v${version}，请刷新后重试`,
+        'VERSION_CONFLICT'
+      );
+    }
+
     if (!exception_id) {
       throw new ValidationError('请选择要处理的异常', 'MISSING_EXCEPTION');
     }

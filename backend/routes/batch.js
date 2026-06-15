@@ -264,18 +264,16 @@ router.post('/import', authMiddleware, (req, res) => {
     const rawData = JSON.stringify(item);
     const offlineLedgerNo = item.offline_ledger_no || null;
 
-    const processItem = db.transaction(() => {
-      let status = 'SUCCESS';
-      let errorMessage = null;
-      let errorCode = null;
-      let applicationNo = item.application_no;
-      let appId = null;
-      let diffResult = null;
-      let exceptionWritten = 0;
+    let processed;
+    try {
+      const processItem = db.transaction(() => {
+        let applicationNo = item.application_no;
 
-      try {
         if (!item.merchant_name || !String(item.merchant_name).trim()) {
-          throw new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME');
+          throw Object.assign(
+            new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME'),
+            { _skipExceptionWrite: true }
+          );
         }
 
         if (applicationNo) {
@@ -312,6 +310,9 @@ router.post('/import', authMiddleware, (req, res) => {
             { relatedApp: existingApp }
           );
         }
+
+        let appId = null;
+        let diffResult = null;
 
         if (existingApp) {
           const diffs = computeDiff(existingApp, { ...item, offline_ledger_no: offlineLedgerNo });
@@ -404,31 +405,37 @@ router.post('/import', authMiddleware, (req, res) => {
 
         successCount++;
         return {
-          status, errorMessage, errorCode, applicationNo, appId, diffResult, exceptionWritten
+          status: 'SUCCESS',
+          errorMessage: null,
+          errorCode: null,
+          applicationNo,
+          appId,
+          diffResult,
+          exceptionWritten: 0
         };
+      });
 
-      } catch (e) {
-        failCount++;
-        status = 'FAILED';
-        errorMessage = e.message || '未知错误';
-        errorCode = e.code || 'UNKNOWN_ERROR';
+      processed = processItem();
+    } catch (e) {
+      failCount++;
+      const errorCode = e.code || 'UNKNOWN_ERROR';
+      const errorMessage = e.message || '未知错误';
+      let exceptionWritten = 0;
+      let appId = e.relatedApp ? e.relatedApp.id : null;
 
-        if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE') {
-          try {
-            writeExceptionBackToQueue(
-              e.relatedApp,
-              errorCode,
-              errorMessage,
-              null,
-              batchId,
-              user.username,
-              user.role
-            );
-            exceptionWritten = 1;
-            exceptionWrittenCount++;
-          } catch (wbErr) {
-            console.error('异常回写失败:', wbErr);
-          }
+      const writebackTx = db.transaction(() => {
+        let written = 0;
+        if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE' && !e._skipExceptionWrite) {
+          writeExceptionBackToQueue(
+            e.relatedApp,
+            errorCode,
+            errorMessage,
+            null,
+            batchId,
+            user.username,
+            user.role
+          );
+          written = 1;
         }
 
         db.prepare(`
@@ -438,16 +445,29 @@ router.post('/import', authMiddleware, (req, res) => {
           batchId,
           user.username,
           user.role,
-          `第${rowIndex}行[${errorCode}]: ${errorMessage}${exceptionWritten ? '（已回写申请队列）' : ''}`
+          `第${rowIndex}行[${errorCode}]: ${errorMessage}${written ? '（已回写申请队列）' : ''}`
         );
 
-        return {
-          status, errorMessage, errorCode, applicationNo, appId, diffResult, exceptionWritten
-        };
-      }
-    });
+        return written;
+      });
 
-    const processed = processItem();
+      try {
+        exceptionWritten = writebackTx();
+        if (exceptionWritten) exceptionWrittenCount++;
+      } catch (wbErr) {
+        console.error('异常回写或审计记录失败:', wbErr);
+      }
+
+      processed = {
+        status: 'FAILED',
+        errorMessage,
+        errorCode,
+        applicationNo: item.application_no || null,
+        appId,
+        diffResult: null,
+        exceptionWritten
+      };
+    }
 
     const recordResult = insertRecordStmt.run(
       batchId, rowIndex, processed.applicationNo, item.merchant_name || null, processed.appId,
@@ -626,17 +646,17 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
   const results = [];
 
   for (const record of failedRecords) {
-    const process = db.transaction(() => {
-      let retryOk = false;
-      let errorMsg = null;
-      let errCode = null;
-      let exceptionWritten = 0;
-      let appId = record.application_id;
+    let result;
 
-      try {
+    try {
+      const process = db.transaction(() => {
+        let appId = record.application_id;
         const item = JSON.parse(record.raw_data || '{}');
         if (!item.merchant_name || !String(item.merchant_name).trim()) {
-          throw new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME');
+          throw Object.assign(
+            new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME'),
+            { _skipExceptionWrite: true }
+          );
         }
 
         let applicationNo = item.application_no || record.application_no;
@@ -704,33 +724,41 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
           WHERE id = ?
         `).run(appId, record.id);
 
-        retryOk = true;
+        return { retryOk: true, errorMsg: null, errCode: null, appId, exceptionWritten: 0 };
+      });
 
-      } catch (e) {
-        errorMsg = e.message;
-        errCode = e.code || 'UNKNOWN_ERROR';
+      result = process();
+    } catch (e) {
+      let exceptionWritten = 0;
+      const errCode = e.code || 'UNKNOWN_ERROR';
+      const errorMsg = e.message;
+      let appId = e.relatedApp ? e.relatedApp.id : null;
 
+      const wbTx = db.transaction(() => {
+        let written = 0;
         db.prepare(`
           UPDATE import_records SET error_message = ?, error_code = ? WHERE id = ?
         `).run(`${errCode}: ${errorMsg}`, errCode, record.id);
 
-        if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE') {
-          try {
-            writeExceptionBackToQueue(
-              e.relatedApp, errCode, errorMsg, record.id, batchId, user.username, user.role
-            );
-            exceptionWritten = 1;
-            db.prepare('UPDATE import_records SET is_exception_written = 1 WHERE id = ?').run(record.id);
-          } catch (wbErr) {
-            console.error('重试异常回写失败:', wbErr);
-          }
+        if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE' && !e._skipExceptionWrite) {
+          writeExceptionBackToQueue(
+            e.relatedApp, errCode, errorMsg, record.id, batchId, user.username, user.role
+          );
+          written = 1;
+          db.prepare('UPDATE import_records SET is_exception_written = 1 WHERE id = ?').run(record.id);
         }
+        return written;
+      });
+
+      try {
+        exceptionWritten = wbTx();
+      } catch (wbErr) {
+        console.error('重试异常回写失败:', wbErr);
       }
 
-      return { retryOk, errorMsg, errCode, appId, exceptionWritten };
-    });
+      result = { retryOk: false, errorMsg, errCode, appId, exceptionWritten };
+    }
 
-    const result = process();
     if (result.retryOk) {
       retrySuccessCount++;
     } else {

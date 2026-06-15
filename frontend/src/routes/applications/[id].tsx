@@ -3,7 +3,7 @@ import { A, useParams, useNavigate } from '@solidjs/router';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { StatusBadge } from '../../components/StatusBadge';
-import { MODULE_MAP, STATUS_MAP, EXCEPTION_TYPE_MAP, getRoleText, getModuleText } from '../../lib/status';
+import { MODULE_MAP, STATUS_MAP, EXCEPTION_TYPE_MAP, getRoleText, getModuleText, EVIDENCE_TYPE_MAP, getEvidenceTypeLabel, normalizeEvidenceType } from '../../lib/status';
 import type { CreditApplication, Attachment, ProcessingRecord, AuditNote, ExceptionReason } from '../../types';
 
 const EXCEPTION_TYPES_FOR_RETURN = [
@@ -31,26 +31,7 @@ const MODULE_OPTIONS = [
   { key: 'effective_confirmation', label: '生效确认' }
 ];
 
-const EVIDENCE_TYPE_OPTIONS: Record<string, { key: string; label: string }[]> = {
-  account_period: [
-    { key: 'BUSINESS_LICENSE', label: '营业执照' },
-    { key: 'TAX_CERTIFICATE', label: '税务登记证' },
-    { key: 'FINANCIAL_REPORT', label: '财务报表' },
-    { key: 'OTHER', label: '其他材料' }
-  ],
-  limit_review: [
-    { key: 'CREDIT_REPORT', label: '征信报告' },
-    { key: 'RISK_ASSESSMENT', label: '风险评估表' },
-    { key: 'APPROVAL_DOC', label: '审批文件' },
-    { key: 'OTHER', label: '其他材料' }
-  ],
-  effective_confirmation: [
-    { key: 'CONTRACT', label: '合同文件' },
-    { key: 'APPROVAL_FORM', label: '审批单' },
-    { key: 'SIGNATURE_PAGE', label: '签字页' },
-    { key: 'OTHER', label: '其他材料' }
-  ]
-};
+const EVIDENCE_TYPE_OPTIONS: Record<string, { key: string; label: string }[]> = EVIDENCE_TYPE_MAP;
 
 const ApplicationDetail: Component = () => {
   const params = useParams();
@@ -387,11 +368,7 @@ const ApplicationDetail: Component = () => {
   const actions = getAvailableActions();
   const openExceptions = () => exceptions().filter(e => e.status === 'OPEN');
 
-  const evidenceLabel = (mt: string, et: string) => {
-    const opts = EVIDENCE_TYPE_OPTIONS[mt] || [];
-    const found = opts.find(o => o.key === et);
-    return found ? found.label : et;
-  };
+  const evidenceLabel = (mt: string, et: string) => getEvidenceTypeLabel(mt, et);
 
   return (
     <div class="space-y-4">
