@@ -48,6 +48,15 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
             is_overdue INTEGER NOT NULL DEFAULT 0,
             source TEXT NOT NULL DEFAULT 'online',
             batch_id TEXT,
+            batch_no TEXT,
+            offline_ticket_no TEXT,
+            has_offline_record INTEGER NOT NULL DEFAULT 0,
+            online_offline_conflict INTEGER NOT NULL DEFAULT 0,
+            conflict_details TEXT,
+            processing_stage TEXT,
+            review_status TEXT,
+            reviewed_by TEXT,
+            reviewed_at TEXT,
             created_by TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -56,6 +65,41 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
         )
         "#
     ).execute(pool).await?;
+
+    let columns = sqlx::query("PRAGMA table_info(complaint_tickets)")
+        .fetch_all(pool)
+        .await?;
+    let col_names: Vec<String> = columns.iter()
+        .map(|r| r.get::<String, _>("name"))
+        .collect();
+
+    if !col_names.iter().any(|c| c == "batch_no") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN batch_no TEXT").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "offline_ticket_no") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN offline_ticket_no TEXT").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "has_offline_record") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN has_offline_record INTEGER NOT NULL DEFAULT 0").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "online_offline_conflict") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN online_offline_conflict INTEGER NOT NULL DEFAULT 0").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "conflict_details") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN conflict_details TEXT").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "processing_stage") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN processing_stage TEXT").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "review_status") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN review_status TEXT").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "reviewed_by") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN reviewed_by TEXT").execute(pool).await?;
+    }
+    if !col_names.iter().any(|c| c == "reviewed_at") {
+        sqlx::query("ALTER TABLE complaint_tickets ADD COLUMN reviewed_at TEXT").execute(pool).await?;
+    }
 
     sqlx::query(
         r#"
@@ -171,6 +215,8 @@ fn row_to_user(row: &SqliteRow) -> User {
 fn row_to_ticket(row: &SqliteRow) -> ComplaintTicket {
     let status = row.get::<String, _>("status");
     let source = row.get::<String, _>("source");
+    let processing_stage: Option<String> = row.get("processing_stage");
+    let review_status: Option<String> = row.get("review_status");
     ComplaintTicket {
         id: Uuid::parse_str(&row.get::<String, _>("id")).unwrap_or_default(),
         ticket_no: row.get("ticket_no"),
@@ -194,6 +240,11 @@ fn row_to_ticket(row: &SqliteRow) -> ComplaintTicket {
         source_name: source_name(&source).to_string(),
         batch_id: row.get::<Option<String>, _>("batch_id")
             .and_then(|s| Uuid::parse_str(&s).ok()),
+        batch_no: row.get("batch_no"),
+        offline_ticket_no: row.get("offline_ticket_no"),
+        has_offline_record: row.get::<Option<i32>, _>("has_offline_record").unwrap_or(0) != 0,
+        online_offline_conflict: row.get::<Option<i32>, _>("online_offline_conflict").unwrap_or(0) != 0,
+        conflict_details: row.get("conflict_details"),
         created_by: Uuid::parse_str(&row.get::<String, _>("created_by")).unwrap_or_default(),
         created_by_name: row.get("created_by_name"),
         created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<String, _>("created_at"))
@@ -203,6 +254,14 @@ fn row_to_ticket(row: &SqliteRow) -> ComplaintTicket {
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now()),
         closed_at: row.get::<Option<String>, _>("closed_at")
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok().map(|d| d.with_timezone(&Utc))),
+        processing_stage: processing_stage.clone(),
+        processing_stage_name: processing_stage.as_ref().map(|s| processing_stage_name(s).to_string()),
+        review_status: review_status.clone(),
+        reviewed_by: row.get::<Option<String>, _>("reviewed_by")
+            .and_then(|s| Uuid::parse_str(&s).ok()),
+        reviewed_by_name: row.get("reviewed_by_name"),
+        reviewed_at: row.get::<Option<String>, _>("reviewed_at")
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok().map(|d| d.with_timezone(&Utc))),
     }
 }
@@ -572,9 +631,11 @@ pub async fn create_ticket(pool: &SqlitePool, ticket: &ComplaintTicket) -> Resul
         INSERT INTO complaint_tickets (
             id, ticket_no, title, content, customer_name, customer_phone,
             service_type, status, current_handler, current_handler_role,
-            priority, version, deadline, is_overdue, source, batch_id,
+            priority, version, deadline, is_overdue, source, batch_id, batch_no,
+            offline_ticket_no, has_offline_record, online_offline_conflict, conflict_details,
+            processing_stage, review_status, reviewed_by, reviewed_at,
             created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#
     )
     .bind(ticket.id.to_string())
@@ -593,6 +654,15 @@ pub async fn create_ticket(pool: &SqlitePool, ticket: &ComplaintTicket) -> Resul
     .bind(if ticket.is_overdue { 1 } else { 0 })
     .bind(&ticket.source)
     .bind(ticket.batch_id.map(|b| b.to_string()))
+    .bind(&ticket.batch_no)
+    .bind(&ticket.offline_ticket_no)
+    .bind(if ticket.has_offline_record { 1 } else { 0 })
+    .bind(if ticket.online_offline_conflict { 1 } else { 0 })
+    .bind(&ticket.conflict_details)
+    .bind(&ticket.processing_stage)
+    .bind(&ticket.review_status)
+    .bind(ticket.reviewed_by.map(|b| b.to_string()))
+    .bind(ticket.reviewed_at.map(|d| d.to_rfc3339()))
     .bind(ticket.created_by.to_string())
     .bind(ticket.created_at.to_rfc3339())
     .bind(ticket.updated_at.to_rfc3339())
@@ -609,6 +679,9 @@ pub async fn update_ticket(pool: &SqlitePool, ticket: &ComplaintTicket) -> Resul
             title = ?, content = ?, customer_name = ?, customer_phone = ?,
             service_type = ?, status = ?, current_handler = ?, current_handler_role = ?,
             priority = ?, version = ?, deadline = ?, is_overdue = ?,
+            batch_id = ?, batch_no = ?, offline_ticket_no = ?, has_offline_record = ?,
+            online_offline_conflict = ?, conflict_details = ?,
+            processing_stage = ?, review_status = ?, reviewed_by = ?, reviewed_at = ?,
             updated_at = ?, closed_at = ?
         WHERE id = ?
         "#
@@ -625,6 +698,16 @@ pub async fn update_ticket(pool: &SqlitePool, ticket: &ComplaintTicket) -> Resul
     .bind(ticket.version)
     .bind(ticket.deadline.map(|d| d.to_rfc3339()))
     .bind(if ticket.is_overdue { 1 } else { 0 })
+    .bind(ticket.batch_id.map(|b| b.to_string()))
+    .bind(&ticket.batch_no)
+    .bind(&ticket.offline_ticket_no)
+    .bind(if ticket.has_offline_record { 1 } else { 0 })
+    .bind(if ticket.online_offline_conflict { 1 } else { 0 })
+    .bind(&ticket.conflict_details)
+    .bind(&ticket.processing_stage)
+    .bind(&ticket.review_status)
+    .bind(ticket.reviewed_by.map(|b| b.to_string()))
+    .bind(ticket.reviewed_at.map(|d| d.to_rfc3339()))
     .bind(ticket.updated_at.to_rfc3339())
     .bind(ticket.closed_at.map(|d| d.to_rfc3339()))
     .bind(ticket.id.to_string())
@@ -903,6 +986,83 @@ pub async fn has_evidence_type(pool: &SqlitePool, ticket_id: &Uuid, evidence_typ
     Ok(row.get::<i64, _>("count") > 0)
 }
 
+pub async fn check_offline_ticket_exists(pool: &SqlitePool, offline_ticket_no: &str) -> Result<bool> {
+    let row = sqlx::query(
+        "SELECT COUNT(*) as count FROM complaint_tickets WHERE offline_ticket_no = ?"
+    )
+    .bind(offline_ticket_no)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row.get::<i64, _>("count") > 0)
+}
+
+pub async fn update_import_batch_counts(
+    pool: &SqlitePool,
+    batch_id: &Uuid,
+    total: i32,
+    success: i32,
+    fail: i32,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE import_batches SET total_count = ?, success_count = ?, fail_count = ? WHERE id = ?"
+    )
+    .bind(total)
+    .bind(success)
+    .bind(fail)
+    .bind(batch_id.to_string())
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+pub async fn list_import_batches_paginated(
+    pool: &SqlitePool,
+    page: i32,
+    page_size: i32,
+) -> Result<(Vec<ImportBatch>, i64)> {
+    let offset = (page - 1) * page_size;
+
+    let count_row = sqlx::query("SELECT COUNT(*) as count FROM import_batches")
+        .fetch_one(pool)
+        .await?;
+    let total: i64 = count_row.get("count");
+
+    let rows = sqlx::query(
+        r#"
+        SELECT b.*, u.name as imported_by_name
+        FROM import_batches b
+        LEFT JOIN users u ON b.imported_by = u.id
+        ORDER BY b.imported_at DESC
+        LIMIT ? OFFSET ?
+        "#
+    )
+    .bind(page_size)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+
+    let batches: Vec<ImportBatch> = rows.iter().map(|r| row_to_batch(r)).collect();
+    Ok((batches, total))
+}
+
+pub async fn get_import_batch_by_id(pool: &SqlitePool, id: &Uuid) -> Result<Option<ImportBatch>> {
+    let row = sqlx::query(
+        r#"
+        SELECT b.*, u.name as imported_by_name
+        FROM import_batches b
+        LEFT JOIN users u ON b.imported_by = u.id
+        WHERE b.id = ?
+        "#
+    )
+    .bind(id.to_string())
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|r| row_to_batch(&r)))
+}
+
 pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
     let user_count: i64 = sqlx::query("SELECT COUNT(*) as count FROM users")
         .fetch_one(pool)
@@ -968,6 +1128,11 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
         .await?
         .get("id");
 
+    let reviewer_id: String = sqlx::query("SELECT id FROM users WHERE username = 'reviewer'")
+        .fetch_one(pool)
+        .await?
+        .get("id");
+
     let now = Utc::now();
 
     let sample_tickets = vec![
@@ -977,6 +1142,9 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             "张伟", "13800138001", "保洁服务",
             STATUS_PENDING_DISPATCH, None, None,
             "high", SOURCE_ONLINE, false,
+            None, None,
+            false, false, None,
+            None, None,
         ),
         (
             "TS202506002", "厨房清洁不彻底投诉",
@@ -984,6 +1152,9 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             "李娜", "13900139002", "深度保洁",
             STATUS_PROCESSING, Some(&inspector_id), Some(ROLE_INSPECTOR),
             "medium", SOURCE_ONLINE, false,
+            Some(STAGE_INSPECTION), None,
+            false, false, None,
+            None, None,
         ),
         (
             "TS202506003", "月嫂服务态度问题",
@@ -991,13 +1162,19 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             "王芳", "13700137003", "月嫂服务",
             STATUS_CLOSED, None, None,
             "high", SOURCE_ONLINE, false,
+            Some(STAGE_ARCHIVED), None,
+            false, false, None,
+            None, None,
         ),
         (
             "TS202506004", "维修服务收费不合理",
             "空调维修后收费比报价高出50%，没有提前告知额外费用",
             "刘强", "13600136004", "家电维修",
-            STATUS_RETURNED, None, None,
+            STATUS_RETURNED, Some(&registrar_id), Some(ROLE_REGISTRAR),
             "medium", SOURCE_BATCH_IMPORT, false,
+            Some(STAGE_REGISTRATION), None,
+            false, false, None,
+            Some("BATCH202506001"), None,
         ),
         (
             "TS202506005", "保姆私自外出",
@@ -1005,6 +1182,9 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             "赵丽", "13500135005", "保姆服务",
             STATUS_PROCESSING, Some(&city_manager_id), Some(ROLE_CITY_MANAGER),
             "high", SOURCE_OFFLINE, true,
+            Some(STAGE_CITY_MANAGER_CONFIRM), None,
+            true, false, None,
+            None, Some("OFF202506005"),
         ),
         (
             "TS202506006", "老人陪护服务不到位",
@@ -1012,13 +1192,19 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             "陈明", "13400134006", "老人陪护",
             STATUS_PENDING_DISPATCH, None, None,
             "high", SOURCE_ONLINE, false,
+            None, None,
+            false, false, None,
+            None, None,
         ),
         (
             "TS202506007", "家电清洗损坏家具",
             "空调清洗过程中，污水弄脏了沙发和地板，造成家具损坏",
             "孙涛", "13300133007", "家电清洗",
             STATUS_PROCESSING, Some(&inspector_id), Some(ROLE_INSPECTOR),
-            "medium", SOURCE_ONLINE, false,
+            "medium", SOURCE_ONLINE, true,
+            Some(STAGE_INSPECTION), None,
+            false, false, None,
+            None, None,
         ),
         (
             "TS202506008", "钟点工频繁换人的问题",
@@ -1026,17 +1212,68 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             "周敏", "13200132008", "钟点工",
             STATUS_CLOSED, None, None,
             "low", SOURCE_BATCH_IMPORT, false,
+            Some(STAGE_ARCHIVED), None,
+            false, false, None,
+            Some("BATCH202506001"), None,
+        ),
+        (
+            "TS202506009", "育儿嫂专业技能不足投诉",
+            "育儿嫂不会给新生儿拍嗝，也不会正确冲泡奶粉，达不到专业要求",
+            "吴静", "13100131009", "育儿嫂服务",
+            STATUS_REVIEW, Some(&reviewer_id), Some(ROLE_REVIEWER),
+            "high", SOURCE_ONLINE, false,
+            Some(STAGE_REVIEW), Some(REVIEW_STATUS_PENDING),
+            false, false, None,
+            None, None,
+        ),
+        (
+            "TS202506010", "搬家服务物品损坏投诉",
+            "搬家过程中打碎了玻璃茶几和装饰花瓶，价值约5000元",
+            "郑华", "13000130010", "搬家服务",
+            STATUS_PROCESSING, Some(&inspector_id), Some(ROLE_INSPECTOR),
+            "high", SOURCE_BATCH_IMPORT, true,
+            Some(STAGE_INSPECTION), None,
+            false, true, Some("线下已有登记但线上重复提交，疑似冲突"),
+            Some("BATCH202506001"), Some("OFF202506010"),
         ),
     ];
 
     for (i, (ticket_no, title, content, customer_name, customer_phone, service_type,
-             status, handler, handler_role, priority, source, is_overdue)) in sample_tickets.iter().enumerate()
+             status, handler, handler_role, priority, source, is_overdue,
+             processing_stage, review_status,
+             has_offline_record, online_offline_conflict, conflict_details,
+             batch_no, offline_ticket_no)) in sample_tickets.iter().enumerate()
     {
         let ticket_id = Uuid::new_v4();
         let days_ago = chrono::Duration::days(sample_tickets.len() as i64 - i as i64);
         let created_at = now - days_ago;
-        let deadline = if *status != STATUS_CLOSED {
-            Some(created_at + chrono::Duration::days(7))
+        let deadline = if *status != STATUS_CLOSED && *status != STATUS_REVIEW {
+            if *is_overdue {
+                Some(now - chrono::Duration::days(1))
+            } else {
+                Some(created_at + chrono::Duration::days(7))
+            }
+        } else {
+            None
+        };
+
+        let handler_uuid = handler.and_then(|h| Uuid::parse_str(h).ok());
+        let handler_name = if handler_uuid.is_some() {
+            if *handler_role == Some(ROLE_REGISTRAR) {
+                Some("投诉登记员小王".to_string())
+            } else if *handler_role == Some(ROLE_DISPATCH) {
+                Some("派单客服小陈".to_string())
+            } else if *handler_role == Some(ROLE_INSPECTOR) {
+                Some("服务督导刘队".to_string())
+            } else if *handler_role == Some(ROLE_SUPERVISOR) {
+                Some("投诉审核主管老李".to_string())
+            } else if *handler_role == Some(ROLE_CITY_MANAGER) {
+                Some("城市经理王总".to_string())
+            } else if *handler_role == Some(ROLE_REVIEWER) {
+                Some("平台复核负责人张总".to_string())
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -1051,8 +1288,8 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             service_type: service_type.to_string(),
             status: status.to_string(),
             status_name: status_name(status).to_string(),
-            current_handler: handler.and_then(|h| Uuid::parse_str(h).ok()),
-            current_handler_name: None,
+            current_handler: handler_uuid,
+            current_handler_name: handler_name,
             current_handler_role: handler_role.map(|r| r.to_string()),
             priority: priority.to_string(),
             version: 1,
@@ -1061,11 +1298,22 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             source: source.to_string(),
             source_name: source_name(source).to_string(),
             batch_id: None,
+            batch_no: batch_no.map(|b| b.to_string()),
+            offline_ticket_no: offline_ticket_no.map(|b| b.to_string()),
+            has_offline_record: *has_offline_record,
+            online_offline_conflict: *online_offline_conflict,
+            conflict_details: conflict_details.map(|c| c.to_string()),
             created_by: Uuid::parse_str(&registrar_id).unwrap(),
             created_by_name: "投诉登记员小王".to_string(),
             created_at,
             updated_at: created_at,
             closed_at: if *status == STATUS_CLOSED { Some(created_at + chrono::Duration::days(2)) } else { None },
+            processing_stage: processing_stage.map(|s| s.to_string()),
+            processing_stage_name: processing_stage.map(|s| processing_stage_name(s).to_string()),
+            review_status: review_status.map(|s| s.to_string()),
+            reviewed_by: if review_status.is_some() { Some(Uuid::parse_str(&reviewer_id).unwrap()) } else { None },
+            reviewed_by_name: if review_status.is_some() { Some("平台复核负责人张总".to_string()) } else { None },
+            reviewed_at: if review_status.is_some() { Some(created_at + chrono::Duration::days(3)) } else { None },
         };
 
         create_ticket(pool, &ticket).await?;
@@ -1107,7 +1355,8 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
             };
             create_processing_record(pool, &assign_record).await?;
 
-            if handler.is_some() && handler_role.unwrap_or("") == ROLE_INSPECTOR {
+            let stage = processing_stage.unwrap_or("");
+            if stage == STAGE_INSPECTION {
                 let seq3 = get_next_sequence(pool, &ticket_id).await?;
                 let accept_record = ProcessingRecord {
                     id: Uuid::new_v4(),
@@ -1125,7 +1374,117 @@ pub async fn seed_data(pool: &SqlitePool) -> Result<()> {
                     created_at: created_at + chrono::Duration::hours(2),
                 };
                 create_processing_record(pool, &accept_record).await?;
+            } else if stage == STAGE_CITY_MANAGER_CONFIRM {
+                let seq3 = get_next_sequence(pool, &ticket_id).await?;
+                let accept_record = ProcessingRecord {
+                    id: Uuid::new_v4(),
+                    ticket_id,
+                    action: "accept".to_string(),
+                    action_name: "接单处理".to_string(),
+                    from_status: STATUS_PROCESSING.to_string(),
+                    to_status: STATUS_PROCESSING.to_string(),
+                    operator: Uuid::parse_str(&inspector_id).unwrap(),
+                    operator_name: "服务督导刘队".to_string(),
+                    operator_role: ROLE_INSPECTOR.to_string(),
+                    operator_role_name: "服务督导".to_string(),
+                    remark: Some("已完成核查，提交城市经理确认".to_string()),
+                    sequence: seq3,
+                    created_at: created_at + chrono::Duration::hours(2),
+                };
+                create_processing_record(pool, &accept_record).await?;
+
+                let seq4 = get_next_sequence(pool, &ticket_id).await?;
+                let submit_record = ProcessingRecord {
+                    id: Uuid::new_v4(),
+                    ticket_id,
+                    action: "submit_to_city_manager".to_string(),
+                    action_name: "提交城市经理确认".to_string(),
+                    from_status: STATUS_PROCESSING.to_string(),
+                    to_status: STATUS_PROCESSING.to_string(),
+                    operator: Uuid::parse_str(&inspector_id).unwrap(),
+                    operator_name: "服务督导刘队".to_string(),
+                    operator_role: ROLE_INSPECTOR.to_string(),
+                    operator_role_name: "服务督导".to_string(),
+                    remark: Some("核查完成，已提交城市经理确认关闭".to_string()),
+                    sequence: seq4,
+                    created_at: created_at + chrono::Duration::hours(5),
+                };
+                create_processing_record(pool, &submit_record).await?;
             }
+        }
+
+        if *status == STATUS_REVIEW {
+            let seq2 = get_next_sequence(pool, &ticket_id).await?;
+            let assign_record = ProcessingRecord {
+                id: Uuid::new_v4(),
+                ticket_id,
+                action: "assign".to_string(),
+                action_name: "派单".to_string(),
+                from_status: STATUS_PENDING_DISPATCH.to_string(),
+                to_status: STATUS_PROCESSING.to_string(),
+                operator: Uuid::parse_str(&dispatch_id).unwrap(),
+                operator_name: "派单客服小陈".to_string(),
+                operator_role: ROLE_DISPATCH.to_string(),
+                operator_role_name: "派单客服".to_string(),
+                remark: Some("派发工单".to_string()),
+                sequence: seq2,
+                created_at: created_at + chrono::Duration::hours(1),
+            };
+            create_processing_record(pool, &assign_record).await?;
+
+            let seq3 = get_next_sequence(pool, &ticket_id).await?;
+            let inspect_record = ProcessingRecord {
+                id: Uuid::new_v4(),
+                ticket_id,
+                action: "inspect".to_string(),
+                action_name: "证据核查".to_string(),
+                from_status: STATUS_PROCESSING.to_string(),
+                to_status: STATUS_PROCESSING.to_string(),
+                operator: Uuid::parse_str(&inspector_id).unwrap(),
+                operator_name: "服务督导刘队".to_string(),
+                operator_role: ROLE_INSPECTOR.to_string(),
+                operator_role_name: "服务督导".to_string(),
+                remark: Some("已完成证据核查，情况属实".to_string()),
+                sequence: seq3,
+                created_at: created_at + chrono::Duration::hours(3),
+            };
+            create_processing_record(pool, &inspect_record).await?;
+
+            let seq4 = get_next_sequence(pool, &ticket_id).await?;
+            let submit_city_record = ProcessingRecord {
+                id: Uuid::new_v4(),
+                ticket_id,
+                action: "submit_to_city_manager".to_string(),
+                action_name: "提交城市经理确认".to_string(),
+                from_status: STATUS_PROCESSING.to_string(),
+                to_status: STATUS_PROCESSING.to_string(),
+                operator: Uuid::parse_str(&inspector_id).unwrap(),
+                operator_name: "服务督导刘队".to_string(),
+                operator_role: ROLE_INSPECTOR.to_string(),
+                operator_role_name: "服务督导".to_string(),
+                remark: Some("提交城市经理确认".to_string()),
+                sequence: seq4,
+                created_at: created_at + chrono::Duration::hours(6),
+            };
+            create_processing_record(pool, &submit_city_record).await?;
+
+            let seq5 = get_next_sequence(pool, &ticket_id).await?;
+            let city_confirm_record = ProcessingRecord {
+                id: Uuid::new_v4(),
+                ticket_id,
+                action: "city_manager_confirm".to_string(),
+                action_name: "城市经理确认".to_string(),
+                from_status: STATUS_PROCESSING.to_string(),
+                to_status: STATUS_REVIEW.to_string(),
+                operator: Uuid::parse_str(&city_manager_id).unwrap(),
+                operator_name: "城市经理王总".to_string(),
+                operator_role: ROLE_CITY_MANAGER.to_string(),
+                operator_role_name: "城市经理".to_string(),
+                remark: Some("已确认处理方案，提交复核归档".to_string()),
+                sequence: seq5,
+                created_at: created_at + chrono::Duration::days(1),
+            };
+            create_processing_record(pool, &city_confirm_record).await?;
         }
 
         if *status == STATUS_CLOSED {

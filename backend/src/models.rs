@@ -15,6 +15,18 @@ pub const STATUS_CLOSED: &str = "closed";
 pub const STATUS_RETURNED: &str = "returned_for_correction";
 pub const STATUS_OVERDUE: &str = "overdue";
 pub const STATUS_INSPECTION: &str = "inspection";
+pub const STATUS_REVIEW: &str = "review";
+
+pub const STAGE_REGISTRATION: &str = "registration";
+pub const STAGE_DISPATCHED: &str = "dispatched";
+pub const STAGE_INSPECTION: &str = "inspection";
+pub const STAGE_CITY_MANAGER_CONFIRM: &str = "city_manager_confirm";
+pub const STAGE_REVIEW: &str = "review";
+pub const STAGE_ARCHIVED: &str = "archived";
+
+pub const REVIEW_STATUS_PENDING: &str = "pending_review";
+pub const REVIEW_STATUS_PASSED: &str = "review_passed";
+pub const REVIEW_STATUS_REJECTED: &str = "review_rejected";
 
 pub const SOURCE_ONLINE: &str = "online";
 pub const SOURCE_OFFLINE: &str = "offline";
@@ -24,6 +36,16 @@ pub const EVIDENCE_TYPE_COMPLAINT: &str = "complaint_material";
 pub const EVIDENCE_TYPE_INSPECTION: &str = "inspection_report";
 pub const EVIDENCE_TYPE_PROCESSING: &str = "processing_evidence";
 pub const EVIDENCE_TYPE_RESOLUTION: &str = "resolution_proof";
+
+pub const CONFLICT_TYPE_NONE: &str = "none";
+pub const CONFLICT_TYPE_OFFLINE_EXISTS: &str = "offline_exists";
+pub const CONFLICT_TYPE_DUPLICATE: &str = "duplicate_ticket";
+pub const CONFLICT_TYPE_OVERWRITE: &str = "overwrite_request";
+
+pub const IMPORT_STATUS_SUCCESS: &str = "success";
+pub const IMPORT_STATUS_FAILED: &str = "failed";
+pub const IMPORT_STATUS_CONFLICT: &str = "conflict";
+pub const IMPORT_STATUS_SKIPPED: &str = "skipped";
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct User {
@@ -75,11 +97,22 @@ pub struct ComplaintTicket {
     pub source: String,
     pub source_name: String,
     pub batch_id: Option<Uuid>,
+    pub batch_no: Option<String>,
+    pub offline_ticket_no: Option<String>,
+    pub has_offline_record: bool,
+    pub online_offline_conflict: bool,
+    pub conflict_details: Option<String>,
     pub created_by: Uuid,
     pub created_by_name: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub closed_at: Option<DateTime<Utc>>,
+    pub processing_stage: Option<String>,
+    pub processing_stage_name: Option<String>,
+    pub review_status: Option<String>,
+    pub reviewed_by: Option<Uuid>,
+    pub reviewed_by_name: Option<String>,
+    pub reviewed_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -327,10 +360,32 @@ pub fn status_name(status: &str) -> &str {
         STATUS_PENDING_DISPATCH => "待派发",
         STATUS_PROCESSING => "处理中",
         STATUS_INSPECTION => "核查中",
+        STATUS_REVIEW => "复核中",
         STATUS_CLOSED => "已关闭",
         STATUS_RETURNED => "退回补正",
         STATUS_OVERDUE => "已逾期",
         _ => "未知状态",
+    }
+}
+
+pub fn processing_stage_name(stage: &str) -> &str {
+    match stage {
+        STAGE_REGISTRATION => "登记阶段",
+        STAGE_DISPATCHED => "已派发",
+        STAGE_INSPECTION => "督导核查",
+        STAGE_CITY_MANAGER_CONFIRM => "城市经理确认",
+        STAGE_REVIEW => "复核归档",
+        STAGE_ARCHIVED => "已归档",
+        _ => "未知阶段",
+    }
+}
+
+pub fn review_status_name(status: &str) -> &str {
+    match status {
+        REVIEW_STATUS_PENDING => "待复核",
+        REVIEW_STATUS_PASSED => "复核通过",
+        REVIEW_STATUS_REJECTED => "复核驳回",
+        _ => "未知",
     }
 }
 

@@ -67,7 +67,16 @@ function TicketDetail() {
   const [closeForm] = Form.useForm()
   const [reopenForm] = Form.useForm()
   const [processForm] = Form.useForm()
+  const [currentAction, setCurrentAction] = useState('')
+  const [currentActionName, setCurrentActionName] = useState('')
   const uploadRef = useRef(null)
+
+  const openProcessModal = (action, actionName) => {
+    setCurrentAction(action)
+    setCurrentActionName(actionName)
+    processForm.setFieldsValue({ action, remark: '' })
+    setProcessModalVisible(true)
+  }
 
   useEffect(() => {
     loadData()
@@ -270,26 +279,70 @@ function TicketDetail() {
     return false
   }
 
-  const canAssign = hasRole(['dispatch_customer_service', 'complaint_supervisor', 'complaint_registrar']) &&
+  const canAssign = hasRole(['dispatch_customer_service', 'complaint_supervisor']) &&
     (ticket?.status === 'pending_dispatch' || ticket?.status === 'returned_for_correction')
 
-  const canProcess = (ticket?.current_handler === user?.id ||
-    hasRole(['complaint_supervisor', 'platform_reviewer'])) &&
-    ticket?.status === 'processing'
+  const isInspector = hasRole(['service_inspector']) && ticket?.current_handler === user?.id
+  const isCityManager = hasRole(['city_manager']) && ticket?.current_handler === user?.id
+  const isReviewer = hasRole(['platform_reviewer'])
+  const isSupervisor = hasRole(['complaint_supervisor'])
 
-  const canReturn = hasRole(['service_inspector', 'complaint_supervisor', 'platform_reviewer', 'city_manager']) &&
-    (ticket?.status === 'processing' || ticket?.status === 'inspection')
+  const canInspect = isInspector && ticket?.status === 'processing' &&
+    ticket?.processing_stage === 'inspection'
 
-  const canClose = hasRole(['city_manager', 'platform_reviewer', 'complaint_supervisor']) &&
-    (ticket?.status === 'processing' || ticket?.status === 'inspection')
+  const canSubmitToCityManager = (isInspector || isSupervisor) &&
+    ticket?.status === 'processing' &&
+    ticket?.processing_stage === 'inspection'
 
-  const canReopen = hasRole(['platform_reviewer', 'complaint_supervisor', 'city_manager']) &&
+  const canCityManagerConfirm = (isCityManager || isSupervisor) &&
+    ticket?.status === 'processing' &&
+    ticket?.processing_stage === 'city_manager_confirm'
+
+  const canReviewArchive = isReviewer && ticket?.status === 'review'
+  const canReviewReject = isReviewer && ticket?.status === 'review'
+
+  const canReturn = (
+    isInspector ||
+    isCityManager ||
+    isReviewer ||
+    isSupervisor
+  ) && (
+    ticket?.status === 'processing' ||
+    ticket?.status === 'review'
+  )
+
+  const canClose = hasRole(['city_manager', 'complaint_supervisor', 'platform_reviewer']) &&
+    (ticket?.status === 'processing' || ticket?.status === 'returned_for_correction' || ticket?.status === 'review')
+
+  const canReopen = hasRole(['platform_reviewer', 'complaint_supervisor']) &&
     ticket?.status === 'closed'
 
   const canUpload = ticket?.status !== 'closed' && (
     hasRole(['complaint_registrar', 'complaint_supervisor', 'platform_reviewer', 'service_inspector', 'city_manager']) ||
     ticket?.current_handler === user?.id
   )
+
+  const canEdit = ticket?.status !== 'closed' && (
+    hasRole(['complaint_registrar', 'complaint_supervisor']) ||
+    ticket?.current_handler === user?.id
+  )
+
+  const processingSteps = [
+    { key: 'registration', name: '投诉登记', role: '投诉登记员' },
+    { key: 'dispatched', name: '派单', role: '派单客服' },
+    { key: 'inspection', name: '督导核查', role: '服务督导' },
+    { key: 'city_manager_confirm', name: '城市经理确认', role: '城市经理' },
+    { key: 'review', name: '复核归档', role: '平台复核负责人' },
+    { key: 'archived', name: '已归档', role: '-' },
+  ]
+
+  const getCurrentStepIndex = () => {
+    if (!ticket?.processing_stage) return 0
+    const stage = ticket.processing_stage
+    const idx = processingSteps.findIndex(s => s.key === stage)
+    if (ticket.status === 'closed') return processingSteps.length - 1
+    return idx >= 0 ? idx : 0
+  }
 
   const evidenceTypes = [
     { key: 'complaint_material', name: '投诉材料', color: 'orange' },
@@ -481,12 +534,32 @@ function TicketDetail() {
           </Button>
           {canAssign && (
             <Button type="primary" icon={<TeamOutlined />} onClick={() => setAssignModalVisible(true)}>
-              派单
+              派单给督导
             </Button>
           )}
-          {canProcess && (
-            <Button type="primary" onClick={() => setProcessModalVisible(true)}>
-              处理
+          {canInspect && (
+            <Button type="primary" onClick={() => openProcessModal('inspect', '证据核查')}>
+              证据核查
+            </Button>
+          )}
+          {canSubmitToCityManager && (
+            <Button type="primary" onClick={() => openProcessModal('submit_to_city_manager', '提交城市经理确认')}>
+              提交城市经理确认
+            </Button>
+          )}
+          {canCityManagerConfirm && (
+            <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => openProcessModal('city_manager_confirm', '确认关闭')}>
+              确认关闭
+            </Button>
+          )}
+          {canReviewArchive && (
+            <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => openProcessModal('review_archive', '复核归档')}>
+              复核归档
+            </Button>
+          )}
+          {canReviewReject && (
+            <Button danger onClick={() => openProcessModal('review_reject', '复核驳回')}>
+              复核驳回
             </Button>
           )}
           {canReturn && (
@@ -494,7 +567,7 @@ function TicketDetail() {
               退回补正
             </Button>
           )}
-          {canClose && (
+          {canClose && !canCityManagerConfirm && !canReviewArchive && (
             <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => setCloseModalVisible(true)}>
               关闭工单
             </Button>

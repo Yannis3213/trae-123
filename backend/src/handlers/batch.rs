@@ -9,6 +9,7 @@ use std::io::Write;
 use crate::models::*;
 use crate::middleware::auth::{get_user_id, get_user_role};
 use crate::db;
+use crate::services::ticket as ticket_service;
 
 pub async fn batch_import(
     pool: web::Data<SqlitePool>,
@@ -82,8 +83,8 @@ pub async fn batch_import(
         Some(c) => c,
         None => {
             return HttpResponse::BadRequest().json(ErrorResponse {
-                error: "没有上传任何文件".to_string(),
-                error_code: "no_file_uploaded".to_string(),
+                error: "未找到上传的文件".to_string(),
+                error_code: "no_file".to_string(),
                 details: None,
             });
         }
@@ -91,7 +92,7 @@ pub async fn batch_import(
 
     let batch_id = Uuid::new_v4();
     let now = Utc::now();
-    let batch_no = format!("IMP{}{:04}", now.format("%Y%m%d"), Utc::now().timestamp() % 10000);
+    let batch_no = format!("BATCH{}{:04}", now.format("%Y%m%d"), now.timestamp_millis() % 10000);
 
     let operator = match db::get_user_by_id(&pool, &user_id).await {
         Ok(Some(u)) => u,
@@ -115,102 +116,147 @@ pub async fn batch_import(
         return internal_error(&format!("创建导入批次失败: {}", e));
     }
 
-    let lines: Vec<&str> = csv_content.lines().collect();
-    if lines.len() < 2 {
-        return HttpResponse::BadRequest().json(ErrorResponse {
-            error: "CSV文件内容为空或格式错误".to_string(),
-            error_code: "invalid_csv".to_string(),
-            details: None,
-        });
-    }
-
-    let headers: Vec<&str> = lines[0].split(',').map(|s| s.trim()).collect();
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .from_reader(csv_content.as_bytes());
 
     let mut results: Vec<BatchImportItemResult> = Vec::new();
     let mut success_count = 0;
     let mut fail_count = 0;
-    let total_count = (lines.len() - 1) as i32;
+    let mut row_no = 0;
 
-    for (row_idx, line) in lines.iter().skip(1).enumerate() {
-        let row_no = (row_idx + 1) as i32;
-        let fields: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+    for result in reader.records() {
+        row_no += 1;
 
-        let mut title = String::new();
-        let mut content = String::new();
-        let mut customer_name = String::new();
-        let mut customer_phone = String::new();
-        let mut service_type = String::from("其他");
-        let mut priority = String::from("medium");
-        let mut source_ticket_no: Option<String> = None;
-        let mut source_str = String::from(SOURCE_BATCH_IMPORT);
-
-        for (i, header) in headers.iter().enumerate() {
-            if i >= fields.len() {
-                break;
+        let record = match result {
+            Ok(r) => r,
+            Err(e) => {
+                fail_count += 1;
+                results.push(BatchImportItemResult {
+                    row_no,
+                    success: false,
+                    ticket_no: None,
+                    ticket_id: None,
+                    error_message: Some(format!("CSV解析错误: {}", e)),
+                    error_type: Some("parse_error".to_string()),
+                });
+                continue;
             }
-            let value = fields[i];
-            match header.to_lowercase().as_str() {
-                "标题" | "title" => title = value.to_string(),
-                "内容" | "content" | "投诉内容" => content = value.to_string(),
-                "客户姓名" | "客户名" | "customer_name" => customer_name = value.to_string(),
-                "客户电话" | "联系电话" | "customer_phone" => customer_phone = value.to_string(),
-                "服务类型" | "service_type" => service_type = value.to_string(),
-                "优先级" | "priority" => priority = value.to_string(),
-                "工单号" | "ticket_no" | "原工单号" => source_ticket_no = Some(value.to_string()),
-                "来源" | "source" => source_str = value.to_string(),
-                _ => {}
-            }
+        };
+
+        if record.len() < 5 {
+            fail_count += 1;
+            results.push(BatchImportItemResult {
+                row_no,
+                success: false,
+                ticket_no: None,
+                ticket_id: None,
+                error_message: Some("列数不足，至少需要：工单号、标题、客户姓名、客户电话、服务类型".to_string()),
+                error_type: Some("validation_error".to_string()),
+            });
+            continue;
         }
 
-        let mut error_msg: Option<String> = None;
-        let mut error_type: Option<String> = None;
+        let ticket_no = record.get(0).unwrap_or("").trim().to_string();
+        let title = record.get(1).unwrap_or("").trim().to_string();
+        let customer_name = record.get(2).unwrap_or("").trim().to_string();
+        let customer_phone = record.get(3).unwrap_or("").trim().to_string();
+        let service_type = record.get(4).unwrap_or("").trim().to_string();
+        let content = record.get(5).unwrap_or("").trim().to_string();
+        let priority = record.get(6).unwrap_or("medium").trim().to_string();
+        let offline_ticket_no = record.get(7).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let source = record.get(8).unwrap_or("batch_import").trim().to_string();
 
-        if title.trim().is_empty() {
-            error_msg = Some("标题不能为空".to_string());
-            error_type = Some("validation_error".to_string());
-        }
-        if customer_name.trim().is_empty() {
-            error_msg = Some("客户姓名不能为空".to_string());
-            error_type = Some("validation_error".to_string());
-        }
-        if customer_phone.trim().is_empty() {
-            error_msg = Some("客户电话不能为空".to_string());
-            error_type = Some("validation_error".to_string());
+        if ticket_no.is_empty() || title.is_empty() || customer_name.is_empty() || customer_phone.is_empty() {
+            fail_count += 1;
+            let import_record = ImportRecord {
+                id: Uuid::new_v4(),
+                batch_id,
+                row_no,
+                ticket_no: Some(ticket_no.clone()),
+                ticket_id: None,
+                status: IMPORT_STATUS_FAILED.to_string(),
+                error_message: Some("必填字段不能为空".to_string()),
+                raw_data: Some(format!("{:?}", record.iter().collect::<Vec<_>>())),
+                created_at: Utc::now(),
+            };
+            let _ = db::create_import_record(&pool, &import_record).await;
+
+            results.push(BatchImportItemResult {
+                row_no,
+                success: false,
+                ticket_no: Some(ticket_no),
+                ticket_id: None,
+                error_message: Some("必填字段不能为空：工单号、标题、客户姓名、客户电话".to_string()),
+                error_type: Some("validation_error".to_string()),
+            });
+            continue;
         }
 
-        if let Some(tno) = &source_ticket_no {
-            if !tno.trim().is_empty() {
-                match db::get_ticket_by_no(&pool, tno).await {
-                    Ok(Some(_)) => {
-                        error_msg = Some(format!("工单号 {} 已存在，请勿重复导入", tno));
-                        error_type = Some("duplicate_ticket".to_string());
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        error_msg = Some(format!("数据库查询错误: {}", e));
-                        error_type = Some("db_error".to_string());
-                    }
-                }
+        let existing = db::get_ticket_by_no(&pool, &ticket_no).await.ok().flatten();
+        if existing.is_some() {
+            fail_count += 1;
+            let import_record = ImportRecord {
+                id: Uuid::new_v4(),
+                batch_id,
+                row_no,
+                ticket_no: Some(ticket_no.clone()),
+                ticket_id: None,
+                status: IMPORT_STATUS_CONFLICT.to_string(),
+                error_message: Some("工单号已存在，重复回填已拦截".to_string()),
+                raw_data: Some(format!("{:?}", record.iter().collect::<Vec<_>>())),
+                created_at: Utc::now(),
+            };
+            let _ = db::create_import_record(&pool, &import_record).await;
+
+            results.push(BatchImportItemResult {
+                row_no,
+                success: false,
+                ticket_no: Some(ticket_no.clone()),
+                ticket_id: None,
+                error_message: Some(format!("工单号「{}」已存在，重复回填已拦截", ticket_no)),
+                error_type: Some("duplicate_ticket".to_string()),
+            });
+            continue;
+        }
+
+        if let Some(ref offline_no) = offline_ticket_no {
+            let offline_exists = db::check_offline_ticket_exists(&pool, offline_no).await.unwrap_or(false);
+            if offline_exists {
+                fail_count += 1;
+                let import_record = ImportRecord {
+                    id: Uuid::new_v4(),
+                    batch_id,
+                    row_no,
+                    ticket_no: Some(ticket_no.clone()),
+                    ticket_id: None,
+                    status: IMPORT_STATUS_CONFLICT.to_string(),
+                    error_message: Some(format!("线下工单号「{}」已存在台账，线上线下冲突已拦截", offline_no)),
+                    raw_data: Some(format!("{:?}", record.iter().collect::<Vec<_>>())),
+                    created_at: Utc::now(),
+                };
+                let _ = db::create_import_record(&pool, &import_record).await;
+
+                results.push(BatchImportItemResult {
+                    row_no,
+                    success: false,
+                    ticket_no: Some(ticket_no),
+                    ticket_id: None,
+                    error_message: Some(format!("线下台账「{}」已存在，线上线下冲突，覆盖请求已拦截", offline_no)),
+                    error_type: Some("online_offline_conflict".to_string()),
+                });
+                continue;
             }
         }
 
         let ticket_id = Uuid::new_v4();
-        let seq = total_count - row_no + 1;
-        let ticket_no = if let Some(tno) = &source_ticket_no {
-            if !tno.trim().is_empty() {
-                tno.clone()
-            } else {
-                format!("TS{}{:04}", now.format("%Y%m"), seq)
-            }
-        } else {
-            format!("TS{}{:04}", now.format("%Y%m"), seq)
-        };
+        let now = Utc::now();
 
         let ticket = ComplaintTicket {
             id: ticket_id,
             ticket_no: ticket_no.clone(),
             title: title.clone(),
-            content: content.clone(),
+            content: if content.is_empty() { title.clone() } else { content },
             customer_name: customer_name.clone(),
             customer_phone: customer_phone.clone(),
             service_type: service_type.clone(),
@@ -219,13 +265,24 @@ pub async fn batch_import(
             current_handler: None,
             current_handler_name: None,
             current_handler_role: None,
-            priority: priority.clone(),
+            priority: if priority.is_empty() { "medium".to_string() } else { priority },
             version: 1,
             deadline: None,
             is_overdue: false,
-            source: source_str.clone(),
-            source_name: source_name(&source_str).to_string(),
+            source: if source.is_empty() { SOURCE_BATCH_IMPORT.to_string() } else { source.clone() },
+            source_name: source_name(if source.is_empty() { SOURCE_BATCH_IMPORT } else { &source }).to_string(),
             batch_id: Some(batch_id),
+            batch_no: Some(batch_no.clone()),
+            offline_ticket_no: offline_ticket_no.clone(),
+            has_offline_record: offline_ticket_no.is_some(),
+            online_offline_conflict: false,
+            conflict_details: None,
+            processing_stage: Some(STAGE_REGISTRATION.to_string()),
+            processing_stage_name: Some("登记阶段".to_string()),
+            review_status: None,
+            reviewed_by: None,
+            reviewed_by_name: None,
+            reviewed_at: None,
             created_by: user_id,
             created_by_name: operator.name.clone(),
             created_at: now,
@@ -233,76 +290,86 @@ pub async fn batch_import(
             closed_at: None,
         };
 
-        let success = error_msg.is_none();
-        if success {
-            match db::create_ticket(&pool, &ticket).await {
-                Ok(_) => {
-                    success_count += 1;
-                    let seq_no = match db::get_next_sequence(&pool, &ticket_id).await {
-                        Ok(s) => s,
-                        Err(_) => 1,
-                    };
+        match db::create_ticket(&pool, &ticket).await {
+            Ok(_) => {
+                success_count += 1;
 
-                    let record = ProcessingRecord {
-                        id: Uuid::new_v4(),
-                        ticket_id,
-                        action: "batch_import".to_string(),
-                        action_name: "批量导入".to_string(),
-                        from_status: "".to_string(),
-                        to_status: STATUS_PENDING_DISPATCH.to_string(),
-                        operator: user_id,
-                        operator_name: operator.name.clone(),
-                        operator_role: operator.role.clone(),
-                        operator_role_name: operator.role_name.clone(),
-                        remark: Some(format!("批量导入，批次号：{}", batch_no)),
-                        sequence: seq_no,
-                        created_at: now,
-                    };
-                    let _ = db::create_processing_record(&pool, &record).await;
-                }
-                Err(e) => {
-                    fail_count += 1;
-                    error_msg = Some(format!("创建工单失败: {}", e));
-                    error_type = Some("db_error".to_string());
-                }
+                let seq_no = db::get_next_sequence(&pool, &ticket_id).await.unwrap_or(1);
+                let record_item = ProcessingRecord {
+                    id: Uuid::new_v4(),
+                    ticket_id,
+                    action: "batch_import".to_string(),
+                    action_name: "批量导入".to_string(),
+                    from_status: "".to_string(),
+                    to_status: STATUS_PENDING_DISPATCH.to_string(),
+                    operator: user_id,
+                    operator_name: operator.name.clone(),
+                    operator_role: operator.role.clone(),
+                    operator_role_name: operator.role_name.clone(),
+                    remark: Some(format!("批次号：{}，文件名：{}", batch_no, file_name)),
+                    sequence: seq_no,
+                    created_at: now,
+                };
+                let _ = db::create_processing_record(&pool, &record_item).await;
+
+                let import_record = ImportRecord {
+                    id: Uuid::new_v4(),
+                    batch_id,
+                    row_no,
+                    ticket_no: Some(ticket_no.clone()),
+                    ticket_id: Some(ticket_id),
+                    status: IMPORT_STATUS_SUCCESS.to_string(),
+                    error_message: None,
+                    raw_data: Some(format!("{:?}", record.iter().collect::<Vec<_>>())),
+                    created_at: Utc::now(),
+                };
+                let _ = db::create_import_record(&pool, &import_record).await;
+
+                results.push(BatchImportItemResult {
+                    row_no,
+                    success: true,
+                    ticket_no: Some(ticket_no),
+                    ticket_id: Some(ticket_id),
+                    error_message: None,
+                    error_type: None,
+                });
             }
-        } else {
-            fail_count += 1;
+            Err(e) => {
+                fail_count += 1;
+
+                let import_record = ImportRecord {
+                    id: Uuid::new_v4(),
+                    batch_id,
+                    row_no,
+                    ticket_no: Some(ticket_no.clone()),
+                    ticket_id: None,
+                    status: IMPORT_STATUS_FAILED.to_string(),
+                    error_message: Some(format!("创建工单失败: {}", e)),
+                    raw_data: Some(format!("{:?}", record.iter().collect::<Vec<_>>())),
+                    created_at: Utc::now(),
+                };
+                let _ = db::create_import_record(&pool, &import_record).await;
+
+                results.push(BatchImportItemResult {
+                    row_no,
+                    success: false,
+                    ticket_no: Some(ticket_no),
+                    ticket_id: None,
+                    error_message: Some(format!("系统错误: {}", e)),
+                    error_type: Some("db_error".to_string()),
+                });
+            }
         }
-
-        let import_record = ImportRecord {
-            id: Uuid::new_v4(),
-            batch_id,
-            row_no,
-            ticket_no: if success { Some(ticket_no.clone()) } else { None },
-            ticket_id: if success { Some(ticket_id) } else { None },
-            status: if success { "success".to_string() } else { "failed".to_string() },
-            error_message: error_msg.clone(),
-            raw_data: Some(line.to_string()),
-            created_at: now,
-        };
-
-        let _ = db::create_import_record(&pool, &import_record).await;
-
-        results.push(BatchImportItemResult {
-            row_no,
-            success,
-            ticket_no: if success { Some(ticket_no) } else { None },
-            ticket_id: if success { Some(ticket_id) } else { None },
-            error_message: error_msg,
-            error_type,
-        });
     }
 
-    let mut batch = batch;
-    batch.total_count = total_count;
-    batch.success_count = success_count;
-    batch.fail_count = fail_count;
-    let _ = db::update_import_batch(&pool, &batch).await;
+    let total_count = success_count + fail_count;
+    if let Err(e) = db::update_import_batch_counts(&pool, &batch_id, total_count, success_count, fail_count).await {
+        eprintln!("更新批次统计失败: {}", e);
+    }
 
     HttpResponse::Ok().json(BatchImportResult {
         batch_id,
-        batch_no,
+        batch_no: batch_no.clone(),
         total: total_count,
         success: success_count,
         fail: fail_count,
@@ -321,26 +388,17 @@ pub async fn batch_process(
     };
     let user_role = get_user_role(&req).unwrap_or_default();
 
-    let action = body.action.clone();
-    let remark = body.remark.clone();
-    let handler_id = body.handler_id;
-
-    if body.ticket_ids.is_empty() {
-        return HttpResponse::BadRequest().json(ErrorResponse {
-            error: "没有选择任何工单".to_string(),
-            error_code: "empty_selection".to_string(),
-            details: None,
-        });
-    }
-
-    let mut results: Vec<BatchProcessItemResult> = Vec::new();
-    let mut success_count = 0;
-    let mut fail_count = 0;
-
     let operator = match db::get_user_by_id(&pool, &user_id).await {
         Ok(Some(u)) => u,
         _ => return internal_error("获取操作用户失败"),
     };
+
+    let action = body.action.clone();
+    let remark = body.remark.clone();
+
+    let mut results: Vec<BatchProcessItemResult> = Vec::new();
+    let mut success_count = 0;
+    let mut fail_count = 0;
 
     for ticket_id in &body.ticket_ids {
         let ticket = match db::get_ticket_by_id(&pool, ticket_id).await {
@@ -349,7 +407,7 @@ pub async fn batch_process(
                 fail_count += 1;
                 results.push(BatchProcessItemResult {
                     ticket_id: *ticket_id,
-                    ticket_no: String::new(),
+                    ticket_no: "未知".to_string(),
                     success: false,
                     error_message: Some("工单不存在".to_string()),
                     error_type: Some("not_found".to_string()),
@@ -360,212 +418,184 @@ pub async fn batch_process(
                 fail_count += 1;
                 results.push(BatchProcessItemResult {
                     ticket_id: *ticket_id,
-                    ticket_no: String::new(),
+                    ticket_no: "未知".to_string(),
                     success: false,
-                    error_message: Some(format!("数据库错误: {}", e)),
+                    error_message: Some(format!("查询失败: {}", e)),
                     error_type: Some("db_error".to_string()),
                 });
                 continue;
             }
         };
 
-        let (success, error_msg, error_type) = process_batch_action(
-            &pool,
-            ticket.clone(),
-            &action,
-            &user_id,
-            &user_role,
-            handler_id,
-            &remark,
-            &operator,
-        ).await;
+        let (success, error_msg, error_type) = match action.as_str() {
+            "dispatch" => {
+                if user_role != ROLE_DISPATCH && user_role != ROLE_SUPERVISOR {
+                    (false, "无权限批量派单".to_string(), "permission_denied".to_string())
+                } else if ticket.status != STATUS_PENDING_DISPATCH && ticket.status != STATUS_RETURNED {
+                    (false, format!("状态「{}」不能派单", ticket.status_name), "invalid_status".to_string())
+                } else {
+                    match &body.handler_id {
+                        Some(handler_id) => {
+                            let handler = db::get_user_by_id(&pool, handler_id).await.ok().flatten();
+                            if handler.is_none() {
+                                (false, "处理人不存在".to_string(), "invalid_handler".to_string())
+                            } else {
+                                let handler = handler.unwrap();
+                                let mut t = ticket.clone();
+                                t.status = STATUS_PROCESSING.to_string();
+                                t.status_name = status_name(STATUS_PROCESSING).to_string();
+                                t.current_handler = Some(handler.id);
+                                t.current_handler_name = Some(handler.name);
+                                t.current_handler_role = Some(handler.role);
+                                t.processing_stage = Some(STAGE_INSPECTION.to_string());
+                                t.processing_stage_name = Some("督导核查".to_string());
+                                t.version += 1;
+                                t.updated_at = Utc::now();
+
+                                match db::update_ticket(&pool, &t).await {
+                                    Ok(_) => {
+                                        let seq = db::get_next_sequence(&pool, ticket_id).await.unwrap_or(1);
+                                        let rec = ProcessingRecord {
+                                            id: Uuid::new_v4(),
+                                            ticket_id: *ticket_id,
+                                            action: "batch_dispatch".to_string(),
+                                            action_name: "批量派单".to_string(),
+                                            from_status: ticket.status.clone(),
+                                            to_status: STATUS_PROCESSING.to_string(),
+                                            operator: user_id,
+                                            operator_name: operator.name.clone(),
+                                            operator_role: operator.role.clone(),
+                                            operator_role_name: operator.role_name.clone(),
+                                            remark: remark.clone(),
+                                            sequence: seq,
+                                            created_at: Utc::now(),
+                                        };
+                                        let _ = db::create_processing_record(&pool, &rec).await;
+                                        (true, "".to_string(), "".to_string())
+                                    }
+                                    Err(e) => (false, format!("更新失败: {}", e), "db_error".to_string()),
+                                }
+                            }
+                        }
+                        None => (false, "缺少处理人ID".to_string(), "missing_handler".to_string()),
+                    }
+                }
+            }
+            "close" => {
+                if user_role != ROLE_CITY_MANAGER && user_role != ROLE_SUPERVISOR && user_role != ROLE_REVIEWER {
+                    (false, "无权限批量关闭".to_string(), "permission_denied".to_string())
+                } else if ticket.status == STATUS_CLOSED {
+                    (false, "工单已关闭".to_string(), "already_closed".to_string())
+                } else {
+                    let mut t = ticket.clone();
+                    t.status = STATUS_CLOSED.to_string();
+                    t.status_name = status_name(STATUS_CLOSED).to_string();
+                    t.processing_stage = Some(STAGE_ARCHIVED.to_string());
+                    t.processing_stage_name = Some("已归档".to_string());
+                    t.closed_at = Some(Utc::now());
+                    t.current_handler = None;
+                    t.current_handler_name = None;
+                    t.current_handler_role = None;
+                    t.version += 1;
+                    t.updated_at = Utc::now();
+
+                    match db::update_ticket(&pool, &t).await {
+                        Ok(_) => {
+                            let seq = db::get_next_sequence(&pool, ticket_id).await.unwrap_or(1);
+                            let rec = ProcessingRecord {
+                                id: Uuid::new_v4(),
+                                ticket_id: *ticket_id,
+                                action: "batch_close".to_string(),
+                                action_name: "批量关闭".to_string(),
+                                from_status: ticket.status.clone(),
+                                to_status: STATUS_CLOSED.to_string(),
+                                operator: user_id,
+                                operator_name: operator.name.clone(),
+                                operator_role: operator.role.clone(),
+                                operator_role_name: operator.role_name.clone(),
+                                remark: remark.clone(),
+                                sequence: seq,
+                                created_at: Utc::now(),
+                            };
+                            let _ = db::create_processing_record(&pool, &rec).await;
+                            (true, "".to_string(), "".to_string())
+                        }
+                        Err(e) => (false, format!("更新失败: {}", e), "db_error".to_string()),
+                    }
+                }
+            }
+            "return" => {
+                if user_role != ROLE_SUPERVISOR && user_role != ROLE_REVIEWER && user_role != ROLE_CITY_MANAGER {
+                    (false, "无权限批量退回".to_string(), "permission_denied".to_string())
+                } else if ticket.status != STATUS_PROCESSING && ticket.status != STATUS_REVIEW {
+                    (false, format!("状态「{}」不能退回", ticket.status_name), "invalid_status".to_string())
+                } else {
+                    let mut t = ticket.clone();
+                    t.status = STATUS_RETURNED.to_string();
+                    t.status_name = status_name(STATUS_RETURNED).to_string();
+                    t.version += 1;
+                    t.updated_at = Utc::now();
+
+                    match db::update_ticket(&pool, &t).await {
+                        Ok(_) => {
+                            let seq = db::get_next_sequence(&pool, ticket_id).await.unwrap_or(1);
+                            let rec = ProcessingRecord {
+                                id: Uuid::new_v4(),
+                                ticket_id: *ticket_id,
+                                action: "batch_return".to_string(),
+                                action_name: "批量退回".to_string(),
+                                from_status: ticket.status.clone(),
+                                to_status: STATUS_RETURNED.to_string(),
+                                operator: user_id,
+                                operator_name: operator.name.clone(),
+                                operator_role: operator.role.clone(),
+                                operator_role_name: operator.role_name.clone(),
+                                remark: remark.clone(),
+                                sequence: seq,
+                                created_at: Utc::now(),
+                            };
+                            let _ = db::create_processing_record(&pool, &rec).await;
+                            (true, "".to_string(), "".to_string())
+                        }
+                        Err(e) => (false, format!("更新失败: {}", e), "db_error".to_string()),
+                    }
+                }
+            }
+            _ => (false, format!("不支持的批量操作: {}", action), "invalid_action".to_string()),
+        };
 
         if success {
             success_count += 1;
+            results.push(BatchProcessItemResult {
+                ticket_id: *ticket_id,
+                ticket_no: ticket.ticket_no.clone(),
+                success: true,
+                error_message: None,
+                error_type: None,
+            });
         } else {
             fail_count += 1;
+            results.push(BatchProcessItemResult {
+                ticket_id: *ticket_id,
+                ticket_no: ticket.ticket_no.clone(),
+                success: false,
+                error_message: Some(error_msg),
+                error_type: Some(error_type),
+            });
         }
-
-        results.push(BatchProcessItemResult {
-            ticket_id: *ticket_id,
-            ticket_no: ticket.ticket_no.clone(),
-            success,
-            error_message: error_msg,
-            error_type,
-        });
     }
 
     HttpResponse::Ok().json(BatchProcessResult {
         total: body.ticket_ids.len() as i32,
-        success: success_count as i32,
-        fail: fail_count as i32,
+        success: success_count,
+        fail: fail_count,
         results,
     })
 }
 
-async fn process_batch_action(
-    pool: &SqlitePool,
-    mut ticket: ComplaintTicket,
-    action: &str,
-    user_id: &Uuid,
-    user_role: &str,
-    handler_id: Option<Uuid>,
-    remark: &Option<String>,
-    operator: &crate::models::User,
-) -> (bool, Option<String>, Option<String>) {
-    match action {
-        "assign" => {
-            if user_role != ROLE_DISPATCH && user_role != ROLE_SUPERVISOR && user_role != ROLE_REGISTRAR {
-                return (false, Some("无权限派单".to_string()), Some("permission_denied".to_string()));
-            }
-            if ticket.status != STATUS_PENDING_DISPATCH && ticket.status != STATUS_RETURNED {
-                return (false, Some(format!("状态「{}」不能派单", ticket.status_name)), Some("invalid_status".to_string()));
-            }
-            let handler = match handler_id {
-                Some(hid) => match db::get_user_by_id(pool, &hid).await {
-                    Ok(Some(u)) => u,
-                    Ok(None) => return (false, Some("处理人不存在".to_string()), Some("not_found".to_string())),
-                    Err(e) => return (false, Some(format!("查询处理人失败: {}", e)), Some("db_error".to_string())),
-                },
-                None => return (false, Some("缺少处理人".to_string()), Some("validation_error".to_string())),
-            };
-
-            let from_status = ticket.status.clone();
-            ticket.status = STATUS_PROCESSING.to_string();
-            ticket.status_name = status_name(STATUS_PROCESSING).to_string();
-            ticket.current_handler = Some(handler.id);
-            ticket.current_handler_name = Some(handler.name.clone());
-            ticket.current_handler_role = Some(handler.role.clone());
-            ticket.version += 1;
-            ticket.updated_at = Utc::now();
-
-            if let Err(e) = db::update_ticket(pool, &ticket).await {
-                return (false, Some(format!("更新工单失败: {}", e)), Some("db_error".to_string()));
-            }
-
-            let seq_no = match db::get_next_sequence(pool, &ticket.id).await {
-                Ok(s) => s,
-                Err(_) => 1,
-            };
-
-            let record = ProcessingRecord {
-                id: Uuid::new_v4(),
-                ticket_id: ticket.id,
-                action: "assign".to_string(),
-                action_name: "派单".to_string(),
-                from_status,
-                to_status: STATUS_PROCESSING.to_string(),
-                operator: *user_id,
-                operator_name: operator.name.clone(),
-                operator_role: operator.role.clone(),
-                operator_role_name: operator.role_name.clone(),
-                remark: remark.clone(),
-                sequence: seq_no,
-                created_at: Utc::now(),
-            };
-            let _ = db::create_processing_record(pool, &record).await;
-
-            (true, None, None)
-        }
-        "close" => {
-            if user_role != ROLE_CITY_MANAGER && user_role != ROLE_REVIEWER && user_role != ROLE_SUPERVISOR {
-                return (false, Some("无权限关闭工单".to_string()), Some("permission_denied".to_string()));
-            }
-            if ticket.status == STATUS_CLOSED {
-                return (false, Some("工单已关闭".to_string()), Some("already_closed".to_string()));
-            }
-            if ticket.status != STATUS_PROCESSING && ticket.status != STATUS_INSPECTION {
-                return (false, Some(format!("状态「{}」不能关闭", ticket.status_name)), Some("invalid_status".to_string()));
-            }
-
-            let from_status = ticket.status.clone();
-            ticket.status = STATUS_CLOSED.to_string();
-            ticket.status_name = status_name(STATUS_CLOSED).to_string();
-            ticket.closed_at = Some(Utc::now());
-            ticket.version += 1;
-            ticket.updated_at = Utc::now();
-
-            if let Err(e) = db::update_ticket(pool, &ticket).await {
-                return (false, Some(format!("关闭工单失败: {}", e)), Some("db_error".to_string()));
-            }
-
-            let seq_no = match db::get_next_sequence(pool, &ticket.id).await {
-                Ok(s) => s,
-                Err(_) => 1,
-            };
-
-            let record = ProcessingRecord {
-                id: Uuid::new_v4(),
-                ticket_id: ticket.id,
-                action: "close".to_string(),
-                action_name: "关闭工单".to_string(),
-                from_status,
-                to_status: STATUS_CLOSED.to_string(),
-                operator: *user_id,
-                operator_name: operator.name.clone(),
-                operator_role: operator.role.clone(),
-                operator_role_name: operator.role_name.clone(),
-                remark: remark.clone(),
-                sequence: seq_no,
-                created_at: Utc::now(),
-            };
-            let _ = db::create_processing_record(pool, &record).await;
-
-            (true, None, None)
-        }
-        "return" => {
-            if user_role != ROLE_INSPECTOR && user_role != ROLE_SUPERVISOR && user_role != ROLE_REVIEWER && user_role != ROLE_CITY_MANAGER {
-                return (false, Some("无权限退回工单".to_string()), Some("permission_denied".to_string()));
-            }
-            if ticket.status != STATUS_PROCESSING && ticket.status != STATUS_INSPECTION {
-                return (false, Some(format!("状态「{}」不能退回", ticket.status_name)), Some("invalid_status".to_string()));
-            }
-
-            let from_status = ticket.status.clone();
-            ticket.status = STATUS_RETURNED.to_string();
-            ticket.status_name = status_name(STATUS_RETURNED).to_string();
-            ticket.current_handler = None;
-            ticket.current_handler_name = None;
-            ticket.current_handler_role = None;
-            ticket.version += 1;
-            ticket.updated_at = Utc::now();
-
-            if let Err(e) = db::update_ticket(pool, &ticket).await {
-                return (false, Some(format!("退回工单失败: {}", e)), Some("db_error".to_string()));
-            }
-
-            let seq_no = match db::get_next_sequence(pool, &ticket.id).await {
-                Ok(s) => s,
-                Err(_) => 1,
-            };
-
-            let record = ProcessingRecord {
-                id: Uuid::new_v4(),
-                ticket_id: ticket.id,
-                action: "return".to_string(),
-                action_name: "退回补正".to_string(),
-                from_status,
-                to_status: STATUS_RETURNED.to_string(),
-                operator: *user_id,
-                operator_name: operator.name.clone(),
-                operator_role: operator.role.clone(),
-                operator_role_name: operator.role_name.clone(),
-                remark: remark.clone(),
-                sequence: seq_no,
-                created_at: Utc::now(),
-            };
-            let _ = db::create_processing_record(pool, &record).await;
-
-            (true, None, None)
-        }
-        _ => {
-            (false, Some(format!("不支持的批量操作: {}", action)), Some("invalid_action".to_string()))
-        }
-    }
-}
-
-pub async fn list_batches(
+pub async fn list_import_batches(
     pool: web::Data<SqlitePool>,
+    query: web::Query<BatchListQuery>,
     req: web::HttpRequest,
 ) -> HttpResponse {
     let _user_id = match get_user_id(&req) {
@@ -573,8 +603,18 @@ pub async fn list_batches(
         None => return unauthorized_response(),
     };
 
-    match db::list_import_batches(&pool).await {
-        Ok(batches) => HttpResponse::Ok().json(batches),
+    let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(20);
+
+    match db::list_import_batches_paginated(&pool, page, page_size).await {
+        Ok((items, total)) => {
+            HttpResponse::Ok().json(PaginatedResponse {
+                items,
+                total,
+                page,
+                page_size,
+            })
+        }
         Err(e) => HttpResponse::InternalServerError().json(ErrorResponse {
             error: format!("查询批次列表失败: {}", e),
             error_code: "db_error".to_string(),
@@ -583,26 +623,30 @@ pub async fn list_batches(
     }
 }
 
-pub async fn get_batch(
+pub async fn get_import_batch_detail(
     pool: web::Data<SqlitePool>,
     path: web::Path<Uuid>,
     req: web::HttpRequest,
 ) -> HttpResponse {
-    let batch_id = path.into_inner();
     let _user_id = match get_user_id(&req) {
         Some(id) => id,
         None => return unauthorized_response(),
     };
+    let batch_id = path.into_inner();
 
-    let batch = match db::get_import_batch(&pool, &batch_id).await {
+    let batch = match db::get_import_batch_by_id(&pool, &batch_id).await {
         Ok(Some(b)) => b,
-        Ok(None) => return not_found_response("批次不存在"),
+        Ok(None) => return HttpResponse::NotFound().json(ErrorResponse {
+            error: "批次不存在".to_string(),
+            error_code: "not_found".to_string(),
+            details: None,
+        }),
         Err(e) => return internal_error(&format!("查询批次失败: {}", e)),
     };
 
     let records = match db::list_import_records(&pool, &batch_id).await {
         Ok(r) => r,
-        Err(e) => return internal_error(&format!("查询导入记录失败: {}", e)),
+        Err(e) => return internal_error(&format!("查询导入明细失败: {}", e)),
     };
 
     HttpResponse::Ok().json(serde_json::json!({
@@ -611,18 +655,16 @@ pub async fn get_batch(
     }))
 }
 
-fn unauthorized_response() -> HttpResponse {
-    HttpResponse::Unauthorized().json(ErrorResponse {
-        error: "未授权，请先登录".to_string(),
-        error_code: "unauthorized".to_string(),
-        details: None,
-    })
+#[derive(Debug, Deserialize)]
+pub struct BatchListQuery {
+    pub page: Option<i32>,
+    pub page_size: Option<i32>,
 }
 
-fn not_found_response(msg: &str) -> HttpResponse {
-    HttpResponse::NotFound().json(ErrorResponse {
-        error: msg.to_string(),
-        error_code: "not_found".to_string(),
+fn unauthorized_response() -> HttpResponse {
+    HttpResponse::Unauthorized().json(ErrorResponse {
+        error: "未登录或登录已过期".to_string(),
+        error_code: "unauthorized".to_string(),
         details: None,
     })
 }
