@@ -60,12 +60,30 @@ export class OrderService {
     return this.http.post<ApiResponse<any>>(`/api/orders/${id}/action`, body);
   }
 
-  batchAction(ids: number[], action: string, opinion?: string): Observable<ApiResponse<any>> {
-    return this.http.post<ApiResponse<any>>('/api/orders/batch/action', {
+  batchAction(
+    ids: number[], 
+    action: string, 
+    opinion?: string,
+    extra?: {
+      return_status?: string;
+      acceptance_result?: string;
+      loss_confirmation?: string;
+      has_loss?: number;
+      loss_amount?: number;
+      evidence?: string[];
+    }
+  ): Observable<ApiResponse<any>> {
+    const body: any = {
       ids,
       action,
       opinion
-    });
+    };
+    
+    if (extra) {
+      Object.assign(body, extra);
+    }
+    
+    return this.http.post<ApiResponse<any>>('/api/orders/batch/action', body);
   }
 
   getStats(): Observable<ApiResponse<any>> {

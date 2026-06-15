@@ -3,7 +3,7 @@ const db = require('../database/db');
 const dayjs = require('dayjs');
 const { authMiddleware, roleMiddleware } = require('../middleware/auth');
 const { getStatusName } = require('../utils/stateMachine');
-const { addAuditLog, addProcessingRecord, executeOrderAction } = require('../services/orderService');
+const { addAuditLog, addProcessingRecord, executeOrderAction, persistBatchFailure } = require('../services/orderService');
 const config = require('../config');
 
 const router = new Router({ prefix: '/api/orders' });
@@ -439,7 +439,11 @@ router.post('/:id/action', authMiddleware, async (ctx) => {
 
 router.post('/batch/action', authMiddleware, async (ctx) => {
   const user = ctx.state.user;
-  const { ids, action, opinion } = ctx.request.body;
+  const {
+    ids, action, opinion,
+    return_status, acceptance_result, loss_confirmation,
+    has_loss, loss_amount, evidence
+  } = ctx.request.body;
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     ctx.status = 400;
@@ -447,21 +451,37 @@ router.post('/batch/action', authMiddleware, async (ctx) => {
     return;
   }
 
+  const batchNo = 'BATCH' + dayjs().format('YYYYMMDDHHmmss');
+  const extra = {
+    return_status, acceptance_result, loss_confirmation,
+    has_loss, loss_amount
+  };
+
   const results = [];
   let successCount = 0;
   let failCount = 0;
 
   for (const id of ids) {
     try {
-      const result = executeOrderAction(id, action, user, opinion, undefined, undefined, {});
-      
+      const result = executeOrderAction(
+        id, action, user, opinion, undefined, evidence, extra
+      );
+
       if (!result.success) {
-        results.push({ 
-          id, 
-          orderNo: result.validation?.order?.order_no,
-          success: false, 
+        const order = result.validation?.order;
+        persistBatchFailure(
+          order, action, user, result.validation,
+          { batchNo, opinion }
+        );
+
+        results.push({
+          id,
+          orderNo: order?.order_no,
+          success: false,
           message: result.validation.message,
-          errorCode: result.validation.code
+          errorCode: result.validation.code,
+          batchNo,
+          retryStatus: 'pending'
         });
         failCount++;
         continue;
@@ -474,16 +494,28 @@ router.post('/batch/action', authMiddleware, async (ctx) => {
         message: '操作成功',
         status: result.nextStatus,
         statusName: result.statusName,
-        version: result.newVersion
+        version: result.newVersion,
+        auditRemark: result.auditRemark,
+        batchNo
       });
       successCount++;
 
     } catch (err) {
-      results.push({ 
-        id, 
-        success: false, 
+      const order = db.prepare('SELECT * FROM equipment_orders WHERE id = ?').get(id);
+      persistBatchFailure(
+        order, action, user,
+        { code: 'SYSTEM_ERROR', message: err.message || '系统错误' },
+        { batchNo, opinion }
+      );
+
+      results.push({
+        id,
+        orderNo: order?.order_no,
+        success: false,
         message: err.message || '系统错误',
-        errorCode: 'SYSTEM_ERROR'
+        errorCode: 'SYSTEM_ERROR',
+        batchNo,
+        retryStatus: 'pending'
       });
       failCount++;
     }
@@ -493,6 +525,7 @@ router.post('/batch/action', authMiddleware, async (ctx) => {
     code: 200,
     message: `批量操作完成：成功${successCount}条，失败${failCount}条`,
     data: {
+      batchNo,
       total: ids.length,
       successCount,
       failCount,

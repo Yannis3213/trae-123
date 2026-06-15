@@ -25,9 +25,36 @@ function initDatabase() {
       total_count INTEGER DEFAULT 0,
       success_count INTEGER DEFAULT 0,
       fail_count INTEGER DEFAULT 0,
+      retry_count INTEGER DEFAULT 0,
       import_user TEXT NOT NULL,
       import_time TEXT DEFAULT (datetime('now', 'localtime')),
       remark TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS import_failures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_no TEXT NOT NULL,
+      source TEXT,
+      row_no INTEGER,
+      row_index INTEGER,
+      order_id INTEGER,
+      order_no TEXT,
+      offline_ledger_no TEXT,
+      failure_type TEXT NOT NULL,
+      failure_code TEXT,
+      failure_message TEXT NOT NULL,
+      failure_detail TEXT,
+      raw_data TEXT,
+      evidence_type TEXT,
+      retry_status TEXT DEFAULT 'pending',
+      retry_count INTEGER DEFAULT 0,
+      last_retry_at TEXT,
+      resolved INTEGER DEFAULT 0,
+      resolved_at TEXT,
+      resolved_by TEXT,
+      operator TEXT,
+      operator_role TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime'))
     );
 
     CREATE TABLE IF NOT EXISTS equipment_orders (
@@ -107,8 +134,8 @@ function initDatabase() {
 
     CREATE TABLE IF NOT EXISTS processing_records (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL,
-      order_no TEXT NOT NULL,
+      order_id INTEGER,
+      order_no TEXT,
       action TEXT NOT NULL,
       from_status TEXT,
       to_status TEXT,
@@ -118,6 +145,12 @@ function initDatabase() {
       processing_time TEXT DEFAULT (datetime('now', 'localtime')),
       evidence_ids TEXT,
       version INTEGER,
+      source TEXT,
+      batch_no TEXT,
+      success INTEGER DEFAULT 1,
+      error_code TEXT,
+      error_message TEXT,
+      retry_status TEXT DEFAULT 'done',
       remark TEXT
     );
 
@@ -132,6 +165,10 @@ function initDatabase() {
       new_value TEXT,
       audit_remark TEXT,
       batch_no TEXT,
+      source TEXT,
+      success INTEGER DEFAULT 1,
+      error_code TEXT,
+      retry_status TEXT DEFAULT 'done',
       operation_time TEXT DEFAULT (datetime('now', 'localtime')),
       ip_address TEXT,
       user_agent TEXT
@@ -150,6 +187,10 @@ function initDatabase() {
       evidence_type TEXT,
       evidence_content TEXT,
       batch_no TEXT,
+      source TEXT,
+      retry_status TEXT DEFAULT 'pending',
+      retry_count INTEGER DEFAULT 0,
+      last_retry_at TEXT,
       created_at TEXT DEFAULT (datetime('now', 'localtime')),
       resolved INTEGER DEFAULT 0,
       resolved_at TEXT,
@@ -162,9 +203,14 @@ function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_orders_deadline ON equipment_orders(deadline);
     CREATE INDEX IF NOT EXISTS idx_orders_priority ON equipment_orders(priority);
     CREATE INDEX IF NOT EXISTS idx_records_order_id ON processing_records(order_id);
-    CREATE INDEX IF NOT EXISTS idx_items_order_id ON equipment_items(order_id);
-    CREATE INDEX IF NOT EXISTS idx_audit_order_id ON audit_logs(order_id);
-    CREATE INDEX IF NOT EXISTS idx_exception_order_id ON exception_logs(order_id);
+  CREATE INDEX IF NOT EXISTS idx_records_batch_no ON processing_records(batch_no);
+  CREATE INDEX IF NOT EXISTS idx_items_order_id ON equipment_items(order_id);
+  CREATE INDEX IF NOT EXISTS idx_audit_order_id ON audit_logs(order_id);
+  CREATE INDEX IF NOT EXISTS idx_audit_batch_no ON audit_logs(batch_no);
+  CREATE INDEX IF NOT EXISTS idx_exception_order_id ON exception_logs(order_id);
+  CREATE INDEX IF NOT EXISTS idx_exception_batch_no ON exception_logs(batch_no);
+  CREATE INDEX IF NOT EXISTS idx_import_failures_batch_no ON import_failures(batch_no);
+  CREATE INDEX IF NOT EXISTS idx_import_failures_retry ON import_failures(retry_status);
   `);
 
   console.log('表结构创建完成');
@@ -378,16 +424,16 @@ function seedDemoData() {
 
   const insertRecord = db.prepare(`
     INSERT INTO processing_records 
-    (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version)
+    (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version, source, batch_no, success)
     VALUES 
-    (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed_data', ?, 1)
   `);
 
   const insertAudit = db.prepare(`
     INSERT INTO audit_logs 
-    (order_id, order_no, action, operator, operator_role, audit_remark)
+    (order_id, order_no, action, operator, operator_role, audit_remark, source, batch_no, success)
     VALUES 
-    (?, ?, ?, ?, ?, ?)
+    (?, ?, ?, ?, ?, ?, 'seed_data', ?, 1)
   `);
 
   const itemsData = {
@@ -548,8 +594,8 @@ function seedDemoData() {
   });
 
   const insertException = db.prepare(`
-    INSERT INTO exception_logs (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO exception_logs (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type, source, retry_status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'seed_data', 'resolved')
   `);
 
   const exceptions = [

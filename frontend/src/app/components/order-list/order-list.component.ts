@@ -207,26 +207,112 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
       </div>
 
       <div class="modal-overlay" *ngIf="showBatchModal" (click)="showBatchModal = false">
-        <div class="modal" (click)="$event.stopPropagation()">
+        <div class="modal modal-medium" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>批量操作</h3>
             <button class="close-btn" (click)="showBatchModal = false">×</button>
           </div>
           <div class="modal-body">
             <p>已选择 <strong>{{ selectedIds.length }}</strong> 条单据</p>
-            <div class="action-buttons">
+
+            <div class="action-buttons" *ngIf="!selectedBatchAction">
               <button 
                 *ngFor="let action of batchActions"
                 class="btn"
                 [ngClass]="action.type"
-                (click)="doBatchAction(action.action)"
+                (click)="selectBatchAction(action)"
               >
                 {{ action.label }}
               </button>
             </div>
-            <div class="batch-opinion" *ngIf="showBatchOpinion">
-              <label>处理意见</label>
-              <textarea [(ngModel)]="batchOpinion" rows="3" placeholder="请输入处理意见..."></textarea>
+
+            <div class="batch-form" *ngIf="selectedBatchAction">
+              <div class="form-section-title">
+                <span class="form-section-tag" [ngClass]="selectedBatchAction.type">{{ selectedBatchAction.label }}</span>
+                <button class="link-btn small" (click)="resetBatchAction()">重新选择</button>
+              </div>
+
+              <div class="batch-form-return" *ngIf="showReturnForm">
+                <h4 class="form-block-title">归还验收信息</h4>
+                <div class="form-row">
+                  <div class="form-item">
+                    <label class="required">归还状态</label>
+                    <select [(ngModel)]="batchForm.return_status">
+                      <option value="">请选择</option>
+                      <option value="returned">全部归还</option>
+                      <option value="partial_returned">部分归还</option>
+                      <option value="not_returned">未归还</option>
+                    </select>
+                  </div>
+                  <div class="form-item">
+                    <label>验收结果</label>
+                    <select [(ngModel)]="batchForm.acceptance_result">
+                      <option value="">请选择</option>
+                      <option value="accepted">验收合格</option>
+                      <option value="accepted_with_loss">验收合格(有损耗)</option>
+                      <option value="rejected">验收不合格</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-tip" *ngIf="showReturnForm">
+                  以上归还验收信息将统一应用到选中的所有单据。
+                </div>
+              </div>
+
+              <div class="batch-form-loss" *ngIf="showLossForm">
+                <h4 class="form-block-title">损耗确认信息</h4>
+                <div class="form-row">
+                  <div class="form-item">
+                    <label>是否有损耗</label>
+                    <select [(ngModel)]="batchForm.has_loss" (change)="onBatchLossChange()">
+                      <option [ngValue]="0">无损耗</option>
+                      <option [ngValue]="1">有损耗</option>
+                    </select>
+                  </div>
+                  <div class="form-item" *ngIf="batchForm.has_loss === 1">
+                    <label class="required">损耗确认</label>
+                    <select [(ngModel)]="batchForm.loss_confirmation">
+                      <option value="">请选择</option>
+                      <option value="confirmed">已确认</option>
+                    </select>
+                  </div>
+                  <div class="form-item" *ngIf="batchForm.has_loss === 1">
+                    <label>损耗金额(元)</label>
+                    <input type="number" [(ngModel)]="batchForm.loss_amount" placeholder="请输入损耗总金额" min="0">
+                  </div>
+                </div>
+                <div class="form-tip" *ngIf="showLossForm">
+                  如所选单据存在器材损耗，必须选择「已确认」损耗信息。
+                </div>
+              </div>
+
+              <div class="batch-form-evidence" *ngIf="showEvidenceForm">
+                <h4 class="form-block-title">证据材料</h4>
+                <div class="form-item">
+                  <label class="required" *ngIf="evidenceRequired">证据说明</label>
+                  <label *ngIf="!evidenceRequired">证据说明(选填)</label>
+                  <textarea 
+                    [(ngModel)]="batchForm.evidence_desc" 
+                    rows="2"
+                    placeholder="请说明本次批量操作所附的证据材料或相关凭证...">
+                  </textarea>
+                </div>
+              </div>
+
+              <div class="batch-form-opinion" *ngIf="showBatchOpinion">
+                <h4 class="form-block-title">处理意见</h4>
+                <div class="form-item">
+                  <label class="required">处理意见</label>
+                  <textarea [(ngModel)]="batchOpinion" rows="3" placeholder="请输入处理意见..."></textarea>
+                </div>
+              </div>
+
+              <div class="batch-form-actions">
+                <button class="btn" (click)="resetBatchAction()">取消</button>
+                <button class="btn" [ngClass]="selectedBatchAction.type" (click)="doSubmitBatchAction()">
+                  确认执行
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -535,6 +621,9 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
       width: 480px;
       max-width: 90vw;
     }
+    .modal-medium {
+      width: 560px;
+    }
     .modal-large {
       width: 640px;
     }
@@ -658,6 +747,100 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
       color: #999;
       font-family: monospace;
     }
+    .form-section-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .form-section-tag {
+      padding: 4px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #fff;
+    }
+    .form-section-tag.btn-primary { background: #1890ff; }
+    .form-section-tag.btn-warning { background: #faad14; }
+    .link-btn.small {
+      font-size: 12px;
+      padding: 2px 6px;
+    }
+    .form-block-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: #333;
+      margin: 0 0 10px 0;
+      padding-left: 8px;
+      border-left: 3px solid #1890ff;
+    }
+    .form-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .form-item {
+      flex: 1;
+      min-width: 160px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .form-item label {
+      font-size: 12px;
+      color: #666;
+    }
+    .form-item label.required::before {
+      content: '*';
+      color: #ff4d4f;
+      margin-right: 4px;
+    }
+    .form-item input,
+    .form-item select,
+    .form-item textarea {
+      padding: 8px 12px;
+      border: 1px solid #d9d9d9;
+      border-radius: 4px;
+      font-size: 13px;
+      width: 100%;
+      box-sizing: border-box;
+      font-family: inherit;
+    }
+    .form-item input:focus,
+    .form-item select:focus,
+    .form-item textarea:focus {
+      outline: none;
+      border-color: #1890ff;
+    }
+    .batch-form {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .batch-form-return,
+    .batch-form-loss,
+    .batch-form-evidence,
+    .batch-form-opinion {
+      padding: 12px;
+      background: #fafafa;
+      border-radius: 6px;
+      border: 1px solid #f0f0f0;
+    }
+    .form-tip {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #999;
+      line-height: 1.5;
+    }
+    .batch-form-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
+      padding-top: 8px;
+      border-top: 1px solid #f0f0f0;
+    }
   `]
 })
 export class OrderListComponent implements OnInit {
@@ -672,7 +855,24 @@ export class OrderListComponent implements OnInit {
   showBatchModal = false;
   showBatchResult = false;
   showBatchOpinion = false;
+  selectedBatchAction: { action: string; label: string; type: string } | null = null;
   batchOpinion = '';
+  batchForm: {
+    return_status: string;
+    acceptance_result: string;
+    loss_confirmation: string;
+    has_loss: number;
+    loss_amount: number;
+    evidence_desc: string;
+  } = {
+    return_status: '',
+    acceptance_result: '',
+    loss_confirmation: '',
+    has_loss: 0,
+    loss_amount: 0,
+    evidence_desc: ''
+  };
+  evidenceRequired = false;
   batchResult: any = null;
   resultFilter: 'all' | 'success' | 'fail' = 'all';
   statusStats: any = {};
@@ -683,6 +883,21 @@ export class OrderListComponent implements OnInit {
   moduleType: 'all' | 'registration' | 'verification' | 'review' | 'my' = 'all';
 
   batchActions: { action: string; label: string; type: string }[] = [];
+
+  get showReturnForm(): boolean {
+    if (!this.selectedBatchAction) return false;
+    return this.selectedBatchAction.action === 'submit_review';
+  }
+
+  get showLossForm(): boolean {
+    if (!this.selectedBatchAction) return false;
+    return this.selectedBatchAction.action === 'approve';
+  }
+
+  get showEvidenceForm(): boolean {
+    if (!this.selectedBatchAction) return false;
+    return ['return_supplement', 'reject', 'reopen', 'close'].includes(this.selectedBatchAction.action);
+  }
 
   constructor(
     private orderService: OrderService,
@@ -822,21 +1037,99 @@ export class OrderListComponent implements OnInit {
     this.selectAll = this.selectedIds.length === this.orders.length && this.orders.length > 0;
   }
 
-  doBatchAction(action: string) {
-    if (action === 'return_supplement' || action === 'reject') {
-      this.showBatchOpinion = true;
+  selectBatchAction(action: { action: string; label: string; type: string }) {
+    this.selectedBatchAction = action;
+    this.evidenceRequired = action.action === 'return_supplement' || action.action === 'reject';
+    this.showBatchOpinion = action.action === 'return_supplement' || action.action === 'reject' || action.action === 'return_to_draft' || action.action === 'reopen';
+    this.batchForm = {
+      return_status: '',
+      acceptance_result: '',
+      loss_confirmation: '',
+      has_loss: 0,
+      loss_amount: 0,
+      evidence_desc: ''
+    };
+  }
+
+  resetBatchAction() {
+    this.selectedBatchAction = null;
+    this.evidenceRequired = false;
+    this.showBatchOpinion = false;
+    this.batchOpinion = '';
+    this.batchForm = {
+      return_status: '',
+      acceptance_result: '',
+      loss_confirmation: '',
+      has_loss: 0,
+      loss_amount: 0,
+      evidence_desc: ''
+    };
+  }
+
+  onBatchLossChange() {
+    if (this.batchForm.has_loss !== 1) {
+      this.batchForm.loss_confirmation = '';
+      this.batchForm.loss_amount = 0;
+    }
+  }
+
+  doSubmitBatchAction() {
+    const action = this.selectedBatchAction?.action;
+    if (!action) return;
+
+    if (this.showReturnForm && !this.batchForm.return_status) {
+      alert('请选择归还状态');
       return;
     }
+
+    if (this.showLossForm && this.batchForm.has_loss === 1 && this.batchForm.loss_confirmation !== 'confirmed') {
+      alert('存在损耗时必须确认损耗信息');
+      return;
+    }
+
+    if (this.showBatchOpinion && (!this.batchOpinion || this.batchOpinion.trim() === '')) {
+      alert('请填写处理意见');
+      return;
+    }
+
+    if (this.evidenceRequired && 
+        (!this.batchForm.evidence_desc || this.batchForm.evidence_desc.trim() === '') &&
+        (!this.batchOpinion || this.batchOpinion.trim() === '')) {
+      alert('请填写证据说明或处理意见');
+      return;
+    }
+
     this.executeBatchAction(action);
   }
 
+  doBatchAction(action: string) {
+    const act = this.batchActions.find(a => a.action === action);
+    if (act) {
+      this.selectBatchAction(act);
+    }
+  }
+
   executeBatchAction(action: string) {
-    this.orderService.batchAction(this.selectedIds, action, this.batchOpinion).subscribe({
+    const evidence: string[] = [];
+    if (this.batchForm.evidence_desc) {
+      evidence.push(this.batchForm.evidence_desc);
+    }
+
+    const extra: any = {};
+    if (this.batchForm.return_status) extra.return_status = this.batchForm.return_status;
+    if (this.batchForm.acceptance_result) extra.acceptance_result = this.batchForm.acceptance_result;
+    if (this.batchForm.loss_confirmation) extra.loss_confirmation = this.batchForm.loss_confirmation;
+    if (this.batchForm.has_loss !== undefined) extra.has_loss = this.batchForm.has_loss;
+    if (this.batchForm.loss_amount !== undefined) extra.loss_amount = this.batchForm.loss_amount;
+    if (evidence.length > 0) extra.evidence = evidence;
+
+    this.orderService.batchAction(this.selectedIds, action, this.batchOpinion, extra).subscribe({
       next: (res) => {
         if (res.code === 200) {
           this.batchResult = res.data;
           this.showBatchModal = false;
           this.showBatchResult = true;
+          this.resetBatchAction();
           this.loadOrders();
           this.loadStats();
         }

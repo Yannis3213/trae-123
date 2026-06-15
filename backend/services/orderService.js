@@ -6,28 +6,92 @@ const {
   getAuditRemark
 } = require('../utils/stateMachine');
 
-function addProcessingRecord(orderId, orderNo, action, fromStatus, toStatus, processor, processorRole, opinion, version) {
+function addProcessingRecord(
+  orderId, orderNo, action, fromStatus, toStatus,
+  processor, processorRole, opinion, version,
+  extra = {}
+) {
+  const {
+    source, batchNo, success = 1, errorCode, errorMessage, retryStatus = 'done'
+  } = extra;
+
   db.prepare(`
     INSERT INTO processing_records 
-    (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(orderId, orderNo, action, fromStatus, toStatus, processor, processorRole, opinion, version);
+    (order_id, order_no, action, from_status, to_status, 
+     processor, processor_role, processing_opinion, version,
+     source, batch_no, success, error_code, error_message, retry_status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    orderId || null, orderNo || null, action, fromStatus || null, toStatus || null,
+    processor, processorRole, opinion || null, version || null,
+    source || null, batchNo || null, success ? 1 : 0,
+    errorCode || null, errorMessage || null, retryStatus
+  );
 }
 
-function addAuditLog(orderId, orderNo, action, operator, operatorRole, remark, batchNo) {
+function addAuditLog(
+  orderId, orderNo, action, operator, operatorRole, remark, batchNo,
+  extra = {}
+) {
+  const { source, success = 1, errorCode, retryStatus = 'done' } = extra;
+
   db.prepare(`
     INSERT INTO audit_logs 
-    (order_id, order_no, action, operator, operator_role, audit_remark, batch_no)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(orderId, orderNo, action, operator, operatorRole, remark, batchNo || null);
+    (order_id, order_no, action, operator, operator_role, 
+     audit_remark, batch_no, source, success, error_code, retry_status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    orderId || null, orderNo || null, action, operator, operatorRole || null,
+    remark || null, batchNo || null, source || null,
+    success ? 1 : 0, errorCode || null, retryStatus
+  );
 }
 
-function addExceptionLog(orderId, orderNo, type, code, message, operator, operatorRole, evidence, batchNo) {
+function addExceptionLog(
+  orderId, orderNo, type, code, message,
+  operator, operatorRole, evidence, batchNo,
+  extra = {}
+) {
+  const {
+    source, retryStatus = 'pending', retryCount = 0, lastRetryAt, exceptionDetail
+  } = extra;
+
   db.prepare(`
     INSERT INTO exception_logs 
-    (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type, batch_no)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(orderId, orderNo, type, code, message, operator, operatorRole, evidence, batchNo || null);
+    (order_id, order_no, exception_type, exception_code, exception_message, exception_detail,
+     operator, operator_role, evidence_type, evidence_content, batch_no, source,
+     retry_status, retry_count, last_retry_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    orderId || null, orderNo || null, type, code || null, message, exceptionDetail || null,
+    operator || null, operatorRole || null, evidence || null, null, batchNo || null, source || null,
+    retryStatus, retryCount, lastRetryAt || null
+  );
+}
+
+function addImportFailure(failure) {
+  const {
+    batchNo, source, rowNo, rowIndex, orderId, orderNo, offlineLedgerNo,
+    failureType, failureCode, failureMessage, failureDetail, rawData, evidenceType,
+    retryStatus = 'pending', retryCount = 0, operator, operatorRole
+  } = failure;
+
+  const result = db.prepare(`
+    INSERT INTO import_failures 
+    (batch_no, source, row_no, row_index, order_id, order_no, offline_ledger_no,
+     failure_type, failure_code, failure_message, failure_detail, raw_data,
+     evidence_type, retry_status, retry_count, operator, operator_role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    batchNo, source || null, rowNo || null, rowIndex !== undefined ? rowIndex : null,
+    orderId || null, orderNo || null, offlineLedgerNo || null,
+    failureType, failureCode || null, failureMessage, failureDetail || null,
+    rawData ? JSON.stringify(rawData) : null,
+    evidenceType || null, retryStatus, retryCount,
+    operator || null, operatorRole || null
+  );
+
+  return result.lastInsertRowid;
 }
 
 function computeHandlerFields(actionConfig, order, userName) {
@@ -144,7 +208,8 @@ function persistAuditTrail(id, order, action, nextStatus, newVersion, user, opin
     order.status, nextStatus,
     user.realName, user.role,
     opinion || label,
-    newVersion
+    newVersion,
+    { batchNo }
   );
 
   const auditRemark = getAuditRemark(nextStatus);
@@ -168,6 +233,119 @@ function persistAuditTrail(id, order, action, nextStatus, newVersion, user, opin
       batchNo
     );
   }
+}
+
+function persistBatchFailure(order, action, user, validation, extra = {}) {
+  const { batchNo, opinion } = extra;
+  const label = `批量${getActionLabel(action)}`;
+  const errorCode = validation?.code || 'UNKNOWN';
+  const errorMessage = validation?.message || '操作失败';
+  const fromStatus = order?.status;
+
+  addProcessingRecord(
+    order?.id || null, order?.order_no || null, label,
+    fromStatus, null,
+    user.realName, user.role,
+    opinion || label,
+    order?.version,
+    {
+      batchNo,
+      success: 0,
+      errorCode,
+      errorMessage,
+      retryStatus: 'pending'
+    }
+  );
+
+  addAuditLog(
+    order?.id || null, order?.order_no || null, label,
+    user.realName, user.role,
+    `操作失败：${errorMessage}`,
+    batchNo,
+    {
+      success: 0,
+      errorCode,
+      retryStatus: 'pending'
+    }
+  );
+
+  addExceptionLog(
+    order?.id || null, order?.order_no || null,
+    'batch_action_failed',
+    errorCode,
+    errorMessage,
+    user.realName, user.role,
+    'batch_action_evidence',
+    batchNo,
+    {
+      retryStatus: 'pending',
+      retryCount: 0,
+      exceptionDetail: opinion ? `处理意见：${opinion}` : null
+    }
+  );
+}
+
+function persistImportFailure(failure, user, batchNo, source) {
+  const {
+    rowNo, rowIndex, orderId, orderNo, offlineLedgerNo,
+    type, code, message, evidence, rawData
+  } = failure;
+
+  addImportFailure({
+    batchNo,
+    source,
+    rowNo,
+    rowIndex,
+    orderId,
+    orderNo,
+    offlineLedgerNo,
+    failureType: type,
+    failureCode: code,
+    failureMessage: message,
+    rawData,
+    evidenceType: evidence,
+    retryStatus: 'pending',
+    retryCount: 0,
+    operator: user?.realName,
+    operatorRole: user?.role
+  });
+
+  addExceptionLog(
+    orderId, orderNo, type, code, message,
+    user?.realName, user?.role, evidence, batchNo,
+    {
+      source,
+      retryStatus: 'pending',
+      retryCount: 0,
+      exceptionDetail: rawData ? `原始数据：${JSON.stringify(rawData)}` : null
+    }
+  );
+
+  addProcessingRecord(
+    orderId, orderNo, '导入失败', null, null,
+    user?.realName || 'system', user?.role || 'system',
+    `${code}: ${message}`, 1,
+    {
+      source,
+      batchNo,
+      success: 0,
+      errorCode: code,
+      errorMessage: message,
+      retryStatus: 'pending'
+    }
+  );
+
+  addAuditLog(
+    orderId, orderNo, '导入异常',
+    user?.realName || 'system', user?.role || 'system',
+    message, batchNo,
+    {
+      source,
+      success: 0,
+      errorCode: code,
+      retryStatus: 'pending'
+    }
+  );
 }
 
 function executeOrderAction(id, action, user, opinion, version, evidence, extra) {
@@ -218,8 +396,11 @@ module.exports = {
   addProcessingRecord,
   addAuditLog,
   addExceptionLog,
+  addImportFailure,
   computeHandlerFields,
   persistOrderUpdate,
   persistAuditTrail,
+  persistBatchFailure,
+  persistImportFailure,
   executeOrderAction
 };
