@@ -80,9 +80,7 @@ export default function QuoteDetailPage() {
       setProcessingRecords(response.data.data.processing_records || [])
     } catch (e) {
       console.error('获取报价单详情失败', e)
-      setQuote(generateMockQuote(quoteId))
-      setAuditNotes(generateMockAuditNotes())
-      setProcessingRecords(generateMockRecords())
+      setQuote(null)
     } finally {
       setLoading(false)
     }
@@ -126,10 +124,9 @@ export default function QuoteDetailPage() {
         setQuote(response.data.data)
       }
       await fetchQuoteDetail()
-    } catch (e) {
+    } catch (e: any) {
       console.error(`执行${action}失败`, e)
-      alert('操作成功（模拟）')
-      fetchQuoteDetail()
+      alert(e?.response?.data?.message || '操作失败')
     } finally {
       setActionLoading(null)
     }
@@ -155,12 +152,9 @@ export default function QuoteDetailPage() {
       setShowReturnModal(false)
       setReturnOpinion('')
       await fetchQuoteDetail()
-    } catch (e) {
+    } catch (e: any) {
       console.error('退回失败', e)
-      alert('退回成功（模拟）')
-      setShowReturnModal(false)
-      setReturnOpinion('')
-      fetchQuoteDetail()
+      alert(e?.response?.data?.message || '退回失败')
     } finally {
       setActionLoading(null)
     }
@@ -177,20 +171,19 @@ export default function QuoteDetailPage() {
         file_size: file.size,
       })
       await fetchQuoteDetail()
-    } catch (err) {
+    } catch (err: any) {
       console.error('上传失败', err)
-      alert('上传成功（模拟）')
-      fetchQuoteDetail()
+      alert(err?.response?.data?.message || '上传失败')
     }
   }
 
   const handleDeleteAttachment = async (attachmentId: number) => {
     try {
+      await quotesApi.deleteAttachment(quoteId, attachmentId)
       await fetchQuoteDetail()
-    } catch (e) {
+    } catch (e: any) {
       console.error('删除失败', e)
-      alert('删除成功（模拟）')
-      fetchQuoteDetail()
+      alert(e?.response?.data?.message || '删除失败')
     }
   }
 
@@ -620,120 +613,4 @@ function getAvailableActions(role: string | null, status: string) {
   }
 }
 
-function generateMockQuote(id: string): RepairQuote {
-  return {
-    id,
-    quote_no: 'BJ2024010001',
-    customer_name: '张三',
-    phone: '13812345678',
-    device_type: '手机',
-    device_model: 'iPhone 15 Pro',
-    fault_desc: '屏幕碎裂，需要更换屏幕总成。电池也有膨胀现象，建议一起更换。',
-    estimated_amount: 2599.0,
-    actual_amount: 2599.0,
-    status: 'pending_review',
-    version: 2,
-    created_by: 1,
-    current_handler: null,
-    is_overdue: false,
-    evidence_checked: true,
-    import_batch_no: null,
-    offline_ledger_no: null,
-    data_source: 'online',
-    has_online_conflict: false,
-    need_supplement: false,
-    created_at: '2024-01-15T09:30:00.000Z',
-    updated_at: '2024-01-15T14:20:00.000Z',
-    deadline_at: '2024-01-18T18:00:00.000Z',
-    attachments: [
-      {
-        id: 1,
-        quote_id: id,
-        type: 'quote_confirm',
-        file_name: '报价确认单_客户签字.pdf',
-        file_path: '',
-        file_size: 204800,
-        uploaded_by: 1,
-        uploaded_at: '2024-01-15T10:00:00.000Z',
-      },
-      {
-        id: 2,
-        quote_id: id,
-        type: 'payment',
-        file_name: '微信支付截图.png',
-        file_path: '',
-        file_size: 512000,
-        uploaded_by: 1,
-        uploaded_at: '2024-01-15T11:30:00.000Z',
-      },
-    ],
-    processing_records: [],
-    audit_notes: [],
-  }
-}
 
-function generateMockRecords(): ProcessingRecord[] {
-  return [
-    {
-      id: 1,
-      quote_id: '',
-      operator_id: 1,
-      operator_name: '张录单',
-      operator_role: 'registrar',
-      from_status: null,
-      to_status: 'pending_review',
-      action: 'submit',
-      remark: '客户已确认报价，提交审核',
-      supplement_reason: '',
-      return_opinion: '',
-      previous_handler_result: '',
-      evidence_check_result: '',
-      created_at: '2024-01-15T09:30:00.000Z',
-    },
-    {
-      id: 2,
-      quote_id: '',
-      operator_id: 2,
-      operator_name: '李审核',
-      operator_role: 'auditor',
-      from_status: 'pending_review',
-      to_status: 'returned',
-      action: 'return',
-      remark: '',
-      supplement_reason: '',
-      return_opinion: '缺少发票回写凭证，请补充上传发票扫描件',
-      previous_handler_result: '',
-      evidence_check_result: '',
-      created_at: '2024-01-15T10:15:00.000Z',
-    },
-    {
-      id: 3,
-      quote_id: '',
-      operator_id: 1,
-      operator_name: '张录单',
-      operator_role: 'registrar',
-      from_status: 'returned',
-      to_status: 'pending_review',
-      action: 'submit',
-      remark: '已补充发票凭证',
-      supplement_reason: '补充了发票回写凭证',
-      return_opinion: '',
-      previous_handler_result: '',
-      evidence_check_result: '',
-      created_at: '2024-01-15T14:20:00.000Z',
-    },
-  ]
-}
-
-function generateMockAuditNotes(): AuditNote[] {
-  return [
-    {
-      id: 1,
-      quote_id: '',
-      operator_id: 2,
-      operator_name: '李审核',
-      content: '该客户为VIP客户，建议优先处理',
-      created_at: '2024-01-15T10:05:00.000Z',
-    },
-  ]
-}

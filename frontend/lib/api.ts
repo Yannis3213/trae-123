@@ -6,13 +6,14 @@ import type {
   PaginatedResponse,
   QuoteAttachment,
   ProcessingRecord,
-  AuditNote,
   User,
   QuoteStatus,
   AttachmentType,
   TransitionRequest,
   BatchTransitionRequest,
   BatchTransitionResult,
+  ImportRequest,
+  ImportItemResult,
 } from '@/types'
 
 const api = axios.create({
@@ -92,14 +93,17 @@ export const quotesApi = {
   uploadAttachment: (id: string, data: { type: AttachmentType; file_name: string; file_path: string; file_size: number }) =>
     api.post<ApiResponse<QuoteAttachment>>(`/api/quotes/${id}/attachments`, data),
 
+  deleteAttachment: (quoteId: string, attachmentId: number) =>
+    api.delete<ApiResponse<void>>(`/api/quotes/${quoteId}/attachments/${attachmentId}`),
+
   getRecords: (id: string) =>
     api.get<ApiResponse<ProcessingRecord[]>>(`/api/quotes/${id}/records`),
 
   getStatistics: () =>
     api.get<ApiResponse<Record<QuoteStatus, number>>>('/api/quotes/statistics'),
 
-  import: (data: { file_name: string; total_count?: number; source?: string }) =>
-    api.post<ApiResponse<{ batch: any; imported_count: number }>>('/api/quotes/import', data),
+  import: (data: ImportRequest) =>
+    api.post<ApiResponse<{ batch: any; imported_count: number; results: ImportItemResult[] }>>('/api/quotes/import', data),
 }
 
 export default api

@@ -46,12 +46,18 @@ type TransitionRequest struct {
 	Version          int                `json:"version"`
 }
 
+type BatchItemInput struct {
+	QuoteID     string             `json:"quote_id"`
+	Version     int                `json:"version"`
+	EvidenceIDs []uint             `json:"evidence_ids"`
+}
+
 type BatchTransitionRequest struct {
-	QuoteIDs         []string           `json:"quote_ids"`
-	ToStatus         models.QuoteStatus `json:"to_status"`
-	Remark           string             `json:"remark"`
-	SupplementReason string             `json:"supplement_reason"`
-	ReturnOpinion    string             `json:"return_opinion"`
+	Items            []BatchItemInput    `json:"items"`
+	ToStatus         models.QuoteStatus  `json:"to_status"`
+	Remark           string              `json:"remark"`
+	SupplementReason string              `json:"supplement_reason"`
+	ReturnOpinion    string              `json:"return_opinion"`
 }
 
 type BatchTransitionResult struct {
@@ -67,10 +73,27 @@ type UploadAttachmentRequest struct {
 	FileSize int64                 `json:"file_size"`
 }
 
+type ImportQuoteItem struct {
+	CustomerName    string  `json:"customer_name"`
+	Phone           string  `json:"phone"`
+	DeviceType      string  `json:"device_type"`
+	DeviceModel     string  `json:"device_model"`
+	FaultDesc       string  `json:"fault_desc"`
+	EstimatedAmount float64 `json:"estimated_amount"`
+	OfflineLedgerNo string  `json:"offline_ledger_no"`
+}
+
 type ImportRequest struct {
-	FileName   string `json:"file_name"`
-	TotalCount int    `json:"total_count"`
-	Source     string `json:"source"`
+	FileName string            `json:"file_name"`
+	Source   string            `json:"source"`
+	Items    []ImportQuoteItem `json:"items"`
+}
+
+type ImportItemResult struct {
+	Index           int    `json:"index"`
+	OfflineLedgerNo string `json:"offline_ledger_no"`
+	Success         bool   `json:"success"`
+	Message         string `json:"message"`
 }
 
 func getCurrentUser(c echo.Context) (*models.User, error) {
@@ -175,6 +198,124 @@ func checkEvidence(db *gorm.DB, quoteID uuid.UUID, evidenceIDs []uint) (bool, st
 
 func generateQuoteNo() string {
 	return fmt.Sprintf("Q%s%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:8]))
+}
+
+func getFirstUserByRole(db *gorm.DB, role models.UserRole) *uint {
+	var user models.User
+	if err := db.Where("role = ?", role).First(&user).Error; err != nil {
+		return nil
+	}
+	return &user.ID
+}
+
+func resolveCurrentHandler(tx *gorm.DB, from, to models.QuoteStatus, quote *models.RepairQuote) *uint {
+	switch to {
+	case models.StatusPendingReview:
+		if from == models.StatusReturned {
+			handlerID := quote.CreatedBy
+			return &handlerID
+		}
+		return getFirstUserByRole(tx, models.RoleAuditor)
+	case models.StatusReturned:
+		handlerID := quote.CreatedBy
+		return &handlerID
+	case models.StatusAudited:
+		return getFirstUserByRole(tx, models.RoleReviewer)
+	case models.StatusCompleted:
+		return quote.CurrentHandler
+	case models.StatusArchived:
+		return nil
+	}
+	return quote.CurrentHandler
+}
+
+func processTransition(tx *gorm.DB, quote *models.RepairQuote, req *TransitionRequest, user *models.User) error {
+	if quote.Version != req.Version {
+		return fmt.Errorf("version mismatch")
+	}
+
+	if quote.CurrentHandler != nil && *quote.CurrentHandler != user.ID && user.Role != models.RoleManager {
+		return fmt.Errorf("current_handler mismatch: you are not the current handler")
+	}
+
+	if quote.Status == req.ToStatus {
+		return fmt.Errorf("duplicate submission: status unchanged")
+	}
+
+	if !hasPermissionForTransition(user, quote.Status, req.ToStatus) {
+		return fmt.Errorf("permission denied for this transition")
+	}
+
+	if !isValidTransition(quote.Status, req.ToStatus) {
+		return fmt.Errorf("invalid status transition from %s to %s", quote.Status, req.ToStatus)
+	}
+
+	needsEvidence := req.ToStatus == models.StatusAudited ||
+		req.ToStatus == models.StatusCompleted ||
+		req.ToStatus == models.StatusArchived
+
+	var evidenceCheckResult string
+	if needsEvidence {
+		ok, msg := checkEvidence(tx, quote.ID, req.EvidenceIDs)
+		if !ok {
+			evidenceCheckResult = "missing: " + msg
+			return fmt.Errorf("%s", msg)
+		}
+		evidenceCheckResult = "all evidence verified"
+		quote.EvidenceChecked = true
+	}
+
+	if req.ToStatus == models.StatusAudited {
+		if quote.ActualAmount == nil {
+			return fmt.Errorf("actual_amount is required")
+		}
+		if quote.EstimatedAmount != *quote.ActualAmount {
+			return fmt.Errorf("estimated_amount and actual_amount must be the same to proceed")
+		}
+	}
+
+	if req.ToStatus == models.StatusReturned && req.ReturnOpinion == "" {
+		return fmt.Errorf("return_opinion is required when returning")
+	}
+
+	if quote.Status == models.StatusReturned && req.ToStatus == models.StatusPendingReview && req.SupplementReason == "" {
+		return fmt.Errorf("supplement_reason is required when resubmitting")
+	}
+
+	var previousHandlerResult string
+	if quote.Handler != nil {
+		previousHandlerResult = fmt.Sprintf("处理人: %s, 结果: %s", quote.Handler.Name, req.Remark)
+	}
+
+	fromStatus := quote.Status
+	quote.Status = req.ToStatus
+	quote.Version++
+	quote.NeedSupplement = req.ToStatus == models.StatusReturned
+	quote.CurrentHandler = resolveCurrentHandler(tx, fromStatus, req.ToStatus, quote)
+
+	record := models.ProcessingRecord{
+		QuoteID:               quote.ID,
+		OperatorID:            user.ID,
+		OperatorName:          user.Name,
+		OperatorRole:          user.Role,
+		FromStatus:            fromStatus,
+		ToStatus:              req.ToStatus,
+		Action:                "transition",
+		Remark:                req.Remark,
+		SupplementReason:      req.SupplementReason,
+		ReturnOpinion:         req.ReturnOpinion,
+		PreviousHandlerResult: previousHandlerResult,
+		EvidenceCheckResult:   evidenceCheckResult,
+	}
+	if err := tx.Create(&record).Error; err != nil {
+		return err
+	}
+
+	if err := tx.Save(quote).Error; err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func ListQuotes(c echo.Context) error {
@@ -364,77 +505,6 @@ func UpdateQuote(c echo.Context) error {
 	return successResponse(c, quote)
 }
 
-func processTransition(tx *gorm.DB, quote *models.RepairQuote, req *TransitionRequest, user *models.User) error {
-	if quote.Version != req.Version {
-		return fmt.Errorf("version mismatch")
-	}
-
-	if !hasPermissionForTransition(user, quote.Status, req.ToStatus) {
-		return fmt.Errorf("permission denied for this transition")
-	}
-
-	if !isValidTransition(quote.Status, req.ToStatus) {
-		return fmt.Errorf("invalid status transition from %s to %s", quote.Status, req.ToStatus)
-	}
-
-	if req.ToStatus != models.StatusReturned && req.ToStatus != models.StatusPendingReview {
-		if req.ToStatus == models.StatusAudited {
-			ok, msg := checkEvidence(tx, quote.ID, req.EvidenceIDs)
-			if !ok {
-				return fmt.Errorf("%s", msg)
-			}
-			if quote.ActualAmount == nil {
-				return fmt.Errorf("actual_amount is required")
-			}
-			if quote.EstimatedAmount != *quote.ActualAmount {
-				return fmt.Errorf("estimated_amount and actual_amount must be the same to proceed")
-			}
-			quote.EvidenceChecked = true
-		}
-	}
-
-	if req.ToStatus == models.StatusReturned && req.ReturnOpinion == "" {
-		return fmt.Errorf("return_opinion is required when returning")
-	}
-
-	if req.ToStatus == models.StatusPendingReview && quote.Status == models.StatusReturned && req.SupplementReason == "" {
-		return fmt.Errorf("supplement_reason is required when resubmitting")
-	}
-
-	var previousHandlerResult string
-	if quote.Handler != nil {
-		previousHandlerResult = fmt.Sprintf("处理人: %s, 结果: %s", quote.Handler.Name, req.Remark)
-	}
-
-	fromStatus := quote.Status
-	quote.Status = req.ToStatus
-	quote.Version++
-	quote.NeedSupplement = req.ToStatus == models.StatusReturned
-
-	record := models.ProcessingRecord{
-		QuoteID:               quote.ID,
-		OperatorID:            user.ID,
-		OperatorName:          user.Name,
-		OperatorRole:          user.Role,
-		FromStatus:            fromStatus,
-		ToStatus:              req.ToStatus,
-		Action:                "transition",
-		Remark:                req.Remark,
-		SupplementReason:      req.SupplementReason,
-		ReturnOpinion:         req.ReturnOpinion,
-		PreviousHandlerResult: previousHandlerResult,
-	}
-	if err := tx.Create(&record).Error; err != nil {
-		return err
-	}
-
-	if err := tx.Save(quote).Error; err != nil {
-		return err
-	}
-
-	return nil
-}
-
 func TransitionQuote(c echo.Context) error {
 	user, err := getCurrentUser(c)
 	if err != nil {
@@ -460,7 +530,7 @@ func TransitionQuote(c echo.Context) error {
 	}()
 
 	var quote models.RepairQuote
-	if err := tx.First(&quote, id).Error; err != nil {
+	if err := tx.Preload("Handler").First(&quote, id).Error; err != nil {
 		tx.Rollback()
 		return errorResponse(c, http.StatusNotFound, "quote not found")
 	}
@@ -485,16 +555,16 @@ func BatchTransitionQuotes(c echo.Context) error {
 		return errorResponse(c, http.StatusBadRequest, "invalid request body")
 	}
 
-	if len(req.QuoteIDs) == 0 {
-		return errorResponse(c, http.StatusBadRequest, "quote_ids is required")
+	if len(req.Items) == 0 {
+		return errorResponse(c, http.StatusBadRequest, "items is required")
 	}
 
-	results := make([]BatchTransitionResult, 0, len(req.QuoteIDs))
+	results := make([]BatchTransitionResult, 0, len(req.Items))
 
-	for _, qidStr := range req.QuoteIDs {
-		result := BatchTransitionResult{QuoteID: qidStr, Success: false}
+	for _, item := range req.Items {
+		result := BatchTransitionResult{QuoteID: item.QuoteID, Success: false}
 
-		id, err := uuid.Parse(qidStr)
+		id, err := uuid.Parse(item.QuoteID)
 		if err != nil {
 			result.Message = "invalid quote id"
 			results = append(results, result)
@@ -512,7 +582,7 @@ func BatchTransitionQuotes(c echo.Context) error {
 			}()
 
 			var quote models.RepairQuote
-			if err := tx.First(&quote, id).Error; err != nil {
+			if err := tx.Preload("Handler").First(&quote, id).Error; err != nil {
 				tx.Rollback()
 				result.Message = "quote not found"
 				results = append(results, result)
@@ -524,7 +594,8 @@ func BatchTransitionQuotes(c echo.Context) error {
 				Remark:           req.Remark,
 				SupplementReason: req.SupplementReason,
 				ReturnOpinion:    req.ReturnOpinion,
-				Version:          quote.Version,
+				Version:          item.Version,
+				EvidenceIDs:      item.EvidenceIDs,
 			}
 
 			if err := processTransition(tx, &quote, &transReq, user); err != nil {
@@ -533,6 +604,14 @@ func BatchTransitionQuotes(c echo.Context) error {
 				results = append(results, result)
 				return
 			}
+
+			auditNote := models.AuditNote{
+				QuoteID:      quote.ID,
+				OperatorID:   user.ID,
+				OperatorName: user.Name,
+				Content:      fmt.Sprintf("批量操作: %s, 备注: %s", req.ToStatus, req.Remark),
+			}
+			tx.Create(&auditNote)
 
 			tx.Commit()
 			result.Success = true
@@ -684,18 +763,20 @@ func ImportQuotes(c echo.Context) error {
 
 	batchNo := fmt.Sprintf("IMP%s%s", time.Now().Format("20060102150405"), strings.ToUpper(uuid.New().String()[:4]))
 
+	source := req.Source
+	if source == "" {
+		source = "manual"
+	}
+
 	batch := models.ImportBatch{
 		BatchNo:      batchNo,
 		FileName:     req.FileName,
-		TotalCount:   req.TotalCount,
+		TotalCount:   len(req.Items),
 		SuccessCount: 0,
 		FailCount:    0,
 		ImportedBy:   user.ID,
 		ImportedAt:   time.Now(),
-		Source:       req.Source,
-	}
-	if batch.Source == "" {
-		batch.Source = "manual"
+		Source:       source,
 	}
 
 	tx := database.DB.Begin()
@@ -704,36 +785,69 @@ func ImportQuotes(c echo.Context) error {
 		return errorResponse(c, http.StatusInternalServerError, "failed to create import batch")
 	}
 
-	mockCount := 0
-	if req.TotalCount > 0 {
-		mockCount = req.TotalCount
-		if mockCount > 3 {
-			mockCount = 3
-		}
-	}
-
+	itemResults := make([]ImportItemResult, 0, len(req.Items))
 	successCount := 0
-	for i := 0; i < mockCount; i++ {
+	failCount := 0
+
+	for i, item := range req.Items {
+		itemResult := ImportItemResult{
+			Index:           i,
+			OfflineLedgerNo: item.OfflineLedgerNo,
+			Success:         false,
+		}
+
+		if item.OfflineLedgerNo != "" {
+			var existingQuote models.RepairQuote
+			if err := tx.Where("offline_ledger_no = ?", item.OfflineLedgerNo).First(&existingQuote).Error; err == nil {
+				if existingQuote.DataSource == "online" {
+					itemResult.Message = fmt.Sprintf("online/offline conflict: ledger %s already exists online", item.OfflineLedgerNo)
+				} else {
+					itemResult.Message = fmt.Sprintf("overwrite blocked: ledger %s already imported", item.OfflineLedgerNo)
+				}
+				itemResults = append(itemResults, itemResult)
+				failCount++
+				continue
+			}
+		}
+
+		if item.CustomerName == "" {
+			itemResult.Message = "customer_name is required"
+			itemResults = append(itemResults, itemResult)
+			failCount++
+			continue
+		}
+
+		offlineLedgerNo := item.OfflineLedgerNo
 		quote := models.RepairQuote{
 			ID:              uuid.New(),
 			QuoteNo:         generateQuoteNo(),
-			CustomerName:    fmt.Sprintf("导入客户%d", i+1),
-			Phone:           fmt.Sprintf("138%08d", i+1),
-			DeviceType:      "手机",
-			DeviceModel:     fmt.Sprintf("Model-%d", i+1),
-			FaultDesc:       "导入数据",
-			EstimatedAmount: float64((i + 1) * 100),
+			CustomerName:    item.CustomerName,
+			Phone:           item.Phone,
+			DeviceType:      item.DeviceType,
+			DeviceModel:     item.DeviceModel,
+			FaultDesc:       item.FaultDesc,
+			EstimatedAmount: item.EstimatedAmount,
 			Status:          models.StatusPendingReview,
 			Version:         1,
 			CreatedBy:       user.ID,
 			ImportBatchNo:   &batchNo,
 			DataSource:      "import",
 		}
+		if offlineLedgerNo != "" {
+			quote.OfflineLedgerNo = &offlineLedgerNo
+		}
+
 		if err := tx.Create(&quote).Error; err != nil {
+			itemResult.Message = "failed to create quote"
+			itemResults = append(itemResults, itemResult)
+			failCount++
 			continue
 		}
-		successCount++
 
+		remark := fmt.Sprintf("导入来源: %s", source)
+		if offlineLedgerNo != "" {
+			remark += fmt.Sprintf(", 离线台账号: %s", offlineLedgerNo)
+		}
 		record := models.ProcessingRecord{
 			QuoteID:      quote.ID,
 			OperatorID:   user.ID,
@@ -742,13 +856,18 @@ func ImportQuotes(c echo.Context) error {
 			FromStatus:   "",
 			ToStatus:     models.StatusPendingReview,
 			Action:       "import",
-			Remark:       "批量导入",
+			Remark:       remark,
 		}
 		tx.Create(&record)
+
+		itemResult.Success = true
+		itemResult.Message = "success"
+		itemResults = append(itemResults, itemResult)
+		successCount++
 	}
 
 	batch.SuccessCount = successCount
-	batch.FailCount = mockCount - successCount
+	batch.FailCount = failCount
 	if err := tx.Save(&batch).Error; err != nil {
 		tx.Rollback()
 		return errorResponse(c, http.StatusInternalServerError, "failed to update batch")
@@ -758,6 +877,8 @@ func ImportQuotes(c echo.Context) error {
 
 	return successResponse(c, map[string]interface{}{
 		"batch":         batch,
-		"imported_count": successCount,
+		"success_count": successCount,
+		"fail_count":    failCount,
+		"results":       itemResults,
 	})
 }

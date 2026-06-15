@@ -30,7 +30,7 @@ interface AuthState {
   isAuthenticated: () => boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>
-  switchRole: (role: UserRole) => void
+  switchAccount: (username: string, password: string) => Promise<void>
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -86,11 +86,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     get().clearAuth()
   },
 
-  switchRole: (role: UserRole) => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('role', role)
-    }
-    set({ role })
+  switchAccount: async (username: string, password: string) => {
+    get().clearAuth()
+    const response = await authApi.login(username, password)
+    const { token, user } = response.data.data
+    get().setAuth(token, user, user.role)
   },
 }))
 

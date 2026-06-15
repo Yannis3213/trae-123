@@ -174,8 +174,14 @@ export interface TransitionRequest {
   version: number
 }
 
+export interface BatchItemInput {
+  quote_id: string
+  version: number
+  evidence_ids: number[]
+}
+
 export interface BatchTransitionRequest {
-  quote_ids: string[]
+  items: BatchItemInput[]
   to_status: QuoteStatus
   remark?: string
   supplement_reason?: string
@@ -184,6 +190,29 @@ export interface BatchTransitionRequest {
 
 export interface BatchTransitionResult {
   quote_id: string
+  success: boolean
+  message: string
+}
+
+export interface ImportQuoteItem {
+  customer_name: string
+  phone: string
+  device_type: string
+  device_model: string
+  fault_desc: string
+  estimated_amount: number
+  offline_ledger_no: string
+}
+
+export interface ImportRequest {
+  file_name: string
+  source: string
+  items: ImportQuoteItem[]
+}
+
+export interface ImportItemResult {
+  index: number
+  offline_ledger_no: string
   success: boolean
   message: string
 }

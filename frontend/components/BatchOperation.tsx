@@ -4,33 +4,41 @@ import { useState } from 'react'
 import { CheckSquare, Send, FileCheck, Archive, Loader2 } from 'lucide-react'
 import { useAuthStore } from '@/lib/auth'
 import { quotesApi } from '@/lib/api'
-import type { UserRole, QuoteStatus } from '@/types'
+import type { UserRole, QuoteStatus, RepairQuote, BatchItemInput } from '@/types'
 
 interface BatchOperationProps {
-  selectedIds: string[]
+  selectedQuotes: RepairQuote[]
   onClearSelection: () => void
   onSuccess: () => void
 }
 
-export default function BatchOperation({ selectedIds, onClearSelection, onSuccess }: BatchOperationProps) {
+export default function BatchOperation({ selectedQuotes, onClearSelection, onSuccess }: BatchOperationProps) {
   const { role } = useAuthStore()
   const [loading, setLoading] = useState<string | null>(null)
   const [resultMessage, setResultMessage] = useState<string | null>(null)
 
-  if (selectedIds.length === 0) return null
+  if (selectedQuotes.length === 0) return null
 
   const canSubmit = role === 'registrar' || role === 'manager'
   const canAudit = role === 'auditor' || role === 'manager'
   const canArchive = role === 'reviewer' || role === 'manager'
+
+  const buildItems = (): BatchItemInput[] => {
+    return selectedQuotes.map((q) => ({
+      quote_id: q.id,
+      version: q.version,
+      evidence_ids: (q.attachments || []).map((a) => a.id),
+    }))
+  }
 
   const handleBatchTransition = async (action: 'submit' | 'audit' | 'archive', to_status: QuoteStatus, actionName: string) => {
     setLoading(action)
     setResultMessage(null)
     try {
       const response = await quotesApi.batchTransition({
-        quote_ids: selectedIds,
+        items: buildItems(),
         to_status,
-        remark: '批量操作',
+        remark: `批量${actionName}`,
       })
       const { success_count, fail_count, results } = response.data.data
       const successIds = results.filter((r) => r.success).map((r) => r.quote_id)
@@ -72,7 +80,7 @@ export default function BatchOperation({ selectedIds, onClearSelection, onSucces
         <div className="flex items-center gap-2">
           <CheckSquare className="w-5 h-5 text-blue-600" />
           <span className="text-sm font-medium text-gray-700">
-            已选择 <span className="text-blue-600">{selectedIds.length}</span> 项
+            已选择 <span className="text-blue-600">{selectedQuotes.length}</span> 项
           </span>
           <button
             onClick={onClearSelection}

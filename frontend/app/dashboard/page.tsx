@@ -269,9 +269,10 @@ export default function DashboardPage() {
           </div>
 
           <BatchOperation
-            selectedIds={Array.from(selectedIds)}
+            selectedQuotes={quotes.filter((q) => selectedIds.has(q.id))}
             onClearSelection={handleClearSelection}
             onSuccess={() => {
+              setSelectedIds(new Set())
               fetchQuotes()
               fetchStats()
             }}
