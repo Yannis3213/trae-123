@@ -8,12 +8,38 @@ import type {
 
 const API_BASE = "/api";
 
+let currentRole: string = "pond_manager";
+
+export function setRole(role: string) {
+  currentRole = role;
+  try {
+    localStorage.setItem("feeding_role", role);
+  } catch {}
+}
+
+export function getRole(): string {
+  try {
+    const stored = localStorage.getItem("feeding_role");
+    if (stored) currentRole = stored;
+  } catch {}
+  return currentRole;
+}
+
+export function initRole() {
+  try {
+    const stored = localStorage.getItem("feeding_role");
+    if (stored) currentRole = stored;
+  } catch {}
+}
+
 async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
+  const role = getRole();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Role": role,
+  };
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...options?.headers,
-    },
+    headers,
     ...options,
   });
   if (!res.ok) {
@@ -29,6 +55,10 @@ async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
 
 export async function getCurrentUser(): Promise<UserInfo> {
   return fetchApi<UserInfo>("/me");
+}
+
+export async function getRoles(): Promise<Array<{ role: string; label: string; username: string }>> {
+  return fetchApi("/roles");
 }
 
 export async function getRecords(status?: string, category?: string): Promise<FeedingRecordList> {

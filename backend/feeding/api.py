@@ -47,41 +47,48 @@ ROLE_USER_MAP = {
     "base_director": "wangchang",
 }
 
-VALID_TRANSITIONS = {
+VALID_SUBMIT = {
     FeedingRecord.STATUS_DRAFT: {
         "next_status": FeedingRecord.STATUS_PENDING_REVIEW,
         "allowed_role": FeedingRecord.ROLE_POND_MANAGER,
         "next_handler_role": FeedingRecord.ROLE_WATER_ENGINEER,
+        "label": "塘口管理员提交处理",
     },
     FeedingRecord.STATUS_PENDING_REVIEW: {
         "next_status": FeedingRecord.STATUS_ARCHIVED,
         "allowed_role": FeedingRecord.ROLE_WATER_ENGINEER,
         "next_handler_role": FeedingRecord.ROLE_BASE_DIRECTOR,
+        "label": "水质工程师复核通过",
     },
 }
 
-VALID_RETURN_TRANSITIONS = {
+VALID_RETURN = {
     FeedingRecord.STATUS_PENDING_REVIEW: {
         "return_status": FeedingRecord.STATUS_DRAFT,
         "allowed_role": FeedingRecord.ROLE_WATER_ENGINEER,
         "next_handler_role": FeedingRecord.ROLE_POND_MANAGER,
+        "label": "水质工程师退回补正",
     },
 }
 
+VALID_ARCHIVE_CONFIRM = {
+    "allowed_role": FeedingRecord.ROLE_BASE_DIRECTOR,
+    "label": "基地负责人终审确认",
+}
 
-def _get_role(user: User) -> str:
-    profile = getattr(user, "feeding_role", None)
-    if profile:
-        return profile
-    for role, username in ROLE_USER_MAP.items():
-        if user.username == username:
-            return role
-    return "pond_manager"
+
+def _resolve_role(request: HttpRequest) -> tuple[str, User]:
+    role = request.headers.get("X-Role", "")
+    if role not in ROLE_MAP:
+        role = "pond_manager"
+    username = ROLE_USER_MAP.get(role, "zhangwei")
+    user, _ = User.objects.get_or_create(username=username, defaults={"first_name": ROLE_MAP.get(role, "")})
+    return role, user
 
 
 def _enrich_record(record: FeedingRecord) -> dict:
     transitions = []
-    for t in record.transitions.all():
+    for t in record.transitions.all().order_by("created_at"):
         transitions.append({
             "id": t.id,
             "from_status": t.from_status,
@@ -104,7 +111,7 @@ def _enrich_record(record: FeedingRecord) -> dict:
         })
 
     audit_notes = []
-    for n in record.audit_notes.all():
+    for n in record.audit_notes.all().order_by("created_at"):
         audit_notes.append({
             "id": n.id,
             "role": n.role,
@@ -142,51 +149,49 @@ def _enrich_record(record: FeedingRecord) -> dict:
     }
 
 
-def _check_permission(record: FeedingRecord, user: User, action: str) -> tuple[bool, str, str]:
-    role = _get_role(user)
-    transition_config = VALID_TRANSITIONS.get(record.status)
+def _check_submit(record: FeedingRecord, role: str) -> tuple[bool, str, str]:
+    config = VALID_SUBMIT.get(record.status)
+    if not config:
+        return False, "INVALID_STATUS", f"当前状态[{STATUS_MAP.get(record.status, record.status)}]不允许提交处理"
+    if role != config["allowed_role"]:
+        return False, "ROLE_MISMATCH", f"当前角色[{ROLE_MAP.get(role, role)}]无权处理此状态[{STATUS_MAP.get(record.status, record.status)}]的记录，需要[{ROLE_MAP.get(config['allowed_role'], config['allowed_role'])}]"
+    if record.status == FeedingRecord.STATUS_DRAFT:
+        if not record.attachments.exists():
+            return False, "MISSING_ATTACHMENT", "草稿状态提交时必须上传至少一个附件"
+    return True, "", ""
 
-    if action == "submit":
-        if not transition_config:
-            return False, "INVALID_STATUS", f"当前状态[{STATUS_MAP.get(record.status, record.status)}]不允许提交处理"
-        if role != transition_config["allowed_role"]:
-            return False, "ROLE_MISMATCH", f"当前角色[{ROLE_MAP.get(role, role)}]无权处理此状态[{STATUS_MAP.get(record.status, record.status)}]的记录，需要[{ROLE_MAP.get(transition_config['allowed_role'], transition_config['allowed_role'])}]"
-        if record.status == FeedingRecord.STATUS_DRAFT:
-            has_attachment = record.attachments.exists()
-            if not has_attachment:
-                return False, "MISSING_ATTACHMENT", "草稿状态提交时必须上传至少一个附件"
-        return True, "", ""
 
-    elif action == "return":
-        return_config = VALID_RETURN_TRANSITIONS.get(record.status)
-        if not return_config:
-            return False, "INVALID_STATUS", f"当前状态[{STATUS_MAP.get(record.status, record.status)}]不允许退回"
-        if role != return_config["allowed_role"]:
-            return False, "ROLE_MISMATCH", f"当前角色[{ROLE_MAP.get(role, role)}]无权退回此状态[{STATUS_MAP.get(record.status, record.status)}]的记录"
-        return True, "", ""
+def _check_return(record: FeedingRecord, role: str) -> tuple[bool, str, str]:
+    config = VALID_RETURN.get(record.status)
+    if not config:
+        return False, "INVALID_STATUS", f"当前状态[{STATUS_MAP.get(record.status, record.status)}]不允许退回"
+    if role != config["allowed_role"]:
+        return False, "ROLE_MISMATCH", f"当前角色[{ROLE_MAP.get(role, role)}]无权退回此状态[{STATUS_MAP.get(record.status, record.status)}]的记录，需要[{ROLE_MAP.get(config['allowed_role'], config['allowed_role'])}]"
+    return True, "", ""
 
-    elif action == "archive_confirm":
-        if record.status != FeedingRecord.STATUS_ARCHIVED:
-            return False, "INVALID_STATUS", "只有已归档状态可以确认"
-        if role != FeedingRecord.ROLE_BASE_DIRECTOR:
-            return False, "ROLE_MISMATCH", "只有基地负责人可以确认归档"
-        return True, "", ""
 
-    return False, "UNKNOWN_ACTION", f"未知操作: {action}"
+def _check_archive_confirm(record: FeedingRecord, role: str) -> tuple[bool, str, str]:
+    if record.status != FeedingRecord.STATUS_ARCHIVED:
+        return False, "INVALID_STATUS", f"当前状态[{STATUS_MAP.get(record.status, record.status)}]不是已归档，无法终审确认"
+    if role != VALID_ARCHIVE_CONFIRM["allowed_role"]:
+        return False, "ROLE_MISMATCH", f"当前角色[{ROLE_MAP.get(role, role)}]无权终审确认，需要[{ROLE_MAP.get(VALID_ARCHIVE_CONFIRM['allowed_role'], VALID_ARCHIVE_CONFIRM['allowed_role'])}]"
+    return True, "", ""
 
 
 @api.get("/me", response=UserInfo)
 def get_current_user(request: HttpRequest):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="zhangwei").first()
-    role = _get_role(user)
+    role, user = _resolve_role(request)
     return UserInfo(
         id=user.id,
         username=user.username,
         role=role,
         role_display=ROLE_MAP.get(role, role),
     )
+
+
+@api.get("/roles", response=list[dict])
+def list_roles(request: HttpRequest):
+    return [{"role": r, "label": l, "username": ROLE_USER_MAP[r]} for r, l in ROLE_MAP.items()]
 
 
 @api.get("/records", response=FeedingRecordListOut)
@@ -196,7 +201,7 @@ def list_records(request: HttpRequest, status: Optional[str] = None, category: O
         qs = qs.filter(status=status)
     if category:
         qs = qs.filter(category=category)
-    records = [r for r in qs.prefetch_related("attachments", "transitions", "audit_notes", "current_handler", "created_by")]
+    records = list(qs.prefetch_related("attachments", "transitions", "audit_notes", "current_handler", "created_by"))
     items = [_enrich_record(r) for r in records]
     return FeedingRecordListOut(
         items=items,
@@ -214,10 +219,7 @@ def get_record(request: HttpRequest, record_id: int):
 
 @api.post("/records", response=FeedingRecordOut)
 def create_record(request: HttpRequest, payload: FeedingRecordIn):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="zhangwei").first()
-    role = _get_role(user)
+    role, user = _resolve_role(request)
     record = FeedingRecord.objects.create(
         pond_name=payload.pond_name,
         feeding_date=payload.feeding_date,
@@ -238,18 +240,11 @@ def create_record(request: HttpRequest, payload: FeedingRecordIn):
 
 @api.put("/records/{record_id}", response=FeedingRecordOut)
 def update_record(request: HttpRequest, record_id: int, payload: FeedingRecordUpdate):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="zhangwei").first()
+    role, user = _resolve_role(request)
     record = get_object_or_404(FeedingRecord, pk=record_id)
-    role = _get_role(user)
 
     if record.status != FeedingRecord.STATUS_DRAFT:
-        allowed = False
-        if record.status == FeedingRecord.STATUS_PENDING_REVIEW and record.category == FeedingRecord.CATEGORY_RETURNED:
-            if role == FeedingRecord.ROLE_POND_MANAGER:
-                allowed = True
-        if not allowed:
+        if not (record.status == FeedingRecord.STATUS_DRAFT and record.category == FeedingRecord.CATEGORY_RETURNED and role == FeedingRecord.ROLE_POND_MANAGER):
             return _enrich_record(record)
 
     update_data = payload.dict(exclude_unset=True)
@@ -257,30 +252,35 @@ def update_record(request: HttpRequest, record_id: int, payload: FeedingRecordUp
         setattr(record, key, value)
     record.version += 1
     record.save()
+
+    AuditNote.objects.create(
+        record=record,
+        role=role,
+        author=user,
+        content=f"[补正修改] 字段: {', '.join(update_data.keys())}",
+    )
+
     return _enrich_record(record)
 
 
 @api.post("/records/{record_id}/submit", response=TransitionResult)
 def submit_record(request: HttpRequest, record_id: int, payload: TransitionRequest):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="zhangwei").first()
+    role, user = _resolve_role(request)
     record = get_object_or_404(FeedingRecord, pk=record_id)
-    role = _get_role(user)
 
-    ok, error_code, error_msg = _check_permission(record, user, "submit")
+    ok, error_code, error_msg = _check_submit(record, role)
     if not ok:
         AuditNote.objects.create(
             record=record,
             role=role,
             author=user,
-            content=f"[权限校验失败] {error_msg}",
+            content=f"[权限校验失败·提交] {error_msg}",
         )
         return TransitionResult(success=False, error=error_msg, error_code=error_code)
 
-    transition_config = VALID_TRANSITIONS[record.status]
+    config = VALID_SUBMIT[record.status]
     old_status = record.status
-    new_status = transition_config["next_status"]
+    new_status = config["next_status"]
 
     StateTransition.objects.create(
         record=record,
@@ -288,12 +288,12 @@ def submit_record(request: HttpRequest, record_id: int, payload: TransitionReque
         to_status=new_status,
         handler_role=role,
         handler=user,
-        note=payload.note,
+        note=payload.note or config["label"],
     )
 
     record.status = new_status
-    record.current_handler_role = transition_config["next_handler_role"]
-    next_user = User.objects.filter(username=ROLE_USER_MAP.get(transition_config["next_handler_role"], "")).first()
+    record.current_handler_role = config["next_handler_role"]
+    next_user = User.objects.filter(username=ROLE_USER_MAP.get(config["next_handler_role"], "")).first()
     record.current_handler = next_user
     record.version += 1
     record.save()
@@ -303,7 +303,7 @@ def submit_record(request: HttpRequest, record_id: int, payload: TransitionReque
             record=record,
             role=role,
             author=user,
-            content=payload.note,
+            content=f"[{config['label']}] {payload.note}",
         )
 
     return TransitionResult(success=True, record=_enrich_record(record))
@@ -311,25 +311,25 @@ def submit_record(request: HttpRequest, record_id: int, payload: TransitionReque
 
 @api.post("/records/{record_id}/return", response=TransitionResult)
 def return_record(request: HttpRequest, record_id: int, payload: TransitionRequest):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="lishui").first()
+    role, user = _resolve_role(request)
     record = get_object_or_404(FeedingRecord, pk=record_id)
-    role = _get_role(user)
 
-    ok, error_code, error_msg = _check_permission(record, user, "return")
+    ok, error_code, error_msg = _check_return(record, role)
     if not ok:
         AuditNote.objects.create(
             record=record,
             role=role,
             author=user,
-            content=f"[退回校验失败] {error_msg}",
+            content=f"[权限校验失败·退回] {error_msg}",
         )
         return TransitionResult(success=False, error=error_msg, error_code=error_code)
 
-    return_config = VALID_RETURN_TRANSITIONS[record.status]
+    if not payload.note or not payload.note.strip():
+        return TransitionResult(success=False, error="退回补正必须填写原因", error_code="MISSING_REASON")
+
+    config = VALID_RETURN[record.status]
     old_status = record.status
-    new_status = return_config["return_status"]
+    new_status = config["return_status"]
 
     StateTransition.objects.create(
         record=record,
@@ -342,8 +342,8 @@ def return_record(request: HttpRequest, record_id: int, payload: TransitionReque
 
     record.status = new_status
     record.category = FeedingRecord.CATEGORY_RETURNED
-    record.current_handler_role = return_config["next_handler_role"]
-    next_user = User.objects.filter(username=ROLE_USER_MAP.get(return_config["next_handler_role"], "")).first()
+    record.current_handler_role = config["next_handler_role"]
+    next_user = User.objects.filter(username=ROLE_USER_MAP.get(config["next_handler_role"], "")).first()
     record.current_handler = next_user
     record.version += 1
     record.save()
@@ -360,22 +360,35 @@ def return_record(request: HttpRequest, record_id: int, payload: TransitionReque
 
 @api.post("/records/{record_id}/archive-confirm", response=TransitionResult)
 def archive_confirm(request: HttpRequest, record_id: int, payload: TransitionRequest):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="wangchang").first()
+    role, user = _resolve_role(request)
     record = get_object_or_404(FeedingRecord, pk=record_id)
-    role = _get_role(user)
 
-    ok, error_code, error_msg = _check_permission(record, user, "archive_confirm")
+    ok, error_code, error_msg = _check_archive_confirm(record, role)
     if not ok:
+        AuditNote.objects.create(
+            record=record,
+            role=role,
+            author=user,
+            content=f"[权限校验失败·终审] {error_msg}",
+        )
         return TransitionResult(success=False, error=error_msg, error_code=error_code)
+
+    StateTransition.objects.create(
+        record=record,
+        from_status=record.status,
+        to_status=record.status,
+        handler_role=role,
+        handler=user,
+        note=f"[基地负责人终审确认] {payload.note}" if payload.note else "[基地负责人终审确认]",
+    )
 
     AuditNote.objects.create(
         record=record,
         role=role,
         author=user,
-        content=f"[基地负责人确认归档] {payload.note}",
+        content=f"[基地负责人终审确认] {payload.note}" if payload.note else "[基地负责人终审确认] 确认归档完成",
     )
+
     record.version += 1
     record.save()
 
@@ -384,9 +397,7 @@ def archive_confirm(request: HttpRequest, record_id: int, payload: TransitionReq
 
 @api.post("/records/{record_id}/attachments", response=AttachmentOut)
 def add_attachment(request: HttpRequest, record_id: int, payload: AttachmentIn):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="zhangwei").first()
+    role, user = _resolve_role(request)
     record = get_object_or_404(FeedingRecord, pk=record_id)
     attachment = FeedingAttachment.objects.create(
         record=record,
@@ -394,6 +405,12 @@ def add_attachment(request: HttpRequest, record_id: int, payload: AttachmentIn):
         file_type=payload.file_type,
         file_content=payload.file_content,
         uploaded_by=user,
+    )
+    AuditNote.objects.create(
+        record=record,
+        role=role,
+        author=user,
+        content=f"[上传附件] {payload.file_name}",
     )
     return {
         "id": attachment.id,
@@ -406,11 +423,8 @@ def add_attachment(request: HttpRequest, record_id: int, payload: AttachmentIn):
 
 @api.post("/records/{record_id}/audit-notes", response=AuditNoteOut)
 def add_audit_note(request: HttpRequest, record_id: int, payload: AuditNoteIn):
-    user = request.user
-    if not user.is_authenticated:
-        user = User.objects.filter(username="zhangwei").first()
+    role, user = _resolve_role(request)
     record = get_object_or_404(FeedingRecord, pk=record_id)
-    role = _get_role(user)
     note = AuditNote.objects.create(
         record=record,
         role=role,
@@ -430,152 +444,86 @@ def add_audit_note(request: HttpRequest, record_id: int, payload: AuditNoteIn):
 @api.get("/seed", response=dict)
 def seed_data(request: HttpRequest):
     users_created = []
-    for username, role in ROLE_USER_MAP.items():
+    for username, role_key in ROLE_USER_MAP.items():
         user, created = User.objects.get_or_create(
             username=username,
-            defaults={"first_name": ROLE_MAP.get(role, username)},
+            defaults={"first_name": ROLE_MAP.get(role_key, username)},
         )
         if created:
             user.set_password("admin123")
             user.save()
-        users_created.append({"username": username, "role": role, "created": created})
+        users_created.append({"username": username, "role": role_key, "created": created})
 
     if FeedingRecord.objects.count() > 0:
         return {"message": "数据已存在，跳过种子", "users": users_created}
 
-    pond_manager = User.objects.get(username="zhangwei")
-    water_engineer = User.objects.get(username="lishui")
-    base_director = User.objects.get(username="wangchang")
+    pm = User.objects.get(username="zhangwei")
+    we = User.objects.get(username="lishui")
+    bd = User.objects.get(username="wangchang")
 
-    seed_records = [
-        {
-            "pond_name": "1号塘",
-            "feeding_date": "2026-06-15",
-            "feed_type": "配合饲料A",
-            "feed_quantity": 150.00,
-            "category": "smooth",
-            "status": "draft",
-            "current_handler_role": "pond_manager",
-            "current_handler": pond_manager,
-            "is_urgent": False,
-            "is_overdue": False,
-            "feeding_plan_summary": "按计划投喂配合饲料A，总量150kg",
-            "execution_summary": "实际投喂完成率100%",
-            "material_summary": "用料核算：150kg配合饲料A，成本约4500元",
-            "created_by": pond_manager,
-        },
-        {
-            "pond_name": "2号塘",
-            "feeding_date": "2026-06-14",
-            "feed_type": "配合饲料B",
-            "feed_quantity": 200.00,
-            "category": "shortage",
-            "status": "pending_review",
-            "current_handler_role": "water_engineer",
-            "current_handler": water_engineer,
-            "is_urgent": True,
-            "is_overdue": False,
-            "feeding_plan_summary": "计划投喂配合饲料B 250kg，因库存不足调整为200kg",
-            "execution_summary": "缺料50kg，已申请补货",
-            "material_summary": "用料核算：200kg配合饲料B，缺口50kg待补",
-            "created_by": pond_manager,
-        },
-        {
-            "pond_name": "3号塘",
-            "feeding_date": "2026-06-13",
-            "feed_type": "鲜活饵料",
-            "feed_quantity": 80.00,
-            "category": "overtime",
-            "status": "pending_review",
-            "current_handler_role": "water_engineer",
-            "current_handler": water_engineer,
-            "is_urgent": False,
-            "is_overdue": True,
-            "feeding_plan_summary": "计划下午2点投喂鲜活饵料80kg",
-            "execution_summary": "因设备故障延迟至下午5点投喂，超时3小时",
-            "material_summary": "用料核算：80kg鲜活饵料，成本约6400元",
-            "created_by": pond_manager,
-        },
-        {
-            "pond_name": "4号塘",
-            "feeding_date": "2026-06-12",
-            "feed_type": "配合饲料C",
-            "feed_quantity": 120.00,
-            "category": "returned",
-            "status": "draft",
-            "current_handler_role": "pond_manager",
-            "current_handler": pond_manager,
-            "is_urgent": True,
-            "is_overdue": False,
-            "feeding_plan_summary": "投喂计划已退回，需补正后重新提交",
-            "execution_summary": "水质工程师退回：投喂量与水质监测数据不符",
-            "material_summary": "用料核算：待补正",
-            "created_by": pond_manager,
-        },
-        {
-            "pond_name": "5号塘",
-            "feeding_date": "2026-06-11",
-            "feed_type": "配合饲料A",
-            "feed_quantity": 180.00,
-            "category": "conflict",
-            "status": "archived",
-            "current_handler_role": "base_director",
-            "current_handler": base_director,
-            "is_urgent": False,
-            "is_overdue": False,
-            "feeding_plan_summary": "计划投喂配合饲料A 180kg",
-            "execution_summary": "系统并发操作导致状态冲突，已手动修复",
-            "material_summary": "用料核算：180kg配合饲料A，成本约5400元",
-            "created_by": pond_manager,
-        },
+    seeds = [
+        dict(pond_name="1号塘", feeding_date="2026-06-15", feed_type="配合饲料A", feed_quantity=150, category="smooth", status="draft", current_handler_role="pond_manager", current_handler=pm, is_urgent=False, is_overdue=False, feeding_plan_summary="按计划投喂配合饲料A，总量150kg", execution_summary="实际投喂完成率100%", material_summary="用料核算：150kg配合饲料A，成本约4500元", created_by=pm),
+        dict(pond_name="2号塘", feeding_date="2026-06-14", feed_type="配合饲料B", feed_quantity=200, category="shortage", status="pending_review", current_handler_role="water_engineer", current_handler=we, is_urgent=True, is_overdue=False, feeding_plan_summary="计划投喂配合饲料B 250kg，因库存不足调整为200kg", execution_summary="缺料50kg，已申请补货", material_summary="用料核算：200kg配合饲料B，缺口50kg待补", created_by=pm),
+        dict(pond_name="3号塘", feeding_date="2026-06-13", feed_type="鲜活饵料", feed_quantity=80, category="overtime", status="pending_review", current_handler_role="water_engineer", current_handler=we, is_urgent=False, is_overdue=True, feeding_plan_summary="计划下午2点投喂鲜活饵料80kg", execution_summary="因设备故障延迟至下午5点投喂，超时3小时", material_summary="用料核算：80kg鲜活饵料，成本约6400元", created_by=pm),
+        dict(pond_name="4号塘", feeding_date="2026-06-12", feed_type="配合饲料C", feed_quantity=120, category="returned", status="draft", current_handler_role="pond_manager", current_handler=pm, is_urgent=True, is_overdue=False, feeding_plan_summary="投喂计划已退回，需补正后重新提交", execution_summary="水质工程师退回：投喂量与水质监测数据不符", material_summary="用料核算：待补正", created_by=pm),
+        dict(pond_name="5号塘", feeding_date="2026-06-11", feed_type="配合饲料A", feed_quantity=180, category="conflict", status="archived", current_handler_role="base_director", current_handler=bd, is_urgent=False, is_overdue=False, feeding_plan_summary="计划投喂配合饲料A 180kg", execution_summary="系统并发操作导致状态冲突，已手动修复", material_summary="用料核算：180kg配合饲料A，成本约5400元", created_by=pm),
     ]
 
     created_records = []
-    for data in seed_records:
+    for data in seeds:
         record = FeedingRecord.objects.create(**data)
+
         FeedingAttachment.objects.create(
             record=record,
             file_name=f"投喂记录_{record.pond_name}_{record.feeding_date}.pdf",
             file_type="application/pdf",
             file_content="",
-            uploaded_by=pond_manager,
+            uploaded_by=pm,
         )
+        FeedingAttachment.objects.create(
+            record=record,
+            file_name=f"水质报告_{record.pond_name}_{record.feeding_date}.xlsx",
+            file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_content="",
+            uploaded_by=we if record.status != "draft" else pm,
+        )
+
+        AuditNote.objects.create(
+            record=record,
+            role="pond_manager",
+            author=pm,
+            content=f"[创建记录] 塘口{record.pond_name}，{record.feed_type} {record.feed_quantity}kg",
+        )
+
         created_records.append({"id": record.id, "pond_name": record.pond_name, "category": record.category})
 
-    for record_data in seed_records[:2]:
-        record = FeedingRecord.objects.get(pond_name=record_data["pond_name"], feeding_date=record_data["feeding_date"])
-        if record_data["status"] == "pending_review":
-            StateTransition.objects.create(
-                record=record,
-                from_status="draft",
-                to_status="pending_review",
-                handler_role="pond_manager",
-                handler=pond_manager,
-                note="塘口管理员提交处理",
-            )
+    r1 = FeedingRecord.objects.get(pond_name="1号塘")
+    AuditNote.objects.create(record=r1, role="pond_manager", author=pm, content="[草稿编辑] 填写投喂计划和执行登记")
 
-    conflict_record = FeedingRecord.objects.get(pond_name="5号塘", feeding_date="2026-06-11")
-    StateTransition.objects.create(
-        record=conflict_record,
-        from_status="draft",
-        to_status="pending_review",
-        handler_role="pond_manager",
-        handler=pond_manager,
-        note="塘口管理员提交处理",
-    )
-    StateTransition.objects.create(
-        record=conflict_record,
-        from_status="pending_review",
-        to_status="archived",
-        handler_role="water_engineer",
-        handler=water_engineer,
-        note="水质工程师复核通过",
-    )
-    AuditNote.objects.create(
-        record=conflict_record,
-        role="base_director",
-        author=base_director,
-        content="基地负责人确认归档，状态冲突已修复",
-    )
+    r2 = FeedingRecord.objects.get(pond_name="2号塘")
+    StateTransition.objects.create(record=r2, from_status="draft", to_status="pending_review", handler_role="pond_manager", handler=pm, note="塘口管理员提交处理")
+    AuditNote.objects.create(record=r2, role="pond_manager", author=pm, content="[提交处理] 缺料情况已标注，提交水质工程师复核")
+    AuditNote.objects.create(record=r2, role="water_engineer", author=we, content="[复核中] 缺料50kg需要确认补货计划")
+
+    r3 = FeedingRecord.objects.get(pond_name="3号塘")
+    StateTransition.objects.create(record=r3, from_status="draft", to_status="pending_review", handler_role="pond_manager", handler=pm, note="塘口管理员提交处理")
+    AuditNote.objects.create(record=r3, role="pond_manager", author=pm, content="[提交处理] 超时3小时已记录，提交水质工程师复核")
+    AuditNote.objects.create(record=r3, role="water_engineer", author=we, content="[复核中] 超时原因需核实，水质影响评估中")
+
+    r4 = FeedingRecord.objects.get(pond_name="4号塘")
+    StateTransition.objects.create(record=r4, from_status="draft", to_status="pending_review", handler_role="pond_manager", handler=pm, note="塘口管理员首次提交")
+    StateTransition.objects.create(record=r4, from_status="pending_review", to_status="draft", handler_role="water_engineer", handler=we, note="[退回补正] 投喂量与水质监测数据不符，请核实后重新提交")
+    AuditNote.objects.create(record=r4, role="pond_manager", author=pm, content="[创建记录] 4号塘投喂配合饲料C 120kg")
+    AuditNote.objects.create(record=r4, role="water_engineer", author=we, content="[退回补正] 投喂量与水质监测数据不符，请核实后重新提交")
+    AuditNote.objects.create(record=r4, role="pond_manager", author=pm, content="[收到退回] 准备补正投喂数据")
+
+    r5 = FeedingRecord.objects.get(pond_name="5号塘")
+    StateTransition.objects.create(record=r5, from_status="draft", to_status="pending_review", handler_role="pond_manager", handler=pm, note="塘口管理员提交处理")
+    StateTransition.objects.create(record=r5, from_status="pending_review", to_status="archived", handler_role="water_engineer", handler=we, note="水质工程师复核通过")
+    StateTransition.objects.create(record=r5, from_status="archived", to_status="archived", handler_role="base_director", handler=bd, note="基地负责人终审确认")
+    AuditNote.objects.create(record=r5, role="pond_manager", author=pm, content="[创建记录] 5号塘投喂配合饲料A 180kg")
+    AuditNote.objects.create(record=r5, role="water_engineer", author=we, content="[复核通过] 水质指标正常，投喂量合理")
+    AuditNote.objects.create(record=r5, role="water_engineer", author=we, content="[状态冲突修复] 并发操作导致重复提交，已手动修复状态")
+    AuditNote.objects.create(record=r5, role="base_director", author=bd, content="[基地负责人终审确认] 确认归档完成，状态冲突已修复")
 
     return {"message": "种子数据创建成功", "users": users_created, "records": created_records}

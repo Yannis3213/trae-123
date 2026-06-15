@@ -1,8 +1,14 @@
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import type { DocumentHead } from "@builder.io/qwik-city";
 import { Link } from "@builder.io/qwik-city";
-import { getRecords, getCurrentUser, seedDatabase } from "../services/api";
+import { getRecords, getCurrentUser, seedDatabase, setRole, initRole } from "../services/api";
 import type { FeedingRecord, UserInfo } from "../types";
+
+const ROLES = [
+  { role: "pond_manager", label: "塘口管理员", username: "zhangwei", icon: "🎣" },
+  { role: "water_engineer", label: "水质工程师", username: "lishui", icon: "🔬" },
+  { role: "base_director", label: "基地负责人", username: "wangchang", icon: "🏛️" },
+];
 
 export default component$(() => {
   const records = useSignal<FeedingRecord[]>([]);
@@ -15,6 +21,7 @@ export default component$(() => {
   const urgentCount = useSignal(0);
   const overdueCount = useSignal(0);
   const seedMsg = useSignal("");
+  const selectedRole = useSignal("pond_manager");
 
   const loadRecords = $(async () => {
     try {
@@ -32,11 +39,24 @@ export default component$(() => {
     }
   });
 
-  useVisibleTask$(() => {
-    getCurrentUser().then((u) => {
+  const loadUser = $(async () => {
+    try {
+      const u = await getCurrentUser();
       currentUser.value = u;
-    }).catch(() => {});
+      selectedRole.value = u.role;
+    } catch {}
+  });
+
+  useVisibleTask$(() => {
+    initRole();
+    loadUser();
     loadRecords();
+  });
+
+  const handleRoleSwitch = $(async (role: string) => {
+    setRole(role);
+    selectedRole.value = role;
+    await loadUser();
   });
 
   const handleFilter = $(() => {
@@ -45,7 +65,7 @@ export default component$(() => {
 
   const handleSeed = $(async () => {
     try {
-      const result = await seedDatabase();
+      await seedDatabase();
       seedMsg.value = "种子数据已初始化";
       loadRecords();
     } catch (e: any) {
@@ -61,6 +81,10 @@ export default component$(() => {
 
   const canReturn = (record: FeedingRecord) => {
     return record.status === "pending_review" && currentUser.value.role === "water_engineer";
+  };
+
+  const canArchiveConfirm = (record: FeedingRecord) => {
+    return record.status === "archived" && currentUser.value.role === "base_director";
   };
 
   const urgentRecords = records.value.filter((r) => r.is_urgent && !r.is_overdue);
@@ -81,34 +105,52 @@ export default component$(() => {
         </div>
       </div>
 
-      <div class="card" style="padding:12px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-        <div class="user-switcher">
+      <div class="card" style="padding:14px 20px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div class="user-switcher">
+            <span style="font-size:12px;color:var(--color-gray-500);">切换角色:</span>
+            {ROLES.map((r) => (
+              <button
+                key={r.role}
+                class={`user-btn ${selectedRole.value === r.role ? "active" : ""}`}
+                onClick$={() => handleRoleSwitch(r.role)}
+              >
+                {r.icon} {r.label}
+                <span style="font-size:10px;opacity:0.7;margin-left:4px;">({r.username})</span>
+              </button>
+            ))}
+          </div>
+          <div class="filter-bar" style="margin:0;">
+            <select
+              value={filterStatus.value}
+              onChange$={(e: any) => { filterStatus.value = e.target.value; handleFilter(); }}
+            >
+              <option value="">全部状态</option>
+              <option value="draft">草稿</option>
+              <option value="pending_review">待复核</option>
+              <option value="archived">已归档</option>
+            </select>
+            <select
+              value={filterCategory.value}
+              onChange$={(e: any) => { filterCategory.value = e.target.value; handleFilter(); }}
+            >
+              <option value="">全部类别</option>
+              <option value="smooth">顺利</option>
+              <option value="shortage">缺料</option>
+              <option value="overtime">超时</option>
+              <option value="returned">退回补正</option>
+              <option value="conflict">状态冲突</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top:10px;display:flex;align-items:center;gap:8px;">
           <span style="font-size:12px;color:var(--color-gray-500);">当前角色:</span>
           <span class="badge badge-draft" style="font-size:13px;padding:4px 12px;">
             {currentUser.value.role_display || "未登录"}
           </span>
-        </div>
-        <div class="filter-bar" style="margin:0;">
-          <select
-            value={filterStatus.value}
-            onChange$={(e: any) => { filterStatus.value = e.target.value; handleFilter(); }}
-          >
-            <option value="">全部状态</option>
-            <option value="draft">草稿</option>
-            <option value="pending_review">待复核</option>
-            <option value="archived">已归档</option>
-          </select>
-          <select
-            value={filterCategory.value}
-            onChange$={(e: any) => { filterCategory.value = e.target.value; handleFilter(); }}
-          >
-            <option value="">全部类别</option>
-            <option value="smooth">顺利</option>
-            <option value="shortage">缺料</option>
-            <option value="overtime">超时</option>
-            <option value="returned">退回补正</option>
-            <option value="conflict">状态冲突</option>
-          </select>
+          <span style="font-size:11px;color:var(--color-gray-500);">
+            ({currentUser.value.username || "-"})
+          </span>
         </div>
       </div>
 
@@ -158,6 +200,8 @@ export default component$(() => {
                     <div class="record-actions">
                       <Link href={`/feeding/${r.id}`} class="btn btn-outline btn-sm">详情</Link>
                       {canSubmit(r) && <Link href={`/feeding/${r.id}`} class="btn btn-primary btn-sm">处理</Link>}
+                      {canReturn(r) && <Link href={`/feeding/${r.id}`} class="btn btn-danger btn-sm">退回</Link>}
+                      {canArchiveConfirm(r) && <Link href={`/feeding/${r.id}`} class="btn btn-primary btn-sm">终审</Link>}
                     </div>
                   </div>
                 ))}
@@ -183,6 +227,7 @@ export default component$(() => {
                       <Link href={`/feeding/${r.id}`} class="btn btn-outline btn-sm">详情</Link>
                       {canSubmit(r) && <Link href={`/feeding/${r.id}`} class="btn btn-primary btn-sm">处理</Link>}
                       {canReturn(r) && <Link href={`/feeding/${r.id}`} class="btn btn-danger btn-sm">退回</Link>}
+                      {canArchiveConfirm(r) && <Link href={`/feeding/${r.id}`} class="btn btn-primary btn-sm">终审</Link>}
                     </div>
                   </div>
                 ))}
@@ -208,6 +253,7 @@ export default component$(() => {
                       <Link href={`/feeding/${r.id}`} class="btn btn-outline btn-sm">详情</Link>
                       {canSubmit(r) && <Link href={`/feeding/${r.id}`} class="btn btn-primary btn-sm">处理</Link>}
                       {canReturn(r) && <Link href={`/feeding/${r.id}`} class="btn btn-danger btn-sm">退回</Link>}
+                      {canArchiveConfirm(r) && <Link href={`/feeding/${r.id}`} class="btn btn-primary btn-sm">终审</Link>}
                     </div>
                   </div>
                 ))}

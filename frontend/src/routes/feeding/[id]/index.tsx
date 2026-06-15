@@ -1,8 +1,20 @@
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import type { DocumentHead } from "@builder.io/qwik-city";
 import { Link, useLocation } from "@builder.io/qwik-city";
-import { getRecord, submitRecord, returnRecord, archiveConfirm, addAuditNote, addAttachment, updateRecord, getCurrentUser } from "../../../services/api";
+import { getRecord, submitRecord, returnRecord, archiveConfirm, addAuditNote, addAttachment, updateRecord, getCurrentUser, setRole, initRole } from "../../../services/api";
 import type { FeedingRecord, UserInfo } from "../../../types";
+
+const ROLES = [
+  { role: "pond_manager", label: "塘口管理员", username: "zhangwei", icon: "🎣" },
+  { role: "water_engineer", label: "水质工程师", username: "lishui", icon: "🔬" },
+  { role: "base_director", label: "基地负责人", username: "wangchang", icon: "🏛️" },
+];
+
+const STATUS_MAP: Record<string, string> = {
+  draft: "草稿",
+  pending_review: "待复核",
+  archived: "已归档",
+};
 
 export default component$(() => {
   const loc = useLocation();
@@ -18,6 +30,7 @@ export default component$(() => {
   const newNote = useSignal("");
   const showCorrectionForm = useSignal(false);
   const correctionData = useSignal({ pond_name: "", feed_quantity: "", execution_summary: "" });
+  const selectedRole = useSignal("pond_manager");
 
   const recordId = parseInt(loc.params.id, 10);
 
@@ -34,9 +47,24 @@ export default component$(() => {
     }
   });
 
+  const loadUser = $(async () => {
+    try {
+      const u = await getCurrentUser();
+      currentUser.value = u;
+      selectedRole.value = u.role;
+    } catch {}
+  });
+
   useVisibleTask$(() => {
-    getCurrentUser().then((u) => { currentUser.value = u; }).catch(() => {});
+    initRole();
+    loadUser();
     loadRecord();
+  });
+
+  const handleRoleSwitch = $(async (role: string) => {
+    setRole(role);
+    selectedRole.value = role;
+    await loadUser();
   });
 
   const handleSubmit = $(async () => {
@@ -87,7 +115,7 @@ export default component$(() => {
       const result = await archiveConfirm(record.value.id, submitNote.value);
       if (result.success && result.record) {
         record.value = result.record;
-        actionMsg.value = "基地负责人已确认归档";
+        actionMsg.value = "基地负责人已确认归档（终审完成）";
         submitNote.value = "";
       } else {
         actionError.value = result.error || "确认失败";
@@ -193,6 +221,24 @@ export default component$(() => {
         </div>
       </div>
 
+      <div class="card" style="padding:12px 20px;">
+        <div class="user-switcher">
+          <span style="font-size:12px;color:var(--color-gray-500);">切换角色:</span>
+          {ROLES.map((ro) => (
+            <button
+              key={ro.role}
+              class={`user-btn ${selectedRole.value === ro.role ? "active" : ""}`}
+              onClick$={() => handleRoleSwitch(ro.role)}
+            >
+              {ro.icon} {ro.label}
+            </button>
+          ))}
+          <span style="font-size:12px;color:var(--color-gray-500);margin-left:8px;">
+            当前: {currentUser.value.role_display} ({currentUser.value.username})
+          </span>
+        </div>
+      </div>
+
       {actionMsg.value && <div class="alert alert-success">{actionMsg.value}</div>}
       {actionError.value && <div class="alert alert-error">{actionError.value}</div>}
 
@@ -284,9 +330,13 @@ export default component$(() => {
 
       {canSubmit && (
         <div class="card" style="border-left:3px solid var(--color-primary);">
-          <div class="section-title">提交处理</div>
+          <div class="section-title">
+            {r.status === "draft" ? "提交处理" : "复核通过"}
+          </div>
           <p style="font-size:13px;color:var(--color-gray-500);margin-bottom:10px;">
-            当前角色: {currentUser.value.role_display} → 确认后将流转至下一环节
+            当前角色: {currentUser.value.role_display} → 确认后将流转至{
+              r.status === "draft" ? "水质工程师" : "基地负责人"
+            }
           </p>
           <div class="form-group">
             <label>处理备注</label>
@@ -297,13 +347,18 @@ export default component$(() => {
               placeholder="请填写处理备注（可选）"
             />
           </div>
-          <button class="btn btn-primary" onClick$={handleSubmit}>确认提交</button>
+          <button class="btn btn-primary" onClick$={handleSubmit}>
+            {r.status === "draft" ? "确认提交" : "复核通过"}
+          </button>
         </div>
       )}
 
       {canReturn && (
         <div class="card" style="border-left:3px solid var(--color-danger);">
           <div class="section-title">退回补正</div>
+          <p style="font-size:13px;color:var(--color-gray-500);margin-bottom:10px;">
+            当前角色: {currentUser.value.role_display} → 退回后塘口管理员需补正重新提交
+          </p>
           <div class="form-group">
             <label>退回原因（必填）</label>
             <textarea
@@ -319,20 +374,20 @@ export default component$(() => {
 
       {canArchiveConfirm && (
         <div class="card" style="border-left:3px solid var(--color-success);">
-          <div class="section-title">归档确认</div>
+          <div class="section-title">归档终审确认</div>
           <p style="font-size:13px;color:var(--color-gray-500);margin-bottom:10px;">
-            基地负责人最终确认归档
+            当前角色: {currentUser.value.role_display} → 基地负责人最终确认归档
           </p>
           <div class="form-group">
-            <label>确认备注</label>
+            <label>终审备注</label>
             <textarea
               rows={3}
               value={submitNote.value}
               onInput$={(e: any) => { submitNote.value = e.target.value; }}
-              placeholder="请填写确认备注（可选）"
+              placeholder="请填写终审确认备注（可选）"
             />
           </div>
-          <button class="btn btn-primary" onClick$={handleArchiveConfirm}>确认归档</button>
+          <button class="btn btn-primary" onClick$={handleArchiveConfirm}>确认归档（终审）</button>
         </div>
       )}
 
@@ -428,12 +483,6 @@ export default component$(() => {
     </div>
   );
 });
-
-const STATUS_MAP: Record<string, string> = {
-  draft: "草稿",
-  pending_review: "待复核",
-  archived: "已归档",
-};
 
 export const head: DocumentHead = {
   title: "投喂记录详情",
