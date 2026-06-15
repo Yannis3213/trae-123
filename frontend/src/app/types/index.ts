@@ -116,8 +116,19 @@ export interface BatchResultDetail {
   message: string;
   status?: RequestStatus;
   version?: number;
+  current_version?: number;
+  submitted_version?: number;
   type?: string;
   exception?: { type: string };
+}
+
+export interface BatchProcessRequest {
+  action: string;
+  ids: string[];
+  versions?: Record<string, number>;
+  remark?: string;
+  evidence?: string;
+  deadline_reset?: string;
 }
 
 export interface BatchResult {

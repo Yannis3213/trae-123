@@ -486,7 +486,7 @@ router.post('/supply-requests/batch', async (ctx) => {
   const user = auth.user;
   const perm = ROLE_PERMISSIONS[user.role] || {};
 
-  const { action, ids = [], remark = '', evidence = '', deadline_reset = '' } = ctx.request.body || {};
+  const { action, ids = [], versions = {}, remark = '', evidence = '', deadline_reset = '' } = ctx.request.body || {};
   if (!ids || ids.length === 0) {
     ctx.status = 400;
     ctx.body = { success: false, message: '请选择至少一条申领单' };
@@ -504,6 +504,16 @@ router.post('/supply-requests/batch', async (ctx) => {
 
       if (!req) { row.message = '申领单不存在'; results.push(row); continue; }
       if (req.archived) { row.message = '该申领单已归档'; results.push(row); continue; }
+
+      const submittedVersion = versions[id];
+      if (submittedVersion !== undefined && Number(submittedVersion) !== req.version) {
+        row.message = `版本冲突：当前版本 v${req.version}，提交版本 v${submittedVersion}`;
+        row.type = 'VERSION_CONFLICT';
+        row.submitted_version = Number(submittedVersion);
+        row.current_version = req.version;
+        results.push(row);
+        continue;
+      }
 
       if (action === 'approve') {
         if (!perm.canReview) { row.message = '越权：无审核权限'; results.push(row); continue; }

@@ -102,13 +102,21 @@ import { SupplyRequest, BatchResult, OfficeSupply } from '../../types';
         <button class="btn btn-default btn-sm" style="float:right;" (click)="expandBatch=!expandBatch">
           {{ expandBatch ? '收起详情' : '展开详情' }}
         </button>
-        <div *ngIf="expandBatch" style="margin-top:8px; max-height: 280px; overflow-y:auto; font-size:12px;">
-          <div *ngFor="let d of batchResult.details" style="padding:5px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; border-bottom:1px dashed #f0f0f0;">
-            <span style="color: {{d.success?'#237804':'#8c0014'}}; font-size:14px;">{{ d.success?'✅':'❌' }}</span>
-            <span style="font-family:monospace; font-weight:500;">{{ d.request_no }}</span>
-            <span style="color:#595959; flex:1;">{{ d.message }}</span>
-            <span *ngIf="d.type && !d.success" class="tag tag-exception">{{ d.type }}</span>
-            <span *ngIf="d.exception?.type" class="tag tag-exception" style="margin-left:2px;">{{ d.exception.type }}</span>
+        <div *ngIf="expandBatch" style="margin-top:8px; max-height: 320px; overflow-y:auto; font-size:12px;">
+          <div *ngFor="let d of batchResult.details" style="padding:6px 0; display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; border-bottom:1px dashed #f0f0f0;">
+            <span style="color: {{d.success?'#237804':'#8c0014'}}; font-size:14px; padding-top:1px;">{{ d.success?'✅':'❌' }}</span>
+            <div style="flex:1; min-width:0;">
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <span style="font-family:monospace; font-weight:500;">{{ d.request_no }}</span>
+                <span *ngIf="d.version !== undefined" style="color:#8c8c8c; font-size:11px;">v{{d.version}}</span>
+                <span *ngIf="d.type && !d.success" class="tag tag-exception">{{ d.type }}</span>
+                <span *ngIf="d.exception?.type" class="tag tag-exception" style="margin-left:2px;">{{ d.exception.type }}</span>
+              </div>
+              <div style="color:#595959; margin-top:2px;">{{ d.message }}</div>
+              <div *ngIf="d.type==='VERSION_CONFLICT'" style="color:#ff4d4f; font-size:11px; margin-top:2px;">
+                📌 提交版本: v{{ d.submitted_version ?? '未传' }} · 当前版本: v{{ d.current_version ?? '未知' }} — 请刷新后重试
+              </div>
+            </div>
             <button *ngIf="!d.success" class="btn btn-sm btn-warning" [routerLink]="['/requests', d.request_id]">去补正</button>
             <button *ngIf="d.success" class="btn btn-sm btn-default" [routerLink]="['/requests', d.request_id]">详情</button>
           </div>
@@ -331,6 +339,7 @@ export class RequestsComponent implements OnInit {
   };
 
   selectedIds: string[] = [];
+  selectedVersions: Record<string, number> = {};
   batchResult: BatchResult | null = null;
   expandBatch = false;
 
@@ -399,7 +408,12 @@ export class RequestsComponent implements OnInit {
       if (res.success) {
         this.list = res.data;
         this.departments = Array.from(new Set(res.data.map((r: SupplyRequest) => r.department)));
-        this.selectedIds = this.selectedIds.filter(id => this.list.some(r => r.id === id));
+        const idSet = new Set(this.list.map((r: SupplyRequest) => r.id));
+        this.selectedIds = this.selectedIds.filter(id => idSet.has(id));
+        const newVersions: Record<string, number> = {};
+        const versionMap = new Map(this.list.map((r: SupplyRequest) => [r.id, r.version] as const));
+        this.selectedIds.forEach(id => { const nv = versionMap.get(id); if (nv !== undefined) newVersions[id] = nv; });
+        this.selectedVersions = newVersions;
       }
     });
   }
@@ -417,12 +431,25 @@ export class RequestsComponent implements OnInit {
 
   isAllSelected() { return this.list.length > 0 && this.selectedIds.length === this.list.length; }
   syncAll(v: boolean) {
-    if (v) this.selectedIds = this.list.map(r => r.id);
-    else this.selectedIds = [];
+    if (v) {
+      this.selectedIds = this.list.map(r => r.id);
+      const vm: Record<string, number> = {};
+      this.list.forEach(r => { vm[r.id] = r.version; });
+      this.selectedVersions = vm;
+    } else {
+      this.selectedIds = [];
+      this.selectedVersions = {};
+    }
   }
   toggle(id: string, v: boolean) {
-    if (v) { if (!this.selectedIds.includes(id)) this.selectedIds.push(id); }
-    else this.selectedIds = this.selectedIds.filter(x => x !== id);
+    if (v) {
+      if (!this.selectedIds.includes(id)) this.selectedIds.push(id);
+      const req = this.list.find(r => r.id === id);
+      if (req) this.selectedVersions[id] = req.version;
+    } else {
+      this.selectedIds = this.selectedIds.filter(x => x !== id);
+      delete this.selectedVersions[id];
+    }
   }
 
   batch(action: string) {
@@ -463,6 +490,7 @@ export class RequestsComponent implements OnInit {
     this.showBatchModal = false;
     this.api.batchProcess({
       action, ids: this.selectedIds,
+      versions: { ...this.selectedVersions },
       remark: this.batchForm.remark || '',
       evidence: this.batchForm.evidence || '',
       deadline_reset: this.batchForm.deadline_reset || ''
@@ -471,6 +499,7 @@ export class RequestsComponent implements OnInit {
         this.batchResult = res.data;
         this.expandBatch = true;
         this.selectedIds = [];
+        this.selectedVersions = {};
         this.load();
       } else {
         alert(res.message);
