@@ -227,6 +227,7 @@ class ProcessRequest(BaseModel):
     remarks: Optional[str] = None
     correction_content: Optional[str] = None
     evidence_complete: Optional[bool] = None
+    assignee_id: Optional[int] = None
     version: int
 
 

@@ -12,6 +12,7 @@ interface AuthContextType {
   logout: () => void;
   loading: boolean;
   switchRole: (role: string) => void;
+  roleVersion: number;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -19,6 +20,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [roleVersion, setRoleVersion] = useState(0);
 
   useEffect(() => {
     const storedUser = Cookies.get('user');
@@ -66,11 +68,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     Cookies.set('user_role', role, { expires: 7 });
     if (user) {
       setUser({ ...user, role: role as any });
+      setRoleVersion((v) => v + 1);
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading, switchRole }}>
+    <AuthContext.Provider value={{ user, login, logout, loading, switchRole, roleVersion }}>
       {children}
     </AuthContext.Provider>
   );

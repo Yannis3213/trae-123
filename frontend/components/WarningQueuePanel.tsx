@@ -10,7 +10,7 @@ import { useRouter } from 'next/navigation';
 
 const { Text, Title } = Typography;
 
-export default function WarningQueuePanel() {
+export default function WarningQueuePanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [data, setData] = useState<WarningQueueResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -29,7 +29,7 @@ export default function WarningQueuePanel() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [refreshKey]);
 
   const renderWarningList = (
     items: any[],

@@ -43,14 +43,14 @@ import {
   WarningStatus,
   Role,
 } from '@/lib/types';
-import { contractApi, statisticsApi, authApi } from '@/lib/api';
+import { contractApi, authApi } from '@/lib/api';
 import dayjs from 'dayjs';
 
 const { Title } = Typography;
 const { Option } = Select;
 
 export default function DashboardPage() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, roleVersion } = useAuth();
   const router = useRouter();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
@@ -60,12 +60,13 @@ export default function DashboardPage() {
   const [selectedRows, setSelectedRows] = useState<ContractReviewListItem[]>([]);
   const [batchModalVisible, setBatchModalVisible] = useState(false);
   const [statistics, setStatistics] = useState<any>(null);
+  const [warningVersion, setWarningVersion] = useState(0);
 
   useEffect(() => {
     if (!authLoading && !user) {
       router.push('/login');
     }
-  }, [user, authLoading, router);
+  }, [user, authLoading, router]);
 
   const loadData = async (values?: any) => {
     if (!user) return;
@@ -79,6 +80,9 @@ export default function DashboardPage() {
       const response = await contractApi.list(params);
       setData(response.data.items);
       setTotal(response.data.total);
+      if (response.data.statistics) {
+        setStatistics(response.data.statistics);
+      }
     } catch (error: any) {
       message.error(error.response?.data?.detail || '加载失败');
     } finally {
@@ -86,32 +90,26 @@ export default function DashboardPage() {
     }
   };
 
-  const loadStatistics = async () => {
-    if (!user) return;
-    try {
-      const response = await statisticsApi.get();
-      setStatistics(response.data);
-    } catch (error) {
-      console.error('Failed to load statistics', error);
-    }
+  const loadAllData = (values?: any) => {
+    loadData(values);
+    setWarningVersion((v) => v + 1);
   };
 
   useEffect(() => {
     if (user) {
-      loadData();
-      loadStatistics();
+      loadAllData();
     }
-  }, [user, pagination.current, pagination.pageSize]);
+  }, [user, roleVersion, pagination.current, pagination.pageSize]);
 
   const handleSearch = (values: any) => {
     setPagination({ ...pagination, current: 1 });
-    loadData(values);
+    loadAllData(values);
   };
 
   const handleReset = () => {
     form.resetFields();
     setPagination({ current: 1, pageSize: 10 });
-    loadData();
+    loadAllData();
   };
 
   const handleBatchProcess = () => {
@@ -124,8 +122,7 @@ export default function DashboardPage() {
 
   const handleBatchSuccess = () => {
     setSelectedRows([]);
-    loadData();
-    loadStatistics();
+    loadAllData();
   };
 
   const handleTableChange = (pagination: any) => {
@@ -258,7 +255,7 @@ export default function DashboardPage() {
 
   return (
     <AppLayout>
-      <WarningQueuePanel />
+      <WarningQueuePanel refreshKey={warningVersion} />
 
       {statistics && (
         <Row gutter={16} style={{ marginBottom: 16 }}>
@@ -393,7 +390,7 @@ export default function DashboardPage() {
               <Button onClick={handleReset} icon={<ReloadOutlined />}>
                 重置
               </Button>
-              <Button onClick={() => loadData()} icon={<ReloadOutlined />}>
+              <Button onClick={() => loadAllData()} icon={<ReloadOutlined />}>
                 刷新
               </Button>
             </Space>

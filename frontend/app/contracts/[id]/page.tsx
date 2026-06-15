@@ -53,7 +53,7 @@ const { Step } = Steps;
 export default function ContractDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, roleVersion } = useAuth();
   const [loading, setLoading] = useState(false);
   const [contract, setContract] = useState<ContractReview | null>(null);
   const [actionModal, setActionModal] = useState(false);
@@ -72,7 +72,7 @@ export default function ContractDetailPage() {
     }
     loadContract();
     authApi.listUsers().then((res) => setUsers(res.data));
-  }, [user, contractId]);
+  }, [user, roleVersion, contractId]);
 
   const loadContract = async () => {
     setLoading(true);
@@ -105,7 +105,7 @@ export default function ContractDetailPage() {
       if (actionType === 'assign') {
         await contractApi.assign(contractId, {
           ...requestData,
-          remarks: String(values.assignee_id),
+          assignee_id: values.assignee_id,
         });
       } else {
         await contractApi.process(contractId, requestData);
@@ -117,7 +117,7 @@ export default function ContractDetailPage() {
     } catch (error: any) {
       const detail = error.response?.data?.detail || '操作失败';
       const errorCode = error.response?.data?.error_code;
-      message.error(`${detail} (错误码: ${errorCode})`);
+      message.error(`${detail}${errorCode ? ` (错误码: ${errorCode})` : ''}`);
     } finally {
       setLoading(false);
     }
@@ -132,10 +132,32 @@ export default function ContractDetailPage() {
       setEvidenceModal(false);
       loadContract();
     } catch (error: any) {
-      message.error(error.response?.data?.detail || '上传失败');
+      const detail = error.response?.data?.detail || '上传失败';
+      const errorCode = error.response?.data?.error_code;
+      message.error(`${detail}${errorCode ? ` (错误码: ${errorCode})` : ''}`);
     } finally {
       setLoading(false);
     }
+  };
+
+  const getActionInfo = (action: string) => {
+    if (!contract) return { label: '', targetStatus: '', targetStage: '' };
+    
+    const statusMap: Record<string, { label: string; targetStatus?: string; targetStage?: string }> = {
+      assign: { label: '分派', targetStatus: 'ASSIGNED', targetStage: 'OPINION_CORRECTION' },
+      review: { label: '审核通过', targetStatus: 'REVIEWED', targetStage: 'FINAL_ARCHIVE' },
+      process: { label: '办理', targetStatus: 'REVIEWED', targetStage: 'FINAL_ARCHIVE' },
+      return: { 
+        label: '退回', 
+        targetStatus: contract.status === 'ASSIGNED' ? 'PENDING_ASSIGN' : 'ASSIGNED',
+        targetStage: contract.current_stage === 'OPINION_CORRECTION' ? 'CONTRACT_REVIEW' : 'OPINION_CORRECTION'
+      },
+      archive: { label: '归档', targetStatus: 'REVIEWED', targetStage: 'FINAL_ARCHIVE' },
+      final_review: { label: '最终复核', targetStatus: 'REVIEWED', targetStage: 'FINAL_ARCHIVE' },
+      correct: { label: '补正', targetStatus: contract.status, targetStage: contract.current_stage },
+    };
+    
+    return statusMap[action] || { label: action, targetStatus: '', targetStage: '' };
   };
 
   const getAvailableActions = () => {
@@ -143,10 +165,11 @@ export default function ContractDetailPage() {
 
     const actions: any[] = [];
     const role = user.role;
+    const isHandler = contract.current_handler?.id === user.id;
 
     if (contract.status === 'PENDING_ASSIGN') {
       if (
-        [Role.CONTRACT_REGISTRAR, Role.REVIEW_SUPERVISOR, Role.CASE_ASSISTANT].includes(
+        [Role.CONTRACT_REGISTRAR, Role.REVIEW_SUPERVISOR].includes(
           role as Role
         )
       ) {
@@ -156,7 +179,8 @@ export default function ContractDetailPage() {
 
     if (contract.status === 'ASSIGNED') {
       if (
-        [Role.REVIEW_SUPERVISOR, Role.LAWYER].includes(role as Role)
+        [Role.REVIEW_SUPERVISOR, Role.LAWYER].includes(role as Role) &&
+        (isHandler || role === Role.REVIEW_SUPERVISOR)
       ) {
         actions.push({
           key: 'review',
@@ -170,7 +194,7 @@ export default function ContractDetailPage() {
 
     if (contract.status === 'REVIEWED') {
       if (
-        [Role.REVIEW_LEADER, Role.DIRECTOR, Role.REVIEW_SUPERVISOR].includes(
+        [Role.REVIEW_LEADER, Role.DIRECTOR].includes(
           role as Role
         )
       ) {
@@ -205,6 +229,7 @@ export default function ContractDetailPage() {
   }
 
   const actions = getAvailableActions();
+  const actionInfo = getActionInfo(actionType);
 
   const stageOrder = [Stage.CONTRACT_REVIEW, Stage.OPINION_CORRECTION, Stage.FINAL_ARCHIVE];
   const currentStageIndex = stageOrder.indexOf(contract.current_stage);
@@ -222,21 +247,25 @@ export default function ContractDetailPage() {
       title: '异常类型',
       dataIndex: 'exception_type',
       key: 'exception_type',
+      width: 100,
     },
     {
       title: '错误码',
       dataIndex: 'error_code',
       key: 'error_code',
+      width: 80,
     },
     {
       title: '异常信息',
       dataIndex: 'message',
       key: 'message',
+      ellipsis: true,
     },
     {
       title: '操作人',
       dataIndex: 'operator_role_name',
       key: 'operator',
+      width: 100,
       render: (_: any, record: any) =>
         record.operator?.username || '-',
     },
@@ -244,6 +273,7 @@ export default function ContractDetailPage() {
       title: '时间',
       dataIndex: 'created_at',
       key: 'created_at',
+      width: 140,
       render: (t: string) => dayjs(t).format('YYYY-MM-DD HH:mm'),
     },
   ];
@@ -598,8 +628,29 @@ export default function ContractDetailPage() {
         open={actionModal}
         onCancel={() => setActionModal(false)}
         footer={null}
-        width={600}
+        width={560}
       >
+        {actionInfo.targetStatus && contract && (
+          <Alert
+            type="info"
+            showIcon
+            message="操作预览"
+            description={
+              <Space split={<Text type="secondary">|</Text>}>
+                <span>
+                  状态：{contract.status_name} →{' '}
+                  <b>{STATUS_LABELS[actionInfo.targetStatus as keyof typeof STATUS_LABELS] || actionInfo.targetStatus}</b>
+                </span>
+                <span>
+                  阶段：{contract.current_stage_name} →{' '}
+                  <b>{STAGE_LABELS[actionInfo.targetStage as keyof typeof STAGE_LABELS] || actionInfo.targetStage}</b>
+                </span>
+              </Space>
+            }
+            style={{ marginBottom: 16 }}
+          />
+        )}
+
         <Form
           form={form}
           layout="vertical"
@@ -621,37 +672,13 @@ export default function ContractDetailPage() {
             </Form.Item>
           )}
 
-          {actionType !== 'assign' && (
-            <Form.Item name="target_status" label="目标状态">
-              <Select
-                placeholder="请选择目标状态"
-                options={Object.entries(STATUS_LABELS).map(([value, label]) => ({
-                  value,
-                  label,
-                }))}
-              />
-            </Form.Item>
-          )}
-
-          {actionType !== 'assign' && (
-            <Form.Item name="target_stage" label="目标阶段">
-              <Select
-                placeholder="请选择目标阶段"
-                options={Object.entries(STAGE_LABELS).map(([value, label]) => ({
-                  value,
-                  label,
-                }))}
-              />
-            </Form.Item>
-          )}
-
           {(actionType === 'correct' || actionType === 'return') && (
             <Form.Item
               name="correction_content"
               label="补正内容"
               rules={[
                 { required: true, message: '请输入补正内容' },
-              }]}
+              ]}
             >
               <Input.TextArea
                 rows={4}
@@ -660,21 +687,18 @@ export default function ContractDetailPage() {
             </Form.Item>
           )}
 
-          <Form.Item
-            name="evidence_complete"
-            label="证据完整性"
-          >
-            <Select
-              placeholder="是否标记证据完整"
-              options={[
-                { value: true, label: '标记为证据完整' },
-                { value: false, label: '标记为证据不完整' },
-              ]}
-            />
-          </Form.Item>
+          {(actionType === 'archive' || actionType === 'review') && (
+            <Form.Item
+              name="evidence_complete"
+              label="证据完整性确认"
+              valuePropName="checked"
+            >
+              <Checkbox>确认三阶段证据已对齐、完整</Checkbox>
+            </Form.Item>
+          )}
 
           <Form.Item name="remarks" label="备注">
-            <Input.TextArea rows={3} placeholder="请输入处理备注" />
+            <Input.TextArea rows={3} placeholder="请输入处理备注（可选）" />
           </Form.Item>
 
           <Form.Item>
@@ -701,6 +725,14 @@ export default function ContractDetailPage() {
         footer={null}
         width={500}
       >
+        {contract && (
+          <Alert
+            type="info"
+            showIcon
+            message={`将上传到当前阶段：${contract.current_stage_name}`}
+            style={{ marginBottom: 16 }}
+          />
+        )}
         <Form
           form={evidenceForm}
           layout="vertical"

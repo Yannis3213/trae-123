@@ -233,6 +233,7 @@ export interface ProcessRequest {
   remarks?: string;
   correction_content?: string;
   evidence_complete?: boolean;
+  assignee_id?: number;
   version: number;
 }
 

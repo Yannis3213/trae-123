@@ -209,7 +209,6 @@ def validate_all(contract: ContractReview, user, action: str, expected_version: 
         if not result:
             return result
 
-    check_stage = target_stage or contract.current_stage
     if target_status == Status.REVIEWED or (target_stage and target_stage == Stage.FINAL_ARCHIVE):
         result = validate_evidence(contract, Stage.CONTRACT_REVIEW)
         if not result:
@@ -223,8 +222,8 @@ def validate_all(contract: ContractReview, user, action: str, expected_version: 
         result = validate_stage_alignment(contract)
         if not result:
             return result
-    else:
-        result = validate_evidence(contract, check_stage)
+    elif not target_stage:
+        result = validate_evidence(contract, contract.current_stage)
         if not result:
             return result
 

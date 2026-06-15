@@ -208,6 +208,157 @@ def create_record(contract, user, action, **kwargs):
     )
 
 
+ACTION_LABELS = {
+    'assign': '分派',
+    'process': '办理',
+    'correct': '补正',
+    'review': '审核通过',
+    'return': '退回',
+    'archive': '归档',
+    'final_review': '最终复核',
+    'update_entry': '更新入口数据',
+}
+
+
+def get_action_label(action: str, is_batch: bool = False) -> str:
+    label = ACTION_LABELS.get(action, action)
+    return f'批量{label}' if is_batch else label
+
+
+def calculate_target_state(action: str, contract: ContractReview, payload: ProcessRequest = None) -> tuple[Optional[Status], Optional[Stage]]:
+    target_status = payload.target_status if payload else None
+    target_stage = payload.target_stage if payload else None
+
+    if action == 'assign':
+        target_status = Status.ASSIGNED
+        target_stage = Stage.OPINION_CORRECTION
+    elif action == 'review':
+        target_status = Status.REVIEWED
+        target_stage = Stage.FINAL_ARCHIVE
+    elif action == 'process':
+        target_status = Status.REVIEWED
+        target_stage = Stage.FINAL_ARCHIVE
+    elif action == 'return':
+        if contract.status == Status.ASSIGNED:
+            target_status = Status.PENDING_ASSIGN
+            target_stage = Stage.CONTRACT_REVIEW
+        elif contract.status == Status.REVIEWED:
+            target_status = Status.ASSIGNED
+            target_stage = Stage.OPINION_CORRECTION
+    elif action == 'archive':
+        target_status = Status.REVIEWED
+        target_stage = Stage.FINAL_ARCHIVE
+    elif action == 'final_review':
+        target_status = Status.REVIEWED
+        target_stage = Stage.FINAL_ARCHIVE
+    elif action == 'correct':
+        target_status = contract.status
+        target_stage = contract.current_stage
+
+    return target_status, target_stage
+
+
+class ActionResult:
+    def __init__(self, success: bool, contract: ContractReview = None,
+                 error_code: str = None, error_message: str = None):
+        self.success = success
+        self.contract = contract
+        self.error_code = error_code
+        self.error_message = error_message
+
+
+def execute_contract_action(
+    contract: ContractReview,
+    user: User,
+    action: str,
+    version: int,
+    payload: ProcessRequest = None,
+    assignee: User = None,
+    is_batch: bool = False,
+) -> ActionResult:
+    perm_ok, perm_msg = can_process_contract(user, contract, action)
+    if not perm_ok:
+        create_exception_log(
+            contract, user, 'PERMISSION_PROCESS', ErrorCode.PERMISSION_DENIED, perm_msg
+        )
+        return ActionResult(False, error_code=ErrorCode.PERMISSION_DENIED, error_message=perm_msg)
+
+    target_status, target_stage = calculate_target_state(action, contract, payload)
+
+    if target_status and target_status != contract.status:
+        trans_ok, trans_msg = can_transition_status(user, contract, target_status)
+        if not trans_ok:
+            create_exception_log(
+                contract, user, 'STATUS_CONFLICT', ErrorCode.STATUS_CONFLICT, trans_msg
+            )
+            return ActionResult(False, error_code=ErrorCode.STATUS_CONFLICT, error_message=trans_msg)
+
+    skip_deadline = action in ('return', 'correct')
+    val_result = validate_all(
+        contract, user, action,
+        expected_version=version,
+        target_stage=target_stage,
+        target_status=target_status,
+        skip_deadline=skip_deadline
+    )
+    if not val_result:
+        create_exception_log(
+            contract, user, val_result.error_code, val_result.error_code,
+            val_result.error_message,
+            request_data=f'action={action},version={version}'
+        )
+        return ActionResult(
+            False,
+            error_code=val_result.error_code,
+            error_message=val_result.error_message
+        )
+
+    old_status = contract.status
+    old_stage = contract.current_stage
+
+    if target_status:
+        contract.status = target_status
+    if target_stage:
+        contract.current_stage = target_stage
+
+    if action == 'assign' and assignee:
+        contract.assigned_to = assignee
+        contract.current_handler = assignee
+    elif action == 'return':
+        pass
+    elif action in ('review', 'process', 'archive', 'final_review'):
+        contract.current_handler = user
+
+    if payload and payload.evidence_complete is not None:
+        from .permissions import STAGE_EVIDENCE_REQUIREMENTS
+        stage_config = STAGE_EVIDENCE_REQUIREMENTS.get(contract.current_stage, {})
+        field_name = stage_config.get('field')
+        if field_name:
+            setattr(contract, field_name, payload.evidence_complete)
+
+    contract.version += 1
+    update_evidence_flags(contract)
+    update_warning_status(contract)
+    contract.save()
+
+    action_label = get_action_label(action, is_batch)
+    remarks = payload.remarks if payload and payload.remarks else ''
+    correction_content = payload.correction_content if payload and payload.correction_content else ''
+
+    if action == 'assign' and assignee:
+        remarks = f'分派给 [{assignee.username}] 处理。{remarks}'
+
+    create_record(
+        contract, user, action_label,
+        from_status=old_status, to_status=contract.status,
+        from_stage=old_stage, to_stage=contract.current_stage,
+        remarks=remarks,
+        correction_content=correction_content
+    )
+
+    return ActionResult(True, contract=contract)
+
+
 def create_exception_log(contract, user, exception_type, error_code, message, request_data=''):
     return ExceptionLog.objects.create(
         contract=contract,
@@ -463,101 +614,21 @@ def process_contract(request, pk: int, payload: ProcessRequest):
     user = request.auth
     contract = get_object_or_404(ContractReview, pk=pk)
 
-    perm_ok, perm_msg = can_process_contract(user, contract, payload.action)
-    if not perm_ok:
-        create_exception_log(contract, user, 'PERMISSION_PROCESS', ErrorCode.PERMISSION_DENIED, perm_msg)
+    result = execute_contract_action(
+        contract, user, payload.action, payload.version, payload=payload)
+
+    if not result.success:
+        status_code = 403 if result.error_code == ErrorCode.PERMISSION_DENIED else 422
+        if result.error_code == ErrorCode.STATUS_CONFLICT:
+            status_code = 409
         return api.create_response(
             request,
-            {'detail': perm_msg, 'error_code': ErrorCode.PERMISSION_DENIED, 'contract_no': contract.contract_no},
-            status=403
+            {'detail': result.error_message, 'error_code': result.error_code,
+             'contract_no': contract.contract_no},
+            status=status_code
         )
 
-    if payload.target_status:
-        trans_ok, trans_msg = can_transition_status(user, contract, payload.target_status)
-        if not trans_ok:
-            create_exception_log(contract, user, 'STATUS_CONFLICT', ErrorCode.STATUS_CONFLICT, trans_msg)
-            return api.create_response(
-                request,
-                {'detail': trans_msg, 'error_code': ErrorCode.STATUS_CONFLICT, 'contract_no': contract.contract_no},
-                status=409
-            )
-
-    skip_deadline = (payload.action == 'return')
-    val_result = validate_all(
-        contract, user, payload.action,
-        expected_version=payload.version,
-        target_stage=payload.target_stage,
-        target_status=payload.target_status,
-        skip_deadline=skip_deadline
-    )
-    if not val_result:
-        create_exception_log(
-            contract, user, val_result.error_code, val_result.error_code,
-            val_result.error_message, request_data=payload.model_dump_json()
-        )
-        return api.create_response(
-            request,
-            {'detail': val_result.error_message, 'error_code': val_result.error_code,
-             'contract_no': contract.contract_no, 'data': {'missing_evidence': val_result.missing_evidence}},
-            status=422
-        )
-
-    old_status = contract.status
-    old_stage = contract.current_stage
-
-    if payload.target_status:
-        contract.status = payload.target_status
-
-    if payload.target_stage:
-        contract.current_stage = payload.target_stage
-
-    if payload.evidence_complete is not None:
-        from .permissions import STAGE_EVIDENCE_REQUIREMENTS
-        stage_config = STAGE_EVIDENCE_REQUIREMENTS.get(contract.current_stage, {})
-        field_name = stage_config.get('field')
-        if field_name:
-            setattr(contract, field_name, payload.evidence_complete)
-
-    if payload.action == 'assign':
-        pass
-    elif payload.action == 'return':
-        if contract.status == Status.ASSIGNED:
-            contract.status = Status.PENDING_ASSIGN
-            contract.current_stage = Stage.CONTRACT_REVIEW
-        elif contract.status == Status.REVIEWED:
-            contract.status = Status.ASSIGNED
-            contract.current_stage = Stage.OPINION_CORRECTION
-
-    if payload.target_status == Status.REVIEWED:
-        contract.current_stage = Stage.FINAL_ARCHIVE
-
-    contract.version += 1
-    contract.current_handler = user
-    update_evidence_flags(contract)
-    update_warning_status(contract)
-    contract.save()
-
-    action_labels = {
-        'assign': '分派',
-        'process': '办理',
-        'correct': '补正',
-        'review': '审核',
-        'return': '退回',
-        'archive': '归档',
-        'final_review': '最终复核',
-        'update_entry': '更新入口数据',
-    }
-    action_label = action_labels.get(payload.action, payload.action)
-
-    create_record(
-        contract, user, action_label,
-        from_status=old_status, to_status=contract.status,
-        from_stage=old_stage, to_stage=contract.current_stage,
-        remarks=payload.remarks or '',
-        correction_content=payload.correction_content or ''
-    )
-
-    return serialize_contract_detail(contract)
+    return serialize_contract_detail(result.contract)
 
 
 @contract_router.post('/{pk}/assign', response=ContractReviewSchema, auth=auth)
@@ -566,65 +637,37 @@ def assign_contract(request, pk: int, payload: ProcessRequest):
     user = request.auth
     contract = get_object_or_404(ContractReview, pk=pk)
 
-    if not has_permission(user.role, 'assign'):
+    if not payload.assignee_id:
         return api.create_response(
             request,
-            {'detail': f'角色[{user.get_role_display()}]无权分派', 'error_code': ErrorCode.PERMISSION_DENIED,
-             'contract_no': contract.contract_no},
-            status=403
-        )
-
-    if contract.status != Status.PENDING_ASSIGN:
-        return api.create_response(
-            request,
-            {'detail': '只有待分派状态的单据可以分派', 'error_code': ErrorCode.STATUS_CONFLICT,
-             'contract_no': contract.contract_no},
-            status=409
-        )
-
-    val_result = validate_all(contract, user, 'assign', expected_version=payload.version,
-                              target_status=Status.ASSIGNED)
-    if not val_result:
-        create_exception_log(
-            contract, user, val_result.error_code, val_result.error_code,
-            val_result.error_message
-        )
-        return api.create_response(
-            request,
-            {'detail': val_result.error_message, 'error_code': val_result.error_code,
-             'contract_no': contract.contract_no},
-            status=422
+            {'detail': '请指定指派人', 'error_code': '40001', 'contract_no': contract.contract_no},
+            status=400
         )
 
     try:
-        assignee = User.objects.get(pk=payload.remarks)
-    except (User.DoesNotExist, ValueError):
+        assignee = User.objects.get(pk=payload.assignee_id)
+    except User.DoesNotExist:
         return api.create_response(
             request,
             {'detail': '指派人不存在', 'error_code': '40400', 'contract_no': contract.contract_no},
             status=404
         )
 
-    old_status = contract.status
-    old_stage = contract.current_stage
+    result = execute_contract_action(
+        contract, user, 'assign', payload.version, payload=payload, assignee=assignee)
 
-    contract.status = Status.ASSIGNED
-    contract.current_stage = Stage.OPINION_CORRECTION
-    contract.assigned_to = assignee
-    contract.current_handler = assignee
-    contract.version += 1
-    update_evidence_flags(contract)
-    update_warning_status(contract)
-    contract.save()
+    if not result.success:
+        status_code = 403 if result.error_code == ErrorCode.PERMISSION_DENIED else 422
+        if result.error_code == ErrorCode.STATUS_CONFLICT:
+            status_code = 409
+        return api.create_response(
+            request,
+            {'detail': result.error_message, 'error_code': result.error_code,
+             'contract_no': contract.contract_no},
+            status=status_code
+        )
 
-    create_record(
-        contract, user, '分派',
-        from_status=old_status, to_status=contract.status,
-        from_stage=old_stage, to_stage=contract.current_stage,
-        remarks=f'分派给 [{assignee.username}] 处理'
-    )
-
-    return serialize_contract_detail(contract)
+    return serialize_contract_detail(result.contract)
 
 
 @evidence_router.post('/{contract_id}/upload', response=AttachmentSchema, auth=auth)
@@ -704,67 +747,33 @@ def batch_assign(request, payload: AssignRequest):
             contract = ContractReview.objects.select_for_update().get(pk=contract_id)
             expected_version = payload.versions.get(str(contract_id), contract.version)
 
-            if contract.status != Status.PENDING_ASSIGN:
-                results.append(BatchResultItem(
-                    contract_id=contract_id,
-                    contract_no=contract.contract_no,
-                    success=False,
-                    error_code=ErrorCode.STATUS_CONFLICT,
-                    error_message=f'状态[{contract.get_status_display()}]不允许分派'
-                ))
-                failed_count += 1
-                continue
-
-            ver_result = validate_version(contract, expected_version)
-            if not ver_result:
-                results.append(BatchResultItem(
-                    contract_id=contract_id,
-                    contract_no=contract.contract_no,
-                    success=False,
-                    error_code=ver_result.error_code,
-                    error_message=ver_result.error_message
-                ))
-                failed_count += 1
-                continue
-
-            val_result = validate_all(contract, user, 'assign', expected_version=expected_version,
-                                      target_status=Status.ASSIGNED)
-            if not val_result:
-                results.append(BatchResultItem(
-                    contract_id=contract_id,
-                    contract_no=contract.contract_no,
-                    success=False,
-                    error_code=val_result.error_code,
-                    error_message=val_result.error_message
-                ))
-                failed_count += 1
-                continue
-
-            old_status = contract.status
-            old_stage = contract.current_stage
-
-            contract.status = Status.ASSIGNED
-            contract.current_stage = Stage.OPINION_CORRECTION
-            contract.assigned_to = assignee
-            contract.current_handler = assignee
-            contract.version += 1
-            update_evidence_flags(contract)
-            update_warning_status(contract)
-            contract.save()
-
-            create_record(
-                contract, user, '批量分派',
-                from_status=old_status, to_status=contract.status,
-                from_stage=old_stage, to_stage=contract.current_stage,
-                remarks=f'批量分派给 [{assignee.username}]。{payload.remarks or ""}'
+            process_payload = ProcessRequest(
+                action='assign',
+                version=expected_version,
+                remarks=payload.remarks or ''
             )
 
-            results.append(BatchResultItem(
-                contract_id=contract_id,
-                contract_no=contract.contract_no,
-                success=True
-            ))
-            success_count += 1
+            result = execute_contract_action(
+                contract, user, 'assign', expected_version,
+                payload=process_payload, assignee=assignee, is_batch=True
+            )
+
+            if result.success:
+                results.append(BatchResultItem(
+                    contract_id=contract_id,
+                    contract_no=contract.contract_no,
+                    success=True
+                ))
+                success_count += 1
+            else:
+                results.append(BatchResultItem(
+                    contract_id=contract_id,
+                    contract_no=contract.contract_no,
+                    success=False,
+                    error_code=result.error_code,
+                    error_message=result.error_message
+                ))
+                failed_count += 1
 
         except ContractReview.DoesNotExist:
             results.append(BatchResultItem(
@@ -812,99 +821,37 @@ def batch_process(request, payload: BatchProcessRequest):
             contract = ContractReview.objects.select_for_update().get(pk=contract_id)
             expected_version = payload.versions.get(str(contract_id), contract.version)
 
-            perm_ok, perm_msg = can_process_contract(user, contract, payload.action)
-            if not perm_ok:
-                results.append(BatchResultItem(
-                    contract_id=contract_id,
-                    contract_no=contract.contract_no,
-                    success=False,
-                    error_code=ErrorCode.PERMISSION_DENIED,
-                    error_message=perm_msg
-                ))
-                failed_count += 1
-                continue
-
-            if payload.target_status:
-                trans_ok, trans_msg = can_transition_status(user, contract, payload.target_status)
-                if not trans_ok:
-                    results.append(BatchResultItem(
-                        contract_id=contract_id,
-                        contract_no=contract.contract_no,
-                        success=False,
-                        error_code=ErrorCode.STATUS_CONFLICT,
-                        error_message=trans_msg
-                    ))
-                    failed_count += 1
-                    continue
-
-            skip_deadline = (payload.action == 'return')
-            val_result = validate_all(
-                contract, user, payload.action,
-                expected_version=expected_version,
-                target_stage=payload.target_stage,
+            process_payload = ProcessRequest(
+                action=payload.action,
+                version=expected_version,
                 target_status=payload.target_status,
-                skip_deadline=skip_deadline
+                target_stage=payload.target_stage,
+                remarks=payload.remarks,
+                correction_content=payload.correction_content,
+                evidence_complete=payload.evidence_complete
             )
-            if not val_result:
+
+            result = execute_contract_action(
+                contract, user, payload.action, expected_version,
+                payload=process_payload, is_batch=True
+            )
+
+            if result.success:
+                results.append(BatchResultItem(
+                    contract_id=contract_id,
+                    contract_no=contract.contract_no,
+                    success=True
+                ))
+                success_count += 1
+            else:
                 results.append(BatchResultItem(
                     contract_id=contract_id,
                     contract_no=contract.contract_no,
                     success=False,
-                    error_code=val_result.error_code,
-                    error_message=val_result.error_message
+                    error_code=result.error_code,
+                    error_message=result.error_message
                 ))
                 failed_count += 1
-                continue
-
-            old_status = contract.status
-            old_stage = contract.current_stage
-
-            if payload.target_status:
-                contract.status = payload.target_status
-            if payload.target_stage:
-                contract.current_stage = payload.target_stage
-
-            if payload.action == 'return':
-                if contract.status == Status.ASSIGNED:
-                    contract.status = Status.PENDING_ASSIGN
-                    contract.current_stage = Stage.CONTRACT_REVIEW
-                elif contract.status == Status.REVIEWED:
-                    contract.status = Status.ASSIGNED
-                    contract.current_stage = Stage.OPINION_CORRECTION
-
-            if payload.target_status == Status.REVIEWED:
-                contract.current_stage = Stage.FINAL_ARCHIVE
-
-            contract.version += 1
-            contract.current_handler = user
-            update_evidence_flags(contract)
-            update_warning_status(contract)
-            contract.save()
-
-            action_labels = {
-                'process': '批量办理',
-                'correct': '批量补正',
-                'review': '批量审核',
-                'return': '批量退回',
-                'archive': '批量归档',
-                'final_review': '批量最终复核',
-            }
-            action_label = action_labels.get(payload.action, '批量处理')
-
-            create_record(
-                contract, user, action_label,
-                from_status=old_status, to_status=contract.status,
-                from_stage=old_stage, to_stage=contract.current_stage,
-                remarks=payload.remarks or '',
-                correction_content=payload.correction_content or ''
-            )
-
-            results.append(BatchResultItem(
-                contract_id=contract_id,
-                contract_no=contract.contract_no,
-                success=True
-            ))
-            success_count += 1
 
         except ContractReview.DoesNotExist:
             results.append(BatchResultItem(
@@ -945,6 +892,15 @@ def get_statistics(request):
         )
 
     queryset = ContractReview.objects.all()
+
+    visible_statuses = get_role_visible_statuses(user.role)
+    if visible_statuses:
+        queryset = queryset.filter(status__in=visible_statuses)
+
+    visible_stages = get_role_visible_stages(user.role)
+    if visible_stages:
+        queryset = queryset.filter(current_stage__in=visible_stages)
+
     now = timezone.now()
     two_days_later = now + timedelta(days=2)
 

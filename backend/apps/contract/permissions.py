@@ -39,7 +39,7 @@ ACTION_PERMISSIONS = {
     'view_detail': {Role.CASE_ASSISTANT, Role.CONTRACT_REGISTRAR, Role.REVIEW_SUPERVISOR, Role.LAWYER, Role.DIRECTOR, Role.REVIEW_LEADER},
     'upload_evidence': {Role.CASE_ASSISTANT, Role.CONTRACT_REGISTRAR, Role.LAWYER, Role.REVIEW_SUPERVISOR},
     'batch_process': {Role.CONTRACT_REGISTRAR, Role.REVIEW_SUPERVISOR, Role.REVIEW_LEADER},
-    'view_statistics': {Role.REVIEW_SUPERVISOR, Role.REVIEW_LEADER, Role.DIRECTOR},
+    'view_statistics': {Role.CASE_ASSISTANT, Role.CONTRACT_REGISTRAR, Role.REVIEW_SUPERVISOR, Role.LAWYER, Role.DIRECTOR, Role.REVIEW_LEADER},
 }
 
 STAGE_EVIDENCE_REQUIREMENTS = {
@@ -84,7 +84,7 @@ def can_process_contract(user: 'User', contract: ContractReview, action: str) ->
     if not has_permission(user.role, action):
         return False, f'角色[{user.get_role_display()}]无权限执行[{action}]操作'
 
-    if contract.current_handler_id and contract.current_handler_id != user.id:
+    if action != 'assign' and contract.current_handler_id and contract.current_handler_id != user.id:
         if user.role not in {Role.REVIEW_SUPERVISOR, Role.REVIEW_LEADER, Role.DIRECTOR}:
             return False, f'该单据当前处理人是[{contract.current_handler.username}]，您无权处理'
 
