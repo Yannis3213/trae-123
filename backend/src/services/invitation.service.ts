@@ -506,6 +506,13 @@ export class InvitationService {
       case 'return':
         newStatus = InvitationStatus.RETURNED_FOR_CORRECTION;
         procAction = ProcessingAction.RETURN;
+        exceptionInfo = {
+          category: ExceptionCategory.DATA_ERROR,
+          title: '主管退回补正',
+          description:
+            remark ||
+            '审核过程中发现登记信息有误，请登记员核对并补正后重新提交',
+        };
         break;
       case 'progress':
         newStatus = InvitationStatus.IN_PROGRESS;
@@ -666,6 +673,13 @@ export class InvitationService {
       case 'return':
         newStatus = InvitationStatus.RETURNED_FOR_CORRECTION;
         procAction = ProcessingAction.RETURN;
+        createException = {
+          category: ExceptionCategory.DATA_ERROR,
+          title: '复核退回补正',
+          description:
+            remark ||
+            '复核过程中发现登记信息有误，请主管核实后退回登记员补正',
+        };
         break;
     }
 
@@ -822,7 +836,18 @@ export class InvitationService {
       .orderBy('a.createdAt', 'DESC')
       .getMany();
 
-    return { processingRecords: records, auditLogs: audits };
+    const exceptions = await this.exceptionRepo
+      .createQueryBuilder('e')
+      .leftJoinAndSelect('e.reportedBy', 'reportedBy')
+      .where('e.invitationId = :id', { id })
+      .orderBy('e.createdAt', 'DESC')
+      .getMany();
+
+    return {
+      processingRecords: records,
+      auditLogs: audits,
+      exceptionReasons: exceptions,
+    };
   }
 
   async findDuplicates(mediaName: string, reporterName?: string, interviewDate?: string) {

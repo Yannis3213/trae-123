@@ -37,6 +37,16 @@ export class InvitationController {
     return this.service.findAll(query, req.user);
   }
 
+  @Get('check/duplicates')
+  async checkDuplicates(
+    @Query('mediaName') mediaName: string,
+    @Query('reporterName') reporterName: string,
+    @Query('interviewDate') interviewDate: string,
+    @Request() req: any,
+  ) {
+    return this.service.findDuplicates(mediaName, reporterName, interviewDate);
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string, @Request() req: any) {
     return this.service.findOne(id, req.user);
@@ -129,14 +139,5 @@ export class InvitationController {
   async getAuditTrail(@Param('id') id: string, @Request() req: any) {
     await this.service.findOne(id, req.user);
     return this.service.getAuditTrail(id);
-  }
-
-  @Get('check/duplicates')
-  async checkDuplicates(
-    @Query('mediaName') mediaName: string,
-    @Query('reporterName') reporterName: string,
-    @Query('interviewDate') interviewDate: string,
-  ) {
-    return this.service.findDuplicates(mediaName, reporterName, interviewDate);
   }
 }

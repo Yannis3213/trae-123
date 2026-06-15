@@ -17,6 +17,7 @@ import {
   Typography,
   Statistic,
   Tooltip,
+  Alert,
 } from 'antd';
 import {
   PlusOutlined,
@@ -438,6 +439,47 @@ const InvitationList: React.FC = () => {
             {roleDescription[user?.role || ''] || '未知角色'}
           </Text>
         </div>
+
+        {user?.role === 'invitation_registrar' && stats.pending > 0 && (
+          <Alert
+            message={`您有 ${stats.pending} 条待处理邀约单需提交或补正`}
+            type="warning"
+            showIcon
+            style={{ marginBottom: 16 }}
+          />
+        )}
+        {user?.role === 'invitation_supervisor' && stats.exception > 0 && (
+          <Alert
+            message={`当前有 ${stats.exception} 条异常单需处理`}
+            type="error"
+            showIcon
+            style={{ marginBottom: 16 }}
+          />
+        )}
+        {user?.role === 'invitation_supervisor' && stats.processing > 0 && (
+          <Alert
+            message={`您有 ${stats.processing} 条待办理邀约单`}
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+          />
+        )}
+        {user?.role === 'review_leader' && stats.pending > 0 && (
+          <Alert
+            message={`您有 ${stats.pending} 条待复核归档邀约单`}
+            type="warning"
+            showIcon
+            style={{ marginBottom: 16 }}
+          />
+        )}
+        {user?.role === 'account_manager' && (
+          <Alert
+            message="客户经理仅可查看自己发起或来源标注的邀约单，如需修改请联系登记员"
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+          />
+        )}
 
         <div className="page-header">
           <h2 className="page-title">媒体邀约单列表</h2>

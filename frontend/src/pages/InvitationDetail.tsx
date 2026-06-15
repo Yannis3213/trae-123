@@ -805,6 +805,31 @@ const InvitationDetail: React.FC = () => {
           style={{ marginBottom: 16 }}
         />
       )}
+      {detail.currentStatus === InvitationStatus.RETURNED_FOR_CORRECTION && (
+        <Alert
+          type="warning"
+          showIcon
+          icon={<RollbackOutlined />}
+          message="已退回补正"
+          description={
+            detail.supervisorNote ||
+            '请根据退回意见补正相关信息后重新提交审核'
+          }
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {detail.currentStatus === InvitationStatus.REJECTED && (
+        <Alert
+          type="error"
+          showIcon
+          icon={<StopOutlined />}
+          message="已驳回（终态）"
+          description={
+            detail.reviewerNote || '该邀约单已被复核负责人驳回，不可再操作'
+          }
+          style={{ marginBottom: 16 }}
+        />
+      )}
       {detail.differenceNote && (
         <Alert
           type="info"
