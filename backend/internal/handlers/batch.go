@@ -112,6 +112,13 @@ func BatchImportOrders(c *fiber.Ctx) error {
 	results := make([]BatchImportResultItem, 0, len(req.Items))
 	successCount := 0
 	failedCount := 0
+	newCount := 0
+	overwriteCount := 0
+	duplicateCount := 0
+	conflictCount := 0
+	overdueCount := 0
+
+	seenOrderNos := make(map[string]int)
 
 	for idx, item := range req.Items {
 		result := BatchImportResultItem{
@@ -119,26 +126,55 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			OrderNo:  item.OrderNo,
 		}
 
+		isOverdue := false
+		if item.DueDate != nil && item.DueDate.Before(time.Now()) {
+			isOverdue = true
+			overdueCount++
+		}
+
 		if item.InstrumentNo == "" || item.Title == "" {
 			failedCount++
 			result.IsSuccess = false
 			result.ErrorMessage = "仪器编号和标题不能为空"
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, false, "仪器编号和标题不能为空", false, false, "")
+			createImportItem(batchImport.ID, idx+1, item, false, "仪器编号和标题不能为空",
+				false, false, false, false, isOverdue, "必填字段缺失", "", nil, nil)
 			continue
 		}
 
 		instr, err := database.GetInstrumentByNo(item.InstrumentNo)
 		if err != nil {
 			failedCount++
+			conflictCount++
 			result.IsSuccess = false
+			result.IsConflict = true
 			result.ErrorMessage = fmt.Sprintf("仪器不存在: %s", item.InstrumentNo)
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage, false, false, "")
+			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+				false, false, false, true, isOverdue, "仪器不存在", "", nil, nil)
 			continue
 		}
 
 		orderNo := item.OrderNo
+
+		if orderNo != "" {
+			if prevIdx, exists := seenOrderNos[orderNo]; exists {
+				failedCount++
+				duplicateCount++
+				conflictCount++
+				result.IsSuccess = false
+				result.IsDuplicate = true
+				result.IsConflict = true
+				result.ErrorMessage = fmt.Sprintf("批次内重复单号，与第 %d 行相同", prevIdx)
+				results = append(results, result)
+				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+					false, false, true, true, isOverdue,
+					fmt.Sprintf("批次内与第%d行重复", prevIdx), "", &instr.ID, nil)
+				continue
+			}
+			seenOrderNos[orderNo] = idx + 1
+		}
+
 		var existingOrder *models.MaintenanceOrder
 		if orderNo != "" {
 			existingOrder, _ = database.GetOrderByNo(orderNo)
@@ -147,12 +183,16 @@ func BatchImportOrders(c *fiber.Ctx) error {
 		if existingOrder != nil {
 			if !req.Overwrite {
 				failedCount++
+				duplicateCount++
+				conflictCount++
 				result.IsSuccess = false
 				result.IsDuplicate = true
 				result.IsConflict = true
 				result.ErrorMessage = fmt.Sprintf("维护单编号已存在: %s", orderNo)
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage, true, true, "编号重复")
+				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+					false, false, true, true, isOverdue, "编号重复(未开启覆盖)",
+					"", &instr.ID, &existingOrder.ID)
 				database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_duplicate",
 					fmt.Sprintf("批次 %s 导入时发现重复单号: %s", batchNo, orderNo), c.IP(), true, "duplicate_order")
 				continue
@@ -160,14 +200,37 @@ func BatchImportOrders(c *fiber.Ctx) error {
 
 			if existingOrder.Status == models.StatusClosed {
 				failedCount++
+				conflictCount++
 				result.IsSuccess = false
 				result.IsConflict = true
 				result.ErrorMessage = "已关闭的维护单不能覆盖"
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage, false, true, "状态冲突")
+				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+					false, false, false, true, isOverdue, "状态冲突(已关闭不可覆盖)",
+					"", &instr.ID, &existingOrder.ID)
 				database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_conflict",
 					fmt.Sprintf("批次 %s 导入时发现状态冲突（已关闭）: %s", batchNo, orderNo), c.IP(), true, "status_conflict")
 				continue
+			}
+
+			diffParts := []string{}
+			if existingOrder.Title != item.Title {
+				diffParts = append(diffParts, fmt.Sprintf("标题: %q → %q", existingOrder.Title, item.Title))
+			}
+			if existingOrder.InstrumentID != instr.ID {
+				diffParts = append(diffParts, fmt.Sprintf("仪器: %s → %s", existingOrder.InstrumentID, instr.ID))
+			}
+			if (existingOrder.DueDate == nil && item.DueDate != nil) ||
+				(existingOrder.DueDate != nil && item.DueDate == nil) ||
+				(existingOrder.DueDate != nil && item.DueDate != nil && !existingOrder.DueDate.Equal(*item.DueDate)) {
+				diffParts = append(diffParts, "到期日期变更")
+			}
+			if existingOrder.Description != item.Description {
+				diffParts = append(diffParts, "描述内容变更")
+			}
+			diffSummary := strings.Join(diffParts, "; ")
+			if diffSummary == "" {
+				diffSummary = "无实质变更"
 			}
 
 			existingOrder.Title = item.Title
@@ -183,29 +246,33 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.IsSuccess = false
 				result.ErrorMessage = fmt.Sprintf("更新失败: %v", err)
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage, false, false, "")
+				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+					false, false, false, false, isOverdue, "", diffSummary, &instr.ID, &existingOrder.ID)
 				continue
 			}
 
 			successCount++
+			overwriteCount++
 			result.IsSuccess = true
 			result.OrderID = existingOrder.ID
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, true, "", false, false, "")
+			createImportItem(batchImport.ID, idx+1, item, true, "",
+				false, true, false, false, isOverdue, "", diffSummary, &instr.ID, &existingOrder.ID)
 
 			database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_update",
-				fmt.Sprintf("批次 %s 覆盖更新维护单", batchNo), c.IP(), false, "")
+				fmt.Sprintf("批次 %s 覆盖更新维护单，变更: %s", batchNo, diffSummary), c.IP(), false, "")
 			continue
 		}
 
 		if orderNo == "" {
 			now := time.Now()
 			orderNo = fmt.Sprintf("MO-%s-%03d", now.Format("20060102"), idx+1)
+			result.OrderNo = orderNo
 		}
 
 		priority := item.Priority
 		if priority == "" {
-			priority = "normal"
+			priority = "medium"
 		}
 
 		order := &models.MaintenanceOrder{
@@ -228,15 +295,18 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			result.IsSuccess = false
 			result.ErrorMessage = fmt.Sprintf("创建失败: %v", err)
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage, false, false, "")
+			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+				false, false, false, false, isOverdue, "", "", &instr.ID, nil)
 			continue
 		}
 
 		successCount++
+		newCount++
 		result.IsSuccess = true
 		result.OrderID = order.ID
 		results = append(results, result)
-		createImportItem(batchImport.ID, idx+1, item, true, "", false, false, "")
+		createImportItem(batchImport.ID, idx+1, item, true, "",
+			true, false, false, false, isOverdue, "", "新创建", &instr.ID, &order.ID)
 
 		database.CreateAuditLog(order.ID, userCtx.UserID, "batch_import_create",
 			fmt.Sprintf("批次 %s 导入创建维护单", batchNo), c.IP(), false, "")
@@ -244,11 +314,17 @@ func BatchImportOrders(c *fiber.Ctx) error {
 
 	batchImport.SuccessCount = successCount
 	batchImport.FailedCount = failedCount
+	batchImport.NewCount = newCount
+	batchImport.OverwriteCount = overwriteCount
+	batchImport.DuplicateCount = duplicateCount
+	batchImport.ConflictCount = conflictCount
+	batchImport.OverdueCount = overdueCount
 	batchImport.Status = "completed"
 	database.DB.Save(batchImport)
 
 	database.CreateAuditLog("", userCtx.UserID, "batch_import_complete",
-		fmt.Sprintf("批次 %s 导入完成，共 %d 条，成功 %d，失败 %d", batchNo, len(req.Items), successCount, failedCount),
+		fmt.Sprintf("批次 %s 导入完成，共 %d 条，成功 %d，失败 %d，新增 %d，覆盖 %d，重复 %d，冲突 %d，逾期 %d",
+			batchNo, len(req.Items), successCount, failedCount, newCount, overwriteCount, duplicateCount, conflictCount, overdueCount),
 		c.IP(), false, "")
 
 	return c.JSON(BatchImportResponse{
@@ -261,20 +337,91 @@ func BatchImportOrders(c *fiber.Ctx) error {
 	})
 }
 
-func createImportItem(batchID string, rowIdx int, item BatchImportItem, isSuccess bool, errMsg string, isDuplicate bool, isConflict bool, conflictReason string) {
+func createImportItem(batchID string, rowIdx int, item BatchImportItem, isSuccess bool, errMsg string,
+	isNew bool, isOverwrite bool, isDuplicate bool, isConflict bool, isOverdue bool,
+	conflictReason string, diffSummary string, instrumentID *string, orderID *string) {
 	importItem := &models.ImportItem{
 		BatchImportID:  batchID,
 		RowIndex:       rowIdx,
 		OrderNo:        item.OrderNo,
 		InstrumentNo:   item.InstrumentNo,
+		InstrumentID:   instrumentID,
+		Title:          item.Title,
+		Priority:       item.Priority,
+		DueDate:        item.DueDate,
+		SourceRefNo:    item.SourceRefNo,
 		Status:         "",
 		IsSuccess:      isSuccess,
 		ErrorMessage:   errMsg,
+		OrderID:        orderID,
+		IsNew:          isNew,
+		IsOverwrite:    isOverwrite,
 		IsDuplicate:    isDuplicate,
 		IsConflict:     isConflict,
+		IsOverdue:      isOverdue,
 		ConflictReason: conflictReason,
+		DiffSummary:    diffSummary,
 	}
 	database.DB.Create(importItem)
+}
+
+func GetBatchImportDetail(c *fiber.Ctx) error {
+	id := c.Params("id")
+
+	var batchImport models.BatchImport
+	if err := database.DB.Preload("Importer").
+		First(&batchImport, "id = ?", id).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error":   "Not found",
+			"message": "批次不存在",
+		})
+	}
+
+	var importItems []models.ImportItem
+	database.DB.Where("batch_import_id = ?", id).
+		Order("row_index ASC").
+		Find(&importItems)
+
+	duplicateItems := make([]models.ImportItem, 0)
+	conflictItems := make([]models.ImportItem, 0)
+	overdueItems := make([]models.ImportItem, 0)
+	newItems := make([]models.ImportItem, 0)
+	overwriteItems := make([]models.ImportItem, 0)
+	failedItems := make([]models.ImportItem, 0)
+
+	for _, it := range importItems {
+		if it.IsDuplicate {
+			duplicateItems = append(duplicateItems, it)
+		}
+		if it.IsConflict {
+			conflictItems = append(conflictItems, it)
+		}
+		if it.IsOverdue {
+			overdueItems = append(overdueItems, it)
+		}
+		if it.IsNew {
+			newItems = append(newItems, it)
+		}
+		if it.IsOverwrite {
+			overwriteItems = append(overwriteItems, it)
+		}
+		if !it.IsSuccess {
+			failedItems = append(failedItems, it)
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"batch_import":   batchImport,
+		"items":          importItems,
+		"breakdown": fiber.Map{
+			"new_items":        newItems,
+			"overwrite_items":  overwriteItems,
+			"duplicate_items":  duplicateItems,
+			"conflict_items":   conflictItems,
+			"overdue_items":    overdueItems,
+			"failed_items":     failedItems,
+		},
+	})
 }
 
 type BatchProcessItem struct {

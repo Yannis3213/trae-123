@@ -164,7 +164,24 @@ func CreateMaintenanceOrder(c *fiber.Ctx) error {
 	if req.InstrumentID == "" || req.Title == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error":   "Validation error",
-			"message": "Instrument ID and title are required",
+			"message": "仪器 ID 和标题为必填项",
+		})
+	}
+
+	if len(req.Title) < 5 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   "Validation error",
+			"message": "标题至少需要 5 个字符",
+		})
+	}
+
+	var instrument models.Instrument
+	if err := database.DB.Where("id = ? AND is_deleted = ?", req.InstrumentID, false).First(&instrument).Error; err != nil {
+		database.CreateAuditLog("", userCtx.UserID, "create_order_invalid_instrument",
+			fmt.Sprintf("尝试使用不存在的仪器ID: %s", req.InstrumentID), c.IP(), true, "instrument_not_found")
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   "Invalid instrument",
+			"message": "指定的仪器不存在或已被删除",
 		})
 	}
 
@@ -192,25 +209,48 @@ func CreateMaintenanceOrder(c *fiber.Ctx) error {
 
 	var assigneeID *string
 	if req.AssigneeID != "" {
+		var assignee models.User
+		if err := database.DB.Where("id = ? AND role = ? AND is_deleted = ?", req.AssigneeID, models.RoleSampler, false).First(&assignee).Error; err != nil {
+			database.CreateAuditLog("", userCtx.UserID, "create_order_invalid_assignee",
+				fmt.Sprintf("尝试指派不存在或非采样员角色的处理人: %s", req.AssigneeID), c.IP(), true, "invalid_assignee")
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error":   "Invalid assignee",
+				"message": "指定的处理人不存在或不是采样员角色",
+			})
+		}
 		assigneeID = &req.AssigneeID
 	} else if samplerID != nil {
 		assigneeID = samplerID
+	} else {
+		var availableSampler models.User
+		if err := database.DB.Where("role = ? AND is_deleted = ?", models.RoleSampler, false).First(&availableSampler).Error; err == nil {
+			assigneeID = &availableSampler.ID
+		}
 	}
 
 	order := &models.MaintenanceOrder{
-		OrderNo:      orderNo,
-		InstrumentID: req.InstrumentID,
-		Title:        req.Title,
-		Description:  req.Description,
-		Status:       models.StatusPendingAssignment,
-		CurrentPhase: models.PhaseInstrumentMaintenance,
-		Priority:     req.Priority,
-		AssigneeID:   assigneeID,
-		SamplerID:    samplerID,
-		DueDate:      req.DueDate,
-		Source:       req.Source,
-		SourceRefNo:  req.SourceRefNo,
-		Version:      1,
+		OrderNo:       orderNo,
+		InstrumentID:  req.InstrumentID,
+		Title:         req.Title,
+		Description:   req.Description,
+		Status:        models.StatusPendingAssignment,
+		CurrentPhase:  models.PhaseInstrumentMaintenance,
+		Priority:      req.Priority,
+		AssigneeID:    assigneeID,
+		SamplerID:     samplerID,
+		DueDate:       req.DueDate,
+		Source:        req.Source,
+		SourceRefNo:   req.SourceRefNo,
+		Version:       1,
+		BatchImportID: nil,
+	}
+
+	if order.Priority == "" {
+		order.Priority = models.PriorityMedium
+	}
+
+	if order.Source == "" {
+		order.Source = models.SourceManual
 	}
 
 	if assigneeID != nil {
@@ -219,21 +259,33 @@ func CreateMaintenanceOrder(c *fiber.Ctx) error {
 
 	result := database.DB.Create(order)
 	if result.Error != nil {
+		database.CreateAuditLog("", userCtx.UserID, "create_order_db_error",
+			fmt.Sprintf("创建维护单数据库错误: %s", result.Error.Error()), c.IP(), true, "db_error")
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": result.Error.Error(),
+			"error":   "Database error",
+			"message": "创建维护单失败，请重试",
 		})
 	}
 
 	database.CreateAuditLog(order.ID, userCtx.UserID, "create_order",
-		fmt.Sprintf("创建维护单 %s", order.OrderNo), c.IP(), false, "")
+		fmt.Sprintf("创建维护单 %s - 仪器[%s] 优先级[%s]", order.OrderNo, instrument.InstrumentNo, order.Priority), c.IP(), false, "")
 
 	if assigneeID != nil {
 		database.CreateProcessingRecord(order.ID, models.PhaseInstrumentMaintenance, "assign",
-			userCtx.UserID, models.StatusPendingAssignment, models.StatusInProgress, "派发至采样员")
+			userCtx.UserID, models.StatusPendingAssignment, models.StatusInProgress,
+			fmt.Sprintf("派发至采样员，创建人: %s", userCtx.UserName))
+
+		database.CreateAuditLog(order.ID, userCtx.UserID, "assign_on_create",
+			fmt.Sprintf("创建时自动派发至处理人 ID: %s", *assigneeID), c.IP(), false, "")
+	} else {
+		database.CreateProcessingRecord(order.ID, models.PhaseInstrumentMaintenance, "create",
+			userCtx.UserID, "", models.StatusPendingAssignment,
+			"创建维护单，待派发采样员")
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"order": order,
+		"order":      order,
+		"instrument": instrument,
 	})
 }
 

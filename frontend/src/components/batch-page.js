@@ -245,6 +245,100 @@ export class BatchPage extends LitElement {
       border: 1px solid #91d5ff;
     }
 
+    .template-selector {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    .template-card {
+      flex: 1;
+      min-width: 240px;
+      padding: 16px;
+      border: 2px solid #e8e8e8;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.3s;
+      background: #fff;
+    }
+
+    .template-card:hover {
+      border-color: #91d5ff;
+      transform: translateY(-2px);
+    }
+
+    .template-card.active {
+      border-color: #1890ff;
+      background: #e6f7ff;
+      box-shadow: 0 4px 12px rgba(24, 144, 255, 0.15);
+    }
+
+    .template-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #333;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .template-desc {
+      font-size: 12px;
+      color: #666;
+      line-height: 1.6;
+    }
+
+    .template-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      margin-right: 4px;
+    }
+
+    .tag-normal {
+      background: #f6ffed;
+      color: #52c41a;
+      border: 1px solid #b7eb8f;
+    }
+
+    .tag-conflict {
+      background: #fff2f0;
+      color: #ff4d4f;
+      border: 1px solid #ffccc7;
+    }
+
+    .tag-dup {
+      background: #fffbe6;
+      color: #faad14;
+      border: 1px solid #ffe58f;
+    }
+
+    .batch-stats {
+      display: flex;
+      gap: 16px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed #e8e8e8;
+    }
+
+    .batch-stat-item {
+      flex: 1;
+      text-align: center;
+    }
+
+    .batch-stat-item .n {
+      font-size: 20px;
+      font-weight: 600;
+    }
+
+    .batch-stat-item .l {
+      font-size: 11px;
+      color: #999;
+    }
+
     .sample-data h4 {
       font-size: 14px;
       margin-bottom: 10px;
@@ -282,6 +376,7 @@ export class BatchPage extends LitElement {
     source: { type: String },
     fileName: { type: String },
     overwrite: { type: Boolean },
+    selectedTemplate: { type: String },
   };
 
   constructor() {
@@ -299,60 +394,172 @@ export class BatchPage extends LitElement {
     this.source = 'offline_ledger';
     this.fileName = '';
     this.overwrite = false;
+    this.selectedTemplate = 'batch1';
   }
 
-  _generateSampleData() {
+  _generateBatch1Data() {
     const now = new Date();
     const today = now.toISOString().split('T')[0];
     const nextMonth = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     
     return {
-      file_name: '第一批离线台账导入.xlsx',
+      file_name: '第一批离线台账_仪器维护记录.xlsx',
       source: 'offline_ledger',
-      batch_no: `BATCH-DEMO-${Date.now().toString().slice(-6)}`,
+      batch_no: `BATCH-OFFLINE-A-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`,
       overwrite: false,
-      remark: '第一批离线台账导入测试',
+      remark: '第一批离线台账导入 - 2024年Q4仪器维护计划',
       items: [
         {
           order_no: '',
           instrument_no: 'INS-001',
-          title: '气相色谱仪季度维护-01',
-          description: '季度例行维护保养',
+          title: '气相色谱仪GC-2030季度维护保养',
+          description: '季度例行维护：更换进样口衬管、清洗色谱柱、校准流量检测器',
           priority: 'high',
-          due_date: nextMonth,
-          source_ref_no: 'LEDGER-001',
+          due_date: nextWeek,
+          source_ref_no: 'LEDGER-Q4-001',
         },
         {
           order_no: '',
           instrument_no: 'INS-002',
-          title: '液相色谱仪校准确认-01',
-          description: '年度校准确认',
-          priority: 'normal',
+          title: '液相色谱仪LC-20A校准确认',
+          description: '年度校准确认：流速准确性、波长准确度、梯度线性、检测器灵敏度',
+          priority: 'medium',
           due_date: nextMonth,
-          source_ref_no: 'LEDGER-002',
+          source_ref_no: 'LEDGER-Q4-002',
         },
         {
           order_no: '',
           instrument_no: 'INS-003',
           title: '原子吸收分光光度计维护',
-          description: '月度检查维护',
+          description: '月度检查维护：空心阴极灯更换、燃烧头清洗、雾化器检查',
           priority: 'low',
           due_date: nextMonth,
-          source_ref_no: 'LEDGER-003',
+          source_ref_no: 'LEDGER-Q4-003',
+        },
+        {
+          order_no: '',
+          instrument_no: 'INS-004',
+          title: '紫外可见分光光度计停用解除',
+          description: '仪器停用后重新启用确认：波长校准、杂散光检查、基线平直度',
+          priority: 'medium',
+          due_date: nextWeek,
+          source_ref_no: 'LEDGER-Q4-004',
+        },
+        {
+          order_no: '',
+          instrument_no: 'INS-005',
+          title: '离子色谱仪季度维护',
+          description: '季度维护：抑制器再生、淋洗液配制、管路清洗、基线测试',
+          priority: 'high',
+          due_date: nextWeek,
+          source_ref_no: 'LEDGER-Q4-005',
         },
       ],
+      expected_stats: {
+        total: 5,
+        normal: 5,
+        duplicate: 0,
+        conflict: 0,
+      }
     };
   }
 
+  _generateBatch2Data() {
+    const now = new Date();
+    const today = now.toISOString().split('T')[0];
+    const nextMonth = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const overdue = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    
+    return {
+      file_name: '第二批离线台账_异常场景测试.xlsx',
+      source: 'offline_ledger',
+      batch_no: `BATCH-OFFLINE-B-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`,
+      overwrite: false,
+      remark: '第二批离线台账导入 - 包含重复单号、不存在仪器、冲突等异常测试场景',
+      items: [
+        {
+          order_no: '',
+          instrument_no: 'INS-006',
+          title: '电感耦合等离子体质谱仪维护',
+          description: '周度维护：采样锥截取锥清洗、真空系统检查、氩气压力确认',
+          priority: 'urgent',
+          due_date: nextWeek,
+          source_ref_no: 'LEDGER-Q4-006',
+        },
+        {
+          order_no: 'MO-20250101-001',
+          instrument_no: 'INS-007',
+          title: '总有机碳分析仪季度维护（重复单号测试）',
+          description: '此条目的 order_no 已硬编码为 MO-20250101-001，用于测试重复单号拦截',
+          priority: 'high',
+          due_date: nextMonth,
+          source_ref_no: 'LEDGER-Q4-007',
+        },
+        {
+          order_no: '',
+          instrument_no: 'INS-9999',
+          title: '不存在的仪器编号（冲突测试）',
+          description: '此条目使用不存在的仪器编号 INS-9999，用于测试仪器不存在拦截',
+          priority: 'medium',
+          due_date: nextMonth,
+          source_ref_no: 'LEDGER-Q4-008',
+        },
+        {
+          order_no: '',
+          instrument_no: 'INS-008',
+          title: '傅里叶红外光谱仪校准确认',
+          description: '年度校准确认：波长准确度、分辨率、信噪比、基线稳定性',
+          priority: 'medium',
+          due_date: overdue,
+          source_ref_no: 'LEDGER-Q4-009',
+        },
+        {
+          order_no: '',
+          instrument_no: 'INS-002',
+          title: '液相色谱仪LC-20A重复维护（第二批重复）',
+          description: '同一仪器 INS-002 在第一批已存在条目，测试同一仪器多维护单场景',
+          priority: 'low',
+          due_date: nextMonth,
+          source_ref_no: 'LEDGER-Q4-010',
+        },
+        {
+          order_no: 'MO-20250101-001',
+          instrument_no: 'INS-003',
+          title: '同批内重复单号测试',
+          description: '此条目与本批次第2条使用相同单号，测试批内重复检测',
+          priority: 'high',
+          due_date: nextWeek,
+          source_ref_no: 'LEDGER-Q4-011',
+        },
+      ],
+      expected_stats: {
+        total: 6,
+        normal: 3,
+        duplicate: 2,
+        conflict: 1,
+      }
+    };
+  }
+
+  _getCurrentTemplateData() {
+    if (this.selectedTemplate === 'batch2') {
+      return this._generateBatch2Data();
+    }
+    return this._generateBatch1Data();
+  }
+
   async _handleBatchImport() {
-    const sampleData = this._generateSampleData();
-    sampleData.batch_no = this.batchNo || sampleData.batch_no;
-    sampleData.source = this.source;
-    sampleData.overwrite = this.overwrite;
+    const templateData = this._getCurrentTemplateData();
+    templateData.batch_no = this.batchNo || templateData.batch_no;
+    templateData.source = this.source;
+    templateData.file_name = this.fileName || templateData.file_name;
+    templateData.overwrite = this.overwrite;
 
     this.loading = true;
     try {
-      const result = await batchImportOrders(sampleData);
+      const result = await batchImportOrders(templateData);
       this.importResult = result;
       this.dispatchEvent(new CustomEvent('batch-completed'));
     } catch (err) {
@@ -457,16 +664,82 @@ export class BatchPage extends LitElement {
   }
 
   _renderImportTab() {
+    const templateData = this._getCurrentTemplateData();
+    const stats = templateData.expected_stats;
+    
     return html`
       <div class="card-title">
         <span class="icon">📥</span>
         批量导入维护单
       </div>
 
+      <div class="template-selector">
+        <div class="template-card ${this.selectedTemplate === 'batch1' ? 'active' : ''}"
+             @click=${() => { this.selectedTemplate = 'batch1'; this.importResult = null; this.requestUpdate(); }}>
+          <div class="template-title">
+            📗 第一批离线台账
+            <span class="template-tag tag-normal">正常数据</span>
+          </div>
+          <div class="template-desc">
+            标准仪器维护计划，包含 5 条正常数据。<br>
+            用于测试正常导入流程。
+          </div>
+          <div class="batch-stats">
+            <div class="batch-stat-item">
+              <div class="n" style="color: #1890ff;">${stats.total}</div>
+              <div class="l">总数</div>
+            </div>
+            <div class="batch-stat-item">
+              <div class="n" style="color: #52c41a;">${stats.normal}</div>
+              <div class="l">正常</div>
+            </div>
+            <div class="batch-stat-item">
+              <div class="n" style="color: #faad14;">${stats.duplicate}</div>
+              <div class="l">重复</div>
+            </div>
+            <div class="batch-stat-item">
+              <div class="n" style="color: #ff4d4f;">${stats.conflict}</div>
+              <div class="l">冲突</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="template-card ${this.selectedTemplate === 'batch2' ? 'active' : ''}"
+             @click=${() => { this.selectedTemplate = 'batch2'; this.importResult = null; this.requestUpdate(); }}>
+          <div class="template-title">
+            📕 第二批离线台账
+            <span class="template-tag tag-conflict">含异常</span>
+            <span class="template-tag tag-dup">含重复</span>
+          </div>
+          <div class="template-desc">
+            包含 6 条数据，故意设置异常：<br>
+            重复单号 x2、不存在仪器 x1、逾期日期 x1
+          </div>
+          <div class="batch-stats">
+            <div class="batch-stat-item">
+              <div class="n" style="color: #1890ff;">${this._generateBatch2Data().expected_stats.total}</div>
+              <div class="l">总数</div>
+            </div>
+            <div class="batch-stat-item">
+              <div class="n" style="color: #52c41a;">${this._generateBatch2Data().expected_stats.normal}</div>
+              <div class="l">正常</div>
+            </div>
+            <div class="batch-stat-item">
+              <div class="n" style="color: #faad14;">${this._generateBatch2Data().expected_stats.duplicate}</div>
+              <div class="l">重复</div>
+            </div>
+            <div class="batch-stat-item">
+              <div class="n" style="color: #ff4d4f;">${this._generateBatch2Data().expected_stats.conflict}</div>
+              <div class="l">冲突</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="form-row">
         <div class="form-item">
           <label>批次号（可选，留空自动生成）</label>
-          <input type="text" placeholder="BATCH-YYYYMMDD-XXX"
+          <input type="text" placeholder=${templateData.batch_no}
                  .value=${this.batchNo}
                  @input=${(e) => { this.batchNo = e.target.value; }}>
         </div>
@@ -483,7 +756,7 @@ export class BatchPage extends LitElement {
       <div class="form-row">
         <div class="form-item">
           <label>文件名（模拟）</label>
-          <input type="text" placeholder="维护单导入模板.xlsx"
+          <input type="text" placeholder=${templateData.file_name}
                  .value=${this.fileName}
                  @input=${(e) => { this.fileName = e.target.value; }}>
         </div>
@@ -499,8 +772,8 @@ export class BatchPage extends LitElement {
       </div>
 
       <div class="sample-data">
-        <h4>📋 预览导入数据（示例，共 3 条）</h4>
-        <pre>${JSON.stringify(this._generateSampleData().items, null, 2)}</pre>
+        <h4>📋 预览导入数据（共 ${templateData.items.length} 条）- ${templateData.remark}</h4>
+        <pre>${JSON.stringify(templateData.items, null, 2)}</pre>
       </div>
 
       <div class="btn-group">
@@ -509,6 +782,7 @@ export class BatchPage extends LitElement {
         </button>
         <button class="btn-secondary" @click=${() => {
           this.batchNo = '';
+          this.fileName = '';
           this.overwrite = false;
           this.importResult = null;
         }}>
@@ -541,8 +815,8 @@ export class BatchPage extends LitElement {
                   ${item.is_success ? '成功' : '失败'}
                 </span>
                 <span class="result-order-no">第 ${item.row_index} 行 - ${item.order_no || '(自动生成)'}</span>
-                ${item.is_duplicate ? html`<span style="font-size: 11px; color: #faad14;">重复</span>` : ''}
-                ${item.is_conflict ? html`<span style="font-size: 11px; color: #ff4d4f;">冲突</span>` : ''}
+                ${item.is_duplicate ? html`<span class="template-tag tag-dup">重复</span>` : ''}
+                ${item.is_conflict ? html`<span class="template-tag tag-conflict">冲突</span>` : ''}
                 <span class="result-msg">${item.error_message || '导入成功'}</span>
               </div>
             `)}

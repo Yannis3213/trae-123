@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
-import { getStats, listMaintenanceOrders, getMaintenanceOrder } from '../utils/api.js';
+import { getStats, listMaintenanceOrders, getMaintenanceOrder, batchProcessOrders } from '../utils/api.js';
 import './order-detail.js';
+import './create-order-modal.js';
 
 export class OrderPage extends LitElement {
   static styles = css`
@@ -158,6 +159,145 @@ export class OrderPage extends LitElement {
       color: #1890ff;
     }
 
+    .btn-create {
+      background: linear-gradient(135deg, #52c41a, #389e0d);
+      color: #fff;
+      padding: 8px 18px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.3s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-create:hover {
+      box-shadow: 0 4px 12px rgba(82, 196, 26, 0.4);
+      transform: translateY(-1px);
+    }
+
+    .batch-action-bar {
+      background: linear-gradient(135deg, #e6f7ff, #bae7ff);
+      padding: 14px 20px;
+      border-bottom: 1px solid #91d5ff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .batch-info {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .batch-count {
+      background: #1890ff;
+      color: #fff;
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .batch-select {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #333;
+    }
+
+    .batch-select select,
+    .batch-select input,
+    .batch-select textarea {
+      padding: 6px 10px;
+      border: 1px solid #91d5ff;
+      border-radius: 4px;
+      font-size: 13px;
+      background: #fff;
+      outline: none;
+    }
+
+    .batch-buttons {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .batch-btn {
+      padding: 6px 16px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      border: none;
+      transition: all 0.3s;
+    }
+
+    .batch-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+    }
+
+    .batch-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .batch-btn-submit {
+      background: #1890ff;
+      color: #fff;
+    }
+
+    .batch-btn-submit:hover:not(:disabled) {
+      background: #40a9ff;
+      box-shadow: 0 2px 8px rgba(24, 144, 255, 0.3);
+    }
+
+    .batch-btn-return {
+      background: #ff4d4f;
+      color: #fff;
+    }
+
+    .batch-btn-return:hover:not(:disabled) {
+      background: #ff7875;
+    }
+
+    .batch-btn-clear {
+      background: #fff;
+      color: #666;
+      border: 1px solid #d9d9d9;
+    }
+
+    .batch-btn-clear:hover:not(:disabled) {
+      border-color: #1890ff;
+      color: #1890ff;
+    }
+
+    .batch-remark-input {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .batch-remark-input textarea {
+      width: 200px;
+      min-height: 32px;
+      resize: none;
+      padding: 6px 10px;
+      border: 1px solid #91d5ff;
+      border-radius: 4px;
+      font-size: 13px;
+      background: #fff;
+      outline: none;
+    }
+
     .page-btn:disabled {
       opacity: 0.5;
       cursor: not-allowed;
@@ -232,6 +372,12 @@ export class OrderPage extends LitElement {
     selectedOrders: { type: Set },
     currentUser: { type: Object },
     loading: { type: Boolean },
+    showCreateModal: { type: Boolean },
+    batchProcessing: { type: Boolean },
+    batchAction: { type: String },
+    batchPhase: { type: String },
+    batchRemark: { type: String },
+    batchReturnReason: { type: String },
   };
 
   constructor() {
@@ -251,6 +397,12 @@ export class OrderPage extends LitElement {
     this.selectedOrder = null;
     this.selectedOrders = new Set();
     this.loading = false;
+    this.showCreateModal = false;
+    this.batchProcessing = false;
+    this.batchAction = 'submit';
+    this.batchPhase = 'instrument_maintenance';
+    this.batchRemark = '';
+    this.batchReturnReason = '';
   }
 
   firstUpdated() {
@@ -376,7 +528,67 @@ export class OrderPage extends LitElement {
 
   _clearSelection() {
     this.selectedOrders = new Set();
+    this.batchRemark = '';
+    this.batchReturnReason = '';
     this.requestUpdate();
+  }
+
+  async _handleBatchProcess() {
+    if (this.selectedOrders.size === 0) return;
+    if (this.batchAction === 'return' && !this.batchReturnReason.trim()) {
+      alert('请填写退回原因');
+      return;
+    }
+
+    const items = this.orders
+      .filter(o => this.selectedOrders.has(o.id))
+      .map(o => ({ order_id: o.id, version: o.version }));
+
+    this.batchProcessing = true;
+    try {
+      const result = await batchProcessOrders({
+        action: this.batchAction,
+        phase: this.batchPhase,
+        items,
+        remark: this.batchRemark,
+        return_reason: this.batchReturnReason,
+      });
+
+      const successCount = result.success_count || 0;
+      const failedCount = result.failed_count || 0;
+      const totalCount = result.total_count || 0;
+
+      let msg = `批量处理完成：共 ${totalCount} 条\n✅ 成功：${successCount} 条\n❌ 失败：${failedCount} 条`;
+      if (failedCount > 0 && result.results) {
+        const failures = result.results.filter(r => !r.is_success).slice(0, 5);
+        msg += '\n\n失败详情：\n' + failures.map(r => `  • ${r.order_no || r.order_id}: ${r.error_message}`).join('\n');
+      }
+      alert(msg);
+
+      this.selectedOrders = new Set();
+      this._loadStats();
+      this._loadOrders();
+      this.dispatchEvent(new CustomEvent('order-updated'));
+    } catch (err) {
+      alert('批量处理失败: ' + err.message);
+    } finally {
+      this.batchProcessing = false;
+    }
+  }
+
+  _handleBatchRetryFailed() {
+    alert('请在导入记录页或详情页中单独重试失败的条目。\n系统已记录所有失败原因，刷新后数据保持一致。');
+  }
+
+  _handleCreateOrder() {
+    this.showCreateModal = true;
+  }
+
+  _handleOrderCreated(order) {
+    alert(`✅ 创建成功！\n维护单号：${order.order_no}\n状态：${this._getStatusLabel(order.status)}\n\n列表和详情将自动刷新。`);
+    this._loadStats();
+    this._loadOrders();
+    this.dispatchEvent(new CustomEvent('order-updated', { detail: order }));
   }
 
   _getStatusLabel(status) {
@@ -521,13 +733,69 @@ export class OrderPage extends LitElement {
                          .value=${this.filters.keyword}
                          @input=${this._handleSearch}>
                 </div>
+                <button class="btn-create" @click=${this._handleCreateOrder}>
+                  <span>＋</span> 新增维护单
+                </button>
               </div>
             </div>
 
             ${this.selectedOrders.size > 0 ? html`
-              <div class="batch-actions">
-                <span class="count">已选择 ${this.selectedOrders.size} 项</span>
-                <button class="secondary" @click=${this._clearSelection}>清除选择</button>
+              <div class="batch-action-bar">
+                <div class="batch-info">
+                  <span class="batch-count">已选择 ${this.selectedOrders.size} 项</span>
+                  
+                  <div class="batch-select">
+                    <span>操作：</span>
+                    <select .value=${this.batchAction}
+                            @change=${(e) => { this.batchAction = e.target.value; this.requestUpdate(); }}>
+                      <option value="submit">提交下一阶段</option>
+                      <option value="return">退回补正</option>
+                      <option value="assign">批量派发</option>
+                    </select>
+                  </div>
+
+                  ${this.batchAction !== 'assign' ? html`
+                    <div class="batch-select">
+                      <span>阶段：</span>
+                      <select .value=${this.batchPhase}
+                              @change=${(e) => { this.batchPhase = e.target.value; this.requestUpdate(); }}>
+                        <option value="instrument_maintenance">仪器维护</option>
+                        <option value="calibration_verify">校准确认</option>
+                        <option value="decommission_release">停用解除</option>
+                      </select>
+                    </div>
+                  ` : ''}
+
+                  <div class="batch-remark-input">
+                    <span>备注：</span>
+                    <textarea placeholder="处理备注..."
+                              .value=${this.batchRemark}
+                              @input=${(e) => { this.batchRemark = e.target.value; this.requestUpdate(); }}></textarea>
+                  </div>
+
+                  ${this.batchAction === 'return' ? html`
+                    <div class="batch-remark-input">
+                      <span style="color: #ff4d4f;">原因*：</span>
+                      <textarea placeholder="退回原因（必填）"
+                                .value=${this.batchReturnReason}
+                                @input=${(e) => { this.batchReturnReason = e.target.value; this.requestUpdate(); }}></textarea>
+                    </div>
+                  ` : ''}
+                </div>
+
+                <div class="batch-buttons">
+                  <button class="batch-btn batch-btn-clear" @click=${this._clearSelection}>
+                    清除选择
+                  </button>
+                  <button class="batch-btn batch-btn-clear" @click=${this._handleBatchRetryFailed}>
+                    失败重试说明
+                  </button>
+                  <button class="batch-btn batch-btn-${this.batchAction === 'return' ? 'return' : 'submit'}" 
+                          ?disabled=${this.batchProcessing}
+                          @click=${this._handleBatchProcess}>
+                    ${this.batchProcessing ? '处理中...' : '执行批量操作'}
+                  </button>
+                </div>
               </div>
             ` : ''}
 
@@ -614,6 +882,12 @@ export class OrderPage extends LitElement {
                         @updated=${this._handleOrderUpdated}></order-detail>
         ` : ''}
       </div>
+
+      <create-order-modal .open=${this.showCreateModal}
+                         .currentUser=${this.currentUser}
+                         @close=${() => { this.showCreateModal = false; this.requestUpdate(); }}
+                         @created=${(e) => { this.showCreateModal = false; this._handleOrderCreated(e.detail); }}>
+      </create-order-modal>
     `;
   }
 }

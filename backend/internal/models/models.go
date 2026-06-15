@@ -34,6 +34,23 @@ const (
 	PhaseDecommissionRelease   MaintenancePhase = "decommission_release"
 )
 
+type OrderPriority string
+
+const (
+	PriorityLow    OrderPriority = "low"
+	PriorityMedium OrderPriority = "medium"
+	PriorityHigh   OrderPriority = "high"
+	PriorityUrgent OrderPriority = "urgent"
+)
+
+type OrderSource string
+
+const (
+	SourceManual      OrderSource = "manual"
+	SourceImport      OrderSource = "import"
+	SourceOfflineLedger OrderSource = "offline_ledger"
+)
+
 type User struct {
 	ID        string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
 	Username  string    `gorm:"type:varchar(100);unique;not null" json:"username"`
@@ -175,19 +192,24 @@ func (al *AuditLog) BeforeCreate(tx *gorm.DB) error {
 }
 
 type BatchImport struct {
-	ID            string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
-	BatchNo       string    `gorm:"type:varchar(50);unique;not null" json:"batch_no"`
-	FileName      string    `gorm:"type:varchar(255)" json:"file_name"`
-	Source        string    `gorm:"type:varchar(50)" json:"source"`
-	TotalCount    int       `gorm:"default:0" json:"total_count"`
-	SuccessCount  int       `gorm:"default:0" json:"success_count"`
-	FailedCount   int       `gorm:"default:0" json:"failed_count"`
-	ImportedBy    string    `gorm:"type:varchar(36)" json:"imported_by"`
-	Importer      *User     `gorm:"foreignKey:ImportedBy" json:"importer"`
-	Status        string    `gorm:"type:varchar(50);default:processing" json:"status"`
-	Remark        string    `gorm:"type:text" json:"remark"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID              string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
+	BatchNo         string    `gorm:"type:varchar(50);unique;not null" json:"batch_no"`
+	FileName        string    `gorm:"type:varchar(255)" json:"file_name"`
+	Source          string    `gorm:"type:varchar(50)" json:"source"`
+	TotalCount      int       `gorm:"default:0" json:"total_count"`
+	SuccessCount    int       `gorm:"default:0" json:"success_count"`
+	FailedCount     int       `gorm:"default:0" json:"failed_count"`
+	NewCount        int       `gorm:"default:0" json:"new_count"`
+	OverwriteCount  int       `gorm:"default:0" json:"overwrite_count"`
+	DuplicateCount  int       `gorm:"default:0" json:"duplicate_count"`
+	ConflictCount   int       `gorm:"default:0" json:"conflict_count"`
+	OverdueCount    int       `gorm:"default:0" json:"overdue_count"`
+	ImportedBy      string    `gorm:"type:varchar(36)" json:"imported_by"`
+	Importer        *User     `gorm:"foreignKey:ImportedBy" json:"importer"`
+	Status          string    `gorm:"type:varchar(50);default:processing" json:"status"`
+	Remark          string    `gorm:"type:text" json:"remark"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 func (bi *BatchImport) BeforeCreate(tx *gorm.DB) error {
@@ -198,19 +220,28 @@ func (bi *BatchImport) BeforeCreate(tx *gorm.DB) error {
 }
 
 type ImportItem struct {
-	ID             string    `gorm:"primaryKey;type:varchar(36)" json:"id"`
-	BatchImportID  string    `gorm:"type:varchar(36);not null" json:"batch_import_id"`
-	RowIndex       int       `json:"row_index"`
-	OrderNo        string    `gorm:"type:varchar(50)" json:"order_no"`
-	InstrumentNo   string    `gorm:"type:varchar(50)" json:"instrument_no"`
-	Status         string    `gorm:"type:varchar(50)" json:"status"`
-	IsSuccess      bool      `gorm:"default:false" json:"is_success"`
-	ErrorMessage   string    `gorm:"type:text" json:"error_message"`
-	OrderID        *string   `gorm:"type:varchar(36)" json:"order_id"`
-	IsDuplicate    bool      `gorm:"default:false" json:"is_duplicate"`
-	IsConflict     bool      `gorm:"default:false" json:"is_conflict"`
-	ConflictReason string    `gorm:"type:text" json:"conflict_reason"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID             string     `gorm:"primaryKey;type:varchar(36)" json:"id"`
+	BatchImportID  string     `gorm:"type:varchar(36);not null" json:"batch_import_id"`
+	RowIndex       int        `json:"row_index"`
+	OrderNo        string     `gorm:"type:varchar(50)" json:"order_no"`
+	InstrumentNo   string     `gorm:"type:varchar(50)" json:"instrument_no"`
+	InstrumentID   *string    `gorm:"type:varchar(36)" json:"instrument_id"`
+	Title          string     `gorm:"type:varchar(200)" json:"title"`
+	Priority       string     `gorm:"type:varchar(20)" json:"priority"`
+	DueDate        *time.Time `json:"due_date"`
+	SourceRefNo    string     `gorm:"type:varchar(100)" json:"source_ref_no"`
+	Status         string     `gorm:"type:varchar(50)" json:"status"`
+	IsSuccess      bool       `gorm:"default:false" json:"is_success"`
+	ErrorMessage   string     `gorm:"type:text" json:"error_message"`
+	OrderID        *string    `gorm:"type:varchar(36)" json:"order_id"`
+	IsNew          bool       `gorm:"default:false" json:"is_new"`
+	IsOverwrite    bool       `gorm:"default:false" json:"is_overwrite"`
+	IsDuplicate    bool       `gorm:"default:false" json:"is_duplicate"`
+	IsConflict     bool       `gorm:"default:false" json:"is_conflict"`
+	IsOverdue      bool       `gorm:"default:false" json:"is_overdue"`
+	ConflictReason string     `gorm:"type:text" json:"conflict_reason"`
+	DiffSummary    string     `gorm:"type:text" json:"diff_summary"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 func (ii *ImportItem) BeforeCreate(tx *gorm.DB) error {

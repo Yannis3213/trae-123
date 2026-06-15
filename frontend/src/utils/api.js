@@ -184,3 +184,9 @@ export function listBatchImports() {
     method: 'GET',
   });
 }
+
+export function getBatchImportDetail(id) {
+  return request(`/batch-imports/${id}`, {
+    method: 'GET',
+  });
+}

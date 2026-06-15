@@ -83,6 +83,7 @@ func main() {
 	api.Get("/instruments", handlers.ListInstruments)
 	api.Get("/users", handlers.ListUsers)
 	api.Get("/batch-imports", handlers.ListBatchImports)
+	api.Get("/batch-imports/:id", handlers.GetBatchImportDetail)
 
 	app.Get("/health", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{
