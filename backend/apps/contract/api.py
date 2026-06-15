@@ -356,6 +356,20 @@ def execute_contract_action(
         correction_content=correction_content
     )
 
+    if action in ('assign', 'review', 'archive', 'return'):
+        audit_content = f'[{action_label}] 操作成功。'
+        if old_status != contract.status:
+            from .models import Status
+            status_choices = dict(Status.choices)
+            audit_content += f' 状态：{status_choices.get(old_status, old_status)} → {status_choices.get(contract.status, contract.status)}。'
+        if old_stage != contract.current_stage:
+            from .models import Stage
+            stage_choices = dict(Stage.choices)
+            audit_content += f' 阶段：{stage_choices.get(old_stage, old_stage)} → {stage_choices.get(contract.current_stage, contract.current_stage)}。'
+        if remarks:
+            audit_content += f' 备注：{remarks}'
+        create_audit_note(contract, user, action_label, audit_content)
+
     return ActionResult(True, contract=contract)
 
 
@@ -368,6 +382,16 @@ def create_exception_log(contract, user, exception_type, error_code, message, re
         error_code=error_code,
         message=message,
         request_data=request_data
+    )
+
+
+def create_audit_note(contract, user, note_type, content):
+    return AuditNote.objects.create(
+        contract=contract,
+        noted_by=user,
+        role=user.role if user else '',
+        note_type=note_type,
+        content=content
     )
 
 
@@ -745,7 +769,20 @@ def batch_assign(request, payload: AssignRequest):
     for contract_id in payload.contract_ids:
         try:
             contract = ContractReview.objects.select_for_update().get(pk=contract_id)
-            expected_version = payload.versions.get(str(contract_id), contract.version)
+            
+            if str(contract_id) not in payload.versions:
+                results.append(BatchResultItem(
+                    contract_id=contract_id,
+                    contract_no=contract.contract_no,
+                    contract_name=contract.contract_name,
+                    success=False,
+                    error_code=ErrorCode.VERSION_CONFLICT,
+                    error_message='缺少版本号，请刷新后重试'
+                ))
+                failed_count += 1
+                continue
+                
+            expected_version = payload.versions[str(contract_id)]
 
             process_payload = ProcessRequest(
                 action='assign',
@@ -762,6 +799,7 @@ def batch_assign(request, payload: AssignRequest):
                 results.append(BatchResultItem(
                     contract_id=contract_id,
                     contract_no=contract.contract_no,
+                    contract_name=contract.contract_name,
                     success=True
                 ))
                 success_count += 1
@@ -769,6 +807,7 @@ def batch_assign(request, payload: AssignRequest):
                 results.append(BatchResultItem(
                     contract_id=contract_id,
                     contract_no=contract.contract_no,
+                    contract_name=contract.contract_name,
                     success=False,
                     error_code=result.error_code,
                     error_message=result.error_message
@@ -779,6 +818,7 @@ def batch_assign(request, payload: AssignRequest):
             results.append(BatchResultItem(
                 contract_id=contract_id,
                 contract_no=f'ID:{contract_id}',
+                contract_name='-',
                 success=False,
                 error_code='40400',
                 error_message='合同审查单不存在'
@@ -788,6 +828,7 @@ def batch_assign(request, payload: AssignRequest):
             results.append(BatchResultItem(
                 contract_id=contract_id,
                 contract_no=f'ID:{contract_id}',
+                contract_name='-',
                 success=False,
                 error_code='50000',
                 error_message=f'系统错误：{str(e)}'
@@ -819,7 +860,20 @@ def batch_process(request, payload: BatchProcessRequest):
     for contract_id in payload.contract_ids:
         try:
             contract = ContractReview.objects.select_for_update().get(pk=contract_id)
-            expected_version = payload.versions.get(str(contract_id), contract.version)
+            
+            if str(contract_id) not in payload.versions:
+                results.append(BatchResultItem(
+                    contract_id=contract_id,
+                    contract_no=contract.contract_no,
+                    contract_name=contract.contract_name,
+                    success=False,
+                    error_code=ErrorCode.VERSION_CONFLICT,
+                    error_message='缺少版本号，请刷新后重试'
+                ))
+                failed_count += 1
+                continue
+                
+            expected_version = payload.versions[str(contract_id)]
 
             process_payload = ProcessRequest(
                 action=payload.action,
@@ -840,6 +894,7 @@ def batch_process(request, payload: BatchProcessRequest):
                 results.append(BatchResultItem(
                     contract_id=contract_id,
                     contract_no=contract.contract_no,
+                    contract_name=contract.contract_name,
                     success=True
                 ))
                 success_count += 1
@@ -847,6 +902,7 @@ def batch_process(request, payload: BatchProcessRequest):
                 results.append(BatchResultItem(
                     contract_id=contract_id,
                     contract_no=contract.contract_no,
+                    contract_name=contract.contract_name,
                     success=False,
                     error_code=result.error_code,
                     error_message=result.error_message
@@ -857,6 +913,7 @@ def batch_process(request, payload: BatchProcessRequest):
             results.append(BatchResultItem(
                 contract_id=contract_id,
                 contract_no=f'ID:{contract_id}',
+                contract_name='-',
                 success=False,
                 error_code='40400',
                 error_message='合同审查单不存在'
@@ -866,6 +923,7 @@ def batch_process(request, payload: BatchProcessRequest):
             results.append(BatchResultItem(
                 contract_id=contract_id,
                 contract_no=f'ID:{contract_id}',
+                contract_name='-',
                 success=False,
                 error_code='50000',
                 error_message=f'系统错误：{str(e)}'

@@ -22,7 +22,9 @@ import {
   Steps,
   Table,
   Alert,
+  Checkbox,
 } from 'antd';
+const { Option } = Select;
 import {
   ArrowLeftOutlined,
   UserOutlined,
@@ -501,88 +503,93 @@ export default function ContractDetailPage() {
 
           <Col span={8}>
             <Card title="证据附件" size="small" style={{ marginBottom: 16 }}>
-              {Object.entries(STAGE_LABELS).map(([stage, label]) => (
-                <div
-                  key={stage}
-                  className={`stage-card ${
-                    contract.current_stage === stage
-                      ? 'active'
-                      : contract.current_stage === stage || ''
-                  }`}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: 8,
-                    }}
-                  >
-                    <Text strong>{label}</Text>
-                    {contract[currentStageIndex >= stageOrder.indexOf(stage as Stage)
-                      ? contract[
-                          stage === Stage.CONTRACT_REVIEW
-                            ? 'review_entry_complete'
-                            : stage === Stage.OPINION_CORRECTION
-                            ? 'correction_complete'
-                            : 'archive_evidence_complete'
-                        ]
-                        ? 'complete'
-                        : ''
-                  }
-                    ? contract[
-                        stage === Stage.CONTRACT_REVIEW
-                          ? 'review_entry_complete'
-                          : stage === Stage.OPINION_CORRECTION
-                          ? 'correction_complete'
-                          : 'archive_evidence_complete'
-                      ] ? (
+              {Object.entries(STAGE_LABELS).map(([stage, label]) => {
+                const stageIndex = stageOrder.indexOf(stage as Stage);
+                const isBeforeOrCurrent = currentStageIndex >= stageIndex;
+                const isCurrent = contract.current_stage === stage;
+                
+                let completeFlag = false;
+                if (stage === Stage.CONTRACT_REVIEW) {
+                  completeFlag = contract.review_entry_complete;
+                } else if (stage === Stage.OPINION_CORRECTION) {
+                  completeFlag = contract.correction_complete;
+                } else {
+                  completeFlag = contract.archive_evidence_complete;
+                }
+                
+                let statusTag;
+                if (isBeforeOrCurrent) {
+                  if (completeFlag) {
+                    statusTag = (
                       <Tag color="success" icon={<CheckCircleOutlined />}>
                         证据完整
                       </Tag>
-                    ) : (
+                    );
+                  } else if (isCurrent) {
+                    statusTag = (
+                      <Tag color="processing">进行中</Tag>
+                    );
+                  } else {
+                    statusTag = (
                       <Tag color="warning" icon={<ExclamationCircleOutlined />}>
                         证据缺失
                       </Tag>
-                    )
-                    : contract.current_stage === stage ? (
-                        <Tag color="processing">进行中</Tag>
-                      ) : (
-                        <Tag>未开始</Tag>
-                      )}
-                  </div>
-                  <List
-                    size="small"
-                    dataSource={evidenceByStage[stage] || []}
-                    renderItem={(item) => (
-                      <List.Item>
-                        <List.Item.Meta
-                          avatar={<FileTextOutlined />}
-                          title={
-                            <Space>
-                              <Text>{item.file_name}</Text>
-                              <Tag color="blue">{item.evidence_type_name}</Tag>
-                            </Space>
-                          }
-                          description={
-                            <div>
-                              <div style={{ fontSize: 11, color: '#888' }}>
-                              {item.uploaded_by?.username || ' '}
-                              {' '}上传于{' '}
-                              {dayjs(item.uploaded_at).format('MM-DD HH:mm')}
-                            </div>
-                            {item.description && (
-                              <div style={{ fontSize: 11, color: '#666' }}>
-                                {item.description}
+                    );
+                  }
+                } else {
+                  statusTag = <Tag>未开始</Tag>;
+                }
+                
+                return (
+                  <div
+                    key={stage}
+                    className={`stage-card ${isCurrent ? 'active' : ''}`}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Text strong>{label}</Text>
+                      {statusTag}
+                    </div>
+                    <List
+                      size="small"
+                      dataSource={evidenceByStage[stage] || []}
+                      renderItem={(item) => (
+                        <List.Item>
+                          <List.Item.Meta
+                            avatar={<FileTextOutlined />}
+                            title={
+                              <Space>
+                                <Text>{item.file_name}</Text>
+                                <Tag color="blue">{item.evidence_type_name}</Tag>
+                              </Space>
+                            }
+                            description={
+                              <div>
+                                <div style={{ fontSize: 11, color: '#888' }}>
+                                  {item.uploaded_by?.username || ' '}
+                                  {' '}上传于{' '}
+                                  {dayjs(item.uploaded_at).format('MM-DD HH:mm')}
+                                </div>
+                                {item.description && (
+                                  <div style={{ fontSize: 11, color: '#666' }}>
+                                    {item.description}
+                                  </div>
+                                )}
                               </div>
-                            )}
-                          </div>
-                        />
-                      </List.Item>
-                    )}
-                  />
-                </div>
-              ))}
+                            }
+                          />
+                        </List.Item>
+                      )}
+                    />
+                  </div>
+                );
+              })}
             </Card>
 
             {contract.exceptions.length > 0 && (

@@ -205,11 +205,8 @@ def validate_all(contract: ContractReview, user, action: str, expected_version: 
         result = validate_complete_transition(contract, target_stage)
         if not result:
             return result
-        result = validate_stage_alignment(contract)
-        if not result:
-            return result
 
-    if target_status == Status.REVIEWED or (target_stage and target_stage == Stage.FINAL_ARCHIVE):
+    if action == 'archive':
         result = validate_evidence(contract, Stage.CONTRACT_REVIEW)
         if not result:
             return result
@@ -222,6 +219,8 @@ def validate_all(contract: ContractReview, user, action: str, expected_version: 
         result = validate_stage_alignment(contract)
         if not result:
             return result
+    elif action in ('return', 'correct'):
+        pass
     elif not target_stage:
         result = validate_evidence(contract, contract.current_stage)
         if not result:

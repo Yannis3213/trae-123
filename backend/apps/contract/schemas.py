@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Dict
 from pydantic import BaseModel, Field
 
 from .models import Role, Status, Stage, EvidenceType, WarningStatus
@@ -218,6 +218,7 @@ class AssignRequest(BaseModel):
     contract_ids: List[int]
     assignee_id: int
     remarks: Optional[str] = None
+    versions: Dict[str, int]
 
 
 class ProcessRequest(BaseModel):
@@ -245,6 +246,7 @@ class BatchProcessRequest(BaseModel):
 class BatchResultItem(BaseModel):
     contract_id: int
     contract_no: str
+    contract_name: str
     success: bool
     error_code: Optional[str] = None
     error_message: Optional[str] = None

@@ -165,6 +165,7 @@ export interface ContractReviewListResponse {
 export interface BatchResultItem {
   contract_id: number;
   contract_no: string;
+  contract_name: string;
   success: boolean;
   error_code?: string;
   error_message?: string;
