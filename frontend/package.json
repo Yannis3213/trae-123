@@ -1,0 +1,27 @@
+{
+  "name": "energy-bill-frontend",
+  "version": "1.0.0",
+  "description": "产业园物业-能耗账单校验系统前端",
+  "type": "module",
+  "scripts": {
+    "dev": "vinxi dev --port 3008",
+    "build": "vinxi build",
+    "start": "vinxi start --port 3008",
+    "preview": "vinxi preview --port 3008"
+  },
+  "dependencies": {
+    "@solidjs/router": "^0.14.0",
+    "@solidjs/start": "^1.0.0",
+    "solid-js": "^1.8.18",
+    "vinxi": "^0.4.0",
+    "axios": "^1.7.0",
+    "@tanstack/solid-query": "^5.40.0",
+    "dayjs": "^1.11.11",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "typescript": "^5.4.0",
+    "vite": "^5.2.0"
+  }
+}
