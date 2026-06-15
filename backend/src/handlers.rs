@@ -1,0 +1,845 @@
+use actix_web::{web, HttpResponse};
+use chrono::Utc;
+
+use crate::db::*;
+use crate::models::*;
+
+type Db = web::Data<DbPool>;
+
+fn json_error(code: &str, error: &str) -> HttpResponse {
+    HttpResponse::build(match code {
+        "CONFLICT" => actix_web::http::StatusCode::CONFLICT,
+        "BAD_REQUEST" => actix_web::http::StatusCode::BAD_REQUEST,
+        "NOT_FOUND" => actix_web::http::StatusCode::NOT_FOUND,
+        _ => actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
+    })
+    .json(ErrorResponse {
+        error: error.to_string(),
+        code: code.to_string(),
+    })
+}
+
+fn internal_error(e: &str) -> HttpResponse {
+    json_error("INTERNAL_ERROR", e)
+}
+
+fn row_to_application(row: &rusqlite::Row) -> rusqlite::Result<Application> {
+    Ok(Application {
+        id: row.get(0)?,
+        employee_name: row.get(1)?,
+        employee_id: row.get(2)?,
+        department: row.get(3)?,
+        position: row.get(4)?,
+        hire_date: row.get(5)?,
+        probation_end_date: row.get(6)?,
+        status: row.get(7)?,
+        priority: row.get(8)?,
+        current_handler: row.get(9)?,
+        current_handler_role: row.get(10)?,
+        responsible_person: row.get(11)?,
+        version: row.get(12)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
+        exception_tags: Vec::new(),
+    })
+}
+
+fn compute_exception_tags(conn: &rusqlite::Connection, app: &Application) -> Vec<String> {
+    let mut tags = Vec::new();
+    let today = chrono::Local::now().date_naive();
+
+    if app.status == "returned" {
+        tags.push("returned".to_string());
+    }
+
+    if app.status != "synchronized" {
+        if let Ok(end_date) = chrono::NaiveDate::parse_from_str(&app.probation_end_date, "%Y-%m-%d") {
+            if end_date < today {
+                tags.push("overdue".to_string());
+            }
+        }
+
+        let has_evaluation: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE application_id = ?1 AND category = 'evaluation')",
+            rusqlite::params![app.id],
+            |row| row.get(0),
+        ).unwrap_or(false);
+
+        if !has_evaluation {
+            tags.push("missing_materials".to_string());
+        }
+    }
+
+    tags
+}
+
+pub async fn list_applications(
+    db: Db,
+    query: web::Query<ListQuery>,
+) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let mut sql = String::from(
+        "SELECT id, employee_name, employee_id, department, position, hire_date, probation_end_date, status, priority, current_handler, current_handler_role, responsible_person, version, created_at, updated_at FROM applications WHERE 1=1",
+    );
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut param_idx = 1;
+
+    if let Some(ref status) = query.status {
+        if !status.is_empty() {
+            sql.push_str(&format!(" AND status = ?{}", param_idx));
+            params.push(Box::new(status.clone()));
+            param_idx += 1;
+        }
+    }
+
+    if let Some(ref role) = query.role {
+        if !role.is_empty() {
+            sql.push_str(&format!(" AND current_handler_role = ?{}", param_idx));
+            params.push(Box::new(role.clone()));
+            param_idx += 1;
+        }
+    }
+
+    if let Some(ref keyword) = query.keyword {
+        if !keyword.is_empty() {
+            let pattern = format!("%{}%", keyword);
+            sql.push_str(&format!(
+                " AND (employee_name LIKE ?{} OR employee_id LIKE ?{} OR department LIKE ?{})",
+                param_idx, param_idx + 1, param_idx + 2
+            ));
+            params.push(Box::new(pattern.clone()));
+            params.push(Box::new(pattern.clone()));
+            params.push(Box::new(pattern));
+            param_idx += 3;
+        }
+    }
+
+    sql.push_str(" ORDER BY created_at DESC");
+
+    let count_sql = sql.replace(
+        "SELECT id, employee_name, employee_id, department, position, hire_date, probation_end_date, status, priority, current_handler, current_handler_role, responsible_person, version, created_at, updated_at",
+        "SELECT COUNT(*)",
+    );
+
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+
+    let total: i64 = match conn.query_row(&count_sql, param_refs.as_slice(), |row| row.get(0)) {
+        Ok(t) => t,
+        Err(e) => return internal_error(&format!("Count error: {}", e)),
+    };
+
+    let param_refs2: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+
+    let mut stmt = match conn.prepare(&sql) {
+        Ok(s) => s,
+        Err(e) => return internal_error(&format!("Prepare error: {}", e)),
+    };
+
+    let rows = match stmt.query_map(param_refs2.as_slice(), |row| row_to_application(row)) {
+        Ok(r) => r,
+        Err(e) => return internal_error(&format!("Query error: {}", e)),
+    };
+
+    let mut data = Vec::new();
+    for row in rows {
+        match row {
+            Ok(mut app) => {
+                app.exception_tags = compute_exception_tags(&conn, &app);
+                data.push(app);
+            }
+            Err(e) => return internal_error(&format!("Row error: {}", e)),
+        }
+    }
+
+    HttpResponse::Ok().json(ListResponse { data, total })
+}
+
+pub async fn get_application(db: Db, path: web::Path<String>) -> HttpResponse {
+    let id = path.into_inner();
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let app = match query_application(&conn, &id) {
+        Ok(Some(a)) => a,
+        Ok(None) => return json_error("NOT_FOUND", "申请记录不存在"),
+        Err(e) => return internal_error(&e),
+    };
+
+    let attachments = match query_attachments(&conn, &id) {
+        Ok(a) => a,
+        Err(e) => return internal_error(&e),
+    };
+
+    let processing_records = match query_processing_records(&conn, &id) {
+        Ok(r) => r,
+        Err(e) => return internal_error(&e),
+    };
+
+    let audit_notes = match query_audit_notes(&conn, &id) {
+        Ok(n) => n,
+        Err(e) => return internal_error(&e),
+    };
+
+    let exception_reasons = match query_exception_reasons(&conn, &id) {
+        Ok(r) => r,
+        Err(e) => return internal_error(&e),
+    };
+
+    HttpResponse::Ok().json(ApplicationDetail {
+        application: app,
+        attachments,
+        processing_records,
+        audit_notes,
+        exception_reasons,
+    })
+}
+
+pub async fn create_application(
+    db: Db,
+    body: web::Json<CreateApplicationRequest>,
+) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let priority = body.priority.clone().unwrap_or_else(|| "normal".to_string());
+
+    match conn.execute(
+        "INSERT INTO applications (id, employee_name, employee_id, department, position, hire_date, probation_end_date, status, priority, current_handler, current_handler_role, responsible_person, version, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'pending_review',?8,'','',?9,1,?10,?10)",
+        rusqlite::params![
+            id, body.employee_name, body.employee_id, body.department,
+            body.position, body.hire_date, body.probation_end_date,
+            priority, body.responsible_person, now
+        ],
+    ) {
+        Ok(_) => {}
+        Err(e) => return internal_error(&format!("Insert error: {}", e)),
+    }
+
+    let app = match query_application(&conn, &id) {
+        Ok(Some(a)) => a,
+        _ => return internal_error("Failed to read back application"),
+    };
+
+    HttpResponse::Ok().json(app)
+}
+
+pub async fn update_application(
+    db: Db,
+    path: web::Path<String>,
+    body: web::Json<UpdateApplicationRequest>,
+) -> HttpResponse {
+    let id = path.into_inner();
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let existing = match query_application(&conn, &id) {
+        Ok(Some(a)) => a,
+        Ok(None) => return json_error("NOT_FOUND", "申请记录不存在"),
+        Err(e) => return internal_error(&e),
+    };
+
+    if existing.version != body.version {
+        return json_error(
+            "CONFLICT",
+            &format!(
+                "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
+                existing.current_handler, existing.current_handler_role
+            ),
+        );
+    }
+
+    let now = Utc::now().to_rfc3339();
+    let new_version = existing.version + 1;
+
+    let employee_name = body.employee_name.as_ref().unwrap_or(&existing.employee_name);
+    let employee_id = body.employee_id.as_ref().unwrap_or(&existing.employee_id);
+    let department = body.department.as_ref().unwrap_or(&existing.department);
+    let position = body.position.as_ref().unwrap_or(&existing.position);
+    let hire_date = body.hire_date.as_ref().unwrap_or(&existing.hire_date);
+    let probation_end_date = body.probation_end_date.as_ref().unwrap_or(&existing.probation_end_date);
+    let status = body.status.as_ref().unwrap_or(&existing.status);
+    let priority = body.priority.as_ref().unwrap_or(&existing.priority);
+    let current_handler = body.current_handler.as_ref().unwrap_or(&existing.current_handler);
+    let current_handler_role = body.current_handler_role.as_ref().unwrap_or(&existing.current_handler_role);
+    let responsible_person = body.responsible_person.as_ref().unwrap_or(&existing.responsible_person);
+
+    match conn.execute(
+        "UPDATE applications SET employee_name=?1, employee_id=?2, department=?3, position=?4, hire_date=?5, probation_end_date=?6, status=?7, priority=?8, current_handler=?9, current_handler_role=?10, responsible_person=?11, version=?12, updated_at=?13 WHERE id=?14 AND version=?15",
+        rusqlite::params![
+            employee_name, employee_id, department, position, hire_date, probation_end_date,
+            status, priority, current_handler, current_handler_role, responsible_person,
+            new_version, now, id, existing.version
+        ],
+    ) {
+        Ok(rows) => {
+            if rows == 0 {
+                return json_error(
+                    "CONFLICT",
+                    &format!(
+                        "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
+                        existing.current_handler, existing.current_handler_role
+                    ),
+                );
+            }
+        }
+        Err(e) => return internal_error(&format!("Update error: {}", e)),
+    }
+
+    let app = match query_application(&conn, &id) {
+        Ok(Some(a)) => a,
+        _ => return internal_error("Failed to read back application"),
+    };
+
+    HttpResponse::Ok().json(app)
+}
+
+fn check_required_evidence(conn: &rusqlite::Connection, app_id: &str) -> Result<Vec<String>, String> {
+    let attachments = query_attachments(conn, app_id)?;
+    let has_evaluation = attachments.iter().any(|a| a.category == "evaluation");
+    let has_contract = attachments.iter().any(|a| a.category == "contract");
+
+    let mut missing = Vec::new();
+    if !has_evaluation {
+        missing.push("试用期评价表".to_string());
+    }
+    if !has_contract {
+        missing.push("劳动合同".to_string());
+    }
+    Ok(missing)
+}
+
+fn process_single(
+    conn: &rusqlite::Connection,
+    app_id: &str,
+    action: &str,
+    role: &str,
+    handler: &str,
+    comment: &str,
+    version: i32,
+) -> ProcessResponse {
+    let existing = match query_application(conn, app_id) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            return ProcessResponse {
+                success: false,
+                message: "申请记录不存在".to_string(),
+                application: None,
+            }
+        }
+        Err(e) => {
+            return ProcessResponse {
+                success: false,
+                message: e,
+                application: None,
+            }
+        }
+    };
+
+    if existing.version != version {
+        return ProcessResponse {
+            success: false,
+            message: format!(
+                "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
+                existing.current_handler, existing.current_handler_role
+            ),
+            application: None,
+        };
+    }
+
+    let (new_status, new_handler, new_handler_role) = match (existing.status.as_str(), action, role) {
+        ("pending_review", "approve", "compensation_supervisor") => {
+            match check_required_evidence(conn, app_id) {
+                Ok(missing) if !missing.is_empty() => {
+                    return ProcessResponse {
+                        success: false,
+                        message: format!("缺少必要材料：{}，请联系人事专员补充", missing.join("、")),
+                        application: None,
+                    };
+                }
+                Err(e) => {
+                    return ProcessResponse {
+                        success: false,
+                        message: e,
+                        application: None,
+                    };
+                }
+                _ => {}
+            }
+            ("approved".to_string(), "刘负责人".to_string(), "hrbp_lead".to_string())
+        }
+        ("pending_review", "return", "compensation_supervisor") => {
+            ("returned".to_string(), existing.responsible_person.clone(), "hr_specialist".to_string())
+        }
+        ("returned", "submit", "hr_specialist") => {
+            ("pending_review".to_string(), "李主管".to_string(), "compensation_supervisor".to_string())
+        }
+        ("approved", "sync", "hrbp_lead") => {
+            ("synchronized".to_string(), "".to_string(), "".to_string())
+        }
+        _ => {
+            return ProcessResponse {
+                success: false,
+                message: format!(
+                    "无法执行操作：当前状态为'{}'，角色'{}'无法执行'{}'操作",
+                    existing.status, role, action
+                ),
+                application: None,
+            };
+        }
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let new_version = existing.version + 1;
+    let record_id = uuid::Uuid::new_v4().to_string();
+
+    if let Err(e) = conn.execute(
+        "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![record_id, app_id, action, handler, role, comment, now],
+    ) {
+        return ProcessResponse {
+            success: false,
+            message: format!("记录处理日志失败: {}", e),
+            application: None,
+        };
+    }
+
+    match conn.execute(
+        "UPDATE applications SET status=?1, current_handler=?2, current_handler_role=?3, version=?4, updated_at=?5 WHERE id=?6 AND version=?7",
+        rusqlite::params![new_status, new_handler, new_handler_role, new_version, now, app_id, existing.version],
+    ) {
+        Ok(rows) => {
+            if rows == 0 {
+                return ProcessResponse {
+                    success: false,
+                    message: format!(
+                        "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
+                        existing.current_handler, existing.current_handler_role
+                    ),
+                    application: None,
+                };
+            }
+        }
+        Err(e) => {
+            return ProcessResponse {
+                success: false,
+                message: format!("更新状态失败: {}", e),
+                application: None,
+            };
+        }
+    }
+
+    let updated = match query_application(conn, app_id) {
+        Ok(Some(a)) => a,
+        _ => {
+            return ProcessResponse {
+                success: false,
+                message: "更新成功但读取失败".to_string(),
+                application: None,
+            }
+        }
+    };
+
+    let action_label = match action {
+        "approve" => "审批通过",
+        "return" => "已退回",
+        "submit" => "已重新提交",
+        "sync" => "已同步",
+        _ => action,
+    };
+
+    ProcessResponse {
+        success: true,
+        message: action_label.to_string(),
+        application: Some(updated),
+    }
+}
+
+pub async fn process_application(
+    db: Db,
+    path: web::Path<String>,
+    body: web::Json<ProcessRequest>,
+) -> HttpResponse {
+    let id = path.into_inner();
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let result = process_single(
+        &conn,
+        &id,
+        &body.action,
+        &body.role,
+        &body.handler,
+        &body.comment,
+        body.version,
+    );
+
+    if result.success {
+        HttpResponse::Ok().json(result)
+    } else {
+        let code = if result.message.contains("状态冲突") {
+            "CONFLICT"
+        } else {
+            "BAD_REQUEST"
+        };
+        json_error(code, &result.message)
+    }
+}
+
+pub async fn batch_process(
+    db: Db,
+    body: web::Json<BatchProcessRequest>,
+) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let mut results = Vec::new();
+
+    for app_id in &body.application_ids {
+        if body.action == "force_advance_overdue" {
+            if body.role != "hrbp_lead" {
+                results.push(BatchProcessItemResult {
+                    application_id: app_id.clone(),
+                    success: false,
+                    message: "仅HRBP负责人可执行强制逾期推进".to_string(),
+                });
+                continue;
+            }
+
+            let existing = match query_application(&conn, app_id) {
+                Ok(Some(a)) => a,
+                Ok(None) => {
+                    results.push(BatchProcessItemResult {
+                        application_id: app_id.clone(),
+                        success: false,
+                        message: "申请记录不存在".to_string(),
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    results.push(BatchProcessItemResult {
+                        application_id: app_id.clone(),
+                        success: false,
+                        message: e,
+                    });
+                    continue;
+                }
+            };
+
+            let result = process_single(
+                &conn,
+                app_id,
+                "approve",
+                &body.role,
+                &body.handler,
+                &body.comment,
+                existing.version,
+            );
+
+            results.push(BatchProcessItemResult {
+                application_id: app_id.clone(),
+                success: result.success,
+                message: result.message,
+            });
+        } else {
+            let existing = match query_application(&conn, app_id) {
+                Ok(Some(a)) => a,
+                Ok(None) => {
+                    results.push(BatchProcessItemResult {
+                        application_id: app_id.clone(),
+                        success: false,
+                        message: "申请记录不存在".to_string(),
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    results.push(BatchProcessItemResult {
+                        application_id: app_id.clone(),
+                        success: false,
+                        message: e,
+                    });
+                    continue;
+                }
+            };
+
+            let result = process_single(
+                &conn,
+                app_id,
+                &body.action,
+                &body.role,
+                &body.handler,
+                &body.comment,
+                existing.version,
+            );
+
+            results.push(BatchProcessItemResult {
+                application_id: app_id.clone(),
+                success: result.success,
+                message: result.message,
+            });
+        }
+    }
+
+    HttpResponse::Ok().json(BatchProcessResponse { results })
+}
+
+pub async fn warning_queue(db: Db, query: web::Query<WarningQuery>) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let mut sql = String::from(
+        "SELECT id, employee_name, employee_id, department, position, hire_date, probation_end_date, status, priority, current_handler, current_handler_role, responsible_person, version, created_at, updated_at FROM applications WHERE status NOT IN ('synchronized')",
+    );
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut param_idx = 1;
+
+    if let Some(ref role) = query.role {
+        if !role.is_empty() {
+            sql.push_str(&format!(" AND current_handler_role = ?{}", param_idx));
+            params.push(Box::new(role.clone()));
+            param_idx += 1;
+        }
+    }
+
+    sql.push_str(" ORDER BY probation_end_date ASC");
+
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+
+    let mut stmt = match conn.prepare(&sql) {
+        Ok(s) => s,
+        Err(e) => return internal_error(&format!("Prepare error: {}", e)),
+    };
+
+    let rows = match stmt.query_map(param_refs.as_slice(), |row| row_to_application(row)) {
+        Ok(r) => r,
+        Err(e) => return internal_error(&format!("Query error: {}", e)),
+    };
+
+    let today = chrono::Local::now().date_naive();
+    let mut data = Vec::new();
+
+    for row in rows {
+        match row {
+            Ok(app) => {
+                let warning_level = match chrono::NaiveDate::parse_from_str(&app.probation_end_date, "%Y-%m-%d") {
+                    Ok(end_date) => {
+                        let diff = (end_date - today).num_days();
+                        if diff < 0 {
+                            "overdue".to_string()
+                        } else if diff <= 7 {
+                            "approaching".to_string()
+                        } else {
+                            "normal".to_string()
+                        }
+                    }
+                    Err(_) => "normal".to_string(),
+                };
+
+                data.push(WarningItem {
+                    application: app,
+                    warning_level,
+                });
+            }
+            Err(e) => return internal_error(&format!("Row error: {}", e)),
+        }
+    }
+
+    HttpResponse::Ok().json(WarningListResponse { data })
+}
+
+pub async fn get_stats(db: Db, query: web::Query<StatsQuery>) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let role_filter = match query.role {
+        Some(ref r) if !r.is_empty() => {
+            format!(" WHERE current_handler_role = '{}'", r.replace('\'', "''"))
+        }
+        _ => String::new(),
+    };
+
+    let sql_total = format!("SELECT COUNT(*) FROM applications{}", role_filter);
+    let sql_pending = format!("SELECT COUNT(*) FROM applications WHERE status = 'pending_review'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
+    let sql_approved = format!("SELECT COUNT(*) FROM applications WHERE status = 'approved'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
+    let sql_synced = format!("SELECT COUNT(*) FROM applications WHERE status = 'synchronized'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
+    let sql_returned = format!("SELECT COUNT(*) FROM applications WHERE status = 'returned'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
+
+    let today = chrono::Local::now().date_naive();
+    let today_str = today.format("%Y-%m-%d").to_string();
+    let sql_overdue = format!(
+        "SELECT COUNT(*) FROM applications WHERE probation_end_date < '{}' AND status NOT IN ('synchronized'){}",
+        today_str,
+        if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) }
+    );
+
+    let sql_missing = format!(
+        "SELECT COUNT(*) FROM applications a WHERE a.status NOT IN ('synchronized') AND NOT EXISTS (SELECT 1 FROM attachments att WHERE att.application_id = a.id AND att.category = 'evaluation'){}",
+        if role_filter.is_empty() { String::new() } else { format!(" AND a.current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) }
+    );
+
+    let total: i64 = conn.query_row(&sql_total, [], |row| row.get(0)).unwrap_or(0);
+    let pending_review: i64 = conn.query_row(&sql_pending, [], |row| row.get(0)).unwrap_or(0);
+    let approved: i64 = conn.query_row(&sql_approved, [], |row| row.get(0)).unwrap_or(0);
+    let synchronized: i64 = conn.query_row(&sql_synced, [], |row| row.get(0)).unwrap_or(0);
+    let returned: i64 = conn.query_row(&sql_returned, [], |row| row.get(0)).unwrap_or(0);
+    let overdue: i64 = conn.query_row(&sql_overdue, [], |row| row.get(0)).unwrap_or(0);
+    let missing_materials: i64 = conn.query_row(&sql_missing, [], |row| row.get(0)).unwrap_or(0);
+
+    HttpResponse::Ok().json(StatsResponse {
+        total,
+        pending_review,
+        approved,
+        synchronized,
+        returned,
+        overdue,
+        missing_materials,
+    })
+}
+
+pub async fn add_attachment(db: Db, body: web::Json<AddAttachmentRequest>) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    match conn.execute(
+        "INSERT INTO attachments (id, application_id, file_name, file_type, uploaded_by, uploaded_at, category) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![id, body.application_id, body.file_name, body.file_type, body.uploaded_by, now, body.category],
+    ) {
+        Ok(_) => {}
+        Err(e) => return internal_error(&format!("Insert error: {}", e)),
+    }
+
+    let attachment = Attachment {
+        id,
+        application_id: body.application_id.clone(),
+        file_name: body.file_name.clone(),
+        file_type: body.file_type.clone(),
+        uploaded_by: body.uploaded_by.clone(),
+        uploaded_at: now,
+        category: body.category.clone(),
+    };
+
+    HttpResponse::Ok().json(attachment)
+}
+
+pub async fn delete_attachment(db: Db, path: web::Path<String>) -> HttpResponse {
+    let id = path.into_inner();
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    match conn.execute("DELETE FROM attachments WHERE id = ?1", rusqlite::params![id]) {
+        Ok(rows) => {
+            if rows == 0 {
+                json_error("NOT_FOUND", "附件不存在")
+            } else {
+                HttpResponse::Ok().json(serde_json::json!({ "success": true }))
+            }
+        }
+        Err(e) => internal_error(&format!("Delete error: {}", e)),
+    }
+}
+
+pub async fn add_audit_note(db: Db, body: web::Json<AddAuditNoteRequest>) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    match conn.execute(
+        "INSERT INTO audit_notes (id, application_id, note, created_by, created_at) VALUES (?1,?2,?3,?4,?5)",
+        rusqlite::params![id, body.application_id, body.note, body.created_by, now],
+    ) {
+        Ok(_) => {}
+        Err(e) => return internal_error(&format!("Insert error: {}", e)),
+    }
+
+    let note = AuditNote {
+        id,
+        application_id: body.application_id.clone(),
+        note: body.note.clone(),
+        created_by: body.created_by.clone(),
+        created_at: now,
+    };
+
+    HttpResponse::Ok().json(note)
+}
+
+pub async fn add_exception_reason(db: Db, body: web::Json<AddExceptionReasonRequest>) -> HttpResponse {
+    let conn = match db.lock() {
+        Ok(c) => c,
+        Err(e) => return internal_error(&format!("DB lock error: {}", e)),
+    };
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+
+    match conn.execute(
+        "INSERT INTO exception_reasons (id, application_id, reason_type, description, created_by, created_at, resolved) VALUES (?1,?2,?3,?4,?5,?6,0)",
+        rusqlite::params![id, body.application_id, body.reason_type, body.description, body.created_by, now],
+    ) {
+        Ok(_) => {}
+        Err(e) => return internal_error(&format!("Insert error: {}", e)),
+    }
+
+    let reason = ExceptionReason {
+        id,
+        application_id: body.application_id.clone(),
+        reason_type: body.reason_type.clone(),
+        description: body.description.clone(),
+        created_by: body.created_by.clone(),
+        created_at: now,
+        resolved: 0,
+    };
+
+    HttpResponse::Ok().json(reason)
+}
+
+pub async fn get_roles() -> HttpResponse {
+    let roles = vec![
+        RoleInfo {
+            key: "hr_specialist".to_string(),
+            label: "人事专员".to_string(),
+            users: vec!["王专员".to_string()],
+        },
+        RoleInfo {
+            key: "compensation_supervisor".to_string(),
+            label: "薪酬主管".to_string(),
+            users: vec!["李主管".to_string()],
+        },
+        RoleInfo {
+            key: "hrbp_lead".to_string(),
+            label: "HRBP负责人".to_string(),
+            users: vec!["刘负责人".to_string()],
+        },
+    ];
+
+    HttpResponse::Ok().json(roles)
+}
