@@ -19,6 +19,47 @@ from .models import (
     ACTION_NAMES
 )
 
+def _record_failed_operation(analysis, user, node, action, error_type, message, note_type='missing_evidence'):
+    """统一写入失败操作的三表记录：ProcessingRecord + ExceptionReason + AuditNote"""
+    from .models import NODE_NAMES, ACTION_NAMES, EXCEPTION_TYPE_NAMES
+    record = ProcessingRecord(
+        analysis_id=analysis.id,
+        node=node,
+        node_name=NODE_NAMES.get(node, ''),
+        action=action,
+        action_name=ACTION_NAMES.get(action, action),
+        user_id=user.id,
+        previous_status=analysis.status,
+        new_status=analysis.status,
+        previous_handler_id=analysis.current_handler_id,
+        new_handler_id=analysis.current_handler_id,
+        version_before=analysis.version,
+        version_after=analysis.version,
+        is_failed=True,
+        failure_reason=error_type,
+    )
+    db.session.add(record)
+    db.session.flush()
+    exception = ExceptionReason(
+        analysis_id=analysis.id,
+        exception_type=error_type,
+        exception_type_name=EXCEPTION_TYPE_NAMES.get(error_type, error_type),
+        description=message,
+        user_id=user.id,
+        processing_record_id=record.id,
+    )
+    db.session.add(exception)
+    audit = AuditNote(
+        analysis_id=analysis.id,
+        user_id=user.id,
+        note_type=note_type,
+        content=message,
+        reference_record_id=record.id,
+    )
+    db.session.add(audit)
+    db.session.flush()
+    return record, exception
+
 bp = Blueprint('api', __name__)
 
 EXCEPTION_TYPE_NAMES = {
@@ -137,6 +178,14 @@ def get_analysis_stats():
     query = PowerGenerationAnalysis.query
     if user.role == ROLE_INSPECTOR:
         query = query.filter(PowerGenerationAnalysis.registration_user_id == user.id)
+    elif user.role == ROLE_ENGINEER:
+        query = query.filter(
+            db.or_(
+                PowerGenerationAnalysis.verification_user_id == user.id,
+                PowerGenerationAnalysis.current_handler_id == user.id,
+                PowerGenerationAnalysis.current_node == NODE_VERIFICATION,
+            )
+        )
     analyses = query.all()
     for analysis in analyses:
         update_warning_status(analysis)
@@ -167,6 +216,15 @@ def get_analysis_stats():
             stats['my_pending'] += 1
     stats['pending_total'] = stats[STATUS_PENDING]
     stats['overdue_count'] = sum(1 for a in analyses if a.is_overdue)
+    stats['returned_count'] = sum(
+        1 for a in analyses
+        if any(not er.resolved and er.exception_type == EXCEPTION_RETURNED for er in a.exception_reasons)
+    )
+    stats['pending'] = stats[STATUS_PENDING]
+    stats['approved'] = stats[STATUS_APPROVED]
+    stats['synced'] = stats[STATUS_SYNCED]
+    stats['overdue'] = stats['overdue_count']
+    stats['returned'] = stats['returned_count']
     return jsonify({'stats': stats})
 
 @bp.route('/analyses/<int:analysis_id>', methods=['GET'])
@@ -316,21 +374,19 @@ def submit_registration(analysis_id):
     data = request.get_json() or {}
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
-        exception = ExceptionReason(
-            analysis_id=analysis.id,
-            exception_type=EXCEPTION_MISSING_EVIDENCE,
-            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
-            description=f'缺少必备证据材料：{", ".join(evidence_check["missing_names"])}',
-            user_id=user.id,
+        message = f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。请上传所有必备证据后再提交。'
+        record, exception = _record_failed_operation(
+            analysis, user, NODE_REGISTRATION, ACTION_SUBMIT,
+            EXCEPTION_MISSING_EVIDENCE, message, note_type='missing_evidence'
         )
-        db.session.add(exception)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
-            'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。请上传所有必备证据后再提交。',
+            'message': message,
             'missing_evidence': evidence_check['missing_categories'],
             'exception_id': exception.id,
+            'record_id': record.id,
             'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
@@ -454,21 +510,19 @@ def approve_verification(analysis_id):
     data = request.get_json() or {}
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
-        exception = ExceptionReason(
-            analysis_id=analysis.id,
-            exception_type=EXCEPTION_MISSING_EVIDENCE,
-            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
-            description=f'过程核验时证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}',
-            user_id=user.id,
+        message = f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。请要求巡检员补全证据后再核验。'
+        record, exception = _record_failed_operation(
+            analysis, user, NODE_VERIFICATION, ACTION_APPROVE,
+            EXCEPTION_MISSING_EVIDENCE, message, note_type='missing_evidence'
         )
-        db.session.add(exception)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
-            'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。请要求巡检员补全证据后再核验。',
+            'message': message,
             'missing_evidence': evidence_check['missing_categories'],
             'exception_id': exception.id,
+            'record_id': record.id,
             'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
@@ -664,21 +718,19 @@ def approve_review(analysis_id):
     data = request.get_json() or {}
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
-        exception = ExceptionReason(
-            analysis_id=analysis.id,
-            exception_type=EXCEPTION_MISSING_EVIDENCE,
-            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
-            description=f'复核时证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}',
-            user_id=user.id,
+        message = f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法完成复核。'
+        record, exception = _record_failed_operation(
+            analysis, user, NODE_REVIEW, ACTION_REVIEW,
+            EXCEPTION_MISSING_EVIDENCE, message, note_type='missing_evidence'
         )
-        db.session.add(exception)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
-            'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法完成复核。',
+            'message': message,
             'missing_evidence': evidence_check['missing_categories'],
             'exception_id': exception.id,
+            'record_id': record.id,
             'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
@@ -851,47 +903,57 @@ def return_review(analysis_id):
 
 @bp.route('/analyses/<int:analysis_id>/sync', methods=['POST'])
 @require_roles(ROLE_MANAGER)
+@validate_analysis_permission(node=NODE_REVIEW, action=ACTION_SYNC)
 def sync_analysis(analysis_id):
-    analysis = PowerGenerationAnalysis.query.get(analysis_id)
-    if not analysis:
-        return jsonify({
-            'error': 'analysis_not_found',
-            'message': '发电分析单不存在'
-        }), 404
+    analysis = g.analysis
     user = g.current_user
     data = request.get_json() or {}
     client_version = data.get('version')
     if client_version is not None and client_version != analysis.version:
+        message = f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}。请刷新页面后重试。'
+        record, exception = _record_failed_operation(
+            analysis, user, NODE_REVIEW, ACTION_SYNC,
+            EXCEPTION_VERSION_CONFLICT, message, note_type='version_conflict'
+        )
+        db.session.commit()
         return jsonify({
             'error': EXCEPTION_VERSION_CONFLICT,
             'error_type': EXCEPTION_VERSION_CONFLICT,
-            'message': f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}。请刷新页面后重试。',
+            'message': message,
+            'exception_id': exception.id,
+            'record_id': record.id,
             'analysis': analysis.to_dict(include_details=True),
         }), 409
     if analysis.status != STATUS_APPROVED:
+        message = f'只有"审核通过"状态的单据才能同步归档，当前状态：{analysis.status}'
+        record, exception = _record_failed_operation(
+            analysis, user, NODE_REVIEW, ACTION_SYNC,
+            EXCEPTION_STATUS_CONFLICT, message, note_type='status_conflict'
+        )
+        db.session.commit()
         return jsonify({
             'error': EXCEPTION_STATUS_CONFLICT,
             'error_type': EXCEPTION_STATUS_CONFLICT,
-            'message': f'只有"审核通过"状态的单据才能同步归档，当前状态：{analysis.status}',
+            'message': message,
+            'exception_id': exception.id,
+            'record_id': record.id,
             'analysis': analysis.to_dict(include_details=True),
         }), 409
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
-        exception = ExceptionReason(
-            analysis_id=analysis.id,
-            exception_type=EXCEPTION_MISSING_EVIDENCE,
-            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
-            description=f'同步归档时证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}',
-            user_id=user.id,
+        message = f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法同步归档。'
+        record, exception = _record_failed_operation(
+            analysis, user, NODE_REVIEW, ACTION_SYNC,
+            EXCEPTION_MISSING_EVIDENCE, message, note_type='missing_evidence'
         )
-        db.session.add(exception)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
-            'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法同步归档。',
+            'message': message,
             'missing_evidence': evidence_check['missing_categories'],
             'exception_id': exception.id,
+            'record_id': record.id,
             'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)

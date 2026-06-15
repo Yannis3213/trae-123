@@ -111,12 +111,66 @@ def validate_analysis_permission(node=None, action=None):
             from flask import g, request
             from .models import (
                 PowerGenerationAnalysis, ProcessingRecord,
+                ExceptionReason, AuditNote,
                 NODE_REGISTRATION, NODE_VERIFICATION, NODE_REVIEW,
+                NODE_NAMES, ACTION_NAMES,
                 ROLE_INSPECTOR, ROLE_ENGINEER, ROLE_MANAGER,
                 STATUS_PENDING, STATUS_APPROVED, STATUS_SYNCED,
                 EXCEPTION_VERSION_CONFLICT, EXCEPTION_STATUS_CONFLICT,
-                EXCEPTION_DUPLICATE_SUBMIT, EXCEPTION_PERMISSION_DENIED
+                EXCEPTION_DUPLICATE_SUBMIT, EXCEPTION_PERMISSION_DENIED,
+                ACTION_REVIEW, ACTION_APPROVE, ACTION_SYNC, ACTION_SUBMIT,
             )
+
+            def _record_failed_operation(analysis, user, error_type, message, note_type):
+                action_map = {
+                    NODE_REGISTRATION: ACTION_SUBMIT,
+                    NODE_VERIFICATION: ACTION_APPROVE,
+                    NODE_REVIEW: ACTION_REVIEW,
+                }
+                act = action or action_map.get(node)
+                record = ProcessingRecord(
+                    analysis_id=analysis.id,
+                    node=node or analysis.current_node,
+                    node_name=NODE_NAMES.get(node or analysis.current_node, ''),
+                    action=act,
+                    action_name=ACTION_NAMES.get(act, act or '操作'),
+                    user_id=user.id,
+                    previous_status=analysis.status,
+                    new_status=analysis.status,
+                    previous_handler_id=analysis.current_handler_id,
+                    new_handler_id=analysis.current_handler_id,
+                    version_before=analysis.version,
+                    version_after=analysis.version,
+                    is_failed=True,
+                    failure_reason=error_type,
+                )
+                db.session.add(record)
+                db.session.flush()
+                ex_type_names = {
+                    EXCEPTION_VERSION_CONFLICT: '版本冲突',
+                    EXCEPTION_STATUS_CONFLICT: '状态冲突',
+                    EXCEPTION_PERMISSION_DENIED: '无操作权限',
+                }
+                exception = ExceptionReason(
+                    analysis_id=analysis.id,
+                    exception_type=error_type,
+                    exception_type_name=ex_type_names.get(error_type, error_type),
+                    description=message,
+                    user_id=user.id,
+                    processing_record_id=record.id,
+                )
+                db.session.add(exception)
+                audit = AuditNote(
+                    analysis_id=analysis.id,
+                    user_id=user.id,
+                    note_type=note_type,
+                    content=message,
+                    reference_record_id=record.id,
+                )
+                db.session.add(audit)
+                db.session.flush()
+                return record, exception
+
             analysis_id = kwargs.get('analysis_id')
             if not analysis_id and request.is_json:
                 data = request.get_json()
@@ -132,45 +186,80 @@ def validate_analysis_permission(node=None, action=None):
                     'error': 'analysis_not_found',
                     'message': '发电分析单不存在'
                 }), 404
+            user = g.current_user
             if request.is_json:
                 data = request.get_json() or {}
                 client_version = data.get('version')
                 if client_version is not None and client_version != analysis.version:
+                    msg = f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}，请刷新页面后重试'
+                    record, exception = _record_failed_operation(
+                        analysis, user, EXCEPTION_VERSION_CONFLICT, msg, 'version_conflict'
+                    )
+                    db.session.commit()
                     return jsonify({
                         'error': EXCEPTION_VERSION_CONFLICT,
                         'error_type': EXCEPTION_VERSION_CONFLICT,
-                        'message': f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}，请刷新页面后重试',
+                        'message': msg,
                         'current_version': analysis.version,
                         'client_version': client_version,
+                        'exception_id': exception.id,
+                        'record_id': record.id,
                         'analysis': analysis.to_dict(include_details=True),
                     }), 409
             if analysis.status == STATUS_SYNCED:
+                msg = '该发电分析单已同步归档，无法再进行修改'
+                record, exception = _record_failed_operation(
+                    analysis, user, EXCEPTION_STATUS_CONFLICT, msg, 'status_conflict'
+                )
+                db.session.commit()
                 return jsonify({
                     'error': EXCEPTION_STATUS_CONFLICT,
                     'error_type': EXCEPTION_STATUS_CONFLICT,
-                    'message': '该发电分析单已同步归档，无法再进行修改',
+                    'message': msg,
+                    'exception_id': exception.id,
+                    'record_id': record.id,
                     'analysis': analysis.to_dict(include_details=True),
                 }), 409
-            user = g.current_user
             if node == NODE_REGISTRATION and user.role != ROLE_INSPECTOR:
+                msg = '只有站点巡检员可以处理登记节点'
+                record, exception = _record_failed_operation(
+                    analysis, user, EXCEPTION_PERMISSION_DENIED, msg, 'permission_denied'
+                )
+                db.session.commit()
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': '只有站点巡检员可以处理登记节点',
+                    'message': msg,
+                    'exception_id': exception.id,
+                    'record_id': record.id,
                     'analysis': analysis.to_dict(include_details=True),
                 }), 403
             if node == NODE_VERIFICATION and user.role != ROLE_ENGINEER:
+                msg = '只有运维工程师可以处理过程核验节点'
+                record, exception = _record_failed_operation(
+                    analysis, user, EXCEPTION_PERMISSION_DENIED, msg, 'permission_denied'
+                )
+                db.session.commit()
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': '只有运维工程师可以处理过程核验节点',
+                    'message': msg,
+                    'exception_id': exception.id,
+                    'record_id': record.id,
                     'analysis': analysis.to_dict(include_details=True),
                 }), 403
             if node == NODE_REVIEW and user.role != ROLE_MANAGER:
+                msg = '只有区域负责人可以处理复核归档节点'
+                record, exception = _record_failed_operation(
+                    analysis, user, EXCEPTION_PERMISSION_DENIED, msg, 'permission_denied'
+                )
+                db.session.commit()
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': '只有区域负责人可以处理复核归档节点',
+                    'message': msg,
+                    'exception_id': exception.id,
+                    'record_id': record.id,
                     'analysis': analysis.to_dict(include_details=True),
                 }), 403
             if analysis.current_node != node:
@@ -179,18 +268,32 @@ def validate_analysis_permission(node=None, action=None):
                     NODE_VERIFICATION: '过程核验',
                     NODE_REVIEW: '复核归档'
                 }
+                msg = f'当前处理节点不匹配：当前节点为{node_names.get(analysis.current_node, analysis.current_node)}，无法进行{node_names.get(node, node)}操作'
+                record, exception = _record_failed_operation(
+                    analysis, user, EXCEPTION_STATUS_CONFLICT, msg, 'status_conflict'
+                )
+                db.session.commit()
                 return jsonify({
                     'error': EXCEPTION_STATUS_CONFLICT,
                     'error_type': EXCEPTION_STATUS_CONFLICT,
-                    'message': f'当前处理节点不匹配：当前节点为{node_names.get(analysis.current_node, analysis.current_node)}，无法进行{node_names.get(node, node)}操作',
+                    'message': msg,
+                    'exception_id': exception.id,
+                    'record_id': record.id,
                     'analysis': analysis.to_dict(include_details=True),
                 }), 409
             if analysis.current_handler_id and analysis.current_handler_id != user.id:
                 handler_name = analysis.current_handler.name if analysis.current_handler else '未知用户'
+                msg = f'该单据当前处理人为 {handler_name}，您无权处理此单据'
+                record, exception = _record_failed_operation(
+                    analysis, user, EXCEPTION_PERMISSION_DENIED, msg, 'permission_denied'
+                )
+                db.session.commit()
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': f'该单据当前处理人为 {handler_name}，您无权处理此单据',
+                    'message': msg,
+                    'exception_id': exception.id,
+                    'record_id': record.id,
                     'analysis': analysis.to_dict(include_details=True),
                 }), 403
             g.analysis = analysis

@@ -483,16 +483,62 @@ export default function ReviewPage() {
                         </div>
                       )}
                       {(result as any).analysis && (
-                        <div className="text-xs text-gray-500 mt-1">
-                          <span>当前处理人：{(result as any).analysis.current_handler?.name || '无'}</span>
-                          {(result as any).analysis.is_overdue && (
-                            <span className="ml-2 text-red-500">逾期</span>
-                          )}
+                        <div className="text-xs text-gray-500 mt-1 space-y-0.5">
+                          <div>
+                            <span>当前处理人：{(result as any).analysis.current_handler?.name || '无'}</span>
+                            {(result as any).analysis.is_overdue && (
+                              <span className="ml-2 text-red-500">逾期</span>
+                            )}
+                          </div>
                           {(result as any).analysis.is_timeout && (
-                            <span className="ml-2 text-orange-500">
-                              超时责任人：{(result as any).analysis.timeout_responsible?.name || '未知'}
-                            </span>
+                            <div>
+                              <span className="text-orange-500">
+                                超时责任人：{(result as any).analysis.timeout_responsible?.name || '未知'}
+                              </span>
+                            </div>
                           )}
+                          {(() => {
+                            const records = (result as any).analysis.processing_records || [];
+                            const lastReturn = [...records].reverse().find((r: any) => r.return_opinion);
+                            const lastCorrection = [...records].reverse().find((r: any) => r.correction_reason);
+                            const lastRecord = records[records.length - 1];
+                            return (
+                              <>
+                                {lastReturn && (
+                                  <div className="text-red-600 bg-red-50 p-1 rounded mt-1">
+                                    退回意见：{lastReturn.return_opinion}
+                                  </div>
+                                )}
+                                {lastCorrection && (
+                                  <div className="text-blue-600 bg-blue-50 p-1 rounded">
+                                    补正原因：{lastCorrection.correction_reason}
+                                  </div>
+                                )}
+                                {lastRecord && !lastRecord.is_failed && (
+                                  <div>
+                                    <span className="text-gray-500">
+                                      上一处理：{lastRecord.action_name} by {lastRecord.user_name}
+                                      {lastRecord.previous_handler_name && ` (上一处理人: ${lastRecord.previous_handler_name})`}
+                                      {lastRecord.new_handler_name && ` → 下一处理人: ${lastRecord.new_handler_name}`}
+                                    </span>
+                                  </div>
+                                )}
+                                {lastRecord && lastRecord.is_failed && (
+                                  <div className="text-red-500">
+                                    上一处理失败：{lastRecord.action_name}
+                                    {lastRecord.failure_reason && ` - ${
+                                      lastRecord.failure_reason === 'overdue' ? '单据逾期' :
+                                      lastRecord.failure_reason === 'missing_evidence' ? '证据不全' :
+                                      lastRecord.failure_reason === 'version_conflict' ? '版本冲突' :
+                                      lastRecord.failure_reason === 'status_conflict' ? '状态冲突' :
+                                      lastRecord.failure_reason === 'permission_denied' ? '权限不足' :
+                                      lastRecord.failure_reason
+                                    }`}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                       )}
                       {!result.success && (
