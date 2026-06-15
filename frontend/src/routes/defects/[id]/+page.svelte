@@ -6,7 +6,8 @@
     getDefectDetail, 
     getCurrentUser, 
     submitReview,
-    auditDefect,
+    processDefect,
+    archiveDefect,
     statusLabels, 
     severityLabels,
     warningLabels 
@@ -15,16 +16,20 @@
   let user = null;
   let defect = null;
   let loading = true;
-  let activeTab = 'info';
-
-  let showAuditModal = false;
-  let auditResult = 'pass';
-  let auditRemark = '';
-  let auditting = false;
 
   let showCorrectionModal = false;
   let correctionRemark = '';
   let submitting = false;
+
+  let showProcessModal = false;
+  let processResult = 'pass';
+  let processRemark = '';
+  let processing = false;
+
+  let showArchiveModal = false;
+  let archiveResult = 'pass';
+  let archiveRemark = '';
+  let archiving = false;
 
   onMount(() => {
     user = getCurrentUser();
@@ -83,12 +88,16 @@
     return user?.role === 'registrar' && defect?.status === 'pending_correction';
   }
 
-  function canAudit() {
-    return user?.role === 'auditor' && defect?.status === 'reviewing';
+  function canProcess() {
+    return user?.role === 'auditor' && defect?.status === 'reviewing' && defect?.current_handler === 'chenggong';
   }
 
-  function canReview() {
-    return user?.role === 'reviewer' && defect?.status === 'completed';
+  function canArchive() {
+    return user?.role === 'reviewer' && defect?.status === 'reviewing' && defect?.current_handler === 'mengxiang';
+  }
+
+  function isCompleted() {
+    return defect?.status === 'completed';
   }
 
   function openSubmitModal() {
@@ -113,26 +122,49 @@
     }
   }
 
-  function openAuditModal() {
-    auditResult = 'pass';
-    auditRemark = '';
-    showAuditModal = true;
+  function openProcessModal() {
+    processResult = 'pass';
+    processRemark = '';
+    showProcessModal = true;
   }
 
-  async function handleAudit() {
+  async function handleProcess() {
     if (!user || !defect) return;
     
-    auditting = true;
+    processing = true;
     try {
-      const result = await auditDefect(defect.id, user.username, auditResult, auditRemark);
+      const result = await processDefect(defect.id, user.username, processResult, processRemark);
       if (result.success) {
-        showAuditModal = false;
+        showProcessModal = false;
         loadDetail(defect.id);
       }
     } catch (e) {
       alert(e.message);
     } finally {
-      auditting = false;
+      processing = false;
+    }
+  }
+
+  function openArchiveModal() {
+    archiveResult = 'pass';
+    archiveRemark = '';
+    showArchiveModal = true;
+  }
+
+  async function handleArchive() {
+    if (!user || !defect) return;
+    
+    archiving = true;
+    try {
+      const result = await archiveDefect(defect.id, user.username, archiveResult, archiveRemark);
+      if (result.success) {
+        showArchiveModal = false;
+        loadDetail(defect.id);
+      }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      archiving = false;
     }
   }
 
@@ -149,11 +181,14 @@
       {#if canSubmitReview()}
         <button class="btn btn-success" on:click={openSubmitModal}>补正完成，提交审核</button>
       {/if}
-      {#if canAudit()}
-        <button class="btn btn-primary" on:click={openAuditModal}>审核处理</button>
+      {#if canProcess()}
+        <button class="btn btn-primary" on:click={openProcessModal}>办理完成</button>
       {/if}
-      {#if canReview()}
-        <span class="completed-badge">已办结</span>
+      {#if canArchive()}
+        <button class="btn btn-success" on:click={openArchiveModal}>复核归档</button>
+      {/if}
+      {#if isCompleted()}
+        <span class="completed-badge">已办结归档</span>
       {/if}
     </div>
   </div>
@@ -215,6 +250,16 @@
             <span class="info-label">截止日期</span>
             <span class="info-value">{defect.due_date || '-'}</span>
           </div>
+          {#if defect.archive_handler}
+            <div class="info-item">
+              <span class="info-label">归档处理人</span>
+              <span class="info-value">{defect.archive_handler}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">归档时间</span>
+              <span class="info-value">{formatDate(defect.archive_time)}</span>
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -250,7 +295,7 @@
                 </div>
                 <div class="audit-meta">
                   <span class="audit-operator">操作人：{audit.operator}</span>
-                  {#if audit.old_status && audit.new_status}
+                  {#if audit.old_status && audit.new_status && audit.old_status !== audit.new_status}
                     <span class="status-transition">
                       {audit.old_status_label} → {audit.new_status_label}
                     </span>
@@ -296,44 +341,88 @@
   </div>
 {/if}
 
-{#if showAuditModal}
-  <div class="modal-overlay" on:click={() => showAuditModal = false}>
+{#if showProcessModal}
+  <div class="modal-overlay" on:click={() => showProcessModal = false}>
     <div class="modal" on:click|stopPropagation>
       <div class="modal-header">
-        <h3>审核处理</h3>
-        <button class="close-btn" on:click={() => showAuditModal = false}>×</button>
+        <h3>办理处理</h3>
+        <button class="close-btn" on:click={() => showProcessModal = false}>×</button>
       </div>
       <div class="modal-body">
         <div class="form-item">
-          <label>审核结果</label>
+          <label>办理结果</label>
           <div class="radio-group">
             <label class="radio-item">
-              <input type="radio" bind:group={auditResult} value="pass" />
-              <span>审核通过（办结）</span>
+              <input type="radio" bind:group={processResult} value="pass" />
+              <span>办理完成，提交复核归档</span>
             </label>
             <label class="radio-item">
-              <input type="radio" bind:group={auditResult} value="reject" />
+              <input type="radio" bind:group={processResult} value="reject" />
               <span>驳回补正</span>
             </label>
           </div>
         </div>
         <div class="form-item">
-          <label>审核说明</label>
+          <label>办理说明</label>
           <textarea 
-            bind:value={auditRemark} 
+            bind:value={processRemark} 
             rows="4"
-            placeholder="请输入审核说明"
+            placeholder="请输入办理说明"
           ></textarea>
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" on:click={() => showAuditModal = false}>取消</button>
+        <button class="btn btn-secondary" on:click={() => showProcessModal = false}>取消</button>
         <button 
-          class="btn {auditResult === 'pass' ? 'btn-success' : 'btn-warning'}" 
-          disabled={auditting} 
-          on:click={handleAudit}
+          class="btn {processResult === 'pass' ? 'btn-primary' : 'btn-warning'}" 
+          disabled={processing} 
+          on:click={handleProcess}
         >
-          {auditting ? '处理中...' : '确认审核'}
+          {processing ? '处理中...' : '确认办理'}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if showArchiveModal}
+  <div class="modal-overlay" on:click={() => showArchiveModal = false}>
+    <div class="modal" on:click|stopPropagation>
+      <div class="modal-header">
+        <h3>复核归档</h3>
+        <button class="close-btn" on:click={() => showArchiveModal = false}>×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-item">
+          <label>归档结果</label>
+          <div class="radio-group">
+            <label class="radio-item">
+              <input type="radio" bind:group={archiveResult} value="pass" />
+              <span>复核通过，完成归档</span>
+            </label>
+            <label class="radio-item">
+              <input type="radio" bind:group={archiveResult} value="reject" />
+              <span>打回重新办理</span>
+            </label>
+          </div>
+        </div>
+        <div class="form-item">
+          <label>归档说明</label>
+          <textarea 
+            bind:value={archiveRemark} 
+            rows="4"
+            placeholder="请输入归档说明"
+          ></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" on:click={() => showArchiveModal = false}>取消</button>
+        <button 
+          class="btn {archiveResult === 'pass' ? 'btn-success' : 'btn-warning'}" 
+          disabled={archiving} 
+          on:click={handleArchive}
+        >
+          {archiving ? '处理中...' : '确认归档'}
         </button>
       </div>
     </div>

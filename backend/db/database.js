@@ -34,6 +34,8 @@ function initSchema() {
       responsible_person TEXT,
       warning_level TEXT DEFAULT 'normal',
       audit_remark TEXT,
+      archive_handler TEXT,
+      archive_time DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );

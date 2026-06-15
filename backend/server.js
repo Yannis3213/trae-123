@@ -37,16 +37,16 @@ const warningLabels = {
   low: '绿色预警'
 };
 
-function getRoleStatuses(role) {
+function getRoleFilter(role) {
   switch (role) {
     case 'registrar':
-      return ['pending_correction'];
+      return { statuses: ['pending_correction'], handler: null };
     case 'auditor':
-      return ['reviewing'];
+      return { statuses: ['reviewing'], handler: 'chenggong' };
     case 'reviewer':
-      return ['completed'];
+      return { statuses: ['reviewing', 'completed'], handler: null, reviewer: true };
     default:
-      return [];
+      return { statuses: [], handler: null };
   }
 }
 
@@ -87,22 +87,35 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.get('/api/defects', (req, res) => {
-  const { status, role, keyword, severity, page = 1, pageSize = 10 } = req.query;
+  const { status, role, keyword, severity, handler, page = 1, pageSize = 10 } = req.query;
   
   let whereClauses = [];
   let params = [];
 
   if (role) {
-    const allowedStatuses = getRoleStatuses(role);
-    if (allowedStatuses.length > 0) {
-      whereClauses.push(`status IN (${allowedStatuses.map(() => '?').join(',')})`);
-      params.push(...allowedStatuses);
+    const roleFilter = getRoleFilter(role);
+    if (roleFilter.statuses.length > 0) {
+      whereClauses.push(`status IN (${roleFilter.statuses.map(() => '?').join(',')})`);
+      params.push(...roleFilter.statuses);
+    }
+    if (roleFilter.handler) {
+      whereClauses.push('current_handler = ?');
+      params.push(roleFilter.handler);
+    }
+    if (roleFilter.reviewer) {
+      whereClauses.push('(current_handler = ? OR status = ?)');
+      params.push('mengxiang', 'completed');
     }
   }
 
   if (status && status !== 'all') {
     whereClauses.push('status = ?');
     params.push(status);
+  }
+
+  if (handler) {
+    whereClauses.push('current_handler = ?');
+    params.push(handler);
   }
 
   if (keyword) {
@@ -291,6 +304,104 @@ app.post('/api/defects/:id/audit', (req, res) => {
   });
 });
 
+app.post('/api/defects/:id/process', (req, res) => {
+  const { id } = req.params;
+  const { operator, result: processResult, remark } = req.body;
+
+  const defect = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
+  
+  if (!defect) {
+    return res.status(404).json({ success: false, message: '缺陷处理单不存在' });
+  }
+
+  if (defect.status !== 'reviewing' || defect.current_handler !== 'chenggong') {
+    return res.status(400).json({ success: false, message: '当前状态不允许办理' });
+  }
+
+  const newVersion = defect.version + 1;
+
+  if (processResult === 'pass') {
+    db.prepare(`
+      UPDATE defect_orders 
+      SET current_handler = 'mengxiang', version = ?, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
+      WHERE id = ?
+    `).run(newVersion, remark || '办理完成，提交复核归档', id);
+
+    db.prepare(`
+      INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
+      VALUES (?, '办理完成', 'reviewing', 'reviewing', ?, ?, ?)
+    `).run(id, operator, remark || '办理完成，提交复核归档', newVersion);
+  } else {
+    db.prepare(`
+      UPDATE defect_orders 
+      SET status = 'pending_correction', current_handler = 'zhujun', version = ?, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
+      WHERE id = ?
+    `).run(newVersion, remark || '需补正信息', id);
+
+    db.prepare(`
+      INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
+      VALUES (?, '办理驳回', 'reviewing', 'pending_correction', ?, ?, ?)
+    `).run(id, operator, remark || '需补正信息', newVersion);
+  }
+
+  const updated = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
+  
+  res.json({
+    success: true,
+    data: formatDefect(updated),
+    message: processResult === 'pass' ? '办理完成，已提交复核归档' : '已驳回，需补正'
+  });
+});
+
+app.post('/api/defects/:id/archive', (req, res) => {
+  const { id } = req.params;
+  const { operator, result: archiveResult, remark } = req.body;
+
+  const defect = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
+  
+  if (!defect) {
+    return res.status(404).json({ success: false, message: '缺陷处理单不存在' });
+  }
+
+  if (defect.status !== 'reviewing' || defect.current_handler !== 'mengxiang') {
+    return res.status(400).json({ success: false, message: '当前状态不允许归档' });
+  }
+
+  const newVersion = defect.version + 1;
+
+  if (archiveResult === 'pass') {
+    db.prepare(`
+      UPDATE defect_orders 
+      SET status = 'completed', current_handler = 'mengxiang', version = ?, updated_at = CURRENT_TIMESTAMP, audit_remark = ?, archive_handler = ?, archive_time = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(newVersion, remark || '复核通过，完成归档', operator, id);
+
+    db.prepare(`
+      INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
+      VALUES (?, '复核归档', 'reviewing', 'completed', ?, ?, ?)
+    `).run(id, operator, remark || '复核通过，完成归档', newVersion);
+  } else {
+    db.prepare(`
+      UPDATE defect_orders 
+      SET current_handler = 'chenggong', version = ?, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
+      WHERE id = ?
+    `).run(newVersion, remark || '需重新办理', id);
+
+    db.prepare(`
+      INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
+      VALUES (?, '打回办理', 'reviewing', 'reviewing', ?, ?, ?)
+    `).run(id, operator, remark || '需重新办理', newVersion);
+  }
+
+  const updated = db.prepare('SELECT * FROM defect_orders WHERE id = ?').get(id);
+  
+  res.json({
+    success: true,
+    data: formatDefect(updated),
+    message: archiveResult === 'pass' ? '复核归档完成' : '已打回办理'
+  });
+});
+
 app.post('/api/defects/batch-submit', (req, res) => {
   const { ids, operator } = req.body;
 
@@ -408,27 +519,161 @@ app.post('/api/defects/batch-audit', (req, res) => {
   });
 });
 
+app.post('/api/defects/batch-process', (req, res) => {
+  const { ids, operator, result: processResult, remark } = req.body;
+
+  if (!ids || !Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ success: false, message: '请选择要办理的缺陷处理单' });
+  }
+
+  const placeholders = ids.map(() => '?').join(',');
+  const defects = db.prepare(`
+    SELECT * FROM defect_orders 
+    WHERE id IN (${placeholders}) AND status = 'reviewing' AND current_handler = 'chenggong'
+  `).all(...ids);
+
+  let successCount = 0;
+  let failCount = 0;
+  const results = [];
+
+  const newHandler = processResult === 'pass' ? 'mengxiang' : 'zhujun';
+  const newStatus = processResult === 'pass' ? 'reviewing' : 'pending_correction';
+  const actionName = processResult === 'pass' ? '批量办理完成' : '批量办理驳回';
+  const remarkText = remark || (processResult === 'pass' ? '批量办理完成，提交复核归档' : '批量驳回需补正');
+
+  const updateStmt = db.prepare(`
+    UPDATE defect_orders 
+    SET status = ?, current_handler = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP, audit_remark = ?
+    WHERE id = ? AND status = 'reviewing' AND current_handler = 'chenggong'
+  `);
+
+  const auditStmt = db.prepare(`
+    INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
+    VALUES (?, ?, 'reviewing', ?, ?, ?, ?)
+  `);
+
+  ids.forEach(id => {
+    const defect = defects.find(d => d.id === id);
+    if (defect) {
+      const result = updateStmt.run(newStatus, newHandler, remarkText, id);
+      if (result.changes > 0) {
+        auditStmt.run(id, actionName, newStatus, operator, remarkText, defect.version + 1);
+        successCount++;
+        results.push({ id, defect_no: defect.defect_no, success: true });
+      }
+    } else {
+      failCount++;
+      const d = db.prepare('SELECT defect_no FROM defect_orders WHERE id = ?').get(id);
+      results.push({ id, defect_no: d ? d.defect_no : id, success: false, reason: '状态不符合要求' });
+    }
+  });
+
+  res.json({
+    success: true,
+    data: {
+      success_count: successCount,
+      fail_count: failCount,
+      total: ids.length,
+      results
+    },
+    message: `批量办理完成：成功 ${successCount} 条，失败 ${failCount} 条`
+  });
+});
+
+app.post('/api/defects/batch-archive', (req, res) => {
+  const { ids, operator, result: archiveResult, remark } = req.body;
+
+  if (!ids || !Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ success: false, message: '请选择要归档的缺陷处理单' });
+  }
+
+  const placeholders = ids.map(() => '?').join(',');
+  const defects = db.prepare(`
+    SELECT * FROM defect_orders 
+    WHERE id IN (${placeholders}) AND status = 'reviewing' AND current_handler = 'mengxiang'
+  `).all(...ids);
+
+  let successCount = 0;
+  let failCount = 0;
+  const results = [];
+
+  const newStatus = archiveResult === 'pass' ? 'completed' : 'reviewing';
+  const newHandler = archiveResult === 'pass' ? 'mengxiang' : 'chenggong';
+  const actionName = archiveResult === 'pass' ? '批量复核归档' : '批量打回办理';
+  const remarkText = remark || (archiveResult === 'pass' ? '批量复核通过，完成归档' : '批量打回需重新办理');
+
+  const updateStmt = db.prepare(`
+    UPDATE defect_orders 
+    SET status = ?, current_handler = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP, audit_remark = ?, 
+        archive_handler = CASE WHEN ? = 'pass' THEN ? ELSE archive_handler END,
+        archive_time = CASE WHEN ? = 'pass' THEN CURRENT_TIMESTAMP ELSE archive_time END
+    WHERE id = ? AND status = 'reviewing' AND current_handler = 'mengxiang'
+  `);
+
+  const auditStmt = db.prepare(`
+    INSERT INTO audit_trails (defect_order_id, action, old_status, new_status, operator, remark, version)
+    VALUES (?, ?, 'reviewing', ?, ?, ?, ?)
+  `);
+
+  ids.forEach(id => {
+    const defect = defects.find(d => d.id === id);
+    if (defect) {
+      const result = updateStmt.run(newStatus, newHandler, remarkText, archiveResult, operator, archiveResult, id);
+      if (result.changes > 0) {
+        auditStmt.run(id, actionName, newStatus, operator, remarkText, defect.version + 1);
+        successCount++;
+        results.push({ id, defect_no: defect.defect_no, success: true });
+      }
+    } else {
+      failCount++;
+      const d = db.prepare('SELECT defect_no FROM defect_orders WHERE id = ?').get(id);
+      results.push({ id, defect_no: d ? d.defect_no : id, success: false, reason: '状态不符合要求' });
+    }
+  });
+
+  res.json({
+    success: true,
+    data: {
+      success_count: successCount,
+      fail_count: failCount,
+      total: ids.length,
+      results
+    },
+    message: `批量归档完成：成功 ${successCount} 条，失败 ${failCount} 条`
+  });
+});
+
 app.get('/api/statistics', (req, res) => {
   const { role } = req.query;
 
-  let statusCondition = '';
+  let whereClauses = [];
   let params = [];
 
   if (role) {
-    const allowedStatuses = getRoleStatuses(role);
-    if (allowedStatuses.length > 0) {
-      statusCondition = `WHERE status IN (${allowedStatuses.map(() => '?').join(',')})`;
-      params = allowedStatuses;
+    const roleFilter = getRoleFilter(role);
+    if (roleFilter.statuses.length > 0) {
+      whereClauses.push(`status IN (${roleFilter.statuses.map(() => '?').join(',')})`);
+      params.push(...roleFilter.statuses);
+    }
+    if (roleFilter.handler) {
+      whereClauses.push('current_handler = ?');
+      params.push(roleFilter.handler);
+    }
+    if (roleFilter.reviewer) {
+      whereClauses.push('(current_handler = ? OR status = ?)');
+      params.push('mengxiang', 'completed');
     }
   }
 
-  const total = db.prepare(`SELECT COUNT(*) as count FROM defect_orders ${statusCondition}`).get(...params).count;
+  const whereSql = whereClauses.length > 0 ? 'WHERE ' + whereClauses.join(' AND ') : '';
+
+  const total = db.prepare(`SELECT COUNT(*) as count FROM defect_orders ${whereSql}`).get(...params).count;
 
   const pendingCount = !role || role === 'registrar'
     ? db.prepare("SELECT COUNT(*) as count FROM defect_orders WHERE status = 'pending_correction'").get().count
     : 0;
 
-  const reviewingCount = !role || role === 'auditor'
+  const reviewingCount = !role || role === 'auditor' || role === 'reviewer'
     ? db.prepare("SELECT COUNT(*) as count FROM defect_orders WHERE status = 'reviewing'").get().count
     : 0;
 
@@ -437,11 +682,11 @@ app.get('/api/statistics', (req, res) => {
     : 0;
 
   const highCount = db.prepare(
-    `SELECT COUNT(*) as count FROM defect_orders ${statusCondition} AND severity = 'high'`.replace('AND', 'WHERE')
+    `SELECT COUNT(*) as count FROM defect_orders ${whereSql} AND severity = 'high'`.replace('AND', 'WHERE')
   ).get(...params).count;
 
   const warningHighCount = db.prepare(
-    `SELECT COUNT(*) as count FROM defect_orders ${statusCondition} AND warning_level = 'high'`.replace('AND', 'WHERE')
+    `SELECT COUNT(*) as count FROM defect_orders ${whereSql} AND warning_level = 'high'`.replace('AND', 'WHERE')
   ).get(...params).count;
 
   res.json({
@@ -464,10 +709,18 @@ app.get('/api/queue/month-end', (req, res) => {
   let params = [];
 
   if (role) {
-    const allowedStatuses = getRoleStatuses(role);
-    if (allowedStatuses.length > 0) {
-      whereClauses.push(`status IN (${allowedStatuses.map(() => '?').join(',')})`);
-      params.push(...allowedStatuses);
+    const roleFilter = getRoleFilter(role);
+    if (roleFilter.statuses.length > 0) {
+      whereClauses.push(`status IN (${roleFilter.statuses.map(() => '?').join(',')})`);
+      params.push(...roleFilter.statuses);
+    }
+    if (roleFilter.handler) {
+      whereClauses.push('current_handler = ?');
+      params.push(roleFilter.handler);
+    }
+    if (roleFilter.reviewer) {
+      whereClauses.push('(current_handler = ? OR status = ?)');
+      params.push('mengxiang', 'completed');
     }
   }
 

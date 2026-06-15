@@ -55,6 +55,20 @@ export function submitReview(id, operator, remark = '') {
   });
 }
 
+export function processDefect(id, operator, result, remark = '') {
+  return apiRequest(`/defects/${id}/process`, {
+    method: 'POST',
+    body: JSON.stringify({ operator, result, remark })
+  });
+}
+
+export function archiveDefect(id, operator, result, remark = '') {
+  return apiRequest(`/defects/${id}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ operator, result, remark })
+  });
+}
+
 export function auditDefect(id, operator, result, remark = '') {
   return apiRequest(`/defects/${id}/audit`, {
     method: 'POST',
@@ -71,6 +85,20 @@ export function batchSubmit(ids, operator) {
 
 export function batchAudit(ids, operator, result, remark = '') {
   return apiRequest('/defects/batch-audit', {
+    method: 'POST',
+    body: JSON.stringify({ ids, operator, result, remark })
+  });
+}
+
+export function batchProcess(ids, operator, result, remark = '') {
+  return apiRequest('/defects/batch-process', {
+    method: 'POST',
+    body: JSON.stringify({ ids, operator, result, remark })
+  });
+}
+
+export function batchArchive(ids, operator, result, remark = '') {
+  return apiRequest('/defects/batch-archive', {
     method: 'POST',
     body: JSON.stringify({ ids, operator, result, remark })
   });

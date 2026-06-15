@@ -4,7 +4,9 @@
   import { 
     getDefects, 
     getCurrentUser,
-    batchAudit,
+    batchSubmit,
+    batchProcess,
+    batchArchive,
     statusLabels, 
     severityLabels 
   } from '$lib/api';
@@ -21,10 +23,15 @@
   let batchRemark = '';
   let batchLoading = false;
 
-  let auditResult = 'pass';
+  let batchActionResult = 'pass';
 
   onMount(() => {
     user = getCurrentUser();
+    if (user?.role === 'auditor') {
+      activeTab = 'process';
+    } else if (user?.role === 'reviewer') {
+      activeTab = 'archive';
+    }
     loadDefects();
   });
 
@@ -53,8 +60,10 @@
   function getFilteredDefects() {
     if (activeTab === 'submit') {
       return defects.filter(d => d.status === 'pending_correction');
-    } else if (activeTab === 'audit') {
-      return defects.filter(d => d.status === 'reviewing');
+    } else if (activeTab === 'process') {
+      return defects.filter(d => d.status === 'reviewing' && d.current_handler === 'chenggong');
+    } else if (activeTab === 'archive') {
+      return defects.filter(d => d.status === 'reviewing' && d.current_handler === 'mengxiang');
     }
     return defects;
   }
@@ -80,8 +89,12 @@
     return user?.role === 'registrar';
   }
 
-  function canShowAuditTab() {
+  function canShowProcessTab() {
     return user?.role === 'auditor';
+  }
+
+  function canShowArchiveTab() {
+    return user?.role === 'reviewer';
   }
 
   function goToDetail(id) {
@@ -116,13 +129,24 @@
     showBatchModal = true;
   }
 
-  function openBatchAudit() {
+  function openBatchProcess() {
     if (selectedIds.length === 0) {
-      alert('请选择要审核的缺陷处理单');
+      alert('请选择要办理的缺陷处理单');
       return;
     }
-    batchType = 'audit';
-    auditResult = 'pass';
+    batchType = 'process';
+    batchActionResult = 'pass';
+    batchRemark = '';
+    showBatchModal = true;
+  }
+
+  function openBatchArchive() {
+    if (selectedIds.length === 0) {
+      alert('请选择要归档的缺陷处理单');
+      return;
+    }
+    batchType = 'archive';
+    batchActionResult = 'pass';
     batchRemark = '';
     showBatchModal = true;
   }
@@ -132,19 +156,13 @@
     
     batchLoading = true;
     try {
-      const result = await fetch('http://localhost:8006/api/defects/batch-submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: selectedIds, operator: user.username })
-      });
-      const data = await result.json();
-      
-      if (data.success) {
-        batchResult = data.data;
+      const result = await batchSubmit(selectedIds, user.username);
+      if (result.success) {
+        batchResult = result.data;
         selectedIds = [];
         loadDefects();
       } else {
-        alert(data.message || '批量操作失败');
+        alert(result.message || '批量操作失败');
       }
     } catch (e) {
       alert(e.message);
@@ -153,29 +171,38 @@
     }
   }
 
-  async function handleBatchAudit() {
+  async function handleBatchProcess() {
     if (!user) return;
     
     batchLoading = true;
     try {
-      const result = await fetch('http://localhost:8006/api/defects/batch-audit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          ids: selectedIds, 
-          operator: user.username,
-          result: auditResult,
-          remark: batchRemark
-        })
-      });
-      const data = await result.json();
-      
-      if (data.success) {
-        batchResult = data.data;
+      const result = await batchProcess(selectedIds, user.username, batchActionResult, batchRemark);
+      if (result.success) {
+        batchResult = result.data;
         selectedIds = [];
         loadDefects();
       } else {
-        alert(data.message || '批量操作失败');
+        alert(result.message || '批量操作失败');
+      }
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      batchLoading = false;
+    }
+  }
+
+  async function handleBatchArchive() {
+    if (!user) return;
+    
+    batchLoading = true;
+    try {
+      const result = await batchArchive(selectedIds, user.username, batchActionResult, batchRemark);
+      if (result.success) {
+        batchResult = result.data;
+        selectedIds = [];
+        loadDefects();
+      } else {
+        alert(result.message || '批量操作失败');
       }
     } catch (e) {
       alert(e.message);
@@ -187,6 +214,17 @@
   function closeBatchModal() {
     showBatchModal = false;
     batchResult = null;
+  }
+
+  function getTabCount(tab) {
+    if (tab === 'submit') {
+      return defects.filter(d => d.status === 'pending_correction').length;
+    } else if (tab === 'process') {
+      return defects.filter(d => d.status === 'reviewing' && d.current_handler === 'chenggong').length;
+    } else if (tab === 'archive') {
+      return defects.filter(d => d.status === 'reviewing' && d.current_handler === 'mengxiang').length;
+    }
+    return 0;
   }
 
   $: filteredDefects = getFilteredDefects();
@@ -201,13 +239,19 @@
     {#if canShowSubmitTab()}
       <button class="tab-btn {activeTab === 'submit' ? 'active' : ''}" on:click={() => { activeTab = 'submit'; selectedIds = []; }}>
         批量提交审核
-        <span class="tab-count">{defects.filter(d => d.status === 'pending_correction').length}</span>
+        <span class="tab-count">{getTabCount('submit')}</span>
       </button>
     {/if}
-    {#if canShowAuditTab()}
-      <button class="tab-btn {activeTab === 'audit' ? 'active' : ''}" on:click={() => { activeTab = 'audit'; selectedIds = []; }}>
-        批量审核
-        <span class="tab-count">{defects.filter(d => d.status === 'reviewing').length}</span>
+    {#if canShowProcessTab()}
+      <button class="tab-btn {activeTab === 'process' ? 'active' : ''}" on:click={() => { activeTab = 'process'; selectedIds = []; }}>
+        批量办理
+        <span class="tab-count">{getTabCount('process')}</span>
+      </button>
+    {/if}
+    {#if canShowArchiveTab()}
+      <button class="tab-btn {activeTab === 'archive' ? 'active' : ''}" on:click={() => { activeTab = 'archive'; selectedIds = []; }}>
+        批量复核归档
+        <span class="tab-count">{getTabCount('archive')}</span>
       </button>
     {/if}
   </div>
@@ -228,13 +272,22 @@
           批量提交审核
         </button>
       {/if}
-      {#if activeTab === 'audit' && canShowAuditTab()}
+      {#if activeTab === 'process' && canShowProcessTab()}
         <button 
           class="btn btn-primary" 
           disabled={selectedIds.length === 0}
-          on:click={openBatchAudit}
+          on:click={openBatchProcess}
         >
-          批量审核通过
+          批量办理
+        </button>
+      {/if}
+      {#if activeTab === 'archive' && canShowArchiveTab()}
+        <button 
+          class="btn btn-success" 
+          disabled={selectedIds.length === 0}
+          on:click={openBatchArchive}
+        >
+          批量复核归档
         </button>
       {/if}
     </div>
@@ -261,6 +314,7 @@
             <th>模块</th>
             <th>严重程度</th>
             <th>状态</th>
+            <th>当前处理人</th>
             <th>截止日期</th>
             <th>操作</th>
           </tr>
@@ -288,6 +342,7 @@
                   {statusLabels[defect.status]}
                 </span>
               </td>
+              <td>{defect.current_handler || '-'}</td>
               <td>{defect.due_date || '-'}</td>
               <td>
                 <button class="link-btn" on:click={() => goToDetail(defect.id)}>查看详情</button>
@@ -306,7 +361,9 @@
       {#if !batchResult}
         <div class="modal-header">
           <h3>
-            {batchType === 'submit' ? '批量提交审核' : '批量审核'}
+            {batchType === 'submit' ? '批量提交审核' : 
+             batchType === 'process' ? '批量办理' : 
+             '批量复核归档'}
           </h3>
           <button class="close-btn" on:click={closeBatchModal}>×</button>
         </div>
@@ -315,37 +372,54 @@
             <p>将对 <strong>{selectedIds.length}</strong> 条缺陷处理单进行批量操作</p>
           </div>
           
-          {#if batchType === 'audit'}
+          {#if batchType !== 'submit'}
             <div class="form-item">
-              <label>审核结果</label>
+              <label>
+                {batchType === 'process' ? '办理结果' : '归档结果'}
+              </label>
               <div class="radio-group">
                 <label class="radio-item">
-                  <input type="radio" bind:group={auditResult} value="pass" />
-                  <span>审核通过（办结）</span>
+                  <input type="radio" bind:group={batchActionResult} value="pass" />
+                  <span>
+                    {batchType === 'process' ? '办理完成，提交复核归档' : '复核通过，完成归档'}
+                  </span>
                 </label>
                 <label class="radio-item">
-                  <input type="radio" bind:group={auditResult} value="reject" />
-                  <span>驳回补正</span>
+                  <input type="radio" bind:group={batchActionResult} value="reject" />
+                  <span>
+                    {batchType === 'process' ? '驳回补正' : '打回重新办理'}
+                  </span>
                 </label>
               </div>
             </div>
           {/if}
           
           <div class="form-item">
-            <label>{batchType === 'submit' ? '补正说明' : '审核说明'}</label>
+            <label>
+              {batchType === 'submit' ? '补正说明' : 
+               batchType === 'process' ? '办理说明' : 
+               '归档说明'}（选填）
+            </label>
             <textarea 
               bind:value={batchRemark} 
               rows="4"
-              placeholder="请输入说明（选填）"
+              placeholder="请输入说明"
             ></textarea>
           </div>
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" on:click={closeBatchModal}>取消</button>
           <button 
-            class="btn {batchType === 'submit' ? 'btn-success' : (auditResult === 'pass' ? 'btn-success' : 'btn-warning')}" 
+            class="btn {batchType === 'submit' ? 'btn-success' : 
+                        (batchActionResult === 'pass' ? 
+                          (batchType === 'process' ? 'btn-primary' : 'btn-success') : 
+                          'btn-warning')}" 
             disabled={batchLoading}
-            on:click={batchType === 'submit' ? handleBatchSubmit : handleBatchAudit}
+            on:click={
+              batchType === 'submit' ? handleBatchSubmit :
+              batchType === 'process' ? handleBatchProcess :
+              handleBatchArchive
+            }
           >
             {batchLoading ? '处理中...' : '确认批量操作'}
           </button>

@@ -34,7 +34,8 @@ function seed() {
       due_date: '2026-06-20',
       responsible_person: '程功',
       warning_level: 'high',
-      audit_remark: ''
+      audit_remark: '',
+      phase: 'pending'
     },
     {
       defect_no: 'DEF-2026-002',
@@ -48,7 +49,8 @@ function seed() {
       due_date: '2026-06-25',
       responsible_person: '程功',
       warning_level: 'normal',
-      audit_remark: ''
+      audit_remark: '',
+      phase: 'pending'
     },
     {
       defect_no: 'DEF-2026-003',
@@ -62,7 +64,8 @@ function seed() {
       due_date: '2026-06-18',
       responsible_person: '程功',
       warning_level: 'high',
-      audit_remark: '已完成修复，待审核'
+      audit_remark: '已完成修复，待开发负责人办理审核',
+      phase: 'process'
     },
     {
       defect_no: 'DEF-2026-004',
@@ -76,7 +79,8 @@ function seed() {
       due_date: '2026-06-22',
       responsible_person: '程功',
       warning_level: 'normal',
-      audit_remark: '正在排查原因'
+      audit_remark: '正在排查原因，待办理',
+      phase: 'process'
     },
     {
       defect_no: 'DEF-2026-005',
@@ -85,12 +89,13 @@ function seed() {
       severity: 'low',
       module: '用户模块',
       status: 'reviewing',
-      current_handler: 'chenggong',
+      current_handler: 'mengxiang',
       submitter: 'zhujun',
       due_date: '2026-06-30',
       responsible_person: '程功',
       warning_level: 'low',
-      audit_remark: '优化中'
+      audit_remark: '开发负责人已办理完成，待交付经理复核归档',
+      phase: 'archive'
     },
     {
       defect_no: 'DEF-2026-006',
@@ -98,13 +103,14 @@ function seed() {
       description: '搜索结果中关键词没有高亮显示',
       severity: 'low',
       module: '搜索模块',
-      status: 'completed',
+      status: 'reviewing',
       current_handler: 'mengxiang',
       submitter: 'zhujun',
-      due_date: '2026-06-10',
+      due_date: '2026-06-28',
       responsible_person: '程功',
       warning_level: 'low',
-      audit_remark: '已办结'
+      audit_remark: '办理完成，待复核归档',
+      phase: 'archive'
     },
     {
       defect_no: 'DEF-2026-007',
@@ -118,7 +124,10 @@ function seed() {
       due_date: '2026-06-08',
       responsible_person: '程功',
       warning_level: 'high',
-      audit_remark: '已办结'
+      audit_remark: '复核通过，已完成归档',
+      archive_handler: 'mengxiang',
+      archive_time: '2026-06-08 15:30:00',
+      phase: 'completed'
     },
     {
       defect_no: 'DEF-2026-008',
@@ -132,14 +141,17 @@ function seed() {
       due_date: '2026-06-12',
       responsible_person: '程功',
       warning_level: 'normal',
-      audit_remark: '已办结'
+      audit_remark: '复核通过，已完成归档',
+      archive_handler: 'mengxiang',
+      archive_time: '2026-06-12 10:20:00',
+      phase: 'completed'
     }
   ];
 
   const insertDefect = db.prepare(`
     INSERT OR IGNORE INTO defect_orders 
-    (defect_no, title, description, severity, module, status, current_handler, submitter, due_date, responsible_person, warning_level, audit_remark, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    (defect_no, title, description, severity, module, status, current_handler, submitter, due_date, responsible_person, warning_level, audit_remark, archive_handler, archive_time, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
 
   const insertAudit = db.prepare(`
@@ -160,12 +172,15 @@ function seed() {
       defect.due_date,
       defect.responsible_person,
       defect.warning_level,
-      defect.audit_remark
+      defect.audit_remark,
+      defect.archive_handler || null,
+      defect.archive_time || null
     );
 
     if (result.changes > 0) {
       const defectId = result.lastInsertRowid;
-      
+      let version = 1;
+
       insertAudit.run(
         defectId,
         '创建',
@@ -173,10 +188,11 @@ function seed() {
         'pending_correction',
         'zhujun',
         '创建缺陷处理单',
-        1
+        version
       );
 
-      if (defect.status === 'reviewing') {
+      if (defect.phase === 'process' || defect.phase === 'archive' || defect.phase === 'completed') {
+        version++;
         insertAudit.run(
           defectId,
           '提交审核',
@@ -184,32 +200,37 @@ function seed() {
           'reviewing',
           'zhujun',
           '信息补正完成，提交审核',
-          2
+          version
         );
-        db.prepare('UPDATE defect_orders SET version = 2 WHERE id = ?').run(defectId);
       }
 
-      if (defect.status === 'completed') {
+      if (defect.phase === 'archive' || defect.phase === 'completed') {
+        version++;
         insertAudit.run(
           defectId,
-          '提交审核',
-          'pending_correction',
+          '办理完成',
           'reviewing',
-          'zhujun',
-          '信息补正完成，提交审核',
-          2
+          'reviewing',
+          'chenggong',
+          '开发负责人办理完成，提交复核归档',
+          version
         );
+      }
+
+      if (defect.phase === 'completed') {
+        version++;
         insertAudit.run(
           defectId,
-          '审核通过',
+          '复核归档',
           'reviewing',
           'completed',
-          'chenggong',
-          '修复验证通过',
-          3
+          'mengxiang',
+          '交付经理复核通过，完成归档',
+          version
         );
-        db.prepare('UPDATE defect_orders SET version = 3 WHERE id = ?').run(defectId);
       }
+
+      db.prepare('UPDATE defect_orders SET version = ? WHERE id = ?').run(version, defectId);
     }
   });
 
@@ -221,6 +242,12 @@ function seed() {
   console.log('  项目助理（缺陷处理登记员）：zhujun / zhujun123');
   console.log('  开发负责人（缺陷处理审核主管）：chenggong / chenggong123');
   console.log('  交付经理（软件外包项目组复核负责人）：mengxiang / mengxiang123');
+  console.log('');
+  console.log('四类演示数据：');
+  console.log('  待补正（项目助理处理）：2 条');
+  console.log('  办理中（开发负责人处理）：2 条');
+  console.log('  待归档（交付经理处理）：2 条');
+  console.log('  已办结（归档完成）：2 条');
 }
 
 seed();
