@@ -107,6 +107,7 @@ export default function AnalysisDetail() {
       }
     } catch (err: any) {
       setError(err.message || '操作失败');
+      await loadData();
     } finally {
       setActionLoading(false);
     }
@@ -143,6 +144,7 @@ export default function AnalysisDetail() {
       }
     } catch (err: any) {
       setError(err.message || '操作失败');
+      await loadData();
     } finally {
       setActionLoading(false);
     }
@@ -159,6 +161,7 @@ export default function AnalysisDetail() {
       setUploadFile(null);
     } catch (err: any) {
       setError(err.message || '上传失败');
+      await loadData();
     } finally {
       setActionLoading(false);
     }
@@ -172,6 +175,7 @@ export default function AnalysisDetail() {
       await loadData();
     } catch (err: any) {
       setError(err.message || '删除失败');
+      await loadData();
     }
   };
 
@@ -198,6 +202,7 @@ export default function AnalysisDetail() {
       setResolutionNote('');
     } catch (err: any) {
       setError(err.message || '解决失败');
+      await loadData();
     } finally {
       setActionLoading(false);
     }

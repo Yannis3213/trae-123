@@ -592,11 +592,54 @@ def approve_review(analysis_id):
             'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法完成复核。',
             'missing_evidence': evidence_check['missing_categories'],
         }), 422
+    update_warning_status(analysis)
     if analysis.is_overdue:
+        processing_time = datetime.utcnow()
+        record = ProcessingRecord(
+            analysis_id=analysis.id,
+            node=NODE_REVIEW,
+            node_name=NODE_NAMES[NODE_REVIEW],
+            action=ACTION_REVIEW,
+            action_name=ACTION_NAMES[ACTION_REVIEW],
+            user_id=user.id,
+            previous_status=analysis.status,
+            new_status=analysis.status,
+            previous_handler_id=analysis.current_handler_id,
+            new_handler_id=analysis.current_handler_id,
+            version_before=analysis.version,
+            version_after=analysis.version,
+            comment='复核拦截：单据已逾期，操作被拒绝',
+            processing_time=processing_time,
+            is_failed=True,
+            failure_reason=EXCEPTION_OVERDUE,
+        )
+        db.session.add(record)
+        db.session.flush()
+        exception = ExceptionReason(
+            analysis_id=analysis.id,
+            exception_type=EXCEPTION_OVERDUE,
+            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_OVERDUE],
+            description='复核通过时检测到单据已逾期，已拦截，无法复核通过。',
+            user_id=user.id,
+            processing_record_id=record.id,
+        )
+        db.session.add(exception)
+        audit = AuditNote(
+            analysis_id=analysis.id,
+            user_id=user.id,
+            note_type='overdue_blocked',
+            content='复核通过被拦截：单据已逾期，请先处理逾期问题。',
+            reference_record_id=record.id,
+        )
+        db.session.add(audit)
+        db.session.commit()
         return jsonify({
             'error': EXCEPTION_OVERDUE,
             'error_type': EXCEPTION_OVERDUE,
             'message': '该单据已逾期，无法复核通过。请先处理逾期问题。',
+            'exception_id': exception.id,
+            'record_id': record.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     old_version = analysis.version
     old_status = analysis.status
@@ -747,21 +790,54 @@ def sync_analysis(analysis_id):
             'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法同步归档。',
             'missing_evidence': evidence_check['missing_categories'],
         }), 422
+    update_warning_status(analysis)
     if analysis.is_overdue:
+        processing_time = datetime.utcnow()
+        record = ProcessingRecord(
+            analysis_id=analysis.id,
+            node=NODE_REVIEW,
+            node_name=NODE_NAMES[NODE_REVIEW],
+            action=ACTION_SYNC,
+            action_name=ACTION_NAMES[ACTION_SYNC],
+            user_id=user.id,
+            previous_status=analysis.status,
+            new_status=analysis.status,
+            previous_handler_id=analysis.current_handler_id,
+            new_handler_id=analysis.current_handler_id,
+            version_before=analysis.version,
+            version_after=analysis.version,
+            comment='同步拦截：单据已逾期，操作被拒绝',
+            processing_time=processing_time,
+            is_failed=True,
+            failure_reason=EXCEPTION_OVERDUE,
+        )
+        db.session.add(record)
+        db.session.flush()
         exception = ExceptionReason(
             analysis_id=analysis.id,
             exception_type=EXCEPTION_OVERDUE,
             exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_OVERDUE],
-            description='单据已逾期，无法同步归档。',
+            description='同步归档时检测到单据已逾期，已拦截，无法同步。',
             user_id=user.id,
+            processing_record_id=record.id,
         )
         db.session.add(exception)
+        audit = AuditNote(
+            analysis_id=analysis.id,
+            user_id=user.id,
+            note_type='overdue_blocked',
+            content='同步归档被拦截：单据已逾期，请先处理逾期问题。',
+            reference_record_id=record.id,
+        )
+        db.session.add(audit)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_OVERDUE,
             'error_type': EXCEPTION_OVERDUE,
             'message': '该单据已逾期，无法同步归档。请先处理逾期问题。',
             'exception_id': exception.id,
+            'record_id': record.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     old_version = analysis.version
     old_status = analysis.status
@@ -835,14 +911,22 @@ def batch_process():
     for aid in analysis_ids:
         try:
             result = process_single_batch(aid, action, user, data)
+            if 'analysis' not in result:
+                temp_analysis = PowerGenerationAnalysis.query.get(aid)
+                if temp_analysis:
+                    result['analysis'] = temp_analysis.to_dict(include_details=True)
             results.append(result)
         except Exception as e:
-            results.append({
+            err_result = {
                 'analysis_id': aid,
                 'success': False,
                 'error': str(e),
                 'message': f'处理失败：{str(e)}'
-            })
+            }
+            temp_analysis = PowerGenerationAnalysis.query.get(aid)
+            if temp_analysis:
+                err_result['analysis'] = temp_analysis.to_dict(include_details=True)
+            results.append(err_result)
     success_count = sum(1 for r in results if r.get('success'))
     fail_count = len(results) - success_count
     return jsonify({
@@ -864,13 +948,65 @@ def process_single_batch(analysis_id, action, user, data):
             'message': '单据不存在'
         }
     update_warning_status(analysis)
+    versions = data.get('versions', {}) if isinstance(data, dict) else {}
+    client_version = versions.get(analysis_id)
+    if client_version is not None and client_version != analysis.version:
+        processing_time = datetime.utcnow()
+        record = ProcessingRecord(
+            analysis_id=analysis.id,
+            node=analysis.current_node,
+            node_name=NODE_NAMES.get(analysis.current_node, analysis.current_node),
+            action=ACTION_REVIEW,
+            action_name='批量操作',
+            user_id=user.id,
+            previous_status=analysis.status,
+            new_status=analysis.status,
+            previous_handler_id=analysis.current_handler_id,
+            new_handler_id=analysis.current_handler_id,
+            version_before=analysis.version,
+            version_after=analysis.version,
+            comment=f'批量操作拦截：版本冲突，客户端版本{client_version}，当前版本{analysis.version}',
+            processing_time=processing_time,
+            is_failed=True,
+            failure_reason=EXCEPTION_VERSION_CONFLICT,
+        )
+        db.session.add(record)
+        db.session.flush()
+        exception = ExceptionReason(
+            analysis_id=analysis.id,
+            exception_type=EXCEPTION_VERSION_CONFLICT,
+            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_VERSION_CONFLICT],
+            description=f'批量操作版本冲突：客户端版本{client_version}，当前版本{analysis.version}。请刷新页面后重试。',
+            user_id=user.id,
+            processing_record_id=record.id,
+        )
+        db.session.add(exception)
+        audit = AuditNote(
+            analysis_id=analysis.id,
+            user_id=user.id,
+            note_type='version_conflict',
+            content=f'批量操作版本冲突：客户端版本{client_version}，当前版本{analysis.version}',
+            reference_record_id=record.id,
+        )
+        db.session.add(audit)
+        db.session.commit()
+        return {
+            'analysis_id': analysis_id,
+            'analysis_no': analysis.analysis_no,
+            'success': False,
+            'error': EXCEPTION_VERSION_CONFLICT,
+            'message': f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}。请刷新页面后重试。',
+            'exception_id': exception.id,
+            'record_id': record.id,
+        }
     if analysis.status == STATUS_SYNCED:
         return {
             'analysis_id': analysis_id,
             'analysis_no': analysis.analysis_no,
             'success': False,
             'error': EXCEPTION_STATUS_CONFLICT,
-            'message': '该单据已同步归档，无法处理'
+            'message': '该单据已同步归档，无法处理',
+            'analysis': analysis.to_dict(include_details=True),
         }
     if user.role == ROLE_INSPECTOR:
         if analysis.current_node != NODE_REGISTRATION:
@@ -879,7 +1015,8 @@ def process_single_batch(analysis_id, action, user, data):
                 'analysis_no': analysis.analysis_no,
                 'success': False,
                 'error': EXCEPTION_STATUS_CONFLICT,
-                'message': f'当前节点为{analysis.current_node_name}，不是登记节点，无法提交'
+                'message': f'当前节点为{analysis.current_node_name}，不是登记节点，无法提交',
+                'analysis': analysis.to_dict(include_details=True),
             }
         if analysis.current_handler_id != user.id:
             return {
@@ -887,7 +1024,8 @@ def process_single_batch(analysis_id, action, user, data):
                 'analysis_no': analysis.analysis_no,
                 'success': False,
                 'error': EXCEPTION_PERMISSION_DENIED,
-                'message': '您不是该单据的当前处理人'
+                'message': '您不是该单据的当前处理人',
+                'analysis': analysis.to_dict(include_details=True),
             }
         evidence_check = check_evidence_logic(analysis_id)
         if not evidence_check['has_all_evidence']:
@@ -896,7 +1034,8 @@ def process_single_batch(analysis_id, action, user, data):
                 'analysis_no': analysis.analysis_no,
                 'success': False,
                 'error': EXCEPTION_MISSING_EVIDENCE,
-                'message': f'证据不完整，缺少：{", ".join(evidence_check["missing_names"])}'
+                'message': f'证据不完整，缺少：{", ".join(evidence_check["missing_names"])}',
+                'analysis': analysis.to_dict(include_details=True),
             }
         if analysis.is_overdue:
             exception = ExceptionReason(
@@ -975,13 +1114,71 @@ def process_single_batch(analysis_id, action, user, data):
                 'error': EXCEPTION_STATUS_CONFLICT,
                 'message': f'当前节点为{analysis.current_node_name}，无法复核'
             }
+        if action in ['review_approve', 'sync']:
+            evidence_check = check_evidence_logic(analysis_id)
+            if not evidence_check['has_all_evidence']:
+                return {
+                    'analysis_id': analysis_id,
+                    'analysis_no': analysis.analysis_no,
+                    'success': False,
+                    'error': EXCEPTION_MISSING_EVIDENCE,
+                    'message': f'证据不完整，缺少：{", ".join(evidence_check["missing_names"])}'
+                }
+        update_warning_status(analysis)
         if analysis.is_overdue:
+            processing_time = datetime.utcnow()
+            action_name_map = {
+                'review_approve': '批量复核通过',
+                'review_return': '批量退回补正',
+                'sync': '批量同步归档',
+            }
+            action_name = action_name_map.get(action, '批量操作')
+            record = ProcessingRecord(
+                analysis_id=analysis.id,
+                node=analysis.current_node,
+                node_name=NODE_NAMES.get(analysis.current_node, analysis.current_node),
+                action=ACTION_REVIEW if action == 'review_approve' else (ACTION_SYNC if action == 'sync' else ACTION_RETURN),
+                action_name=ACTION_NAMES.get(ACTION_REVIEW if action == 'review_approve' else (ACTION_SYNC if action == 'sync' else ACTION_RETURN), action_name),
+                user_id=user.id,
+                previous_status=analysis.status,
+                new_status=analysis.status,
+                previous_handler_id=analysis.current_handler_id,
+                new_handler_id=analysis.current_handler_id,
+                version_before=analysis.version,
+                version_after=analysis.version,
+                comment=f'{action_name}拦截：单据已逾期，操作被拒绝',
+                processing_time=processing_time,
+                is_failed=True,
+                failure_reason=EXCEPTION_OVERDUE,
+            )
+            db.session.add(record)
+            db.session.flush()
+            exception = ExceptionReason(
+                analysis_id=analysis.id,
+                exception_type=EXCEPTION_OVERDUE,
+                exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_OVERDUE],
+                description=f'{action_name}时检测到单据已逾期，已拦截。',
+                user_id=user.id,
+                processing_record_id=record.id,
+            )
+            db.session.add(exception)
+            audit = AuditNote(
+                analysis_id=analysis.id,
+                user_id=user.id,
+                note_type='overdue_blocked',
+                content=f'{action_name}被拦截：单据已逾期，请先在详情页处理逾期问题。',
+                reference_record_id=record.id,
+            )
+            db.session.add(audit)
+            db.session.commit()
             return {
                 'analysis_id': analysis_id,
                 'analysis_no': analysis.analysis_no,
                 'success': False,
                 'error': EXCEPTION_OVERDUE,
-                'message': '该单据已逾期，请在详情页处理'
+                'message': '该单据已逾期，请在详情页单独处理逾期问题',
+                'exception_id': exception.id,
+                'record_id': record.id,
             }
     processing_time = datetime.utcnow()
     old_version = analysis.version
@@ -1151,6 +1348,7 @@ def process_single_batch(analysis_id, action, user, data):
         'new_node_name': NODE_NAMES.get(analysis.current_node, analysis.current_node),
         'message': f'{record_data["action_name"]}成功',
         'record_id': record.id,
+        'analysis': analysis.to_dict(include_details=True),
     }
 
 @bp.route('/analyses/<int:analysis_id>/attachments', methods=['POST'])

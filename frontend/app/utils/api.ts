@@ -124,6 +124,8 @@ export const api = {
     analysis_ids: number[];
     action: string;
     return_opinion?: string;
+    comment?: string;
+    versions?: Record<number, number>;
   }) =>
     fetchApi('/analyses/batch/process', {
       method: 'POST',

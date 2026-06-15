@@ -74,9 +74,15 @@ export default function VerificationPage() {
     setBatchLoading(true);
     setError('');
     try {
+      const versions: Record<number, number> = {};
+      selectedIds.forEach((id) => {
+        const a = analyses.find((x) => x.id === id);
+        if (a) versions[id] = a.version;
+      });
       const result = await api.batchProcess({
         analysis_ids: selectedIds,
         action: 'approve',
+        versions,
       });
       setBatchResults((result as any).results || []);
       setShowBatchResult(true);
@@ -101,10 +107,16 @@ export default function VerificationPage() {
     setBatchLoading(true);
     setError('');
     try {
+      const versions: Record<number, number> = {};
+      selectedIds.forEach((id) => {
+        const a = analyses.find((x) => x.id === id);
+        if (a) versions[id] = a.version;
+      });
       const result = await api.batchProcess({
         analysis_ids: selectedIds,
         action: 'return',
         return_opinion: returnOpinion,
+        versions,
       });
       setBatchResults((result as any).results || []);
       setShowBatchResult(true);
@@ -361,13 +373,19 @@ export default function VerificationPage() {
                   }`}
                 >
                   <div className="flex items-start justify-between">
-                    <div>
+                    <div className="flex-1">
                       <div className="font-medium">
                         {result.analysis_no} - {result.message}
                       </div>
                       {result.error && (
                         <div className="text-sm text-red-600 mt-1">
-                          失败原因：{result.error}
+                          <span className="font-medium">失败原因：</span>
+                          {result.error === 'overdue' ? '单据已逾期' :
+                           result.error === 'missing_evidence' ? '证据材料不完整' :
+                           result.error === 'status_conflict' ? '状态冲突' :
+                           result.error === 'version_conflict' ? '版本冲突' :
+                           result.error === 'permission_denied' ? '无操作权限' :
+                           result.error}
                         </div>
                       )}
                       {result.success && result.new_status && (
@@ -375,9 +393,20 @@ export default function VerificationPage() {
                           新状态：{result.new_status} / {result.new_node_name}
                         </div>
                       )}
+                      {!result.success && (
+                        <div className="mt-2">
+                          <Link
+                            to={`/analyses/${result.analysis_id}`}
+                            className="text-sm text-blue-600 hover:text-blue-800"
+                            onClick={() => setShowBatchResult(false)}
+                          >
+                            查看详情 →
+                          </Link>
+                        </div>
+                      )}
                     </div>
                     <span
-                      className={`status-badge ${
+                      className={`status-badge flex-shrink-0 ${
                         result.success
                           ? 'bg-green-100 text-green-800'
                           : 'bg-red-100 text-red-800'

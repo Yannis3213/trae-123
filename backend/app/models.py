@@ -201,6 +201,8 @@ class ProcessingRecord(db.Model):
     processing_time = db.Column(db.DateTime)
     is_timeout = db.Column(db.Boolean, default=False)
     timeout_responsible_id = db.Column(db.Integer, db.ForeignKey('users.id'))
+    is_failed = db.Column(db.Boolean, default=False)
+    failure_reason = db.Column(db.String(100))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     user = db.relationship('User', foreign_keys=[user_id])
@@ -233,6 +235,8 @@ class ProcessingRecord(db.Model):
             'is_timeout': self.is_timeout,
             'timeout_responsible_id': self.timeout_responsible_id,
             'timeout_responsible_name': self.timeout_responsible.name if self.timeout_responsible else None,
+            'is_failed': self.is_failed,
+            'failure_reason': self.failure_reason,
             'created_at': self.created_at.isoformat(),
         }
 
