@@ -238,7 +238,10 @@ pub struct BatchStatusUpdateResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchStatusUpdateFailedItem {
     pub id: String,
+    pub receivable_no: Option<String>,
+    pub customer_name: Option<String>,
     pub error: String,
+    pub error_code: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +250,7 @@ pub struct PermissionInfoResponse {
     pub allowed_actions: Vec<StatusTransitionInfo>,
     pub can_create: bool,
     pub can_batch_import: bool,
+    pub can_batch_update: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

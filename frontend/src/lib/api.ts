@@ -143,7 +143,7 @@ export const receivablesApi = {
     data: BatchStatusUpdateRequest
   ): Promise<BatchStatusUpdateResponse> {
     return request<BatchStatusUpdateResponse>("/receivables/batch-status", {
-      method: "PUT",
+      method: "POST",
       body: JSON.stringify(data),
     });
   },

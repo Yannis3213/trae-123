@@ -119,7 +119,10 @@ export interface BatchStatusUpdateRequest {
 
 export interface BatchStatusUpdateFailedItem {
   id: string;
+  receivable_no?: string;
+  customer_name?: string;
   error: string;
+  error_code: string;
 }
 
 export interface BatchStatusUpdateResponse {

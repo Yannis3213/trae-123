@@ -333,19 +333,22 @@ pub async fn batch_update_status(
             Ok(_) => {
                 success_count += 1;
             }
-            Err(e) => {
-                let error_msg = if e == Status::NotFound {
-                    "记录不存在".to_string()
+            Err((e, receivable_opt)) => {
+                let (error_msg, error_code) = if e == Status::NotFound {
+                    ("记录不存在".to_string(), "not_found".to_string())
                 } else if e == Status::Forbidden {
-                    "无权限操作".to_string()
+                    ("无权限执行此状态变更".to_string(), "forbidden".to_string())
                 } else if e == Status::BadRequest {
-                    "无效的状态".to_string()
+                    ("无效的状态值".to_string(), "invalid_status".to_string())
                 } else {
-                    "操作失败".to_string()
+                    ("操作失败".to_string(), "internal_error".to_string())
                 };
                 failed_items.push(BatchStatusUpdateFailedItem {
                     id: id.clone(),
+                    receivable_no: receivable_opt.as_ref().map(|r| r.receivable_no.clone()),
+                    customer_name: receivable_opt.as_ref().map(|r| r.customer_name.clone()),
                     error: error_msg,
+                    error_code,
                 });
             }
         }
@@ -365,7 +368,7 @@ async fn process_single_status_update(
     to_status: &ReceivableStatus,
     remark: &Option<String>,
     correction_reason: &Option<String>,
-) -> Result<(), Status> {
+) -> Result<(), (Status, Option<Receivable>)> {
     let user_role = user.role.clone();
 
     let receivable = sqlx::query_as::<_, Receivable>("SELECT * FROM receivables WHERE id = ?")
@@ -374,15 +377,15 @@ async fn process_single_status_update(
         .await
         .map_err(|e| {
             eprintln!("Error fetching receivable for batch update: {}", e);
-            Status::InternalServerError
+            (Status::InternalServerError, None)
         })?
-        .ok_or(Status::NotFound)?;
+        .ok_or((Status::NotFound, None))?;
 
     let from_status = ReceivableStatus::from_str(&receivable.status)
-        .ok_or(Status::BadRequest)?;
+        .ok_or((Status::BadRequest, Some(receivable.clone())))?;
 
     if !services::can_transition_status(&user_role, &from_status, to_status) {
-        return Err(Status::Forbidden);
+        return Err((Status::Forbidden, Some(receivable.clone())));
     }
 
     let current_handler = services::get_next_handler(to_status);
@@ -390,6 +393,7 @@ async fn process_single_status_update(
     let action = services::get_action_name(&from_status, to_status);
     let to_status_str = to_status.as_str();
 
+    let receivable_clone = receivable.clone();
     sqlx::query(
         r#"UPDATE receivables 
            SET status = ?, current_handler = ?, version = ?, 
@@ -405,10 +409,11 @@ async fn process_single_status_update(
     .await
     .map_err(|e| {
         eprintln!("Error updating status in batch: {}", e);
-        Status::InternalServerError
+        (Status::InternalServerError, Some(receivable_clone.clone()))
     })?;
 
     let audit_id = Uuid::new_v4().to_string();
+    let receivable_clone2 = receivable.clone();
     sqlx::query(
         r#"INSERT INTO audit_trails 
            (id, receivable_id, action, from_status, to_status, operator_id, 
@@ -428,7 +433,7 @@ async fn process_single_status_update(
     .await
     .map_err(|e| {
         eprintln!("Error creating audit trail in batch: {}", e);
-        Status::InternalServerError
+        (Status::InternalServerError, Some(receivable_clone2.clone()))
     })?;
 
     Ok(())
@@ -465,6 +470,7 @@ pub async fn get_permissions(
         allowed_actions,
         can_create: services::can_create(&user_role),
         can_batch_import: services::can_batch_import(&user_role),
+        can_batch_update: services::can_batch_update_status(&user_role),
     }))
 }
 
