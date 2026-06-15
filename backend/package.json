@@ -1,0 +1,19 @@
+{
+  "name": "admin-logistics-backend",
+  "version": "1.0.0",
+  "description": "行政后勤中心-月底集中处理用品申领单系统 - 后端服务",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "init-db": "node src/init-db.js"
+  },
+  "dependencies": {
+    "koa": "^2.15.0",
+    "koa-router": "^12.0.1",
+    "koa-bodyparser": "^4.4.1",
+    "@koa/cors": "^5.0.0",
+    "better-sqlite3": "^11.3.0",
+    "uuid": "^9.0.1"
+  }
+}
