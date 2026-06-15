@@ -141,9 +141,9 @@ export default component$(() => {
                 value={batchAction.value}
                 onChange$={(e) => (batchAction.value = (e.target as HTMLSelectElement).value)}
               >
-                <option value="process">处理</option>
-                <option value="approve">审核通过</option>
-                <option value="reject">审核驳回</option>
+                <option value="批量受理">批量受理</option>
+                <option value="批量审核">批量审核</option>
+                <option value="批量标记缺料">批量标记缺料</option>
               </select>
             </div>
             <div class="form-group">
@@ -203,9 +203,9 @@ export default component$(() => {
                 {results.value.results.map((r: any, idx: number) => {
                   const app = applications.value.find((a: any) => String(a.id) === String(r.application_id));
                   return (
-                    <div key={idx} class={`batch-result-item ${r.success ? 'success' : 'failed'}`}>
+                    <div key={idx} class={`batch-result-item ${r.success && !r.error_message ? 'success' : r.success && r.error_message ? 'returned' : 'failed'}`}>
                       <div style="display: flex; align-items: center; gap: 12px; flex: 1;">
-                        <span class={`status-dot ${r.success ? 'success' : 'failed'}`}>
+                        <span class={`status-dot ${r.success && !r.error_message ? 'success' : r.success && r.error_message ? 'returned' : 'failed'}`}>
                           {r.success ? '✓' : '✗'}
                         </span>
                         <div>
@@ -225,8 +225,15 @@ export default component$(() => {
                         </div>
                       </div>
                       <div style="text-align: right;">
-                        {r.success ? (
+                        {r.success && !r.error_message ? (
                           <span style="color: #2e7d32; font-weight: 600;">处理成功</span>
+                        ) : r.success && r.error_message ? (
+                          <div style="text-align: right;">
+                            <div style="color: #ef6c00; font-weight: 600;">已退回补正</div>
+                            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px; max-width: 300px;">
+                              {r.error_message}
+                            </div>
+                          </div>
                         ) : (
                           <div style="text-align: right;">
                             <div style="color: #c62828; font-weight: 600;">处理失败</div>

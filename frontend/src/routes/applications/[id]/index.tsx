@@ -96,7 +96,12 @@ export default component$(() => {
   const latestException = useComputed$(() => {
     const exceptions = detail.value?.exception_logs || [];
     if (exceptions.length === 0) return null;
-    return exceptions[exceptions.length - 1];
+    for (let i = 0; i < exceptions.length; i++) {
+      if (exceptions[i].type === 'returned' || exceptions[i].type === 'missing_materials') {
+        return exceptions[i];
+      }
+    }
+    return exceptions[0];
   });
 
   const handleProcess = $(async () => {
@@ -225,11 +230,13 @@ export default component$(() => {
 
           {appStatus.value === 'returned' && latestException.value && (
             <div class="alert alert-warning">
-              <div style="font-weight: 600; margin-bottom: 4px;">退回原因：</div>
-              <div>{latestException.value.description || latestException.value.notes || '无详细说明'}</div>
+              <div style="font-weight: 600; margin-bottom: 4px;">
+                {latestException.value.type === 'missing_materials' ? '缺料原因' : '退回原因'}：
+              </div>
+              <div>{latestException.value.reason || latestException.value.description || latestException.value.notes || '无详细说明'}</div>
               {latestException.value.created_at && (
                 <div style="font-size: 12px; margin-top: 6px; opacity: 0.8;">
-                  退回时间：{formatTime(latestException.value.created_at)}
+                  {latestException.value.type === 'missing_materials' ? '标记时间' : '退回时间'}：{formatTime(latestException.value.created_at)}
                 </div>
               )}
             </div>

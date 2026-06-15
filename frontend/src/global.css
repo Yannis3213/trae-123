@@ -1022,6 +1022,10 @@ table tbody tr {
   background: #fff8f8;
 }
 
+.batch-result-item.returned {
+  background: #fff8e1;
+}
+
 .status-dot {
   width: 24px;
   height: 24px;
@@ -1041,6 +1045,10 @@ table tbody tr {
 
 .status-dot.failed {
   background: #c62828;
+}
+
+.status-dot.returned {
+  background: #ef6c00;
 }
 
 .btn-new-app {

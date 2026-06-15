@@ -802,11 +802,17 @@ func processSingleApplication(appID int, claims *models.Claims, req models.Batch
 
 	var newStatus string
 	var newHandlerID *int
+	var exceptionType string
+	var exceptionReason string
+	var writeException bool
 
 	switch app.Status {
 	case "pending_dispatch":
 		if claims.Role != "safety_supervisor" {
 			return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: "仅安检主管可接单"}
+		}
+		if req.Result == "missing_materials" {
+			return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: "待派发状态不可标记缺料"}
 		}
 		newStatus = "processing"
 		newHandlerID = &claims.UserID
@@ -819,30 +825,80 @@ func processSingleApplication(appID int, claims *models.Claims, req models.Batch
 			return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: "非当前处理人"}
 		}
 		missing := checkEvidence(idStr, []string{"gas_opening", "document_verification"})
-		if len(missing) > 0 {
-			return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: fmt.Sprintf("缺少凭证: %v", missing)}
-		}
-		if req.Result == "overdue" {
-			newStatus = "overdue"
+
+		if req.Result == "missing_materials" {
+			newStatus = "returned"
+			newHandlerID = nil
+			writeException = true
+			exceptionType = "missing_materials"
+			if len(missing) > 0 {
+				exceptionReason = "缺少凭证: "
+				for i, m := range missing {
+					if i > 0 {
+						exceptionReason += ", "
+					}
+					exceptionReason += m
+				}
+			} else {
+				exceptionReason = req.Notes
+				if exceptionReason == "" {
+					exceptionReason = "资料不全"
+				}
+			}
 		} else {
-			newStatus = "pending_review"
+			if len(missing) > 0 {
+				return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: fmt.Sprintf("缺少凭证: %v", missing)}
+			}
+			if req.Result == "overdue" {
+				newStatus = "overdue"
+				writeException = true
+				exceptionType = "overdue"
+				exceptionReason = "处理超期"
+			} else {
+				newStatus = "pending_review"
+			}
+			newHandlerID = nil
 		}
-		newHandlerID = nil
 
 	case "pending_review":
 		if claims.Role != "operations_manager" {
 			return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: "仅运营负责人可审核"}
 		}
 		missing := checkEvidence(idStr, []string{"gas_opening", "document_verification", "ignition_appointment"})
-		if len(missing) > 0 {
-			return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: fmt.Sprintf("缺少凭证: %v", missing)}
-		}
-		if req.Result == "overdue" {
-			newStatus = "overdue"
+
+		if req.Result == "missing_materials" {
+			newStatus = "returned"
+			newHandlerID = nil
+			writeException = true
+			exceptionType = "missing_materials"
+			if len(missing) > 0 {
+				exceptionReason = "缺少凭证: "
+				for i, m := range missing {
+					if i > 0 {
+						exceptionReason += ", "
+					}
+					exceptionReason += m
+				}
+			} else {
+				exceptionReason = req.Notes
+				if exceptionReason == "" {
+					exceptionReason = "资料不全"
+				}
+			}
 		} else {
-			newStatus = "closed"
+			if len(missing) > 0 {
+				return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: fmt.Sprintf("缺少凭证: %v", missing)}
+			}
+			if req.Result == "overdue" {
+				newStatus = "overdue"
+				writeException = true
+				exceptionType = "overdue"
+				exceptionReason = "处理超期"
+			} else {
+				newStatus = "closed"
+			}
+			newHandlerID = nil
 		}
-		newHandlerID = nil
 
 	default:
 		return models.BatchProcessResult{ApplicationID: appID, Success: false, ErrorMessage: fmt.Sprintf("状态 %s 不可操作", app.Status)}
@@ -866,11 +922,19 @@ func processSingleApplication(appID int, claims *models.Claims, req models.Batch
 		idStr, claims.UserID, req.Action, result, req.Notes, req.Version+1, now,
 	)
 
-	if result == "overdue" {
+	if writeException {
+		reason := exceptionReason
+		if reason == "" {
+			reason = req.Notes
+		}
 		_, _ = db.DB.Exec(
 			"INSERT INTO exception_logs (application_id, type, reason, operator_id, created_at) VALUES (?, ?, ?, ?, ?)",
-			idStr, "overdue", "处理超期", claims.UserID, now,
+			idStr, exceptionType, reason, claims.UserID, now,
 		)
+	}
+
+	if result == "missing_materials" {
+		return models.BatchProcessResult{ApplicationID: appID, Success: true, ErrorMessage: "已退回补正: " + exceptionReason}
 	}
 
 	return models.BatchProcessResult{ApplicationID: appID, Success: true}
