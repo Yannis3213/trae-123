@@ -69,6 +69,11 @@ if FeedingRecord.objects.count() == 0:
     AuditNote.objects.create(record=r5, role="water_engineer", author=we, content="[状态冲突修复] 并发操作导致重复提交，已手动修复状态")
     AuditNote.objects.create(record=r5, role="base_director", author=bd, content="[基地负责人终审确认] 确认归档完成，状态冲突已修复")
 
+    for rec, ver in [("1号塘", 2), ("2号塘", 2), ("3号塘", 2), ("4号塘", 3), ("5号塘", 4)]:
+        r = FeedingRecord.objects.get(pond_name=rec)
+        r.version = ver
+        r.save(update_fields=["version"])
+
     print("Seed data created successfully!")
 else:
     print("Data already exists, skipping seed")

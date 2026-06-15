@@ -325,6 +325,12 @@ def return_record(request: HttpRequest, record_id: int, payload: TransitionReque
         return TransitionResult(success=False, error=error_msg, error_code=error_code)
 
     if not payload.note or not payload.note.strip():
+        AuditNote.objects.create(
+            record=record,
+            role=role,
+            author=user,
+            content="[权限校验失败·退回] 退回补正必须填写原因",
+        )
         return TransitionResult(success=False, error="退回补正必须填写原因", error_code="MISSING_REASON")
 
     config = VALID_RETURN[record.status]
@@ -525,5 +531,10 @@ def seed_data(request: HttpRequest):
     AuditNote.objects.create(record=r5, role="water_engineer", author=we, content="[复核通过] 水质指标正常，投喂量合理")
     AuditNote.objects.create(record=r5, role="water_engineer", author=we, content="[状态冲突修复] 并发操作导致重复提交，已手动修复状态")
     AuditNote.objects.create(record=r5, role="base_director", author=bd, content="[基地负责人终审确认] 确认归档完成，状态冲突已修复")
+
+    for rec, ver in [("1号塘", 2), ("2号塘", 2), ("3号塘", 2), ("4号塘", 3), ("5号塘", 4)]:
+        r = FeedingRecord.objects.get(pond_name=rec)
+        r.version = ver
+        r.save(update_fields=["version"])
 
     return {"message": "种子数据创建成功", "users": users_created, "records": created_records}

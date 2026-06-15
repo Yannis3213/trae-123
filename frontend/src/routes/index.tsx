@@ -21,6 +21,7 @@ export default component$(() => {
   const urgentCount = useSignal(0);
   const overdueCount = useSignal(0);
   const seedMsg = useSignal("");
+  const seedError = useSignal("");
   const selectedRole = useSignal("pond_manager");
 
   const loadRecords = $(async () => {
@@ -65,11 +66,13 @@ export default component$(() => {
 
   const handleSeed = $(async () => {
     try {
-      await seedDatabase();
-      seedMsg.value = "种子数据已初始化";
+      seedMsg.value = "";
+      seedError.value = "";
+      const data: any = await seedDatabase();
+      seedMsg.value = data?.message || "种子数据已初始化";
       loadRecords();
     } catch (e: any) {
-      seedMsg.value = e.message || "初始化失败";
+      seedError.value = e.message || "初始化失败";
     }
   });
 
@@ -102,6 +105,7 @@ export default component$(() => {
           <Link href="/new" class="btn btn-primary">+ 新建记录</Link>
           <button class="btn btn-outline btn-sm" onClick$={handleSeed}>初始化数据</button>
           {seedMsg.value && <span style="font-size:12px;color:var(--color-success)">{seedMsg.value}</span>}
+          {seedError.value && <span style="font-size:12px;color:var(--color-danger)">{seedError.value}</span>}
         </div>
       </div>
 
