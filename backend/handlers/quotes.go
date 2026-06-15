@@ -37,6 +37,11 @@ type UpdateQuoteRequest struct {
 	Version         int      `json:"version"`
 }
 
+type UpdateActualAmountRequest struct {
+	ActualAmount float64 `json:"actual_amount"`
+	Version      int     `json:"version"`
+}
+
 type TransitionRequest struct {
 	ToStatus         models.QuoteStatus `json:"to_status"`
 	Remark           string             `json:"remark"`
@@ -90,10 +95,11 @@ type ImportRequest struct {
 }
 
 type ImportItemResult struct {
-	Index           int    `json:"index"`
-	OfflineLedgerNo string `json:"offline_ledger_no"`
-	Success         bool   `json:"success"`
-	Message         string `json:"message"`
+	Index           int      `json:"index"`
+	OfflineLedgerNo string   `json:"offline_ledger_no"`
+	Success         bool     `json:"success"`
+	Message         string   `json:"message"`
+	DiffFields      []string `json:"diff_fields"`
 }
 
 func getCurrentUser(c echo.Context) (*models.User, error) {
@@ -230,7 +236,19 @@ func processTransition(tx *gorm.DB, quote *models.RepairQuote, req *TransitionRe
 		return fmt.Errorf("version mismatch")
 	}
 
-	if quote.CurrentHandler != nil && *quote.CurrentHandler != user.ID && user.Role != models.RoleManager {
+	if quote.CurrentHandler == nil {
+		canPickUp := false
+		if user.Role == models.RoleAuditor && quote.Status == models.StatusPendingReview {
+			canPickUp = true
+		} else if user.Role == models.RoleReviewer && quote.Status == models.StatusAudited {
+			canPickUp = true
+		} else if user.Role == models.RoleRegistrar && quote.Status == models.StatusReturned && quote.CreatedBy == user.ID {
+			canPickUp = true
+		}
+		if !canPickUp && user.Role != models.RoleManager {
+			return fmt.Errorf("no handler assigned: you cannot pick up this task")
+		}
+	} else if *quote.CurrentHandler != user.ID && user.Role != models.RoleManager {
 		return fmt.Errorf("current_handler mismatch: you are not the current handler")
 	}
 
@@ -416,6 +434,8 @@ func CreateQuote(c echo.Context) error {
 		return errorResponse(c, http.StatusBadRequest, "customer_name is required")
 	}
 
+	auditorID := getFirstUserByRole(database.DB, models.RoleAuditor)
+
 	quote := models.RepairQuote{
 		ID:              uuid.New(),
 		QuoteNo:         generateQuoteNo(),
@@ -428,7 +448,7 @@ func CreateQuote(c echo.Context) error {
 		Status:          models.StatusPendingReview,
 		Version:         1,
 		CreatedBy:       user.ID,
-		CurrentHandler:  nil,
+		CurrentHandler:  auditorID,
 		ImportBatchNo:   req.ImportBatchNo,
 		OfflineLedgerNo: req.OfflineLedgerNo,
 		DataSource:      req.DataSource,
@@ -441,6 +461,14 @@ func CreateQuote(c echo.Context) error {
 		return errorResponse(c, http.StatusInternalServerError, "failed to create quote")
 	}
 
+	remark := "创建报价单"
+	if auditorID != nil {
+		var auditor models.User
+		if err := database.DB.First(&auditor, *auditorID).Error; err == nil {
+			remark += fmt.Sprintf("，当前处理人：%s", auditor.Name)
+		}
+	}
+
 	record := models.ProcessingRecord{
 		QuoteID:      quote.ID,
 		OperatorID:   user.ID,
@@ -449,7 +477,7 @@ func CreateQuote(c echo.Context) error {
 		FromStatus:   "",
 		ToStatus:     models.StatusPendingReview,
 		Action:       "create",
-		Remark:       "创建报价单",
+		Remark:       remark,
 	}
 	database.DB.Create(&record)
 
@@ -502,6 +530,84 @@ func UpdateQuote(c echo.Context) error {
 		return errorResponse(c, http.StatusInternalServerError, "failed to update quote")
 	}
 
+	return successResponse(c, quote)
+}
+
+func UpdateActualAmount(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	var req UpdateActualAmountRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+
+	tx := database.DB.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
+
+	var quote models.RepairQuote
+	if err := tx.First(&quote, id).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	if quote.Version != req.Version {
+		tx.Rollback()
+		return errorResponse(c, http.StatusConflict, "version mismatch, please refresh and try again")
+	}
+
+	if user.Role == models.RoleRegistrar && quote.CreatedBy != user.ID {
+		tx.Rollback()
+		return errorResponse(c, http.StatusForbidden, "you can only update your own quotes")
+	}
+	if user.Role != models.RoleRegistrar && user.Role != models.RoleManager {
+		tx.Rollback()
+		return errorResponse(c, http.StatusForbidden, "permission denied")
+	}
+
+	var oldAmountStr string
+	if quote.ActualAmount != nil {
+		oldAmountStr = fmt.Sprintf("%.2f", *quote.ActualAmount)
+	} else {
+		oldAmountStr = "空"
+	}
+	newAmount := req.ActualAmount
+	quote.ActualAmount = &newAmount
+	quote.Version++
+
+	if err := tx.Save(&quote).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusInternalServerError, "failed to update quote")
+	}
+
+	record := models.ProcessingRecord{
+		QuoteID:      quote.ID,
+		OperatorID:   user.ID,
+		OperatorName: user.Name,
+		OperatorRole: user.Role,
+		FromStatus:   quote.Status,
+		ToStatus:     quote.Status,
+		Action:       "update_amount",
+		Remark:       fmt.Sprintf("更新报价确认金额：从 %s 到 %.2f", oldAmountStr, newAmount),
+	}
+	if err := tx.Create(&record).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusInternalServerError, "failed to create processing record")
+	}
+
+	tx.Commit()
 	return successResponse(c, quote)
 }
 
@@ -860,11 +966,36 @@ func ImportQuotes(c echo.Context) error {
 		if item.OfflineLedgerNo != "" {
 			var existingQuote models.RepairQuote
 			if err := tx.Where("offline_ledger_no = ?", item.OfflineLedgerNo).First(&existingQuote).Error; err == nil {
+				var abnormalType models.AbnormalType
 				if existingQuote.DataSource == "online" {
 					itemResult.Message = fmt.Sprintf("online/offline conflict: ledger %s already exists online", item.OfflineLedgerNo)
+					abnormalType = models.AbnormalStateConflict
 				} else {
 					itemResult.Message = fmt.Sprintf("overwrite blocked: ledger %s already imported", item.OfflineLedgerNo)
+					abnormalType = models.AbnormalDuplicateSubmit
 				}
+
+				diffFields := make([]string, 0)
+				if existingQuote.CustomerName != item.CustomerName {
+					diffFields = append(diffFields, "customer_name")
+				}
+				if existingQuote.Phone != item.Phone {
+					diffFields = append(diffFields, "phone")
+				}
+				if existingQuote.DeviceType != item.DeviceType {
+					diffFields = append(diffFields, "device_type")
+				}
+				if existingQuote.DeviceModel != item.DeviceModel {
+					diffFields = append(diffFields, "device_model")
+				}
+				if existingQuote.FaultDesc != item.FaultDesc {
+					diffFields = append(diffFields, "fault_desc")
+				}
+				if existingQuote.EstimatedAmount != item.EstimatedAmount {
+					diffFields = append(diffFields, "estimated_amount")
+				}
+				itemResult.DiffFields = diffFields
+
 				auditNote := models.AuditNote{
 					QuoteID:      existingQuote.ID,
 					OperatorID:   user.ID,
@@ -872,6 +1003,15 @@ func ImportQuotes(c echo.Context) error {
 					Content:      fmt.Sprintf("导入失败: %s", itemResult.Message),
 				}
 				tx.Create(&auditNote)
+
+				abnormalReason := models.AbnormalReason{
+					QuoteID:     existingQuote.ID,
+					Type:        abnormalType,
+					Description: itemResult.Message,
+					Resolved:    false,
+				}
+				tx.Create(&abnormalReason)
+
 				itemResults = append(itemResults, itemResult)
 				failCount++
 				continue
@@ -884,6 +1024,8 @@ func ImportQuotes(c echo.Context) error {
 			failCount++
 			continue
 		}
+
+		auditorID := getFirstUserByRole(tx, models.RoleAuditor)
 
 		offlineLedgerNo := item.OfflineLedgerNo
 		quote := models.RepairQuote{
@@ -898,6 +1040,7 @@ func ImportQuotes(c echo.Context) error {
 			Status:          models.StatusPendingReview,
 			Version:         1,
 			CreatedBy:       user.ID,
+			CurrentHandler:  auditorID,
 			ImportBatchNo:   &batchNo,
 			DataSource:      "import",
 		}
@@ -915,6 +1058,12 @@ func ImportQuotes(c echo.Context) error {
 		remark := fmt.Sprintf("导入来源: %s", source)
 		if offlineLedgerNo != "" {
 			remark += fmt.Sprintf(", 离线台账号: %s", offlineLedgerNo)
+		}
+		if auditorID != nil {
+			var auditor models.User
+			if err := tx.First(&auditor, *auditorID).Error; err == nil {
+				remark += fmt.Sprintf("，当前处理人：%s", auditor.Name)
+			}
 		}
 		record := models.ProcessingRecord{
 			QuoteID:      quote.ID,

@@ -51,6 +51,17 @@ export default function DashboardPage() {
   const [importSource, setImportSource] = useState('offline')
   const [importBatch, setImportBatch] = useState<ImportBatch | null>(null)
   const [importResults, setImportResults] = useState<ImportItemResult[]>([])
+  const [importItems, setImportItems] = useState<ImportQuoteItem[]>([
+    {
+      customer_name: '',
+      phone: '',
+      device_type: '',
+      device_model: '',
+      fault_desc: '',
+      estimated_amount: 0,
+      offline_ledger_no: '',
+    },
+  ])
 
   const fetchQuotes = useCallback(async () => {
     setLoading(true)
@@ -158,7 +169,46 @@ export default function DashboardPage() {
   const handleOpenImport = () => {
     setImportFileName('')
     setImportSource('offline')
+    setImportItems([
+      {
+        customer_name: '',
+        phone: '',
+        device_type: '',
+        device_model: '',
+        fault_desc: '',
+        estimated_amount: 0,
+        offline_ledger_no: '',
+      },
+    ])
     setShowImportModal(true)
+  }
+
+  const handleAddImportItem = () => {
+    setImportItems((prev) => [
+      ...prev,
+      {
+        customer_name: '',
+        phone: '',
+        device_type: '',
+        device_model: '',
+        fault_desc: '',
+        estimated_amount: 0,
+        offline_ledger_no: '',
+      },
+    ])
+  }
+
+  const handleRemoveImportItem = (index: number) => {
+    if (importItems.length <= 1) {
+      return
+    }
+    setImportItems((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  const handleImportItemChange = (index: number, field: keyof ImportQuoteItem, value: string | number) => {
+    setImportItems((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
+    )
   }
 
   const handleImportSubmit = async () => {
@@ -167,42 +217,18 @@ export default function DashboardPage() {
       return
     }
 
-    const demoItems: ImportQuoteItem[] = [
-      {
-        customer_name: '张三',
-        phone: '13800138001',
-        device_type: '手机',
-        device_model: 'iPhone 14 Pro',
-        fault_desc: '屏幕碎裂，需要更换',
-        estimated_amount: 1500,
-        offline_ledger_no: 'OFF202401001',
-      },
-      {
-        customer_name: '李四',
-        phone: '13800138002',
-        device_type: '平板',
-        device_model: 'iPad Air 5',
-        fault_desc: '电池不耐用',
-        estimated_amount: 599,
-        offline_ledger_no: 'OFF202401002',
-      },
-      {
-        customer_name: '王五',
-        phone: '13800138003',
-        device_type: '手机',
-        device_model: '华为 Mate 60',
-        fault_desc: '摄像头故障',
-        estimated_amount: 800,
-        offline_ledger_no: 'OFF202401003',
-      },
-    ]
+    const validItems = importItems.filter((item) => item.customer_name.trim())
+    if (validItems.length === 0) {
+      alert('请至少填写一条有客户姓名的导入数据')
+      return
+    }
 
     setImportLoading(true)
     try {
       const response = await quotesApi.import({
         file_name: importFileName,
         source: importSource,
-        items: demoItems,
+        items: validItems,
       })
       const { batch, results } = response.data.data
       setImportBatch(batch)
@@ -371,8 +397,8 @@ export default function DashboardPage() {
 
         {showImportModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
-              <div className="flex items-center justify-between p-6 border-b border-gray-100">
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[85vh] flex flex-col">
+              <div className="flex items-center justify-between p-6 border-b border-gray-100 flex-shrink-0">
                 <h3 className="text-lg font-semibold text-gray-900">导入报价单</h3>
                 <button
                   onClick={() => setShowImportModal(false)}
@@ -381,41 +407,171 @@ export default function DashboardPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <div className="p-6 space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    文件名
-                  </label>
-                  <input
-                    type="text"
-                    value={importFileName}
-                    onChange={(e) => setImportFileName(e.target.value)}
-                    placeholder="请输入文件名，如：报价单202401.xlsx"
-                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
-                  />
+              <div className="p-6 overflow-y-auto flex-1 space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      文件名
+                    </label>
+                    <input
+                      type="text"
+                      value={importFileName}
+                      onChange={(e) => setImportFileName(e.target.value)}
+                      placeholder="请输入文件名，如：报价单202401.xlsx"
+                      className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      数据来源
+                    </label>
+                    <select
+                      value={importSource}
+                      onChange={(e) => setImportSource(e.target.value)}
+                      className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm bg-white"
+                    >
+                      <option value="offline">离线台导入</option>
+                      <option value="excel">Excel 导入</option>
+                      <option value="other">其他来源</option>
+                    </select>
+                  </div>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    数据来源
-                  </label>
-                  <select
-                    value={importSource}
-                    onChange={(e) => setImportSource(e.target.value)}
-                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm bg-white"
-                  >
-                    <option value="offline">离线台导入</option>
-                    <option value="excel">Excel 导入</option>
-                    <option value="other">其他来源</option>
-                  </select>
-                </div>
-                <div className="bg-blue-50 rounded-lg p-4">
-                  <div className="text-sm font-medium text-blue-900 mb-2">演示数据</div>
-                  <p className="text-xs text-blue-700">
-                    将导入 3 条演示数据，用于测试导入功能。
+                  <div className="flex items-center justify-between mb-3">
+                    <label className="text-sm font-medium text-gray-700">
+                      导入条目
+                    </label>
+                    <button
+                      onClick={handleAddImportItem}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
+                    >
+                      <span className="text-base leading-none">+</span>
+                      添加一条
+                    </button>
+                  </div>
+                  <div className="border border-gray-200 rounded-xl overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead className="bg-gray-50">
+                          <tr>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500 w-12">#</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">客户姓名</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">手机号</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">设备类型</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">设备型号</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">故障描述</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">预估金额</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500">离线台账号</th>
+                            <th className="px-3 py-2 text-left font-medium text-gray-500 w-16">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {importItems.map((item, index) => (
+                            <tr key={index} className="hover:bg-gray-50">
+                              <td className="px-3 py-2 text-gray-500">{index + 1}</td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={item.customer_name}
+                                  onChange={(e) =>
+                                    handleImportItemChange(index, 'customer_name', e.target.value)
+                                  }
+                                  placeholder="请输入"
+                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={item.phone}
+                                  onChange={(e) =>
+                                    handleImportItemChange(index, 'phone', e.target.value)
+                                  }
+                                  placeholder="请输入"
+                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={item.device_type}
+                                  onChange={(e) =>
+                                    handleImportItemChange(index, 'device_type', e.target.value)
+                                  }
+                                  placeholder="请输入"
+                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={item.device_model}
+                                  onChange={(e) =>
+                                    handleImportItemChange(index, 'device_model', e.target.value)
+                                  }
+                                  placeholder="请输入"
+                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={item.fault_desc}
+                                  onChange={(e) =>
+                                    handleImportItemChange(index, 'fault_desc', e.target.value)
+                                  }
+                                  placeholder="请输入"
+                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="number"
+                                  value={item.estimated_amount || ''}
+                                  onChange={(e) =>
+                                    handleImportItemChange(
+                                      index,
+                                      'estimated_amount',
+                                      parseFloat(e.target.value) || 0
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className="w-24 px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  value={item.offline_ledger_no}
+                                  onChange={(e) =>
+                                    handleImportItemChange(index, 'offline_ledger_no', e.target.value)
+                                  }
+                                  placeholder="请输入"
+                                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
+                                />
+                              </td>
+                              <td className="px-3 py-2">
+                                <button
+                                  onClick={() => handleRemoveImportItem(index)}
+                                  disabled={importItems.length <= 1}
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">
+                    共 {importItems.length} 条数据，提交时将只导入有客户姓名的条目
                   </p>
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-100">
+              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-100 flex-shrink-0">
                 <button
                   onClick={() => setShowImportModal(false)}
                   className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"

@@ -14,6 +14,7 @@ import type {
   BatchTransitionResult,
   ImportRequest,
   ImportItemResult,
+  UpdateActualAmountRequest,
 } from '@/types'
 
 const api = axios.create({
@@ -104,6 +105,9 @@ export const quotesApi = {
 
   import: (data: ImportRequest) =>
     api.post<ApiResponse<{ batch: any; imported_count: number; results: ImportItemResult[] }>>('/api/quotes/import', data),
+
+  updateActualAmount: (id: string, data: UpdateActualAmountRequest) =>
+    api.put<ApiResponse<RepairQuote>>(`/api/quotes/${id}/actual-amount`, data),
 }
 
 export default api

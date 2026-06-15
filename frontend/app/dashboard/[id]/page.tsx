@@ -70,6 +70,8 @@ export default function QuoteDetailPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [auditNotes, setAuditNotes] = useState<AuditNote[]>([])
   const [processingRecords, setProcessingRecords] = useState<ProcessingRecord[]>([])
+  const [showAmountModal, setShowAmountModal] = useState(false)
+  const [actualAmountInput, setActualAmountInput] = useState('')
 
   useEffect(() => {
     fetchQuoteDetail()
@@ -223,6 +225,44 @@ export default function QuoteDetailPage() {
     } catch (e: any) {
       console.error('删除失败', e)
       alert(e?.response?.data?.message || '删除失败')
+    }
+  }
+
+  const canEditAmount = (): boolean => {
+    if (!quote || !user) return false
+    if (role === 'manager') return true
+    if (role === 'registrar' && quote.created_by === user.id) return true
+    return false
+  }
+
+  const handleOpenAmountModal = () => {
+    if (!quote) return
+    setActualAmountInput(quote.actual_amount ? String(quote.actual_amount) : '')
+    setShowAmountModal(true)
+  }
+
+  const handleAmountSubmit = async () => {
+    if (!quote) return
+    const amount = parseFloat(actualAmountInput)
+    if (isNaN(amount) || amount <= 0) {
+      alert('请输入大于 0 的金额')
+      return
+    }
+    setActionLoading('amount')
+    try {
+      const response = await quotesApi.updateActualAmount(quoteId, {
+        actual_amount: amount,
+        version: quote.version,
+      })
+      if (response.data.code === 0) {
+        setShowAmountModal(false)
+        await fetchQuoteDetail()
+      }
+    } catch (e: any) {
+      console.error('更新金额失败', e)
+      alert(e?.response?.data?.message || '更新金额失败')
+    } finally {
+      setActionLoading(null)
     }
   }
 
@@ -457,6 +497,28 @@ export default function QuoteDetailPage() {
                   })}
                 </div>
 
+                {activeEvidenceTab === 'quote_confirm' && (
+                  <div className="mb-4 p-4 bg-blue-50 rounded-xl">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-sm text-gray-600 mb-1">实际金额</div>
+                        <div className="text-2xl font-bold text-gray-900">
+                          {quote.actual_amount ? `¥${quote.actual_amount.toFixed(2)}` : '未录入'}
+                        </div>
+                      </div>
+                      {canEditAmount() && (
+                        <button
+                          onClick={handleOpenAmountModal}
+                          className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+                        >
+                          <DollarSign className="w-4 h-4" />
+                          {quote.actual_amount ? '更新金额' : '录入金额'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   {filteredAttachments.length === 0 ? (
                     <div className="text-center py-8 text-gray-400">
@@ -664,6 +726,60 @@ export default function QuoteDetailPage() {
                 >
                   {actionLoading === 'submit' && <Loader2 className="w-4 h-4 animate-spin" />}
                   确认提交
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showAmountModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+              <div className="flex items-center justify-between p-6 border-b border-gray-100">
+                <h3 className="text-lg font-semibold text-gray-900">
+                  {quote?.actual_amount ? '更新实际金额' : '录入实际金额'}
+                </h3>
+                <button
+                  onClick={() => setShowAmountModal(false)}
+                  className="p-1 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-6">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  实际金额（元）
+                </label>
+                <input
+                  type="number"
+                  value={actualAmountInput}
+                  onChange={(e) => setActualAmountInput(e.target.value)}
+                  placeholder="请输入实际金额"
+                  min="0.01"
+                  step="0.01"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-lg"
+                  autoFocus
+                />
+                <p className="text-xs text-gray-500 mt-2">金额必须大于 0</p>
+              </div>
+              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-100">
+                <button
+                  onClick={() => setShowAmountModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={handleAmountSubmit}
+                  disabled={
+                    actionLoading === 'amount' ||
+                    !actualAmountInput.trim() ||
+                    parseFloat(actualAmountInput) <= 0
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {actionLoading === 'amount' && <Loader2 className="w-4 h-4 animate-spin" />}
+                  确认
                 </button>
               </div>
             </div>

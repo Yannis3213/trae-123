@@ -108,7 +108,25 @@ export default function ImportResultModal({ open, onClose, batch, results }: Imp
                         )}
                       </td>
                       <td className="px-4 py-3 text-gray-500">
-                        {item.success ? '-' : item.message}
+                        {item.success ? (
+                          '-'
+                        ) : (
+                          <div className="space-y-2">
+                            <div>{item.message}</div>
+                            {item.diff_fields && item.diff_fields.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {item.diff_fields.map((field) => (
+                                  <span
+                                    key={field}
+                                    className="inline-flex items-center px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-700 rounded-full"
+                                  >
+                                    {field}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

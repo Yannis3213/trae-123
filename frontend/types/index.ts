@@ -215,4 +215,10 @@ export interface ImportItemResult {
   offline_ledger_no: string
   success: boolean
   message: string
+  diff_fields?: string[]
+}
+
+export interface UpdateActualAmountRequest {
+  actual_amount: number
+  version: number
 }
