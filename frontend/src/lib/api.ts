@@ -63,13 +63,27 @@ export const api = {
   statistics: (station?: string) =>
     request<Statistics>(`/api/statistics${station ? `?station=${encodeURIComponent(station)}` : ''}`),
 
-  listOrders: (params: { status?: string; station?: string; keyword?: string; onlyMine?: boolean } = {}) => {
+  listOrders: (params: { status?: string; station?: string; keyword?: string; onlyMine?: boolean; has_exception?: boolean } = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== '') q.append(k, String(v));
     });
     return request<{ list: InspectionOrder[]; total: number }>(`/api/orders?${q.toString()}`);
   },
+
+  createOrder: (data: {
+    order_no: string;
+    equipment_name: string;
+    equipment_model?: string;
+    inspection_date?: string;
+    inspector?: string;
+    due_date?: string;
+    source?: string;
+  }) =>
+    request<{ order_id: string; order_no: string; status: string; version: number }>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   getOrder: (id: string) => request<OrderDetail>(`/api/orders/${id}`),
 
@@ -82,11 +96,19 @@ export const api = {
       { method: 'POST', body: JSON.stringify(data) }
     ),
 
-  importOrders: (data: { source: string; data: any[] }) =>
-    request<{ batch_no: string; total: number; success_count: number; fail_count: number; results: any[] }>(
-      '/api/orders/import',
-      { method: 'POST', body: JSON.stringify(data) }
-    ),
+  importOrders: (data: { source: string; data: any[]; overwrite?: boolean }) =>
+    request<{
+      batch_no: string;
+      total: number;
+      success_count: number;
+      fail_count: number;
+      duplicate_count: number;
+      conflict_count: number;
+      results: any[];
+    }>('/api/orders/import', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   correctModule: (orderId: string, module: string, data: any) =>
     request(`/api/orders/${orderId}/correct/${module}`, {
@@ -124,7 +146,10 @@ export interface InspectionOrder {
   inspector: string;
   status: OrderStatus;
   current_handler: string;
+  current_handler_name: string;
+  current_handler_role: string;
   last_handler: string;
+  last_handler_name: string;
   last_opinion: string;
   version: number;
   created_at: string;
@@ -133,6 +158,10 @@ export interface InspectionOrder {
   is_overdue: boolean;
   import_batch_no: string;
   import_source: string;
+  source: string;
+  has_exception: boolean;
+  exception_count: number;
+  exception_reasons: ExceptionReason[];
 }
 
 export interface Statistics {
@@ -140,6 +169,7 @@ export interface Statistics {
   pending: number;
   accepted: number;
   passed: number;
+  has_exception: number;
   overdue: number;
   my_pending: number;
   station: string;
@@ -158,15 +188,19 @@ export interface BatchResult {
   order_no: string;
   success: boolean;
   message: string;
+  status: OrderStatus;
+  is_duplicate?: boolean;
+  has_conflict?: boolean;
 }
 
 export interface InspectionRecord {
   id: string;
   order_id: string;
-  check_items: string;
-  check_result: string;
+  inspection_date: string;
+  inspector: string;
+  result: string;
+  issues: string;
   evidence: string;
-  remark: string;
   completed: boolean;
   created_at: string;
 }
@@ -174,10 +208,11 @@ export interface InspectionRecord {
 export interface LossRecord {
   id: string;
   order_id: string;
-  loss_items: string;
+  loss_type: string;
   loss_reason: string;
+  loss_date: string;
+  quantity: number;
   evidence: string;
-  remark: string;
   completed: boolean;
   created_at: string;
 }
@@ -185,10 +220,11 @@ export interface LossRecord {
 export interface SupplementConfirm {
   id: string;
   order_id: string;
-  confirm_items: string;
-  confirm_result: string;
-  evidence: string;
+  confirm_date: string;
+  confirmer: string;
+  supplement_quantity: number;
   remark: string;
+  evidence: string;
   completed: boolean;
   created_at: string;
 }
@@ -208,8 +244,10 @@ export interface ProcessingRecord {
   id: string;
   order_id: string;
   handler: string;
-  handler_role: Role;
+  handler_name: string;
+  handler_role: string;
   action: string;
+  action_label: string;
   from_status: OrderStatus;
   to_status: OrderStatus;
   opinion: string;
@@ -222,6 +260,7 @@ export interface AuditNote {
   order_id: string;
   content: string;
   created_by: string;
+  author_name: string;
   created_at: string;
 }
 
@@ -229,10 +268,48 @@ export interface ExceptionReason {
   id: string;
   order_id: string;
   reason: string;
+  category: string;
+  related_module: string;
   module: string;
   created_by: string;
   created_at: string;
 }
+
+export type OrderDetail = {
+  id: string;
+  order_no: string;
+  station: string;
+  equipment_name: string;
+  equipment_model: string;
+  inspection_date: string;
+  inspector: string;
+  status: OrderStatus;
+  current_handler: string;
+  current_handler_name: string;
+  current_handler_role: string;
+  last_handler: string;
+  last_handler_name: string;
+  last_opinion: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  due_date: string;
+  is_overdue: boolean;
+  import_batch_no: string;
+  import_source: string;
+  source: string;
+  inspection_record: InspectionRecord | null;
+  loss_record: LossRecord | null;
+  supplement_confirm: SupplementConfirm | null;
+  inspection_records: InspectionRecord[];
+  loss_records: LossRecord[];
+  supplement_confirms: SupplementConfirm[];
+  attachments: Attachment[];
+  processing_records: ProcessingRecord[];
+  audit_notes: AuditNote[];
+  exception_reasons: ExceptionReason[];
+  completeness: { inspection: boolean; loss: boolean; supplement: boolean };
+};
 
 export interface ImportBatch {
   batch_no: string;
@@ -244,26 +321,18 @@ export interface ImportBatch {
   created_at: string;
 }
 
-export interface OrderDetail {
-  order: InspectionOrder;
-  inspection_records: InspectionRecord[];
-  loss_records: LossRecord[];
-  supplement_confirms: SupplementConfirm[];
-  attachments: Attachment[];
-  processing_records: ProcessingRecord[];
-  audit_notes: AuditNote[];
-  exception_reasons: ExceptionReason[];
-  completeness: { inspection: boolean; loss: boolean; supplement: boolean };
-}
-
-export const roleLabel: Record<Role, string> = {
+export const roleLabelMap: Record<Role, string> = {
   clerk: '消防文员',
   supervisor: '防火监督员',
   station_chief: '站点负责人',
 };
 
-export const statusLabel: Record<OrderStatus, string> = {
+export const roleLabel = roleLabelMap;
+
+export const statusLabelMap: Record<OrderStatus, string> = {
   pending: '待接单',
   accepted: '已接单',
   passed: '验收通过',
 };
+
+export const statusLabel = statusLabelMap;

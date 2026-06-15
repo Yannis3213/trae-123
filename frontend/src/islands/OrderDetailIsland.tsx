@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  api, statusLabel, roleLabel,
-  type OrderDetail, type OrderStatus, type Role,
+  api,
+  type OrderDetail,
+  statusLabelMap,
+  roleLabelMap,
+  type ExceptionReason,
 } from '../lib/api';
 import { useAuthStore } from '../stores/auth';
 
@@ -9,648 +12,771 @@ interface Props {
   orderId: string;
 }
 
-type ModuleKey = 'inspection' | 'loss' | 'supplement';
-
-const moduleLabel: Record<ModuleKey, string> = {
-  inspection: '器材巡检',
-  loss: '损耗登记',
-  supplement: '补充确认',
-};
+type ModuleTab = 'inspection' | 'loss' | 'supplement';
 
 export default function OrderDetailIsland({ orderId }: Props) {
   const { user } = useAuthStore();
-  const [detail, setDetail] = useState<OrderDetail | null>(null);
+  const [order, setOrder] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [message, setMessage] = useState('');
+  const [activeModule, setActiveModule] = useState<ModuleTab>('inspection');
 
-  const [action, setAction] = useState('');
-  const [opinion, setOpinion] = useState('');
-  const [evidence, setEvidence] = useState('');
-  const [processing, setProcessing] = useState(false);
+  const [showCorrectModal, setShowCorrectModal] = useState(false);
+  const [correctModule, setCorrectModule] = useState<ModuleTab>('inspection');
+  const [correctForm, setCorrectForm] = useState<any>({});
+  const [correctLoading, setCorrectLoading] = useState(false);
 
-  const [correctModule, setCorrectModule] = useState<ModuleKey | null>(null);
-  const [correctContent, setCorrectContent] = useState<Record<string, string>>({});
-  const [correctEvidence, setCorrectEvidence] = useState('');
-  const [correctRemark, setCorrectRemark] = useState('');
-  const [correcting, setCorrecting] = useState(false);
-
-  const [auditNote, setAuditNote] = useState('');
-  const [addingNote, setAddingNote] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
+  const [auditContent, setAuditContent] = useState('');
+  const [auditLoading, setAuditLoading] = useState(false);
 
-  const [activeSubTab, setActiveSubTab] = useState<'info' | 'inspection' | 'loss' | 'supplement' | 'records'>('info');
+  const [processAction, setProcessAction] = useState('');
+  const [processOpinion, setProcessOpinion] = useState('');
+  const [processEvidence, setProcessEvidence] = useState('');
+  const [processLoading, setProcessLoading] = useState(false);
 
-  useEffect(() => {
-    loadDetail();
-  }, [orderId]);
-
-  const loadDetail = async () => {
+  const fetchDetail = async () => {
     setLoading(true);
     try {
       const res = await api.getOrder(orderId);
-      setDetail(res.data);
+      setOrder(res);
     } catch (err: any) {
-      setError(err.message || '加载失败');
+      setMessage(err?.message || '加载详情失败');
     } finally {
       setLoading(false);
     }
   };
 
-  if (loading) return <div className="card">加载中...</div>;
-  if (!detail) return <div className="card"><div className="alert alert-error">{error || '单据不存在'}</div></div>;
+  useEffect(() => {
+    fetchDetail();
+  }, [orderId]);
 
-  const { order, completeness } = detail;
+  useEffect(() => {
+    if (message) {
+      const t = setTimeout(() => setMessage(''), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [message]);
 
-  const canProcess = (): { can: boolean; reason?: string } => {
-    if (!user) return { can: false, reason: '未登录' };
-    if (order.status === 'passed') return { can: false, reason: '已验收通过，不可再处理' };
-    if (order.current_handler && order.current_handler !== user.username) {
-      return { can: false, reason: `该单据由 ${order.current_handler} 负责处理` };
-    }
-
-    if (user.role === 'supervisor' && order.status !== 'pending') {
-      return { can: false, reason: '防火监督员只能处理待接单单据' };
-    }
-    if (user.role === 'station_chief' && order.status !== 'accepted') {
-      return { can: false, reason: '站点负责人只能处理已接单单据' };
-    }
-    return { can: true };
+  const canProcess = () => {
+    if (!order || !user) return false;
+    if (order.current_handler !== user.username) return false;
+    if (order.status === 'passed') return false;
+    return true;
   };
 
-  const processPerm = canProcess();
+  const canCorrect = (module: ModuleTab) => {
+    if (!order || !user) return false;
+    if (order.status === 'passed') return false;
+    if (user.role === 'clerk') return module !== 'supplement' ? true : true;
+    if (user.role === 'supervisor') return module === 'inspection' || module === 'loss';
+    if (user.role === 'station_chief') return module === 'supplement';
+    return false;
+  };
 
-  const availableActions = () => {
-    if (!user) return [];
-    const actions: { key: string; label: string; type: string; needEvidence: boolean }[] = [];
-    if (user.role === 'supervisor' && order.status === 'pending') {
-      actions.push({ key: 'accept', label: '接单处理', type: 'btn-primary', needEvidence: true });
-      actions.push({ key: 'reject', label: '退回补正', type: 'btn-warning', needEvidence: false });
+  const getNextAction = () => {
+    if (!order) return [];
+    const actions: { key: string; label: string }[] = [];
+    if (order.status === 'pending' && user?.role === 'supervisor') {
+      actions.push({ key: 'accept', label: '接单' });
+      actions.push({ key: 'return_clerk', label: '退回文员' });
     }
-    if (user.role === 'station_chief' && order.status === 'accepted') {
-      actions.push({ key: 'pass', label: '复核通过（验收通过）', type: 'btn-success', needEvidence: true });
-      actions.push({ key: 'reject', label: '退回补正', type: 'btn-warning', needEvidence: false });
+    if (order.status === 'accepted' && user?.role === 'station_chief') {
+      actions.push({ key: 'pass', label: '验收通过' });
+      actions.push({ key: 'return_supervisor', label: '退回监督员' });
     }
     return actions;
   };
 
-  const handleProcess = async () => {
-    if (!action) {
-      setError('请选择操作类型');
-      return;
+  const openCorrect = (module: ModuleTab) => {
+    setCorrectModule(module);
+    if (module === 'inspection') {
+      setCorrectForm({
+        inspection_date: order?.inspection_record?.inspection_date || '',
+        inspector: order?.inspection_record?.inspector || '',
+        result: order?.inspection_record?.result || '',
+        issues: order?.inspection_record?.issues || '',
+        evidence: order?.inspection_record?.evidence || '',
+      });
+    } else if (module === 'loss') {
+      setCorrectForm({
+        loss_type: order?.loss_record?.loss_type || '',
+        loss_reason: order?.loss_record?.loss_reason || '',
+        loss_date: order?.loss_record?.loss_date || '',
+        quantity: order?.loss_record?.quantity || 0,
+        evidence: order?.loss_record?.evidence || '',
+      });
+    } else {
+      setCorrectForm({
+        confirm_date: order?.supplement_confirm?.confirm_date || '',
+        confirmer: order?.supplement_confirm?.confirmer || '',
+        supplement_quantity: order?.supplement_confirm?.supplement_quantity || 0,
+        remark: order?.supplement_confirm?.remark || '',
+        evidence: order?.supplement_confirm?.evidence || '',
+      });
     }
-    const needsEvidence = availableActions().find(a => a.key === action)?.needEvidence;
-    if (needsEvidence && !evidence) {
-      setError('请提供证据材料');
-      return;
-    }
+    setShowCorrectModal(true);
+  };
 
-    setProcessing(true);
-    setError('');
-    setSuccess('');
+  const handleCorrect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!order) return;
+    setCorrectLoading(true);
+    try {
+      await api.correctModule(order.id, correctModule, {
+        ...correctForm,
+        version: order.version,
+      });
+      setShowCorrectModal(false);
+      setMessage('补正成功');
+      fetchDetail();
+    } catch (err: any) {
+      setMessage(err?.message || '补正失败');
+    } finally {
+      setCorrectLoading(false);
+    }
+  };
+
+  const handleProcess = async () => {
+    if (!order || !processAction) return;
+    setProcessLoading(true);
     try {
       await api.processOrder({
-        order_id: orderId,
+        order_id: order.id,
+        action: processAction,
+        opinion: processOpinion,
+        evidence: processEvidence,
         version: order.version,
-        opinion,
-        evidence,
-        action,
       });
-      setSuccess('办理成功');
-      setAction('');
-      setOpinion('');
-      setEvidence('');
-      await loadDetail();
+      setMessage('办理成功');
+      setProcessAction('');
+      setProcessOpinion('');
+      setProcessEvidence('');
+      fetchDetail();
     } catch (err: any) {
-      setError(err.message || '办理失败');
+      setMessage(err?.message || '办理失败');
     } finally {
-      setProcessing(false);
+      setProcessLoading(false);
     }
   };
 
-  const openCorrect = (module: ModuleKey) => {
-    setCorrectModule(module);
-    setCorrectContent({});
-    setCorrectEvidence('');
-    setCorrectRemark('');
-  };
-
-  const handleCorrect = async () => {
-    if (!correctModule) return;
-    if (!correctEvidence) {
-      setError('补正必须提供证据');
-      return;
-    }
-    setCorrecting(true);
-    setError('');
-    setSuccess('');
+  const handleAddAudit = async () => {
+    if (!order || !auditContent.trim()) return;
+    setAuditLoading(true);
     try {
-      await api.correctModule(orderId, correctModule, {
-        content: correctContent,
-        evidence: correctEvidence,
-        remark: correctRemark,
-      });
-      setSuccess(`${moduleLabel[correctModule]}补正成功`);
-      setCorrectModule(null);
-      await loadDetail();
-    } catch (err: any) {
-      setError(err.message || '补正失败');
-    } finally {
-      setCorrecting(false);
-    }
-  };
-
-  const handleAddAuditNote = async () => {
-    if (!auditNote.trim()) return;
-    setAddingNote(true);
-    try {
-      await api.addAuditNote(orderId, auditNote.trim());
-      setAuditNote('');
+      await api.addAuditNote(order.id, auditContent.trim());
       setShowAuditModal(false);
-      await loadDetail();
+      setAuditContent('');
+      setMessage('审计备注已添加');
+      fetchDetail();
     } catch (err: any) {
-      setError(err.message || '添加失败');
+      setMessage(err?.message || '添加失败');
     } finally {
-      setAddingNote(false);
+      setAuditLoading(false);
     }
   };
+
+  if (loading && !order) {
+    return <div style={{ padding: 40 }}>加载中...</div>;
+  }
+
+  if (!order) {
+    return <div style={{ padding: 40 }}>加载失败</div>;
+  }
+
+  const actions = getNextAction();
+  const exceptions = order.exception_reasons || [];
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <a className="btn" href="/orders" style={{ marginRight: 12 }}>← 返回列表</a>
-          <span className="page-title" style={{ fontSize: 18 }}>
-            {order.order_no} - {order.equipment_name}
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn" onClick={() => setShowAuditModal(true)}>添加审计备注</button>
-          <button className="btn" onClick={loadDetail}>刷新</button>
-        </div>
-      </div>
-
-      {error && <div className="alert alert-error">{error}</div>}
-      {success && <div className="alert alert-success">{success}</div>}
-
-      {detail.exception_reasons.length > 0 && (
-        <div className="alert alert-warning">
-          <strong>异常提示：</strong>
-          <ul style={{ marginLeft: 20, marginTop: 8 }}>
-            {detail.exception_reasons.map(e => (
-              <li key={e.id}>{e.reason}（{e.module}）</li>
-            ))}
-          </ul>
+    <div className="page-container">
+      {message && (
+        <div className="toast" style={{ position: 'fixed', top: '60px', right: '20px', zIndex: 9999 }}>
+          {message}
         </div>
       )}
 
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, paddingBottom: 16, borderBottom: '1px solid #ebeef5' }}>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <span className={`badge badge-${order.status}`} style={{ fontSize: 14, padding: '4px 14px' }}>
-              {statusLabel[order.status]}
+        <div className="card-header">
+          <h3 style={{ margin: 0 }}>
+            {order.order_no}
+            <span className={`badge badge-${order.status}`} style={{ marginLeft: 12 }}>
+              {statusLabelMap[order.status]}
             </span>
-            {order.is_overdue && <span className="badge badge-overdue">已逾期</span>}
-            <span className="tag tag-info">版本 v{order.version}</span>
-            {order.import_batch_no && <span className="tag">批次：{order.import_batch_no}</span>}
-            {order.import_source && <span className="tag">来源：{order.import_source}</span>}
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {(['inspection', 'loss', 'supplement'] as ModuleKey[]).map(m => (
-              <span
-                key={m}
-                className={`tag ${completeness[m] ? 'tag-success' : 'tag-danger'}`}
-              >
-                {moduleLabel[m]}：{completeness[m] ? '已填' : '缺项'}
+            {exceptions.length > 0 && (
+              <span className="badge badge-warning" style={{ marginLeft: 8 }}>
+                有 {exceptions.length} 项异常
               </span>
-            ))}
+            )}
+          </h3>
+          <div className="header-actions">
+            <button className="btn btn-default btn-sm" onClick={fetchDetail}>
+              刷新
+            </button>
+            <button
+              className="btn btn-default btn-sm"
+              onClick={() => setShowAuditModal(true)}
+            >
+              加备注
+            </button>
           </div>
         </div>
 
-        <div className="tabs" style={{ marginBottom: 16 }}>
-          <div className={`tab ${activeSubTab === 'info' ? 'active' : ''}`} onClick={() => setActiveSubTab('info')}>基本信息</div>
-          <div className={`tab ${activeSubTab === 'inspection' ? 'active' : ''}`} onClick={() => setActiveSubTab('inspection')}>
-            器材巡检 {!completeness.inspection && <span style={{ color: '#f56c6c' }}>●</span>}
+        <div className="detail-grid">
+          <div className="detail-item">
+            <span className="detail-label">器材名称</span>
+            <span className="detail-value">{order.equipment_name}</span>
           </div>
-          <div className={`tab ${activeSubTab === 'loss' ? 'active' : ''}`} onClick={() => setActiveSubTab('loss')}>
-            损耗登记 {!completeness.loss && <span style={{ color: '#f56c6c' }}>●</span>}
+          <div className="detail-item">
+            <span className="detail-label">规格型号</span>
+            <span className="detail-value">{order.equipment_model || '-'}</span>
           </div>
-          <div className={`tab ${activeSubTab === 'supplement' ? 'active' : ''}`} onClick={() => setActiveSubTab('supplement')}>
-            补充确认 {!completeness.supplement && <span style={{ color: '#f56c6c' }}>●</span>}
+          <div className="detail-item">
+            <span className="detail-label">当前处理人</span>
+            <span className="detail-value">
+              {order.current_handler_name || '-'}
+              ({order.current_handler_role ? roleLabelMap[order.current_handler_role] : ''})
+            </span>
           </div>
-          <div className={`tab ${activeSubTab === 'records' ? 'active' : ''}`} onClick={() => setActiveSubTab('records')}>处理记录</div>
+          <div className="detail-item">
+            <span className="detail-label">站点</span>
+            <span className="detail-value">{order.station}</span>
+          </div>
+          <div className="detail-item">
+            <span className="detail-label">巡检日期</span>
+            <span className="detail-value">{order.inspection_date || '-'}</span>
+          </div>
+          <div className="detail-item">
+            <span className="detail-label">截止日期</span>
+            <span className="detail-value">{order.due_date || '-'}</span>
+          </div>
+          <div className="detail-item">
+            <span className="detail-label">来源</span>
+            <span className="detail-value">{order.source || '手工创建'}</span>
+          </div>
+          <div className="detail-item">
+            <span className="detail-label">版本</span>
+            <span className="detail-value">v{order.version}</span>
+          </div>
         </div>
 
-        {activeSubTab === 'info' && (
-          <div>
-            <div className="detail-grid">
-              <div className="detail-item">
-                <div className="detail-label">单据号</div>
-                <div className="detail-value">{order.order_no}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">器材名称</div>
-                <div className="detail-value">{order.equipment_name}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">规格型号</div>
-                <div className="detail-value">{order.equipment_model || '-'}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">所属站点</div>
-                <div className="detail-value">{order.station}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">巡检日期</div>
-                <div className="detail-value">{order.inspection_date || '-'}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">巡检人</div>
-                <div className="detail-value">{order.inspector || '-'}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">当前处理人</div>
-                <div className="detail-value">{order.current_handler || '-'}</div>
-              </div>
-              <div className="detail-item">
-                <div className="detail-label">到期日期</div>
-                <div className="detail-value">
-                  {order.due_date || '-'}
-                  {order.is_overdue && <span className="badge badge-overdue" style={{ marginLeft: 8 }}>已逾期</span>}
-                </div>
-              </div>
-              <div className="detail-item" style={{ gridColumn: 'span 2' }}>
-                <div className="detail-label">上一处理人意见</div>
-                <div className="detail-value" style={{
-                  background: '#f5f7fa', padding: 12, borderRadius: 4, marginTop: 4,
-                }}>
-                  {order.last_opinion || '（无）'}
-                  {order.last_handler && <div style={{ fontSize: 12, color: '#909399', marginTop: 4 }}>处理人：{order.last_handler}</div>}
-                </div>
-              </div>
-            </div>
-
-            {detail.audit_notes.length > 0 && (
-              <div>
-                <h4 style={{ fontSize: 14, fontWeight: 500, marginBottom: 12 }}>审计备注</h4>
-                {detail.audit_notes.map(n => (
-                  <div key={n.id} style={{
-                    padding: 12, background: '#f5f7fa', borderRadius: 4, marginBottom: 8,
-                  }}>
-                    <div style={{ fontSize: 12, color: '#909399', marginBottom: 4 }}>
-                      {n.created_by} · {new Date(n.created_at).toLocaleString()}
-                    </div>
-                    <div style={{ fontSize: 14 }}>{n.content}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeSubTab === 'inspection' && (
-          <ModuleRecords
-            title="器材巡检"
-            records={detail.inspection_records}
-            complete={completeness.inspection}
-            fields={[
-              { key: 'check_items', label: '检查项目' },
-              { key: 'check_result', label: '检查结果' },
-            ]}
-            onCorrect={() => openCorrect('inspection')}
-            canCorrect={user?.role === 'clerk' || user?.role === 'supervisor'}
-          />
-        )}
-
-        {activeSubTab === 'loss' && (
-          <ModuleRecords
-            title="损耗登记"
-            records={detail.loss_records}
-            complete={completeness.loss}
-            fields={[
-              { key: 'loss_items', label: '损耗项目' },
-              { key: 'loss_reason', label: '损耗原因' },
-            ]}
-            onCorrect={() => openCorrect('loss')}
-            canCorrect={user?.role === 'clerk' || user?.role === 'supervisor'}
-          />
-        )}
-
-        {activeSubTab === 'supplement' && (
-          <ModuleRecords
-            title="补充确认"
-            records={detail.supplement_confirms}
-            complete={completeness.supplement}
-            fields={[
-              { key: 'confirm_items', label: '确认项目' },
-              { key: 'confirm_result', label: '确认结果' },
-            ]}
-            onCorrect={() => openCorrect('supplement')}
-            canCorrect={user?.role === 'station_chief' || user?.role === 'clerk'}
-          />
-        )}
-
-        {activeSubTab === 'records' && (
-          <div>
-            {detail.processing_records.length === 0 ? (
-              <div style={{ color: '#909399', textAlign: 'center', padding: 20 }}>暂无处理记录</div>
-            ) : (
-              <ul className="timeline">
-                {detail.processing_records.map(r => (
-                  <li key={r.id} className="timeline-item">
-                    <div className="timeline-time">
-                      {new Date(r.created_at).toLocaleString()}
-                    </div>
-                    <div className="timeline-content">
-                      <div style={{ fontWeight: 500, marginBottom: 4 }}>
-                        {r.handler}
-                        <span className={`badge badge-role-${r.handler_role}`} style={{ margin: '0 6px' }}>
-                          {roleLabel[r.handler_role]}
-                        </span>
-                        {r.action}
-                        {r.from_status && r.to_status && (
-                          <span style={{ color: '#909399', marginLeft: 6 }}>
-                            （{statusLabel[r.from_status]} → {statusLabel[r.to_status]}）
-                          </span>
-                        )}
-                      </div>
-                      {r.opinion && <div style={{ color: '#606266' }}>意见：{r.opinion}</div>}
-                      {r.evidence && <div style={{ color: '#606266' }}>证据：{r.evidence}</div>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+        {exceptions.length > 0 && (
+          <div className="alert alert-warning" style={{ marginTop: 16 }}>
+            <strong>异常原因：</strong>
+            <ul style={{ margin: '8px 0 0 0', paddingLeft: 20 }}>
+              {exceptions.map((e: ExceptionReason, i: number) => (
+                <li key={i}>
+                  [{e.module || '系统'}] {e.reason}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
 
-      {processPerm.can && order.status !== 'passed' && (
-        <div className="card">
-          <h3 style={{ fontSize: 16, fontWeight: 500, marginBottom: 16 }}>办理</h3>
-          <div className="form-row">
-            <label className="form-label">操作类型</label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {availableActions().map(a => (
-                <label
-                  key={a.key}
-                  style={{
-                    padding: '10px 16px',
-                    border: action === a.key ? '2px solid #409eff' : '1px solid #dcdfe6',
-                    borderRadius: 4,
-                    cursor: 'pointer',
-                    fontSize: 14,
-                  }}
-                >
-                  <input
-                    type="radio"
-                    checked={action === a.key}
-                    onChange={() => setAction(a.key)}
-                    style={{ marginRight: 6 }}
-                  />
-                  {a.label}
-                </label>
-              ))}
-            </div>
-          </div>
-          <div className="form-row">
-            <label className="form-label">处理意见</label>
-            <textarea
-              className="textarea"
-              placeholder="请输入处理意见..."
-              value={opinion}
-              onChange={e => setOpinion(e.target.value)}
-            />
-          </div>
-          <div className="form-row">
-            <label className="form-label">
-              证据材料
-              {availableActions().find(a => a.key === action)?.needEvidence && (
-                <span style={{ color: '#f56c6c' }}> * 必填</span>
-              )}
-            </label>
-            <textarea
-              className="textarea"
-              placeholder="请输入证据描述或附件链接..."
-              value={evidence}
-              onChange={e => setEvidence(e.target.value)}
-            />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div className="card">
+        <div className="card-header">
+          <div className="tabs">
             <button
-              className={`btn ${availableActions().find(a => a.key === action)?.type || 'btn-primary'}`}
-              onClick={handleProcess}
-              disabled={!action || processing}
+              className={`tab-btn ${activeModule === 'inspection' ? 'active' : ''}`}
+              onClick={() => setActiveModule('inspection')}
             >
-              {processing ? '提交中...' : '提交办理'}
+              巡检记录
+            </button>
+            <button
+              className={`tab-btn ${activeModule === 'loss' ? 'active' : ''}`}
+              onClick={() => setActiveModule('loss')}
+            >
+              损耗登记
+            </button>
+            <button
+              className={`tab-btn ${activeModule === 'supplement' ? 'active' : ''}`}
+              onClick={() => setActiveModule('supplement')}
+            >
+              补充确认
+            </button>
+          </div>
+          {canCorrect(activeModule) && (
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => openCorrect(activeModule)}
+            >
+              补正此模块
+            </button>
+          )}
+        </div>
+
+        <div className="card-body">
+          {activeModule === 'inspection' && (
+            <div className="detail-grid">
+              <div className="detail-item">
+                <span className="detail-label">巡检日期</span>
+                <span className="detail-value">
+                  {order.inspection_record?.inspection_date || '（未填写）'}
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">巡检员</span>
+                <span className="detail-value">
+                  {order.inspection_record?.inspector || '（未填写）'}
+                </span>
+              </div>
+              <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                <span className="detail-label">巡检结果</span>
+                <span className="detail-value">
+                  {order.inspection_record?.result || '（未填写）'}
+                </span>
+              </div>
+              <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                <span className="detail-label">发现问题</span>
+                <span className="detail-value">
+                  {order.inspection_record?.issues || '（未填写）'}
+                </span>
+              </div>
+              <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                <span className="detail-label">证据材料</span>
+                <span className="detail-value">
+                  {order.inspection_record?.evidence || '（未提供）'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {activeModule === 'loss' && (
+            <div className="detail-grid">
+              <div className="detail-item">
+                <span className="detail-label">损耗类型</span>
+                <span className="detail-value">
+                  {order.loss_record?.loss_type || '（未登记）'}
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">损耗数量</span>
+                <span className="detail-value">
+                  {order.loss_record?.quantity ?? '（未登记）'}
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">损耗日期</span>
+                <span className="detail-value">
+                  {order.loss_record?.loss_date || '（未登记）'}
+                </span>
+              </div>
+              <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                <span className="detail-label">损耗原因</span>
+                <span className="detail-value">
+                  {order.loss_record?.loss_reason || '（未登记）'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {activeModule === 'supplement' && (
+            <div className="detail-grid">
+              <div className="detail-item">
+                <span className="detail-label">确认日期</span>
+                <span className="detail-value">
+                  {order.supplement_confirm?.confirm_date || '（未确认）'}
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">确认人</span>
+                <span className="detail-value">
+                  {order.supplement_confirm?.confirmer || '（未确认）'}
+                </span>
+              </div>
+              <div className="detail-item">
+                <span className="detail-label">补充数量</span>
+                <span className="detail-value">
+                  {order.supplement_confirm?.supplement_quantity ?? '（未确认）'}
+                </span>
+              </div>
+              <div className="detail-item" style={{ gridColumn: '1 / -1' }}>
+                <span className="detail-label">备注</span>
+                <span className="detail-value">
+                  {order.supplement_confirm?.remark || '（未填写）'}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {canProcess() && actions.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <h3 style={{ margin: 0 }}>办理操作</h3>
+          </div>
+          <div className="card-body">
+            <div className="form-group">
+              <label>操作类型</label>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                {actions.map((a) => (
+                  <button
+                    key={a.key}
+                    className={`btn ${processAction === a.key ? 'btn-primary' : 'btn-default'}`}
+                    onClick={() => setProcessAction(a.key)}
+                  >
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="form-group">
+              <label>处理意见</label>
+              <textarea
+                className="input"
+                rows={3}
+                value={processOpinion}
+                onChange={(e) => setProcessOpinion(e.target.value)}
+                placeholder="请输入处理意见..."
+              />
+            </div>
+            <div className="form-group">
+              <label>证据说明 *</label>
+              <input
+                type="text"
+                className="input"
+                value={processEvidence}
+                onChange={(e) => setProcessEvidence(e.target.value)}
+                placeholder="请提供证据材料说明，办理必填"
+              />
+            </div>
+            <button
+              className="btn btn-primary"
+              onClick={handleProcess}
+              disabled={!processAction || processLoading}
+            >
+              {processLoading ? '办理中...' : '提交办理'}
             </button>
           </div>
         </div>
       )}
 
-      {!processPerm.can && order.status !== 'passed' && (
-        <div className="alert alert-info">
-          {processPerm.reason}
+      <div className="card">
+        <div className="card-header">
+          <h3 style={{ margin: 0 }}>处理记录</h3>
+        </div>
+        <div className="card-body">
+          <div className="timeline">
+            {order.processing_records && order.processing_records.length > 0 ? (
+              order.processing_records.map((r: any, i: number) => (
+                <div className="timeline-item" key={i}>
+                  <div className="timeline-dot"></div>
+                  <div className="timeline-content">
+                    <div className="timeline-title">
+                      {r.action_label || r.action}
+                      <span className="timeline-user">
+                        {r.handler_name || ''}
+                        ({r.handler_role ? roleLabelMap[r.handler_role] : ''})
+                      </span>
+                    </div>
+                    <div className="timeline-time">{r.created_at}</div>
+                    {r.opinion && <div className="timeline-desc">意见：{r.opinion}</div>}
+                    {r.evidence && <div className="timeline-desc">证据：{r.evidence}</div>}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div style={{ color: '#999', padding: '20px 0' }}>暂无处理记录</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {order.audit_notes && order.audit_notes.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <h3 style={{ margin: 0 }}>审计备注</h3>
+          </div>
+          <div className="card-body">
+            {order.audit_notes.map((n: any, i: number) => (
+              <div
+                key={i}
+                style={{
+                  padding: '12px',
+                  background: '#f9f9f9',
+                  borderRadius: 6,
+                  marginBottom: 8,
+                }}
+              >
+                <div style={{ fontSize: 13, color: '#666', marginBottom: 6 }}>
+                  {n.author_name || ''} · {n.created_at}
+                </div>
+                <div>{n.content}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
-      {correctModule && (
-        <div className="modal-mask" onClick={() => setCorrectModule(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+      {showCorrectModal && (
+        <div className="modal-overlay" onClick={() => setShowCorrectModal(false)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: 520 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
-              <div className="modal-title">补正{moduleLabel[correctModule]}信息</div>
-              <button className="modal-close" onClick={() => setCorrectModule(null)}>×</button>
-            </div>
-            <div className="modal-body">
-              {correctModule === 'inspection' && (
-                <>
-                  <div className="form-row">
-                    <label className="form-label">检查项目</label>
-                    <textarea
-                      className="textarea"
-                      placeholder="请输入检查项目（如：外观、压力、有效期等）"
-                      value={correctContent.check_items || ''}
-                      onChange={e => setCorrectContent({ ...correctContent, check_items: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-row">
-                    <label className="form-label">检查结果</label>
-                    <textarea
-                      className="textarea"
-                      placeholder="请输入检查结果"
-                      value={correctContent.check_result || ''}
-                      onChange={e => setCorrectContent({ ...correctContent, check_result: e.target.value })}
-                    />
-                  </div>
-                </>
-              )}
-              {correctModule === 'loss' && (
-                <>
-                  <div className="form-row">
-                    <label className="form-label">损耗项目</label>
-                    <textarea
-                      className="textarea"
-                      placeholder="请输入损耗项目（如：无损耗、橡胶老化等）"
-                      value={correctContent.loss_items || ''}
-                      onChange={e => setCorrectContent({ ...correctContent, loss_items: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-row">
-                    <label className="form-label">损耗原因</label>
-                    <textarea
-                      className="textarea"
-                      placeholder="请输入损耗原因"
-                      value={correctContent.loss_reason || ''}
-                      onChange={e => setCorrectContent({ ...correctContent, loss_reason: e.target.value })}
-                    />
-                  </div>
-                </>
-              )}
-              {correctModule === 'supplement' && (
-                <>
-                  <div className="form-row">
-                    <label className="form-label">确认项目</label>
-                    <textarea
-                      className="textarea"
-                      placeholder="请输入确认项目（如：数量核对、状态确认、签字等）"
-                      value={correctContent.confirm_items || ''}
-                      onChange={e => setCorrectContent({ ...correctContent, confirm_items: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-row">
-                    <label className="form-label">确认结果</label>
-                    <textarea
-                      className="textarea"
-                      placeholder="请输入确认结果"
-                      value={correctContent.confirm_result || ''}
-                      onChange={e => setCorrectContent({ ...correctContent, confirm_result: e.target.value })}
-                    />
-                  </div>
-                </>
-              )}
-              <div className="form-row">
-                <label className="form-label">证据材料 <span style={{ color: '#f56c6c' }}>*</span></label>
-                <textarea
-                  className="textarea"
-                  placeholder="请输入证据描述或附件链接，必填"
-                  value={correctEvidence}
-                  onChange={e => setCorrectEvidence(e.target.value)}
-                />
-              </div>
-              <div className="form-row">
-                <label className="form-label">备注</label>
-                <input
-                  className="input"
-                  placeholder="可选"
-                  value={correctRemark}
-                  onChange={e => setCorrectRemark(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="modal-footer">
-              <button className="btn" onClick={() => setCorrectModule(null)}>取消</button>
-              <button
-                className="btn btn-primary"
-                onClick={handleCorrect}
-                disabled={correcting || !correctEvidence}
-              >
-                {correcting ? '提交中...' : '确认补正'}
+              <h3>
+                补正 -{' '}
+                {correctModule === 'inspection'
+                  ? '巡检记录'
+                  : correctModule === 'loss'
+                  ? '损耗登记'
+                  : '补充确认'}
+              </h3>
+              <button className="modal-close" onClick={() => setShowCorrectModal(false)}>
+                ×
               </button>
             </div>
+            <form onSubmit={handleCorrect}>
+              <div className="modal-body">
+                {correctModule === 'inspection' && (
+                  <>
+                    <div className="form-group">
+                      <label>巡检日期</label>
+                      <input
+                        type="date"
+                        className="input"
+                        value={correctForm.inspection_date || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, inspection_date: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>巡检员</label>
+                      <input
+                        type="text"
+                        className="input"
+                        value={correctForm.inspector || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, inspector: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>巡检结果</label>
+                      <textarea
+                        className="input"
+                        rows={3}
+                        value={correctForm.result || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, result: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>发现问题</label>
+                      <textarea
+                        className="input"
+                        rows={2}
+                        value={correctForm.issues || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, issues: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>证据说明 *</label>
+                      <input
+                        type="text"
+                        className="input"
+                        value={correctForm.evidence || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, evidence: e.target.value })
+                        }
+                        placeholder="请提供补正的证据材料说明"
+                      />
+                    </div>
+                  </>
+                )}
+                {correctModule === 'loss' && (
+                  <>
+                    <div className="form-group">
+                      <label>损耗类型</label>
+                      <select
+                        className="input"
+                        value={correctForm.loss_type || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, loss_type: e.target.value })
+                        }
+                      >
+                        <option value="">请选择</option>
+                        <option value="正常损耗">正常损耗</option>
+                        <option value="损坏">损坏</option>
+                        <option value="丢失">丢失</option>
+                        <option value="报废">报废</option>
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label>损耗数量</label>
+                      <input
+                        type="number"
+                        className="input"
+                        value={correctForm.quantity || 0}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, quantity: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>损耗日期</label>
+                      <input
+                        type="date"
+                        className="input"
+                        value={correctForm.loss_date || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, loss_date: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>损耗原因</label>
+                      <textarea
+                        className="input"
+                        rows={3}
+                        value={correctForm.loss_reason || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, loss_reason: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>证据说明 *</label>
+                      <input
+                        type="text"
+                        className="input"
+                        value={correctForm.evidence || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, evidence: e.target.value })
+                        }
+                        placeholder="请提供补正的证据材料说明"
+                      />
+                    </div>
+                  </>
+                )}
+                {correctModule === 'supplement' && (
+                  <>
+                    <div className="form-group">
+                      <label>确认日期</label>
+                      <input
+                        type="date"
+                        className="input"
+                        value={correctForm.confirm_date || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, confirm_date: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>确认人</label>
+                      <input
+                        type="text"
+                        className="input"
+                        value={correctForm.confirmer || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, confirmer: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>补充数量</label>
+                      <input
+                        type="number"
+                        className="input"
+                        value={correctForm.supplement_quantity || 0}
+                        onChange={(e) =>
+                          setCorrectForm({
+                            ...correctForm,
+                            supplement_quantity: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>备注</label>
+                      <textarea
+                        className="input"
+                        rows={3}
+                        value={correctForm.remark || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, remark: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>证据说明 *</label>
+                      <input
+                        type="text"
+                        className="input"
+                        value={correctForm.evidence || ''}
+                        onChange={(e) =>
+                          setCorrectForm({ ...correctForm, evidence: e.target.value })
+                        }
+                        placeholder="请提供补正的证据材料说明"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-default"
+                  onClick={() => setShowCorrectModal(false)}
+                >
+                  取消
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={correctLoading}>
+                  {correctLoading ? '提交中...' : '提交补正'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
 
       {showAuditModal && (
-        <div className="modal-mask" onClick={() => setShowAuditModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-overlay" onClick={() => setShowAuditModal(false)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: 480 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
-              <div className="modal-title">添加审计备注</div>
-              <button className="modal-close" onClick={() => setShowAuditModal(false)}>×</button>
+              <h3>添加审计备注</h3>
+              <button className="modal-close" onClick={() => setShowAuditModal(false)}>
+                ×
+              </button>
             </div>
             <div className="modal-body">
-              <div className="form-row">
-                <label className="form-label">备注内容</label>
-                <textarea
-                  className="textarea"
-                  placeholder="请输入审计备注内容..."
-                  value={auditNote}
-                  onChange={e => setAuditNote(e.target.value)}
-                />
-              </div>
+              <textarea
+                className="input"
+                rows={5}
+                value={auditContent}
+                onChange={(e) => setAuditContent(e.target.value)}
+                placeholder="请输入审计备注内容..."
+              />
             </div>
             <div className="modal-footer">
-              <button className="btn" onClick={() => setShowAuditModal(false)}>取消</button>
+              <button
+                type="button"
+                className="btn btn-default"
+                onClick={() => setShowAuditModal(false)}
+              >
+                取消
+              </button>
               <button
                 className="btn btn-primary"
-                onClick={handleAddAuditNote}
-                disabled={addingNote || !auditNote.trim()}
+                onClick={handleAddAudit}
+                disabled={!auditContent.trim() || auditLoading}
               >
-                {addingNote ? '添加中...' : '添加'}
+                {auditLoading ? '提交中...' : '提交'}
               </button>
             </div>
           </div>
         </div>
-      )}
-    </div>
-  );
-}
-
-function ModuleRecords({
-  title, records, complete, fields, onCorrect, canCorrect,
-}: {
-  title: string;
-  records: any[];
-  complete: boolean;
-  fields: { key: string; label: string }[];
-  onCorrect: () => void;
-  canCorrect: boolean;
-}) {
-  return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className={`tag ${complete ? 'tag-success' : 'tag-danger'}`}>
-            {complete ? '已填写' : '缺项'}
-          </span>
-        </div>
-        {canCorrect && (
-          <button className="btn btn-warning" onClick={onCorrect}>
-            {complete ? '重新补正' : '补正资料'}
-          </button>
-        )}
-      </div>
-
-      {records.length === 0 ? (
-        <div style={{ color: '#909399', textAlign: 'center', padding: 20 }}>暂无{title}记录</div>
-      ) : (
-        records.map((r, idx) => (
-          <div key={r.id || idx} style={{
-            padding: 16, background: '#fafafa', borderRadius: 4, marginBottom: 8,
-          }}>
-            {fields.map(f => (
-              <div key={f.key} style={{ marginBottom: 8 }}>
-                <span style={{ color: '#909399', fontSize: 13 }}>{f.label}：</span>
-                <span>{r[f.key] || '-'}</span>
-              </div>
-            ))}
-            {r.evidence && (
-              <div>
-                <span style={{ color: '#909399', fontSize: 13 }}>证据：</span>
-                <span>{r.evidence}</span>
-              </div>
-            )}
-            {r.remark && (
-              <div>
-                <span style={{ color: '#909399', fontSize: 13 }}>备注：</span>
-                <span>{r.remark}</span>
-              </div>
-            )}
-            <div style={{ fontSize: 12, color: '#909399', marginTop: 8 }}>
-              {new Date(r.created_at).toLocaleString()}
-            </div>
-          </div>
-        ))
       )}
     </div>
   );

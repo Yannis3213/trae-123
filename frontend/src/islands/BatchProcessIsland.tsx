@@ -1,270 +1,247 @@
 import { useEffect, useState } from 'react';
-import {
-  api, statusLabel, roleLabel,
-  type InspectionOrder, type BatchResult,
-} from '../lib/api';
+import { api, statusLabelMap } from '../lib/api';
 import { useAuthStore } from '../stores/auth';
 
 export default function BatchProcessIsland() {
-  const { user } = useAuthStore();
-  const [orders, setOrders] = useState<InspectionOrder[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [action, setAction] = useState('');
+  const { user, isLoggedIn } = useAuthStore();
+  const [orderIds, setOrderIds] = useState<string[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [action, setAction] = useState('accept');
   const [opinion, setOpinion] = useState('');
   const [evidence, setEvidence] = useState('');
   const [processing, setProcessing] = useState(false);
-  const [results, setResults] = useState<BatchResult[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const [results, setResults] = useState<any[] | null>(null);
+  const [summary, setSummary] = useState<{
+    total: number;
+    success_count: number;
+    fail_count: number;
+  } | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem('batch_selected_ids');
-    if (saved) {
-      try {
-        const ids = JSON.parse(saved);
-        if (Array.isArray(ids)) setSelected(ids);
-      } catch {}
+    const params = new URLSearchParams(window.location.search);
+    const ids = params.get('ids');
+    if (ids) {
+      const idArr = ids.split(',').filter(Boolean);
+      setOrderIds(idArr);
     }
-    loadOrders();
   }, []);
 
-  const loadOrders = async () => {
+  const fetchOrders = async () => {
+    if (orderIds.length === 0) return;
     setLoading(true);
     try {
-      const res = await api.listOrders({ keyword });
-      setOrders(res.data.list.filter(o => o.status !== 'passed'));
-    } catch {} finally {
+      const all = await api.listOrders({ status: 'pending' });
+      const list = all.list.filter((o: any) => orderIds.includes(o.id));
+      setOrders(list);
+    } catch (err: any) {
+      setMessage(err?.message || '加载失败');
+    } finally {
       setLoading(false);
     }
   };
 
-  const availableActions = () => {
-    if (!user) return [];
-    const actions: { key: string; label: string }[] = [];
-    if (user.role === 'supervisor') {
-      actions.push({ key: 'accept', label: '批量接单' });
-      actions.push({ key: 'reject', label: '批量退回补正' });
-    }
-    if (user.role === 'station_chief') {
-      actions.push({ key: 'pass', label: '批量验收通过' });
-      actions.push({ key: 'reject', label: '批量退回补正' });
-    }
-    if (user.role === 'clerk') {
-      actions.push({ key: 'reject', label: '批量标记退回处理' });
-    }
-    return actions;
-  };
+  useEffect(() => {
+    fetchOrders();
+  }, [orderIds, isLoggedIn]);
 
-  const toggleSelect = (id: string) => {
-    setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
-  };
-
-  const toggleSelectAll = () => {
-    const filtered = orders.filter(o => isEligible(o));
-    if (selected.length === filtered.length && filtered.length > 0) {
-      setSelected([]);
-    } else {
-      setSelected(filtered.map(o => o.id));
+  useEffect(() => {
+    if (message) {
+      const t = setTimeout(() => setMessage(''), 3000);
+      return () => clearTimeout(t);
     }
-  };
+  }, [message]);
 
-  const isEligible = (o: InspectionOrder) => {
+  const canProcess = (order: any) => {
     if (!user) return false;
-    if (o.status === 'passed') return false;
-    if (user.role === 'supervisor' && o.status !== 'pending') return false;
-    if (user.role === 'station_chief' && o.status !== 'accepted') return false;
-    if (o.current_handler && o.current_handler !== user.username) return false;
-    return true;
+    return order.current_handler === user.username && order.status !== 'passed';
   };
 
-  const handleProcess = async () => {
-    if (selected.length === 0) {
-      alert('请选择要处理的单据');
-      return;
-    }
-    if (!action) {
-      alert('请选择操作类型');
-      return;
-    }
-    if ((action === 'accept' || action === 'pass') && !evidence) {
-      alert('请提供证据材料');
-      return;
-    }
+  const processableCount = orders.filter((o) => canProcess(o)).length;
 
+  const handleBatch = async () => {
+    if (processableCount === 0) {
+      setMessage('没有可处理的单据');
+      return;
+    }
+    if (!evidence.trim()) {
+      setMessage('请填写证据说明');
+      return;
+    }
     setProcessing(true);
     setResults(null);
+    setSummary(null);
     try {
+      const ids = orders.filter((o) => canProcess(o)).map((o) => o.id);
       const res = await api.batchProcess({
-        order_ids: selected,
+        order_ids: ids,
         action,
         opinion,
         evidence,
       });
-      setResults(res.data.results);
-      localStorage.removeItem('batch_selected_ids');
-      loadOrders();
+      setResults(res.results);
+      setSummary({
+        total: res.total,
+        success_count: res.success_count,
+        fail_count: res.fail_count,
+      });
+      setMessage(`批量处理完成：成功 ${res.success_count}，失败 ${res.fail_count}`);
+      fetchOrders();
     } catch (err: any) {
-      alert(err.message || '处理失败');
+      setMessage(err?.message || '批量处理失败');
     } finally {
       setProcessing(false);
     }
   };
 
+  const actionOptions = [
+    { key: 'accept', label: '接单' },
+    { key: 'pass', label: '验收通过' },
+    { key: 'return_clerk', label: '退回文员' },
+    { key: 'return_supervisor', label: '退回监督员' },
+  ];
+
   return (
-    <div>
-      <div className="page-header">
-        <div className="page-title">批量处理</div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <a className="btn" href="/orders">返回列表</a>
-        </div>
-      </div>
-
-      {!user && <div className="alert alert-error">请先登录</div>}
-
-      <div className="card">
-        <div className="form-row">
-          <label className="form-label">操作类型</label>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {availableActions().map(a => (
-              <label
-                key={a.key}
-                style={{
-                  padding: '10px 16px',
-                  border: action === a.key ? '2px solid #409eff' : '1px solid #dcdfe6',
-                  borderRadius: 4,
-                  cursor: 'pointer',
-                  fontSize: 14,
-                }}
-              >
-                <input
-                  type="radio"
-                  checked={action === a.key}
-                  onChange={() => setAction(a.key)}
-                  style={{ marginRight: 6 }}
-                />
-                {a.label}
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div className="form-row">
-          <label className="form-label">统一处理意见</label>
-          <textarea
-            className="textarea"
-            placeholder="对所有选中单据使用相同的处理意见（可选）"
-            value={opinion}
-            onChange={e => setOpinion(e.target.value)}
-          />
-        </div>
-
-        <div className="form-row">
-          <label className="form-label">
-            证据材料
-            {(action === 'accept' || action === 'pass') && (
-              <span style={{ color: '#f56c6c' }}> * 必填</span>
-            )}
-          </label>
-          <textarea
-            className="textarea"
-            placeholder="请输入证据描述或附件链接..."
-            value={evidence}
-            onChange={e => setEvidence(e.target.value)}
-          />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <span style={{ alignSelf: 'center', color: '#606266', fontSize: 14 }}>
-            已选 {selected.length} 项
-          </span>
-          <button
-            className="btn btn-primary"
-            onClick={handleProcess}
-            disabled={processing || selected.length === 0 || !action}
-          >
-            {processing ? '处理中...' : '执行批量处理'}
-          </button>
-        </div>
-      </div>
-
-      {results && (
-        <div className="card">
-          <h3 style={{ fontSize: 16, fontWeight: 500, marginBottom: 12 }}>
-            处理结果
-            <span className="tag tag-success" style={{ marginLeft: 8 }}>
-              成功 {results.filter(r => r.success).length}
-            </span>
-            <span className="tag tag-danger" style={{ marginLeft: 4 }}>
-              失败 {results.filter(r => !r.success).length}
-            </span>
-          </h3>
-          <table>
-            <thead>
-              <tr>
-                <th>单据号</th>
-                <th>结果</th>
-                <th>说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              {results.map(r => (
-                <tr key={r.order_id}>
-                  <td>
-                    <a href={`/orders/${r.order_id}`}>{r.order_no}</a>
-                  </td>
-                  <td>
-                    <span className={`badge ${r.success ? 'badge-passed' : 'badge-overdue'}`}>
-                      {r.success ? '成功' : '失败'}
-                    </span>
-                  </td>
-                  <td>{r.message}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className="page-container">
+      {message && (
+        <div className="toast" style={{ position: 'fixed', top: '60px', right: '20px', zIndex: 9999 }}>
+          {message}
         </div>
       )}
 
       <div className="card">
-        <h3 style={{ fontSize: 16, fontWeight: 500, marginBottom: 12 }}>选择单据</h3>
-        <div className="toolbar">
-          <div>
-            <label>搜索</label>
-            <input
-              className="input"
-              style={{ width: 200 }}
-              placeholder="单据号/器材名称"
-              value={keyword}
-              onChange={e => setKeyword(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && loadOrders()}
-            />
-          </div>
-          <div>
-            <label>&nbsp;</label>
-            <button className="btn" onClick={loadOrders}>搜索</button>
+        <div className="card-header">
+          <h3 style={{ margin: 0 }}>批量处理</h3>
+          <div className="header-actions">
+            <button className="btn btn-default btn-sm" onClick={fetchOrders}>
+              刷新
+            </button>
           </div>
         </div>
 
-        {loading ? (
-          <div style={{ padding: 40, textAlign: 'center', color: '#909399' }}>加载中...</div>
-        ) : orders.length === 0 ? (
-          <div style={{ padding: 40, textAlign: 'center', color: '#909399' }}>暂无可处理单据</div>
-        ) : (
-          <table>
+        <div className="card-body">
+          <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+            <div className="stat-card">
+              <div className="stat-value">{orders.length}</div>
+              <div className="stat-label">已选单据</div>
+            </div>
+            <div className="stat-card accepted">
+              <div className="stat-value">{processableCount}</div>
+              <div className="stat-label">可处理</div>
+            </div>
+            <div className="stat-card" style={{ background: '#f8d7da' }}>
+              <div className="stat-value" style={{ color: '#721c24' }}>
+                {orders.length - processableCount}
+              </div>
+              <div className="stat-label" style={{ color: '#721c24' }}>不可处理</div>
+            </div>
+          </div>
+
+          <div className="form-group" style={{ marginTop: 20 }}>
+            <label>批量操作</label>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              {actionOptions.map((a) => (
+                <button
+                  key={a.key}
+                  className={`btn ${action === a.key ? 'btn-primary' : 'btn-default'}`}
+                  onClick={() => setAction(a.key)}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label>处理意见</label>
+            <textarea
+              className="input"
+              rows={2}
+              value={opinion}
+              onChange={(e) => setOpinion(e.target.value)}
+              placeholder="请输入批量处理意见（可选）"
+            />
+          </div>
+
+          <div className="form-group">
+            <label>证据说明 *</label>
+            <input
+              type="text"
+              className="input"
+              value={evidence}
+              onChange={(e) => setEvidence(e.target.value)}
+              placeholder="请提供证据材料说明，批量办理必填"
+            />
+          </div>
+
+          <button
+            className="btn btn-primary"
+            onClick={handleBatch}
+            disabled={processing || processableCount === 0}
+          >
+            {processing ? '处理中...' : `批量处理 (${processableCount})`}
+          </button>
+        </div>
+      </div>
+
+      {summary && results && (
+        <div className="card">
+          <div className="card-header">
+            <h3 style={{ margin: 0 }}>
+              处理结果
+              <span className="badge badge-success" style={{ marginLeft: 12 }}>
+                成功 {summary.success_count}
+              </span>
+              <span className="badge badge-danger" style={{ marginLeft: 8 }}>
+                失败 {summary.fail_count}
+              </span>
+            </h3>
+          </div>
+          <div className="card-body">
+            <div className="table-container">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>单据编号</th>
+                    <th>状态</th>
+                    <th>结果</th>
+                    <th>说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.map((r: any, i: number) => (
+                    <tr key={i}>
+                      <td>{r.order_no}</td>
+                      <td>
+                        <span className={`badge badge-${r.status}`}>
+                          {statusLabelMap[r.status] || r.status}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${r.success ? 'badge-success' : 'badge-danger'}`}>
+                          {r.success ? '成功' : '失败'}
+                        </span>
+                      </td>
+                      <td>{r.message || (r.success ? '处理成功' : '-')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-header">
+          <h3 style={{ margin: 0 }}>单据列表</h3>
+        </div>
+        <div className="table-container">
+          <table className="table">
             <thead>
               <tr>
-                <th style={{ width: 40 }}>
-                  <input
-                    type="checkbox"
-                    className="checkbox"
-                    checked={
-                      selected.length === orders.filter(isEligible).length &&
-                      orders.filter(isEligible).length > 0
-                    }
-                    onChange={toggleSelectAll}
-                  />
-                </th>
-                <th>单据号</th>
+                <th>单据编号</th>
                 <th>器材名称</th>
                 <th>状态</th>
                 <th>当前处理人</th>
@@ -272,44 +249,42 @@ export default function BatchProcessIsland() {
               </tr>
             </thead>
             <tbody>
-              {orders.map(o => {
-                const eligible = isEligible(o);
-                return (
-                  <tr key={o.id} style={{ opacity: eligible ? 1 : 0.4 }}>
+              {loading ? (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 40 }}>
+                    加载中...
+                  </td>
+                </tr>
+              ) : orders.length === 0 ? (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 40, color: '#999' }}>
+                    暂无选中的单据
+                  </td>
+                </tr>
+              ) : (
+                orders.map((order) => (
+                  <tr key={order.id}>
+                    <td>{order.order_no}</td>
+                    <td>{order.equipment_name}</td>
                     <td>
-                      <input
-                        type="checkbox"
-                        className="checkbox"
-                        checked={selected.includes(o.id)}
-                        onChange={() => toggleSelect(o.id)}
-                        disabled={!eligible}
-                      />
+                      <span className={`badge badge-${order.status}`}>
+                        {statusLabelMap[order.status]}
+                      </span>
                     </td>
-                    <td><a href={`/orders/${o.id}`}>{o.order_no}</a></td>
-                    <td>{o.equipment_name}</td>
+                    <td>{order.current_handler_name || '-'}</td>
                     <td>
-                      <span className={`badge badge-${o.status}`}>{statusLabel[o.status]}</span>
-                      {o.is_overdue && <span className="badge badge-overdue" style={{ marginLeft: 4 }}>已逾期</span>}
-                    </td>
-                    <td>{o.current_handler || '-'}</td>
-                    <td>
-                      {eligible ? (
-                        <span className="tag tag-success">可处理</span>
+                      {canProcess(order) ? (
+                        <span className="badge badge-success">可处理</span>
                       ) : (
-                        <span className="tag tag-warning">
-                          {o.status === 'passed' ? '已完成' :
-                           user?.role === 'supervisor' && o.status !== 'pending' ? '非待接单' :
-                           user?.role === 'station_chief' && o.status !== 'accepted' ? '非已接单' :
-                           o.current_handler && o.current_handler !== user?.username ? '其他处理人负责' : '不可处理'}
-                        </span>
+                        <span className="badge badge-default">不可处理</span>
                       )}
                     </td>
                   </tr>
-                );
-              })}
+                ))
+              )}
             </tbody>
           </table>
-        )}
+        </div>
       </div>
     </div>
   );

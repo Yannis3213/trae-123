@@ -63,6 +63,7 @@ func main() {
 
 		r.Route("/orders", func(r chi.Router) {
 			r.Get("/", handlers.ListOrdersHandler)
+			r.Post("/", handlers.CreateOrderHandler)
 			r.Get("/{id}", handlers.GetOrderHandler)
 			r.Post("/process", handlers.ProcessOrderHandler)
 			r.Post("/batch-process", handlers.BatchProcessHandler)

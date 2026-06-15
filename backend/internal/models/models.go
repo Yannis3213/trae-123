@@ -131,10 +131,11 @@ type ProcessRequest struct {
 }
 
 type BatchProcessResult struct {
-	OrderID  string `json:"order_id"`
-	OrderNo  string `json:"order_no"`
-	Success  bool   `json:"success"`
-	Message  string `json:"message"`
+	OrderID  string           `json:"order_id"`
+	OrderNo  string           `json:"order_no"`
+	Status   InspectionStatus `json:"status"`
+	Success  bool             `json:"success"`
+	Message  string           `json:"message"`
 }
 
 type ImportBatch struct {
