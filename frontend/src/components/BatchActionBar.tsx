@@ -66,7 +66,11 @@ export default function BatchActionBar({ viewType }: BatchActionBarProps) {
         );
       case "receivable":
       default:
-        return false;
+        return (
+          action.from_status === ReceivableStatus.PendingCorrection ||
+          action.from_status === ReceivableStatus.UnderReview ||
+          action.to_status === ReceivableStatus.Completed
+        );
     }
   };
 
