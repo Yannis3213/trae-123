@@ -520,6 +520,7 @@ class BillService:
         results = []
         success_count = 0
         failed_count = 0
+        replay_details: List[Dict[str, Any]] = []
         
         for bill_id in bill_ids:
             bill_no = "UNKNOWN"
@@ -530,17 +531,20 @@ class BillService:
             retry_deadline: Optional[Any] = None
             retry_opinion: str = "重试处理"
             retry_audit_remark: Optional[str] = None
+            original_snapshot: Optional[Dict[str, Any]] = None
             
             try:
                 bill = self.db.query(EnergyBill).filter(EnergyBill.id == bill_id).first()
                 if not bill:
-                    results.append(BatchProcessItemResult(
-                        bill_id=bill_id,
-                        bill_no="UNKNOWN",
-                        success=False,
-                        reason="账单不存在",
-                        error_code="NOT_FOUND",
-                    ))
+                    detail = {
+                        "bill_id": bill_id,
+                        "bill_no": "UNKNOWN",
+                        "success": False,
+                        "reason": "账单不存在",
+                        "error_code": "NOT_FOUND",
+                    }
+                    replay_details.append(detail)
+                    results.append(BatchProcessItemResult(**detail))
                     failed_count += 1
                     self.audit_service.log_operation(
                         operation_type=OperationType.BATCH_PROCESS,
@@ -548,6 +552,12 @@ class BillService:
                         operator_role=operator_role,
                         bill_id=bill_id,
                         batch_no=batch_no,
+                        change_content=json.dumps({
+                            "phase": "retry_replay",
+                            "original_snapshot": None,
+                            "replay_params": None,
+                            "result": "failed",
+                        }, ensure_ascii=False),
                         failure_reason="账单不存在",
                     )
                     continue
@@ -571,6 +581,7 @@ class BillService:
                     if last_failed_audit.change_content and last_failed_audit.change_content.startswith("{"):
                         try:
                             snapshot = json.loads(last_failed_audit.change_content)
+                            original_snapshot = snapshot
                             if snapshot.get("bill_version") is not None:
                                 retry_version = snapshot["bill_version"]
                             if snapshot.get("target_status"):
@@ -592,13 +603,15 @@ class BillService:
                     retry_version = bill.version
                 
                 if bill.status not in [BillStatus.RETURNED.value, BillStatus.MATERIALS_MISSING.value]:
-                    results.append(BatchProcessItemResult(
-                        bill_id=bill_id,
-                        bill_no=bill.bill_no,
-                        success=False,
-                        reason=f"当前状态 {bill.status} 不允许重试",
-                        error_code="STATUS_INVALID",
-                    ))
+                    detail = {
+                        "bill_id": bill_id,
+                        "bill_no": bill.bill_no,
+                        "success": False,
+                        "reason": f"当前状态 {bill.status} 不允许重试",
+                        "error_code": "STATUS_INVALID",
+                    }
+                    replay_details.append(detail)
+                    results.append(BatchProcessItemResult(**detail))
                     failed_count += 1
                     self.audit_service.log_operation(
                         operation_type=OperationType.BATCH_PROCESS,
@@ -608,7 +621,16 @@ class BillService:
                         batch_no=batch_no,
                         previous_status=BillStatus(bill.status),
                         bill_version=retry_version,
-                        change_content=f"重放参数：版本={retry_version}, 目标状态={retry_target_status.value if retry_target_status else 'default'}",
+                        change_content=json.dumps({
+                            "phase": "retry_replay",
+                            "original_snapshot": original_snapshot,
+                            "replay_params": {
+                                "bill_version": retry_version,
+                                "target_status": retry_target_status.value if retry_target_status else "default",
+                                "evidence": retry_evidence,
+                            },
+                            "result": "failed",
+                        }, ensure_ascii=False),
                         failure_reason=f"当前状态 {bill.status} 不允许重试",
                     )
                     continue
@@ -647,23 +669,52 @@ class BillService:
                     operator_role,
                 )
                 
-                results.append(BatchProcessItemResult(
-                    bill_id=bill_id,
-                    bill_no=bill.bill_no,
-                    success=True,
-                    previous_status=bill.status,
-                    current_status=retry_target_status.value,
-                ))
+                detail = {
+                    "bill_id": bill_id,
+                    "bill_no": bill.bill_no,
+                    "success": True,
+                    "previous_status": bill.status,
+                    "current_status": retry_target_status.value,
+                }
+                replay_details.append(detail)
+                results.append(BatchProcessItemResult(**detail))
                 success_count += 1
                 
-            except Exception as e:
-                results.append(BatchProcessItemResult(
+                self.audit_service.log_operation(
+                    operation_type=OperationType.BATCH_PROCESS,
+                    operator=operator,
+                    operator_role=operator_role,
                     bill_id=bill_id,
-                    bill_no=bill_no,
-                    success=False,
-                    reason=str(e),
-                    error_code=self._get_error_code(str(e)),
-                ))
+                    batch_no=batch_no,
+                    previous_status=BillStatus(bill.status),
+                    current_status=retry_target_status,
+                    bill_version=retry_version,
+                    change_content=json.dumps({
+                        "phase": "retry_replay",
+                        "original_snapshot": original_snapshot,
+                        "replay_params": {
+                            "bill_version": retry_version,
+                            "target_status": retry_target_status.value,
+                            "evidence": retry_evidence,
+                            "responsible_person": retry_responsible,
+                            "deadline": str(retry_deadline),
+                            "processing_opinion": retry_opinion,
+                            "audit_remark": retry_audit_remark,
+                        },
+                        "result": "success",
+                    }, ensure_ascii=False),
+                )
+                
+            except Exception as e:
+                detail = {
+                    "bill_id": bill_id,
+                    "bill_no": bill_no,
+                    "success": False,
+                    "reason": str(e),
+                    "error_code": self._get_error_code(str(e)),
+                }
+                replay_details.append(detail)
+                results.append(BatchProcessItemResult(**detail))
                 failed_count += 1
                 self.audit_service.log_operation(
                     operation_type=OperationType.BATCH_PROCESS,
@@ -673,7 +724,16 @@ class BillService:
                     batch_no=batch_no,
                     current_status=retry_target_status,
                     bill_version=retry_version,
-                    change_content=f"重放参数：版本={retry_version}, 目标状态={retry_target_status.value if retry_target_status else 'default'}",
+                    change_content=json.dumps({
+                        "phase": "retry_replay",
+                        "original_snapshot": original_snapshot,
+                        "replay_params": {
+                            "bill_version": retry_version,
+                            "target_status": retry_target_status.value if retry_target_status else "default",
+                            "evidence": retry_evidence,
+                        },
+                        "result": "failed",
+                    }, ensure_ascii=False),
                     failure_reason=str(e),
                 )
         
@@ -682,7 +742,13 @@ class BillService:
             operator=operator,
             operator_role=operator_role,
             batch_no=batch_no,
-            change_content=f"批量重放重试：成功 {success_count} 条，失败 {failed_count} 条",
+            change_content=json.dumps({
+                "phase": "retry_summary",
+                "total_count": len(bill_ids),
+                "success_count": success_count,
+                "failed_count": failed_count,
+                "items": replay_details,
+            }, ensure_ascii=False),
         )
         
         self.db.commit()

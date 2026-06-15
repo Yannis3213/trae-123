@@ -23,19 +23,22 @@ async def get_audit_logs(
     user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[AuditLogListResponse]:
     with get_db_context() as db:
-        audit_service = AuditService(db)
-        result = audit_service.get_audit_logs(
-            bill_id=bill_id,
-            batch_no=batch_no,
-            operator=operator,
-            operation_type=operation_type,
-            bill_no=bill_no,
-            start_date=start_date,
-            end_date=end_date,
-            page=page,
-            page_size=page_size,
-        )
-        return ApiResponse(data=AuditLogListResponse(**result))
+        try:
+            audit_service = AuditService(db)
+            result = audit_service.get_audit_logs(
+                bill_id=bill_id,
+                batch_no=batch_no,
+                operator=operator,
+                operation_type=operation_type,
+                bill_no=bill_no,
+                start_date=start_date,
+                end_date=end_date,
+                page=page,
+                page_size=page_size,
+            )
+            return ApiResponse(data=AuditLogListResponse(**result))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
 
 @get("/bill/{bill_id:int}")

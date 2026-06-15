@@ -90,6 +90,39 @@ class AuditService:
         self.db.flush()
         return record
 
+    @staticmethod
+    def _parse_date_range(
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ):
+        start_dt = None
+        end_dt = None
+        if start_date:
+            try:
+                if isinstance(start_date, str):
+                    if len(start_date) == 10:  # YYYY-MM-DD
+                        start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+                    else:
+                        start_dt = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
+                else:
+                    start_dt = datetime.combine(start_date, datetime.min.time())
+            except (ValueError, TypeError):
+                raise ValueError(f"开始日期格式无效: {start_date}，要求 YYYY-MM-DD")
+        if end_date:
+            try:
+                if isinstance(end_date, str):
+                    if len(end_date) == 10:  # YYYY-MM-DD → 补到当天 23:59:59.999
+                        end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(
+                            hour=23, minute=59, second=59, microsecond=999999
+                        )
+                    else:
+                        end_dt = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+                else:
+                    end_dt = datetime.combine(end_date, datetime.max.time())
+            except (ValueError, TypeError):
+                raise ValueError(f"结束日期格式无效: {end_date}，要求 YYYY-MM-DD")
+        return start_dt, end_dt
+
     def get_audit_logs(
         self,
         bill_id: Optional[int] = None,
@@ -111,29 +144,22 @@ class AuditService:
         if operator:
             query = query.filter(AuditLog.operator == operator)
         if operation_type:
+            valid_types = [e.value for e in OperationType]
+            if operation_type not in valid_types:
+                raise ValueError(
+                    f"操作类型无效: {operation_type}，允许值: {', '.join(valid_types)}"
+                )
             query = query.filter(AuditLog.operation_type == operation_type)
         if bill_no:
             query = query.join(EnergyBill, AuditLog.bill_id == EnergyBill.id).filter(
                 EnergyBill.bill_no.like(f"%{bill_no}%")
             )
-        if start_date:
-            try:
-                if isinstance(start_date, str):
-                    start_dt = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
-                else:
-                    start_dt = datetime.combine(start_date, datetime.min.time())
-                query = query.filter(AuditLog.created_at >= start_dt)
-            except (ValueError, TypeError):
-                pass
-        if end_date:
-            try:
-                if isinstance(end_date, str):
-                    end_dt = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
-                else:
-                    end_dt = datetime.combine(end_date, datetime.max.time())
-                query = query.filter(AuditLog.created_at <= end_dt)
-            except (ValueError, TypeError):
-                pass
+        
+        start_dt, end_dt = self._parse_date_range(start_date, end_date)
+        if start_dt:
+            query = query.filter(AuditLog.created_at >= start_dt)
+        if end_dt:
+            query = query.filter(AuditLog.created_at <= end_dt)
         
         total = query.count()
         total_pages = (total + page_size - 1) // page_size

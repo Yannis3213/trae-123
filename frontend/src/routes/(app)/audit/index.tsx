@@ -23,19 +23,23 @@ const AuditPage: Component = () => {
     total: 0,
   });
 
+  const buildAuditParams = (extra: Record<string, any> = {}) => {
+    const params: Record<string, any> = { ...extra };
+    if (filters().bill_no) params.bill_no = filters().bill_no;
+    if (filters().operator_id) params.operator = filters().operator_id;
+    if (filters().operation_type) params.operation_type = filters().operation_type;
+    if (filters().start_date) params.start_date = filters().start_date;
+    if (filters().end_date) params.end_date = filters().end_date;
+    return params;
+  };
+
   const loadLogs = async () => {
     setLoading(true);
     try {
-      const params: any = {
+      const params = buildAuditParams({
         page: pagination().page,
         page_size: pagination().pageSize,
-      };
-      if (filters().bill_no) params.bill_no = filters().bill_no;
-      if (filters().operator_id) params.operator = filters().operator_id;
-      if (filters().operation_type) params.operation_type = filters().operation_type;
-      if (filters().start_date) params.start_date = filters().start_date;
-      if (filters().end_date) params.end_date = filters().end_date;
-
+      });
       const response = await auditApi.getLogs(params);
       setLogs(response.data.items);
       setPagination((prev) => ({ ...prev, total: response.data.total }));
@@ -73,12 +77,7 @@ const AuditPage: Component = () => {
             <button
               onClick={async () => {
                 try {
-                  const params: any = {};
-                  if (filters().bill_no) params.bill_no = filters().bill_no;
-                  if (filters().operator_id) params.operator = filters().operator_id;
-                  if (filters().operation_type) params.operation_type = filters().operation_type;
-                  if (filters().start_date) params.start_date = filters().start_date;
-                  if (filters().end_date) params.end_date = filters().end_date;
+                  const params = buildAuditParams();
                   const response = await exportApi.exportAuditLogs(params);
                   const a = document.createElement("a");
                   a.href = `http://localhost:8008${response.data.download_url}`;

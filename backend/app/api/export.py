@@ -81,6 +81,8 @@ async def export_audit_logs(
                 exporter_role=role,
             )
             return ApiResponse(data=ExportResponse(**result), message=f"导出成功，共{result['total_count']}条审计日志")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"导出失败: {str(e)}")
 
