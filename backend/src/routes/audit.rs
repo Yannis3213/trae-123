@@ -27,7 +27,11 @@ pub async fn get_audit_trail(
         })?
         .ok_or(Status::NotFound)?;
 
-    if !services::can_view_status(&user_role, &receivable.status) {
+    if let Some(status_enum) = ReceivableStatus::from_str(&receivable.status) {
+        if !services::can_view_status(&user_role, &status_enum) {
+            return Err(Status::Forbidden);
+        }
+    } else {
         return Err(Status::Forbidden);
     }
 

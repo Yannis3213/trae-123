@@ -77,6 +77,8 @@ fn rocket() -> _ {
             routes::receivables::get_receivable,
             routes::receivables::create_receivable,
             routes::receivables::update_status,
+            routes::receivables::batch_update_status,
+            routes::receivables::get_permissions,
             routes::receivables::statistics,
         ])
         .mount("/api/batch", routes![

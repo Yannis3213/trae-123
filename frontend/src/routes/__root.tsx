@@ -59,14 +59,33 @@ export default function RootLayout() {
             工作台
           </Link>
 
-          <Link
-            to="/receivables"
-            className="sidebar-link"
-            activeProps={{ className: "sidebar-link sidebar-link-active" }}
-          >
+          <div className="sidebar-link font-medium">
             <span className="mr-3">📋</span>
             应收确权单
-          </Link>
+          </div>
+          <div className="ml-4">
+            <Link
+              to="/receivables"
+              className="sidebar-link text-sm"
+              activeProps={{ className: "sidebar-link sidebar-link-active text-sm" }}
+            >
+              应收账款
+            </Link>
+            <Link
+              to="/receivables/registration"
+              className="sidebar-link text-sm"
+              activeProps={{ className: "sidebar-link sidebar-link-active text-sm" }}
+            >
+              确权登记
+            </Link>
+            <Link
+              to="/receivables/verification"
+              className="sidebar-link text-sm"
+              activeProps={{ className: "sidebar-link sidebar-link-active text-sm" }}
+            >
+              回款核销
+            </Link>
+          </div>
 
           <Link
             to="/batch"

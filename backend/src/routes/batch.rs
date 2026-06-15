@@ -17,7 +17,7 @@ pub async fn batch_import(
 ) -> Result<Json<BatchImport>, Status> {
     let user_role = user.role.clone();
 
-    if user_role != UserRole::Registrar {
+    if !services::can_batch_import(&user_role) {
         return Err(Status::Forbidden);
     }
 
@@ -43,8 +43,9 @@ pub async fn batch_import(
                 let receivable_no = item.receivable_no.clone().unwrap_or_else(|| {
                     format!("YS-{}-{}", Utc::now().format("%Y%m%d"), &receivable_id[..6].to_uppercase())
                 });
-                let status = "pending_correction";
-                let current_handler = services::get_next_handler(status);
+                let status_enum = ReceivableStatus::PendingCorrection;
+                let status = status_enum.as_str();
+                let current_handler = services::get_next_handler(&status_enum);
                 let currency = item.currency.clone().unwrap_or_else(|| "CNY".to_string());
                 let receivable_type = item.receivable_type.clone().unwrap_or_else(|| "应收账款".to_string());
                 let business_unit = item.business_unit.clone().unwrap_or_else(|| "供应链金融部".to_string());

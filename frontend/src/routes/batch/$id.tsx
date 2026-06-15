@@ -175,7 +175,18 @@ export default function BatchDetail() {
           </thead>
           <tbody>
             {items?.items.map((item) => (
-              <tr key={item.id}>
+              <tr
+                key={item.id}
+                className={item.receivable_id ? "cursor-pointer hover:bg-primary-50" : ""}
+                onClick={() => {
+                  if (item.receivable_id) {
+                    navigate({
+                      to: "/receivables/$id",
+                      params: { id: item.receivable_id! },
+                    });
+                  }
+                }}
+              >
                 <td>第 {item.row_index} 行</td>
                 <td>
                   <span className={getStatusBadgeClass(item.status)}>
@@ -192,17 +203,9 @@ export default function BatchDetail() {
                 </td>
                 <td>
                   {item.receivable_id ? (
-                    <button
-                      className="text-primary-600 hover:text-primary-800 text-sm"
-                      onClick={() =>
-                        navigate({
-                          to: "/receivables/$id",
-                          params: { id: item.receivable_id! },
-                        })
-                      }
-                    >
-                      查看单据
-                    </button>
+                    <span className="text-primary-600 hover:text-primary-800 text-sm font-medium">
+                      查看单据 →
+                    </span>
                   ) : (
                     "-"
                   )}

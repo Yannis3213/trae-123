@@ -1,13 +1,14 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { receivablesApi, auditApi } from "~/lib/api";
-import { useAuthStore } from "~/lib/store";
+import { useAuthStore, usePermissionStore } from "~/lib/store";
 import { STATUS_DISPLAY, ROLE_DISPLAY, ReceivableStatus, UserRole } from "~/lib/types";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 
 export default function ReceivableDetail() {
   const { id } = useParams({ from: "/receivables/$id" });
   const user = useAuthStore((state) => state.user);
+  const { permissions, isLoading: permissionsLoading } = usePermissionStore();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [isClient, setIsClient] = useState(false);
@@ -90,30 +91,29 @@ export default function ReceivableDetail() {
     });
   };
 
-  const userRole = user?.role as UserRole;
-
-  const getAvailableActions = (currentStatus: ReceivableStatus) => {
-    const actions: { status: ReceivableStatus; label: string; type: string }[] = [];
-
-    if (userRole === UserRole.Registrar && currentStatus === ReceivableStatus.PendingCorrection) {
-      actions.push({ status: ReceivableStatus.UnderReview, label: "提交审核", type: "primary" });
+  const getButtonType = (toStatus: ReceivableStatus): string => {
+    switch (toStatus) {
+      case ReceivableStatus.PendingCorrection:
+        return "warning";
+      case ReceivableStatus.Completed:
+        return "success";
+      case ReceivableStatus.UnderReview:
+      default:
+        return "primary";
     }
-
-    if (userRole === UserRole.Auditor && currentStatus === ReceivableStatus.UnderReview) {
-      actions.push({ status: ReceivableStatus.PendingCorrection, label: "退回补正", type: "warning" });
-      actions.push({ status: ReceivableStatus.Completed, label: "提交复核", type: "success" });
-    }
-
-    if (userRole === UserRole.Reviewer && currentStatus === ReceivableStatus.UnderReview) {
-      actions.push({ status: ReceivableStatus.Completed, label: "办结归档", type: "success" });
-    }
-
-    if (userRole === UserRole.Auditor && currentStatus === ReceivableStatus.PendingCorrection) {
-      actions.push({ status: ReceivableStatus.UnderReview, label: "重新提交", type: "primary" });
-    }
-
-    return actions;
   };
+
+  const availableActions = useMemo(() => {
+    if (!permissions?.allowed_actions || !receivable) return [];
+
+    return permissions.allowed_actions
+      .filter((action) => action.from_status === receivable.status)
+      .map((action) => ({
+        status: action.to_status,
+        label: action.action_name,
+        type: getButtonType(action.to_status),
+      }));
+  }, [permissions, receivable]);
 
   const handleStatusChange = (status: ReceivableStatus) => {
     setTargetStatus(status);
@@ -134,7 +134,7 @@ export default function ReceivableDetail() {
     return null;
   }
 
-  if (isLoading) {
+  if (isLoading || permissionsLoading) {
     return (
       <div className="text-center py-12 text-gray-400">加载中...</div>
     );
@@ -145,8 +145,6 @@ export default function ReceivableDetail() {
       <div className="text-center py-12 text-gray-400">未找到该应收确权单</div>
     );
   }
-
-  const actions = getAvailableActions(receivable.status);
 
   return (
     <div className="space-y-6">
@@ -167,7 +165,7 @@ export default function ReceivableDetail() {
         </div>
 
         <div className="flex space-x-2">
-          {actions.map((action) => (
+          {availableActions.map((action) => (
             <button
               key={action.status}
               className={`btn ${

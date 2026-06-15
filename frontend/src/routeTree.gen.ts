@@ -2,7 +2,9 @@ import { createRoute, createRootRoute } from "@tanstack/react-router";
 import RootLayout from "./routes/__root";
 import LoginPage from "./routes/login";
 import Dashboard from "./routes";
-import ReceivablesList from "./routes/receivables";
+import ReceivablesIndex from "./routes/receivables/index";
+import ReceivablesRegistration from "./routes/receivables/registration";
+import ReceivablesVerification from "./routes/receivables/verification";
 import ReceivableDetail from "./routes/receivables/$id";
 import BatchResults from "./routes/batch";
 import BatchDetail from "./routes/batch/$id";
@@ -26,7 +28,24 @@ const indexRoute = createRoute({
 const receivablesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/receivables",
-  component: ReceivablesList,
+});
+
+const receivablesIndexRoute = createRoute({
+  getParentRoute: () => receivablesRoute,
+  path: "/",
+  component: ReceivablesIndex,
+});
+
+const receivablesRegistrationRoute = createRoute({
+  getParentRoute: () => receivablesRoute,
+  path: "registration",
+  component: ReceivablesRegistration,
+});
+
+const receivablesVerificationRoute = createRoute({
+  getParentRoute: () => receivablesRoute,
+  path: "verification",
+  component: ReceivablesVerification,
 });
 
 const receivableDetailRoute = createRoute({
@@ -50,7 +69,12 @@ const batchDetailRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   loginRoute,
   indexRoute,
-  receivablesRoute.addChildren([receivableDetailRoute]),
+  receivablesRoute.addChildren([
+    receivablesIndexRoute,
+    receivablesRegistrationRoute,
+    receivablesVerificationRoute,
+    receivableDetailRoute,
+  ]),
   batchRoute.addChildren([batchDetailRoute]),
 ]);
 

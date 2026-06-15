@@ -219,3 +219,39 @@ pub struct BatchImportItem {
     pub business_unit: Option<String>,
     pub remark: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchStatusUpdateRequest {
+    pub ids: Vec<String>,
+    pub status: String,
+    pub remark: Option<String>,
+    pub correction_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchStatusUpdateResponse {
+    pub success_count: i32,
+    pub failed_count: i32,
+    pub failed_items: Vec<BatchStatusUpdateFailedItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchStatusUpdateFailedItem {
+    pub id: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionInfoResponse {
+    pub viewable_statuses: Vec<String>,
+    pub allowed_actions: Vec<StatusTransitionInfo>,
+    pub can_create: bool,
+    pub can_batch_import: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatusTransitionInfo {
+    pub from_status: String,
+    pub to_status: String,
+    pub action_name: String,
+}

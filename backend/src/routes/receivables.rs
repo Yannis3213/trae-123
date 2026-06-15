@@ -30,27 +30,25 @@ pub async fn list_receivables(
     let mut params: Vec<String> = Vec::new();
 
     if let Some(s) = status {
-        if services::can_view_status(&user_role, &s) {
-            where_clauses.push("status = ?".to_string());
-            params.push(s);
+        if let Some(status_enum) = ReceivableStatus::from_str(&s) {
+            if services::can_view_status(&user_role, &status_enum) {
+                where_clauses.push("status = ?".to_string());
+                params.push(s);
+            } else {
+                where_clauses.push("1 = 0".to_string());
+            }
         } else {
             where_clauses.push("1 = 0".to_string());
         }
     } else {
-        match user_role {
-            UserRole::Registrar => {
-                where_clauses.push("status = ?".to_string());
-                params.push("pending_correction".to_string());
-            }
-            UserRole::Auditor => {
-                where_clauses.push("status IN (?, ?)".to_string());
-                params.push("under_review".to_string());
-                params.push("pending_correction".to_string());
-            }
-            UserRole::Reviewer => {
-                where_clauses.push("status IN (?, ?)".to_string());
-                params.push("under_review".to_string());
-                params.push("completed".to_string());
+        let viewable_statuses = services::get_viewable_statuses(&user_role);
+        if viewable_statuses.is_empty() {
+            where_clauses.push("1 = 0".to_string());
+        } else {
+            let placeholders: Vec<String> = viewable_statuses.iter().map(|_| "?".to_string()).collect();
+            where_clauses.push(format!("status IN ({})", placeholders.join(", ")));
+            for s in &viewable_statuses {
+                params.push(s.as_str().to_string());
             }
         }
     }
@@ -126,7 +124,11 @@ pub async fn get_receivable(
         })?
         .ok_or(Status::NotFound)?;
 
-    if !services::can_view_status(&user_role, &receivable.status) {
+    if let Some(status_enum) = ReceivableStatus::from_str(&receivable.status) {
+        if !services::can_view_status(&user_role, &status_enum) {
+            return Err(Status::Forbidden);
+        }
+    } else {
         return Err(Status::Forbidden);
     }
 
@@ -141,7 +143,7 @@ pub async fn create_receivable(
 ) -> Result<Json<Receivable>, Status> {
     let user_role = user.role;
 
-    if user_role != UserRole::Registrar {
+    if !services::can_create(&user_role) {
         return Err(Status::Forbidden);
     }
 
@@ -149,8 +151,9 @@ pub async fn create_receivable(
     let receivable_no = body.receivable_no.clone().unwrap_or_else(|| {
         format!("YS-{}-{}", Utc::now().format("%Y%m%d"), &id[..8].to_uppercase())
     });
-    let status = "pending_correction";
-    let current_handler = services::get_next_handler(status);
+    let status_enum = ReceivableStatus::PendingCorrection;
+    let status = status_enum.as_str();
+    let current_handler = services::get_next_handler(&status_enum);
     let currency = body.currency.clone().unwrap_or_else(|| "CNY".to_string());
     let receivable_type = body.receivable_type.clone().unwrap_or_else(|| "应收账款".to_string());
     let business_unit = body.business_unit.clone().unwrap_or_else(|| "供应链金融部".to_string());
@@ -234,12 +237,18 @@ pub async fn update_status(
         })?
         .ok_or(Status::NotFound)?;
 
-    if !services::can_transition_status(&user_role, &receivable.status, &body.status) {
+    let from_status = ReceivableStatus::from_str(&receivable.status)
+        .ok_or(Status::BadRequest)?;
+    let to_status = ReceivableStatus::from_str(&body.status)
+        .ok_or(Status::BadRequest)?;
+
+    if !services::can_transition_status(&user_role, &from_status, &to_status) {
         return Err(Status::Forbidden);
     }
 
-    let current_handler = services::get_next_handler(&body.status);
+    let current_handler = services::get_next_handler(&to_status);
     let new_version = receivable.version + 1;
+    let action = services::get_action_name(&from_status, &to_status);
 
     sqlx::query(
         r#"UPDATE receivables 
@@ -259,13 +268,6 @@ pub async fn update_status(
         Status::InternalServerError
     })?;
 
-    let action = match body.status.as_str() {
-        "pending_correction" => "退回补正",
-        "under_review" => "提交审核",
-        "completed" => "办结归档",
-        _ => "状态变更",
-    };
-
     let audit_id = Uuid::new_v4().to_string();
     sqlx::query(
         r#"INSERT INTO audit_trails 
@@ -275,7 +277,7 @@ pub async fn update_status(
     )
     .bind(&audit_id)
     .bind(id)
-    .bind(action)
+    .bind(&action)
     .bind(Some(&receivable.status))
     .bind(Some(&body.status))
     .bind(&user.id)
@@ -301,6 +303,171 @@ pub async fn update_status(
     Ok(Json(updated))
 }
 
+#[post("/batch-status", data = "<body>")]
+pub async fn batch_update_status(
+    db: &State<DbConn>,
+    user: AuthUser,
+    body: Json<BatchStatusUpdateRequest>,
+) -> Result<Json<BatchStatusUpdateResponse>, Status> {
+    let user_role = user.role.clone();
+
+    if !services::can_batch_update_status(&user_role) {
+        return Err(Status::Forbidden);
+    }
+
+    let to_status = ReceivableStatus::from_str(&body.status)
+        .ok_or(Status::BadRequest)?;
+
+    let mut success_count = 0;
+    let mut failed_items: Vec<BatchStatusUpdateFailedItem> = Vec::new();
+
+    for id in &body.ids {
+        match process_single_status_update(
+            db,
+            &user,
+            id,
+            &to_status,
+            &body.remark,
+            &body.correction_reason,
+        ).await {
+            Ok(_) => {
+                success_count += 1;
+            }
+            Err(e) => {
+                let error_msg = if e == Status::NotFound {
+                    "记录不存在".to_string()
+                } else if e == Status::Forbidden {
+                    "无权限操作".to_string()
+                } else if e == Status::BadRequest {
+                    "无效的状态".to_string()
+                } else {
+                    "操作失败".to_string()
+                };
+                failed_items.push(BatchStatusUpdateFailedItem {
+                    id: id.clone(),
+                    error: error_msg,
+                });
+            }
+        }
+    }
+
+    Ok(Json(BatchStatusUpdateResponse {
+        success_count,
+        failed_count: failed_items.len() as i32,
+        failed_items,
+    }))
+}
+
+async fn process_single_status_update(
+    db: &State<DbConn>,
+    user: &AuthUser,
+    id: &str,
+    to_status: &ReceivableStatus,
+    remark: &Option<String>,
+    correction_reason: &Option<String>,
+) -> Result<(), Status> {
+    let user_role = user.role.clone();
+
+    let receivable = sqlx::query_as::<_, Receivable>("SELECT * FROM receivables WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db.inner().as_ref())
+        .await
+        .map_err(|e| {
+            eprintln!("Error fetching receivable for batch update: {}", e);
+            Status::InternalServerError
+        })?
+        .ok_or(Status::NotFound)?;
+
+    let from_status = ReceivableStatus::from_str(&receivable.status)
+        .ok_or(Status::BadRequest)?;
+
+    if !services::can_transition_status(&user_role, &from_status, to_status) {
+        return Err(Status::Forbidden);
+    }
+
+    let current_handler = services::get_next_handler(to_status);
+    let new_version = receivable.version + 1;
+    let action = services::get_action_name(&from_status, to_status);
+    let to_status_str = to_status.as_str();
+
+    sqlx::query(
+        r#"UPDATE receivables 
+           SET status = ?, current_handler = ?, version = ?, 
+               updated_at = datetime('now'), correction_reason = ?
+           WHERE id = ?"#
+    )
+    .bind(to_status_str)
+    .bind(&current_handler)
+    .bind(new_version)
+    .bind(correction_reason)
+    .bind(id)
+    .execute(db.inner().as_ref())
+    .await
+    .map_err(|e| {
+        eprintln!("Error updating status in batch: {}", e);
+        Status::InternalServerError
+    })?;
+
+    let audit_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"INSERT INTO audit_trails 
+           (id, receivable_id, action, from_status, to_status, operator_id, 
+            operator_name, operator_role, remark)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#
+    )
+    .bind(&audit_id)
+    .bind(id)
+    .bind(&action)
+    .bind(Some(&receivable.status))
+    .bind(Some(to_status_str))
+    .bind(&user.id)
+    .bind(&user.name)
+    .bind(user_role.as_str())
+    .bind(remark)
+    .execute(db.inner().as_ref())
+    .await
+    .map_err(|e| {
+        eprintln!("Error creating audit trail in batch: {}", e);
+        Status::InternalServerError
+    })?;
+
+    Ok(())
+}
+
+#[get("/permissions")]
+pub async fn get_permissions(
+    _db: &State<DbConn>,
+    user: AuthUser,
+) -> Result<Json<PermissionInfoResponse>, Status> {
+    let user_role = user.role;
+
+    let viewable_statuses = services::get_viewable_statuses(&user_role)
+        .iter()
+        .map(|s| s.as_str().to_string())
+        .collect();
+
+    let mut allowed_actions: Vec<StatusTransitionInfo> = Vec::new();
+    let viewable = services::get_viewable_statuses(&user_role);
+    for from_status in &viewable {
+        let transitions = services::get_allowed_transitions(&user_role, from_status);
+        for to_status in transitions {
+            let action_name = services::get_action_name(from_status, &to_status);
+            allowed_actions.push(StatusTransitionInfo {
+                from_status: from_status.as_str().to_string(),
+                to_status: to_status.as_str().to_string(),
+                action_name,
+            });
+        }
+    }
+
+    Ok(Json(PermissionInfoResponse {
+        viewable_statuses,
+        allowed_actions,
+        can_create: services::can_create(&user_role),
+        can_batch_import: services::can_batch_import(&user_role),
+    }))
+}
+
 #[get("/statistics")]
 pub async fn statistics(
     db: &State<DbConn>,
@@ -308,16 +475,16 @@ pub async fn statistics(
 ) -> Result<Json<StatisticsResponse>, Status> {
     let user_role = user.role;
 
-    let (status_filter, params): (String, Vec<String>) = match user_role {
-        UserRole::Registrar => {
-            ("WHERE status = ?".to_string(), vec!["pending_correction".to_string()])
+    let viewable_statuses = services::get_viewable_statuses(&user_role);
+    let (status_filter, params): (String, Vec<String>) = if viewable_statuses.is_empty() {
+        ("WHERE 1 = 0".to_string(), vec![])
+    } else {
+        let placeholders: Vec<String> = viewable_statuses.iter().map(|_| "?".to_string()).collect();
+        let mut params = Vec::new();
+        for s in &viewable_statuses {
+            params.push(s.as_str().to_string());
         }
-        UserRole::Auditor => {
-            ("WHERE status IN (?, ?)".to_string(), vec!["under_review".to_string(), "pending_correction".to_string()])
-        }
-        UserRole::Reviewer => {
-            ("WHERE status IN (?, ?)".to_string(), vec!["under_review".to_string(), "completed".to_string()])
-        }
+        (format!("WHERE status IN ({})", placeholders.join(", ")), params)
     };
 
     let count_sql = format!("SELECT COUNT(*) FROM receivables {}", status_filter);

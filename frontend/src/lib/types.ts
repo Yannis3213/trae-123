@@ -110,6 +110,38 @@ export interface StatusUpdateRequest {
   correction_reason?: string;
 }
 
+export interface BatchStatusUpdateRequest {
+  ids: string[];
+  status: ReceivableStatus;
+  remark?: string;
+  correction_reason?: string;
+}
+
+export interface BatchStatusUpdateFailedItem {
+  id: string;
+  error: string;
+}
+
+export interface BatchStatusUpdateResponse {
+  success_count: number;
+  failed_count: number;
+  failed_items: BatchStatusUpdateFailedItem[];
+}
+
+export interface StatusTransitionInfo {
+  from_status: ReceivableStatus;
+  to_status: ReceivableStatus;
+  action_name: string;
+}
+
+export interface PermissionInfoResponse {
+  viewable_statuses: ReceivableStatus[];
+  allowed_actions: StatusTransitionInfo[];
+  can_create: boolean;
+  can_batch_import: boolean;
+  can_batch_update: boolean;
+}
+
 export interface BatchImportItem {
   receivable_no?: string;
   customer_name: string;

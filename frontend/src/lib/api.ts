@@ -6,6 +6,9 @@ import type {
   PaginatedResponse,
   StatisticsResponse,
   StatusUpdateRequest,
+  BatchStatusUpdateRequest,
+  BatchStatusUpdateResponse,
+  PermissionInfoResponse,
   BatchImport,
   BatchItem,
   BatchImportRequest,
@@ -134,6 +137,19 @@ export const receivablesApi = {
 
   statistics(): Promise<StatisticsResponse> {
     return request<StatisticsResponse>("/receivables/statistics");
+  },
+
+  batchUpdateStatus(
+    data: BatchStatusUpdateRequest
+  ): Promise<BatchStatusUpdateResponse> {
+    return request<BatchStatusUpdateResponse>("/receivables/batch-status", {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+  },
+
+  getPermissions(): Promise<PermissionInfoResponse> {
+    return request<PermissionInfoResponse>("/receivables/permissions");
   },
 };
 

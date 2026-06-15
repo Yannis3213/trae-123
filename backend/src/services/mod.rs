@@ -4,7 +4,7 @@ use jsonwebtoken::{encode, decode, Header, EncodingKey, DecodingKey, Validation}
 use serde::{Deserialize, Serialize};
 use chrono::{Utc, Duration};
 
-use crate::models::{User, UserRole};
+use crate::models::{User, UserRole, ReceivableStatus};
 
 const SECRET_KEY: &str = "supply-chain-finance-secret-key-2026";
 
@@ -58,37 +58,80 @@ pub fn extract_token(auth_header: &str) -> Option<String> {
     }
 }
 
-pub fn can_view_status(role: &UserRole, status: &str) -> bool {
+pub fn get_viewable_statuses(role: &UserRole) -> Vec<ReceivableStatus> {
     match role {
         UserRole::Registrar => {
-            status == "pending_correction"
+            vec![ReceivableStatus::PendingCorrection]
         }
         UserRole::Auditor => {
-            status == "under_review" || status == "pending_correction"
+            vec![ReceivableStatus::PendingCorrection, ReceivableStatus::UnderReview]
         }
         UserRole::Reviewer => {
-            status == "under_review" || status == "completed"
+            vec![ReceivableStatus::UnderReview, ReceivableStatus::Completed]
         }
     }
 }
 
-pub fn can_transition_status(role: &UserRole, from_status: &str, to_status: &str) -> bool {
-    match (role, from_status, to_status) {
-        (UserRole::Registrar, "pending_correction", "under_review") => true,
-        (UserRole::Auditor, "under_review", "pending_correction") => true,
-        (UserRole::Auditor, "under_review", "completed") => false,
-        (UserRole::Auditor, "under_review", "under_review") => true,
-        (UserRole::Reviewer, "under_review", "completed") => true,
-        (UserRole::Reviewer, "completed", "under_review") => false,
-        _ => false,
+pub fn can_view_status(role: &UserRole, status: &ReceivableStatus) -> bool {
+    get_viewable_statuses(role).contains(status)
+}
+
+pub fn get_allowed_transitions(role: &UserRole, from_status: &ReceivableStatus) -> Vec<ReceivableStatus> {
+    match (role, from_status) {
+        (UserRole::Registrar, ReceivableStatus::PendingCorrection) => {
+            vec![ReceivableStatus::UnderReview]
+        }
+        (UserRole::Auditor, ReceivableStatus::UnderReview) => {
+            vec![ReceivableStatus::PendingCorrection]
+        }
+        (UserRole::Reviewer, ReceivableStatus::UnderReview) => {
+            vec![ReceivableStatus::Completed]
+        }
+        _ => {
+            vec![]
+        }
     }
 }
 
-pub fn get_next_handler(to_status: &str) -> String {
-    match to_status {
-        "pending_correction" => "registrar".to_string(),
-        "under_review" => "auditor".to_string(),
-        "completed" => "reviewer".to_string(),
-        _ => "registrar".to_string(),
+pub fn can_transition_status(
+    role: &UserRole,
+    from_status: &ReceivableStatus,
+    to_status: &ReceivableStatus,
+) -> bool {
+    get_allowed_transitions(role, from_status).contains(to_status)
+}
+
+pub fn get_action_name(from_status: &ReceivableStatus, to_status: &ReceivableStatus) -> String {
+    match (from_status, to_status) {
+        (ReceivableStatus::PendingCorrection, ReceivableStatus::UnderReview) => {
+            "提交审核".to_string()
+        }
+        (ReceivableStatus::UnderReview, ReceivableStatus::PendingCorrection) => {
+            "退回补正".to_string()
+        }
+        (ReceivableStatus::UnderReview, ReceivableStatus::Completed) => {
+            "办结归档".to_string()
+        }
+        _ => "状态变更".to_string(),
     }
+}
+
+pub fn get_next_handler(to_status: &ReceivableStatus) -> String {
+    match to_status {
+        ReceivableStatus::PendingCorrection => "registrar".to_string(),
+        ReceivableStatus::UnderReview => "auditor".to_string(),
+        ReceivableStatus::Completed => "reviewer".to_string(),
+    }
+}
+
+pub fn can_create(role: &UserRole) -> bool {
+    matches!(role, UserRole::Registrar)
+}
+
+pub fn can_batch_import(role: &UserRole) -> bool {
+    matches!(role, UserRole::Registrar)
+}
+
+pub fn can_batch_update_status(role: &UserRole) -> bool {
+    matches!(role, UserRole::Registrar | UserRole::Auditor | UserRole::Reviewer)
 }
