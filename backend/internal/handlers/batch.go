@@ -128,9 +128,10 @@ func BatchImportOrders(c *fiber.Ctx) error {
 	seenOrderNos := make(map[string]int)
 
 	for idx, item := range req.Items {
+		orderNo := item.OrderNo
 		result := BatchImportResultItem{
 			RowIndex:     idx + 1,
-			OrderNo:      item.OrderNo,
+			OrderNo:      orderNo,
 			InstrumentNo: item.InstrumentNo,
 			Title:        item.Title,
 		}
@@ -148,7 +149,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			result.ErrorMessage = "仪器编号和标题不能为空"
 			result.ConflictReason = "必填字段缺失"
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, false, "仪器编号和标题不能为空",
+			createImportItem(batchImport.ID, idx+1, item, orderNo, false, "仪器编号和标题不能为空",
 				false, false, false, false, isOverdue, "必填字段缺失", "", nil, nil)
 			continue
 		}
@@ -163,12 +164,10 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			result.ErrorMessage = fmt.Sprintf("仪器不存在: %s", item.InstrumentNo)
 			result.ConflictReason = "仪器不存在"
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+			createImportItem(batchImport.ID, idx+1, item, orderNo, false, result.ErrorMessage,
 				false, false, false, true, isOverdue, "仪器不存在", "", nil, nil)
 			continue
 		}
-
-		orderNo := item.OrderNo
 
 		if orderNo != "" {
 			if prevIdx, exists := seenOrderNos[orderNo]; exists {
@@ -182,7 +181,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.ErrorMessage = fmt.Sprintf("批次内重复单号，与第 %d 行相同", prevIdx)
 				result.ConflictReason = fmt.Sprintf("批次内与第%d行重复", prevIdx)
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+				createImportItem(batchImport.ID, idx+1, item, orderNo, false, result.ErrorMessage,
 					false, false, true, true, isOverdue,
 					fmt.Sprintf("批次内与第%d行重复", prevIdx), "", &instr.ID, nil)
 				continue
@@ -207,7 +206,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.ErrorMessage = fmt.Sprintf("维护单编号已存在: %s", orderNo)
 				result.ConflictReason = "编号重复(未开启覆盖)"
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+				createImportItem(batchImport.ID, idx+1, item, orderNo, false, result.ErrorMessage,
 					false, false, true, true, isOverdue, "编号重复(未开启覆盖)",
 					"", &instr.ID, &existingOrder.ID)
 				database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_duplicate",
@@ -224,7 +223,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.ErrorMessage = "已关闭的维护单不能覆盖"
 				result.ConflictReason = "状态冲突(已关闭不可覆盖)"
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+				createImportItem(batchImport.ID, idx+1, item, orderNo, false, result.ErrorMessage,
 					false, false, false, true, isOverdue, "状态冲突(已关闭不可覆盖)",
 					"", &instr.ID, &existingOrder.ID)
 				database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_conflict",
@@ -267,7 +266,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.DiffSummary = diffSummary
 				result.ErrorMessage = fmt.Sprintf("更新失败: %v", err)
 				results = append(results, result)
-				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+				createImportItem(batchImport.ID, idx+1, item, orderNo, false, result.ErrorMessage,
 					false, false, false, false, isOverdue, "", diffSummary, &instr.ID, &existingOrder.ID)
 				continue
 			}
@@ -280,11 +279,11 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			result.OrderID = existingOrder.ID
 			result.DiffSummary = diffSummary
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, true, "",
+			createImportItem(batchImport.ID, idx+1, item, orderNo, true, "",
 				false, true, false, false, isOverdue, "", diffSummary, &instr.ID, &existingOrder.ID)
 
 			database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_update",
-				fmt.Sprintf("批次 %s 覆盖更新维护单，变更: %s", batchNo, diffSummary), c.IP(), false, "")
+				fmt.Sprintf("批次[%s]覆盖更新维护单[%s]，变更: %s", batchNo, orderNo, diffSummary), c.IP(), false, "")
 			continue
 		}
 
@@ -320,7 +319,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			result.DiffSummary = "新创建失败"
 			result.ErrorMessage = fmt.Sprintf("创建失败: %v", err)
 			results = append(results, result)
-			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
+			createImportItem(batchImport.ID, idx+1, item, orderNo, false, result.ErrorMessage,
 				false, false, false, false, isOverdue, "", "新创建失败", &instr.ID, nil)
 			continue
 		}
@@ -333,11 +332,11 @@ func BatchImportOrders(c *fiber.Ctx) error {
 		result.OrderID = order.ID
 		result.DiffSummary = "新创建"
 		results = append(results, result)
-		createImportItem(batchImport.ID, idx+1, item, true, "",
+		createImportItem(batchImport.ID, idx+1, item, orderNo, true, "",
 			true, false, false, false, isOverdue, "", "新创建", &instr.ID, &order.ID)
 
 		database.CreateAuditLog(order.ID, userCtx.UserID, "batch_import_create",
-			fmt.Sprintf("批次 %s 导入创建维护单", batchNo), c.IP(), false, "")
+			fmt.Sprintf("批次[%s]导入创建维护单[%s]，仪器[%s]", batchNo, orderNo, instr.InstrumentNo), c.IP(), false, "")
 	}
 
 	batchImport.SuccessCount = successCount
@@ -377,13 +376,13 @@ func generateOrderNoFromBatch(batchNo string, rowIndex int) string {
 	return fmt.Sprintf("MO-%s-%06d-%03d", time.Now().Format("20060102"), time.Now().Unix()%1000000, rowIndex)
 }
 
-func createImportItem(batchID string, rowIdx int, item BatchImportItem, isSuccess bool, errMsg string,
+func createImportItem(batchID string, rowIdx int, item BatchImportItem, orderNo string, isSuccess bool, errMsg string,
 	isNew bool, isOverwrite bool, isDuplicate bool, isConflict bool, isOverdue bool,
 	conflictReason string, diffSummary string, instrumentID *string, orderID *string) {
 	importItem := &models.ImportItem{
 		BatchImportID:  batchID,
 		RowIndex:       rowIdx,
-		OrderNo:        item.OrderNo,
+		OrderNo:        orderNo,
 		InstrumentNo:   item.InstrumentNo,
 		InstrumentID:   instrumentID,
 		Title:          item.Title,
@@ -533,6 +532,9 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 			result.ErrorMessage = "维护单不存在"
 			result.IsRetryable = false
 			results = append(results, result)
+			database.CreateAuditLog(item.OrderID, userCtx.UserID, "batch_order_not_found",
+				fmt.Sprintf("批量处理失败: 维护单不存在或已删除，操作: %s", req.Action),
+				c.IP(), true, "not_found")
 			continue
 		}
 
@@ -552,7 +554,7 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 
 		switch req.Action {
 		case "submit":
-			err := processSubmit(&order, req.Phase, req.Remark, userCtx.UserID, c.IP())
+			err := processSubmit(&order, req.Phase, req.Remark, userCtx.UserID, c.IP(), userCtx.Role)
 			if err != nil {
 				failedCount++
 				result.IsSuccess = false
@@ -572,6 +574,8 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 				result.ErrorMessage = "退回原因不能为空"
 				result.IsRetryable = true
 				results = append(results, result)
+				database.CreateAuditLog(order.ID, userCtx.UserID, "batch_return_missing_reason",
+					"批量退回失败: 退回原因不能为空(可重试)", c.IP(), true, "missing_reason_retryable")
 				continue
 			}
 			err := processReturn(&order, req.Phase, req.ReturnReason, userCtx.UserID, c.IP(), userCtx.Role)
@@ -594,6 +598,9 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 				result.ErrorMessage = "无权派发"
 				result.IsRetryable = false
 				results = append(results, result)
+				database.CreateAuditLog(order.ID, userCtx.UserID, "batch_assign_unauthorized",
+					fmt.Sprintf("批量派发失败: 角色[%s]无权派发", userCtx.Role),
+					c.IP(), true, "unauthorized_assign")
 				continue
 			}
 			if order.Status != models.StatusPendingAssignment {
@@ -602,6 +609,9 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 				result.ErrorMessage = "只能派发待派发状态的维护单"
 				result.IsRetryable = false
 				results = append(results, result)
+				database.CreateAuditLog(order.ID, userCtx.UserID, "batch_assign_invalid_status",
+					fmt.Sprintf("批量派发失败: 状态为 %s，只能派发待派发状态", order.Status),
+					c.IP(), true, "invalid_status")
 				continue
 			}
 			order.Status = models.StatusInProgress
@@ -613,7 +623,7 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 			database.CreateProcessingRecord(order.ID, models.PhaseInstrumentMaintenance, "assign",
 				userCtx.UserID, models.StatusPendingAssignment, models.StatusInProgress, req.Remark)
 			database.CreateAuditLog(order.ID, userCtx.UserID, "batch_assign",
-				"批量派发", c.IP(), false, "")
+				fmt.Sprintf("批量派发，从待派发→处理中，处理人: %s，备注: %s", userCtx.UserID, req.Remark), c.IP(), false, "")
 
 			successCount++
 			result.IsSuccess = true
@@ -625,11 +635,15 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 			result.ErrorMessage = "不支持的操作类型"
 			result.IsRetryable = false
 			results = append(results, result)
+			database.CreateAuditLog(order.ID, userCtx.UserID, "batch_invalid_action",
+				fmt.Sprintf("批量处理失败: 不支持的操作类型 %s", req.Action),
+				c.IP(), true, "invalid_action")
 		}
 	}
 
 	database.CreateAuditLog("", userCtx.UserID, "batch_process_complete",
-		fmt.Sprintf("批量%s完成，共 %d 条，成功 %d，失败 %d", req.Action, len(req.Items), successCount, failedCount),
+		fmt.Sprintf("批量%s完成，共 %d 条，成功 %d，失败 %d，阶段: %s，操作人: %s，角色: %s，备注: %s",
+			req.Action, len(req.Items), successCount, failedCount, req.Phase, userCtx.UserID, userCtx.Role, req.Remark),
 		c.IP(), false, "")
 
 	return c.JSON(BatchProcessResponse{
@@ -640,16 +654,36 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 	})
 }
 
-func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase, remark string, userID string, ip string) error {
+func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase, remark string, userID string, ip string, userRole string) error {
 	fromStatus := order.Status
 	var toStatus models.OrderStatus
 	var nextPhase models.MaintenancePhase
 	var action string
 
+	if order.Status == models.StatusClosed {
+		database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_status",
+			fmt.Sprintf("状态错误: 已关闭的维护单不能提交 (当前状态: %s)", order.Status), ip, true, "invalid_status")
+		return fmt.Errorf("已关闭的维护单不能提交")
+	}
+
 	switch phase {
 	case models.PhaseInstrumentMaintenance:
+		if userRole != string(models.RoleSampler) && userRole != string(models.RoleAdmin) {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_unauthorized",
+				fmt.Sprintf("角色[%s]无权提交仪器维护阶段", userRole), ip, true, "unauthorized_submit")
+			return fmt.Errorf("您无权提交仪器维护阶段")
+		}
+
 		if order.CurrentPhase != models.PhaseInstrumentMaintenance && order.Status != models.StatusReturned {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_phase",
+				fmt.Sprintf("阶段错误: 当前阶段是 %s，不是仪器维护阶段", order.CurrentPhase), ip, true, "invalid_phase")
 			return fmt.Errorf("当前阶段不是仪器维护阶段")
+		}
+
+		if order.AssigneeID != nil && *order.AssigneeID != userID && userRole != string(models.RoleAdmin) {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_not_assignee",
+				fmt.Sprintf("处理人不一致: 当前处理人 %s，操作人 %s", *order.AssigneeID, userID), ip, true, "not_assignee")
+			return fmt.Errorf("您不是当前处理人，无权提交")
 		}
 
 		var attachCount int64
@@ -658,7 +692,7 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 			Count(&attachCount)
 		if attachCount == 0 {
 			database.CreateAuditLog(order.ID, userID, "batch_submit_missing_evidence",
-				"仪器维护阶段缺少维护记录附件", ip, true, "missing_evidence")
+				fmt.Sprintf("仪器维护阶段缺少维护记录附件(可重试)，当前处理人: %s", order.AssigneeID), ip, true, "missing_evidence_retryable")
 			return fmt.Errorf("缺少维护记录附件")
 		}
 
@@ -680,8 +714,28 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 		})
 
 	case models.PhaseCalibrationVerify:
+		if userRole != string(models.RoleInspectionSupervisor) && userRole != string(models.RoleAdmin) {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_unauthorized",
+				fmt.Sprintf("角色[%s]无权提交校准确认阶段", userRole), ip, true, "unauthorized_submit")
+			return fmt.Errorf("您无权提交校准确认阶段")
+		}
+
 		if order.CurrentPhase != models.PhaseCalibrationVerify {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_phase",
+				fmt.Sprintf("阶段错误: 当前阶段是 %s，不是校准确认阶段", order.CurrentPhase), ip, true, "invalid_phase")
 			return fmt.Errorf("当前阶段不是校准确认阶段")
+		}
+
+		if order.Status != models.StatusInProgress {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_status",
+				fmt.Sprintf("状态错误: 状态为 %s，需要处理中才能提交", order.Status), ip, true, "invalid_status")
+			return fmt.Errorf("只有处理中状态的维护单才能提交校准确认")
+		}
+
+		if order.AssigneeID != nil && *order.AssigneeID != userID && userRole != string(models.RoleAdmin) {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_not_assignee",
+				fmt.Sprintf("处理人不一致: 当前处理人 %s，操作人 %s", *order.AssigneeID, userID), ip, true, "not_assignee")
+			return fmt.Errorf("您不是当前处理人，无权提交")
 		}
 
 		var attachCount int64
@@ -690,7 +744,7 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 			Count(&attachCount)
 		if attachCount == 0 {
 			database.CreateAuditLog(order.ID, userID, "batch_submit_missing_evidence",
-				"校准确认阶段缺少校准证书附件", ip, true, "missing_evidence")
+				fmt.Sprintf("校准确认阶段缺少校准证书附件(可重试)，当前处理人: %s", order.AssigneeID), ip, true, "missing_evidence_retryable")
 			return fmt.Errorf("缺少校准证书附件")
 		}
 
@@ -711,8 +765,28 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 		})
 
 	case models.PhaseDecommissionRelease:
+		if userRole != string(models.RoleProjectManager) && userRole != string(models.RoleAdmin) {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_unauthorized",
+				fmt.Sprintf("角色[%s]无权提交停用解除阶段", userRole), ip, true, "unauthorized_submit")
+			return fmt.Errorf("您无权提交停用解除阶段")
+		}
+
 		if order.CurrentPhase != models.PhaseDecommissionRelease {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_phase",
+				fmt.Sprintf("阶段错误: 当前阶段是 %s，不是停用解除阶段", order.CurrentPhase), ip, true, "invalid_phase")
 			return fmt.Errorf("当前阶段不是停用解除阶段")
+		}
+
+		if order.Status != models.StatusUnderReview {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_status",
+				fmt.Sprintf("状态错误: 状态为 %s，需要复核中才能关闭", order.Status), ip, true, "invalid_status")
+			return fmt.Errorf("只有复核中状态的维护单才能关闭")
+		}
+
+		if order.AssigneeID != nil && *order.AssigneeID != userID && userRole != string(models.RoleAdmin) {
+			database.CreateAuditLog(order.ID, userID, "batch_submit_not_assignee",
+				fmt.Sprintf("处理人不一致: 当前处理人 %s，操作人 %s", *order.AssigneeID, userID), ip, true, "not_assignee")
+			return fmt.Errorf("您不是当前处理人，无权关闭")
 		}
 
 		var attachCount int64
@@ -721,7 +795,7 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 			Count(&attachCount)
 		if attachCount == 0 {
 			database.CreateAuditLog(order.ID, userID, "batch_submit_missing_evidence",
-				"停用解除阶段缺少最终验收证据", ip, true, "missing_evidence")
+				fmt.Sprintf("停用解除阶段缺少最终验收证据(可重试)，当前处理人: %s", order.AssigneeID), ip, true, "missing_evidence_retryable")
 			return fmt.Errorf("缺少最终验收证据")
 		}
 
@@ -738,10 +812,12 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 		})
 		database.CreateProcessingRecord(order.ID, phase, action, userID, fromStatus, toStatus, remark)
 		database.CreateAuditLog(order.ID, userID, "batch_"+action,
-			fmt.Sprintf("批量提交阶段 %s", phase), ip, false, "")
+			fmt.Sprintf("批量提交关闭维护单，阶段: %s，备注: %s", phase, remark), ip, false, "")
 		return nil
 
 	default:
+		database.CreateAuditLog(order.ID, userID, "batch_submit_invalid_phase",
+			fmt.Sprintf("无效的阶段: %s", phase), ip, true, "invalid_phase")
 		return fmt.Errorf("无效的阶段")
 	}
 
@@ -752,17 +828,27 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 
 	database.CreateProcessingRecord(order.ID, phase, action, userID, fromStatus, toStatus, remark)
 	database.CreateAuditLog(order.ID, userID, "batch_"+action,
-		fmt.Sprintf("批量提交阶段 %s", phase), ip, false, "")
+		fmt.Sprintf("批量提交阶段 %s → %s，备注: %s", phase, nextPhase, remark), ip, false, "")
 
 	return nil
 }
 
 func processReturn(order *models.MaintenanceOrder, phase models.MaintenancePhase, returnReason string, userID string, ip string, userRole string) error {
 	if order.Status == models.StatusClosed {
+		database.CreateAuditLog(order.ID, userID, "batch_return_invalid_status",
+			fmt.Sprintf("状态错误: 已关闭的维护单不能退回", ), ip, true, "invalid_status")
 		return fmt.Errorf("已关闭的维护单不能退回")
 	}
 	if order.Status == models.StatusReturned {
+		database.CreateAuditLog(order.ID, userID, "batch_return_invalid_status",
+			fmt.Sprintf("状态错误: 维护单已处于退回状态"), ip, true, "invalid_status")
 		return fmt.Errorf("维护单已处于退回状态")
+	}
+
+	if order.AssigneeID != nil && *order.AssigneeID != userID && userRole != string(models.RoleAdmin) {
+		database.CreateAuditLog(order.ID, userID, "batch_return_not_assignee",
+			fmt.Sprintf("处理人不一致: 当前处理人 %s，操作人 %s", *order.AssigneeID, userID), ip, true, "not_assignee")
+		return fmt.Errorf("您不是当前处理人，无权退回")
 	}
 
 	canReturn := false
@@ -780,7 +866,7 @@ func processReturn(order *models.MaintenanceOrder, phase models.MaintenancePhase
 
 	if !canReturn {
 		database.CreateAuditLog(order.ID, userID, "batch_return_unauthorized",
-			"无权退回维护单", ip, true, "unauthorized_return")
+			fmt.Sprintf("角色[%s]无权退回维护单，当前阶段: %s，状态: %s", userRole, order.CurrentPhase, order.Status), ip, true, "unauthorized_return")
 		return fmt.Errorf("您无权退回此维护单")
 	}
 
@@ -817,7 +903,18 @@ func isRetryableError(errMsg string) bool {
 		"版本冲突",
 		"缺少",
 		"退回原因不能为空",
+		"您不是当前处理人",
+	}
+	nonRetryableErrors := []string{
 		"无权",
+		"不存在",
+		"已关闭",
+		"不支持",
+	}
+	for _, e := range nonRetryableErrors {
+		if strings.Contains(errMsg, e) {
+			return false
+		}
 	}
 	for _, e := range retryableErrors {
 		if strings.Contains(errMsg, e) {

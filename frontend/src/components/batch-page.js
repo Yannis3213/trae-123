@@ -406,9 +406,9 @@ export class BatchPage extends LitElement {
     return {
       file_name: '第一批离线台账_仪器维护记录.xlsx',
       source: 'offline_ledger',
-      batch_no: `BATCH-OFFLINE-A-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`,
+      batch_no: `BATCH-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-OFFA`,
       overwrite: false,
-      remark: '第一批离线台账导入 - 2024年Q4仪器维护计划',
+      remark: '第一批离线台账导入 - 2024年Q4仪器维护计划（5条正常数据）',
       items: [
         {
           order_no: '',
@@ -475,9 +475,9 @@ export class BatchPage extends LitElement {
     return {
       file_name: '第二批离线台账_异常场景测试.xlsx',
       source: 'offline_ledger',
-      batch_no: `BATCH-OFFLINE-B-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`,
+      batch_no: `BATCH-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-OFFB`,
       overwrite: false,
-      remark: '第二批离线台账导入 - 包含重复单号、不存在仪器、冲突等异常测试场景',
+      remark: '第二批离线台账导入 - 包含重复单号、不存在仪器、冲突等异常测试场景（6条数据）',
       items: [
         {
           order_no: '',
