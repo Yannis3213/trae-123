@@ -119,6 +119,26 @@ const useStore = create((set, get) => ({
     set({ stats: data });
   },
 
+  updateEvidence: async (appId, evidenceType, data) => {
+    const selectedApp = get().selectedApp;
+    const version = selectedApp && selectedApp.id === appId ? selectedApp.version : undefined;
+    await api.updateEvidence(appId, evidenceType, data, version);
+    const detail = await api.getApplication(appId);
+    if (selectedApp && selectedApp.id === appId) {
+      set({ selectedApp: detail });
+    }
+    set((state) => ({
+      applications: state.applications.map((a) =>
+        a.id === appId
+          ? { ...a, version: detail.version, status: detail.status, alert_type: detail.alert_type, abnormal_reason: detail.abnormal_reason }
+          : a
+      ),
+    }));
+    get().fetchStats();
+    get().fetchAlerts();
+    return detail;
+  },
+
   setFilter: (key, value) => {
     set((state) => ({
       filters: { ...state.filters, [key]: value },

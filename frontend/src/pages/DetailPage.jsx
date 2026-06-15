@@ -55,7 +55,7 @@ function getActions(role, status) {
 }
 
 export default function DetailPage({ id }) {
-  const { currentUser, selectedApp, fetchApplication, updateStatus, uploadAttachment } = useStore();
+  const { currentUser, selectedApp, fetchApplication, updateStatus, uploadAttachment, updateEvidence } = useStore();
   const [activeTab, setActiveTab] = useState('loan');
   const [abnormalReason, setAbnormalReason] = useState('');
   const [showReasonInput, setShowReasonInput] = useState(false);
@@ -133,9 +133,8 @@ export default function DetailPage({ id }) {
     setLoading(true);
     setErrMsg('');
     try {
-      const updated = await api.updateEvidence(app.id, activeTab, evidence);
-      setEvidence(updated);
-      fetchApplication(app.id);
+      await updateEvidence(app.id, activeTab, evidence);
+      setEvidence(null);
     } catch (err) {
       setErrMsg(err.message || '保存失败');
     }

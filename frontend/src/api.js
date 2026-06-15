@@ -71,10 +71,12 @@ export async function getEvidence(appId, evidenceType) {
   return request(`/applications/${appId}/evidence/${evidenceType}`);
 }
 
-export async function updateEvidence(appId, evidenceType, data) {
+export async function updateEvidence(appId, evidenceType, data, version) {
+  const payload = { ...data };
+  if (version !== undefined) payload.version = version;
   return request(`/applications/${appId}/evidence/${evidenceType}`, {
     method: 'PUT',
-    body: JSON.stringify(data),
+    body: JSON.stringify(payload),
   });
 }
 

@@ -587,10 +587,10 @@ router.post('/:id/attachments', (ctx) => {
         }
     } else if (app.status === 'pending_review') {
         if (user.role === 'manager') {
-            const isCreator = db.prepare(
-                "SELECT id FROM process_records WHERE application_id = ? AND operator_role = 'manager' AND action = '提交申请' LIMIT 1"
+            const creator = db.prepare(
+                "SELECT operator FROM process_records WHERE application_id = ? AND operator_role = 'manager' AND action = '提交申请' LIMIT 1"
             ).get(appId);
-            if (!isCreator) {
+            if (!creator || creator.operator !== user.display_name) {
                 ctx.status = 403;
                 ctx.body = { error: '仅进件提交人可在此阶段上传附件' };
                 return;
