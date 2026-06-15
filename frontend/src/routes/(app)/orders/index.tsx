@@ -86,6 +86,18 @@ export default component$(() => {
   const executeBatch = $(async () => {
     if (selectedIds.value.length === 0) return;
 
+    const hasAnomaly = orders.value.some(
+      (o) => selectedIds.value.includes(o.id) && isAnomalyOrder(o)
+    );
+    if (
+      batchTargetStatus.value === "复核中" &&
+      hasAnomaly &&
+      !batchAnomalyReason.value.trim()
+    ) {
+      alert("选中的单据中包含异常单据，必须填写异常原因");
+      return;
+    }
+
     const versionMap: Record<string, number> = {};
     selectedIds.value.forEach((id) => {
       const order = orders.value.find((o) => o.id === id);
@@ -230,7 +242,13 @@ export default component$(() => {
           {bulkActions.map((status) => (
             <button
               key={status}
-              class={`btn ${status === "待补正" ? "btn-warning" : "btn-success"}`}
+              class={`btn ${
+                status === "待补正"
+                  ? "btn-warning"
+                  : status === "办结"
+                    ? "btn-success"
+                    : "btn-primary"
+              }`}
               onClick$={() => openBatchModal(status)}
             >
                 批量{status === "待补正" ? "退回补正" : `推进到${status}`}

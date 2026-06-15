@@ -297,6 +297,10 @@ def is_overdue(order: InspectionOrder) -> bool:
 def _check_required_evidence(
     db: Session, order: InspectionOrder, target_status: str
 ) -> Optional[str]:
+    status_order = {"待补正": 1, "复核中": 2, "办结": 3}
+    if status_order.get(target_status, 0) <= status_order.get(order.status, 99):
+        return None
+
     attachments = (
         db.query(Attachment).filter(Attachment.order_id == order.id).all()
     )
