@@ -31,6 +31,8 @@ const EXCEPTION_ICONS: Record<string, typeof AlertTriangle> = {
   missing_material: FileX,
   conflict: AlertTriangle,
   overdue: Clock,
+  returned: FileX,
+  recheck_failed: AlertTriangle,
 };
 
 export default function FormList() {

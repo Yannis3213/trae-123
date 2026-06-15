@@ -479,6 +479,41 @@ func (r *Repository) SeedData() error {
 		},
 		{
 			form: model.PestForm{
+				ID: uuid.New().String(), Title: "葡萄霜霉病-复查未通过待补正", Location: "西片区葡萄园C",
+				PestType: "disease", Description: "葡萄霜霉病防治后复查未通过，虫口密度仍偏高", Severity: "high",
+				Status: "verify_failed", CurrentSection: "recheck", IsOverdue: false, OverdueDays: 0,
+				HasException: true, ExceptionType: strPtr("recheck_failed"), CreatedBy: userIDs["registrar"],
+				CreatedAt: now, UpdatedAt: now, Deadline: "2025-04-30",
+			},
+			report: model.ReportSection{
+				ID: uuid.New().String(), FormID: "", ReporterName: "田间管理员小王",
+				ReportTime: now, FieldNotes: "葡萄霜霉病严重发生，叶片背面白色霉层明显",
+			},
+			treatment: &model.TreatmentSection{
+				ID: uuid.New().String(), FormID: "", AdvisorName: "农技员李老师",
+				AdviceTime: now, TreatmentAdvice: "建议使用甲霜灵锰锌或烯酰吗啉防治，7天后再喷一次",
+			},
+			recheck: &model.RecheckSection{
+				ID: uuid.New().String(), FormID: "", RecheckerName: "田间管理员小王",
+				RecheckTime: now, RecheckResult: "二次施药后病叶率仍达25%，防治效果不达标", IsPassed: false,
+			},
+			timelines: []model.TimelineEvent{
+				{ID: uuid.New().String(), FormID: "", Action: "create", FromStatus: "", ToStatus: "pending_verify",
+					Operator: "登记员小王", OperatorRole: "registrar", Comment: "[病虫害上报段] 提交病害报告", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[病虫害上报段] 通过", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "pending_verify",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[处置建议段] 通过", CreatedAt: now},
+				{ID: uuid.New().String(), FormID: "", Action: "approve", FromStatus: "pending_verify", ToStatus: "verify_failed",
+					Operator: "审核员李老师", OperatorRole: "reviewer", Comment: "[复查登记段] 复查未通过，核验失败", CreatedAt: now},
+			},
+			exceptions: []model.ExceptionRecord{
+				{ID: uuid.New().String(), FormID: "", ExceptionType: "recheck_failed",
+					Reason: "复查未通过：二次施药后病叶率仍达25%，需调整防治方案后重新复查", Operator: "审核员李老师", CreatedAt: now},
+			},
+		},
+		{
+			form: model.PestForm{
 				ID: uuid.New().String(), Title: "柑橘园锈壁虱-已完成归档", Location: "南片区柑橘园",
 				PestType: "insect", Description: "柑橘锈壁虱危害，果实出现黑皮果", Severity: "medium",
 				Status: "archived", CurrentSection: "recheck", IsOverdue: false, OverdueDays: 0,

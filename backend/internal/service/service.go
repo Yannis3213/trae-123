@@ -223,10 +223,14 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 		defer tx.Rollback()
 
 		var newStatus, newSection string
+		var newHasException bool
+		var newExceptionType *string
 		switch form.CurrentSection {
 		case "report":
 			newStatus = "pending_verify"
 			newSection = "treatment"
+			newHasException = form.HasException
+			newExceptionType = form.ExceptionType
 			if req.AdvisorName != "" && req.TreatmentAdvice != "" {
 				treatment := &model.TreatmentSection{
 					ID: uuid.New().String(), FormID: formID, AdvisorName: req.AdvisorName,
@@ -237,13 +241,11 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 				}
 			}
 		case "treatment":
-			newStatus = "pending_verify"
-			newSection = "recheck"
+			isPassed := true
+			if req.IsPassed != nil {
+				isPassed = *req.IsPassed
+			}
 			if req.RecheckerName != "" && req.RecheckResult != "" {
-				isPassed := true
-				if req.IsPassed != nil {
-					isPassed = *req.IsPassed
-				}
 				recheck := &model.RecheckSection{
 					ID: uuid.New().String(), FormID: formID, RecheckerName: req.RecheckerName,
 					RecheckTime: now, RecheckResult: req.RecheckResult, IsPassed: isPassed,
@@ -252,14 +254,23 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 					return fmt.Errorf("创建复查记录失败: %w", err)
 				}
 			}
+			if isPassed {
+				newStatus = "pending_verify"
+				newSection = "recheck"
+				newHasException = form.HasException
+				newExceptionType = form.ExceptionType
+			} else {
+				newStatus = "verify_failed"
+				newSection = form.CurrentSection
+				newHasException = true
+				newExceptionType = strPtr("recheck_failed")
+			}
 		case "recheck":
-			newStatus = "verify_complete"
-			newSection = "recheck"
+			isPassed := true
+			if req.IsPassed != nil {
+				isPassed = *req.IsPassed
+			}
 			if req.RecheckerName != "" && req.RecheckResult != "" {
-				isPassed := true
-				if req.IsPassed != nil {
-					isPassed = *req.IsPassed
-				}
 				recheck := &model.RecheckSection{
 					ID: uuid.New().String(), FormID: formID, RecheckerName: req.RecheckerName,
 					RecheckTime: now, RecheckResult: req.RecheckResult, IsPassed: isPassed,
@@ -267,23 +278,50 @@ func (s *Service) AdvanceForm(formID string, req *model.AdvanceRequest, userID, 
 				if err := s.Repo.CreateRecheckSection(tx, recheck); err != nil {
 					return fmt.Errorf("创建复查记录失败: %w", err)
 				}
+			}
+			if isPassed {
+				newStatus = "verify_complete"
+				newSection = "recheck"
+				newHasException = form.HasException
+				newExceptionType = form.ExceptionType
+			} else {
+				newStatus = "verify_failed"
+				newSection = form.CurrentSection
+				newHasException = true
+				newExceptionType = strPtr("recheck_failed")
 			}
 		default:
 			return fmt.Errorf("未知的处理段落: %s", form.CurrentSection)
 		}
 
-		if err := s.Repo.UpdateFormStatus(tx, formID, newStatus, newSection, form.HasException, form.ExceptionType); err != nil {
+		if err := s.Repo.UpdateFormStatus(tx, formID, newStatus, newSection, newHasException, newExceptionType); err != nil {
 			return fmt.Errorf("更新表单状态失败: %w", err)
 		}
 
+		var timelineComment string
+		if newStatus == "verify_failed" {
+			timelineComment = fmt.Sprintf("[%s段] 复查未通过，核验失败。%s", sectionLabel(form.CurrentSection), req.Comment)
+		} else {
+			timelineComment = fmt.Sprintf("[%s段] 通过审核。%s", sectionLabel(form.CurrentSection), req.Comment)
+		}
 		timeline := &model.TimelineEvent{
 			ID: uuid.New().String(), FormID: formID, Action: "approve",
 			FromStatus: form.Status, ToStatus: newStatus,
 			Operator: userName, OperatorRole: role,
-			Comment: fmt.Sprintf("[%s段] 通过审核。%s", sectionLabel(form.CurrentSection), req.Comment), CreatedAt: now,
+			Comment: timelineComment, CreatedAt: now,
 		}
 		if err := s.Repo.CreateTimelineEvent(tx, timeline); err != nil {
 			return fmt.Errorf("创建时间线失败: %w", err)
+		}
+
+		if newStatus == "verify_failed" {
+			exception := &model.ExceptionRecord{
+				ID: uuid.New().String(), FormID: formID, ExceptionType: "recheck_failed",
+				Reason: fmt.Sprintf("复查未通过: %s", req.Comment), Operator: userName, CreatedAt: now,
+			}
+			if err := s.Repo.CreateExceptionRecord(tx, exception); err != nil {
+				return fmt.Errorf("创建异常记录失败: %w", err)
+			}
 		}
 
 		return tx.Commit()

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { X, AlertTriangle } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Section } from '../lib/types';
 import { SECTION_LABELS } from '../lib/types';
@@ -24,19 +24,41 @@ export default function AdvanceFormDialog({ formId, currentSection, onClose, onS
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const nextSection =
-    currentSection === 'report'
-      ? 'treatment'
-      : currentSection === 'treatment'
-      ? 'recheck'
-      : 'recheck';
-
   const showTreatmentFields = currentSection === 'report' && action === 'approve';
   const showRecheckFields = (currentSection === 'treatment' || currentSection === 'recheck') && action === 'approve';
 
   const handleSubmit = async () => {
-    setLoading(true);
     setError('');
+
+    if (action === 'approve') {
+      if (showTreatmentFields && !treatmentAdvice.trim()) {
+        setError('处置建议为必填项，请填写后再提交');
+        return;
+      }
+      if (showTreatmentFields && !advisorName.trim()) {
+        setError('农技员姓名为必填项');
+        return;
+      }
+      if (showRecheckFields && !recheckResult.trim()) {
+        setError('复查结果为必填项，请填写后再提交');
+        return;
+      }
+      if (showRecheckFields && !recheckerName.trim()) {
+        setError('复查人姓名为必填项');
+        return;
+      }
+    }
+
+    if (action === 'reject' && !comment.trim()) {
+      setError('驳回时必须填写备注说明原因');
+      return;
+    }
+    if (action === 'return' && !comment.trim()) {
+      setError('退回时必须填写退回原因');
+      return;
+    }
+
+    setLoading(true);
     try {
       const data: any = { action, comment };
       if (showTreatmentFields) {
@@ -102,7 +124,7 @@ export default function AdvanceFormDialog({ formId, currentSection, onClose, onS
           {showTreatmentFields && (
             <>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">农技员姓名</label>
+                <label className="block text-sm font-medium text-text-secondary mb-1">农技员姓名 *</label>
                 <input value={advisorName} onChange={e => setAdvisorName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none" placeholder="农技员姓名" />
               </div>
               <div>
@@ -115,7 +137,7 @@ export default function AdvanceFormDialog({ formId, currentSection, onClose, onS
           {showRecheckFields && (
             <>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">复查人姓名</label>
+                <label className="block text-sm font-medium text-text-secondary mb-1">复查人姓名 *</label>
                 <input value={recheckerName} onChange={e => setRecheckerName(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none" placeholder="复查人姓名" />
               </div>
               <div>
@@ -124,21 +146,34 @@ export default function AdvanceFormDialog({ formId, currentSection, onClose, onS
               </div>
               <div className="flex items-center gap-2">
                 <input type="checkbox" id="isPassed" checked={isPassed} onChange={e => setIsPassed(e.target.checked)} className="rounded border-gray-300" />
-                <label htmlFor="isPassed" className="text-sm text-text-secondary">复查通过（不通过则核验失败）</label>
+                <label htmlFor="isPassed" className="text-sm text-text-secondary">复查通过</label>
               </div>
+              {!isPassed && (
+                <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start gap-2">
+                  <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-medium text-red-800">复查未通过将导致核验失败</p>
+                    <p className="text-xs text-red-600 mt-1">该处理单将进入核验失败状态，需要登记员补正后重新提交审核</p>
+                  </div>
+                </div>
+              )}
             </>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-text-secondary mb-1">备注</label>
-            <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none resize-none" placeholder="可选备注" />
+            <label className="block text-sm font-medium text-text-secondary mb-1">备注 {action !== 'approve' ? '*' : ''}</label>
+            <textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none resize-none" placeholder={action !== 'approve' ? '必填：请说明原因' : '可选备注'} />
           </div>
         </div>
 
         <div className="px-6 py-4 border-t flex justify-end gap-3">
           <button onClick={onClose} className="px-4 py-2 text-text-secondary hover:text-text-primary transition-colors">取消</button>
-          <button onClick={handleSubmit} disabled={loading} className="px-6 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg font-medium transition-colors disabled:opacity-50">
-            {loading ? '提交中...' : '确认'}
+          <button onClick={handleSubmit} disabled={loading} className={`px-6 py-2 text-white rounded-lg font-medium transition-colors disabled:opacity-50 ${
+            action === 'approve' ? 'bg-primary hover:bg-primary-dark' :
+            action === 'reject' ? 'bg-status-failed hover:bg-red-700' :
+            'bg-accent hover:bg-amber-700'
+          }`}>
+            {loading ? '提交中...' : ACTION_LABELS[action]}
           </button>
         </div>
       </div>

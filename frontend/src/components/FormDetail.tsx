@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { api } from '../lib/api';
-import type { PestForm, TimelineEvent, AuditNote, Section } from '../lib/types';
+import type { PestForm, TimelineEvent, SupplementRecord, ExceptionRecord, Section } from '../lib/types';
 import { STATUS_LABELS, ROLE_LABELS, SECTION_LABELS, EXCEPTION_LABELS } from '../lib/types';
 import {
   FileText,
@@ -10,8 +10,6 @@ import {
   Clock,
   User,
   Calendar,
-  MessageSquare,
-  Plus,
   CheckCircle2,
   Circle,
   ArrowRight,
@@ -103,8 +101,8 @@ export default function FormDetail({ formId }: FormDetailProps) {
   }
 
   const form = detail as any;
-  const supplements = form.supplements || [];
-  const exceptions = form.exceptions || [];
+  const supplements: SupplementRecord[] = form.supplements || [];
+  const exceptions: ExceptionRecord[] = form.exceptions || [];
   const isVerifyFailed = form.status === 'verify_failed';
   const isPending = form.status === 'pending_verify';
   const isComplete = form.status === 'verify_complete';
@@ -126,18 +124,13 @@ export default function FormDetail({ formId }: FormDetailProps) {
     return 'pending';
   };
 
-  const SectionIcon = {
-    report: FileText,
-    treatment: Stethoscope,
-    recheck: ClipboardCheck,
-  }[form.current_section as Section] || FileText;
-
-  const statusColorClass = {
+  const statusColorClass: Record<string, string> = {
     pending_verify: 'bg-status-pending/20 text-yellow-800 border-yellow-400',
     verify_failed: 'bg-status-failed/20 text-red-800 border-red-400',
     verify_complete: 'bg-status-complete/20 text-green-800 border-green-400',
     archived: 'bg-status-archived/20 text-gray-700 border-gray-400',
-  }[form.status] || 'bg-gray-100 text-gray-600';
+  };
+  const currentStatusColor = statusColorClass[form.status as string] || 'bg-gray-100 text-gray-600';
 
   const canSupplement = role === 'registrar' && isVerifyFailed;
   const canAdvance = role === 'reviewer' && isPending;
@@ -176,7 +169,7 @@ export default function FormDetail({ formId }: FormDetailProps) {
                 逾期 {form.overdue_days} 天
               </span>
             )}
-            <span className={`px-4 py-2 rounded-lg text-sm font-medium border ${statusColorClass}`}>
+            <span className={`px-4 py-2 rounded-lg text-sm font-medium border ${currentStatusColor}`}>
               {STATUS_LABELS[form.status as keyof typeof STATUS_LABELS] || form.status}
             </span>
           </div>
@@ -249,7 +242,7 @@ export default function FormDetail({ formId }: FormDetailProps) {
 
       {/* 三段内容卡片 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {(['report', 'treatment', 'recheck'] as Section[]).map((section, idx) => {
+        {(['report', 'treatment', 'recheck'] as Section[]).map((section) => {
           const status = getSectionStatus(section);
           const Icon = section === 'report' ? FileText : section === 'treatment' ? Stethoscope : ClipboardCheck;
           const isActive = status === 'current';
@@ -431,6 +424,8 @@ export default function FormDetail({ formId }: FormDetailProps) {
                         className={`w-3 h-3 rounded-full mt-1.5 ${
                           event.action === 'create'
                             ? 'bg-blue-500'
+                            : event.action === 'approve' && event.to_status === 'verify_failed'
+                            ? 'bg-red-500'
                             : event.action === 'approve'
                             ? 'bg-green-500'
                             : event.action === 'reject' || event.action === 'return'
