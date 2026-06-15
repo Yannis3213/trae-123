@@ -6,6 +6,8 @@
   import { statusLabels, statusColors, priorityLabels, priorityColors } from '$lib/store/user';
   import { formatDate, formatCurrency, getWarningLevel } from '$lib/utils/format';
   import BatchResultModal from '$lib/components/BatchResultModal.svelte';
+  import AttachmentSection from '$lib/components/AttachmentSection.svelte';
+  import type { AttachmentInput } from '$lib/types';
 
   let cases: ClaimCase[] = [];
   let loading = false;
@@ -15,6 +17,7 @@
   let batchAction: 'approve' | 'return' = 'approve';
   let batchRemark = '';
   let batchPayoutAmount = '';
+  let batchPayoutAttachments: AttachmentInput[] = [];
   let batchLoading = false;
   let batchError = '';
 
@@ -55,8 +58,13 @@
     batchAction = action;
     batchRemark = '';
     batchPayoutAmount = '';
+    batchPayoutAttachments = [];
     batchError = '';
     showBatchModal = true;
+  }
+
+  function onPayoutAttachmentsChange(e: CustomEvent<{ files: AttachmentInput[]; hasAny: boolean }>) {
+    batchPayoutAttachments = e.detail.files;
   }
 
   async function confirmBatch() {
@@ -65,9 +73,15 @@
       batchError = '批量退回必须填写原因';
       return;
     }
-    if (batchAction === 'approve' && batchPayoutAmount && parseFloat(batchPayoutAmount) <= 0) {
-      batchError = '请输入正确的赔付金额';
-      return;
+    if (batchAction === 'approve') {
+      if (batchPayoutAmount && parseFloat(batchPayoutAmount) <= 0) {
+        batchError = '请输入正确的赔付金额';
+        return;
+      }
+      if (batchPayoutAttachments.length === 0) {
+        batchError = '请至少上传一份赔付材料';
+        return;
+      }
     }
     batchLoading = true;
     try {
@@ -75,7 +89,8 @@
         caseIds: Array.from(selectedIds),
         action: batchAction,
         remark: batchRemark.trim() || undefined,
-        payoutAmount: batchPayoutAmount ? parseFloat(batchPayoutAmount) : undefined
+        payoutAmount: batchPayoutAmount ? parseFloat(batchPayoutAmount) : undefined,
+        payoutAttachments: batchAction === 'approve' ? batchPayoutAttachments : undefined
       };
       const result = await caseApi.batchProcess(payload);
       batchResults = result.results;
@@ -217,6 +232,17 @@
             <input type="number" step="0.01" min="0" bind:value={batchPayoutAmount}
               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
               placeholder="不填则使用报案金额" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-2">
+              赔付材料附件 <span class="text-red-500">*</span>
+            </label>
+            <AttachmentSection
+              evidenceType="payout"
+              editable={true}
+              required={true}
+              attachments={[]}
+              on:change={onPayoutAttachmentsChange} />
           </div>
         {/if}
         <div>

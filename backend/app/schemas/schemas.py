@@ -157,6 +157,7 @@ class BatchProcessRequest(BaseModel):
     action: str
     remark: Optional[str] = None
     payout_amount: Optional[float] = None
+    payout_attachments: Optional[List[AttachmentInput]] = None
 
 
 class BatchResultItem(BaseModel):

@@ -448,6 +448,7 @@ class ClaimController(Controller):
                             "success": False,
                             "message": "已由其他核保专员处理"
                         })
+                        add_exception_reason(db, case_id, "state_conflict", "批量审核被拒：已由其他核保专员处理", username)
                         continue
                     if not has_evidence_type(db, case_id, EVIDENCE_REPORT):
                         results.append({
@@ -468,7 +469,7 @@ class ClaimController(Controller):
                         add_exception_reason(db, case_id, "missing_evidence", "批量审核被拒：缺少补正材料", username)
                         continue
 
-                    payout_amount_value = data.payout_amount or case.claim_amount
+                    payout_amount_value = data.payout_amount or case.payout_amount or case.claim_amount
                     if not payout_amount_value or payout_amount_value <= 0:
                         results.append({
                             "id": case_id,
@@ -479,16 +480,25 @@ class ClaimController(Controller):
                         add_exception_reason(db, case_id, "missing_evidence", "批量审核被拒：赔付金额无效", username)
                         continue
 
+                    has_payout = has_evidence_type(db, case_id, EVIDENCE_PAYOUT)
+                    input_payout = data.payout_attachments and len(data.payout_attachments) > 0
+
+                    if not has_payout and not input_payout:
+                        results.append({
+                            "id": case_id,
+                            "case_no": case.case_no,
+                            "success": False,
+                            "message": "缺少赔付材料，请先上传赔付材料再批量审核"
+                        })
+                        add_exception_reason(db, case_id, "missing_evidence", "批量审核被拒：缺少赔付材料", username)
+                        continue
+
                     case.auditor = username
                     case.payout_amount = payout_amount_value
                     case.version += 1
 
-                    if not has_evidence_type(db, case_id, EVIDENCE_PAYOUT):
-                        default_attachments = [
-                            AttachmentInput(file_name=f"赔付计算书-{case.case_no}.pdf", file_type="application/pdf", file_size=102400),
-                            AttachmentInput(file_name=f"赔付审批表-{case.case_no}.pdf", file_type="application/pdf", file_size=81920)
-                        ]
-                        save_attachments(db, case_id, default_attachments, EVIDENCE_PAYOUT, username)
+                    if input_payout:
+                        save_attachments(db, case_id, data.payout_attachments, EVIDENCE_PAYOUT, username)
 
                     add_process_record(
                         db, case_id, username, role,

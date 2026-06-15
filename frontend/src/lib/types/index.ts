@@ -128,6 +128,7 @@ export interface BatchProcessRequest {
   action: string;
   remark?: string;
   payoutAmount?: number;
+  payoutAttachments?: AttachmentInput[];
 }
 
 export interface BatchResult {
