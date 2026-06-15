@@ -1,50 +1,49 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createFileRoute, Outlet, useNavigate } from '@tanstack/react-router';
 import ClientOnly from '../components/ClientOnly.jsx';
 import Header from '../components/Header.jsx';
-import Login from '../components/Login.jsx';
 
-export default function Layout({ children }) {
-  return (
-    <ClientOnly>
-      <AppContent>{children}</AppContent>
-    </ClientOnly>
-  );
-}
+export const Route = createFileRoute('/_layout')({
+  component: LayoutComponent,
+});
 
-function AppContent({ children }) {
-  const [user, setUser] = useState(() => {
+function LayoutComponent() {
+  const navigate = useNavigate();
+  const [user, setUser] = useState(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
     try {
       const u = localStorage.getItem('current_user');
-      return u ? JSON.parse(u) : null;
-    } catch { return null; }
-  });
-
-  const handleLogin = (u) => {
-    localStorage.setItem('auth_token', u.token);
-    localStorage.setItem('current_user', JSON.stringify(u));
-    setUser(u);
-  };
+      if (u) {
+        setUser(JSON.parse(u));
+      } else {
+        navigate({ to: '/login' });
+      }
+    } catch {
+      navigate({ to: '/login' });
+    }
+    setReady(true);
+  }, [navigate]);
 
   const handleLogout = () => {
     localStorage.removeItem('auth_token');
     localStorage.removeItem('current_user');
-    setUser(null);
+    navigate({ to: '/login' });
   };
 
-  if (!user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-        <Login onLogin={handleLogin} />
-      </div>
-    );
+  if (!ready || !user) {
+    return <div className="min-h-screen" />;
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header user={user} onLogout={handleLogout} onSwitchUser={handleLogin} />
-      <main className="flex-1 p-6">
-        {children}
-      </main>
-    </div>
+    <ClientOnly>
+      <div className="min-h-screen flex flex-col bg-gray-50">
+        <Header user={user} onLogout={handleLogout} onNavigate={() => navigate({ to: '/' })} currentPage="list" />
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
+          <Outlet />
+        </main>
+      </div>
+    </ClientOnly>
   );
 }

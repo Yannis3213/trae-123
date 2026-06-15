@@ -158,6 +158,19 @@ function getActionForStatus(status) {
   }
 }
 
+function validateCreatePayload(payload) {
+  const errors = [];
+  const errorTypes = [];
+  if (!payload.customer_name || !String(payload.customer_name).trim()) { errors.push('客户姓名不能为空'); errorTypes.push('missing_customer_name'); }
+  if (!payload.loan_no || !String(payload.loan_no).trim()) { errors.push('借据号不能为空'); errorTypes.push('missing_loan_no'); }
+  if (!payload.followup_type) { errors.push('跟进类型不能为空'); errorTypes.push('missing_followup_type'); }
+  if (!payload.responsible_person || !String(payload.responsible_person).trim()) { errors.push('责任人不能为空'); errorTypes.push('missing_responsible'); }
+  if (!payload.deadline || !String(payload.deadline).trim()) { errors.push('截止时间不能为空'); errorTypes.push('missing_deadline'); }
+  if (!payload.opinion || !String(payload.opinion).trim()) { errors.push('处理意见不能为空'); errorTypes.push('missing_opinion'); }
+  if (!payload.audit_note || !String(payload.audit_note).trim()) { errors.push('审计备注不能为空'); errorTypes.push('missing_audit_note'); }
+  return { errors, errorTypes };
+}
+
 export default async function (fastify) {
   fastify.post('/', async (request, reply) => {
     const user = request.user;
@@ -166,19 +179,10 @@ export default async function (fastify) {
       return;
     }
 
-    const { customer_name, loan_no, loan_amount, followup_type, description, deadline, responsible_person } = request.body;
+    const { errors, errorTypes } = validateCreatePayload(request.body);
+    if (errors.length) { reply.code(400).send(buildErrorPayload(errors, errorTypes)); return; }
 
-    const required = [];
-    if (!customer_name) required.push('客户姓名');
-    if (!loan_no) required.push('借据号');
-    if (!loan_amount) required.push('贷款金额');
-    if (!followup_type) required.push('跟进类型');
-    if (!deadline) required.push('截止时间');
-    if (!responsible_person) required.push('责任人');
-    if (required.length) {
-      reply.code(400).send({ error: `以下字段必填：${required.join('、')}`, errorType: 'missing_fields' });
-      return;
-    }
+    const { customer_name, loan_no, loan_amount, followup_type, urgency, title, description, deadline, responsible_person, opinion, audit_note, attachments } = request.body;
 
     const db = getDb();
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -187,15 +191,20 @@ export default async function (fastify) {
     const tx = db.transaction(() => {
       db.prepare(`
         INSERT INTO followup_orders
-        (id, customer_name, loan_no, loan_amount, followup_type, status, current_handler, current_role, deadline, responsible_person, description, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, customer_name, loan_no, loan_amount, followup_type, STATUS.DRAFT, user.id, user.role, deadline, responsible_person, description || '', 1, now, now);
+        (id, customer_name, loan_no, loan_amount, followup_type, urgency, title, status, current_handler, current_role, deadline, responsible_person, description, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, customer_name, loan_no, Number(loan_amount) || 0, followup_type, urgency || 'normal', title || '', STATUS.DRAFT, user.id, user.role, deadline, responsible_person, description || '', 1, now, now);
 
       db.prepare(`INSERT INTO processing_records (id, order_id, from_status, to_status, action, handler, handler_role, opinion, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(genId('R'), id, STATUS.DRAFT, STATUS.DRAFT, 'create', user.id, user.role, '发起跟进单', now);
+        .run(genId('R'), id, STATUS.DRAFT, STATUS.DRAFT, 'create', user.id, user.role, opinion, now);
 
       db.prepare(`INSERT INTO audit_notes (id, order_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
-        .run(genId('N'), id, `单据由 ${user.name || user.id} 发起创建`, user.id, now);
+        .run(genId('N'), id, audit_note, user.id, now);
+
+      if (attachments && attachments.length) {
+        const stmt = db.prepare('INSERT INTO attachments (id, order_id, name, type, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const a of attachments) stmt.run(genId('A'), id, a.name, a.type || 'document', user.id, now);
+      }
     });
 
     try {

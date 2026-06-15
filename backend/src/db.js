@@ -27,6 +27,8 @@ export function initSchema(db) {
       loan_no TEXT NOT NULL,
       loan_amount REAL NOT NULL,
       followup_type TEXT NOT NULL,
+      urgency TEXT DEFAULT 'normal',
+      title TEXT,
       status TEXT NOT NULL,
       current_handler TEXT NOT NULL,
       current_role TEXT NOT NULL,
@@ -79,13 +81,8 @@ export function initSchema(db) {
       created_at TEXT NOT NULL,
       FOREIGN KEY (order_id) REFERENCES followup_orders(id)
     );
-
-    CREATE INDEX IF NOT EXISTS idx_orders_status ON followup_orders(status);
-    CREATE INDEX IF NOT EXISTS idx_orders_handler ON followup_orders(current_handler);
-    CREATE INDEX IF NOT EXISTS idx_orders_deadline ON followup_orders(deadline);
-    CREATE INDEX IF NOT EXISTS idx_records_order ON processing_records(order_id);
-    CREATE INDEX IF NOT EXISTS idx_attachments_order ON attachments(order_id);
-    CREATE INDEX IF NOT EXISTS idx_audit_order ON audit_notes(order_id);
-    CREATE INDEX IF NOT EXISTS idx_exception_order ON exception_reasons(order_id);
   `);
+
+  try { db.exec('ALTER TABLE followup_orders ADD COLUMN urgency TEXT DEFAULT \'normal\''); } catch {}
+  try { db.exec('ALTER TABLE followup_orders ADD COLUMN title TEXT'); } catch {}
 }

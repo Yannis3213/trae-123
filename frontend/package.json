@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 3010 --host",
-    "dev:start": "vite --port 3010 --host",
+    "dev:start": "vinxi dev",
     "start": "vite --port 3010 --host",
     "build": "vite build",
+    "build:start": "vinxi build",
     "preview": "vite preview --port 3010"
   },
   "dependencies": {
@@ -16,6 +17,8 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.1",
     "vite": "^5.4.0"
   }
