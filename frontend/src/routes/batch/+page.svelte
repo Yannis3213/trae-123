@@ -25,6 +25,16 @@
 
   let batchActionResult = 'pass';
 
+  const handlerNameMap = {
+    'zhujun': '朱骏（项目助理）',
+    'chenggong': '程功（开发负责人）',
+    'mengxiang': '孟翔（交付经理）'
+  };
+
+  function getHandlerDisplayName(handler) {
+    return handlerNameMap[handler] || handler || '-';
+  }
+
   onMount(() => {
     user = getCurrentUser();
     if (user?.role === 'auditor') {
@@ -343,7 +353,7 @@
                   {statusLabels[defect.status]}
                 </span>
               </td>
-              <td>{defect.current_handler || '-'}</td>
+              <td>{getHandlerDisplayName(defect.current_handler)}</td>
               <td><span class="version-badge">v{defect.version}</span></td>
               <td>{defect.due_date || '-'}</td>
               <td>

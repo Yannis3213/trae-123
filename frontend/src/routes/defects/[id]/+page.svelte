@@ -31,6 +31,16 @@
   let archiveRemark = '';
   let archiving = false;
 
+  const operatorNameMap = {
+    'zhujun': '朱骏（项目助理）',
+    'chenggong': '程功（开发负责人）',
+    'mengxiang': '孟翔（交付经理）'
+  };
+
+  function getOperatorDisplayName(op) {
+    return operatorNameMap[op] || op;
+  }
+
   onMount(() => {
     user = getCurrentUser();
     const id = $page.params.id;
@@ -294,7 +304,7 @@
                   <span class="audit-time">{formatDate(audit.created_at)}</span>
                 </div>
                 <div class="audit-meta">
-                  <span class="audit-operator">操作人：{audit.operator}</span>
+                  <span class="audit-operator">操作人：{getOperatorDisplayName(audit.operator)}</span>
                   {#if audit.old_status && audit.new_status && audit.old_status !== audit.new_status}
                     <span class="status-transition">
                       {audit.old_status_label} → {audit.new_status_label}

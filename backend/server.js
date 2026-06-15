@@ -767,6 +767,28 @@ app.get('/api/statistics', (req, res) => {
     return db.prepare(`SELECT COUNT(*) as count FROM defect_orders ${fullWhere ? 'WHERE ' + fullWhere : ''}`).get(...allParams).count;
   }
 
+  function listWithFilter(extraWhere = '', extraParams = [], limit = 5) {
+    const allParams = [...params, ...extraParams];
+    let fullWhere = whereSql;
+    if (extraWhere) {
+      fullWhere = fullWhere ? `${fullWhere} AND ${extraWhere}` : extraWhere;
+    }
+    const sql = `
+      SELECT do.*, 
+        u_handler.real_name as handler_real_name,
+        u_submitter.real_name as submitter_real_name,
+        u_archive.real_name as archive_real_name
+      FROM defect_orders do
+      LEFT JOIN users u_handler ON do.current_handler = u_handler.username
+      LEFT JOIN users u_submitter ON do.submitter = u_submitter.username
+      LEFT JOIN users u_archive ON do.archive_handler = u_archive.username
+      ${fullWhere ? 'WHERE ' + fullWhere : ''}
+      ORDER BY do.due_date ASC
+      LIMIT ${limit}
+    `;
+    return db.prepare(sql).all(...allParams);
+  }
+
   const total = countWithFilter();
 
   const pendingCount = countWithFilter("status = 'pending_correction'");
@@ -779,45 +801,40 @@ app.get('/api/statistics', (req, res) => {
   const mediumWarningCount = countWithFilter("warning_level = 'normal'");
   const overdueCount = countWithFilter("due_date IS NOT NULL AND due_date < ?", [new Date().toISOString().split('T')[0]]);
 
-  const currentHandlerChenggong = db.prepare(`
-    SELECT do.*, u.real_name as handler_real_name
-    FROM defect_orders do
-    LEFT JOIN users u ON do.current_handler = u.username
-    WHERE do.status = 'reviewing' AND do.current_handler = 'chenggong'
-    ORDER BY do.due_date ASC
-    LIMIT 5
-  `).all();
+  const responseData = {
+    total,
+    by_status: {
+      pending_correction: pendingCount,
+      processing: processingCount,
+      archiving: archivingCount,
+      completed: completedCount
+    },
+    by_severity: {
+      high: highSeverityCount
+    },
+    by_warning: {
+      high: highWarningCount,
+      normal: mediumWarningCount
+    },
+    overdue: overdueCount
+  };
 
-  const currentHandlerMengxiang = db.prepare(`
-    SELECT do.*, u.real_name as handler_real_name
-    FROM defect_orders do
-    LEFT JOIN users u ON do.current_handler = u.username
-    WHERE do.status = 'reviewing' AND do.current_handler = 'mengxiang'
-    ORDER BY do.due_date ASC
-    LIMIT 5
-  `).all();
+  if (!role || role === 'registrar') {
+    responseData.pending_list = listWithFilter("status = 'pending_correction'").map(formatDefect);
+  }
+
+  if (!role || role === 'auditor') {
+    responseData.processing_list = listWithFilter("status = 'reviewing' AND current_handler = 'chenggong'").map(formatDefect);
+  }
+
+  if (!role || role === 'reviewer') {
+    responseData.archiving_list = listWithFilter("status = 'reviewing' AND current_handler = 'mengxiang'").map(formatDefect);
+    responseData.completed_list = listWithFilter("status = 'completed'").map(formatDefect);
+  }
 
   res.json({
     success: true,
-    data: {
-      total,
-      by_status: {
-        pending_correction: pendingCount,
-        processing: processingCount,
-        archiving: archivingCount,
-        completed: completedCount
-      },
-      by_severity: {
-        high: highSeverityCount
-      },
-      by_warning: {
-        high: highWarningCount,
-        normal: mediumWarningCount
-      },
-      overdue: overdueCount,
-      processing_list: currentHandlerChenggong.map(formatDefect),
-      archiving_list: currentHandlerMengxiang.map(formatDefect)
-    }
+    data: responseData
   });
 });
 
