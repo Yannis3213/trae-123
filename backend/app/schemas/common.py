@@ -144,3 +144,59 @@ class OfflineLedgerResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class AuditLogListResponse(BaseModel):
+    items: List[AuditLogResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class ProcessingRecordListResponse(BaseModel):
+    items: List[ProcessingRecordResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class ExportResponse(BaseModel):
+    filename: str
+    download_url: str
+    total_count: int
+    data_time: datetime
+    filters: Optional[str] = None
+    exporter: Optional[str] = None
+
+
+class QueueStatistics(BaseModel):
+    total: int
+    pending_assign: int
+    transferred: int
+    visited: int
+    overdue: int
+    conflict: int
+    my_todo: int = 0
+    my_processing: int = 0
+    reviewed: int = 0
+    approved: int = 0
+    materials_missing: int = 0
+
+
+class QueueTabItem(BaseModel):
+    tab_key: str
+    tab_label: str
+    count: int
+
+
+class QueueResponse(BaseModel):
+    items: List[Any]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    active_tab: str
+    tabs: List[QueueTabItem]
+    statistics: QueueStatistics

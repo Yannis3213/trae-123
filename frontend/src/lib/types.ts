@@ -295,6 +295,62 @@ export interface BillListResponse {
   };
 }
 
+export interface AuditLogListResponse {
+  items: AuditLog[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface ProcessingRecordListResponse {
+  items: ProcessingRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface QueueStatistics {
+  total: number;
+  pending_assign: number;
+  transferred: number;
+  visited: number;
+  overdue: number;
+  conflict: number;
+  my_todo: number;
+  my_processing: number;
+  reviewed: number;
+  approved: number;
+  materials_missing: number;
+}
+
+export interface QueueTabItem {
+  tab_key: string;
+  tab_label: string;
+  count: number;
+}
+
+export interface QueueResponse {
+  items: EnergyBill[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  active_tab: string;
+  tabs: QueueTabItem[];
+  statistics: QueueStatistics;
+}
+
+export interface ExportResponse {
+  filename: string;
+  download_url: string;
+  total_count: number;
+  data_time: string;
+  filters?: string;
+  exporter?: string;
+}
+
 export const ROLE_NAMES: Record<Role, string> = {
   enterprise_customer_service: "企业客服",
   engineering_supervisor: "工程主管",

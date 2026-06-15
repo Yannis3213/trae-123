@@ -31,10 +31,8 @@ const AuditPage: Component = () => {
         page_size: pagination().pageSize,
       };
       if (filters().bill_no) params.bill_no = filters().bill_no;
-      if (filters().operator_id) params.operator_id = filters().operator_id;
+      if (filters().operator_id) params.operator = filters().operator_id;
       if (filters().operation_type) params.operation_type = filters().operation_type;
-      if (filters().start_date) params.start_date = filters().start_date;
-      if (filters().end_date) params.end_date = filters().end_date;
 
       const response = await auditApi.getLogs(params);
       setLogs(response.data.items);
@@ -73,16 +71,16 @@ const AuditPage: Component = () => {
             <button
               onClick={async () => {
                 try {
-                  const response = await exportApi.exportAuditLogs(filters() as any);
-                  const blob = new Blob([response.data], {
-                    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                  });
-                  const url = URL.createObjectURL(blob);
+                  const params: any = {};
+                  if (filters().bill_no) params.bill_no = filters().bill_no;
+                  if (filters().operator_id) params.operator = filters().operator_id;
+                  if (filters().operation_type) params.operation_type = filters().operation_type;
+                  const response = await exportApi.exportAuditLogs(params);
                   const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `审计日志_${dayjs().format("YYYYMMDDHHmmss")}.xlsx`;
+                  a.href = `http://localhost:8008${response.data.download_url}`;
+                  a.download = response.data.filename;
                   a.click();
-                  URL.revokeObjectURL(url);
+                  alert(`导出成功：${response.data.total_count} 条审计日志，时间戳 ${response.data.data_time}`);
                 } catch (err: any) {
                   alert(err.message || "导出失败");
                 }

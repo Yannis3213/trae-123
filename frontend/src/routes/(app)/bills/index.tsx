@@ -67,15 +67,16 @@ const BillsListPage: Component = () => {
       if (filters().isOverdue) params.is_overdue = filters().isOverdue === "true";
 
       const response = await exportApi.exportBills(params);
-      const blob = new Blob([response.data], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
-      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url;
-      a.download = `能耗账单_${dayjs().format("YYYYMMDDHHmmss")}.xlsx`;
+      a.href = `http://localhost:8008${response.data.download_url}`;
+      a.download = response.data.filename;
       a.click();
-      URL.revokeObjectURL(url);
+      alert(
+        `导出成功：${response.data.total_count} 条账单\n` +
+        `筛选条件：${response.data.filters || "无"}\n` +
+        `数据时间：${response.data.data_time}\n` +
+        `导出人：${response.data.exporter || "-"}`
+      );
     } catch (err: any) {
       alert(err.message || "导出失败");
     }

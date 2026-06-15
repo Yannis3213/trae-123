@@ -152,23 +152,12 @@ const BatchProcessPage: Component = () => {
   const handleRetryFailed = async () => {
     const failedBills = results().filter((r) => !r.success);
     if (failedBills.length === 0) return;
-    const formData = processForm();
 
     try {
-      const items: BatchProcessItem[] = failedBills.map((r) => ({
-        bill_id: r.bill_id,
-        bill_no: r.bill_no,
-        target_status: formData.target_status,
-      }));
-
-      const response = await billApi.batchProcess({
-        items,
-        processing_opinion: formData.processing_opinion,
-        audit_remark: formData.audit_remark,
-        responsible_person: formData.responsible_person,
-        deadline: formData.deadline,
+      const response = await billApi.retry({
+        bill_ids: failedBills.map((r) => r.bill_id),
       });
-      const newItems = response.data.items || response.data.results || [];
+      const newItems = response.data.items || [];
       setResults((prev) => {
         const updated = [...prev];
         newItems.forEach((r: BatchProcessItemResult) => {
@@ -179,6 +168,7 @@ const BatchProcessPage: Component = () => {
         });
         return updated;
       });
+      alert(`重试完成：批量号 ${response.data.batch_no}，成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`);
     } catch (err: any) {
       alert(err.message || "重试失败");
     }

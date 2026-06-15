@@ -29,13 +29,9 @@ const BillDetailPage: Component = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [billRes, recordsRes, auditRes] = await Promise.all([
-        billApi.getDetail(parseInt(params.id)),
-        auditApi.getRecords(parseInt(params.id)),
-        auditApi.getBillTrail(parseInt(params.id)),
-      ]);
+      const billRes = await billApi.getDetail(parseInt(params.id));
       setBill(billRes.data);
-      setRecords(recordsRes.data);
+      setRecords(billRes.data.processing_records || []);
       setAttachments(billRes.data.attachments || []);
     } finally {
       setLoading(false);

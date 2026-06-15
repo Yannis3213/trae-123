@@ -142,10 +142,11 @@ class ExportService:
         
         return {
             "filename": export_filename,
-            "filepath": export_path,
+            "download_url": f"/api/export/download/{export_filename}",
             "total_count": len(bills),
             "data_time": data_time,
             "filters": self._format_filters(filters),
+            "exporter": exporter,
         }
 
     def _format_filters(self, filters: FilterParams) -> str:
@@ -235,7 +236,9 @@ class ExportService:
         
         return {
             "filename": export_filename,
-            "filepath": export_path,
+            "download_url": f"/api/export/download/{export_filename}",
             "total_count": len(logs),
             "data_time": data_time,
+            "filters": f"账单ID={bill_id or '全部'}, 批次号={batch_no or '全部'}",
+            "exporter": exporter,
         }

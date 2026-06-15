@@ -140,15 +140,15 @@ async def retry_failed_bills(
     data: Dict[str, Any],
     user: Dict[str, Any] = Dependency(get_current_user),
     role: Role = Dependency(get_current_role),
-) -> ApiResponse[list]:
+) -> ApiResponse[BatchProcessResult]:
     with get_db_context() as db:
         bill_ids = data.get("bill_ids", [])
         if not bill_ids:
             raise HTTPException(status_code=400, detail="请选择要重试的账单")
         
         bill_service = BillService(db)
-        results = bill_service.retry_failed_bills(bill_ids, user["username"], role)
-        return ApiResponse(data=results, message="重试处理完成")
+        result = bill_service.retry_failed_bills(bill_ids, user["username"], role)
+        return ApiResponse(data=result, message=f"重试处理完成：成功{result.success_count}条，失败{result.failed_count}条")
 
 
 router = Router(path="/bills", route_handlers=[

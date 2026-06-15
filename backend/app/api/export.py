@@ -10,7 +10,7 @@ from datetime import datetime
 from app.api.deps import get_current_user, get_current_role
 from app.core.constants import Role
 from app.db.database import get_db_context
-from app.schemas.common import ApiResponse, FilterParams
+from app.schemas.common import ApiResponse, FilterParams, ExportResponse
 from app.services.export_service import ExportService
 
 
@@ -19,7 +19,7 @@ async def export_bills(
     data: FilterParams,
     user: Dict[str, Any] = Dependency(get_current_user),
     role: Role = Dependency(get_current_role),
-) -> ApiResponse[Dict[str, Any]]:
+) -> ApiResponse[ExportResponse]:
     with get_db_context() as db:
         try:
             export_service = ExportService(db)
@@ -28,7 +28,7 @@ async def export_bills(
                 exporter=user["username"],
                 exporter_role=role,
             )
-            return ApiResponse(data=result, message=f"导出成功，共{result['total_count']}条数据")
+            return ApiResponse(data=ExportResponse(**result), message=f"导出成功，共{result['total_count']}条数据")
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"导出失败: {str(e)}")
 
@@ -60,7 +60,7 @@ async def export_audit_logs(
     batch_no: Optional[str] = Query(default=None),
     user: Dict[str, Any] = Dependency(get_current_user),
     role: Role = Dependency(get_current_role),
-) -> ApiResponse[Dict[str, Any]]:
+) -> ApiResponse[ExportResponse]:
     with get_db_context() as db:
         try:
             export_service = ExportService(db)
@@ -70,7 +70,7 @@ async def export_audit_logs(
                 exporter=user["username"],
                 exporter_role=role,
             )
-            return ApiResponse(data=result, message=f"导出成功，共{result['total_count']}条审计日志")
+            return ApiResponse(data=ExportResponse(**result), message=f"导出成功，共{result['total_count']}条审计日志")
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"导出失败: {str(e)}")
 

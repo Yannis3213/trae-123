@@ -22,8 +22,8 @@ const BillAuditPage: Component = () => {
         auditApi.getRecords(parseInt(params.id)),
       ]);
       setBill(billRes.data);
-      setAuditLogs(auditRes.data.items);
-      setProcessingRecords(recordsRes.data);
+      setAuditLogs(auditRes.data.audit_logs || auditRes.data.items || []);
+      setProcessingRecords(recordsRes.data.items || recordsRes.data || []);
     } finally {
       setLoading(false);
     }

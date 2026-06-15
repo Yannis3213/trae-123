@@ -157,8 +157,10 @@ class BillService:
         response.attachments = [
             AttachmentResponse.model_validate(a) for a in bill.attachments
         ]
-        response.processing_records = self.audit_service.get_processing_records(bill_id)
-        response.audit_logs = self.audit_service.get_audit_logs(bill_id=bill_id)
+        records_result = self.audit_service.get_processing_records(bill_id)
+        logs_result = self.audit_service.get_audit_logs(bill_id=bill_id)
+        response.processing_records = records_result["items"]
+        response.audit_logs = logs_result["items"]
         
         return response
 
@@ -496,9 +498,17 @@ class BillService:
         bill_ids: List[int],
         operator: str,
         operator_role: Role,
-    ) -> List[BatchProcessItemResult]:
+    ) -> BatchProcessResult:
+        from app.models.audit_log import AuditLog
+        import json
+        
+        batch_no = f"RETRY{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
         results = []
+        success_count = 0
+        failed_count = 0
+        
         for bill_id in bill_ids:
+            bill_no = "UNKNOWN"
             try:
                 bill = self.db.query(EnergyBill).filter(EnergyBill.id == bill_id).first()
                 if not bill:
@@ -509,7 +519,24 @@ class BillService:
                         reason="账单不存在",
                         error_code="NOT_FOUND",
                     ))
+                    failed_count += 1
                     continue
+                
+                bill_no = bill.bill_no
+                
+                last_failed_audit = self.db.query(AuditLog).filter(
+                    AuditLog.bill_id == bill_id,
+                    AuditLog.operation_type == OperationType.BATCH_PROCESS.value,
+                    AuditLog.failure_reason.isnot(None),
+                ).order_by(AuditLog.created_at.desc()).first()
+                
+                retry_version = bill.version
+                retry_target_status: Optional[BillStatus] = None
+                retry_evidence: Optional[Dict[str, Any]] = None
+                
+                if last_failed_audit and last_failed_audit.bill_version:
+                    retry_version = last_failed_audit.bill_version
+                    retry_target_status = BillStatus(last_failed_audit.current_status) if last_failed_audit.current_status else None
                 
                 if bill.status not in [BillStatus.RETURNED.value, BillStatus.MATERIALS_MISSING.value]:
                     results.append(BatchProcessItemResult(
@@ -519,17 +546,34 @@ class BillService:
                         reason=f"当前状态 {bill.status} 不允许重试",
                         error_code="STATUS_INVALID",
                     ))
+                    failed_count += 1
+                    self.audit_service.log_operation(
+                        operation_type=OperationType.BATCH_PROCESS,
+                        operator=operator,
+                        operator_role=operator_role,
+                        bill_id=bill_id,
+                        batch_no=batch_no,
+                        previous_status=BillStatus(bill.status),
+                        bill_version=retry_version,
+                        failure_reason=f"当前状态 {bill.status} 不允许重试",
+                    )
                     continue
                 
-                new_status = BillStatus.RECTIFIED if bill.status == BillStatus.MATERIALS_MISSING.value else BillStatus.IN_PROCESS
+                if not retry_target_status:
+                    retry_target_status = (
+                        BillStatus.RECTIFIED
+                        if bill.status == BillStatus.MATERIALS_MISSING.value
+                        else BillStatus.IN_PROCESS
+                    )
                 
                 process_request = EnergyBillProcessRequest(
                     bill_id=bill_id,
-                    target_status=new_status.value,
-                    bill_version=bill.version,
+                    target_status=retry_target_status.value,
+                    bill_version=retry_version,
                     responsible_person=operator,
                     deadline=datetime.utcnow(),
                     processing_opinion="重试处理",
+                    evidence=retry_evidence,
                 )
                 
                 _, process_result = self.process_bill(
@@ -543,16 +587,44 @@ class BillService:
                     bill_no=bill.bill_no,
                     success=True,
                     previous_status=bill.status,
-                    current_status=new_status.value,
+                    current_status=retry_target_status.value,
                 ))
+                success_count += 1
                 
             except Exception as e:
                 results.append(BatchProcessItemResult(
                     bill_id=bill_id,
-                    bill_no=bill.bill_no if 'bill' in locals() else "UNKNOWN",
+                    bill_no=bill_no,
                     success=False,
                     reason=str(e),
                     error_code=self._get_error_code(str(e)),
                 ))
+                failed_count += 1
+                self.audit_service.log_operation(
+                    operation_type=OperationType.BATCH_PROCESS,
+                    operator=operator,
+                    operator_role=operator_role,
+                    bill_id=bill_id,
+                    batch_no=batch_no,
+                    failure_reason=str(e),
+                )
         
-        return results
+        self.audit_service.log_operation(
+            operation_type=OperationType.BATCH_PROCESS,
+            operator=operator,
+            operator_role=operator_role,
+            batch_no=batch_no,
+            change_content=f"批量重试：成功 {success_count} 条，失败 {failed_count} 条",
+        )
+        
+        self.db.commit()
+        
+        return BatchProcessResult(
+            batch_no=batch_no,
+            total_count=len(bill_ids),
+            success_count=success_count,
+            failed_count=failed_count,
+            items=results,
+            process_time=datetime.utcnow(),
+            operator=operator,
+        )

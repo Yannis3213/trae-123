@@ -5,7 +5,7 @@ from litestar.params import Query, Dependency
 
 from app.api.deps import get_current_user
 from app.db.database import get_db_context
-from app.schemas.common import ApiResponse
+from app.schemas.common import ApiResponse, AuditLogListResponse, ProcessingRecordListResponse
 from app.services.audit_service import AuditService
 
 
@@ -15,21 +15,21 @@ async def get_audit_logs(
     batch_no: Optional[str] = Query(default=None),
     operator: Optional[str] = Query(default=None),
     operation_type: Optional[str] = Query(default=None),
-    skip: int = Query(default=0),
-    limit: int = Query(default=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
     user: Dict[str, Any] = Dependency(get_current_user),
-) -> ApiResponse[list]:
+) -> ApiResponse[AuditLogListResponse]:
     with get_db_context() as db:
         audit_service = AuditService(db)
-        logs = audit_service.get_audit_logs(
+        result = audit_service.get_audit_logs(
             bill_id=bill_id,
             batch_no=batch_no,
             operator=operator,
             operation_type=operation_type,
-            skip=skip,
-            limit=limit,
+            page=page,
+            page_size=page_size,
         )
-        return ApiResponse(data=logs)
+        return ApiResponse(data=AuditLogListResponse(**result))
 
 
 @get("/bill/{bill_id:int}")
@@ -49,14 +49,18 @@ async def get_bill_audit_trail(
 @get("/records/{bill_id:int}")
 async def get_processing_records(
     bill_id: int,
-    skip: int = Query(default=0),
-    limit: int = Query(default=50),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
     user: Dict[str, Any] = Dependency(get_current_user),
-) -> ApiResponse[list]:
+) -> ApiResponse[ProcessingRecordListResponse]:
     with get_db_context() as db:
         audit_service = AuditService(db)
-        records = audit_service.get_processing_records(bill_id, skip=skip, limit=limit)
-        return ApiResponse(data=records)
+        result = audit_service.get_processing_records(
+            bill_id,
+            page=page,
+            page_size=page_size,
+        )
+        return ApiResponse(data=ProcessingRecordListResponse(**result))
 
 
 router = Router(path="/audit", route_handlers=[

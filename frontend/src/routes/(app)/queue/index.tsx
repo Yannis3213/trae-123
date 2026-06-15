@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
 import { Component, createEffect, createSignal, For, Show } from "solid-js";
 import { queueApi } from "~/lib/api";
-import type { EnergyBill } from "~/lib/types";
+import type { EnergyBill, QueueTabItem, QueueStatistics } from "~/lib/types";
 import { STATUS_NAMES, STATUS_COLORS, ENERGY_TYPE_NAMES } from "~/lib/types";
 import { authStore } from "~/store/auth";
 import dayjs from "dayjs";
@@ -10,21 +10,23 @@ const QueuePage: Component = () => {
   const { user, isEnterpriseCustomerService, isEngineeringSupervisor, isParkManager } = authStore();
   const [bills, setBills] = createSignal<EnergyBill[]>([]);
   const [loading, setLoading] = createSignal(true);
-  const [stats, setStats] = createSignal({ total: 0, my_todo: 0, my_processing: 0, overdue: 0 });
-  const [activeTab, setActiveTab] = createSignal("todo");
+  const [stats, setStats] = createSignal<QueueStatistics>({
+    total: 0, pending_assign: 0, transferred: 0, visited: 0, overdue: 0, conflict: 0,
+    my_todo: 0, my_processing: 0, reviewed: 0, approved: 0, materials_missing: 0,
+  });
+  const [tabs, setTabs] = createSignal<QueueTabItem[]>([]);
+  const [activeTab, setActiveTab] = createSignal("pending_assign");
 
   const loadQueue = async () => {
     setLoading(true);
     try {
       const response = await queueApi.getMyQueue({ tab: activeTab() });
       const data = response.data;
-      if (data.queues && Array.isArray(data.queues)) {
-        setBills(data.queues);
-      } else if (data.items && Array.isArray(data.items)) {
-        setBills(data.items);
-      }
-      if (data.statistics) {
-        setStats(data.statistics);
+      setBills(data.items || []);
+      setStats(data.statistics);
+      setTabs(data.tabs || []);
+      if (data.active_tab && !activeTab()) {
+        setActiveTab(data.active_tab);
       }
     } finally {
       setLoading(false);
@@ -33,33 +35,15 @@ const QueuePage: Component = () => {
 
   createEffect(() => {
     loadQueue();
-  }, [activeTab]);
+  });
 
-  const tabs = () => {
-    if (isEnterpriseCustomerService()) {
-      return [
-        { key: "todo", label: "待分派", count: stats().total },
-        { key: "my_todo", label: "我的待办", count: stats().my_todo },
-        { key: "processing", label: "处理中", count: stats().my_processing },
-      ];
-    }
-    if (isEngineeringSupervisor()) {
-      return [
-        { key: "transferred", label: "已转办", count: stats().total },
-        { key: "my_todo", label: "我的待办", count: stats().my_todo },
-        { key: "materials_missing", label: "缺材料", count: stats().my_processing },
-      ];
-    }
-    if (isParkManager()) {
-      return [
-        { key: "reviewed", label: "待复核", count: stats().total },
-        { key: "paid", label: "待回访", count: stats().my_todo },
-        { key: "overdue", label: "已逾期", count: stats().overdue },
-        { key: "visited", label: "已回访", count: stats().my_processing },
-      ];
-    }
-    return [];
-  };
+  const summaryCards = () => [
+    { label: "队列总数", value: stats().total, color: "text-gray-800" },
+    { label: "待分派", value: stats().pending_assign, color: "text-yellow-600" },
+    { label: "已转办", value: stats().transferred, color: "text-purple-600" },
+    { label: "已回访", value: stats().visited, color: "text-blue-600" },
+    { label: "已逾期", value: stats().overdue, color: "text-red-600" },
+  ];
 
   return (
     <div class="space-y-6">
@@ -72,44 +56,38 @@ const QueuePage: Component = () => {
         </div>
       </div>
 
-      <div class="grid grid-cols-4 gap-4">
-        <div class="bg-white rounded-lg p-4 shadow-sm">
-          <div class="text-sm text-gray-500">队列总数</div>
-          <div class="text-2xl font-bold text-gray-800">{stats().total}</div>
-        </div>
-        <div class="bg-white rounded-lg p-4 shadow-sm">
-          <div class="text-sm text-gray-500">我的待办</div>
-          <div class="text-2xl font-bold text-yellow-600">{stats().my_todo}</div>
-        </div>
-        <div class="bg-white rounded-lg p-4 shadow-sm">
-          <div class="text-sm text-gray-500">处理中</div>
-          <div class="text-2xl font-bold text-blue-600">{stats().my_processing}</div>
-        </div>
-        <div class="bg-white rounded-lg p-4 shadow-sm">
-          <div class="text-sm text-gray-500">已逾期</div>
-          <div class="text-2xl font-bold text-red-600">{stats().overdue}</div>
-        </div>
+      <div class="grid grid-cols-5 gap-4">
+        <For each={summaryCards()}>
+          {(card) => (
+            <div class="bg-white rounded-lg p-4 shadow-sm">
+              <div class="text-sm text-gray-500">{card.label}</div>
+              <div class={`text-2xl font-bold ${card.color}`}>{card.value}</div>
+            </div>
+          )}
+        </For>
       </div>
 
       <div class="bg-white rounded-lg shadow-sm">
         <div class="border-b">
           <nav class="flex space-x-8 px-6" aria-label="Tabs">
-            {tabs().map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setActiveTab(tab.key)}
-                class={`py-4 px-1 border-b-2 font-medium text-sm ${
-                  activeTab() === tab.key
-                    ? "border-blue-500 text-blue-600"
-                    : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
-                }`}
-              >
-                {tab.label}
-                <span class="ml-2 px-2 py-0.5 text-xs bg-gray-100 text-gray-600 rounded-full">
-                  {tab.count}
-                </span>
-              </button>
-            ))}
+            <For each={tabs()}>
+              {(tab) => (
+                <button
+                  key={tab.tab_key}
+                  onClick={() => setActiveTab(tab.tab_key)}
+                  class={`py-4 px-1 border-b-2 font-medium text-sm ${
+                    activeTab() === tab.tab_key
+                      ? "border-blue-500 text-blue-600"
+                      : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+                  }`}
+                >
+                  {tab.tab_label}
+                  <span class="ml-2 px-2 py-0.5 text-xs bg-gray-100 text-gray-600 rounded-full">
+                    {tab.count}
+                  </span>
+                </button>
+              )}
+            </For>
           </nav>
         </div>
 

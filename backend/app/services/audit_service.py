@@ -96,9 +96,9 @@ class AuditService:
         batch_no: Optional[str] = None,
         operator: Optional[str] = None,
         operation_type: Optional[str] = None,
-        skip: int = 0,
-        limit: int = 100,
-    ) -> List[AuditLogResponse]:
+        page: int = 1,
+        page_size: int = 100,
+    ) -> Dict[str, Any]:
         query = self.db.query(AuditLog)
         
         if bill_id:
@@ -110,21 +110,47 @@ class AuditService:
         if operation_type:
             query = query.filter(AuditLog.operation_type == operation_type)
         
-        logs = query.order_by(AuditLog.created_at.desc()).offset(skip).limit(limit).all()
+        total = query.count()
+        total_pages = (total + page_size - 1) // page_size
         
-        return [self._format_audit_log(log) for log in logs]
+        logs = query.order_by(AuditLog.created_at.desc()) \
+            .offset((page - 1) * page_size) \
+            .limit(page_size) \
+            .all()
+        
+        return {
+            "items": [self._format_audit_log(log) for log in logs],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        }
 
     def get_processing_records(
         self,
         bill_id: int,
-        skip: int = 0,
-        limit: int = 50,
-    ) -> List[ProcessingRecordResponse]:
-        records = self.db.query(ProcessingRecord).filter(
+        page: int = 1,
+        page_size: int = 50,
+    ) -> Dict[str, Any]:
+        query = self.db.query(ProcessingRecord).filter(
             ProcessingRecord.bill_id == bill_id
-        ).order_by(ProcessingRecord.created_at.desc()).offset(skip).limit(limit).all()
+        )
         
-        return [self._format_processing_record(r) for r in records]
+        total = query.count()
+        total_pages = (total + page_size - 1) // page_size
+        
+        records = query.order_by(ProcessingRecord.created_at.desc()) \
+            .offset((page - 1) * page_size) \
+            .limit(page_size) \
+            .all()
+        
+        return {
+            "items": [self._format_processing_record(r) for r in records],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+        }
 
     def _format_audit_log(self, log: AuditLog) -> AuditLogResponse:
         return AuditLogResponse(
@@ -176,8 +202,10 @@ class AuditService:
         if not bill:
             raise ValueError(f"能耗账单 {bill_id} 不存在")
         
-        audit_logs = self.get_audit_logs(bill_id=bill_id)
-        processing_records = self.get_processing_records(bill_id=bill_id)
+        audit_logs_result = self.get_audit_logs(bill_id=bill_id, page=1, page_size=200)
+        processing_records_result = self.get_processing_records(bill_id=bill_id, page=1, page_size=200)
+        audit_logs = audit_logs_result["items"]
+        processing_records = processing_records_result["items"]
         
         return {
             "bill_id": bill_id,
