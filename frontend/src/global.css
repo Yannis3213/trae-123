@@ -161,6 +161,37 @@ a {
   white-space: nowrap;
 }
 
+.sidebar-footer {
+  padding: 12px 12px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.btn-new-app {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  background: var(--primary);
+  color: #ffffff !important;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  transition: all 0.2s;
+}
+
+.btn-new-app:hover {
+  background: var(--primary-dark);
+  color: #ffffff !important;
+}
+
+.btn-new-app .nav-icon {
+  width: 20px;
+  margin-right: 8px;
+  text-align: center;
+  font-size: 14px;
+}
+
 .app-main {
   flex: 1;
   margin-left: var(--sidebar-width);
@@ -963,4 +994,66 @@ table tbody tr {
 .note-author {
   font-weight: 600;
   color: var(--text);
+}
+
+.batch-results-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.batch-result-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-light);
+  gap: 16px;
+}
+
+.batch-result-item:last-child {
+  border-bottom: none;
+}
+
+.batch-result-item.success {
+  background: #f1f8f2;
+}
+
+.batch-result-item.failed {
+  background: #fff8f8;
+}
+
+.status-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: bold;
+  color: white;
+  flex-shrink: 0;
+}
+
+.status-dot.success {
+  background: #2e7d32;
+}
+
+.status-dot.failed {
+  background: #c62828;
+}
+
+.btn-new-app {
+  width: 100%;
+  margin-top: auto;
+  background: var(--primary) !important;
+  color: white !important;
+  border: none !important;
+  font-weight: 600;
+}
+
+.sidebar-footer {
+  padding: 16px;
+  margin-top: auto;
+  border-top: 1px solid var(--border-light);
 }

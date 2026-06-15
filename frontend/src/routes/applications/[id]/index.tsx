@@ -12,6 +12,7 @@ export default component$(() => {
   const actionResult = useSignal('normal');
   const actionNotes = useSignal('');
   const returnNotes = useSignal('');
+  const resubmitNotes = useSignal('');
   const auditNote = useSignal('');
   const submitting = useSignal(false);
   const message = useSignal({ type: '', text: '' });
@@ -76,6 +77,13 @@ export default component$(() => {
     return false;
   });
 
+  const canResubmit = useComputed$(() => {
+    const r = user.value?.role || '';
+    const s = detail.value?.application?.status || '';
+    if (r === 'customer_service' && s === 'returned') return true;
+    return false;
+  });
+
   const canAddAttachment = useComputed$(() => {
     const r = user.value?.role || '';
     const s = detail.value?.application?.status || '';
@@ -83,6 +91,12 @@ export default component$(() => {
     if (r === 'operations_manager' && s === 'pending_review') return true;
     if (r === 'customer_service' && s === 'returned') return true;
     return false;
+  });
+
+  const latestException = useComputed$(() => {
+    const exceptions = detail.value?.exception_logs || [];
+    if (exceptions.length === 0) return null;
+    return exceptions[exceptions.length - 1];
   });
 
   const handleProcess = $(async () => {
@@ -115,6 +129,24 @@ export default component$(() => {
       });
       message.value = { type: 'success', text: '退回成功' };
       returnNotes.value = '';
+      await loadApplication();
+    } catch (e: any) {
+      message.value = { type: 'error', text: e.message || '操作失败' };
+    } finally {
+      submitting.value = false;
+    }
+  });
+
+  const handleResubmit = $(async () => {
+    submitting.value = true;
+    try {
+      const currentApp = detail.value?.application;
+      await api.resubmitApplication(appId.value, {
+        notes: resubmitNotes.value,
+        version: currentApp?.version || 1,
+      });
+      message.value = { type: 'success', text: '补正提交成功' };
+      resubmitNotes.value = '';
       await loadApplication();
     } catch (e: any) {
       message.value = { type: 'error', text: e.message || '操作失败' };
@@ -191,6 +223,18 @@ export default component$(() => {
             <div class={`alert alert-${message.value.type}`}>{message.value.text}</div>
           )}
 
+          {appStatus.value === 'returned' && latestException.value && (
+            <div class="alert alert-warning">
+              <div style="font-weight: 600; margin-bottom: 4px;">退回原因：</div>
+              <div>{latestException.value.description || latestException.value.notes || '无详细说明'}</div>
+              {latestException.value.created_at && (
+                <div style="font-size: 12px; margin-top: 6px; opacity: 0.8;">
+                  退回时间：{formatTime(latestException.value.created_at)}
+                </div>
+              )}
+            </div>
+          )}
+
           <div class="section">
             <h3 class="section-title">基本信息</h3>
             <div class="card">
@@ -225,8 +269,8 @@ export default component$(() => {
                     </span>
                   </div>
                   <div class="detail-item">
-                    <span class="label">当前处理人ID</span>
-                    <span class="value">{appData.value.current_handler_id ?? '无'}</span>
+                    <span class="label">当前处理人</span>
+                    <span class="value">{appData.value.current_handler_name || appData.value.current_handler_id || '无'}</span>
                   </div>
                   <div class="detail-item">
                     <span class="label">截止日期</span>
@@ -452,6 +496,29 @@ export default component$(() => {
                 onClick$={handleReturn}
               >
                 {submitting.value ? '提交中...' : '确认退回'}
+              </button>
+            </div>
+          )}
+
+          {canResubmit.value && (
+            <div class="action-panel" style="margin-top: 16px; background: #e8f5e9;">
+              <h3 style="color: #2e7d32;">补正提交</h3>
+              <div class="form-group">
+                <label>补正说明</label>
+                <textarea
+                  class="form-control"
+                  placeholder="输入补正说明..."
+                  value={resubmitNotes.value}
+                  rows={3}
+                  onInput$={(e) => (resubmitNotes.value = (e.target as HTMLTextAreaElement).value)}
+                />
+              </div>
+              <button
+                class="btn btn-primary"
+                disabled={submitting.value || !resubmitNotes.value}
+                onClick$={handleResubmit}
+              >
+                {submitting.value ? '提交中...' : '确认补正提交'}
               </button>
             </div>
           )}

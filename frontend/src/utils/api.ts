@@ -96,6 +96,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  resubmitApplication: (id: string, data: { notes: string; version: number }) =>
+    request(`/applications/${id}/resubmit`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
   getEvidence: (id: string) => request(`/applications/${id}/evidence`),
 
   addAttachment: (id: string, data: { evidence_type: string; file_name: string; description: string }) =>

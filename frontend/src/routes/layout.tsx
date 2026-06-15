@@ -69,6 +69,14 @@ export default component$(() => {
             </Link>
           ))}
         </nav>
+        {role === 'customer_service' && (
+          <div class="sidebar-footer">
+            <Link href="/applications/new" class="btn-new-app">
+              <span class="nav-icon">➕</span>
+              <span class="nav-label">新建申请</span>
+            </Link>
+          </div>
+        )}
       </aside>
       <div class="app-main">
         <header class="app-header">

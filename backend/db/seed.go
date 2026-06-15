@@ -65,7 +65,9 @@ func SeedData() {
 
 	seedAuditNote(app4ID, 3, "材料中身份证信息与申请表不一致，请核实后重新提交", now.Add(-3*24*time.Hour))
 
-	seedExceptionLog(app3ID, "overdue", "处理超时，超过规定期限", 2, now.Add(-1*24*time.Hour))
+	seedExceptionLog(app2ID, "missing_materials", "缺少燃气开户凭证(gas_opening)，无法推进审核", 2, now.Add(-1*24*time.Hour))
+	seedExceptionLog(app3ID, "overdue", "处理超时，超过规定期限3天", 2, now.Add(-1*24*time.Hour))
+	seedExceptionLog(app4ID, "returned", "材料有误，身份证信息与申请表不一致", 3, now.Add(-3*24*time.Hour))
 
 	log.Println("Seed data inserted successfully")
 }

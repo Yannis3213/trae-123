@@ -18,9 +18,9 @@ func GetExceptions(c echo.Context) error {
 
 	switch claims.Role {
 	case "customer_service":
-		query += " AND e.type IN ('returned')"
+		query += " AND e.type IN ('returned', 'missing_materials')"
 	case "safety_supervisor":
-		query += " AND e.type IN ('overdue', 'returned')"
+		query += " AND e.type IN ('overdue', 'returned', 'missing_materials')"
 	case "operations_manager":
 	default:
 	}

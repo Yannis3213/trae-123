@@ -1,5 +1,6 @@
 import { component$, useSignal, useVisibleTask$, $ } from '@builder.io/qwik';
 import type { DocumentHead } from '@builder.io/qwik-city';
+import { Link } from '@builder.io/qwik-city';
 import { api, STATUS_MAP } from '../../utils/api';
 
 export default component$(() => {
@@ -114,8 +115,11 @@ export default component$(() => {
                     <span style="flex: 1;">
                       <strong>{app.applicant_name}</strong>
                       <span style="color: var(--text-secondary); margin-left: 8px;">
-                        {app.phone}
+                        {app.applicant_phone}
                       </span>
+                    </span>
+                    <span style="color: var(--text-secondary); font-size: 12px; margin-right: 8px;">
+                      {app.current_handler_name || '未分配'}
                     </span>
                     <span class={`status-badge status-${app.status}`}>
                       {STATUS_MAP[app.status] || app.status}
@@ -181,25 +185,61 @@ export default component$(() => {
       {results.value && (
         <div class="card" style="margin-top: 24px;">
           <div class="card-header">
-            处理结果
-            <span style="font-size: 13px; color: var(--text-secondary); font-weight: 400;">
-              成功 {results.value.success || 0} / 失败 {results.value.failed || 0} / 共 {results.value.total || 0}
-            </span>
+            <span>处理结果</span>
+            <div style="display: flex; align-items: center; gap: 12px;">
+              <span style="font-size: 13px; color: var(--text-secondary); font-weight: 400;">
+                成功 <span style="color: #2e7d32; font-weight: 600;">{results.value.success || 0}</span> /
+                失败 <span style="color: #c62828; font-weight: 600;">{results.value.failed || 0}</span> /
+                共 {results.value.total || 0}
+              </span>
+              <button class="btn btn-secondary btn-sm" onClick$={loadApplications}>
+                刷新列表
+              </button>
+            </div>
           </div>
           <div class="card-body" style="padding: 0;">
             {results.value.results && results.value.results.length > 0 ? (
-              results.value.results.map((r: any, idx: number) => (
-                <div key={idx} class={`batch-result-item ${r.success ? 'success' : 'failed'}`}>
-                  <span>申请 {r.application_id}</span>
-                  <span>
-                    {r.success ? (
-                      <span style="color: #2e7d32;">✓ 成功</span>
-                    ) : (
-                      <span style="color: #c62828;">✗ 失败: {r.error_message || '未知错误'}</span>
-                    )}
-                  </span>
-                </div>
-              ))
+              <div class="batch-results-list">
+                {results.value.results.map((r: any, idx: number) => {
+                  const app = applications.value.find((a: any) => String(a.id) === String(r.application_id));
+                  return (
+                    <div key={idx} class={`batch-result-item ${r.success ? 'success' : 'failed'}`}>
+                      <div style="display: flex; align-items: center; gap: 12px; flex: 1;">
+                        <span class={`status-dot ${r.success ? 'success' : 'failed'}`}>
+                          {r.success ? '✓' : '✗'}
+                        </span>
+                        <div>
+                          <div style="font-weight: 600;">
+                            <Link href={`/applications/${r.application_id}`} style="color: inherit; text-decoration: none;">
+                              申请 #{r.application_id}
+                              {app && <span style="color: var(--text-secondary); font-weight: 400; margin-left: 8px;">
+                                {app.applicant_name}
+                              </span>}
+                            </Link>
+                          </div>
+                          {app && (
+                            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                              {STATUS_MAP[app.status] || app.status} · {app.address}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div style="text-align: right;">
+                        {r.success ? (
+                          <span style="color: #2e7d32; font-weight: 600;">处理成功</span>
+                        ) : (
+                          <div style="text-align: right;">
+                            <div style="color: #c62828; font-weight: 600;">处理失败</div>
+                            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px; max-width: 300px;">
+                              {r.error_message || '未知错误'}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <div class="empty-state"><p>暂无结果</p></div>
             )}

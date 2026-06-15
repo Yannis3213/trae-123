@@ -59,6 +59,7 @@ func ListApplications(c echo.Context) error {
 		if handlerID.Valid {
 			hid := int(handlerID.Int64)
 			app.CurrentHandlerID = &hid
+			app.CurrentHandlerName = getUserDisplayName(hid)
 		}
 		if deadline.Valid {
 			t, _ := time.Parse("2006-01-02 15:04:05-07:00", deadline.String)
@@ -114,6 +115,7 @@ func GetApplication(c echo.Context) error {
 	if handlerID.Valid {
 		hid := int(handlerID.Int64)
 		app.CurrentHandlerID = &hid
+		app.CurrentHandlerName = getUserDisplayName(hid)
 	}
 	app.Deadline = parseNullableTime(deadline)
 	app.CreatedAt = parseNullableTime(createdAt)
@@ -122,12 +124,14 @@ func GetApplication(c echo.Context) error {
 	attachments, _ := queryAttachments(id)
 	records, _ := queryProcessingRecords(id)
 	auditNotes, _ := queryAuditNotes(id)
+	exceptionLogs, _ := queryExceptionLogs(id)
 
 	return c.JSON(http.StatusOK, models.ApplicationDetail{
 		Application:       app,
 		Attachments:       attachments,
 		ProcessingRecords: records,
 		AuditNotes:        auditNotes,
+		ExceptionLogs:     exceptionLogs,
 	})
 }
 
@@ -217,36 +221,76 @@ func ProcessApplication(c echo.Context) error {
 			return c.JSON(http.StatusForbidden, map[string]string{"error": "非当前处理人"})
 		}
 		missing := checkEvidence(id, []string{"gas_opening", "document_verification"})
-		if len(missing) > 0 {
-			return c.JSON(http.StatusBadRequest, map[string]interface{}{
-				"error":         "缺少必要凭证",
-				"missing_types": missing,
-			})
-		}
-		if req.Result == "overdue" {
-			newStatus = "overdue"
+		if req.Result == "missing_materials" {
+			newStatus = "returned"
+			newHandlerID = nil
+			reason := "缺少凭证: "
+			if len(missing) > 0 {
+				for i, m := range missing {
+					if i > 0 {
+						reason += ", "
+					}
+					reason += m
+				}
+			} else {
+				reason += "未上传"
+			}
+			_, _ = db.DB.Exec(
+				"INSERT INTO exception_logs (application_id, type, reason, operator_id, created_at) VALUES (?, ?, ?, ?, ?)",
+				id, "missing_materials", reason, claims.UserID, time.Now(),
+			)
 		} else {
-			newStatus = "pending_review"
+			if len(missing) > 0 {
+				return c.JSON(http.StatusBadRequest, map[string]interface{}{
+					"error":         "缺少必要凭证",
+					"missing_types": missing,
+				})
+			}
+			if req.Result == "overdue" {
+				newStatus = "overdue"
+			} else {
+				newStatus = "pending_review"
+			}
+			newHandlerID = nil
 		}
-		newHandlerID = nil
 
 	case "pending_review":
 		if claims.Role != "operations_manager" {
 			return c.JSON(http.StatusForbidden, map[string]string{"error": "仅运营负责人可审核"})
 		}
 		missing := checkEvidence(id, []string{"gas_opening", "document_verification", "ignition_appointment"})
-		if len(missing) > 0 {
-			return c.JSON(http.StatusBadRequest, map[string]interface{}{
-				"error":         "缺少必要凭证",
-				"missing_types": missing,
-			})
-		}
-		if req.Result == "overdue" {
-			newStatus = "overdue"
+		if req.Result == "missing_materials" {
+			newStatus = "returned"
+			newHandlerID = nil
+			reason := "缺少凭证: "
+			if len(missing) > 0 {
+				for i, m := range missing {
+					if i > 0 {
+						reason += ", "
+					}
+					reason += m
+				}
+			} else {
+				reason += "未上传"
+			}
+			_, _ = db.DB.Exec(
+				"INSERT INTO exception_logs (application_id, type, reason, operator_id, created_at) VALUES (?, ?, ?, ?, ?)",
+				id, "missing_materials", reason, claims.UserID, time.Now(),
+			)
 		} else {
-			newStatus = "closed"
+			if len(missing) > 0 {
+				return c.JSON(http.StatusBadRequest, map[string]interface{}{
+					"error":         "缺少必要凭证",
+					"missing_types": missing,
+				})
+			}
+			if req.Result == "overdue" {
+				newStatus = "overdue"
+			} else {
+				newStatus = "closed"
+			}
+			newHandlerID = nil
 		}
-		newHandlerID = nil
 
 	default:
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("当前状态 %s 不可执行此操作", app.Status)})
@@ -331,11 +375,7 @@ func ReturnApplication(c echo.Context) error {
 		if app.Status != "pending_review" {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": "当前状态不可退回"})
 		}
-		newHandlerID = &claims.UserID
-		spID := findSafetySupervisor()
-		if spID > 0 {
-			newHandlerID = &spID
-		}
+		newHandlerID = nil
 	default:
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "无权退回"})
 	}
@@ -357,11 +397,88 @@ func ReturnApplication(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 
+	reason := req.Notes
+	if reason == "" {
+		reason = "申请被退回"
+	}
+	_, _ = db.DB.Exec(
+		"INSERT INTO exception_logs (application_id, type, reason, operator_id, created_at) VALUES (?, ?, ?, ?, ?)",
+		id, "returned", reason, claims.UserID, now,
+	)
+
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"id":      id,
 		"status":  "returned",
 		"version": req.Version + 1,
 	})
+}
+
+func ResubmitApplication(c echo.Context) error {
+	id := c.Param("id")
+	claims := c.Get("claims").(*models.Claims)
+
+	if claims.Role != "customer_service" {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "仅客服坐席可补正提交"})
+	}
+
+	var req models.ResubmitRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+	}
+
+	var app models.Application
+	var handlerID sql.NullInt64
+	var deadline, createdAt, updatedAt sql.NullString
+	err := db.DB.QueryRow(
+		"SELECT id, applicant_name, applicant_phone, address, gas_type, status, current_handler_id, version, deadline, created_at, updated_at FROM applications WHERE id = ?",
+		id,
+	).Scan(&app.ID, &app.ApplicantName, &app.ApplicantPhone, &app.Address, &app.GasType, &app.Status, &handlerID, &app.Version, &deadline, &createdAt, &updatedAt)
+	if err == sql.ErrNoRows {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	if handlerID.Valid {
+		hid := int(handlerID.Int64)
+		app.CurrentHandlerID = &hid
+	}
+	app.Deadline = parseNullableTime(deadline)
+	app.CreatedAt = parseNullableTime(createdAt)
+	app.UpdatedAt = parseNullableTime(updatedAt)
+
+	if app.Status != "returned" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "仅退回状态可补正提交"})
+	}
+
+	if app.Version != req.Version {
+		return c.JSON(http.StatusConflict, map[string]string{"error": "版本冲突，请刷新后重试"})
+	}
+
+	now := time.Now()
+	_, err = db.DB.Exec(
+		"UPDATE applications SET status = 'pending_dispatch', current_handler_id = NULL, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
+		now, id, req.Version,
+	)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+
+	_, err = db.DB.Exec(
+		"INSERT INTO processing_records (application_id, handler_id, action, result, notes, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		id, claims.UserID, "补正提交", "normal", req.Notes, req.Version+1, now,
+	)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+
+	app.Status = "pending_dispatch"
+	app.CurrentHandlerID = nil
+	app.CurrentHandlerName = ""
+	app.Version = req.Version + 1
+	app.UpdatedAt = &now
+
+	return c.JSON(http.StatusOK, app)
 }
 
 func GetEvidence(c echo.Context) error {
@@ -531,6 +648,15 @@ func findSafetySupervisor() int {
 	return id
 }
 
+func getUserDisplayName(userID int) string {
+	var displayName string
+	err := db.DB.QueryRow("SELECT display_name FROM users WHERE id = ?", userID).Scan(&displayName)
+	if err != nil {
+		return ""
+	}
+	return displayName
+}
+
 func queryAttachments(appID string) ([]models.Attachment, error) {
 	rows, err := db.DB.Query(
 		"SELECT id, application_id, evidence_type, file_name, description, uploaded_at FROM attachments WHERE application_id = ?",
@@ -596,6 +722,29 @@ func queryAuditNotes(appID string) ([]models.AuditNote, error) {
 		}
 		note.CreatedAt = parseNullableTime(createdAt)
 		result = append(result, note)
+	}
+	return result, nil
+}
+
+func queryExceptionLogs(appID string) ([]models.ExceptionLog, error) {
+	rows, err := db.DB.Query(
+		"SELECT id, application_id, type, reason, operator_id, created_at FROM exception_logs WHERE application_id = ? ORDER BY created_at DESC",
+		appID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := []models.ExceptionLog{}
+	for rows.Next() {
+		var ex models.ExceptionLog
+		var createdAt sql.NullString
+		if err := rows.Scan(&ex.ID, &ex.ApplicationID, &ex.Type, &ex.Reason, &ex.OperatorID, &createdAt); err != nil {
+			continue
+		}
+		ex.CreatedAt = parseNullableTime(createdAt)
+		result = append(result, ex)
 	}
 	return result, nil
 }

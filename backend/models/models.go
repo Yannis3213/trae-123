@@ -11,17 +11,18 @@ type User struct {
 }
 
 type Application struct {
-	ID               int        `json:"id"`
-	ApplicantName    string     `json:"applicant_name"`
-	ApplicantPhone   string     `json:"applicant_phone"`
-	Address          string     `json:"address"`
-	GasType          string     `json:"gas_type"`
-	Status           string     `json:"status"`
-	CurrentHandlerID *int       `json:"current_handler_id"`
-	Version          int        `json:"version"`
-	Deadline         *time.Time `json:"deadline"`
-	CreatedAt        *time.Time `json:"created_at"`
-	UpdatedAt        *time.Time `json:"updated_at"`
+	ID                 int        `json:"id"`
+	ApplicantName      string     `json:"applicant_name"`
+	ApplicantPhone     string     `json:"applicant_phone"`
+	Address            string     `json:"address"`
+	GasType            string     `json:"gas_type"`
+	Status             string     `json:"status"`
+	CurrentHandlerID   *int       `json:"current_handler_id"`
+	CurrentHandlerName string     `json:"current_handler_name"`
+	Version            int        `json:"version"`
+	Deadline           *time.Time `json:"deadline"`
+	CreatedAt          *time.Time `json:"created_at"`
+	UpdatedAt          *time.Time `json:"updated_at"`
 }
 
 type Attachment struct {
@@ -66,6 +67,7 @@ type ApplicationDetail struct {
 	Attachments       []Attachment       `json:"attachments"`
 	ProcessingRecords []ProcessingRecord `json:"processing_records"`
 	AuditNotes        []AuditNote        `json:"audit_notes"`
+	ExceptionLogs     []ExceptionLog     `json:"exception_logs"`
 }
 
 type LoginRequest struct {
@@ -102,6 +104,11 @@ type ProcessRequest struct {
 }
 
 type ReturnRequest struct {
+	Notes   string `json:"notes"`
+	Version int    `json:"version"`
+}
+
+type ResubmitRequest struct {
 	Notes   string `json:"notes"`
 	Version int    `json:"version"`
 }

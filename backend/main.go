@@ -32,6 +32,7 @@ func main() {
 	auth.POST("/applications", handlers.CreateApplication)
 	auth.PUT("/applications/:id/process", handlers.ProcessApplication)
 	auth.POST("/applications/:id/return", handlers.ReturnApplication)
+	auth.POST("/applications/:id/resubmit", handlers.ResubmitApplication)
 	auth.GET("/applications/:id/evidence", handlers.GetEvidence)
 	auth.POST("/applications/:id/attachments", handlers.AddAttachment)
 	auth.POST("/applications/:id/audit-notes", handlers.AddAuditNote)

@@ -1,7 +1,7 @@
 import { component$, useSignal, useVisibleTask$, $ } from '@builder.io/qwik';
 import type { DocumentHead } from '@builder.io/qwik-city';
 import { useLocation, Link } from '@builder.io/qwik-city';
-import { api, STATUS_MAP } from '../../utils/api';
+import { api, STATUS_MAP, getUser } from '../../utils/api';
 
 export default component$(() => {
   const location = useLocation();
@@ -12,6 +12,7 @@ export default component$(() => {
   const handlerFilter = useSignal('');
   const selectedId = useSignal<string | null>(null);
   const evidence = useSignal<any>(null);
+  const user = useSignal<any>(null);
 
   const loadApplications = $(async () => {
     loading.value = true;
@@ -39,6 +40,7 @@ export default component$(() => {
 
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async () => {
+    user.value = getUser();
     const params = new URL(location.url.href).searchParams;
     const statusParam = params.get('status') || '';
     statusFilter.value = statusParam;
@@ -55,6 +57,11 @@ export default component$(() => {
     <div>
       <div class="page-header">
         <h1>申请队列</h1>
+        {user.value?.role === 'customer_service' && (
+          <Link href="/applications/new" class="btn btn-primary">
+            ➕ 新建申请
+          </Link>
+        )}
       </div>
 
       <div class="filter-bar">
@@ -137,7 +144,7 @@ export default component$(() => {
                             {STATUS_MAP[app.status] || app.status}
                           </span>
                         </td>
-                        <td>{app.current_handler_id || '-'}</td>
+                        <td>{app.current_handler_name || app.current_handler_id || '-'}</td>
                         <td>{app.deadline || '-'}</td>
                         <td>v{app.version ?? 1}</td>
                         <td>
