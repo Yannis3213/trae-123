@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { loginWithToken, clearUser } from '../lib/api.js';
 import { AVAILABLE_TOKENS, ROLE_NAMES } from '../lib/constants.js';
 
-export default function Header({ user, onLogout, onNavigate, currentPage }) {
+export default function Header({ user, onLogout, onSwitch }) {
+  const navigate = useNavigate();
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [switchError, setSwitchError] = useState('');
 
@@ -13,7 +15,8 @@ export default function Header({ user, onLogout, onNavigate, currentPage }) {
       localStorage.setItem('auth_token', u.token);
       localStorage.setItem('current_user', JSON.stringify(u));
       setShowSwitcher(false);
-      window.location.reload();
+      window.dispatchEvent(new Event('user-updated'));
+      navigate({ to: '/' });
     } catch (err) {
       setSwitchError(err.message);
     }
@@ -23,24 +26,22 @@ export default function Header({ user, onLogout, onNavigate, currentPage }) {
     <header className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-6 py-3 flex items-center justify-between">
         <div className="flex items-center gap-6">
-          <button
-            onClick={() => onNavigate('list')}
+          <Link
+            to="/"
             className="text-lg font-bold text-gray-800 flex items-center gap-2"
           >
             <span className="text-2xl">🏦</span>
             贷后跟进单处理系统
-          </button>
+          </Link>
           <nav className="flex gap-1">
-            <button
-              onClick={() => onNavigate('list')}
-              className={`px-4 py-2 text-sm rounded-lg font-medium transition ${
-                currentPage === 'list'
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-gray-600 hover:bg-gray-100'
-              }`}
+            <Link
+              to="/"
+              className="px-4 py-2 text-sm rounded-lg font-medium text-gray-600 hover:bg-gray-100 transition"
+              activeProps={{ className: 'px-4 py-2 text-sm rounded-lg font-medium bg-blue-50 text-blue-700 transition' }}
+              activeOptions={{ exact: true }}
             >
               跟进单列表
-            </button>
+            </Link>
           </nav>
         </div>
 

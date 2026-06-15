@@ -18,42 +18,47 @@ const insertUser = db.prepare('INSERT INTO users (id, name, role, token) VALUES 
 for (const u of users) insertUser.run(u.id, u.name, u.role, u.token);
 
 const now = dayjs();
+
 const orders = [
   {
     id: 'F202606001', customer_name: '张三', loan_no: 'LN202601001', loan_amount: 500000,
     followup_type: 'return_visit', status: 'pending_correction',
     current_handler: 'U001', current_role: 'registrar',
-    deadline: now.add(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    deadline: now.add(2, 'day').format('YYYY-MM-DD HH:mm:ss'),
     responsible_person: 'U001',
     description: '贷款回访跟进，客户还款正常但联系方式变更需核实',
     version: 2,
+    stage: 'initial',
   },
   {
     id: 'F202606002', customer_name: '李四', loan_no: 'LN202601002', loan_amount: 1200000,
     followup_type: 'risk_warning', status: 'under_review',
     current_handler: 'U003', current_role: 'reviewer',
-    deadline: now.add(3, 'day').format('YYYY-MM-DD HH:mm:ss'),
-    responsible_person: 'U002',
-    description: '风险预警：客户经营异常，需风控核实还款能力',
-    version: 1,
+    deadline: now.add(5, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U005',
+    description: '风险预警：客户经营异常，需风控核实还款能力，抵押物价值波动',
+    version: 3,
+    stage: 'middle',
   },
   {
     id: 'F202606003', customer_name: '王五', loan_no: 'LN202601003', loan_amount: 300000,
     followup_type: 'collection', status: 'completed',
     current_handler: 'U003', current_role: 'reviewer',
     deadline: now.subtract(2, 'day').format('YYYY-MM-DD HH:mm:ss'),
-    responsible_person: 'U002',
-    description: '催收跟进：客户已逾期15天，已完成催收协商',
-    version: 3,
+    responsible_person: 'U005',
+    description: '催收跟进：客户已逾期15天，已完成催收协商并达成还款计划',
+    version: 4,
+    stage: 'final',
   },
   {
     id: 'F202606004', customer_name: '赵六', loan_no: 'LN202601004', loan_amount: 800000,
     followup_type: 'return_visit', status: 'pending_audit',
     current_handler: 'U002', current_role: 'supervisor',
-    deadline: now.add(5, 'hour').format('YYYY-MM-DD HH:mm:ss'),
-    responsible_person: 'U001',
-    description: '贷后回访：客户大额贷款使用情况核查',
+    deadline: now.add(6, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U004',
+    description: '贷后回访：客户大额贷款使用情况核查，正常还款中',
     version: 1,
+    stage: 'initial',
   },
   {
     id: 'F202606005', customer_name: '孙七', loan_no: 'LN202601005', loan_amount: 2000000,
@@ -61,26 +66,29 @@ const orders = [
     current_handler: 'U002', current_role: 'supervisor',
     deadline: now.subtract(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
     responsible_person: 'U005',
-    description: '高风险预警：抵押物价值波动较大，需紧急处理',
+    description: '高风险预警：抵押物价值波动较大，已逾期1天需紧急处理',
     version: 1,
+    stage: 'middle',
   },
   {
     id: 'F202606006', customer_name: '周八', loan_no: 'LN202601006', loan_amount: 150000,
     followup_type: 'collection', status: 'pending_correction',
     current_handler: 'U001', current_role: 'registrar',
-    deadline: now.add(12, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+    deadline: now.add(8, 'hour').format('YYYY-MM-DD HH:mm:ss'),
     responsible_person: 'U001',
-    description: '小额催收：客户已逾期3天，需补充联系记录',
+    description: '小额催收：客户已逾期3天，需补充联系记录和催收证据',
     version: 2,
+    stage: 'initial',
   },
   {
     id: 'F202606007', customer_name: '吴九', loan_no: 'LN202601007', loan_amount: 650000,
     followup_type: 'return_visit', status: 'under_review',
     current_handler: 'U003', current_role: 'reviewer',
-    deadline: now.add(7, 'day').format('YYYY-MM-DD HH:mm:ss'),
-    responsible_person: 'U002',
-    description: '正常回访：客户经营良好，按计划还款中',
-    version: 1,
+    deadline: now.add(10, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U005',
+    description: '正常回访：客户经营良好，按计划还款中，材料齐全',
+    version: 2,
+    stage: 'middle',
   },
   {
     id: 'F202606008', customer_name: '郑十', loan_no: 'LN202601008', loan_amount: 950000,
@@ -88,8 +96,49 @@ const orders = [
     current_handler: 'U002', current_role: 'supervisor',
     deadline: now.subtract(3, 'day').format('YYYY-MM-DD HH:mm:ss'),
     responsible_person: 'U005',
-    description: '逾期风险预警：客户已出现逾期征兆，需提前介入',
+    description: '逾期风险预警：客户已出现逾期征兆，需提前介入，已逾期3天',
     version: 1,
+    stage: 'middle',
+  },
+  {
+    id: 'F202606009', customer_name: '钱十一', loan_no: 'LN202601009', loan_amount: 450000,
+    followup_type: 'return_visit', status: 'draft',
+    current_handler: 'U001', current_role: 'registrar',
+    deadline: now.add(7, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U004',
+    description: '新贷款客户首次回访，材料正在收集中',
+    version: 1,
+    stage: 'initial',
+  },
+  {
+    id: 'F202606010', customer_name: '冯十二', loan_no: 'LN202601010', loan_amount: 280000,
+    followup_type: 'collection', status: 'pending_correction',
+    current_handler: 'U005', current_role: 'risk_auditor',
+    deadline: now.add(15, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U005',
+    description: '催收跟进：风控审核中段退回补正，需补充更多催收证据链',
+    version: 3,
+    stage: 'middle',
+  },
+  {
+    id: 'F202606011', customer_name: '褚十三', loan_no: 'LN202601011', loan_amount: 1100000,
+    followup_type: 'risk_warning', status: 'completed',
+    current_handler: 'U003', current_role: 'reviewer',
+    deadline: now.subtract(5, 'day').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U005',
+    description: '风险预警办结：客户追加担保，风险缓释，已归档',
+    version: 5,
+    stage: 'final',
+  },
+  {
+    id: 'F202606012', customer_name: '卫十四', loan_no: 'LN202601012', loan_amount: 520000,
+    followup_type: 'return_visit', status: 'pending_audit',
+    current_handler: 'U002', current_role: 'supervisor',
+    deadline: now.add(20, 'hour').format('YYYY-MM-DD HH:mm:ss'),
+    responsible_person: 'U004',
+    description: '贷后回访：临期单据，需尽快审核',
+    version: 1,
+    stage: 'initial',
   },
 ];
 
@@ -112,6 +161,10 @@ const attachments = [
   { id: 'A006', order_id: 'F202606004', name: '贷款用途凭证.jpg', type: 'image', uploaded_by: 'U001' },
   { id: 'A007', order_id: 'F202606005', name: '风险预警通知.pdf', type: 'document', uploaded_by: 'U005' },
   { id: 'A008', order_id: 'F202606007', name: '现场检查照片.zip', type: 'archive', uploaded_by: 'U004' },
+  { id: 'A009', order_id: 'F202606010', name: '第一次催收记录.docx', type: 'document', uploaded_by: 'U005' },
+  { id: 'A010', order_id: 'F202606011', name: '追加担保合同.pdf', type: 'document', uploaded_by: 'U005' },
+  { id: 'A011', order_id: 'F202606011', name: '风险缓释评估报告.pdf', type: 'document', uploaded_by: 'U005' },
+  { id: 'A012', order_id: 'F202606012', name: '客户访谈记录.docx', type: 'document', uploaded_by: 'U004' },
 ];
 
 const insertAttach = db.prepare('INSERT INTO attachments (id, order_id, name, type, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)');
@@ -119,30 +172,47 @@ for (const a of attachments) insertAttach.run(a.id, a.order_id, a.name, a.type, 
 
 const records = [
   { id: 'R001', order_id: 'F202606001', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '已完成首次回访登记，提交审核' },
-  { id: 'R002', order_id: 'F202606001', from_status: 'pending_audit', to_status: 'pending_correction', action: 'reject', handler: 'U002', handler_role: 'supervisor', opinion: '回访材料不完整，缺少联系方式变更证明，请补正' },
+  { id: 'R002', order_id: 'F202606001', from_status: 'pending_audit', to_status: 'pending_correction', action: 'reject', handler: 'U002', handler_role: 'supervisor', opinion: '回访材料不完整，缺少联系方式变更的书面证明，请补正' },
   { id: 'R003', order_id: 'F202606003', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '催收材料已收集完整，提交审核' },
   { id: 'R004', order_id: 'F202606003', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '材料齐全，催收措施得当，提交复核' },
-  { id: 'R005', order_id: 'F202606003', from_status: 'under_review', to_status: 'completed', action: 'archive', handler: 'U003', handler_role: 'reviewer', opinion: '催收流程规范，客户已达成还款协议，予以归档' },
+  { id: 'R005', order_id: 'F202606003', from_status: 'under_review', to_status: 'completed', action: 'archive', handler: 'U003', handler_role: 'reviewer', opinion: '催收流程规范，客户已达成还款协议，予以归档办结' },
   { id: 'R006', order_id: 'F202606002', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '风险预警材料已登记，提交审核' },
-  { id: 'R007', order_id: 'F202606002', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '风险情况属实，建议降低授信额度，提交复核' },
-  { id: 'R008', order_id: 'F202606006', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '催收记录已登记，提交审核' },
-  { id: 'R009', order_id: 'F202606006', from_status: 'pending_audit', to_status: 'pending_correction', action: 'reject', handler: 'U002', handler_role: 'supervisor', opinion: '催收记录不完整，缺少两次以上联系记录，请补正' },
-  { id: 'R010', order_id: 'F202606004', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '回访材料已收集，提交审核' },
-  { id: 'R011', order_id: 'F202606005', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '高风险预警已登记，提交审核' },
-  { id: 'R012', order_id: 'F202606007', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '正常回访材料已提交' },
-  { id: 'R013', order_id: 'F202606007', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '回访情况正常，提交复核' },
-  { id: 'R014', order_id: 'F202606008', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '逾期风险预警已登记' },
+  { id: 'R007', order_id: 'F202606002', from_status: 'pending_audit', to_status: 'pending_correction', action: 'reject', handler: 'U002', handler_role: 'supervisor', opinion: '风控材料不足，请补充最新经营数据' },
+  { id: 'R008', order_id: 'F202606002', from_status: 'pending_correction', to_status: 'pending_audit', action: 'resubmit', handler: 'U005', handler_role: 'risk_auditor', opinion: '已补充经营调查报告和抵押物评估报告，重新提交' },
+  { id: 'R009', order_id: 'F202606002', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '风险情况属实，建议降低授信额度，提交复核' },
+  { id: 'R010', order_id: 'F202606006', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '催收记录已登记，提交审核' },
+  { id: 'R011', order_id: 'F202606006', from_status: 'pending_audit', to_status: 'pending_correction', action: 'reject', handler: 'U002', handler_role: 'supervisor', opinion: '联系记录不足，至少需要3次有效联系记录，请补正' },
+  { id: 'R012', order_id: 'F202606004', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '回访材料已收集，提交审核' },
+  { id: 'R013', order_id: 'F202606005', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '高风险预警已登记，提交审核' },
+  { id: 'R014', order_id: 'F202606007', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '正常回访材料已提交' },
+  { id: 'R015', order_id: 'F202606007', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '回访情况正常，提交复核' },
+  { id: 'R016', order_id: 'F202606008', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '逾期风险预警已登记' },
+  { id: 'R017', order_id: 'F202606010', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '催收材料已提交' },
+  { id: 'R018', order_id: 'F202606010', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '材料基本齐全，提交风控审核' },
+  { id: 'R019', order_id: 'F202606010', from_status: 'under_review', to_status: 'pending_correction', action: 'reject', handler: 'U005', handler_role: 'risk_auditor', opinion: '证据链不完整，缺少第三方佐证材料，需补充' },
+  { id: 'R020', order_id: 'F202606011', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '风险预警材料已提交' },
+  { id: 'R021', order_id: 'F202606011', from_status: 'pending_audit', to_status: 'under_review', action: 'approve', handler: 'U002', handler_role: 'supervisor', opinion: '风险属实，客户已追加担保' },
+  { id: 'R022', order_id: 'F202606011', from_status: 'under_review', to_status: 'pending_correction', action: 'reject', handler: 'U003', handler_role: 'reviewer', opinion: '担保合同缺少公证文件，请补正' },
+  { id: 'R023', order_id: 'F202606011', from_status: 'pending_correction', to_status: 'under_review', action: 'resubmit', handler: 'U005', handler_role: 'risk_auditor', opinion: '已补充公证书，重新提交复核' },
+  { id: 'R024', order_id: 'F202606011', from_status: 'under_review', to_status: 'completed', action: 'archive', handler: 'U003', handler_role: 'reviewer', opinion: '风险缓释措施到位，归档办结' },
+  { id: 'R025', order_id: 'F202606012', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '回访材料已提交' },
 ];
 
 const insertRecord = db.prepare('INSERT INTO processing_records (id, order_id, from_status, to_status, action, handler, handler_role, opinion, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
 for (const r of records) insertRecord.run(r.id, r.order_id, r.from_status, r.to_status, r.action, r.handler, r.handler_role, r.opinion, now.format('YYYY-MM-DD HH:mm:ss'));
 
 const auditNotes = [
-  { id: 'N001', order_id: 'F202606001', note: '需重点关注客户新联系方式的真实性', created_by: 'U002' },
-  { id: 'N002', order_id: 'F202606002', note: '抵押物评估报告显示价值下降约15%，需持续关注', created_by: 'U005' },
-  { id: 'N003', order_id: 'F202606003', note: '催收过程合规，无违规记录', created_by: 'U003' },
-  { id: 'N004', order_id: 'F202606005', note: '此单属高优先级，需本周内完成处理', created_by: 'U005' },
-  { id: 'N005', order_id: 'F202606006', note: '客户失联，建议尝试联系紧急联系人', created_by: 'U002' },
+  { id: 'N001', order_id: 'F202606001', note: '需重点关注客户新联系方式的真实性，建议电话回访核实', created_by: 'U002' },
+  { id: 'N002', order_id: 'F202606002', note: '抵押物评估报告显示价值下降约15%，需持续关注市值变化', created_by: 'U005' },
+  { id: 'N003', order_id: 'F202606002', note: '客户经营异常，建议实地走访核实，补充风控措施', created_by: 'U002' },
+  { id: 'N004', order_id: 'F202606003', note: '催收过程合规，无违规记录，协商方案合理可行', created_by: 'U003' },
+  { id: 'N005', order_id: 'F202606003', note: '还款计划已落实，首笔还款已到账，风险可控', created_by: 'U002' },
+  { id: 'N006', order_id: 'F202606005', note: '此单属高优先级，需本周内完成处理，避免扩大损失', created_by: 'U005' },
+  { id: 'N007', order_id: 'F202606006', note: '客户失联，建议尝试联系紧急联系人或上门核实', created_by: 'U002' },
+  { id: 'N008', order_id: 'F202606008', note: '已逾期3天，需立即启动催收程序，同步登记台账', created_by: 'U003' },
+  { id: 'N009', order_id: 'F202606010', note: '证据链完整性是重点，需确保催收流程合规可追溯', created_by: 'U005' },
+  { id: 'N010', order_id: 'F202606011', note: '追加担保后风险缓释效果明显，可正常归档', created_by: 'U003' },
+  { id: 'N011', order_id: 'F202606012', note: '临期单据，请优先处理，避免逾期', created_by: 'U002' },
 ];
 
 const insertNote = db.prepare('INSERT INTO audit_notes (id, order_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)');
@@ -153,13 +223,23 @@ const exceptions = [
   { id: 'E002', order_id: 'F202606006', reason: '联系记录不足，至少需要3次有效联系记录', type: 'insufficient_evidence', created_by: 'U002' },
   { id: 'E003', order_id: 'F202606005', reason: '节点处理已逾期1天，请加快处理', type: 'timeout', created_by: 'U003' },
   { id: 'E004', order_id: 'F202606008', reason: '节点处理已逾期3天，需立即处理并说明原因', type: 'timeout', created_by: 'U003' },
+  { id: 'E005', order_id: 'F202606002', reason: '第一次提交缺少最新经营数据', type: 'missing_material', created_by: 'U002' },
+  { id: 'E006', order_id: 'F202606010', reason: '证据链不完整，缺少第三方佐证材料', type: 'insufficient_evidence', created_by: 'U005' },
+  { id: 'E007', order_id: 'F202606011', reason: '担保合同缺少公证文件，不符合归档要求', type: 'missing_material', created_by: 'U003' },
 ];
 
 const insertException = db.prepare('INSERT INTO exception_reasons (id, order_id, reason, type, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)');
 for (const e of exceptions) insertException.run(e.id, e.order_id, e.reason, e.type, e.created_by, now.format('YYYY-MM-DD HH:mm:ss'));
 
 console.log('Seed data inserted successfully!');
-console.log('Users:');
+console.log('Total orders:', orders.length);
+console.log('  - draft (草稿):', orders.filter(o => o.status === 'draft').length);
+console.log('  - pending_audit (待审核):', orders.filter(o => o.status === 'pending_audit').length);
+console.log('  - pending_correction (待补正):', orders.filter(o => o.status === 'pending_correction').length);
+console.log('  - under_review (复核中):', orders.filter(o => o.status === 'under_review').length);
+console.log('  - completed (办结):', orders.filter(o => o.status === 'completed').length);
+console.log('  - 正常 / 临期 / 逾期: 已按 deadline 计算');
+console.log('\nUsers:');
 for (const u of users) {
   console.log(`  ${u.name} (${u.role}): token=${u.token}`);
 }
