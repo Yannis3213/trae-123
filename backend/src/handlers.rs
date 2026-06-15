@@ -42,6 +42,7 @@ async fn login(
     let user = state
         .db
         .get_user_by_username(&req.username)
+        .await
         .map_err(|e| AppError::Internal(e.to_string()))?
         .ok_or(AppError::Unauthorized)?;
 
@@ -69,7 +70,7 @@ async fn list_visit_records(
     State(state): State<Arc<AppState>>,
     Query(query): Query<VisitRecordQuery>,
 ) -> AppResult<Json<PaginatedResponse<VisitRecord>>> {
-    let result = state.visit_service.query_visit_records(&user, query)?;
+    let result = state.visit_service.query_visit_records(&user, query).await?;
     Ok(Json(result))
 }
 
@@ -81,7 +82,7 @@ async fn create_visit_record(
     if user.role != Role::Dispatcher {
         return Err(AppError::Forbidden);
     }
-    let record = state.visit_service.create_visit_record(&user, req)?;
+    let record = state.visit_service.create_visit_record(&user, req).await?;
     Ok(Json(record))
 }
 
@@ -93,7 +94,7 @@ async fn batch_import(
     if user.role != Role::Dispatcher {
         return Err(AppError::Forbidden);
     }
-    let result = state.visit_service.batch_import(&user, req)?;
+    let result = state.visit_service.batch_import(&user, req).await?;
     Ok(Json(result))
 }
 
@@ -103,7 +104,7 @@ async fn get_visit_record_detail(
     Path(id): Path<String>,
 ) -> AppResult<Json<VisitRecordDetail>> {
     let uuid = Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("无效的记录ID".to_string()))?;
-    let detail = state.visit_service.get_visit_record_detail(&user, uuid)?;
+    let detail = state.visit_service.get_visit_record_detail(&user, uuid).await?;
     Ok(Json(detail))
 }
 
@@ -114,7 +115,7 @@ async fn update_status(
     Json(req): Json<UpdateStatusRequest>,
 ) -> AppResult<Json<VisitRecord>> {
     let uuid = Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("无效的记录ID".to_string()))?;
-    let record = state.visit_service.update_status(&user, uuid, req)?;
+    let record = state.visit_service.update_status(&user, uuid, req).await?;
     Ok(Json(record))
 }
 
@@ -123,7 +124,7 @@ async fn batch_process(
     State(state): State<Arc<AppState>>,
     Json(req): Json<BatchProcessRequest>,
 ) -> AppResult<Json<BatchProcessResult>> {
-    let result = state.visit_service.batch_process(&user, req)?;
+    let result = state.visit_service.batch_process(&user, req).await?;
     Ok(Json(result))
 }
 
@@ -134,7 +135,7 @@ async fn create_attachment(
     Json(req): Json<CreateAttachmentRequest>,
 ) -> AppResult<Json<Attachment>> {
     let uuid = Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("无效的记录ID".to_string()))?;
-    let att = state.visit_service.create_attachment(&user, uuid, req)?;
+    let att = state.visit_service.create_attachment(&user, uuid, req).await?;
     Ok(Json(att))
 }
 
@@ -145,7 +146,7 @@ async fn create_audit_note(
     Json(req): Json<CreateAuditNoteRequest>,
 ) -> AppResult<Json<AuditNote>> {
     let uuid = Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("无效的记录ID".to_string()))?;
-    let note = state.visit_service.create_audit_note(&user, uuid, req)?;
+    let note = state.visit_service.create_audit_note(&user, uuid, req).await?;
     Ok(Json(note))
 }
 
@@ -156,7 +157,7 @@ async fn create_exception(
     Json(req): Json<CreateExceptionRequest>,
 ) -> AppResult<Json<ExceptionReason>> {
     let uuid = Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("无效的记录ID".to_string()))?;
-    let exc = state.visit_service.create_exception(&user, uuid, req)?;
+    let exc = state.visit_service.create_exception(&user, uuid, req).await?;
     Ok(Json(exc))
 }
 
@@ -164,6 +165,6 @@ async fn get_statistics(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> AppResult<Json<StatisticsResponse>> {
-    let stats = state.visit_service.get_statistics(&user)?;
+    let stats = state.visit_service.get_statistics(&user).await?;
     Ok(Json(stats))
 }

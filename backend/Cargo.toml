@@ -21,6 +21,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 multipart = "0.18"
 futures = "0.3"
 base64 = "0.22"
+sha2 = "0.10"
 
 [[bin]]
 name = "visit-record-server"
