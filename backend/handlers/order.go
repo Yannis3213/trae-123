@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 	"trae-123/backend/database"
@@ -11,6 +12,71 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
+
+func saveAuditNote(orderID uint, exceptionType string, operator string, operatorRole models.UserRole, content string, version int) {
+	auditNote := models.AuditNote{
+		OrderID:       orderID,
+		ExceptionType: exceptionType,
+		Operator:      operator,
+		OperatorRole:  operatorRole,
+		Content:       content,
+		Version:       version,
+	}
+	database.DB.Create(&auditNote)
+}
+
+func GetAllProcessRecords(c *gin.Context) {
+	var query models.ProcessRecordQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误"})
+		return
+	}
+
+	dbQuery := database.DB.Model(&models.ProcessRecord{})
+
+	if query.Action != "" {
+		dbQuery = dbQuery.Where("action = ?", query.Action)
+	}
+
+	if query.Role != "" {
+		dbQuery = dbQuery.Where("operator_role = ?", query.Role)
+	}
+
+	if query.OrderID > 0 {
+		dbQuery = dbQuery.Where("order_id = ?", query.OrderID)
+	}
+
+	var total int64
+	dbQuery.Count(&total)
+
+	var records []models.ProcessRecord
+	offset := (query.Page - 1) * query.PageSize
+	dbQuery.Order("created_at DESC").Offset(offset).Limit(query.PageSize).Find(&records)
+
+	type RecordWithOrderNo struct {
+		models.ProcessRecord
+		OrderNo      string `json:"order_no"`
+		CustomerName string `json:"customer_name"`
+	}
+
+	result := make([]RecordWithOrderNo, len(records))
+	for i, record := range records {
+		var order models.InvestmentAdvisoryOrder
+		database.DB.Select("order_no, customer_name").First(&order, record.OrderID)
+		result[i] = RecordWithOrderNo{
+			ProcessRecord: record,
+			OrderNo:       order.OrderNo,
+			CustomerName:  order.CustomerName,
+		}
+	}
+
+	c.JSON(http.StatusOK, models.PaginatedResponse{
+		List:     result,
+		Total:    total,
+		Page:     query.Page,
+		PageSize: query.PageSize,
+	})
+}
 
 func GetOrderList(c *gin.Context) {
 	var query models.OrderListQuery
@@ -279,15 +345,8 @@ func processSingleOrder(orderID uint, reqVersion int, action string, remark stri
 	}
 
 	if reqVersion > 0 && reqVersion != order.Version {
-		auditNote := models.AuditNote{
-			OrderID:       orderID,
-			ExceptionType: "version_conflict",
-			Operator:      username,
-			OperatorRole:  role,
-			Content:       "版本冲突：提交版本" + string(rune(reqVersion)) + "与当前版本" + string(rune(order.Version)) + "不一致，操作被拦截",
-			Version:       order.Version,
-		}
-		tx.Create(&auditNote)
+		content := fmt.Sprintf("版本冲突：提交版本%d与当前版本%d不一致，操作被拦截", reqVersion, order.Version)
+		saveAuditNote(orderID, "version_conflict", username, role, content, order.Version)
 		tx.Rollback()
 		return &models.BatchResult{OrderID: orderID, Success: false, Message: "版本冲突，请刷新后重试"}
 	}
@@ -315,20 +374,20 @@ func processSingleOrder(orderID uint, reqVersion int, action string, remark stri
 
 func processSubmitReview(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, hasEvidence *bool, username string, role models.UserRole) *models.BatchResult {
 	if role != models.RoleAdvisor {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非理财顾问尝试提交复核", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：非理财顾问尝试提交复核", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "只有理财顾问可以提交复核"}
 	}
 
 	if order.Advisor != username {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：不是当前单据的理财顾问", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：不是当前单据的理财顾问", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "您不是该单据的理财顾问，无权操作"}
 	}
 
 	if order.Status != models.StatusPendingSupplement {
+		saveAuditNote(order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法提交复核", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法提交复核", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "当前状态不支持提交复核操作"}
 	}
 
@@ -337,7 +396,7 @@ func processSubmitReview(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, rem
 	}
 
 	if !order.HasRequiredEvidence {
-		recordAuditNote(tx, order.ID, "missing_evidence", username, role, "缺少必填证据，提交被拦截", order.Version)
+		saveAuditNote(order.ID, "missing_evidence", username, role, "缺少必填证据，提交被拦截", order.Version)
 		tx.Rollback()
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "缺少必填证据材料，请先上传证据后再提交"}
 	}
@@ -372,20 +431,20 @@ func processSubmitReview(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, rem
 
 func processReturnSupplement(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, username string, role models.UserRole) *models.BatchResult {
 	if role != models.RoleCompliance {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非合规专员尝试退回补正", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：非合规专员尝试退回补正", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "只有合规专员可以退回补正"}
 	}
 
 	if order.Status != models.StatusUnderReview {
+		saveAuditNote(order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法退回补正", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法退回补正", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "当前状态不支持退回补正操作"}
 	}
 
 	if order.Compliance != "" && order.Compliance != username {
+		saveAuditNote(order.ID, "handler_conflict", username, role, "处理人冲突：当前处理人是"+order.Compliance, order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "handler_conflict", username, role, "处理人冲突：当前处理人是"+order.Compliance, order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "该单据已由其他合规专员处理，您无权操作"}
 	}
 
@@ -421,7 +480,7 @@ func processReturnSupplement(tx *gorm.DB, order *models.InvestmentAdvisoryOrder,
 	}
 	tx.Create(&processRecord)
 
-	recordAuditNote(tx, order.ID, "return_supplement", username, role, "合规专员退回补正："+remark, order.Version)
+	saveAuditNote(order.ID, "return_supplement", username, role, "合规专员退回补正："+remark, order.Version)
 
 	tx.Commit()
 	return &models.BatchResult{OrderID: order.ID, Success: true, Message: "退回补正成功"}
@@ -429,25 +488,25 @@ func processReturnSupplement(tx *gorm.DB, order *models.InvestmentAdvisoryOrder,
 
 func processCompliancePass(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, username string, role models.UserRole) *models.BatchResult {
 	if role != models.RoleCompliance {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非合规专员尝试通过审查", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：非合规专员尝试通过审查", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "只有合规专员可以执行合规通过操作"}
 	}
 
 	if order.Status != models.StatusUnderReview {
+		saveAuditNote(order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法执行合规通过", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法执行合规通过", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "当前状态不支持合规通过操作"}
 	}
 
 	if order.Compliance != "" && order.Compliance != username {
+		saveAuditNote(order.ID, "handler_conflict", username, role, "处理人冲突：当前处理人是"+order.Compliance, order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "handler_conflict", username, role, "处理人冲突：当前处理人是"+order.Compliance, order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "该单据已由其他合规专员处理，您无权操作"}
 	}
 
 	if !order.HasRequiredEvidence {
-		recordAuditNote(tx, order.ID, "missing_evidence", username, role, "缺少必填证据，合规通过被拦截", order.Version)
+		saveAuditNote(order.ID, "missing_evidence", username, role, "缺少必填证据，合规通过被拦截", order.Version)
 		tx.Rollback()
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "缺少必填证据材料，无法通过合规审查"}
 	}
@@ -486,31 +545,31 @@ func processComplianceReturn(tx *gorm.DB, order *models.InvestmentAdvisoryOrder,
 
 func processManagerPass(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, username string, role models.UserRole) *models.BatchResult {
 	if role != models.RoleManager {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非经理尝试办结", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：非经理尝试办结", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "只有营业部经理可以执行办结操作"}
 	}
 
 	if order.Status != models.StatusUnderReview {
+		saveAuditNote(order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法办结", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法办结", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "当前状态不支持办结操作"}
 	}
 
 	if order.Compliance == "" {
+		saveAuditNote(order.ID, "status_conflict", username, role, "流程错误：尚未经过合规审查", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "流程错误：尚未经过合规审查", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "该单据尚未经过合规审查，无法直接办结"}
 	}
 
 	if order.Manager != "" && order.Manager != username {
+		saveAuditNote(order.ID, "handler_conflict", username, role, "处理人冲突：当前经理是"+order.Manager, order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "handler_conflict", username, role, "处理人冲突：当前经理是"+order.Manager, order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "该单据已由其他经理处理，您无权操作"}
 	}
 
 	if !order.HasRequiredEvidence {
-		recordAuditNote(tx, order.ID, "missing_evidence", username, role, "缺少必填证据，办结被拦截", order.Version)
+		saveAuditNote(order.ID, "missing_evidence", username, role, "缺少必填证据，办结被拦截", order.Version)
 		tx.Rollback()
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "缺少必填证据材料，无法办结"}
 	}
@@ -554,20 +613,20 @@ func processManagerPass(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, rema
 
 func processManagerReturn(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, username string, role models.UserRole) *models.BatchResult {
 	if role != models.RoleManager {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非经理尝试退回", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：非经理尝试退回", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "只有营业部经理可以执行退回操作"}
 	}
 
 	if order.Status != models.StatusUnderReview {
+		saveAuditNote(order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法退回", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法退回", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "当前状态不支持退回操作"}
 	}
 
 	if order.Manager != "" && order.Manager != username {
+		saveAuditNote(order.ID, "handler_conflict", username, role, "处理人冲突：当前经理是"+order.Manager, order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "handler_conflict", username, role, "处理人冲突：当前经理是"+order.Manager, order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "该单据已由其他经理处理，您无权操作"}
 	}
 
@@ -604,7 +663,7 @@ func processManagerReturn(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, re
 	}
 	tx.Create(&processRecord)
 
-	recordAuditNote(tx, order.ID, "manager_return", username, role, "经理退回合规重审："+remark, order.Version)
+	saveAuditNote(order.ID, "manager_return", username, role, "经理退回合规重审："+remark, order.Version)
 
 	tx.Commit()
 	return &models.BatchResult{OrderID: order.ID, Success: true, Message: "已退回合规专员重审"}
@@ -612,20 +671,20 @@ func processManagerReturn(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, re
 
 func processSupplementEvidence(tx *gorm.DB, order *models.InvestmentAdvisoryOrder, remark string, username string, role models.UserRole) *models.BatchResult {
 	if role != models.RoleAdvisor {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非理财顾问尝试补正材料", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：非理财顾问尝试补正材料", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "只有理财顾问可以补正材料"}
 	}
 
 	if order.Advisor != username {
+		saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：不是当前单据的理财顾问", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "unauthorized", username, role, "越权操作：不是当前单据的理财顾问", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "您不是该单据的理财顾问，无权操作"}
 	}
 
 	if order.Status != models.StatusPendingSupplement {
+		saveAuditNote(order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法补正", order.Version)
 		tx.Rollback()
-		recordAuditNote(tx, order.ID, "status_conflict", username, role, "状态冲突：当前状态为"+string(order.Status)+"，无法补正", order.Version)
 		return &models.BatchResult{OrderID: order.ID, Success: false, Message: "当前状态不支持补正操作"}
 	}
 
@@ -654,16 +713,91 @@ func processSupplementEvidence(tx *gorm.DB, order *models.InvestmentAdvisoryOrde
 	return &models.BatchResult{OrderID: order.ID, Success: true, Message: "材料补正成功"}
 }
 
-func recordAuditNote(tx *gorm.DB, orderID uint, exceptionType string, operator string, operatorRole models.UserRole, content string, version int) {
-	auditNote := models.AuditNote{
-		OrderID:       orderID,
-		ExceptionType: exceptionType,
-		Operator:      operator,
-		OperatorRole:  operatorRole,
-		Content:       content,
-		Version:       version,
+func ProcessNode(c *gin.Context) {
+	var req models.NodeProcessRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
 	}
-	tx.Create(&auditNote)
+
+	_, username, role := middleware.GetCurrentUser(c)
+
+	var order models.InvestmentAdvisoryOrder
+	if err := database.DB.First(&order, req.OrderID).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "服务单不存在"})
+		return
+	}
+
+	if order.Status != models.StatusCompleted {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "服务单未办结，无法进行节点操作"})
+		return
+	}
+
+	tx := database.DB.Begin()
+
+	now := time.Now()
+
+	switch req.Node {
+	case models.NodeFollowup:
+		order.ServiceNode = models.NodeFollowup
+		order.FollowupStatus = req.Result
+		order.FollowupTime = &now
+		order.FollowupOperator = username
+		order.FollowupResult = req.Remark
+		order.Version++
+
+		processRecord := models.ProcessRecord{
+			OrderID:      order.ID,
+			FromStatus:   order.Status,
+			ToStatus:     order.Status,
+			Action:       "回访确认",
+			Operator:     username,
+			OperatorRole: role,
+			Remark:       req.Remark,
+			IsSupplement: false,
+			IsReturn:     false,
+		}
+		tx.Create(&processRecord)
+
+	case models.NodeArchive:
+		order.ServiceNode = models.NodeArchive
+		order.ArchiveStatus = req.Result
+		order.ArchiveTime = &now
+		order.ArchiveOperator = username
+		order.ArchiveRemark = req.Remark
+		order.Version++
+
+		processRecord := models.ProcessRecord{
+			OrderID:      order.ID,
+			FromStatus:   order.Status,
+			ToStatus:     order.Status,
+			Action:       "留痕归档",
+			Operator:     username,
+			OperatorRole: role,
+			Remark:       req.Remark,
+			IsSupplement: false,
+			IsReturn:     false,
+		}
+		tx.Create(&processRecord)
+
+	default:
+		tx.Rollback()
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "未知节点类型"})
+		return
+	}
+
+	if err := tx.Save(&order).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "更新节点状态失败"})
+		return
+	}
+
+	tx.Commit()
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "节点操作成功",
+	})
 }
 
 func GetStatistics(c *gin.Context) {

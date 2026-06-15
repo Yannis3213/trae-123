@@ -505,3 +505,96 @@ tr:hover {
 .gap-20 { gap: 20px; }
 
 .w-full { width: 100%; }
+
+.node-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 0;
+}
+
+.node-step {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+.node-step .node-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #f0f2f5;
+  color: #909399;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  margin-bottom: 8px;
+  transition: all 0.3s;
+}
+
+.node-step.done .node-icon,
+.node-step.active .node-icon {
+  background: #409eff;
+  color: #fff;
+}
+
+.node-step.done .node-icon {
+  background: #67c23a;
+}
+
+.node-step .node-label {
+  font-weight: 500;
+  margin-bottom: 4px;
+  color: #606266;
+}
+
+.node-step.done .node-label,
+.node-step.active .node-label {
+  color: #303133;
+}
+
+.node-step .node-status {
+  font-size: 12px;
+}
+
+.node-line {
+  flex: 1;
+  height: 2px;
+  background: #f0f2f5;
+  margin: 0 10px;
+  margin-bottom: 30px;
+  transition: background 0.3s;
+}
+
+.node-line.done {
+  background: #67c23a;
+}
+
+.node-operations h4 {
+  font-size: 16px;
+  font-weight: 500;
+  color: #303133;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 15px;
+  padding: 20px 0 0;
+  border-top: 1px solid #ebeef5;
+  margin-top: 20px;
+}
+
+.pagination .btn {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.pagination span {
+  font-size: 13px;
+  color: #606266;
+}

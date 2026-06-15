@@ -21,6 +21,64 @@
     <div class="detail-layout">
       <div class="detail-main">
         <div class="card">
+          <h3 class="mb-20">连续办理进度</h3>
+          <div class="node-steps">
+            <div class="node-step" :class="{ active: true, done: true }">
+              <div class="node-icon">1</div>
+              <div class="node-label">投顾服务</div>
+              <div class="node-status text-success">已完成</div>
+            </div>
+            <div class="node-line" :class="{ done: order.service_node === 'followup' || order.service_node === 'archive' }"></div>
+            <div class="node-step" :class="{ active: order.service_node === 'followup', done: order.followup_status === 'completed' || order.service_node === 'archive' }">
+              <div class="node-icon">2</div>
+              <div class="node-label">回访确认</div>
+              <div class="node-status">
+                <span v-if="order.followup_status === 'completed'" class="text-success">已完成</span>
+                <span v-else-if="order.service_node === 'followup'" class="text-warning">进行中</span>
+                <span v-else class="text-muted">待办理</span>
+              </div>
+            </div>
+            <div class="node-line" :class="{ done: order.service_node === 'archive' && order.archive_status === 'completed' }"></div>
+            <div class="node-step" :class="{ active: order.service_node === 'archive', done: order.archive_status === 'completed' }">
+              <div class="node-icon">3</div>
+              <div class="node-label">留痕归档</div>
+              <div class="node-status">
+                <span v-if="order.archive_status === 'completed'" class="text-success">已完成</span>
+                <span v-else-if="order.service_node === 'archive'" class="text-warning">进行中</span>
+                <span v-else class="text-muted">待办理</span>
+              </div>
+            </div>
+          </div>
+          
+          <div v-if="order.status === 'completed' && (order.service_node === 'followup' || order.service_node === 'archive' || !order.service_node)" class="mt-20">
+            <div v-if="order.followup_time" class="info-item mt-10">
+              <div class="info-label">回访确认时间</div>
+              <div class="info-value">{{ formatDateTime(order.followup_time) }}</div>
+            </div>
+            <div v-if="order.followup_operator" class="info-item mt-10">
+              <div class="info-label">回访操作人</div>
+              <div class="info-value">{{ order.followup_operator }}</div>
+            </div>
+            <div v-if="order.followup_result" class="info-item mt-10">
+              <div class="info-label">回访结果</div>
+              <div class="info-value">{{ order.followup_result }}</div>
+            </div>
+            <div v-if="order.archive_time" class="info-item mt-10">
+              <div class="info-label">留痕归档时间</div>
+              <div class="info-value">{{ formatDateTime(order.archive_time) }}</div>
+            </div>
+            <div v-if="order.archive_operator" class="info-item mt-10">
+              <div class="info-label">归档操作人</div>
+              <div class="info-value">{{ order.archive_operator }}</div>
+            </div>
+            <div v-if="order.archive_remark" class="info-item mt-10">
+              <div class="info-label">归档备注</div>
+              <div class="info-value">{{ order.archive_remark }}</div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="card">
           <div class="flex-between mb-20">
             <h3>基本信息</h3>
             <span class="text-muted">版本号：v{{ order.version }}</span>
@@ -196,7 +254,64 @@
           </div>
           
           <template v-else>
-            <div v-if="authStore.userRole === 'advisor' && order.status === 'pending_supplement'">
+            <div v-if="order.status === 'completed'" class="node-operations">
+              <div v-if="!order.followup_status || order.followup_status !== 'completed'">
+                <h4 class="mb-10">回访确认</h4>
+                <div class="form-item">
+                  <label class="form-label">回访结果</label>
+                  <select v-model="nodeForm.followup_result" class="form-select">
+                    <option value="">请选择回访结果</option>
+                    <option value="completed">已完成</option>
+                    <option value="failed">未联系上</option>
+                    <option value="pending">待跟进</option>
+                  </select>
+                </div>
+                <div class="form-item">
+                  <label class="form-label">回访备注</label>
+                  <textarea v-model="nodeForm.followup_remark" class="form-input" rows="3" placeholder="请输入回访详情"></textarea>
+                </div>
+                <button 
+                  class="btn btn-primary w-full mt-10" 
+                  @click="handleNodeProcess('followup')"
+                  :disabled="processingNode || !nodeForm.followup_result"
+                >
+                  {{ processingNode ? '提交中...' : '确认回访' }}
+                </button>
+              </div>
+              
+              <div v-if="order.followup_status === 'completed' && (!order.archive_status || order.archive_status !== 'completed')" class="mt-20">
+                <h4 class="mb-10">留痕归档</h4>
+                <div class="form-item">
+                  <label class="form-label">归档状态</label>
+                  <select v-model="nodeForm.archive_result" class="form-select">
+                    <option value="">请选择归档状态</option>
+                    <option value="completed">已归档</option>
+                    <option value="pending">待归档</option>
+                  </select>
+                </div>
+                <div class="form-item">
+                  <label class="form-label">归档备注</label>
+                  <textarea v-model="nodeForm.archive_remark" class="form-input" rows="3" placeholder="请输入归档详情"></textarea>
+                </div>
+                <button 
+                  class="btn btn-primary w-full mt-10" 
+                  @click="handleNodeProcess('archive')"
+                  :disabled="processingNode || !nodeForm.archive_result"
+                >
+                  {{ processingNode ? '提交中...' : '确认归档' }}
+                </button>
+              </div>
+              
+              <div v-if="order.followup_status === 'completed' && order.archive_status === 'completed'" class="alert alert-success">
+                全部节点已完成，服务单已办结归档。
+              </div>
+              
+              <div v-if="nodeErrorMsg" class="alert alert-danger mt-20">
+                {{ nodeErrorMsg }}
+              </div>
+            </div>
+            
+            <div v-else-if="authStore.userRole === 'advisor' && order.status === 'pending_supplement'">
               <div class="form-item">
                 <label class="form-label">操作</label>
                 <select v-model="selectedAction" class="form-select">
@@ -311,6 +426,14 @@ const actionRemark = ref('')
 const hasEvidence = ref(false)
 const processing = ref(false)
 const errorMsg = ref('')
+const processingNode = ref(false)
+const nodeErrorMsg = ref('')
+const nodeForm = ref({
+  followup_result: '',
+  followup_remark: '',
+  archive_result: '',
+  archive_remark: ''
+})
 
 const orderId = computed(() => parseInt(route.params.id as string))
 
@@ -417,6 +540,39 @@ async function handleProcess() {
     errorMsg.value = error.data?.message || error.data?.error || '操作失败'
   } finally {
     processing.value = false
+  }
+}
+
+async function handleNodeProcess(node: string) {
+  processingNode.value = true
+  nodeErrorMsg.value = ''
+  
+  try {
+    const body: any = {
+      order_id: orderId.value,
+      node: node
+    }
+    
+    if (node === 'followup') {
+      body.result = nodeForm.value.followup_result
+      body.remark = nodeForm.value.followup_remark
+    } else if (node === 'archive') {
+      body.result = nodeForm.value.archive_result
+      body.remark = nodeForm.value.archive_remark
+    }
+    
+    await apiPost('/orders/node', body)
+    
+    alert('操作成功')
+    nodeForm.value.followup_result = ''
+    nodeForm.value.followup_remark = ''
+    nodeForm.value.archive_result = ''
+    nodeForm.value.archive_remark = ''
+    loadDetail()
+  } catch (error: any) {
+    nodeErrorMsg.value = error.data?.message || error.data?.error || '操作失败'
+  } finally {
+    processingNode.value = false
   }
 }
 

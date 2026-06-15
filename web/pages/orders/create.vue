@@ -98,12 +98,12 @@ async function handleSubmit() {
       customer_account: form.value.customer_account,
       product_name: form.value.product_name,
       service_type: form.value.service_type,
-      due_date: form.value.due_date,
+      due_date: form.value.due_date + 'T00:00:00Z',
       remark: form.value.remark
     })
     
     alert('创建成功')
-    router.push(`/orders/${data.order.id}`)
+    window.location.href = `/orders/${data.order.id}`
   } catch (error: any) {
     alert(error.data?.error || '创建失败')
   } finally {

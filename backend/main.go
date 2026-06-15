@@ -35,10 +35,12 @@ func main() {
 				orders.POST("", handlers.CreateOrder)
 				orders.POST("/process", handlers.ProcessOrder)
 				orders.POST("/batch", handlers.BatchProcessOrders)
+				orders.POST("/node", handlers.ProcessNode)
 				orders.GET("/:id/records", handlers.GetProcessRecords)
 				orders.GET("/:id/audit", handlers.GetAuditNotes)
 			}
 
+			auth.GET("/records", handlers.GetAllProcessRecords)
 			auth.GET("/statistics", handlers.GetStatistics)
 			auth.GET("/warnings", handlers.GetWarningQueue)
 		}
