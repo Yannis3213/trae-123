@@ -198,8 +198,8 @@ import { forkJoin } from 'rxjs';
             </div>
             <div *ngIf="item.attachments.length > 0" class="evidence-checkboxes">
               <label *ngFor="let att of item.attachments" class="evidence-checkbox">
-                <input type="checkbox" [value]="att.id"
-                  [(ngModel)]="item.selectedEvidenceIds" />
+                <input type="checkbox" [checked]="isEvidenceSelected(item, att.id)"
+                  (change)="toggleEvidence(item, att.id, $event)" />
                 <span class="evidence-name">{{ att.file_name }}</span>
                 <span class="evidence-type">{{ att.evidence_type }}</span>
               </label>
@@ -461,6 +461,24 @@ export class RegistrationListComponent {
     this.batchDispatchItems = [];
   }
 
+  isEvidenceSelected(item: any, attId: string): boolean {
+    return item.selectedEvidenceIds.includes(attId);
+  }
+
+  toggleEvidence(item: any, attId: string, event: Event) {
+    const checked = (event.target as HTMLInputElement).checked;
+    if (checked) {
+      if (!item.selectedEvidenceIds.includes(attId)) {
+        item.selectedEvidenceIds.push(attId);
+      }
+    } else {
+      const idx = item.selectedEvidenceIds.indexOf(attId);
+      if (idx !== -1) {
+        item.selectedEvidenceIds.splice(idx, 1);
+      }
+    }
+  }
+
   get canSubmitDispatch(): boolean {
     return this.batchDispatchItems.every((it) => it.selectedEvidenceIds.length >= 1);
   }
@@ -474,7 +492,7 @@ export class RegistrationListComponent {
       (id) => this.records!.items.find((r) => r.id === id)?.version ?? 1
     );
     const evidenceIdsPerRecord = this.batchDispatchItems.map(
-      (it) => it.selectedEvidenceIds
+      (it) => [...it.selectedEvidenceIds]
     );
 
     const req: BatchProcessRequest = {
@@ -489,6 +507,7 @@ export class RegistrationListComponent {
         this.batchLoading = false;
         this.closeBatchDispatch();
         this.batchResult = r;
+        this.refresh();
       },
       error: (e) => {
         this.batchLoading = false;

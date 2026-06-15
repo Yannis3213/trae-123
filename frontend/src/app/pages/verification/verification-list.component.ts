@@ -88,8 +88,8 @@ type BatchActionType = 'complete' | 'return';
             </div>
             <div *ngIf="item.attachments.length > 0" class="evidence-checkboxes">
               <label *ngFor="let att of item.attachments" class="evidence-checkbox">
-                <input type="checkbox" [value]="att.id"
-                  [(ngModel)]="item.selectedEvidenceIds" />
+                <input type="checkbox" [checked]="isEvidenceSelected(item, att.id)"
+                  (change)="toggleEvidence(item, att.id, $event)" />
                 <span class="evidence-name">{{ att.file_name }}</span>
                 <span class="evidence-type">{{ att.evidence_type }}</span>
               </label>
@@ -296,6 +296,32 @@ export class VerificationListComponent {
     this.returnReason = '';
   }
 
+  isEvidenceSelected(item: any, attId: string): boolean {
+    return item.selectedEvidenceIds.includes(attId);
+  }
+
+  toggleEvidence(item: any, attId: string, event: Event) {
+    const checked = (event.target as HTMLInputElement).checked;
+    if (checked) {
+      if (!item.selectedEvidenceIds.includes(attId)) {
+        item.selectedEvidenceIds.push(attId);
+      }
+    } else {
+      const idx = item.selectedEvidenceIds.indexOf(attId);
+      if (idx !== -1) {
+        item.selectedEvidenceIds.splice(idx, 1);
+      }
+    }
+  }
+
+  get canSubmit(): boolean {
+    if (this.batchAction === 'return' && !this.returnReason.trim()) return false;
+    if (this.needsEvidence) {
+      return this.batchItems.every((it) => it.selectedEvidenceIds.length >= this.minEvidence);
+    }
+    return true;
+  }
+
   submitBatchAction() {
     if (this.batchItems.length === 0 || !this.records) return;
     this.batchLoading = true;
@@ -305,7 +331,7 @@ export class VerificationListComponent {
       (id) => this.records!.items.find((r) => r.id === id)?.version ?? 1
     );
     const evidenceIdsPerRecord = this.batchItems.map(
-      (it) => it.selectedEvidenceIds
+      (it) => [...it.selectedEvidenceIds]
     );
     const targetStatus: VisitStatus = this.batchAction === 'complete' ? 'closed' : 'pending_dispatch';
     const comment =
@@ -325,6 +351,7 @@ export class VerificationListComponent {
         this.batchLoading = false;
         this.closeBatchModal();
         this.batchResult = r;
+        this.refresh();
       },
       error: (e) => {
         this.batchLoading = false;

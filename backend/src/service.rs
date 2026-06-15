@@ -755,6 +755,14 @@ impl VisitService {
 
         let user_clone = user.clone();
         let record_clone = record.clone();
+        let evidence_ids_clone = evidence_ids.clone();
+        let is_return = req.target_status == VisitStatus::PendingDispatch
+            && record.status == VisitStatus::Processing;
+        let is_dispatch = req.target_status == VisitStatus::Processing
+            && record.status == VisitStatus::PendingDispatch;
+        let is_archive = req.target_status == VisitStatus::Closed
+            && record.status == VisitStatus::Processing;
+
         let result = self
             .db
             .with_connection_mut(move |conn| -> anyhow::Result<VisitRecord> {
@@ -795,8 +803,8 @@ impl VisitService {
                 {
                     true
                 } else {
-                    record_clone.has_missing_materials
-                };
+                        record_clone.has_missing_materials
+                    };
 
                 let new_version = record_clone.version + 1;
 
@@ -865,6 +873,26 @@ impl VisitService {
                         req.comment.clone().unwrap_or_default(),
                         reason
                     ))
+                } else if is_return {
+                    let extracted_reason = req.comment.clone().unwrap_or_default();
+                    let reason_text = extracted_reason.trim_start_matches("退回补正: ").to_string();
+                    let exc_id = Uuid::new_v4();
+                    conn.execute(
+                        r#"INSERT INTO exception_reasons
+                           (id, visit_record_id, reporter_id, reporter_name, exception_type, reason,
+                            resolved, resolved_by, resolved_at, created_at)
+                           VALUES (?1,?2,?3,?4,?5,?6,0,NULL,NULL,?7)"#,
+                        params![
+                            exc_id.to_string(),
+                            record_id.to_string(),
+                            user_clone.id.to_string(),
+                            user_clone.display_name,
+                            "退回补正",
+                            reason_text,
+                            now.to_rfc3339(),
+                        ],
+                    )?;
+                    req.comment.clone()
                 } else {
                     req.comment.clone()
                 };
@@ -889,6 +917,58 @@ impl VisitService {
                         now.to_rfc3339(),
                     ],
                 )?;
+
+                if (is_dispatch || is_archive) && !evidence_ids_clone.is_empty() {
+                    let att_ids: Vec<String> = evidence_ids_clone.iter().map(|u| u.to_string()).collect();
+                    let placeholders: Vec<String> = (1..=att_ids.len()).map(|i| format!("?{}", i + 1)).collect();
+                    let sql = format!(
+                        "SELECT id, file_name, evidence_type FROM attachments WHERE id IN ({})",
+                        placeholders.join(", ")
+                    );
+                    let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = att_ids.iter().map(|id| Box::new(id.clone()) as Vec<_>).collect();
+                    let params_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+
+                    let mut stmt = conn.prepare(&sql)?;
+                    let att_rows = stmt.query_map(params_refs.as_slice(), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                    })?;
+
+                    let mut att_desc = Vec::new();
+                    for att in att_rows {
+                        if let Ok((id, name, ev_type)) = att {
+                            att_desc.push(format!("{} ({})", name, ev_type));
+                        }
+                    }
+
+                    let audit_note = if is_dispatch {
+                        format!(
+                            "派发关联证据 {} 份: {}",
+                            att_desc.len(),
+                            att_desc.join("; ")
+                    ) } else {
+                        format!(
+                            "归档关联证据 {} 份: {}",
+                            att_desc.len(),
+                            att_desc.join("; ")
+                        )
+                    };
+
+                    let audit_id = Uuid::new_v4();
+                    conn.execute(
+                        r#"INSERT INTO audit_notes
+                           (id, visit_record_id, note_type, note, created_by, created_by_name, created_at)
+                           VALUES (?1,?2,?3,?4,?5,?6,?7)"#,
+                        params![
+                            audit_id.to_string(),
+                            record_id.to_string(),
+                            if is_dispatch { "dispatch_evidence".to_string() } else { "archive_evidence".to_string() },
+                            audit_note,
+                            user_clone.id.to_string(),
+                            user_clone.display_name,
+                            now.to_rfc3339(),
+                        ],
+                    )?;
+                }
 
                 let mut stmt = conn.prepare(
                     r#"SELECT id, batch_id, source, visit_date, visitor_name, visitor_id_card, visited_person,
@@ -959,6 +1039,47 @@ impl VisitService {
         let total = req.record_ids.len();
         let mut results = Vec::with_capacity(total);
         let mut success_count = 0;
+
+        if req.expected_versions.len() != total {
+            for rid in &req.record_ids {
+                results.push(BatchProcessItemResult {
+                    record_id: *rid,
+                    success: false,
+                    error: Some(format!(
+                        "参数不匹配：expected_versions 长度({}) != record_ids 长度({})",
+                        req.expected_versions.len(),
+                        total
+                    )),
+                    error_type: Some("invalid_request".to_string()),
+                });
+            }
+            return Ok(BatchProcessResult {
+                total,
+                success: 0,
+                failed: total,
+                results,
+            });
+        }
+        if req.evidence_ids_per_record.len() != total {
+            for rid in &req.record_ids {
+                results.push(BatchProcessItemResult {
+                    record_id: *rid,
+                    success: false,
+                    error: Some(format!(
+                        "参数不匹配：evidence_ids_per_record 长度({}) != record_ids 长度({})",
+                        req.evidence_ids_per_record.len(),
+                        total
+                    )),
+                    error_type: Some("invalid_request".to_string()),
+                });
+            }
+            return Ok(BatchProcessResult {
+                total,
+                success: 0,
+                failed: total,
+                results,
+            });
+        }
 
         for (i, rid) in req.record_ids.iter().enumerate() {
             let expected_version = req.expected_versions.get(i).copied().unwrap_or(1);
