@@ -66,6 +66,11 @@
     }
   ];
 
+  $: visibleModules = moduleConfigs.filter(m => {
+    if (!$userStore) return false;
+    return m.role === $userStore.role;
+  });
+
   function getModuleConfig(key: ModuleKey): ModuleConfig {
     return moduleConfigs.find(m => m.key === key)!;
   }
@@ -85,7 +90,6 @@
     try {
       const res = await listInspections({
         status: filterStatus || undefined,
-        role: moduleRole,
         keyword: searchKeyword || undefined,
         page,
         page_size: pageSize,
@@ -231,7 +235,7 @@
 
 <div class="page-container">
   <div class="module-tabs">
-    {#each moduleConfigs as config}
+    {#each visibleModules as config}
       <button
         class="module-tab"
         class:active={activeModule === config.key}

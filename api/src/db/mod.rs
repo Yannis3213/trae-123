@@ -229,11 +229,7 @@ impl Database {
             }
         }
 
-        let role = params
-            .role
-            .as_deref()
-            .and_then(Role::from_str)
-            .unwrap_or_else(|| user.role.clone());
+        let role = user.role.clone();
 
         match role {
             Role::Registrar => {
@@ -1040,8 +1036,7 @@ impl Database {
         let last_audit_note = if let Some(record) = last_record {
             audit_notes
                 .iter()
-                .filter(|n| n.operator_id == record.handler_id)
-                .last()
+                .find(|n| n.operator_id == record.handler_id)
                 .map(|n| n.content.clone())
         } else {
             None
