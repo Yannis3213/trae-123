@@ -98,10 +98,14 @@ type ProcessingRecord struct {
 	Handler     string           `json:"handler"`
 	HandlerRole Role             `json:"handler_role"`
 	Action      string           `json:"action"`
+	ActionKey   string           `json:"action_key"`
+	ActionLabel string           `json:"action_label"`
 	FromStatus  InspectionStatus `json:"from_status"`
 	ToStatus    InspectionStatus `json:"to_status"`
 	Opinion     string           `json:"opinion"`
 	Evidence    string           `json:"evidence"`
+	BatchID     string           `json:"batch_id"`
+	IsBatch     bool             `json:"is_batch"`
 	CreatedAt   time.Time        `json:"created_at"`
 }
 
@@ -137,6 +141,37 @@ type BatchProcessResult struct {
 	Version  int              `json:"version"`
 	Success  bool             `json:"success"`
 	Message  string           `json:"message"`
+}
+
+type ProcessResult struct {
+	OrderID         string           `json:"order_id"`
+	OrderNo         string           `json:"order_no"`
+	Action          string           `json:"action"`
+	ActionKey       string           `json:"action_key"`
+	ActionLabel     string           `json:"action_label"`
+	Status          InspectionStatus `json:"status"`
+	FromStatus      InspectionStatus `json:"from_status"`
+	ToStatus        InspectionStatus `json:"to_status"`
+	Version         int              `json:"version"`
+	CurrentHandler  string           `json:"current_handler"`
+	Opinion         string           `json:"opinion"`
+	Evidence        string           `json:"evidence"`
+	AuditNote       string           `json:"audit_note"`
+	ProcessingID    string           `json:"processing_id"`
+}
+
+type BatchProcessResponse struct {
+	Total         int                `json:"total"`
+	SuccessCount  int                `json:"success_count"`
+	FailCount     int                `json:"fail_count"`
+	Action        string             `json:"action"`
+	ActionKey     string             `json:"action_key"`
+	ActionLabel   string             `json:"action_label"`
+	Opinion       string             `json:"opinion"`
+	Evidence      string             `json:"evidence"`
+	AuditID       string             `json:"audit_id"`
+	AuditNote     string             `json:"audit_note"`
+	Results       []BatchProcessResult `json:"results"`
 }
 
 type ImportBatch struct {

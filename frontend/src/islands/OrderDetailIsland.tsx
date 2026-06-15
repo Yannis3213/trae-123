@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   api,
   type OrderDetail,
+  type ProcessResult,
   statusLabelMap,
   roleLabelMap,
   type ExceptionReason,
@@ -142,14 +143,14 @@ export default function OrderDetailIsland({ orderId }: Props) {
     if (!order || !processAction) return;
     setProcessLoading(true);
     try {
-      const res = await api.processOrder({
+      const res: ProcessResult = (await api.processOrder({
         order_id: order.id,
         action: processAction,
         opinion: processOpinion,
         evidence: processEvidence,
         version: order.version,
-      });
-      setMessage(`${res.action}成功`);
+      })) as unknown as ProcessResult;
+      setMessage(`${res.action_label}成功`);
       setProcessAction('');
       setProcessOpinion('');
       setProcessEvidence('');
@@ -462,16 +463,24 @@ export default function OrderDetailIsland({ orderId }: Props) {
             {order.processing_records && order.processing_records.length > 0 ? (
               order.processing_records.map((r: any, i: number) => (
                 <div className="timeline-item" key={i}>
-                  <div className="timeline-dot"></div>
+                  <div className="timeline-dot" style={{ background: r.is_batch ? '#ff9800' : '#4CAF50' }}></div>
                   <div className="timeline-content">
                     <div className="timeline-title">
                       {r.action_label || r.action}
+                      {r.is_batch && <span style={{ marginLeft: 8, fontSize: 12, color: '#ff9800', border: '1px solid #ff9800', padding: '1px 6px', borderRadius: 3 }}>批量</span>}
                       <span className="timeline-user">
                         {r.handler_name || ''}
                         ({r.handler_role ? roleLabelMap[r.handler_role] : ''})
                       </span>
                     </div>
-                    <div className="timeline-time">{r.created_at}</div>
+                    <div className="timeline-time">
+                      {r.created_at}
+                      {r.from_status && r.to_status && (
+                        <span style={{ marginLeft: 12, fontSize: 12, color: '#888' }}>
+                          {statusLabelMap[r.from_status]} → {statusLabelMap[r.to_status]}
+                        </span>
+                      )}
+                    </div>
                     {r.opinion && <div className="timeline-desc">意见：{r.opinion}</div>}
                     {r.evidence && <div className="timeline-desc">证据：{r.evidence}</div>}
                   </div>

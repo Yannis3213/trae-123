@@ -127,10 +127,14 @@ func createTables() error {
 		handler TEXT NOT NULL,
 		handler_role TEXT NOT NULL,
 		action TEXT NOT NULL,
+		action_key TEXT NOT NULL DEFAULT '',
+		action_label TEXT NOT NULL DEFAULT '',
 		from_status TEXT,
 		to_status TEXT,
 		opinion TEXT,
 		evidence TEXT,
+		batch_id TEXT DEFAULT '',
+		is_batch INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (order_id) REFERENCES inspection_orders(id)
 	);

@@ -88,32 +88,10 @@ export const api = {
   getOrder: (id: string) => request<OrderDetail>(`/api/orders/${id}`),
 
   processOrder: (data: ProcessRequest) =>
-    request<{
-      order_id: string;
-      order_no: string;
-      status: OrderStatus;
-      new_status: OrderStatus;
-      version: number;
-      new_version: number;
-      current_handler: string;
-      action: string;
-      opinion: string;
-      evidence: string;
-      audit_note: string;
-    }>('/api/orders/process', { method: 'POST', body: JSON.stringify(data) }),
+    request<ProcessResult>('/api/orders/process', { method: 'POST', body: JSON.stringify(data) }),
 
   batchProcess: (data: { order_ids: string[]; action: string; opinion: string; evidence: string }) =>
-    request<{
-      total: number;
-      success_count: number;
-      fail_count: number;
-      results: BatchResult[];
-      audit_id: string;
-      audit_note: string;
-      action: string;
-      opinion: string;
-      evidence: string;
-    }>(
+    request<BatchProcessResponse>(
       '/api/orders/batch-process',
       { method: 'POST', body: JSON.stringify(data) }
     ),
@@ -216,6 +194,37 @@ export interface BatchResult {
   has_conflict?: boolean;
 }
 
+export interface ProcessResult {
+  order_id: string;
+  order_no: string;
+  action: string;
+  action_key: string;
+  action_label: string;
+  status: OrderStatus;
+  from_status: OrderStatus;
+  to_status: OrderStatus;
+  version: number;
+  current_handler: string;
+  opinion: string;
+  evidence: string;
+  audit_note: string;
+  processing_id: string;
+}
+
+export interface BatchProcessResponse {
+  total: number;
+  success_count: number;
+  fail_count: number;
+  action: string;
+  action_key: string;
+  action_label: string;
+  opinion: string;
+  evidence: string;
+  audit_id: string;
+  audit_note: string;
+  results: BatchResult[];
+}
+
 export interface InspectionRecord {
   id: string;
   order_id: string;
@@ -270,11 +279,14 @@ export interface ProcessingRecord {
   handler_name: string;
   handler_role: string;
   action: string;
+  action_key: string;
   action_label: string;
   from_status: OrderStatus;
   to_status: OrderStatus;
   opinion: string;
   evidence: string;
+  batch_id: string;
+  is_batch: boolean;
   created_at: string;
 }
 

@@ -374,12 +374,14 @@ func GetOrderHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	processingRecords := []models.ProcessingRecord{}
-	rows, err = tx.Query("SELECT id, order_id, handler, handler_role, action, from_status, to_status, opinion, evidence, created_at FROM processing_records WHERE order_id = ? ORDER BY created_at DESC", orderID)
+	rows, err = tx.Query("SELECT id, order_id, handler, handler_role, action, action_key, action_label, from_status, to_status, opinion, evidence, batch_id, is_batch, created_at FROM processing_records WHERE order_id = ? ORDER BY created_at DESC", orderID)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var p models.ProcessingRecord
-			rows.Scan(&p.ID, &p.OrderID, &p.Handler, &p.HandlerRole, &p.Action, &p.FromStatus, &p.ToStatus, &p.Opinion, &p.Evidence, &p.CreatedAt)
+			var isBatch int
+			rows.Scan(&p.ID, &p.OrderID, &p.Handler, &p.HandlerRole, &p.Action, &p.ActionKey, &p.ActionLabel, &p.FromStatus, &p.ToStatus, &p.Opinion, &p.Evidence, &p.BatchID, &isBatch, &p.CreatedAt)
+			p.IsBatch = isBatch == 1
 			processingRecords = append(processingRecords, p)
 		}
 	}
@@ -471,11 +473,14 @@ func GetOrderHandler(w http.ResponseWriter, r *http.Request) {
 		HandlerName  string `json:"handler_name"`
 		HandlerRole  string `json:"handler_role"`
 		Action       string `json:"action"`
+		ActionKey    string `json:"action_key"`
 		ActionLabel  string `json:"action_label"`
 		FromStatus   string `json:"from_status"`
 		ToStatus     string `json:"to_status"`
 		Opinion      string `json:"opinion"`
 		Evidence     string `json:"evidence"`
+		BatchID      string `json:"batch_id"`
+		IsBatch      bool   `json:"is_batch"`
 		CreatedAt    time.Time `json:"created_at"`
 	}
 
@@ -516,29 +521,26 @@ func GetOrderHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	processingView := []ProcessingRecordView{}
-	actionLabelMap := map[string]string{
-		"accept":            "接单",
-		"pass":              "验收通过",
-		"return_clerk":      "退回文员",
-		"return_supervisor": "退回监督员",
-		"create":            "创建单据",
-		"correct":           "补正",
-		"import":            "导入",
-	}
 	for _, p := range processingRecords {
 		var hName sql.NullString
 		database.DB.QueryRow("SELECT name FROM users WHERE username = ?", p.Handler).Scan(&hName)
-		label := actionLabelMap[p.Action]
+		label := p.ActionLabel
 		if label == "" {
 			label = p.Action
+		}
+		key := p.ActionKey
+		if key == "" {
+			key = p.Action
 		}
 		processingView = append(processingView, ProcessingRecordView{
 			ID: p.ID, OrderID: p.OrderID,
 			Handler: p.Handler, HandlerName: hName.String,
 			HandlerRole: string(p.HandlerRole), Action: p.Action,
-			ActionLabel: label, FromStatus: string(p.FromStatus),
+			ActionKey: key, ActionLabel: label,
+			FromStatus: string(p.FromStatus),
 			ToStatus: string(p.ToStatus), Opinion: p.Opinion,
-			Evidence: p.Evidence, CreatedAt: p.CreatedAt,
+			Evidence: p.Evidence, BatchID: p.BatchID,
+			IsBatch: p.IsBatch, CreatedAt: p.CreatedAt,
 		})
 	}
 
@@ -734,14 +736,15 @@ func ProcessOrderHandler(w http.ResponseWriter, r *http.Request) {
 		nextHandler = getSupervisor(user.Station)
 	}
 
-	actionName := map[string]string{
-		"accept":           "接单处理",
-		"pass":             "复核通过",
+	actionKey := req.Action
+	actionLabel := map[string]string{
+		"accept":           "接单",
+		"pass":             "验收通过",
 		"reject":           "退回补正",
 		"return_clerk":     "退回文员",
 		"return_supervisor":"退回监督员",
 		"correct":          "补正资料",
-	}[req.Action]
+	}[actionKey]
 
 	_, err = tx.Exec(
 		`UPDATE inspection_orders SET status = ?, current_handler = ?, last_handler = ?, last_opinion = ?, version = version + 1, updated_at = ? WHERE id = ?`,
@@ -752,15 +755,21 @@ func ProcessOrderHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	processingID := uuid.NewString()
 	_, err = tx.Exec(
-		`INSERT INTO processing_records (id, order_id, handler, handler_role, action, from_status, to_status, opinion, evidence)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		uuid.NewString(), req.OrderID, user.Username, user.Role, actionName,
-		order.Status, newStatus, req.Opinion, req.Evidence,
+		`INSERT INTO processing_records (id, order_id, handler, handler_role, action, action_key, action_label, from_status, to_status, opinion, evidence, is_batch)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		processingID, req.OrderID, user.Username, user.Role, actionLabel,
+		actionKey, actionLabel, order.Status, newStatus, req.Opinion, req.Evidence,
 	)
 	if err != nil {
 		utils.ErrorResponse(w, http.StatusInternalServerError, "保存处理记录失败")
 		return
+	}
+
+	auditNote := fmt.Sprintf("%s: %s", actionLabel, req.Opinion)
+	if req.Opinion == "" {
+		auditNote = actionLabel
 	}
 
 	refreshExceptionReasons(tx, req.OrderID)
@@ -770,19 +779,24 @@ func ProcessOrderHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	utils.SuccessResponse(w, map[string]interface{}{
-		"order_id":         req.OrderID,
-		"order_no":         order.OrderNo,
-		"status":           newStatus,
-		"new_status":       newStatus,
-		"version":          order.Version + 1,
-		"new_version":      order.Version + 1,
-		"current_handler":  nextHandler,
-		"action":           actionName,
-		"opinion":          req.Opinion,
-		"evidence":         req.Evidence,
-		"audit_note":       fmt.Sprintf("%s: %s", actionName, req.Opinion),
-	})
+	result := models.ProcessResult{
+		OrderID:        req.OrderID,
+		OrderNo:        order.OrderNo,
+		Action:         actionLabel,
+		ActionKey:      actionKey,
+		ActionLabel:    actionLabel,
+		Status:         newStatus,
+		FromStatus:     order.Status,
+		ToStatus:       newStatus,
+		Version:        order.Version + 1,
+		CurrentHandler: nextHandler,
+		Opinion:        req.Opinion,
+		Evidence:       req.Evidence,
+		AuditNote:      auditNote,
+		ProcessingID:   processingID,
+	}
+
+	utils.SuccessResponse(w, result)
 }
 
 func getStationChief(station string) string {
@@ -1114,13 +1128,16 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 	successCount := 0
 	failCount := 0
 
-	actionName := map[string]string{
-		"accept":           "接单处理",
-		"pass":             "复核通过",
+	actionKey := req.Action
+	actionLabel := map[string]string{
+		"accept":           "接单",
+		"pass":             "验收通过",
 		"reject":           "退回补正",
 		"return_clerk":     "退回文员",
 		"return_supervisor":"退回监督员",
-	}[req.Action]
+	}[actionKey]
+
+	batchAuditID := uuid.NewString()
 
 	for _, orderID := range req.OrderIDs {
 		result := models.BatchProcessResult{OrderID: orderID}
@@ -1218,10 +1235,10 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 			newStatus, nextHandler, user.Username, req.Opinion, time.Now(), orderID,
 		)
 		_, err2 := tx.Exec(
-			`INSERT INTO processing_records (id, order_id, handler, handler_role, action, from_status, to_status, opinion, evidence)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			uuid.NewString(), orderID, user.Username, user.Role, actionName,
-			order.Status, newStatus, req.Opinion, req.Evidence,
+			`INSERT INTO processing_records (id, order_id, handler, handler_role, action, action_key, action_label, from_status, to_status, opinion, evidence, batch_id, is_batch)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			uuid.NewString(), orderID, user.Username, user.Role, actionLabel,
+			actionKey, actionLabel, order.Status, newStatus, req.Opinion, req.Evidence, batchAuditID,
 		)
 
 		if err1 != nil || err2 != nil {
@@ -1244,33 +1261,32 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 		results = append(results, result)
 	}
 
-	batchAuditID := uuid.NewString()
-	auditContent := fmt.Sprintf("批量%s：共%d单，成功%d，失败%d",
-		map[string]string{
-			"accept":           "接单",
-			"pass":             "验收通过",
-			"reject":           "退回补正",
-			"return_clerk":     "退回文员",
-			"return_supervisor":"退回监督员",
-		}[req.Action],
-		len(results), successCount, failCount)
+	auditNote := fmt.Sprintf("批量%s：共%d单，成功%d，失败%d",
+		actionLabel, len(results), successCount, failCount)
+	if req.Opinion != "" {
+		auditNote = fmt.Sprintf("%s｜%s", auditNote, req.Opinion)
+	}
 
 	database.DB.Exec(
 		"INSERT INTO audit_notes (id, order_id, content, created_by) VALUES (?, '', ?, ?)",
-		batchAuditID, auditContent, user.Username,
+		batchAuditID, auditNote, user.Username,
 	)
 
-	utils.SuccessResponse(w, map[string]interface{}{
-		"total":         len(results),
-		"success_count": successCount,
-		"fail_count":    failCount,
-		"results":       results,
-		"audit_id":      batchAuditID,
-		"audit_note":    auditContent,
-		"action":        actionName,
-		"opinion":       req.Opinion,
-		"evidence":      req.Evidence,
-	})
+	resp := models.BatchProcessResponse{
+		Total:        len(results),
+		SuccessCount: successCount,
+		FailCount:    failCount,
+		Action:       actionLabel,
+		ActionKey:    actionKey,
+		ActionLabel:  actionLabel,
+		Opinion:      req.Opinion,
+		Evidence:     req.Evidence,
+		AuditID:      batchAuditID,
+		AuditNote:    auditNote,
+		Results:      results,
+	}
+
+	utils.SuccessResponse(w, resp)
 }
 
 func ImportHandler(w http.ResponseWriter, r *http.Request) {
