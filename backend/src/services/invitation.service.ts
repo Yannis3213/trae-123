@@ -689,6 +689,13 @@ export class InvitationService {
     invitation.reviewerId = operator.id;
     invitation.reviewerNote = remark || invitation.reviewerNote;
 
+    const actionLabels: Record<string, string> = {
+      archive: '复核通过并归档',
+      reject: '终审驳回',
+      return: '复核退回主管补正',
+    };
+    const actionLabel = actionLabels[action] || action;
+
     await this.dataSource.transaction(async (manager) => {
       await manager.save(invitation);
       await manager.save(ProcessingRecord, {
@@ -699,15 +706,13 @@ export class InvitationService {
         toStatus: newStatus,
         invitationId: id,
         operatorId: operator.id,
-        remark: remark || (action === 'return' ? '复核退回主管补正' : `复核执行${action}操作`),
+        remark: remark || actionLabel,
       } as any);
       await manager.save(AuditLog, {
         action: AuditAction.STATUS_CHANGED,
         invitationId: id,
         userId: operator.id,
-        detail: action === 'return'
-          ? `[复核退回补正] 状态: ${fromStatus} -> ${newStatus}，退回主管补正`
-          : `[复核归档] 状态: ${fromStatus} -> ${newStatus}`,
+        detail: `[${actionLabel}] 状态: ${fromStatus} -> ${newStatus}`,
         oldValue: fromStatus,
         newValue: newStatus,
       } as any);
@@ -732,7 +737,7 @@ export class InvitationService {
           action: AuditAction.EXCEPTION_REPORTED,
           invitationId: id,
           userId: operator.id,
-          detail: `复核记录异常: ${createException.title}`,
+          detail: `[${actionLabel}] 记录异常: ${createException.title}`,
           newValue: JSON.stringify(createException),
         } as any);
       }
@@ -752,7 +757,7 @@ export class InvitationService {
             action: AuditAction.EXCEPTION_RESOLVED,
             invitationId: id,
             userId: operator.id,
-            detail: `复核${action === 'archive' ? '归档' : '驳回'}时批量解决 ${allUnresolved.length} 条未处理异常`,
+            detail: `[${actionLabel}] 批量解决 ${allUnresolved.length} 条未处理异常`,
             newValue: `resolved=${allUnresolved.map((e) => e.id).join(',')}`,
           } as any);
         }

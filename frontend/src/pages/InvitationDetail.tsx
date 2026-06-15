@@ -565,7 +565,8 @@ const InvitationDetail: React.FC = () => {
               setProcessModal({
                 open: true,
                 action: 'archive',
-                title: '复核通过并归档（终态）',
+                title: '复核通过并归档（终态，不可撤回）',
+                api: 'review',
               });
             }}
           >
@@ -599,11 +600,12 @@ const InvitationDetail: React.FC = () => {
               setProcessModal({
                 open: true,
                 action: 'reject',
-                title: '驳回该邀约单（终态）',
+                title: '终审驳回（终态，不可撤回）',
+                api: 'review',
               });
             }}
           >
-            驳回
+            终审驳回
           </Button>,
         );
       }
