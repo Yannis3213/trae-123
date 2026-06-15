@@ -303,3 +303,4 @@ class UploadEvidenceRequest(BaseModel):
     evidence_type: EvidenceType
     file_name: str
     description: Optional[str] = None
+    version: int

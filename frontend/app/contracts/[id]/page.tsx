@@ -129,14 +129,18 @@ export default function ContractDetailPage() {
     if (!contract) return;
     setLoading(true);
     try {
-      await evidenceApi.upload(contractId, values);
+      await evidenceApi.upload(contractId, {
+        ...values,
+        version: contract.version,
+      });
       message.success('证据上传成功');
       setEvidenceModal(false);
       loadContract();
     } catch (error: any) {
       const detail = error.response?.data?.detail || '上传失败';
       const errorCode = error.response?.data?.error_code;
-      message.error(`${detail}${errorCode ? ` (错误码: ${errorCode})` : ''}`);
+      const contractNo = error.response?.data?.contract_no;
+      message.error(`${contractNo ? `[${contractNo}] ` : ''}${detail}${errorCode ? ` (错误码: ${errorCode})` : ''}`);
     } finally {
       setLoading(false);
     }
@@ -205,11 +209,21 @@ export default function ContractDetailPage() {
       }
     }
 
-    if (
-      [Role.CASE_ASSISTANT, Role.CONTRACT_REGISTRAR, Role.LAWYER].includes(
-        role as Role
-      )
-    ) {
+    const canUploadEvidence = () => {
+      if (!contract || !user) return false;
+      const role = user.role as Role;
+      
+      const uploadRoles: Record<string, Role[]> = {
+        [Stage.CONTRACT_REVIEW]: [Role.CASE_ASSISTANT, Role.CONTRACT_REGISTRAR],
+        [Stage.OPINION_CORRECTION]: [Role.LAWYER, Role.CONTRACT_REGISTRAR, Role.REVIEW_SUPERVISOR],
+        [Stage.FINAL_ARCHIVE]: [Role.REVIEW_LEADER, Role.DIRECTOR, Role.REVIEW_SUPERVISOR],
+      };
+      
+      const allowedRoles = uploadRoles[contract.current_stage] || [];
+      return allowedRoles.includes(role) || role === Role.REVIEW_SUPERVISOR;
+    };
+
+    if (canUploadEvidence()) {
       actions.push({
         key: 'upload_evidence',
         label: '上传证据',
@@ -218,6 +232,27 @@ export default function ContractDetailPage() {
     }
 
     return actions;
+  };
+
+  const getEvidenceTypeOptions = () => {
+    if (!contract) return [];
+    
+    const stageOptions: Record<string, { value: string; label: string }[]> = {
+      [Stage.CONTRACT_REVIEW]: [
+        { value: 'CONTRACT_DOCUMENT', label: '合同文本' },
+        { value: 'REVIEW_OPINION', label: '审查意见' },
+      ],
+      [Stage.OPINION_CORRECTION]: [
+        { value: 'REVIEW_OPINION', label: '审查意见' },
+        { value: 'CORRECTION_NOTE', label: '补正说明' },
+      ],
+      [Stage.FINAL_ARCHIVE]: [
+        { value: 'FINAL_VERSION', label: '定稿版本' },
+        { value: 'ARCHIVE_PROOF', label: '归档凭证' },
+      ],
+    };
+    
+    return stageOptions[contract.current_stage] || [];
   };
 
   if (!contract) {
@@ -750,13 +785,7 @@ export default function ContractDetailPage() {
             label="证据类型"
             rules={[{ required: true, message: '请选择证据类型' }]}
           >
-            <Select placeholder="请选择证据类型">
-              <Option value="CONTRACT_DOCUMENT">合同文本</Option>
-              <Option value="REVIEW_OPINION">审查意见</Option>
-              <Option value="CORRECTION_NOTE">补正说明</Option>
-              <Option value="FINAL_VERSION">定稿版本</Option>
-              <Option value="ARCHIVE_PROOF">归档凭证</Option>
-            </Select>
+            <Select placeholder="请选择证据类型" options={getEvidenceTypeOptions()} />
           </Form.Item>
           <Form.Item
             name="file_name"

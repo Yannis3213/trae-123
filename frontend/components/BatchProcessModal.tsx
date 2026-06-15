@@ -19,7 +19,8 @@ interface BatchProcessModalProps {
   open: boolean;
   selectedRows: ContractReviewListItem[];
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (successfulIds?: number[]) => void;
+  onUpdateSelection?: (remainingRows: ContractReviewListItem[]) => void;
   userRole: Role;
 }
 
@@ -132,22 +133,41 @@ export default function BatchProcessModal({
         });
       }
 
-      setResult(response.data);
+      const resultData = response.data;
+      setResult(resultData);
       setShowResult(true);
       message.success(
-        `批量处理完成：成功 ${response.data.success_count} 条，失败 ${response.data.failed_count} 条`
+        `批量处理完成：成功 ${resultData.success_count} 条，失败 ${resultData.failed_count} 条`
       );
 
-      if (response.data.failed_count === 0) {
+      const successfulIds = resultData.results
+        .filter((r: any) => r.success)
+        .map((r: any) => r.contract_id);
+
+      if (successfulIds.length > 0) {
+        onSuccess(successfulIds);
+      }
+
+      if (resultData.failed_count > 0 && onUpdateSelection) {
+        const failedIds = new Set(
+          resultData.results
+            .filter((r: any) => !r.success)
+            .map((r: any) => r.contract_id)
+        );
+        const remainingRows = selectedRows.filter((r) => failedIds.has(r.id));
+        onUpdateSelection(remainingRows);
+      }
+
+      if (resultData.failed_count === 0) {
         setTimeout(() => {
-          onSuccess();
           onClose();
         }, 1500);
       }
     } catch (error: any) {
       const detail = error.response?.data?.detail || '批量处理失败';
       const errorCode = error.response?.data?.error_code;
-      message.error(`${detail}${errorCode ? ` (错误码: ${errorCode})` : ''}`);
+      const contractNo = error.response?.data?.contract_no;
+      message.error(`${contractNo ? `[${contractNo}] ` : ''}${detail}${errorCode ? ` (错误码: ${errorCode})` : ''}`);
     } finally {
       setLoading(false);
     }

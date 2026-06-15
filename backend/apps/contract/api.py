@@ -701,6 +701,10 @@ def upload_evidence(request, contract_id: int, payload: UploadEvidenceRequest):
     contract = get_object_or_404(ContractReview, pk=contract_id)
 
     if not has_permission(user.role, 'upload_evidence'):
+        create_exception_log(
+            contract, user, 'PERMISSION_EVIDENCE', ErrorCode.PERMISSION_DENIED,
+            f'角色[{user.get_role_display()}]无权上传证据'
+        )
         return api.create_response(
             request,
             {'detail': f'角色[{user.get_role_display()}]无权上传证据', 'error_code': ErrorCode.PERMISSION_DENIED,
@@ -709,14 +713,47 @@ def upload_evidence(request, contract_id: int, payload: UploadEvidenceRequest):
         )
 
     stage = contract.current_stage
-    from .permissions import STAGE_RESPONSIBLE_ROLES
+    from .permissions import STAGE_RESPONSIBLE_ROLES, STAGE_EVIDENCE_REQUIREMENTS
     allowed_roles = STAGE_RESPONSIBLE_ROLES.get(stage, set())
     if user.role not in allowed_roles and user.role not in {Role.REVIEW_SUPERVISOR, Role.REVIEW_LEADER, Role.DIRECTOR}:
+        create_exception_log(
+            contract, user, 'PERMISSION_STAGE', ErrorCode.PERMISSION_DENIED,
+            f'当前阶段[{contract.get_current_stage_display()}]不允许[{user.get_role_display()}]上传证据'
+        )
         return api.create_response(
             request,
             {'detail': f'当前阶段[{contract.get_current_stage_display()}]不允许您上传证据',
              'error_code': ErrorCode.PERMISSION_DENIED, 'contract_no': contract.contract_no},
             status=403
+        )
+
+    stage_config = STAGE_EVIDENCE_REQUIREMENTS.get(stage, {})
+    allowed_types = stage_config.get('required_types', set())
+    if allowed_types and payload.evidence_type not in allowed_types:
+        allowed_labels = [dict(EvidenceType.choices).get(t, t) for t in allowed_types]
+        error_msg = f'当前阶段[{contract.get_current_stage_display()}]不支持该证据类型，仅支持：{", ".join(allowed_labels)}'
+        create_exception_log(
+            contract, user, 'INVALID_EVIDENCE_TYPE', ErrorCode.EVIDENCE_MISSING,
+            error_msg, request_data=f'evidence_type={payload.evidence_type}'
+        )
+        return api.create_response(
+            request,
+            {'detail': error_msg, 'error_code': ErrorCode.EVIDENCE_MISSING,
+             'contract_no': contract.contract_no},
+            status=422
+        )
+
+    result = validate_version(contract, payload.version)
+    if not result:
+        create_exception_log(
+            contract, user, 'VERSION_CONFLICT', result.error_code,
+            result.error_message, request_data=f'version={payload.version}'
+        )
+        return api.create_response(
+            request,
+            {'detail': result.error_message, 'error_code': result.error_code,
+             'contract_no': contract.contract_no},
+            status=422
         )
 
     att = Attachment.objects.create(
@@ -734,9 +771,17 @@ def upload_evidence(request, contract_id: int, payload: UploadEvidenceRequest):
     contract.version += 1
     contract.save()
 
+    action_label = '上传证据'
+    remarks = f'上传[{att.get_evidence_type_display()}]：{payload.file_name}'
+    
     create_record(
-        contract, user, '上传证据',
-        remarks=f'上传[{att.get_evidence_type_display()}]：{payload.file_name}'
+        contract, user, action_label,
+        remarks=remarks
+    )
+    
+    create_audit_note(
+        contract, user, action_label,
+        f'[{action_label}] 操作成功。阶段：{contract.get_current_stage_display()}。{remarks}'
     )
 
     return serialize_attachment(att)

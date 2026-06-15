@@ -120,9 +120,17 @@ export default function DashboardPage() {
     setBatchModalVisible(true);
   };
 
-  const handleBatchSuccess = () => {
-    setSelectedRows([]);
+  const handleBatchSuccess = (successfulIds?: number[]) => {
+    if (successfulIds && successfulIds.length > 0) {
+      setSelectedRows((prev) => prev.filter((r) => !successfulIds.includes(r.id)));
+    } else {
+      setSelectedRows([]);
+    }
     loadAllData();
+  };
+
+  const handleUpdateSelection = (remainingRows: ContractReviewListItem[]) => {
+    setSelectedRows(remainingRows);
   };
 
   const handleTableChange = (pagination: any) => {
@@ -437,6 +445,7 @@ export default function DashboardPage() {
         selectedRows={selectedRows}
         onClose={() => setBatchModalVisible(false)}
         onSuccess={handleBatchSuccess}
+        onUpdateSelection={handleUpdateSelection}
         userRole={user?.role as Role}
       />
     </AppLayout>

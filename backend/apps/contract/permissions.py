@@ -1,10 +1,25 @@
 from typing import List, Set
-from .models import Role, Status, Stage, ContractReview
+from .models import Role, Status, Stage, ContractReview, EvidenceType
 
 STAGE_RESPONSIBLE_ROLES = {
     Stage.CONTRACT_REVIEW: {Role.CASE_ASSISTANT, Role.CONTRACT_REGISTRAR},
     Stage.OPINION_CORRECTION: {Role.LAWYER, Role.CONTRACT_REGISTRAR},
-    Stage.FINAL_ARCHIVE: {Role.DIRECTOR, Role.REVIEW_LEADER, Role.REVIEW_SUPERVISOR},
+    Stage.FINAL_ARCHIVE: {Role.REVIEW_LEADER, Role.DIRECTOR, Role.REVIEW_SUPERVISOR},
+}
+
+STAGE_EVIDENCE_REQUIREMENTS = {
+    Stage.CONTRACT_REVIEW: {
+        'required_types': {EvidenceType.CONTRACT_DOCUMENT, EvidenceType.REVIEW_OPINION},
+        'required_count': 2,
+    },
+    Stage.OPINION_CORRECTION: {
+        'required_types': {EvidenceType.REVIEW_OPINION, EvidenceType.CORRECTION_NOTE},
+        'required_count': 2,
+    },
+    Stage.FINAL_ARCHIVE: {
+        'required_types': {EvidenceType.FINAL_VERSION, EvidenceType.ARCHIVE_PROOF},
+        'required_count': 2,
+    },
 }
 
 STATUS_TRANSITION_MAP = {
