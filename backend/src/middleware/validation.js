@@ -1,11 +1,14 @@
 import { getDb } from '../db/schema.js';
-import { STATUS_FLOW, REQUIRED_EVIDENCE, ROLES } from '../config.js';
+import { STATUS_FLOW, REQUIRED_EVIDENCE, ROLES, MODULE_FLOW } from '../config.js';
 
 export function validateStatusTransition(fromStatus, toStatus) {
-  if (toStatus === '退回补正') return { valid: true };
+  if (toStatus === '退回补正') {
+    return { valid: true };
+  }
   const allowed = STATUS_FLOW[fromStatus] || [];
+  const valid = allowed.includes(toStatus);
   return {
-    valid: allowed.includes(toStatus),
+    valid,
     allowedTransitions: [...allowed, '退回补正']
   };
 }
@@ -24,15 +27,18 @@ export function preProcessValidation() {
   return async (c, next) => {
     const user = c.get('currentUser');
     const { claimId } = c.req.param();
-    
+
     let data = {};
     try {
       const contentType = c.req.header('content-type') || '';
       if (contentType.includes('application/json')) {
         data = await c.req.json();
       } else if (contentType.includes('multipart/form-data')) {
-        const formData = await c.req.parseBody();
-        data = Object.fromEntries(formData.entries());
+        const formData = await c.req.formData();
+        data = {};
+        for (const [key, value] of formData.entries()) {
+          data[key] = value;
+        }
       }
     } catch (e) {
       // 解析失败时使用空对象
@@ -51,9 +57,18 @@ export function preProcessValidation() {
       return c.json({ error: '政策兑现单不存在', claimId }, 404);
     }
 
-    if (claim.exception_reason && data.action !== 'correction' && data.action !== 'resolve_exception') {
+    const action = data.action || 'process';
+
+    if (claim.status === '已回访') {
       return c.json({
-        error: '存在未处理异常，已停在原队列',
+        error: '单据已完成，无法再操作',
+        currentStatus: claim.status
+      }, 409);
+    }
+
+    if (action !== 'correction' && action !== 'return' && claim.exception_reason && claim.exception_type) {
+      return c.json({
+        error: '存在未处理异常，已停在原队列，请先处理异常或补正',
         exceptionType: claim.exception_type,
         exceptionReason: claim.exception_reason,
         claimStatus: claim.status,
@@ -69,93 +84,92 @@ export function preProcessValidation() {
       }, 409);
     }
 
-    if (user.role === ROLES.SPECIALIST) {
-      const allowedActions = ['correction', 'create', 'update_attachment', 'upload'];
-      const isCorrectionAction = data.action === 'correction' || claim.status === '退回补正';
-      
-      if (!isCorrectionAction && claim.status !== '待分派') {
-        return c.json({ 
-          error: '招商专员只能处理"待分派"或"退回补正"状态的单据',
-          currentStatus: claim.status,
-          userRole: user.role
-        }, 403);
-      }
-      
-      if (claim.status === '待分派' && claim.current_handler && claim.current_handler !== user.id) {
-        return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
-      }
-    } else if (user.role === ROLES.SUPERVISOR) {
-      if (claim.status !== '已转办' || claim.current_module !== '材料核验') {
-        return c.json({ 
-          error: '招商主管只能处理"材料核验"模块的"已转办"单据',
-          currentStatus: claim.status,
-          currentModule: claim.current_module,
-          userRole: user.role
-        }, 403);
-      }
-      if (claim.current_handler && claim.current_handler !== user.id) {
-        return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
-      }
-    } else if (user.role === ROLES.DIRECTOR) {
-      if (claim.status !== '已转办' || claim.current_module !== '政策兑现') {
-        return c.json({ 
-          error: '园区负责人只能处理"政策兑现"模块的"已转办"单据',
-          currentStatus: claim.status,
-          currentModule: claim.current_module,
-          userRole: user.role
-        }, 403);
-      }
-      if (claim.current_handler && claim.current_handler !== user.id) {
-        return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
-      }
-    }
-
-    if (data.action === 'process' || data.toStatus) {
-      const toStatus = data.toStatus || getNextStatus(claim.status, user.role);
-      if (toStatus && toStatus !== claim.status) {
-        const statusCheck = validateStatusTransition(claim.status, toStatus);
-        if (!statusCheck.valid) {
-          return c.json({
-            error: `状态流转不合法: ${claim.status} → ${toStatus}`,
-            allowedTransitions: statusCheck.allowedTransitions
-          }, 409);
-        }
-      }
-    }
-
-    const module = data.module || claim.current_module;
-    if (data.action !== 'correction' && data.action !== 'return' && data.action !== 'upload') {
-      const missingEvidence = getMissingEvidence(claim.id, module);
-      if (missingEvidence.length > 0) {
+    if (action === 'correction') {
+      if (claim.status !== '退回补正' && claim.status !== '待分派') {
         return c.json({
-          error: '缺少必填证据，无法进入下一步',
-          missingEvidence,
-          module,
-          required: REQUIRED_EVIDENCE[module]
-        }, 422);
+          error: '只有"退回补正"或"待分派"状态的单据可以补正',
+          currentStatus: claim.status
+        }, 403);
+      }
+      if (user.role !== ROLES.SPECIALIST) {
+        return c.json({
+          error: '只有招商专员可以执行补正操作',
+          currentRole: user.role
+        }, 403);
+      }
+      if (!data.correction_reason) {
+        return c.json({ error: '补正操作必须填写补正原因' }, 422);
       }
     }
 
-    if (data.action === 'correction' && !data.correction_reason) {
-      return c.json({ error: '补正操作必须填写补正原因' }, 422);
-    }
-
-    if (data.toStatus === '退回补正' || data.action === 'return') {
+    if (action === 'return') {
+      if (claim.status === '退回补正' || claim.status === '已回访') {
+        return c.json({
+          error: '当前状态无法退回',
+          currentStatus: claim.status
+        }, 409);
+      }
+      if (user.role === ROLES.SPECIALIST) {
+        return c.json({
+          error: '招商专员不能执行退回操作',
+          currentRole: user.role
+        }, 403);
+      }
       if (!data.return_reason) {
         return c.json({ error: '退回操作必须填写退回意见' }, 422);
       }
     }
 
-    if (data.action !== 'correction' && data.action !== 'return' && claim.previous_handler) {
-      const lastRecord = db.prepare(`
-        SELECT * FROM processing_records
-        WHERE claim_id = ? ORDER BY created_at DESC LIMIT 1
-      `).get(claim.id);
-      if (lastRecord && !lastRecord.has_evidence && lastRecord.action !== '创建并登记' && !lastRecord.action.includes('创建')) {
+    if (action === 'process') {
+      if (user.role === ROLES.SPECIALIST) {
+        if (claim.status !== '待分派') {
+          return c.json({
+            error: '招商专员只能处理"待分派"状态的单据',
+            currentStatus: claim.status,
+            userRole: user.role
+          }, 403);
+        }
+        if (claim.current_handler && claim.current_handler !== user.id) {
+          return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
+        }
+      } else if (user.role === ROLES.SUPERVISOR) {
+        if (claim.status !== '已转办' || claim.current_module !== '材料核验') {
+          return c.json({
+            error: '招商主管只能处理"材料核验"模块的"已转办"单据',
+            currentStatus: claim.status,
+            currentModule: claim.current_module,
+            userRole: user.role
+          }, 403);
+        }
+        if (claim.current_handler && claim.current_handler !== user.id) {
+          return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
+        }
+      } else if (user.role === ROLES.DIRECTOR) {
+        if (claim.status !== '已转办' || claim.current_module !== '政策兑现') {
+          return c.json({
+            error: '园区负责人只能处理"政策兑现"模块的"已转办"单据',
+            currentStatus: claim.status,
+            currentModule: claim.current_module,
+            userRole: user.role
+          }, 403);
+        }
+        if (claim.current_handler && claim.current_handler !== user.id) {
+          return c.json({ error: '当前处理人不匹配，越权操作被拦截' }, 403);
+        }
+      }
+
+      const nextModule = user.role === ROLES.SPECIALIST 
+        ? MODULE_FLOW[claim.current_module] 
+        : claim.current_module;
+      const checkModule = nextModule || claim.current_module;
+      const missingEvidence = getMissingEvidence(claim.id, checkModule);
+      
+      if (missingEvidence.length > 0) {
         return c.json({
-          error: '上一处理人未完成必要证据校验，需先补正',
-          lastHandler: lastRecord.handler_name,
-          lastAction: lastRecord.action
+          error: '缺少必填证据，无法进入下一步',
+          missingEvidence,
+          module: checkModule,
+          required: REQUIRED_EVIDENCE[checkModule] || []
         }, 422);
       }
     }
@@ -166,13 +180,6 @@ export function preProcessValidation() {
   };
 }
 
-function getNextStatus(currentStatus, userRole) {
-  if (currentStatus === '待分派' && userRole === ROLES.SPECIALIST) return '已转办';
-  if (currentStatus === '已转办' && userRole === ROLES.SUPERVISOR) return '已转办';
-  if (currentStatus === '已转办' && userRole === ROLES.DIRECTOR) return '已回访';
-  return null;
-}
-
 export function checkDuplicateSubmission() {
   return async (c, next) => {
     const data = c.get('validationData') || {};
@@ -181,7 +188,7 @@ export function checkDuplicateSubmission() {
     const db = getDb();
 
     const action = data.action || 'process';
-    
+
     const recentRecords = db.prepare(`
       SELECT * FROM processing_records
       WHERE claim_id = ? AND handler_id = ? AND action = ?
@@ -215,7 +222,7 @@ export function checkOnlineOfflineConflict() {
       } catch (e) {
         diffInfo = {};
       }
-      
+
       if (diffInfo.offline_amount !== undefined && Math.abs(Number(data.claim_amount) - Number(diffInfo.offline_amount)) > 0.01) {
         const conflictRecord = db.prepare(`
           SELECT * FROM exception_records

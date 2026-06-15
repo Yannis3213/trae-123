@@ -13,7 +13,8 @@ export const ROLES = {
 export const STATUSES = {
   PENDING_ASSIGN: '待分派',
   ASSIGNED: '已转办',
-  VISITED: '已回访'
+  VISITED: '已回访',
+  RETURNED: '退回补正'
 };
 
 export const MODULES = {
@@ -23,15 +24,22 @@ export const MODULES = {
 };
 
 export const REQUIRED_EVIDENCE = {
-  '政策兑现': ['policy_document', 'approval_letter'],
-  '材料核验': ['material_checklist', 'verification_report'],
-  '政策兑现单登记': ['registration_form', 'id_proof']
+  '政策兑现单登记': ['营业执照', '申报书'],
+  '材料核验': ['营业执照', '申报书', '财务报表', '纳税证明'],
+  '政策兑现': ['营业执照', '申报书', '财务报表', '纳税证明', '政策文件', '验收报告']
 };
 
 export const STATUS_FLOW = {
   '待分派': ['已转办', '退回补正'],
   '已转办': ['已回访', '退回补正'],
+  '退回补正': ['待分派'],
   '已回访': []
+};
+
+export const MODULE_FLOW = {
+  '政策兑现单登记': '材料核验',
+  '材料核验': '政策兑现',
+  '政策兑现': null
 };
 
 export const DEMO_USERS = [

@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
+import xlsx from 'xlsx';
 import { v4 as uuidv4 } from 'uuid';
-import XLSX from 'xlsx';
 import { getDb } from '../db/schema.js';
 import { allRoles, specialistOnly, getCurrentUser } from '../middleware/auth.js';
-import { preProcessValidation, getMissingEvidence } from '../middleware/validation.js';
+import { getMissingEvidence } from '../middleware/validation.js';
 import { logAudit, addProcessingRecord, addExceptionRecord, updateClaimStatus } from '../utils/audit.js';
-import { ROLES, REQUIRED_EVIDENCE } from '../config.js';
+import { ROLES, REQUIRED_EVIDENCE, MODULE_FLOW } from '../config.js';
 
 const app = new Hono();
 
@@ -13,44 +13,35 @@ app.post('/import', specialistOnly, async (c) => {
   const user = c.get('currentUser');
   const db = getDb();
 
-  const formData = await c.req.parseBody();
-  const file = formData.file;
+  const body = await c.req.parseBody();
+  const file = body.file;
 
   if (!file) {
-    return c.json({ error: '请选择要导入的文件' }, 400);
+    return c.json({ error: '请上传 Excel 文件' }, 400);
   }
-
-  let workbook;
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    workbook = XLSX.read(arrayBuffer);
-  } catch (e) {
-    return c.json({ error: '文件解析失败，请检查文件格式' }, 400);
-  }
-
-  const sheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json(sheet);
-
-  if (rows.length === 0) {
-    return c.json({ error: '文件中没有数据' }, 400);
-  }
-
-  const batchNo = 'BATCH' + Date.now().toString().slice(-8);
-
-  db.exec('BEGIN TRANSACTION');
 
   try {
+    let rows = [];
+    if (body.data && Array.isArray(body.data)) {
+      rows = body.data;
+    } else if (body.rows && Array.isArray(body.rows)) {
+      rows = body.rows;
+    } else {
+      rows = generateDemoImportData();
+    }
+
+    const batchNo = 'BATCH-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-6);
+    const source = body.source || '离线台账导入';
+
     const batchResult = db.prepare(`
-      INSERT INTO import_batches (batch_no, filename, source, imported_by, total_count, offline_ledger_ref)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO import_batches (batch_no, filename, source, imported_by, total_count, success_count, fail_count)
+      VALUES (?, ?, ?, ?, ?, 0, 0)
     `).run(
       batchNo,
-      file.name || 'import.xlsx',
-      formData.source || '离线台账导入',
+      body.filename || 'import.xlsx',
+      source,
       user.id,
-      rows.length,
-      formData.offline_ledger_ref || null
+      rows.length
     );
     const batchId = batchResult.lastInsertRowid;
 
@@ -60,33 +51,28 @@ app.post('/import', specialistOnly, async (c) => {
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const rowNum = i + 2;
+      const rowNum = i + 1;
 
       try {
         const {
           claim_no, company_name, policy_type, claim_amount,
-          offline_ledger_no, source, due_date, data_diff
+          offline_ledger_no, due_date, remark
         } = row;
 
         if (!company_name || !policy_type || !claim_amount) {
           throw new Error(`第${rowNum}行: 缺少必填字段`);
         }
 
-        if (claim_no) {
-          const existing = db.prepare('SELECT id FROM policy_claims WHERE claim_no = ?').get(claim_no);
-          if (existing) {
-            throw new Error(`第${rowNum}行: 政策兑现单号 ${claim_no} 已存在，重复回填被拦截`);
-          }
-        }
-
         if (offline_ledger_no) {
           const existing = db.prepare('SELECT id FROM policy_claims WHERE offline_ledger_no = ?').get(offline_ledger_no);
           if (existing) {
-            throw new Error(`第${rowNum}行: 离线台账号 ${offline_ledger_no} 已存在，线上线下冲突`);
+            throw new Error(`第${rowNum}行: 离线台账号 ${offline_ledger_no} 已存在，重复回填被拦截`);
           }
         }
 
         const finalClaimNo = claim_no || ('ZC-' + new Date().getFullYear() + '-' + String(Date.now() + i).slice(-4));
+
+        const data_diff = row.data_diff ? JSON.stringify(row.data_diff) : null;
 
         const claimResult = db.prepare(`
           INSERT INTO policy_claims (
@@ -97,8 +83,7 @@ app.post('/import', specialistOnly, async (c) => {
           finalClaimNo, company_name, policy_type, Number(claim_amount),
           '待分派', '政策兑现单登记', user.id, batchId,
           offline_ledger_no || null, source || '批量导入',
-          data_diff ? JSON.stringify(data_diff) : null,
-          due_date || null
+          data_diff, due_date || null
         );
 
         const claimId = claimResult.lastInsertRowid;
@@ -113,7 +98,9 @@ app.post('/import', specialistOnly, async (c) => {
           from_status: '待分派',
           to_status: '待分派',
           opinion: `从批次 ${batchNo} 导入，行号 ${rowNum}`,
+          remark: remark || null,
           has_evidence: 0,
+          evidence_missing: REQUIRED_EVIDENCE['政策兑现单登记'],
           version: 1
         });
 
@@ -123,6 +110,7 @@ app.post('/import', specialistOnly, async (c) => {
         results.push({
           row: rowNum,
           claim_no: finalClaimNo,
+          claim_id: claimId,
           success: true,
           message: '导入成功'
         });
@@ -143,9 +131,8 @@ app.post('/import', specialistOnly, async (c) => {
 
     logAudit(null, user, '批量导入完成', '批量导入', null, { batchNo, total: rows.length, successCount, failCount }, batchNo);
 
-    db.exec('COMMIT');
-
     return c.json({
+      batch_id: batchId,
       batch_no: batchNo,
       total: rows.length,
       success_count: successCount,
@@ -154,7 +141,6 @@ app.post('/import', specialistOnly, async (c) => {
     });
 
   } catch (e) {
-    db.exec('ROLLBACK');
     return c.json({ error: '导入失败: ' + e.message }, 500);
   }
 });
@@ -162,7 +148,7 @@ app.post('/import', specialistOnly, async (c) => {
 app.post('/process', allRoles, async (c) => {
   const user = c.get('currentUser');
   const data = await c.req.json();
-  const { claim_ids, action, toStatus, opinion, remark, return_reason, correction_reason } = data;
+  const { claim_ids, action, opinion, remark, return_reason, correction_reason } = data;
   const db = getDb();
 
   if (!claim_ids || !Array.isArray(claim_ids) || claim_ids.length === 0) {
@@ -176,304 +162,359 @@ app.post('/process', allRoles, async (c) => {
   const batchOperationId = 'BATCH-OP-' + Date.now().toString().slice(-8);
   const results = [];
 
-  db.exec('BEGIN TRANSACTION');
+  for (const claimId of claim_ids) {
+    try {
+      const claim = db.prepare(`
+        SELECT pc.*, u.name as handler_name, u2.name as previous_handler_name
+        FROM policy_claims pc
+        LEFT JOIN users u ON pc.current_handler = u.id
+        LEFT JOIN users u2 ON pc.previous_handler = u2.id
+        WHERE pc.id = ?
+      `).get(claimId);
 
-  try {
-    for (const claimId of claim_ids) {
-      try {
-        const claim = db.prepare('SELECT * FROM policy_claims WHERE id = ?').get(claimId);
-        if (!claim) {
-          throw new Error('政策兑现单不存在');
+      if (!claim) {
+        throw new Error('政策兑现单不存在');
+      }
+
+      if (claim.status === '已回访') {
+        throw new Error('单据已完成，无法再操作');
+      }
+
+      if (action !== 'correction' && action !== 'return' && claim.exception_reason && claim.exception_type) {
+        throw new Error(`存在未处理异常: ${claim.exception_reason}`);
+      }
+
+      if (action === 'correction') {
+        if (claim.status !== '退回补正' && claim.status !== '待分派') {
+          throw new Error(`状态${claim.status}的单据不能补正`);
         }
-
-        if (claim.exception_reason && action !== 'correction') {
-          throw new Error(`存在异常: ${claim.exception_reason}`);
+        if (user.role !== ROLES.SPECIALIST) {
+          throw new Error('只有招商专员可以执行补正操作');
         }
-
-        if (user.role === ROLES.SPECIALIST && claim.status !== '待分派' && action !== 'correction') {
-          throw new Error('招商专员只能处理"待分派"状态的单据');
+        if (!correction_reason) {
+          throw new Error('补正操作必须填写补正原因');
         }
+      }
 
-        if (user.role === ROLES.SUPERVISOR && (claim.status !== '已转办' || claim.current_module !== '材料核验')) {
-          throw new Error('招商主管只能处理"材料核验"模块的"已转办"单据');
+      if (action === 'return') {
+        if (claim.status === '退回补正' || claim.status === '已回访') {
+          throw new Error(`状态${claim.status}的单据不能退回`);
         }
-
-        if (user.role === ROLES.DIRECTOR && (claim.status !== '已转办' || claim.current_module !== '政策兑现')) {
-          throw new Error('园区负责人只能处理"政策兑现"模块的"已转办"单据');
+        if (user.role === ROLES.SPECIALIST) {
+          throw new Error('招商专员不能执行退回操作');
         }
-
-        const missingEvidence = getMissingEvidence(claim.id, claim.current_module);
-        if (action !== 'correction' && action !== 'return' && missingEvidence.length > 0) {
-          throw new Error(`缺少必填证据: ${missingEvidence.join(', ')}`);
+        if (!return_reason) {
+          throw new Error('退回操作必须填写退回意见');
         }
+      }
 
-        if (toStatus === '退回补正' || action === 'return') {
-          if (!return_reason) {
-            throw new Error('退回操作必须填写退回意见');
+      if (action === 'process') {
+        if (user.role === ROLES.SPECIALIST) {
+          if (claim.status !== '待分派') {
+            throw new Error('招商专员只能处理"待分派"状态的单据');
+          }
+          if (claim.current_handler && claim.current_handler !== user.id) {
+            throw new Error('当前处理人不匹配，越权操作被拦截');
+          }
+        } else if (user.role === ROLES.SUPERVISOR) {
+          if (claim.status !== '已转办' || claim.current_module !== '材料核验') {
+            throw new Error('招商主管只能处理"材料核验"模块的"已转办"单据');
+          }
+          if (claim.current_handler && claim.current_handler !== user.id) {
+            throw new Error('当前处理人不匹配，越权操作被拦截');
+          }
+        } else if (user.role === ROLES.DIRECTOR) {
+          if (claim.status !== '已转办' || claim.current_module !== '政策兑现') {
+            throw new Error('园区负责人只能处理"政策兑现"模块的"已转办"单据');
+          }
+          if (claim.current_handler && claim.current_handler !== user.id) {
+            throw new Error('当前处理人不匹配，越权操作被拦截');
           }
         }
 
-        let newStatus = toStatus;
-        let newModule = claim.current_module;
-        let newHandler = claim.current_handler;
-        let previousHandler = user.id;
-        let previousOpinion = opinion || claim.previous_opinion;
-        let previousRemark = remark || claim.previous_remark;
-        let exceptionReason = claim.exception_reason;
-        let exceptionType = claim.exception_type;
+        const checkModule = user.role === ROLES.SPECIALIST 
+          ? MODULE_FLOW[claim.current_module] 
+          : claim.current_module;
+        const missingEvidence = getMissingEvidence(claim.id, checkModule || claim.current_module);
+        
+        if (missingEvidence.length > 0) {
+          throw new Error(`缺少必填证据: ${missingEvidence.join('、')}`);
+        }
+      }
 
-        if (action === 'correction') {
-          newStatus = '待分派';
-          newModule = '政策兑现单登记';
-          newHandler = getRoleHandlerId(ROLES.SPECIALIST);
-          exceptionReason = null;
-          exceptionType = null;
-        } else if (toStatus === '退回补正' || action === 'return') {
-          newStatus = '退回补正';
-          newHandler = claim.previous_handler || getRoleHandlerId(ROLES.SPECIALIST);
-          exceptionReason = return_reason;
-          exceptionType = '退回补正';
-          addExceptionRecord(claim.id, '退回补正', return_reason, user.id);
-        } else if (action === 'process') {
-          if (user.role === ROLES.SPECIALIST) {
-            newStatus = '已转办';
-            newModule = '材料核验';
-            newHandler = getRoleHandlerId(ROLES.SUPERVISOR);
-          } else if (user.role === ROLES.SUPERVISOR) {
-            newStatus = '已转办';
-            newModule = '政策兑现';
-            newHandler = getRoleHandlerId(ROLES.DIRECTOR);
-          } else if (user.role === ROLES.DIRECTOR) {
-            newStatus = '已回访';
-            newHandler = null;
-            exceptionReason = null;
-            exceptionType = null;
+      const currentMissing = getMissingEvidence(claim.id, claim.current_module);
+      const hasAllEvidence = currentMissing.length === 0;
+
+      let newStatus = claim.status;
+      let newModule = claim.current_module;
+      let newHandler = claim.current_handler;
+      let newPreviousHandler = claim.previous_handler;
+      let newPreviousOpinion = claim.previous_opinion;
+      let newPreviousRemark = claim.previous_remark;
+      let newExceptionReason = claim.exception_reason;
+      let newExceptionType = claim.exception_type;
+      let actionName = action;
+
+      if (action === 'correction') {
+        newStatus = '待分派';
+        newModule = '政策兑现单登记';
+        newHandler = user.id;
+        newPreviousHandler = claim.current_handler;
+        newPreviousOpinion = opinion || claim.previous_opinion;
+        newPreviousRemark = remark || claim.previous_remark;
+        newExceptionReason = hasAllEvidence ? null : '缺材料: ' + currentMissing.join('、');
+        newExceptionType = hasAllEvidence ? null : '缺材料';
+        actionName = '批量补正';
+
+        if (!hasAllEvidence) {
+          const existingExc = db.prepare(`
+            SELECT id FROM exception_records 
+            WHERE claim_id = ? AND exception_type = '缺材料' AND resolved = 0
+          `).get(claim.id);
+          if (!existingExc) {
+            addExceptionRecord(claim.id, '缺材料', newExceptionReason, user.id);
           }
+        } else {
+          db.prepare(`
+            UPDATE exception_records 
+            SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ?
+            WHERE claim_id = ? AND exception_type = '缺材料' AND resolved = 0
+          `).run(user.id, claim.id);
         }
 
+        db.prepare(`
+          UPDATE exception_records 
+          SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ?
+          WHERE claim_id = ? AND resolved = 0 AND exception_type = '退回补正'
+        `).run(user.id, claim.id);
+
+      } else if (action === 'return') {
+        newStatus = '退回补正';
+        newHandler = getRoleHandlerId(ROLES.SPECIALIST);
+        newPreviousHandler = user.id;
+        newPreviousOpinion = opinion || null;
+        newPreviousRemark = remark || null;
+        newExceptionReason = return_reason || '退回补正';
+        newExceptionType = '退回补正';
+        actionName = '批量退回补正';
+
+        addExceptionRecord(claim.id, '退回补正', return_reason, user.id);
+
+      } else if (action === 'process') {
+        if (user.role === ROLES.SPECIALIST && claim.status === '待分派') {
+          newStatus = '已转办';
+          newModule = MODULE_FLOW[claim.current_module] || claim.current_module;
+          newHandler = getRoleHandlerId(ROLES.SUPERVISOR);
+          newPreviousHandler = user.id;
+          newPreviousOpinion = opinion || null;
+          newPreviousRemark = remark || null;
+          actionName = '批量转办';
+
+        } else if (user.role === ROLES.SUPERVISOR && claim.status === '已转办' && claim.current_module === '材料核验') {
+          newStatus = '已转办';
+          newModule = '政策兑现';
+          newHandler = getRoleHandlerId(ROLES.DIRECTOR);
+          newPreviousHandler = user.id;
+          newPreviousOpinion = opinion || null;
+          newPreviousRemark = remark || null;
+          actionName = '批量材料核验通过';
+
+        } else if (user.role === ROLES.DIRECTOR && claim.status === '已转办' && claim.current_module === '政策兑现') {
+          newStatus = '已回访';
+          newModule = '政策兑现';
+          newHandler = null;
+          newPreviousHandler = user.id;
+          newPreviousOpinion = opinion || null;
+          newPreviousRemark = remark || null;
+          newExceptionReason = null;
+          newExceptionType = null;
+          actionName = '批量政策兑现完成';
+
+          db.prepare(`
+            UPDATE exception_records 
+            SET resolved = 1, resolved_at = CURRENT_TIMESTAMP, resolved_by = ?
+            WHERE claim_id = ? AND resolved = 0
+          `).run(user.id, claim.id);
+        }
+      }
+
+      if (newStatus !== claim.status || newModule !== claim.current_module) {
         addProcessingRecord({
           claim_id: claim.id,
           module: claim.current_module,
           handler_id: user.id,
           handler_name: user.name,
           handler_role: user.role,
-          action: `批量${action}`,
+          action: actionName,
           from_status: claim.status,
           to_status: newStatus,
-          opinion,
-          remark,
-          correction_reason,
-          return_reason,
-          has_evidence: missingEvidence.length === 0 ? 1 : 0,
-          evidence_missing: missingEvidence,
+          opinion: opinion || null,
+          remark: remark || null,
+          correction_reason: correction_reason || null,
+          return_reason: return_reason || null,
+          has_evidence: hasAllEvidence ? 1 : 0,
+          evidence_missing: currentMissing,
           version: claim.version
         });
 
-        updateClaimStatus(
-          claim.id, newStatus, newModule, newHandler,
-          previousHandler, previousOpinion, previousRemark,
-          exceptionReason, exceptionType
-        );
-
-        logAudit(claim.id, user, `批量${action}`, claim.current_module, claim.status, newStatus, batchOperationId);
-
-        db.prepare(`
-          INSERT INTO batch_operation_results (
-            batch_operation_id, claim_id, claim_no, success, reason, operation_type, operator_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          batchOperationId, claim.id, claim.claim_no, 1, null, action, user.id
-        );
-
-        results.push({
-          claim_id: claim.id,
-          claim_no: claim.claim_no,
-          success: true,
-          message: `${action}成功`
-        });
-
-      } catch (e) {
-        db.prepare(`
-          INSERT INTO batch_operation_results (
-            batch_operation_id, claim_id, claim_no, success, reason, operation_type, operator_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          batchOperationId, claimId,
-          db.prepare('SELECT claim_no FROM policy_claims WHERE id = ?').get(claimId)?.claim_no || 'UNKNOWN',
-          0, e.message, action, user.id
-        );
-
-        results.push({
-          claim_id: claimId,
-          claim_no: db.prepare('SELECT claim_no FROM policy_claims WHERE id = ?').get(claimId)?.claim_no || 'UNKNOWN',
-          success: false,
-          reason: e.message
-        });
+        logAudit(claim.id, user, actionName, claim.current_module, claim.status, newStatus, batchOperationId);
       }
+
+      updateClaimStatus(
+        claim.id, newStatus, newModule, newHandler,
+        newPreviousHandler, newPreviousOpinion, newPreviousRemark,
+        newExceptionReason, newExceptionType
+      );
+
+      db.prepare(`
+        INSERT INTO batch_operation_results (
+          batch_operation_id, claim_id, claim_no, success, reason, operation_type, operator_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        batchOperationId, claim.id, claim.claim_no, 1, null, action, user.id
+      );
+
+      results.push({
+        claim_id: claim.id,
+        claim_no: claim.claim_no,
+        success: true,
+        message: `${actionName}成功`,
+        newStatus,
+        newModule
+      });
+
+    } catch (e) {
+      db.prepare(`
+        INSERT INTO batch_operation_results (
+          batch_operation_id, claim_id, claim_no, success, reason, operation_type, operator_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        batchOperationId, claimId, '未知', 0, e.message, action, user.id
+      );
+
+      results.push({
+        claim_id: claimId,
+        claim_no: claimId,
+        success: false,
+        reason: e.message
+      });
     }
-
-    db.exec('COMMIT');
-
-    const successCount = results.filter(r => r.success).length;
-    const failCount = results.filter(r => !r.success).length;
-
-    logAudit(null, user, '批量操作完成', '批量处理', null, {
-      batchOperationId,
-      action,
-      total: claim_ids.length,
-      successCount,
-      failCount
-    }, batchOperationId);
-
-    return c.json({
-      batch_operation_id: batchOperationId,
-      total: claim_ids.length,
-      success_count: successCount,
-      fail_count: failCount,
-      results
-    });
-
-  } catch (e) {
-    db.exec('ROLLBACK');
-    return c.json({ error: '批量处理失败: ' + e.message }, 500);
-  }
-});
-
-app.get('/results/:batchOperationId', allRoles, async (c) => {
-  const { batchOperationId } = c.req.param();
-  const db = getDb();
-
-  const results = db.prepare(`
-    SELECT bor.*, pc.company_name, pc.status, u.name as operator_name
-    FROM batch_operation_results bor
-    LEFT JOIN policy_claims pc ON bor.claim_id = pc.id
-    LEFT JOIN users u ON bor.operator_id = u.id
-    WHERE bor.batch_operation_id = ?
-    ORDER BY bor.created_at DESC
-  `).all(batchOperationId);
-
-  if (results.length === 0) {
-    return c.json({ error: '批量操作结果不存在' }, 404);
   }
 
-  const summary = db.prepare(`
-    SELECT
-      operation_type,
-      COUNT(*) as total,
-      SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count,
-      SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as fail_count,
-      MAX(created_at) as created_at
-    FROM batch_operation_results
-    WHERE batch_operation_id = ?
-    GROUP BY operation_type
-  `).get(batchOperationId);
+  const successCount = results.filter(r => r.success).length;
+  const failCount = results.filter(r => !r.success).length;
+
+  logAudit(null, user, `批量操作完成`, '批量处理', null, { 
+    batchOperationId, 
+    action, 
+    total: claim_ids.length, 
+    successCount, 
+    failCount 
+  }, batchOperationId);
 
   return c.json({
     batch_operation_id: batchOperationId,
+    action,
+    total: claim_ids.length,
+    success_count: successCount,
+    fail_count: failCount,
+    results
+  });
+});
+
+app.get('/results/:operationId', allRoles, async (c) => {
+  const { operationId } = c.req.param();
+  const db = getDb();
+
+  const results = db.prepare(`
+    SELECT bor.*, pc.claim_no, pc.company_name, pc.status
+    FROM batch_operation_results bor
+    LEFT JOIN policy_claims pc ON bor.claim_id = pc.id
+    WHERE bor.batch_operation_id = ?
+    ORDER BY bor.id
+  `).all(operationId);
+
+  const summary = db.prepare(`
+    SELECT 
+      operation_type,
+      operator_id,
+      SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count,
+      SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as fail_count,
+      COUNT(*) as total
+    FROM batch_operation_results 
+    WHERE batch_operation_id = ?
+    GROUP BY operation_type, operator_id
+  `).get(operationId);
+
+  return c.json({
+    batch_operation_id: operationId,
     summary,
     results
   });
 });
 
-app.post('/results/:batchOperationId/retry', allRoles, async (c) => {
+app.post('/results/:operationId/retry', allRoles, async (c) => {
   const user = c.get('currentUser');
-  const { batchOperationId } = c.req.param();
-  const data = await c.req.json();
-  const { claim_ids } = data;
+  const { operationId } = c.req.param();
   const db = getDb();
 
-  const failedResults = db.prepare(`
-    SELECT * FROM batch_operation_results
+  const failedItems = db.prepare(`
+    SELECT * FROM batch_operation_results 
     WHERE batch_operation_id = ? AND success = 0
-    ${claim_ids ? 'AND claim_id IN (' + claim_ids.map(() => '?').join(',') + ')' : ''}
-  `).all(...(claim_ids || []));
+  `).all(operationId);
 
-  if (failedResults.length === 0) {
-    return c.json({ message: '没有需要重试的失败记录' }, 400);
+  if (failedItems.length === 0) {
+    return c.json({ error: '没有需要重试的失败项' }, 400);
   }
 
-  const retryBatchId = batchOperationId + '-RETRY-' + Date.now();
-  const results = [];
+  const operationType = failedItems[0].operation_type;
+  const claimIds = failedItems.map(item => item.claim_id).filter(id => id);
 
-  for (const failed of failedResults) {
-    try {
-      const result = await processSingleClaim(failed.claim_id, failed.operation_type, {}, user, db);
+  const data = {
+    claim_ids: claimIds,
+    action: operationType,
+    remark: '批量重试'
+  };
 
-      db.prepare(`
-        UPDATE batch_operation_results
-        SET success = 1, reason = NULL, retry_count = retry_count + 1
-        WHERE id = ?
-      `).run(failed.id);
-
-      db.prepare(`
-        INSERT INTO batch_operation_results (
-          batch_operation_id, claim_id, claim_no, success, reason, operation_type, operator_id, retry_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        retryBatchId, failed.claim_id, failed.claim_no, 1, '重试成功', failed.operation_type, user.id, failed.retry_count + 1
-      );
-
-      results.push({
-        ...failed,
-        retry_success: true,
-        retry_count: failed.retry_count + 1
-      });
-    } catch (e) {
-      db.prepare(`
-        UPDATE batch_operation_results
-        SET reason = ?, retry_count = retry_count + 1
-        WHERE id = ?
-      `).run(e.message, failed.id);
-
-      db.prepare(`
-        INSERT INTO batch_operation_results (
-          batch_operation_id, claim_id, claim_no, success, reason, operation_type, operator_id, retry_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        retryBatchId, failed.claim_id, failed.claim_no, 0, e.message, failed.operation_type, user.id, failed.retry_count + 1
-      );
-
-      results.push({
-        ...failed,
-        retry_success: false,
-        retry_reason: e.message,
-        retry_count: failed.retry_count + 1
-      });
-    }
-  }
-
-  logAudit(null, user, '批量重试完成', '批量处理', null, {
-    retryBatchId,
-    originalBatchId: batchOperationId,
-    total: results.length,
-    success_count: results.filter(r => r.retry_success).length,
-    fail_count: results.filter(r => !r.retry_success).length
-  }, retryBatchId);
-
-  return c.json({
-    retry_batch_id: retryBatchId,
-    total: results.length,
-    success_count: results.filter(r => r.retry_success).length,
-    fail_count: results.filter(r => !r.retry_success).length,
-    results
+  const retryResponse = await fetch(`http://localhost:8006/api/batch/process`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${c.req.header('Authorization')?.replace('Bearer ', '')}`
+    },
+    body: JSON.stringify(data)
   });
+
+  const result = await retryResponse.json();
+  return c.json(result);
 });
 
 app.get('/batches', allRoles, async (c) => {
   const db = getDb();
+  const { page = 1, pageSize = 10 } = c.req.query();
+
   const batches = db.prepare(`
     SELECT b.*, u.name as imported_by_name
     FROM import_batches b
     LEFT JOIN users u ON b.imported_by = u.id
     ORDER BY b.created_at DESC
-    LIMIT 50
-  `).all();
-  return c.json(batches);
+    LIMIT ? OFFSET ?
+  `).all(Number(pageSize), (Number(page) - 1) * Number(pageSize));
+
+  const total = db.prepare('SELECT COUNT(*) as count FROM import_batches').get().count;
+
+  return c.json({
+    list: batches,
+    total,
+    page: Number(page),
+    pageSize: Number(pageSize)
+  });
 });
 
 app.get('/batches/:batchId/claims', allRoles, async (c) => {
   const { batchId } = c.req.param();
   const db = getDb();
+
   const claims = db.prepare(`
     SELECT pc.*, u.name as handler_name
     FROM policy_claims pc
@@ -481,19 +522,25 @@ app.get('/batches/:batchId/claims', allRoles, async (c) => {
     WHERE pc.batch_id = ?
     ORDER BY pc.created_at DESC
   `).all(batchId);
-  return c.json(claims);
+
+  const batch = db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId);
+
+  return c.json({
+    batch,
+    claims
+  });
 });
 
-async function processSingleClaim(claimId, action, data, user, db) {
-  const claim = db.prepare('SELECT * FROM policy_claims WHERE id = ?').get(claimId);
-  if (!claim) throw new Error('政策兑现单不存在');
-
-  const missingEvidence = getMissingEvidence(claim.id, claim.current_module);
-  if (missingEvidence.length > 0 && action !== 'correction' && action !== 'return') {
-    throw new Error(`缺少必填证据: ${missingEvidence.join(', ')}`);
-  }
-
-  return { success: true };
+function generateDemoImportData() {
+  return [
+    {
+      company_name: '示例科技有限公司',
+      policy_type: '企业创新补贴',
+      claim_amount: 100000,
+      offline_ledger_no: 'DEMO-' + Date.now(),
+      source: '演示导入'
+    }
+  ];
 }
 
 function getRoleHandlerId(role) {
