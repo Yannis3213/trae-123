@@ -200,6 +200,35 @@ export class ImportPage extends LitElement {
       color: #1890ff;
     }
 
+    .trace-info {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      padding: 16px;
+      background: #f6ffed;
+      border: 1px solid #b7eb8f;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+
+    .trace-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .trace-label {
+      font-size: 12px;
+      color: #8c8c8c;
+    }
+
+    .trace-value {
+      font-size: 14px;
+      font-weight: 500;
+      color: #262626;
+      font-family: monospace;
+    }
+
     .breakdown-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -495,6 +524,25 @@ export class ImportPage extends LitElement {
               <button class="back-btn" @click=${this._closeDetail}>关闭</button>
             </div>
 
+            <div class="trace-info">
+              <div class="trace-item">
+                <span class="trace-label">批次号</span>
+                <span class="trace-value">${this.selectedBatch.batch_no}</span>
+              </div>
+              <div class="trace-item">
+                <span class="trace-label">来源</span>
+                <span class="trace-value">${this._getSourceLabel(this.selectedBatch.source)}</span>
+              </div>
+              <div class="trace-item">
+                <span class="trace-label">导入时间</span>
+                <span class="trace-value">${this._formatDateTime(this.selectedBatch.created_at)}</span>
+              </div>
+              <div class="trace-item">
+                <span class="trace-label">导入人</span>
+                <span class="trace-value">${this.selectedBatch.imported_by || '-'}</span>
+              </div>
+            </div>
+
             ${this.selectedBatch.remark ? html`
               <p style="font-size: 13px; color: #666; margin-bottom: 16px;">
                 <strong>备注：</strong>${this.selectedBatch.remark}
@@ -534,6 +582,15 @@ export class ImportPage extends LitElement {
       decommission_release: '停用解除',
     };
     return labels[phase] || phase;
+  }
+
+  _getSourceLabel(source) {
+    const labels = {
+      offline_ledger: '离线台账',
+      manual: '手动创建',
+      import: '批量导入',
+    };
+    return labels[source] || source || '-';
   }
 
   _renderBreakdown() {

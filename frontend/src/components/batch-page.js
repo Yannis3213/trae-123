@@ -237,6 +237,21 @@ export class BatchPage extends LitElement {
       color: #1890ff;
     }
 
+    .retry-all-btn {
+      padding: 6px 16px;
+      font-size: 13px;
+      background: linear-gradient(135deg, #ff9c6e, #ff7a45);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 500;
+    }
+
+    .retry-all-btn:hover {
+      background: linear-gradient(135deg, #ff7a45, #fa541c);
+    }
+
     .sample-data {
       margin-top: 16px;
       padding: 16px;
@@ -377,6 +392,8 @@ export class BatchPage extends LitElement {
     fileName: { type: String },
     overwrite: { type: Boolean },
     selectedTemplate: { type: String },
+    isRetryMode: { type: Boolean },
+    retryItems: { type: Array },
   };
 
   constructor() {
@@ -395,6 +412,8 @@ export class BatchPage extends LitElement {
     this.fileName = '';
     this.overwrite = false;
     this.selectedTemplate = 'batch1';
+    this.isRetryMode = false;
+    this.retryItems = [];
   }
 
   _generateBatch1Data() {
@@ -576,21 +595,29 @@ export class BatchPage extends LitElement {
     }
 
     try {
-      const listResult = await listMaintenanceOrders({
-        status: this._getStatusForPhase(),
-        page_size: 100,
-      });
+      let items;
+      if (this.isRetryMode && this.retryItems.length > 0) {
+        items = this.retryItems.map(item => ({
+          order_id: item.order_id,
+          version: 0,
+        }));
+      } else {
+        const listResult = await listMaintenanceOrders({
+          status: this._getStatusForPhase(),
+          page_size: 100,
+        });
 
-      const orders = listResult.orders || [];
-      if (orders.length === 0) {
-        alert('当前筛选条件下没有可处理的维护单');
-        return;
+        const orders = listResult.orders || [];
+        if (orders.length === 0) {
+          alert('当前筛选条件下没有可处理的维护单');
+          return;
+        }
+
+        items = orders.slice(0, 5).map(o => ({
+          order_id: o.id,
+          version: o.version,
+        }));
       }
-
-      const items = orders.slice(0, 5).map(o => ({
-        order_id: o.id,
-        version: o.version,
-      }));
 
       this.loading = true;
       const result = await batchProcessOrders({
@@ -599,15 +626,37 @@ export class BatchPage extends LitElement {
         items,
         remark: this.processRemark,
         return_reason: this.returnReason,
+        is_retry: this.isRetryMode,
       });
 
       this.processResult = result;
+      if (this.isRetryMode) {
+        this.isRetryMode = false;
+        this.retryItems = [];
+      }
       this.dispatchEvent(new CustomEvent('batch-completed'));
     } catch (err) {
       alert('批量处理失败: ' + err.message);
     } finally {
       this.loading = false;
     }
+  }
+
+  _handleRetryItem(item) {
+    this.isRetryMode = true;
+    this.retryItems = [item];
+    this._handleBatchProcess();
+  }
+
+  _handleRetryAll() {
+    const retryableItems = this.processResult.results.filter(r => !r.is_success && r.is_retryable);
+    if (retryableItems.length === 0) {
+      alert('没有可重试的失败项');
+      return;
+    }
+    this.isRetryMode = true;
+    this.retryItems = retryableItems;
+    this._handleBatchProcess();
   }
 
   _getStatusForPhase() {
@@ -886,6 +935,8 @@ export class BatchPage extends LitElement {
           this.processResult = null;
           this.processRemark = '';
           this.returnReason = '';
+          this.isRetryMode = false;
+          this.retryItems = [];
         }}>
           重置
         </button>
@@ -908,17 +959,24 @@ export class BatchPage extends LitElement {
             </div>
           </div>
 
-          <h4 style="font-size: 14px; margin-bottom: 10px;">详细结果</h4>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <h4 style="font-size: 14px; margin: 0;">详细结果</h4>
+            ${this.processResult.results?.filter(r => !r.is_success && r.is_retryable).length > 0 ? html`
+              <button class="retry-all-btn" @click=${this._handleRetryAll}>
+                🔄 重试全部失败 (${this.processResult.results.filter(r => !r.is_success && r.is_retryable).length})
+              </button>
+            ` : ''}
+          </div>
           <div class="result-list">
             ${this.processResult.results?.map(item => html`
               <div class="result-item ${item.is_success ? 'success' : 'failed'}">
                 <span class="result-status ${item.is_success ? 'success' : 'failed'}">
                   ${item.is_success ? '成功' : '失败'}
                 </span>
-                <span class="result-order-no">${item.order_no}</span>
+                <span class="result-order-no">${item.order_no || item.order_id}</span>
                 <span class="result-msg">${item.error_message || '处理成功'}</span>
                 ${!item.is_success && item.is_retryable ? html`
-                  <button class="retry-btn">重试</button>
+                  <button class="retry-btn" @click=${() => this._handleRetryItem(item)}>单条重试</button>
                 ` : ''}
               </div>
             `)}

@@ -284,6 +284,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 
 			database.CreateAuditLog(existingOrder.ID, userCtx.UserID, "batch_import_update",
 				fmt.Sprintf("批次[%s]覆盖更新维护单[%s]，变更: %s", batchNo, orderNo, diffSummary), c.IP(), false, "")
+			database.CreateProcessingRecord(existingOrder.ID, models.PhaseInstrumentMaintenance, "import_update",
+				userCtx.UserID, existingOrder.Status, existingOrder.Status,
+				fmt.Sprintf("批量导入覆盖更新，批次: %s，变更: %s", batchNo, diffSummary))
 			continue
 		}
 
@@ -337,6 +340,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 
 		database.CreateAuditLog(order.ID, userCtx.UserID, "batch_import_create",
 			fmt.Sprintf("批次[%s]导入创建维护单[%s]，仪器[%s]", batchNo, orderNo, instr.InstrumentNo), c.IP(), false, "")
+		database.CreateProcessingRecord(order.ID, models.PhaseInstrumentMaintenance, "import_create",
+			userCtx.UserID, "", models.StatusPendingAssignment,
+			fmt.Sprintf("批量导入创建维护单，批次: %s，仪器: %s", batchNo, instr.InstrumentNo))
 	}
 
 	batchImport.SuccessCount = successCount
@@ -474,6 +480,7 @@ type BatchProcessRequest struct {
 	Items   []BatchProcessItem  `json:"items"`
 	Remark  string              `json:"remark"`
 	ReturnReason string          `json:"return_reason"`
+	IsRetry bool                `json:"is_retry"`
 }
 
 type BatchProcessResultItem struct {
@@ -641,9 +648,21 @@ func BatchProcessOrders(c *fiber.Ctx) error {
 		}
 	}
 
+	retryLabel := ""
+	if req.IsRetry {
+		retryLabel = "[重试] "
+	}
+	actionLabel := req.Action
+	if req.Action == "submit" {
+		actionLabel = "提交"
+	} else if req.Action == "return" {
+		actionLabel = "退回"
+	} else if req.Action == "assign" {
+		actionLabel = "派发"
+	}
 	database.CreateAuditLog("", userCtx.UserID, "batch_process_complete",
-		fmt.Sprintf("批量%s完成，共 %d 条，成功 %d，失败 %d，阶段: %s，操作人: %s，角色: %s，备注: %s",
-			req.Action, len(req.Items), successCount, failedCount, req.Phase, userCtx.UserID, userCtx.Role, req.Remark),
+		fmt.Sprintf("%s批量%s完成，共 %d 条，成功 %d，失败 %d，阶段: %s，操作人: %s，角色: %s，备注: %s",
+			retryLabel, actionLabel, len(req.Items), successCount, failedCount, req.Phase, userCtx.UserID, userCtx.Role, req.Remark),
 		c.IP(), false, "")
 
 	return c.JSON(BatchProcessResponse{
@@ -836,7 +855,7 @@ func processSubmit(order *models.MaintenanceOrder, phase models.MaintenancePhase
 func processReturn(order *models.MaintenanceOrder, phase models.MaintenancePhase, returnReason string, userID string, ip string, userRole string) error {
 	if order.Status == models.StatusClosed {
 		database.CreateAuditLog(order.ID, userID, "batch_return_invalid_status",
-			fmt.Sprintf("状态错误: 已关闭的维护单不能退回", ), ip, true, "invalid_status")
+			fmt.Sprintf("状态错误: 已关闭的维护单不能退回"), ip, true, "invalid_status")
 		return fmt.Errorf("已关闭的维护单不能退回")
 	}
 	if order.Status == models.StatusReturned {
@@ -893,7 +912,8 @@ func processReturn(order *models.MaintenanceOrder, phase models.MaintenancePhase
 	database.CreateProcessingRecord(order.ID, returnedFrom, "return", userID,
 		fromStatus, models.StatusReturned, returnReason)
 	database.CreateAuditLog(order.ID, userID, "batch_return_order",
-		fmt.Sprintf("批量退回，原因: %s", returnReason), ip, false, "")
+		fmt.Sprintf("批量退回，从 %s(%s) 退回到 %s(%s)，原因: %s，退回给处理人: %v",
+			returnedFrom, fromStatus, returnToPhase, models.StatusReturned, returnReason, assigneeID), ip, false, "")
 
 	return nil
 }
