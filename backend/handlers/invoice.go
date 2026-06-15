@@ -14,6 +14,114 @@ import (
 	"invoice-system/utils"
 )
 
+type ValidationResult struct {
+	Valid   bool
+	Message string
+	Invoice *models.Invoice
+}
+
+func ValidateInvoiceOperation(c echo.Context, id int, version int, action string, requiredEvidence bool) ValidationResult {
+	user := middleware.GetCurrentUser(c)
+	if user == nil {
+		return ValidationResult{Valid: false, Message: "请先登录"}
+	}
+
+	var inv models.Invoice
+	var exceptionTagsJSON string
+	var createdAt, updatedAt interface{}
+	err := database.DB.QueryRow(`
+		SELECT id, invoice_no, supplier_name, amount, invoice_date, status, priority,
+		current_handler, responsible_person, due_date, exception_tags, tax_amount, total_amount,
+		verification_result, entry_confirmation, version, created_at, updated_at
+		FROM invoices WHERE id = ?
+	`, id).Scan(
+		&inv.ID, &inv.InvoiceNo, &inv.SupplierName, &inv.Amount, &inv.InvoiceDate,
+		&inv.Status, &inv.Priority, &inv.CurrentHandler, &inv.ResponsiblePerson,
+		&inv.DueDate, &exceptionTagsJSON, &inv.TaxAmount, &inv.TotalAmount,
+		&inv.VerificationResult, &inv.EntryConfirmation, &inv.Version,
+		&createdAt, &updatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return ValidationResult{Valid: false, Message: "发票处理单不存在"}
+	}
+	if err != nil {
+		return ValidationResult{Valid: false, Message: "查询失败: " + err.Error()}
+	}
+
+	inv.ExceptionTags = database.ParseJSONArray(exceptionTagsJSON)
+	inv.CreatedAt = database.ParseTime(createdAt)
+	inv.UpdatedAt = database.ParseTime(updatedAt)
+
+	if inv.Version != version {
+		return ValidationResult{
+			Valid:   false,
+			Message: fmt.Sprintf("版本冲突，当前版本为 v%d，请刷新后重试", inv.Version),
+			Invoice: &inv,
+		}
+	}
+
+	if inv.CurrentHandler != user.Username {
+		return ValidationResult{
+			Valid:   false,
+			Message: fmt.Sprintf("当前处理人为 %s，您无权操作此单据", inv.CurrentHandler),
+			Invoice: &inv,
+		}
+	}
+
+	if !middleware.IsValidTransitionAllowed(inv.Status, user.Role, action) {
+		return ValidationResult{
+			Valid:   false,
+			Message: fmt.Sprintf("状态为「%s」时，%s 无权执行「%s」操作",
+				middleware.GetStatusDisplayName(inv.Status),
+				middleware.GetRoleDisplayName(user.Role),
+				getActionDisplayName(action)),
+			Invoice: &inv,
+		}
+	}
+
+	if action != "supplement" && action != "resubmit" {
+		dueDate, err := time.Parse("2006-01-02", inv.DueDate)
+		if err == nil {
+			today := time.Now().Truncate(24 * time.Hour)
+			dueDate = dueDate.Truncate(24 * time.Hour)
+			if dueDate.Before(today) {
+				return ValidationResult{
+					Valid:   false,
+					Message: fmt.Sprintf("单据已逾期（截止日期：%s），请先补正后再推进", inv.DueDate),
+					Invoice: &inv,
+				}
+			}
+		}
+	}
+
+	if requiredEvidence && (inv.VerificationResult == "" || inv.EntryConfirmation == "") {
+		return ValidationResult{
+			Valid:   false,
+			Message: "缺少必要证据：验真匹配结果或入账确认未填写，请先补录证据",
+			Invoice: &inv,
+		}
+	}
+
+	return ValidationResult{Valid: true, Invoice: &inv}
+}
+
+func getActionDisplayName(action string) string {
+	switch action {
+	case "review":
+		return "审核"
+	case "archive":
+		return "归档"
+	case "return":
+		return "退回"
+	case "resubmit":
+		return "重新提交"
+	case "supplement":
+		return "补录"
+	default:
+		return action
+	}
+}
+
 func GetInvoiceList(c echo.Context) error {
 	user := middleware.GetCurrentUser(c)
 	if user == nil {

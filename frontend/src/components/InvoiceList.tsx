@@ -4,6 +4,7 @@ import {
   getDueWarning,
   getStatistics,
   batchReview,
+  supplementMaterials,
   getStatusDisplayName,
   getRoleDisplayName,
   getPriorityDisplayName,
@@ -46,6 +47,14 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
   const [batchResults, setBatchResults] = useState<BatchResult[]>([]);
   const [showBatchResult, setShowBatchResult] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const [showSupplementModal, setShowSupplementModal] = useState(false);
+  const [selectedSupplementInvoice, setSelectedSupplementInvoice] = useState<Invoice | null>(null);
+  const [supplementAttachments, setSupplementAttachments] = useState('');
+  const [supplementVerification, setSupplementVerification] = useState('');
+  const [supplementEntry, setSupplementEntry] = useState('');
+  const [supplementRemark, setSupplementRemark] = useState('');
+  const [supplementLoading, setSupplementLoading] = useState(false);
 
   const fetchInvoices = useCallback(async () => {
     setLoading(true);
@@ -150,6 +159,51 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
 
   const totalPages = Math.ceil(total / pageSize);
 
+  const openSupplementModal = (invoice: Invoice) => {
+    setSelectedSupplementInvoice(invoice);
+    setSupplementAttachments('');
+    setSupplementVerification('');
+    setSupplementEntry('');
+    setSupplementRemark('');
+    setShowSupplementModal(true);
+  };
+
+  const handleSupplementSubmit = async () => {
+    if (!selectedSupplementInvoice) return;
+    if (!supplementAttachments.trim()) {
+      setError('请至少补充一个附件');
+      return;
+    }
+
+    setSupplementLoading(true);
+    setError('');
+    try {
+      const attachments = supplementAttachments
+        .split(/[,，\n]/)
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
+
+      await supplementMaterials(selectedSupplementInvoice.id, {
+        version: selectedSupplementInvoice.version,
+        attachments,
+        verification_result: supplementVerification || undefined,
+        entry_confirmation: supplementEntry || undefined,
+        remark: supplementRemark || undefined,
+      });
+
+      setShowSupplementModal(false);
+      setSuccessMessage('补录成功，来自财务共享中心-月底集中处理发票处理单系统');
+      setTimeout(() => setSuccessMessage(''), 3000);
+      fetchInvoices();
+      fetchStats();
+      fetchDueWarning();
+    } catch (err: any) {
+      setError(err.message || '补录失败');
+    } finally {
+      setSupplementLoading(false);
+    }
+  };
+
   const getDueStatusClass = (dueDate: string) => {
     if (isOverdue(dueDate)) return 'overdue';
     if (isApproaching(dueDate)) return 'approaching';
@@ -172,6 +226,7 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
   return (
     <div>
       {error && <div className="alert alert-error">{error}</div>}
+      {successMessage && <div className="alert alert-success">{successMessage}</div>}
 
       <div className="stat-cards">
         <div className="stat-card">
@@ -374,9 +429,19 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
                         <button
                           className="btn btn-primary btn-sm"
                           onClick={() => onViewDetail(inv.id)}
+                          style={{ marginRight: '4px' }}
                         >
                           详情
                         </button>
+                        {currentUser && inv.current_handler === currentUser.username &&
+                          (inv.status === 'materials_missing' || inv.status === 'returned') && (
+                            <button
+                              className="btn btn-warning btn-sm"
+                              onClick={() => openSupplementModal(inv)}
+                            >
+                              财务共享中心-月底集中处理发票处理单系统
+                            </button>
+                          )}
                       </td>
                     </tr>
                   ))}
@@ -687,6 +752,86 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
                 onClick={() => setShowBatchResult(false)}
               >
                 确定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSupplementModal && selectedSupplementInvoice && (
+        <div className="modal-overlay" onClick={() => setShowSupplementModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>财务共享中心-月底集中处理发票处理单系统 - 缺材料补录</h3>
+              <button
+                className="modal-close"
+                onClick={() => setShowSupplementModal(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={{ marginBottom: 12, padding: '12px', backgroundColor: '#fef3c7', borderRadius: '6px' }}>
+              <div><strong>发票号：</strong>{selectedSupplementInvoice.invoice_no}</div>
+              <div><strong>供应商：</strong>{selectedSupplementInvoice.supplier_name}</div>
+              <div><strong>当前状态：</strong>{getStatusDisplayName(selectedSupplementInvoice.status)}</div>
+              <div><strong>截止日期：</strong>{formatDate(selectedSupplementInvoice.due_date)}</div>
+            </div>
+
+            <div className="form-group">
+              <label>补录附件（必填，多个用逗号分隔）*</label>
+              <textarea
+                value={supplementAttachments}
+                onChange={(e) => setSupplementAttachments(e.target.value)}
+                placeholder="请输入补录附件名称，多个用逗号分隔，如：补充材料1.pdf,补充说明.docx"
+                rows={3}
+              />
+            </div>
+
+            <div className="form-group">
+              <label>验真匹配结果</label>
+              <input
+                type="text"
+                value={supplementVerification}
+                onChange={(e) => setSupplementVerification(e.target.value)}
+                placeholder="请输入验真匹配结果（如：已通过发票验真系统核验）"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>入账确认</label>
+              <input
+                type="text"
+                value={supplementEntry}
+                onChange={(e) => setSupplementEntry(e.target.value)}
+                placeholder="请输入入账确认信息（如：已核对应付账款科目）"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>补录备注</label>
+              <textarea
+                value={supplementRemark}
+                onChange={(e) => setSupplementRemark(e.target.value)}
+                placeholder="请输入补录备注说明"
+                rows={2}
+              />
+            </div>
+
+            <div className="modal-actions">
+              <button
+                className="btn btn-secondary"
+                onClick={() => setShowSupplementModal(false)}
+                disabled={supplementLoading}
+              >
+                取消
+              </button>
+              <button
+                className="btn btn-warning"
+                onClick={handleSupplementSubmit}
+                disabled={supplementLoading}
+              >
+                {supplementLoading ? '提交中...' : '确认补录'}
               </button>
             </div>
           </div>

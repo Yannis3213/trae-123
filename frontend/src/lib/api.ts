@@ -235,6 +235,19 @@ export async function batchReview(data: {
   });
 }
 
+export async function supplementMaterials(id: number, data: {
+  version: number;
+  attachments: string[];
+  verification_result?: string;
+  entry_confirmation?: string;
+  remark?: string;
+}): Promise<{ id: number; status: string; version: number; message: string }> {
+  return request(`/invoices/${id}/supplement`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
 export async function addAuditRemark(id: number, remark: string): Promise<{ message: string }> {
   return request(`/invoices/${id}/audit-remark`, {
     method: 'POST',

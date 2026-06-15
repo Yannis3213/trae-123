@@ -6,6 +6,7 @@ import {
   returnInvoice,
   resubmitInvoice,
   addAuditRemark,
+  supplementMaterials,
   getStatusDisplayName,
   getRoleDisplayName,
   getPriorityDisplayName,
@@ -44,10 +45,16 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [showResubmitModal, setShowResubmitModal] = useState(false);
   const [showAddRemarkModal, setShowAddRemarkModal] = useState(false);
+  const [showSupplementModal, setShowSupplementModal] = useState(false);
 
   const [returnReason, setReturnReason] = useState('');
   const [auditRemarkText, setAuditRemarkText] = useState('');
   const [resubmitRemark, setResubmitRemark] = useState('');
+  const [resubmitAttachments, setResubmitAttachments] = useState('');
+  const [supplementAttachments, setSupplementAttachments] = useState('');
+  const [supplementVerification, setSupplementVerification] = useState('');
+  const [supplementEntry, setSupplementEntry] = useState('');
+  const [supplementRemark, setSupplementRemark] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const fetchDetail = useCallback(async () => {
@@ -84,6 +91,8 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
   );
   const canResubmit = isCurrentHandler && currentUser?.role === 'reimbursement_specialist' &&
     (invoice?.status === 'returned' || invoice?.status === 'materials_missing');
+  const canSupplement = isCurrentHandler && currentUser?.role === 'reimbursement_specialist' &&
+    (invoice?.status === 'materials_missing' || invoice?.status === 'returned');
 
   const handleReview = async (pass: boolean) => {
     if (!invoice) return;
@@ -173,6 +182,44 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
       fetchDetail();
     } catch (err: any) {
       setError(err.message || '操作失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSupplement = async () => {
+    if (!invoice) return;
+    if (!supplementAttachments.trim()) {
+      setError('请至少补充一个附件');
+      return;
+    }
+
+    setSubmitting(true);
+    setError('');
+    try {
+      const attachments = supplementAttachments
+        .split(/[,，\n]/)
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
+
+      await supplementMaterials(invoice.id, {
+        version: invoice.version,
+        attachments,
+        verification_result: supplementVerification || undefined,
+        entry_confirmation: supplementEntry || undefined,
+        remark: supplementRemark || undefined,
+      });
+
+      setShowSupplementModal(false);
+      setSupplementAttachments('');
+      setSupplementVerification('');
+      setSupplementEntry('');
+      setSupplementRemark('');
+      setSuccess('补录成功，来自财务共享中心-月底集中处理发票处理单系统');
+      setTimeout(() => setSuccess(''), 3000);
+      fetchDetail();
+    } catch (err: any) {
+      setError(err.message || '补录失败');
     } finally {
       setSubmitting(false);
     }
@@ -278,6 +325,11 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
             {canResubmit && (
               <button className="btn btn-primary" onClick={() => setShowResubmitModal(true)}>
                 重新提交
+              </button>
+            )}
+            {canSupplement && (
+              <button className="btn btn-warning" onClick={() => setShowSupplementModal(true)}>
+                财务共享中心-月底集中处理发票处理单系统
               </button>
             )}
             <button className="btn btn-outline" onClick={() => setShowAddRemarkModal(true)}>
@@ -733,6 +785,74 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
               </button>
               <button className="btn btn-primary" onClick={handleAddAuditRemark} disabled={submitting}>
                 {submitting ? '提交中...' : '确认添加'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSupplementModal && invoice && (
+        <div className="modal-overlay" onClick={() => setShowSupplementModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>财务共享中心-月底集中处理发票处理单系统 - 缺材料补录</h3>
+              <button className="modal-close" onClick={() => setShowSupplementModal(false)}>×</button>
+            </div>
+
+            <div style={{ marginBottom: 12, padding: '12px', backgroundColor: '#fef3c7', borderRadius: '6px' }}>
+              <div><strong>发票号：</strong>{invoice.invoice_no}</div>
+              <div><strong>供应商：</strong>{invoice.supplier_name}</div>
+              <div><strong>当前状态：</strong>{getStatusDisplayName(invoice.status)}</div>
+              <div><strong>截止日期：</strong>{formatDate(invoice.due_date)}</div>
+              <div><strong>当前版本：</strong>v{invoice.version}</div>
+            </div>
+
+            <div className="form-group">
+              <label>补录附件（必填，多个用逗号分隔）*</label>
+              <textarea
+                value={supplementAttachments}
+                onChange={(e) => setSupplementAttachments(e.target.value)}
+                placeholder="请输入补录附件名称，多个用逗号分隔，如：补充材料1.pdf,补充说明.docx"
+                rows={3}
+              />
+            </div>
+
+            <div className="form-group">
+              <label>验真匹配结果</label>
+              <input
+                type="text"
+                value={supplementVerification}
+                onChange={(e) => setSupplementVerification(e.target.value)}
+                placeholder="请输入验真匹配结果（如：已通过发票验真系统核验）"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>入账确认</label>
+              <input
+                type="text"
+                value={supplementEntry}
+                onChange={(e) => setSupplementEntry(e.target.value)}
+                placeholder="请输入入账确认信息（如：已核对应付账款科目）"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>补录备注</label>
+              <textarea
+                value={supplementRemark}
+                onChange={(e) => setSupplementRemark(e.target.value)}
+                placeholder="请输入补录备注说明"
+                rows={2}
+              />
+            </div>
+
+            <div className="modal-actions">
+              <button className="btn btn-secondary" onClick={() => setShowSupplementModal(false)} disabled={submitting}>
+                取消
+              </button>
+              <button className="btn btn-warning" onClick={handleSupplement} disabled={submitting}>
+                {submitting ? '提交中...' : '确认补录'}
               </button>
             </div>
           </div>
