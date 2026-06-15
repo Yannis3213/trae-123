@@ -450,7 +450,7 @@ def add_audit_note(request: HttpRequest, record_id: int, payload: AuditNoteIn):
 @api.get("/seed", response=dict)
 def seed_data(request: HttpRequest):
     users_created = []
-    for username, role_key in ROLE_USER_MAP.items():
+    for role_key, username in ROLE_USER_MAP.items():
         user, created = User.objects.get_or_create(
             username=username,
             defaults={"first_name": ROLE_MAP.get(role_key, username)},
@@ -461,7 +461,12 @@ def seed_data(request: HttpRequest):
         users_created.append({"username": username, "role": role_key, "created": created})
 
     if FeedingRecord.objects.count() > 0:
-        return {"message": "数据已存在，跳过种子", "users": users_created}
+        return {
+            "status": "skipped",
+            "message": "数据已存在，跳过种子初始化",
+            "users": users_created,
+            "record_count": FeedingRecord.objects.count(),
+        }
 
     pm = User.objects.get(username="zhangwei")
     we = User.objects.get(username="lishui")
@@ -537,4 +542,10 @@ def seed_data(request: HttpRequest):
         r.version = ver
         r.save(update_fields=["version"])
 
-    return {"message": "种子数据创建成功", "users": users_created, "records": created_records}
+    return {
+        "status": "success",
+        "message": "种子数据创建成功",
+        "users": users_created,
+        "records": created_records,
+        "record_count": len(created_records),
+    }

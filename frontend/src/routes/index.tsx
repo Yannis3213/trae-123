@@ -21,7 +21,7 @@ export default component$(() => {
   const urgentCount = useSignal(0);
   const overdueCount = useSignal(0);
   const seedMsg = useSignal("");
-  const seedError = useSignal("");
+  const seedStatus = useSignal<"success" | "skipped" | "error" | "">("");
   const selectedRole = useSignal("pond_manager");
 
   const loadRecords = $(async () => {
@@ -67,12 +67,14 @@ export default component$(() => {
   const handleSeed = $(async () => {
     try {
       seedMsg.value = "";
-      seedError.value = "";
+      seedStatus.value = "";
       const data: any = await seedDatabase();
       seedMsg.value = data?.message || "种子数据已初始化";
+      seedStatus.value = data?.status === "skipped" ? "skipped" : "success";
       loadRecords();
     } catch (e: any) {
-      seedError.value = e.message || "初始化失败";
+      seedMsg.value = e.message || "初始化失败";
+      seedStatus.value = "error";
     }
   });
 
@@ -104,8 +106,17 @@ export default component$(() => {
         <div style="display:flex;gap:10px;align-items:center;">
           <Link href="/new" class="btn btn-primary">+ 新建记录</Link>
           <button class="btn btn-outline btn-sm" onClick$={handleSeed}>初始化数据</button>
-          {seedMsg.value && <span style="font-size:12px;color:var(--color-success)">{seedMsg.value}</span>}
-          {seedError.value && <span style="font-size:12px;color:var(--color-danger)">{seedError.value}</span>}
+          {seedMsg.value && seedStatus.value && (
+            <span style={{
+              fontSize: "12px",
+              color: seedStatus.value === "success" ? "var(--color-success)" :
+                     seedStatus.value === "skipped" ? "var(--color-warning)" :
+                     "var(--color-danger)",
+            }}>
+              {seedStatus.value === "success" ? "✅ " : seedStatus.value === "skipped" ? "⏭️ " : "❌ "}
+              {seedMsg.value}
+            </span>
+          )}
         </div>
       </div>
 
