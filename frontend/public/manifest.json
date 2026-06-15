@@ -1,0 +1,16 @@
+{
+  "name": "社区健身房器械巡检系统",
+  "short_name": "器械巡检",
+  "description": "社区健身房器械巡检单管理系统",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
