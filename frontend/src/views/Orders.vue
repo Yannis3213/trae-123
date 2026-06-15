@@ -195,11 +195,33 @@
             <textarea v-model="batchForm.remark" class="form-textarea" rows="2" placeholder="操作说明或备注"></textarea>
           </div>
           <div v-if="batchResult" class="mt-3">
-            <div class="list-section-title">📊 批量执行结果</div>
-            <div v-for="r in batchResult.results" :key="r.id" class="batch-result-item"
-              :class="r.success ? 'batch-success' : 'batch-fail'">
-              <span class="font-medium">{{ r.orderNo }}</span>
-              {{ r.success ? '✅ 成功' : '❌ ' + r.reason }}
+            <div class="list-section-title">📊 批量执行结果（共 {{ batchResult.auditLogs?.length || 0 }} 条）</div>
+            <div v-if="batchResult.retryHint" class="text-xs" style="padding:8px 12px;background:#fff7ed;border-radius:4px;margin-bottom:8px;color:#c2410c;">
+              💡 {{ batchResult.retryHint }}
+            </div>
+            <div v-if="batchResult.failedIds?.length" class="text-xs" style="padding:8px 12px;background:#fef2f2;border-radius:4px;margin-bottom:8px;color:#b91c1c;">
+              ⚠️ 失败 {{ batchResult.failedIds.length }} 条，可勾选后点击"重试失败项"重新执行
+            </div>
+            <div v-for="log in batchResult.auditLogs" :key="log.id" class="batch-result-item"
+              :class="log.result === 'SUCCESS' ? 'batch-success' : 'batch-fail'">
+              <div class="flex justify-between items-start">
+                <div>
+                  <span class="font-medium">{{ log.orderNo || log.order_id }}</span>
+                  <span v-if="log.result === 'SUCCESS'" class="tag" style="background:#d1fae5;color:#065f46;font-size:10px;margin-left:6px;">成功</span>
+                  <span v-else class="tag tag-overdue" style="font-size:10px;margin-left:6px;">失败</span>
+                </div>
+                <div>
+                  <input v-if="log.canRetry" type="checkbox" class="checkbox"
+                    :checked="retryIds.includes(log.orderId)"
+                    @change="toggleRetry(log.orderId)" />
+                </div>
+              </div>
+              <div v-if="log.reason" class="text-xs mt-1" :style="log.result === 'SUCCESS' ? 'color:#065f46;' : 'color:#b91c1c;'">
+                {{ log.reason }}
+              </div>
+              <div v-if="log.details" class="text-xs text-gray mt-1">
+                {{ log.details }}
+              </div>
             </div>
           </div>
         </div>
@@ -208,7 +230,12 @@
           <button v-if="!batchResult" class="btn btn-primary" :disabled="batchSubmitting" @click="doBatch">
             {{ batchSubmitting ? '执行中...' : '确认执行' }}
           </button>
-          <button v-if="batchResult" class="btn btn-primary" @click="closeBatch">关闭</button>
+          <template v-if="batchResult">
+            <button v-if="retryIds.length" class="btn btn-warning" :disabled="batchSubmitting" @click="retryFailed">
+              {{ batchSubmitting ? '重试中...' : `重试选中项 (${retryIds.length})` }}
+            </button>
+            <button class="btn btn-primary" @click="closeBatch">关闭</button>
+          </template>
         </div>
       </div>
     </div>
@@ -243,6 +270,7 @@ const showBatchModal = ref(false)
 const batchForm = reactive({ action: '', remark: '' })
 const batchSubmitting = ref(false)
 const batchResult = ref(null)
+const retryIds = ref([])
 
 const canCreate = computed(() => userStore.role === 'REGISTER')
 const canBatch = computed(() => ['REGISTER', 'VET', 'SUPERVISOR', 'DIRECTOR'].includes(userStore.role))
@@ -359,6 +387,14 @@ function onSaved() {
   toast.success('保存成功')
 }
 
+function toggleRetry(orderId) {
+  if (retryIds.value.includes(orderId)) {
+    retryIds.value = retryIds.value.filter(id => id !== orderId)
+  } else {
+    retryIds.value.push(orderId)
+  }
+}
+
 async function doBatch() {
   if (!batchForm.action) { toast.warning('请选择操作类型'); return }
   if (batchForm.action === 'reject' && !batchForm.remark) { toast.warning('退回必须填写原因'); return }
@@ -370,6 +406,7 @@ async function doBatch() {
       ids: selectedIds.value, action: batchForm.action, versionMap, remark: batchForm.remark
     })
     batchResult.value = res.data
+    retryIds.value = res.data.failedIds?.slice() || []
     const { success, fail } = res.data
     if (success > 0 && fail === 0) toast.success(`批量执行成功：${success}条`)
     else if (success > 0) toast.warning(`部分成功：成功${success}条，失败${fail}条`)
@@ -382,11 +419,47 @@ async function doBatch() {
   }
 }
 
+async function retryFailed() {
+  if (!retryIds.value.length) { toast.warning('请选择要重试的单据'); return }
+  batchSubmitting.value = true
+  try {
+    const versionMap = {}
+    const { data: latestList } = await request.get('/orders', { params: { pageSize: 1000 } })
+    latestList.forEach(o => { if (retryIds.value.includes(o.id)) versionMap[o.id] = o.version })
+    const res = await request.post('/orders/batch/action', {
+      ids: retryIds.value, action: batchForm.action, versionMap, remark: batchForm.remark
+    })
+    const newLogs = [...(batchResult.value.auditLogs || [])]
+    res.data.auditLogs.forEach(newLog => {
+      const idx = newLogs.findIndex(l => l.orderId === newLog.orderId)
+      if (idx >= 0) newLogs[idx] = newLog
+      else newLogs.push(newLog)
+    })
+    batchResult.value = {
+      ...res.data,
+      auditLogs: newLogs,
+      success: newLogs.filter(l => l.result === 'SUCCESS').length,
+      fail: newLogs.filter(l => l.result !== 'SUCCESS').length
+    }
+    retryIds.value = res.data.failedIds?.slice() || []
+    const { success, fail } = res.data
+    if (success > 0 && fail === 0) toast.success(`重试成功：${success}条`)
+    else if (success > 0) toast.warning(`重试部分成功：成功${success}条，失败${fail}条`)
+    else toast.error(`重试全部失败，共${fail}条`)
+    loadList(page.value)
+  } catch (e) {
+    toast.error(e.message || '重试失败')
+  } finally {
+    batchSubmitting.value = false
+  }
+}
+
 function closeBatch() {
   showBatchModal.value = false
   batchResult.value = null
   batchForm.action = ''
   batchForm.remark = ''
+  retryIds.value = []
 }
 
 onMounted(() => {

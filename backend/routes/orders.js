@@ -8,6 +8,51 @@ const router = express.Router();
 const ROLE = config.ROLES;
 const STATUS = config.STATUS;
 
+const ACTION_CONFIG = {
+  accept: {
+    name: '接单',
+    nameEn: 'accept',
+    allowedRoles: [ROLE.VET],
+    fromStatus: [STATUS.PENDING],
+    toStatus: STATUS.ACCEPTED,
+    requiredEvidence: config.REQUIRED_EVIDENCE.ACCEPT,
+    setHandler: true,
+    clearMissing: true,
+    additionalChecks: ['checkAttachmentEvidence']
+  },
+  reject: {
+    name: '退回补正',
+    nameEn: 'reject',
+    allowedRoles: [ROLE.VET, ROLE.SUPERVISOR, ROLE.DIRECTOR],
+    fromStatus: [STATUS.PENDING, STATUS.ACCEPTED, STATUS.VERIFIED],
+    toStatus: STATUS.PENDING,
+    clearHandler: true,
+    setMissing: true,
+    requireReason: true,
+    additionalChecks: []
+  },
+  verify: {
+    name: '验收通过',
+    nameEn: 'verify',
+    allowedRoles: [ROLE.SUPERVISOR],
+    fromStatus: [STATUS.ACCEPTED],
+    toStatus: STATUS.VERIFIED,
+    setHandler: true,
+    requiredEvidence: config.REQUIRED_EVIDENCE.VERIFY,
+    additionalChecks: ['checkMedicationVerified']
+  },
+  archive: {
+    name: '复核归档',
+    nameEn: 'archive',
+    allowedRoles: [ROLE.DIRECTOR],
+    fromStatus: [STATUS.VERIFIED],
+    toStatus: STATUS.ARCHIVED,
+    clearHandler: true,
+    requiredEvidence: config.REQUIRED_EVIDENCE.ARCHIVE,
+    additionalChecks: ['checkVetProcessed', 'checkAttachmentEvidence', 'checkDischargeConfirmed']
+  }
+};
+
 function getOrderById(id) {
   return db.prepare('SELECT * FROM care_orders WHERE id = ?').get(id);
 }
@@ -15,6 +60,219 @@ function getOrderById(id) {
 function addStatusText(order) {
   if (!order) return order;
   return { ...order, statusText: config.STATUS_TEXT[order.status] || order.status };
+}
+
+function buildAuditLog(orderId, action, result, reason, operator, operatorRole, details, ip, orderNo, batchNo) {
+  return {
+    orderId,
+    orderNo,
+    action,
+    result,
+    reason,
+    operator,
+    operatorRole,
+    details,
+    ip,
+    batchNo,
+    createdAt: new Date().toLocaleString('zh-CN')
+  };
+}
+
+function validateActionPrerequisites(order, action, actionConfig, version, user, ip) {
+  const result = {
+    valid: true,
+    reason: null,
+    auditLog: null,
+    evidenceChecked: null
+  };
+
+  if (!order) {
+    result.valid = false;
+    result.reason = '单据不存在';
+    result.auditLog = buildAuditLog(null, `批量${actionConfig.name}失败`, 'FAIL',
+      '单据不存在', user.username, user.role, null, ip);
+    return result;
+  }
+
+  if (version !== undefined && version !== order.version) {
+    result.valid = false;
+    result.reason = `版本冲突(当前v${order.version},提交v${version})`;
+    result.auditLog = buildAuditLog(order.id, `批量${actionConfig.name}失败`, 'FAIL',
+      result.reason, user.username, user.role, null, ip, order.order_no);
+    return result;
+  }
+
+  if (!actionConfig.fromStatus.includes(order.status)) {
+    result.valid = false;
+    result.reason = `状态冲突: 当前${config.STATUS_TEXT[order.status]}`;
+    result.auditLog = buildAuditLog(order.id, `批量${actionConfig.name}失败`, 'FAIL',
+      result.reason, user.username, user.role, null, ip, order.order_no);
+    return result;
+  }
+
+  if (actionConfig.requireReason) {
+    const req = arguments[6];
+    if (!req || !req.remark) {
+      result.valid = false;
+      result.reason = '退回必须填写原因';
+      result.auditLog = buildAuditLog(order.id, `批量${actionConfig.name}失败`, 'FAIL',
+        result.reason, user.username, user.role, null, ip, order.order_no);
+      return result;
+    }
+  }
+
+  for (const checkName of actionConfig.additionalChecks) {
+    const checkResult = runCheck(checkName, order, actionConfig, user, ip);
+    if (!checkResult.valid) {
+      result.valid = false;
+      result.reason = checkResult.reason;
+      result.auditLog = checkResult.auditLog;
+      return result;
+    }
+    if (checkResult.evidenceChecked) {
+      result.evidenceChecked = checkResult.evidenceChecked;
+    }
+  }
+
+  return result;
+}
+
+function runCheck(checkName, order, actionConfig, user, ip) {
+  switch (checkName) {
+    case 'checkAttachmentEvidence': {
+      if (!actionConfig.requiredEvidence || !actionConfig.requiredEvidence.length) {
+        return { valid: true };
+      }
+      const att = db.prepare("SELECT evidence_type FROM attachments WHERE order_id = ?").all(order.id);
+      const attTypes = new Set(att.map(a => a.evidence_type));
+      const missing = actionConfig.requiredEvidence.filter(t => !attTypes.has(t));
+      if (missing.length) {
+        const reason = `缺少必填证据:${missing.join('、')}`;
+        return {
+          valid: false,
+          reason,
+          auditLog: buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
+            reason, user.username, user.role,
+            `强制阻断: 必须上传${actionConfig.requiredEvidence.join(',')}`, ip, order.order_no)
+        };
+      }
+      return { valid: true, evidenceChecked: actionConfig.requiredEvidence.join(',') };
+    }
+    case 'checkMedicationVerified': {
+      const meds = db.prepare("SELECT verification_status FROM medication_records WHERE order_id = ?").all(order.id);
+      if (meds.length === 0) {
+        return {
+          valid: false,
+          reason: '无用药记录，至少需要一条用药记录并全部核对完成',
+          auditLog: buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
+            '无用药记录', user.username, user.role, '必须有至少一条用药记录并全部核对', ip, order.order_no)
+        };
+      }
+      const unverified = meds.filter(m => m.verification_status !== 'VERIFIED').length;
+      if (unverified > 0) {
+        const reason = `${unverified}条用药记录未核对完成`;
+        return {
+          valid: false,
+          reason,
+          auditLog: buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
+            reason, user.username, user.role, null, ip, order.order_no)
+        };
+      }
+      return { valid: true, evidenceChecked: '用药记录全部核对完成' };
+    }
+    case 'checkVetProcessed': {
+      const cnt = db.prepare(`
+        SELECT COUNT(*) as cnt FROM process_records
+        WHERE order_id = ? AND operator_role = 'VET' AND action = '接单'
+      `).get(order.id).cnt;
+      if (cnt === 0) {
+        return {
+          valid: false,
+          reason: '兽医师未处理，必须有兽医师接单记录才能归档',
+          auditLog: buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
+            '兽医师未处理', user.username, user.role, '必须有兽医师接单记录才能归档', ip, order.order_no)
+        };
+      }
+      return { valid: true };
+    }
+    case 'checkDischargeConfirmed': {
+      const dis = db.prepare('SELECT * FROM discharge_records WHERE order_id = ?').get(order.id);
+      if (!dis) {
+        return {
+          valid: false,
+          reason: '未完成出院确认，归档前必须完成出院确认',
+          auditLog: buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
+            '未完成出院确认', user.username, user.role, '请先完成出院确认流程后再归档', ip, order.order_no)
+        };
+      }
+      return { valid: true };
+    }
+    default:
+      return { valid: true };
+  }
+}
+
+function executeActionTx(order, actionConfig, user, remark, reason, evidenceChecked, ip) {
+  const updateFields = [];
+  const updateParams = [];
+
+  updateFields.push("status = ?");
+  updateParams.push(actionConfig.toStatus);
+
+  if (actionConfig.setHandler) {
+    updateFields.push("current_handler = ?");
+    updateParams.push(user.username);
+  }
+  if (actionConfig.clearHandler) {
+    updateFields.push("current_handler = NULL");
+  }
+  if (actionConfig.clearMissing) {
+    updateFields.push("is_material_missing = 0");
+  }
+  if (actionConfig.setMissing) {
+    updateFields.push("is_material_missing = 1");
+  }
+  if (reason) {
+    updateFields.push("audit_remark = ?");
+    updateParams.push(reason);
+  }
+
+  updateFields.push("version = version + 1");
+  updateFields.push("updated_at = datetime('now','localtime')");
+  updateParams.push(order.id);
+
+  const updateSql = `UPDATE care_orders SET ${updateFields.join(', ')} WHERE id = ?`;
+
+  const processRemark = reason
+    ? `原因: ${reason}; ${remark || ''}`
+    : (remark || `${actionConfig.name}完成`);
+
+  const tx = db.transaction(() => {
+    db.prepare(updateSql).run(...updateParams);
+    db.prepare(`
+      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role,
+        remark, version_before, version_after, evidence_checked, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+    `).run(order.id, actionConfig.name, order.status, actionConfig.toStatus,
+      user.username, user.role, processRemark, order.version, order.version + 1, evidenceChecked || null);
+  });
+  tx();
+
+  return {
+    newVersion: order.version + 1,
+    successAuditLog: buildAuditLog(order.id, `批量${actionConfig.name}`, 'SUCCESS',
+      null, user.username, user.role, remark || null, ip, order.order_no)
+  };
+}
+
+function writeAuditLog(log) {
+  if (!log) return;
+  try {
+    writeAudit(log.orderId, log.action, log.result, log.reason,
+      log.operator, log.operatorRole, log.details, log.ip);
+  } catch (e) {
+    console.error('写审计日志失败:', e);
+  }
 }
 
 function getRoleVisibleFilter(userRole) {
@@ -321,177 +579,111 @@ router.post('/:id/action/accept', authMiddleware, roleMiddleware(ROLE.VET), (req
   const id = parseInt(req.params.id);
   const { version, remark } = req.body;
   const order = getOrderById(id);
+  const actionConfig = ACTION_CONFIG.accept;
 
-  if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
-  if (version !== undefined && version !== order.version) {
-    writeAudit(id, '接单失败', 'FAIL', `版本冲突: 当前${order.version}, 提交${version}`,
-      req.user.username, req.user.role, null, req.ip);
-    return res.status(409).json({ code: 409, message: '单据版本冲突，页面数据已过期请刷新', currentVersion: order.version });
-  }
-  if (order.status !== STATUS.PENDING) {
-    writeAudit(id, '接单失败', 'FAIL', `状态冲突: 当前${order.status}`, req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: `当前状态"${config.STATUS_TEXT[order.status]}"无法接单`, currentStatus: order.status });
-  }
-
-  const att = db.prepare("SELECT evidence_type FROM attachments WHERE order_id = ?").all(id);
-  const attTypes = new Set(att.map(a => a.evidence_type));
-  const missing = config.REQUIRED_EVIDENCE.ACCEPT.filter(t => !attTypes.has(t));
-  if (missing.length) {
-    writeAudit(id, '接单拦截', 'FAIL', `缺少必填证据: ${missing.join(',')}`,
-      req.user.username, req.user.role, `强制阻断: 必须上传${config.REQUIRED_EVIDENCE.ACCEPT.join(',')}`, req.ip);
-    return res.status(400).json({ code: 400, message: `缺少必填证据材料: ${missing.join('、')}`, missingEvidence: missing });
+  const validation = validateActionPrerequisites(order, 'accept', actionConfig, version, req.user, req.ip);
+  if (!validation.valid) {
+    writeAuditLog(validation.auditLog);
+    if (validation.reason?.includes('版本冲突')) {
+      return res.status(409).json({ code: 409, message: validation.reason, currentVersion: order?.version });
+    }
+    return res.status(400).json({ code: 400, message: validation.reason });
   }
 
-  const tx = db.transaction(() => {
-    db.prepare(`
-      UPDATE care_orders SET status='ACCEPTED', current_handler=?, version=version+1,
-        updated_at=datetime('now','localtime'), is_material_missing=0
-      WHERE id = ?
-    `).run(req.user.username, id);
-    db.prepare(`
-      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after, evidence_checked)
-      VALUES (?, '接单', 'PENDING', 'ACCEPTED', ?, ?, ?, ?, ?, ?)
-    `).run(id, req.user.username, req.user.role, remark || '兽医师接单受理', order.version, order.version + 1, config.REQUIRED_EVIDENCE.ACCEPT.join(','));
-  });
-  tx();
-
-  writeAudit(id, '接单', 'SUCCESS', null, req.user.username, req.user.role, remark || null, req.ip);
-  res.json({ code: 200, message: '接单成功', newVersion: order.version + 1 });
+  try {
+    const result = executeActionTx(order, actionConfig, req.user, remark, null, validation.evidenceChecked, req.ip);
+    writeAuditLog(result.successAuditLog);
+    res.json({ code: 200, message: '接单成功', newVersion: result.newVersion, auditLog: result.successAuditLog });
+  } catch (e) {
+    const log = buildAuditLog(id, '接单失败', 'FAIL', e.message,
+      req.user.username, req.user.role, null, req.ip, order?.order_no);
+    writeAuditLog(log);
+    res.status(500).json({ code: 500, message: '操作失败: ' + e.message });
+  }
 });
 
-router.post('/:id/action/reject', authMiddleware, roleMiddleware(ROLE.VET, ROLE.SUPERVISOR), (req, res) => {
+router.post('/:id/action/reject', authMiddleware, roleMiddleware(ROLE.VET, ROLE.SUPERVISOR, ROLE.DIRECTOR), (req, res) => {
   const id = parseInt(req.params.id);
   const { version, reason, remark } = req.body;
   const order = getOrderById(id);
+  const actionConfig = ACTION_CONFIG.reject;
 
-  if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
-  if (version !== undefined && version !== order.version) {
-    writeAudit(id, '退回失败', 'FAIL', `版本冲突: 当前${order.version}, 提交${version}`,
-      req.user.username, req.user.role, null, req.ip);
-    return res.status(409).json({ code: 409, message: '版本冲突，请刷新后重试', currentVersion: order.version });
-  }
-  if (![STATUS.PENDING, STATUS.ACCEPTED, STATUS.VERIFIED].includes(order.status)) {
-    writeAudit(id, '退回失败', 'FAIL', `状态冲突: 当前${order.status}`, req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: '当前状态无法退回' });
-  }
   if (!reason) return res.status(400).json({ code: 400, message: '必须填写退回原因' });
 
-  const tx = db.transaction(() => {
-    db.prepare(`
-      UPDATE care_orders SET status='PENDING', current_handler=NULL, version=version+1,
-        audit_remark=?, is_material_missing=1, updated_at=datetime('now','localtime')
-      WHERE id = ?
-    `).run(reason, id);
-    db.prepare(`
-      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after)
-      VALUES (?, '退回补正', ?, 'PENDING', ?, ?, ?, ?, ?)
-    `).run(id, order.status, req.user.username, req.user.role, `原因: ${reason}; ${remark || ''}`, order.version, order.version + 1);
-  });
-  tx();
+  const validation = validateActionPrerequisites(order, 'reject', actionConfig, version, req.user, req.ip, { remark: reason });
+  if (!validation.valid) {
+    writeAuditLog(validation.auditLog);
+    if (validation.reason?.includes('版本冲突')) {
+      return res.status(409).json({ code: 409, message: validation.reason, currentVersion: order?.version });
+    }
+    return res.status(400).json({ code: 400, message: validation.reason });
+  }
 
-  writeAudit(id, '退回补正', 'WARN', reason, req.user.username, req.user.role, remark || null, req.ip);
-  res.json({ code: 200, message: '已退回补正', newVersion: order.version + 1 });
+  try {
+    const result = executeActionTx(order, actionConfig, req.user, remark, reason, null, req.ip);
+    writeAuditLog(buildAuditLog(id, '退回补正', 'WARN', reason,
+      req.user.username, req.user.role, remark || null, req.ip, order?.order_no));
+    res.json({ code: 200, message: '已退回补正', newVersion: result.newVersion });
+  } catch (e) {
+    const log = buildAuditLog(id, '退回失败', 'FAIL', e.message,
+      req.user.username, req.user.role, null, req.ip, order?.order_no);
+    writeAuditLog(log);
+    res.status(500).json({ code: 500, message: '操作失败: ' + e.message });
+  }
 });
 
 router.post('/:id/action/verify', authMiddleware, roleMiddleware(ROLE.SUPERVISOR), (req, res) => {
   const id = parseInt(req.params.id);
   const { version, remark } = req.body;
   const order = getOrderById(id);
+  const actionConfig = ACTION_CONFIG.verify;
 
-  if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
-  if (version !== undefined && version !== order.version) {
-    writeAudit(id, '验收失败', 'FAIL', `版本冲突`, req.user.username, req.user.role, null, req.ip);
-    return res.status(409).json({ code: 409, message: '版本冲突请刷新', currentVersion: order.version });
-  }
-  if (order.status !== STATUS.ACCEPTED) {
-    writeAudit(id, '验收失败', 'FAIL', `状态冲突: 当前${order.status}`, req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: `当前状态"${config.STATUS_TEXT[order.status]}"无法验收` });
-  }
-
-  const meds = db.prepare("SELECT verification_status FROM medication_records WHERE order_id = ?").all(id);
-  if (meds.length === 0) {
-    writeAudit(id, '验收拦截', 'FAIL', '无用药记录', req.user.username, req.user.role,
-      '必须有至少一条用药记录才能验收', req.ip);
-    return res.status(400).json({ code: 400, message: '至少需要一条用药记录，完成过程核对后才能验收' });
-  }
-  const unverified = meds.filter(m => m.verification_status !== 'VERIFIED').length;
-  if (unverified > 0) {
-    writeAudit(id, '验收拦截', 'FAIL', `${unverified}条用药记录未核对`, req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: `还有${unverified}条用药记录未核对完成` });
+  const validation = validateActionPrerequisites(order, 'verify', actionConfig, version, req.user, req.ip);
+  if (!validation.valid) {
+    writeAuditLog(validation.auditLog);
+    if (validation.reason?.includes('版本冲突')) {
+      return res.status(409).json({ code: 409, message: validation.reason, currentVersion: order?.version });
+    }
+    return res.status(400).json({ code: 400, message: validation.reason });
   }
 
-  const tx = db.transaction(() => {
-    db.prepare(`
-      UPDATE care_orders SET status='VERIFIED', current_handler=?, version=version+1,
-        updated_at=datetime('now','localtime')
-      WHERE id = ?
-    `).run(req.user.username, id);
-    db.prepare(`
-      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after, evidence_checked)
-      VALUES (?, '验收通过', 'ACCEPTED', 'VERIFIED', ?, ?, ?, ?, ?, ?)
-    `).run(id, req.user.username, req.user.role, remark || '护理主管验收通过', order.version, order.version + 1, '用药记录核对完成');
-  });
-  tx();
-
-  writeAudit(id, '验收通过', 'SUCCESS', null, req.user.username, req.user.role, remark || null, req.ip);
-  res.json({ code: 200, message: '验收通过', newVersion: order.version + 1 });
+  try {
+    const result = executeActionTx(order, actionConfig, req.user, remark, null, validation.evidenceChecked, req.ip);
+    writeAuditLog(result.successAuditLog);
+    res.json({ code: 200, message: '验收通过', newVersion: result.newVersion, auditLog: result.successAuditLog });
+  } catch (e) {
+    const log = buildAuditLog(id, '验收失败', 'FAIL', e.message,
+      req.user.username, req.user.role, null, req.ip, order?.order_no);
+    writeAuditLog(log);
+    res.status(500).json({ code: 500, message: '操作失败: ' + e.message });
+  }
 });
 
 router.post('/:id/action/archive', authMiddleware, roleMiddleware(ROLE.DIRECTOR), (req, res) => {
   const id = parseInt(req.params.id);
   const { version, remark } = req.body;
   const order = getOrderById(id);
+  const actionConfig = ACTION_CONFIG.archive;
 
-  if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
-  if (version !== undefined && version !== order.version) {
-    writeAudit(id, '复核归档失败', 'FAIL', `版本冲突`, req.user.username, req.user.role, null, req.ip);
-    return res.status(409).json({ code: 409, message: '版本冲突请刷新', currentVersion: order.version });
-  }
-  if (order.status !== STATUS.VERIFIED) {
-    writeAudit(id, '复核归档失败', 'FAIL', `状态冲突: 当前${order.status}`, req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: `当前状态"${config.STATUS_TEXT[order.status]}"无法归档` });
-  }
-
-  const vetProcessed = db.prepare(`
-    SELECT COUNT(*) as cnt FROM process_records
-    WHERE order_id = ? AND operator_role = 'VET' AND action = '接单'
-  `).get(id).cnt;
-  if (vetProcessed === 0) {
-    writeAudit(id, '复核归档拦截', 'FAIL', '兽医师未处理', req.user.username, req.user.role,
-      '必须有兽医师接单记录才能归档', req.ip);
-    return res.status(400).json({ code: 400, message: '该单据未经兽医师处理，无法归档' });
+  const validation = validateActionPrerequisites(order, 'archive', actionConfig, version, req.user, req.ip);
+  if (!validation.valid) {
+    writeAuditLog(validation.auditLog);
+    if (validation.reason?.includes('版本冲突')) {
+      return res.status(409).json({ code: 409, message: validation.reason, currentVersion: order?.version });
+    }
+    return res.status(400).json({ code: 400, message: validation.reason });
   }
 
-  const att = db.prepare("SELECT evidence_type FROM attachments WHERE order_id = ?").all(id);
-  const attTypes = new Set(att.map(a => a.evidence_type));
-  const missing = config.REQUIRED_EVIDENCE.ARCHIVE.filter(t => !attTypes.has(t));
-  if (missing.length) {
-    writeAudit(id, '复核归档拦截', 'FAIL', `缺归档证据: ${missing.join(',')}`,
-      req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: `归档缺少必要证据: ${missing.join('、')}`, missingEvidence: missing });
+  try {
+    const result = executeActionTx(order, actionConfig, req.user, remark, null, validation.evidenceChecked, req.ip);
+    writeAuditLog(result.successAuditLog);
+    res.json({ code: 200, message: '复核归档成功', newVersion: result.newVersion, auditLog: result.successAuditLog });
+  } catch (e) {
+    const log = buildAuditLog(id, '复核归档失败', 'FAIL', e.message,
+      req.user.username, req.user.role, null, req.ip, order?.order_no);
+    writeAuditLog(log);
+    res.status(500).json({ code: 500, message: '操作失败: ' + e.message });
   }
-
-  const discharge = db.prepare('SELECT * FROM discharge_records WHERE order_id = ?').get(id);
-  if (!discharge) {
-    writeAudit(id, '复核归档拦截', 'FAIL', '未完成出院确认', req.user.username, req.user.role, null, req.ip);
-    return res.status(400).json({ code: 400, message: '请先完成出院确认流程后再归档' });
-  }
-
-  const tx = db.transaction(() => {
-    db.prepare(`
-      UPDATE care_orders SET status='ARCHIVED', current_handler=NULL, version=version+1,
-        updated_at=datetime('now','localtime')
-      WHERE id = ?
-    `).run(id);
-    db.prepare(`
-      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after, evidence_checked)
-      VALUES (?, '复核归档', 'VERIFIED', 'ARCHIVED', ?, ?, ?, ?, ?, ?)
-    `).run(id, req.user.username, req.user.role, remark || '院长复核通过，资料完整归档', order.version, order.version + 1, config.REQUIRED_EVIDENCE.ARCHIVE.join(','));
-  });
-  tx();
-
-  writeAudit(id, '复核归档', 'SUCCESS', null, req.user.username, req.user.role, remark || null, req.ip);
-  res.json({ code: 200, message: '复核归档成功', newVersion: order.version + 1 });
 });
 
 router.post('/:id/nursing', authMiddleware, roleMiddleware(ROLE.REGISTER, ROLE.VET, ROLE.SUPERVISOR), (req, res) => {
@@ -499,6 +691,26 @@ router.post('/:id/nursing', authMiddleware, roleMiddleware(ROLE.REGISTER, ROLE.V
   const order = getOrderById(id);
   if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
   if (order.status === STATUS.ARCHIVED) return res.status(400).json({ code: 400, message: '已归档单据不能添加记录' });
+
+  if (req.user.role === ROLE.VET) {
+    if (order.current_handler && order.current_handler !== req.user.username) {
+      const log = buildAuditLog(id, '添加护理记录越权', 'FAIL',
+        `当前处理人为${order.current_handler}，非${req.user.username}`,
+        req.user.username, req.user.role, '当前兽医师不是该单据处理人', req.ip, order.order_no);
+      writeAuditLog(log);
+      return res.status(403).json({ code: 403, message: '该单据不由您接管，无权添加护理记录' });
+    }
+    if (order.status === STATUS.PENDING) {
+      return res.status(400).json({ code: 400, message: '请先接单后再添加护理记录' });
+    }
+  }
+  if (req.user.role === ROLE.REGISTER && order.created_by !== req.user.username) {
+    const log = buildAuditLog(id, '添加护理记录越权', 'FAIL',
+      '登记员只能为自己创建的单据添加记录',
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(403).json({ code: 403, message: '只能为自己创建的单据添加护理记录' });
+  }
 
   const b = req.body;
   if (!b.record_time || !b.record_type || !b.content) {
@@ -511,6 +723,15 @@ router.post('/:id/nursing', authMiddleware, roleMiddleware(ROLE.REGISTER, ROLE.V
   `).run(id, b.record_time, b.record_type, b.content, req.user.username,
     b.temperature || null, b.heart_rate || null, b.respiration || null, b.mental_status || null);
 
+  db.prepare(`
+    INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after)
+    VALUES (?, '添加护理记录', ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, order.status, order.status, req.user.username, req.user.role,
+    `${b.record_type}: ${b.content.slice(0, 50)}`, order.version, order.version);
+
+  writeAuditLog(buildAuditLog(id, '添加护理记录', 'SUCCESS', null,
+    req.user.username, req.user.role, `${b.record_type}: ${b.content.slice(0, 30)}`, req.ip, order.order_no));
+
   res.json({ code: 200, message: '护理记录添加成功', data: { id: result.lastInsertRowid } });
 });
 
@@ -519,6 +740,22 @@ router.post('/:id/medication', authMiddleware, roleMiddleware(ROLE.REGISTER, ROL
   const order = getOrderById(id);
   if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
   if (order.status === STATUS.ARCHIVED) return res.status(400).json({ code: 400, message: '已归档单据不能添加用药记录' });
+  if (order.status === STATUS.PENDING) return res.status(400).json({ code: 400, message: '请先接单后再添加用药记录' });
+
+  if (req.user.role === ROLE.VET && order.current_handler !== req.user.username) {
+    const log = buildAuditLog(id, '添加用药记录越权', 'FAIL',
+      `当前处理人为${order.current_handler}`,
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(403).json({ code: 403, message: '该单据不由您接管，无权添加用药记录' });
+  }
+  if (req.user.role === ROLE.REGISTER && order.created_by !== req.user.username) {
+    const log = buildAuditLog(id, '添加用药记录越权', 'FAIL',
+      '登记员只能为自己创建的单据添加记录',
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(403).json({ code: 403, message: '只能为自己创建的单据添加用药记录' });
+  }
 
   const b = req.body;
   if (!b.medicine_name || !b.dosage || !b.admin_time) {
@@ -530,15 +767,42 @@ router.post('/:id/medication', authMiddleware, roleMiddleware(ROLE.REGISTER, ROL
     VALUES (?, ?, ?, ?, ?, ?)
   `).run(id, b.medicine_name, b.dosage, b.administration || null, b.admin_time, req.user.username);
 
+  db.prepare(`
+    INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after)
+    VALUES (?, '添加用药记录', ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, order.status, order.status, req.user.username, req.user.role,
+    `${b.medicine_name} ${b.dosage}`, order.version, order.version);
+
+  writeAuditLog(buildAuditLog(id, '添加用药记录', 'SUCCESS', null,
+    req.user.username, req.user.role, `${b.medicine_name} ${b.dosage}`, req.ip, order.order_no));
+
   res.json({ code: 200, message: '用药记录添加成功', data: { id: result.lastInsertRowid } });
 });
 
 router.post('/:id/medication/:medId/verify', authMiddleware, roleMiddleware(ROLE.SUPERVISOR, ROLE.VET), (req, res) => {
+  const id = parseInt(req.params.id);
   const medId = parseInt(req.params.medId);
+  const order = getOrderById(id);
+
+  if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
+  if (order.status !== STATUS.ACCEPTED) {
+    return res.status(400).json({ code: 400, message: '当前状态不允许核对用药记录' });
+  }
+
+  if (req.user.role === ROLE.VET && order.current_handler !== req.user.username) {
+    const log = buildAuditLog(id, '用药核对越权', 'FAIL',
+      `当前处理人为${order.current_handler}`,
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(403).json({ code: 403, message: '该单据不由您接管，无权核对' });
+  }
+
   const med = db.prepare('SELECT * FROM medication_records WHERE id = ?').get(medId);
   if (!med) return res.status(404).json({ code: 404, message: '用药记录不存在' });
   if (med.verification_status === 'VERIFIED') {
-    writeAudit(req.params.id, '重复核对', 'FAIL', `用药记录${medId}已核对`, req.user.username, req.user.role, null, req.ip);
+    const log = buildAuditLog(id, '重复核对', 'FAIL', `用药记录${medId}已核对`,
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
     return res.status(400).json({ code: 400, message: '该用药记录已核对，请勿重复操作' });
   }
 
@@ -546,6 +810,15 @@ router.post('/:id/medication/:medId/verify', authMiddleware, roleMiddleware(ROLE
     UPDATE medication_records SET verification_status='VERIFIED', verified_by=?,
       verified_at=datetime('now','localtime') WHERE id = ?
   `).run(req.user.username, medId);
+
+  db.prepare(`
+    INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after, evidence_checked)
+    VALUES (?, '用药核对', ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, order.status, order.status, req.user.username, req.user.role,
+    `${med.medicine_name} ${med.dosage} 核对完成`, order.version, order.version, '用药记录');
+
+  writeAuditLog(buildAuditLog(id, '用药核对', 'SUCCESS', null,
+    req.user.username, req.user.role, `${med.medicine_name} ${med.dosage}`, req.ip, order.order_no));
 
   res.json({ code: 200, message: '用药核对完成' });
 });
@@ -555,12 +828,35 @@ router.post('/:id/discharge', authMiddleware, roleMiddleware(ROLE.VET), (req, re
   const order = getOrderById(id);
   if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
 
+  if (![STATUS.ACCEPTED, STATUS.VERIFIED].includes(order.status)) {
+    return res.status(400).json({ code: 400, message: `当前状态"${config.STATUS_TEXT[order.status]}"不能进行出院确认` });
+  }
+  if (order.current_handler !== req.user.username) {
+    const log = buildAuditLog(id, '出院确认越权', 'FAIL',
+      `当前处理人为${order.current_handler},不是${req.user.username}`,
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(403).json({ code: 403, message: '您不是该单据的处理兽医师，无权确认出院' });
+  }
+
   const existing = db.prepare('SELECT * FROM discharge_records WHERE order_id = ?').get(id);
   if (existing) return res.status(400).json({ code: 400, message: '已存在出院记录，不能重复添加' });
 
   const b = req.body;
   if (!b.discharge_date || !b.discharge_diagnosis || !b.vet_signature) {
     return res.status(400).json({ code: 400, message: '出院日期、诊断、医师签字为必填项' });
+  }
+
+  const meds = db.prepare("SELECT verification_status FROM medication_records WHERE order_id = ?").all(id);
+  if (meds.length > 0) {
+    const unverified = meds.filter(m => m.verification_status !== 'VERIFIED').length;
+    if (unverified > 0) {
+      const log = buildAuditLog(id, '出院确认拦截', 'FAIL',
+        `${unverified}条用药记录未核对`,
+        req.user.username, req.user.role, '出院确认前需全部用药核对完成', req.ip, order.order_no);
+      writeAuditLog(log);
+      return res.status(400).json({ code: 400, message: `还有${unverified}条用药记录未核对，请先完成核对` });
+    }
   }
 
   db.prepare(`
@@ -570,8 +866,17 @@ router.post('/:id/discharge', authMiddleware, roleMiddleware(ROLE.VET), (req, re
   `).run(id, b.discharge_date, b.discharge_diagnosis, b.treatment_summary || null,
     b.discharge_advice || null, b.vet_signature, b.owner_signature || null, req.user.username);
 
-  writeAudit(id, '出院确认', 'SUCCESS', null, req.user.username, req.user.role, '出院确认完成', req.ip);
-  res.json({ code: 200, message: '出院确认完成' });
+  db.prepare(`
+    INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after, evidence_checked)
+    VALUES (?, '出院确认', ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, order.status, order.status, req.user.username, req.user.role,
+    `出院诊断: ${b.discharge_diagnosis}`, order.version, order.version, '出院确认（最终证据）');
+
+  const log = buildAuditLog(id, '出院确认', 'SUCCESS', null,
+    req.user.username, req.user.role, `出院诊断: ${b.discharge_diagnosis}`, req.ip, order.order_no);
+  writeAuditLog(log);
+
+  res.json({ code: 200, message: '出院确认完成', data: { success: true } });
 });
 
 router.post('/:id/attachment', authMiddleware, (req, res) => {
@@ -580,15 +885,71 @@ router.post('/:id/attachment', authMiddleware, (req, res) => {
   if (!order) return res.status(404).json({ code: 404, message: '单据不存在' });
   if (order.status === STATUS.ARCHIVED) return res.status(400).json({ code: 400, message: '已归档单据不能上传附件' });
 
+  if (req.user.role === ROLE.VET) {
+    if (order.current_handler && order.current_handler !== req.user.username) {
+      const log = buildAuditLog(id, '上传附件越权', 'FAIL',
+        `当前处理人为${order.current_handler}`,
+        req.user.username, req.user.role, null, req.ip, order.order_no);
+      writeAuditLog(log);
+      return res.status(403).json({ code: 403, message: '该单据不由您接管，无权上传附件' });
+    }
+    if (order.status === STATUS.PENDING) {
+      return res.status(400).json({ code: 400, message: '请先接单后再上传附件' });
+    }
+  }
+  if (req.user.role === ROLE.REGISTER && order.created_by !== req.user.username) {
+    const log = buildAuditLog(id, '上传附件越权', 'FAIL',
+      '登记员只能为自己创建的单据上传附件',
+      req.user.username, req.user.role, null, req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(403).json({ code: 403, message: '只能为自己创建的单据上传附件' });
+  }
+
   const b = req.body;
   if (!b.file_name || !b.evidence_type) return res.status(400).json({ code: 400, message: '文件名和证据类型必填' });
+
+  const existingAtt = db.prepare("SELECT id FROM attachments WHERE order_id = ? AND file_name = ? AND evidence_type = ?")
+    .get(id, b.file_name, b.evidence_type);
+  if (existingAtt) {
+    const log = buildAuditLog(id, '重复附件拦截', 'FAIL',
+      `文件名${b.file_name}，类型${b.evidence_type}已存在`,
+      req.user.username, req.user.role, '检测到重复附件上传请求', req.ip, order.order_no);
+    writeAuditLog(log);
+    return res.status(400).json({ code: 400, message: '该文件名和证据类型已存在，请勿重复上传' });
+  }
 
   const result = db.prepare(`
     INSERT INTO attachments (order_id, file_name, file_type, file_size, evidence_type, upload_by)
     VALUES (?, ?, ?, ?, ?, ?)
   `).run(id, b.file_name, b.file_type || null, b.file_size || 0, b.evidence_type, req.user.username);
 
-  res.json({ code: 200, message: '附件上传成功', data: { id: result.lastInsertRowid } });
+  db.prepare(`
+    INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after)
+    VALUES (?, '上传附件', ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, order.status, order.status, req.user.username, req.user.role,
+    `${b.evidence_type}: ${b.file_name}`, order.version, order.version);
+
+  writeAuditLog(buildAuditLog(id, '上传附件', 'SUCCESS', null,
+    req.user.username, req.user.role, `${b.evidence_type}: ${b.file_name}`, req.ip, order.order_no));
+
+  const allAtt = db.prepare("SELECT evidence_type FROM attachments WHERE order_id = ?").all(id);
+  const attTypes = new Set(allAtt.map(a => a.evidence_type));
+  const missingAccept = config.REQUIRED_EVIDENCE.ACCEPT.filter(t => !attTypes.has(t));
+  if (missingAccept.length === 0 && order.status === STATUS.PENDING && order.is_material_missing === 1) {
+    db.prepare("UPDATE care_orders SET is_material_missing = 0 WHERE id = ?").run(id);
+  }
+
+  res.json({
+    code: 200,
+    message: '附件上传成功',
+    data: {
+      id: result.lastInsertRowid,
+      materialStatus: {
+        acceptReady: missingAccept.length === 0,
+        missingForAccept: missingAccept
+      }
+    }
+  });
 });
 
 router.post('/batch/action', authMiddleware, (req, res) => {
@@ -598,135 +959,103 @@ router.post('/batch/action', authMiddleware, (req, res) => {
   }
 
   const userRole = req.user.role;
-  const allowedActions = {};
-  allowedActions[ROLE.VET] = ['accept', 'reject'];
-  allowedActions[ROLE.SUPERVISOR] = ['verify', 'reject'];
-  allowedActions[ROLE.DIRECTOR] = ['archive'];
-  allowedActions[ROLE.REGISTER] = ['update'];
+  const actionConfig = ACTION_CONFIG[action];
 
-  if (!allowedActions[userRole] || !allowedActions[userRole].includes(action)) {
-    writeAudit(null, '批量操作越权', 'FAIL', `${userRole}尝试${action}`,
+  if (!actionConfig) {
+    return res.status(400).json({ code: 400, message: '无效的操作类型' });
+  }
+
+  if (!actionConfig.allowedRoles.includes(userRole)) {
+    writeAudit(null, '批量操作越权', 'FAIL', `${userRole}尝试${actionConfig.name}`,
       req.user.username, userRole, `ids:${ids.join(',')}`, req.ip);
-    return res.status(403).json({ code: 403, message: '当前角色无此批量操作权限' });
+    return res.status(403).json({ code: 403, message: `当前角色无此批量${actionConfig.name}权限` });
   }
 
   const results = [];
-  const actionNameMap = { accept: '接单', reject: '退回补正', verify: '验收通过', archive: '复核归档', update: '批量更新' };
+  const auditLogs = [];
+  const failedIds = [];
 
   for (const id of ids) {
     try {
       const order = getOrderById(id);
-      if (!order) {
-        results.push({ id, success: false, reason: '单据不存在', orderNo: '' });
-        continue;
-      }
-
       const v = versionMap && versionMap[id];
-      if (v && v !== order.version) {
-        writeAudit(id, `批量${actionNameMap[action]}失败`, 'FAIL', `版本冲突`,
-          req.user.username, userRole, null, req.ip);
-        results.push({ id, success: false, reason: `版本冲突(当前v${order.version},提交v${v})`, orderNo: order.order_no });
+      const actionReq = action === 'reject' ? { remark } : null;
+
+      const validation = validateActionPrerequisites(order, action, actionConfig, v, req.user, req.ip, actionReq);
+      if (!validation.valid) {
+        if (validation.auditLog) {
+          auditLogs.push(validation.auditLog);
+          writeAuditLog(validation.auditLog);
+        }
+        results.push({
+          id, orderNo: order?.order_no || '', success: false,
+          reason: validation.reason,
+          retryable: !validation.reason?.includes('单据不存在'),
+          auditLog: validation.auditLog
+        });
+        failedIds.push(id);
         continue;
       }
 
-      if (action === 'accept') {
-        if (order.status !== STATUS.PENDING) {
-          results.push({ id, success: false, reason: `状态冲突: 当前${config.STATUS_TEXT[order.status]}`, orderNo: order.order_no });
-          continue;
-        }
-        const att = db.prepare("SELECT evidence_type FROM attachments WHERE order_id = ?").all(id);
-        const attTypes = new Set(att.map(a => a.evidence_type));
-        const missing = config.REQUIRED_EVIDENCE.ACCEPT.filter(t => !attTypes.has(t));
-        if (missing.length) {
-          writeAudit(id, `批量接单拦截`, 'FAIL', `缺证据:${missing.join(',')}`,
-            req.user.username, userRole, null, req.ip);
-          results.push({ id, success: false, reason: `缺少必填证据:${missing.join('、')}`, orderNo: order.order_no });
-          continue;
-        }
-        const tx = db.transaction(() => {
-          db.prepare(`UPDATE care_orders SET status='ACCEPTED', current_handler=?, version=version+1, updated_at=datetime('now','localtime'), is_material_missing=0 WHERE id=?`)
-            .run(req.user.username, id);
-          db.prepare(`INSERT INTO process_records VALUES (NULL,?, '接单', 'PENDING','ACCEPTED',?,?,?, ?, ?, ?)`)
-            .run(id, req.user.username, userRole, remark || '批量接单', order.version, order.version + 1, config.REQUIRED_EVIDENCE.ACCEPT.join(','), null);
-        });
-        tx();
-        writeAudit(id, '批量接单', 'SUCCESS', null, req.user.username, userRole, remark || null, req.ip);
-        results.push({ id, success: true, reason: null, orderNo: order.order_no });
-      } else if (action === 'reject') {
-        if (!remark) { results.push({ id, success: false, reason: '退回必须填写原因', orderNo: order.order_no }); continue; }
-        if (![STATUS.PENDING, STATUS.ACCEPTED, STATUS.VERIFIED].includes(order.status)) {
-          results.push({ id, success: false, reason: `状态冲突: 当前${config.STATUS_TEXT[order.status]}`, orderNo: order.order_no });
-          continue;
-        }
-        const tx = db.transaction(() => {
-          db.prepare(`UPDATE care_orders SET status='PENDING', current_handler=NULL, version=version+1, audit_remark=?, is_material_missing=1 WHERE id=?`)
-            .run(remark, id);
-          db.prepare(`INSERT INTO process_records VALUES (NULL,?, '退回补正', ?, 'PENDING',?,?,?, ?, ?, NULL, NULL)`)
-            .run(id, order.status, req.user.username, userRole, remark, order.version, order.version + 1);
-        });
-        tx();
-        writeAudit(id, '批量退回', 'WARN', remark, req.user.username, userRole, null, req.ip);
-        results.push({ id, success: true, reason: null, orderNo: order.order_no });
-      } else if (action === 'verify') {
-        if (order.status !== STATUS.ACCEPTED) {
-          results.push({ id, success: false, reason: `状态冲突: 当前${config.STATUS_TEXT[order.status]}`, orderNo: order.order_no });
-          continue;
-        }
-        const meds = db.prepare("SELECT verification_status FROM medication_records WHERE order_id = ?").all(id);
-        if (!meds.length || meds.some(m => m.verification_status !== 'VERIFIED')) {
-          results.push({ id, success: false, reason: '用药记录未全部核对完成', orderNo: order.order_no });
-          continue;
-        }
-        const tx = db.transaction(() => {
-          db.prepare(`UPDATE care_orders SET status='VERIFIED', current_handler=?, version=version+1 WHERE id=?`)
-            .run(req.user.username, id);
-          db.prepare(`INSERT INTO process_records VALUES (NULL,?, '验收通过', 'ACCEPTED','VERIFIED',?,?,?, ?, ?, ?, NULL)`)
-            .run(id, req.user.username, userRole, remark || '批量验收通过', order.version, order.version + 1, '用药记录');
-        });
-        tx();
-        writeAudit(id, '批量验收', 'SUCCESS', null, req.user.username, userRole, remark || null, req.ip);
-        results.push({ id, success: true, reason: null, orderNo: order.order_no });
-      } else if (action === 'archive') {
-        if (order.status !== STATUS.VERIFIED) {
-          results.push({ id, success: false, reason: `状态冲突: 当前${config.STATUS_TEXT[order.status]}`, orderNo: order.order_no });
-          continue;
-        }
-        const att = db.prepare("SELECT evidence_type FROM attachments WHERE order_id = ?").all(id);
-        const attTypes = new Set(att.map(a => a.evidence_type));
-        const missing = config.REQUIRED_EVIDENCE.ARCHIVE.filter(t => !attTypes.has(t));
-        if (missing.length) {
-          results.push({ id, success: false, reason: `缺归档证据:${missing.join('、')}`, orderNo: order.order_no });
-          continue;
-        }
-        const dis = db.prepare('SELECT * FROM discharge_records WHERE order_id = ?').get(id);
-        if (!dis) {
-          results.push({ id, success: false, reason: '未完成出院确认', orderNo: order.order_no });
-          continue;
-        }
-        const tx = db.transaction(() => {
-          db.prepare(`UPDATE care_orders SET status='ARCHIVED', current_handler=NULL, version=version+1 WHERE id=?`).run(id);
-          db.prepare(`INSERT INTO process_records VALUES (NULL,?, '复核归档', 'VERIFIED','ARCHIVED',?,?,?, ?, ?, ?, NULL)`)
-            .run(id, req.user.username, userRole, remark || '批量复核归档', order.version, order.version + 1, config.REQUIRED_EVIDENCE.ARCHIVE.join(','));
-        });
-        tx();
-        writeAudit(id, '批量归档', 'SUCCESS', null, req.user.username, userRole, remark || null, req.ip);
-        results.push({ id, success: true, reason: null, orderNo: order.order_no });
-      }
+      const txResult = executeActionTx(order, actionConfig, req.user, remark,
+        action === 'reject' ? remark : null, validation.evidenceChecked, req.ip);
+      writeAuditLog(txResult.successAuditLog);
+      auditLogs.push(txResult.successAuditLog);
+      results.push({
+        id, orderNo: order.order_no, success: true,
+        reason: null, newVersion: txResult.newVersion,
+        auditLog: txResult.successAuditLog
+      });
     } catch (e) {
-      results.push({ id, success: false, reason: e.message, orderNo: '' });
+      const errLog = buildAuditLog(id, `批量${actionConfig.name}失败`, 'FAIL', e.message,
+        req.user.username, userRole, null, req.ip);
+      auditLogs.push(errLog);
+      writeAuditLog(errLog);
+      results.push({ id, orderNo: '', success: false, reason: e.message, retryable: true, auditLog: errLog });
+      failedIds.push(id);
     }
   }
 
   const success = results.filter(r => r.success).length;
   const fail = results.filter(r => !r.success).length;
 
-  writeAudit(null, `批量${actionNameMap[action]}`, success === ids.length ? 'SUCCESS' : (success > 0 ? 'PARTIAL' : 'FAIL'),
+  const overallResult = success === ids.length ? 'SUCCESS' : (success > 0 ? 'PARTIAL' : 'FAIL');
+  const overallLog = buildAuditLog(null, `批量${actionConfig.name}`, overallResult,
     `共${ids.length}条,成功${success}条,失败${fail}条`, req.user.username, userRole,
     results.map(r => `${r.orderNo}:${r.success ? 'OK' : r.reason}`).join(' | '), req.ip);
+  writeAuditLog(overallLog);
+  auditLogs.push(overallLog);
+
+  const formattedLogs = auditLogs.map(log => ({
+    id: log.id || Date.now() + Math.random(),
+    orderId: log.orderId,
+    orderNo: log.orderNo || '',
+    action: log.action,
+    result: log.result,
+    reason: log.reason,
+    details: log.details,
+    operator: log.operator,
+    operator_name: log.operator,
+    operator_role: log.operatorRole,
+    ip_address: log.ip,
+    created_at: log.createdAt,
+    canRetry: log.result !== 'SUCCESS' && log.orderId && log.reason &&
+      !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+  }));
 
   res.json({
-    code: 200, message: `批量操作完成：成功${success}条，失败${fail}条`,
-    data: { total: ids.length, success, fail, results }
+    code: 200,
+    message: `批量${actionConfig.name}完成：成功${success}条，失败${fail}条`,
+    data: {
+      total: ids.length,
+      success,
+      fail,
+      failedIds,
+      results,
+      auditLogs: formattedLogs,
+      actionName: actionConfig.name,
+      retryHint: fail > 0 ? '可修正问题后重新勾选失败项执行' : null
+    }
   });
 });
 
@@ -824,21 +1153,36 @@ router.post('/batch/import', authMiddleware, roleMiddleware(ROLE.REGISTER), (req
 });
 
 router.get('/audit/list', authMiddleware, (req, res) => {
-  const { page = 1, pageSize = 20, result = '', action = '' } = req.query;
+  const { page = 1, pageSize = 20, result = '', action = '', orderId = '', batchNo = '' } = req.query;
   let where = [];
   let params = [];
   if (result) { where.push('result = ?'); params.push(result); }
   if (action) { where.push('action LIKE ?'); params.push(`%${action}%`); }
+  if (orderId) { where.push('order_id = ?'); params.push(parseInt(orderId)); }
+  if (batchNo) { where.push('details LIKE ?'); params.push(`%${batchNo}%`); }
   const whereStr = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare(`SELECT COUNT(*) as cnt FROM audit_logs ${whereStr}`).get(...params).cnt;
   const offset = (parseInt(page) - 1) * parseInt(pageSize);
   const logs = db.prepare(`
-    SELECT al.*, u.real_name as operator_name
-    FROM audit_logs al LEFT JOIN users u ON al.operator = u.username
+    SELECT al.*, u.real_name as operator_name, co.order_no
+    FROM audit_logs al
+    LEFT JOIN users u ON al.operator = u.username
+    LEFT JOIN care_orders co ON al.order_id = co.id
     ${whereStr}
     ORDER BY al.id DESC LIMIT ? OFFSET ?
   `).all(...params, parseInt(pageSize), offset);
-  res.json({ code: 200, data: logs, total, page: parseInt(page), pageSize: parseInt(pageSize) });
+  res.json({
+    code: 200,
+    data: logs.map(log => ({
+      ...log,
+      orderNo: log.order_no || '',
+      canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+        !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+    })),
+    total,
+    page: parseInt(page),
+    pageSize: parseInt(pageSize)
+  });
 });
 
 router.get('/audit/batches', authMiddleware, (req, res) => {
@@ -847,7 +1191,99 @@ router.get('/audit/batches', authMiddleware, (req, res) => {
     FROM import_batches b LEFT JOIN users u ON b.imported_by = u.username
     ORDER BY b.id DESC
   `).all();
-  res.json({ code: 200, data: batches });
+
+  const batchesWithLogs = batches.map(batch => {
+    const logs = db.prepare(`
+      SELECT al.*, u.real_name as operator_name, co.order_no
+      FROM audit_logs al
+      LEFT JOIN users u ON al.operator = u.username
+      LEFT JOIN care_orders co ON al.order_id = co.id
+      WHERE al.details LIKE ? OR al.action LIKE ?
+      ORDER BY al.id DESC
+    `).all(`%${batch.batch_no}%`, `%${batch.batch_no}%`);
+
+    const successCount = logs.filter(l => l.result === 'SUCCESS' && l.order_id).length;
+    const failCount = logs.filter(l => l.result !== 'SUCCESS' && l.order_id).length;
+
+    return {
+      ...batch,
+      logs,
+      logCount: logs.length,
+      successCount,
+      failCount,
+      hasFailures: failCount > 0,
+      statusText: batch.status === 'COMPLETED'
+        ? (failCount > 0 ? '部分成功' : '全部成功')
+        : batch.status
+    };
+  });
+
+  res.json({ code: 200, data: batchesWithLogs });
+});
+
+router.get('/audit/batch/:batchNo', authMiddleware, (req, res) => {
+  const batchNo = req.params.batchNo;
+  const logs = db.prepare(`
+    SELECT al.*, u.real_name as operator_name, co.order_no
+    FROM audit_logs al
+    LEFT JOIN users u ON al.operator = u.username
+    LEFT JOIN care_orders co ON al.order_id = co.id
+    WHERE al.details LIKE ? OR al.action LIKE ?
+    ORDER BY al.id DESC
+  `).all(`%${batchNo}%`, `%${batchNo}%`);
+
+  const batch = db.prepare('SELECT * FROM import_batches WHERE batch_no = ?').get(batchNo);
+
+  res.json({
+    code: 200,
+    data: {
+      batch,
+      logs: logs.map(log => ({
+        ...log,
+        orderNo: log.order_no || '',
+        canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+          !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+      }))
+    }
+  });
+});
+
+router.get('/audit/recent', authMiddleware, (req, res) => {
+  const { limit = 10, role = '' } = req.query;
+  let where = [];
+  let params = [];
+  if (role && role !== 'DIRECTOR') {
+    where.push('(operator = ? OR result IN (?, ?))');
+    params.push(req.user.username, 'PARTIAL', 'FAIL');
+  }
+  const whereStr = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const logs = db.prepare(`
+    SELECT al.*, u.real_name as operator_name, co.order_no
+    FROM audit_logs al
+    LEFT JOIN users u ON al.operator = u.username
+    LEFT JOIN care_orders co ON al.order_id = co.id
+    ${whereStr}
+    ORDER BY al.id DESC LIMIT ?
+  `).all(...params, parseInt(limit));
+
+  const formatted = logs.map(log => ({
+    id: log.id,
+    action: log.action,
+    result: log.result,
+    reason: log.reason,
+    details: log.details,
+    orderId: log.order_id,
+    orderNo: log.order_no || '',
+    operator: log.operator_name || log.operator,
+    operatorRole: log.operator_role,
+    ip: log.ip_address,
+    createdAt: log.created_at,
+    remark: log.reason || log.details || '-',
+    canRetry: log.result !== 'SUCCESS' && log.order_id && log.reason &&
+      !log.reason?.includes('单据不存在') && !log.reason?.includes('越权')
+  }));
+
+  res.json({ code: 200, data: formatted });
 });
 
 module.exports = router;

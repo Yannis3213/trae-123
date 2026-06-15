@@ -62,8 +62,21 @@
             <div class="timeline-action">
               <span :class="'role-tag role-' + p.operator_role" style="font-size:11px;">{{ p.operator_name || p.operator }}</span>
               {{ p.action }}
+              <span v-if="p.orderNo" class="text-xs text-gray" style="margin-left:6px;">{{ p.orderNo }}</span>
+              <span v-if="p.result === 'SUCCESS'" class="tag" style="background:#d1fae5;color:#065f46;font-size:10px;margin-left:4px;">成功</span>
+              <span v-else-if="p.result === 'WARN'" class="tag tag-missing" style="font-size:10px;margin-left:4px;">警告</span>
+              <span v-else-if="p.result === 'PARTIAL'" class="tag tag-pending" style="font-size:10px;margin-left:4px;">部分</span>
+              <span v-else class="tag tag-overdue" style="font-size:10px;margin-left:4px;">失败</span>
             </div>
-            <div class="timeline-remark">{{ p.remark }}</div>
+            <div class="timeline-remark">
+              <span v-if="p.reason">{{ p.reason }}</span>
+              <span v-else-if="p.details">{{ p.details }}</span>
+              <span v-else>-</span>
+              <button v-if="p.canRetry" class="btn btn-xs btn-warning" style="margin-left:8px;padding:2px 8px;font-size:10px;"
+                @click.stop="retryItem(p)">
+                重试
+              </button>
+            </div>
           </div>
         </div>
         <div v-else class="empty-state" style="padding:30px 10px;">
@@ -78,9 +91,14 @@
           <div v-for="a in alerts" :key="a.id" class="batch-result-item"
             :class="a.result === 'WARN' ? 'batch-fail' : (a.result === 'PARTIAL' ? 'batch-fail' : 'batch-success')"
             style="font-size:12px;">
-            <div class="font-medium">{{ a.action }}</div>
+            <div class="font-medium">{{ a.action }} <span v-if="a.orderNo" class="text-xs text-gray">{{ a.orderNo }}</span></div>
             <div v-if="a.reason" style="margin-top:2px; opacity:0.85;">{{ a.reason }}</div>
+            <div v-if="a.details" style="margin-top:2px; opacity:0.7;">{{ a.details }}</div>
             <div style="margin-top:2px; opacity:0.7;">{{ a.operator_name }} · {{ a.created_at }}</div>
+            <button v-if="a.canRetry" class="btn btn-xs btn-warning" style="margin-top:6px;padding:2px 8px;font-size:10px;"
+              @click="retryItem(a)">
+              重试
+            </button>
           </div>
         </div>
         <div v-else class="empty-state" style="padding:30px 10px;">
@@ -129,15 +147,23 @@ async function loadReminders() {
 
 async function loadProcess() {
   try {
-    const res = await request.get('/audit/list', { params: { pageSize: 8 } })
+    const res = await request.get('/audit/recent', { params: { limit: 10 } })
     if (res.code === 200) {
-      recentProcess.value = res.data
-        .filter(a => a.action.includes('创建') || a.action.includes('接单') || a.action.includes('验收') || a.action.includes('归档'))
-        .slice(0, 6)
-        .map(a => ({ ...a, remark: a.details || a.reason || '-' }))
+      recentProcess.value = res.data.slice(0, 6)
       alerts.value = res.data.filter(a => ['WARN', 'FAIL', 'PARTIAL'].includes(a.result)).slice(0, 5)
     }
   } catch (e) {}
+}
+
+async function retryItem(item) {
+  if (!item.orderId) { toast.warning('无法重试：缺少单据ID'); return }
+  try {
+    const res = await request.get('/orders/' + item.orderId)
+    if (res.code === 200) {
+      router.push({ name: 'OrderDetail', params: { id: item.orderId } })
+      toast.info('已跳转到详情页，可手动处理后重试')
+    }
+  } catch (e) { toast.error(e.message || '跳转失败') }
 }
 
 function goList(status) {
