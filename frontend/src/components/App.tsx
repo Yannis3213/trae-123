@@ -8,6 +8,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [currentView, setCurrentView] = useState<'list' | 'detail'>('list');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null);
+  const [highlightExceptionLogId, setHighlightExceptionLogId] = useState<number | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -39,14 +40,16 @@ export default function App() {
     setRefreshKey(k => k + 1);
   };
 
-  const handleViewDetail = (id: number) => {
+  const handleViewDetail = (id: number, highlightLogId?: number) => {
     setSelectedInvoiceId(id);
+    setHighlightExceptionLogId(highlightLogId ?? null);
     setCurrentView('detail');
   };
 
   const handleBackToList = () => {
     setCurrentView('list');
     setSelectedInvoiceId(null);
+    setHighlightExceptionLogId(null);
     setRefreshKey(k => k + 1);
   };
 
@@ -70,6 +73,7 @@ export default function App() {
           <InvoiceDetail
             key={`detail-${selectedInvoiceId}-${refreshKey}`}
             invoiceId={selectedInvoiceId}
+            highlightExceptionLogId={highlightExceptionLogId ?? undefined}
             onBack={handleBackToList}
           />
         ) : null}

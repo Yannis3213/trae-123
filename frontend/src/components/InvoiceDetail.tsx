@@ -25,10 +25,11 @@ import {
 
 interface InvoiceDetailProps {
   invoiceId: number;
+  highlightExceptionLogId?: number;
   onBack: () => void;
 }
 
-export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps) {
+export default function InvoiceDetail({ invoiceId, highlightExceptionLogId, onBack }: InvoiceDetailProps) {
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [processingRecords, setProcessingRecords] = useState<ProcessingRecord[]>([]);
@@ -77,6 +78,19 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
   useEffect(() => {
     fetchDetail();
   }, [fetchDetail]);
+
+  useEffect(() => {
+    if (highlightExceptionLogId && exceptionLogs.length > 0) {
+      setActiveTab('exception');
+      const timer = setTimeout(() => {
+        const el = document.getElementById(`exception-log-${highlightExceptionLogId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [highlightExceptionLogId, exceptionLogs]);
 
   const currentUserStr = typeof window !== 'undefined' ? localStorage.getItem('currentUser') : null;
   const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
@@ -612,34 +626,53 @@ export default function InvoiceDetail({ invoiceId, onBack }: InvoiceDetailProps)
             {exceptionLogs.length === 0 ? (
               <div style={{ color: '#9ca3af' }}>暂无异常日志</div>
             ) : (
-              exceptionLogs.map((log) => (
-                <div key={log.id} className="audit-remark-item" style={{
-                  borderLeft: '3px solid #f59e0b',
-                  paddingLeft: 12,
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <strong style={{ color: '#92400e' }}>{log.exception_type}</strong>
-                    <span style={{
-                      fontSize: 12,
-                      padding: '2px 8px',
-                      borderRadius: 4,
-                      background: log.resolved ? '#d1fae5' : '#fef3c7',
-                      color: log.resolved ? '#065f46' : '#92400e',
-                    }}>
-                      {log.resolved ? '已解决' : '未解决'}
-                    </span>
-                  </div>
-                  <div className="audit-remark-content">{log.description}</div>
-                  {log.evidence && (
-                    <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>
-                      <strong>证据：</strong>{log.evidence}
+              exceptionLogs.map((log) => {
+                const isHighlighted = log.id === highlightExceptionLogId;
+                return (
+                  <div
+                    key={log.id}
+                    id={`exception-log-${log.id}`}
+                    className="audit-remark-item"
+                    style={{
+                      borderLeft: isHighlighted ? '4px solid #ef4444' : '3px solid #f59e0b',
+                      paddingLeft: 12,
+                      background: isHighlighted ? '#fef2f2' : 'transparent',
+                      transition: 'background 0.3s ease',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ color: isHighlighted ? '#dc2626' : '#92400e' }}>
+                          {log.exception_type}
+                        </strong>
+                        {isHighlighted && (
+                          <span style={{ fontSize: 11, color: '#ef4444', background: '#fee2e2', padding: '1px 6px', borderRadius: 4 }}>
+                            定位中
+                          </span>
+                        )}
+                      </div>
+                      <span style={{
+                        fontSize: 12,
+                        padding: '2px 8px',
+                        borderRadius: 4,
+                        background: log.resolved ? '#d1fae5' : '#fef3c7',
+                        color: log.resolved ? '#065f46' : '#92400e',
+                      }}>
+                        {log.resolved ? '已解决' : '未解决'}
+                      </span>
                     </div>
-                  )}
-                  <div className="audit-remark-meta">
-                    上报人：{log.reported_by} · {formatDateTime(log.created_at)}
+                    <div className="audit-remark-content">{log.description}</div>
+                    {log.evidence && (
+                      <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>
+                        <strong>证据：</strong>{log.evidence}
+                      </div>
+                    )}
+                    <div className="audit-remark-meta">
+                      日志ID：<span style={{ fontFamily: 'monospace' }}>#{log.id}</span> · 上报人：{log.reported_by} · {formatDateTime(log.created_at)}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}

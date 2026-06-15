@@ -82,6 +82,10 @@ export interface BatchResult {
   new_status?: string;
   new_version?: number;
   new_handler?: string;
+  exception_log_id?: number;
+  failure_type?: string;
+  submitted_version?: number;
+  server_version?: number;
 }
 
 export interface InvoiceListResponse {

@@ -302,6 +302,27 @@ func seedData() error {
 			(invoice_id, exception_type, description, evidence, reported_by)
 			VALUES (?, ?, ?, ?, ?)
 		`, inv3ID, "超时", "发票处理已超过截止日期2天", "截止日期监控系统", "system")
+
+		_, _ = DB.Exec(`
+			INSERT INTO exception_logs
+			(invoice_id, exception_type, description, evidence, reported_by)
+			VALUES (?, ?, ?, ?, ?)
+		`, inv3ID, "逾期拦截", "批量推进时拦截：已逾期（截止日期：2026-06-13），请先补正后再推进", "批量操作者：王五（财务经理），提交版本 v1，服务器版本 v1", "caiwu_wangwu")
+	}
+
+	inv1ID := getInvoiceIDByNo("INV-2026-0001")
+	if inv1ID > 0 {
+		_, _ = DB.Exec(`
+			INSERT INTO exception_logs
+			(invoice_id, exception_type, description, evidence, reported_by)
+			VALUES (?, ?, ?, ?, ?)
+		`, inv1ID, "缺证据拦截", "批量推进时拦截：缺少必要证据（验真匹配/入账确认未填写），请先到详情页补录", "批量操作者：李四（费用会计），提交版本 v1，服务器版本 v1，验真匹配：\"\"，入账确认：\"\"", "feiwu_lisi")
+
+		_, _ = DB.Exec(`
+			INSERT INTO exception_logs
+			(invoice_id, exception_type, description, evidence, reported_by)
+			VALUES (?, ?, ?, ?, ?)
+		`, inv1ID, "版本冲突", "批量推进时拦截：版本冲突，当前版本为 v1，您提交的是 v5，请刷新后重试", "批量操作者：李四（费用会计），提交版本 v5，服务器版本 v1", "feiwu_lisi")
 	}
 
 	return nil

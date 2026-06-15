@@ -18,7 +18,7 @@ import {
 } from '../lib/api';
 
 interface InvoiceListProps {
-  onViewDetail: (id: number) => void;
+  onViewDetail: (id: number, highlightLogId?: number) => void;
 }
 
 export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
@@ -750,11 +750,31 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
                   key={result.invoice_id}
                   className={`batch-result-item ${result.success ? 'success' : 'failed'}`}
                 >
-                  <div>
-                    <div className={`batch-result-status ${result.success ? 'success' : 'failed'}`}>
-                      {result.invoice_no} - {result.success ? '成功' : '失败'}
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div className={`batch-result-status ${result.success ? 'success' : 'failed'}`}>
+                        {result.invoice_no} - {result.success ? '成功' : '失败'}
+                      </div>
+                      {result.failure_type && (
+                        <span style={{ fontSize: 12, color: '#dc2626', fontWeight: 500, background: '#fef2f2', padding: '2px 8px', borderRadius: 4 }}>
+                          {result.failure_type}
+                        </span>
+                      )}
                     </div>
                     <div className="batch-result-message">{result.message}</div>
+                    {!result.success && (typeof result.submitted_version === 'number' || typeof result.server_version === 'number') && (
+                      <div style={{ marginTop: 6, fontSize: 12, color: '#6b7280', lineHeight: 1.8 }}>
+                        {typeof result.submitted_version === 'number' && (
+                          <div>提交版本：<span style={{ fontWeight: 500, color: '#dc2626' }}>v{result.submitted_version}</span></div>
+                        )}
+                        {typeof result.server_version === 'number' && (
+                          <div>服务器版本：<span style={{ fontWeight: 500, color: '#2563eb' }}>v{result.server_version}</span></div>
+                        )}
+                        {typeof result.exception_log_id === 'number' && result.exception_log_id > 0 && (
+                          <div>异常日志 ID：<span style={{ fontFamily: 'monospace' }}>#{result.exception_log_id}</span></div>
+                        )}
+                      </div>
+                    )}
                     {result.success && (
                       <div style={{ marginTop: 6, fontSize: 12, color: '#6b7280', lineHeight: 1.8 }}>
                         {result.new_status && (
@@ -771,6 +791,19 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
                         )}
                       </div>
                     )}
+                    {!result.success && (
+                      <div style={{ marginTop: 8 }}>
+                        <button
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => {
+                            setShowBatchResult(false);
+                            onViewDetail(result.invoice_id, result.exception_log_id ?? undefined);
+                          }}
+                        >
+                          查看详情 → 定位异常日志 #{result.exception_log_id || '-'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -779,9 +812,14 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
             <div className="modal-actions">
               <button
                 className="btn btn-primary"
-                onClick={() => setShowBatchResult(false)}
+                onClick={() => {
+                  setShowBatchResult(false);
+                  fetchInvoices();
+                  fetchStats();
+                  fetchDueWarning();
+                }}
               >
-                确定
+                确定（刷新列表）
               </button>
             </div>
           </div>

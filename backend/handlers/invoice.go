@@ -1148,29 +1148,48 @@ func BatchReview(c echo.Context) error {
 		inv.CreatedAt = database.ParseTime(createdAt)
 		inv.UpdatedAt = database.ParseTime(updatedAt)
 
-		writeFailedLog := func(exceptionType, desc, evidence string) {
-			database.DB.Exec(`
+		writeFailedLog := func(exceptionType, desc, evidence string) int64 {
+			res, execErr := database.DB.Exec(`
 				INSERT INTO exception_logs
 				(invoice_id, exception_type, description, evidence, reported_by, created_at)
 				VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 			`, id, exceptionType, desc, evidence, user.Username)
+			if execErr != nil {
+				return 0
+			}
+			lastId, _ := res.LastInsertId()
+			return lastId
 		}
 
 		if requestVersion != inv.Version {
 			msg := fmt.Sprintf("版本冲突，当前版本为 v%d，您提交的是 v%d，请刷新后重试", inv.Version, requestVersion)
-			writeFailedLog("版本冲突", msg, fmt.Sprintf("操作者：%s，提交版本 v%d，服务器版本 v%d",
+			logId := writeFailedLog("版本冲突", msg, fmt.Sprintf("操作者：%s，提交版本 v%d，服务器版本 v%d",
 				middleware.GetRoleDisplayName(user.Role), requestVersion, inv.Version))
 			results = append(results, models.BatchResult{
-				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+				InvoiceID:        id,
+				InvoiceNo:        inv.InvoiceNo,
+				Success:          false,
+				Message:          msg,
+				ExceptionLogID:   logId,
+				FailureType:      "版本冲突",
+				SubmittedVersion: requestVersion,
+				ServerVersion:    inv.Version,
 			})
 			continue
 		}
 
 		if inv.CurrentHandler != user.Username {
 			msg := fmt.Sprintf("当前处理人为 %s，您无权操作", inv.CurrentHandler)
-			writeFailedLog("权限冲突", msg, fmt.Sprintf("操作者：%s", middleware.GetRoleDisplayName(user.Role)))
+			logId := writeFailedLog("权限冲突", msg, fmt.Sprintf("操作者：%s", middleware.GetRoleDisplayName(user.Role)))
 			results = append(results, models.BatchResult{
-				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+				InvoiceID:        id,
+				InvoiceNo:        inv.InvoiceNo,
+				Success:          false,
+				Message:          msg,
+				ExceptionLogID:   logId,
+				FailureType:      "权限冲突",
+				SubmittedVersion: requestVersion,
+				ServerVersion:    inv.Version,
 			})
 			continue
 		}
@@ -1179,9 +1198,16 @@ func BatchReview(c echo.Context) error {
 			msg := fmt.Sprintf("状态为「%s」，%s无权执行此操作",
 				middleware.GetStatusDisplayName(inv.Status),
 				middleware.GetRoleDisplayName(user.Role))
-			writeFailedLog("状态冲突", msg, "")
+			logId := writeFailedLog("状态冲突", msg, "")
 			results = append(results, models.BatchResult{
-				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+				InvoiceID:        id,
+				InvoiceNo:        inv.InvoiceNo,
+				Success:          false,
+				Message:          msg,
+				ExceptionLogID:   logId,
+				FailureType:      "状态冲突",
+				SubmittedVersion: requestVersion,
+				ServerVersion:    inv.Version,
 			})
 			continue
 		}
@@ -1193,9 +1219,16 @@ func BatchReview(c echo.Context) error {
 				dueDate = dueDate.Truncate(24 * time.Hour)
 				if dueDate.Before(today) {
 					msg := fmt.Sprintf("已逾期（截止日期：%s），请先到详情页补正后再推进", inv.DueDate)
-					writeFailedLog("逾期拦截", msg, fmt.Sprintf("操作者：%s", middleware.GetRoleDisplayName(user.Role)))
+					logId := writeFailedLog("逾期拦截", msg, fmt.Sprintf("操作者：%s", middleware.GetRoleDisplayName(user.Role)))
 					results = append(results, models.BatchResult{
-						InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+						InvoiceID:        id,
+						InvoiceNo:        inv.InvoiceNo,
+						Success:          false,
+						Message:          msg,
+						ExceptionLogID:   logId,
+						FailureType:      "逾期拦截",
+						SubmittedVersion: requestVersion,
+						ServerVersion:    inv.Version,
 					})
 					continue
 				}
@@ -1205,10 +1238,17 @@ func BatchReview(c echo.Context) error {
 		if requiredEvidence {
 			if inv.VerificationResult == "" || inv.EntryConfirmation == "" {
 				msg := "缺少必要证据：验真匹配结果或入账确认未填写，请先到详情页补录证据"
-				writeFailedLog("缺证据拦截", msg, fmt.Sprintf("验真匹配：%q，入账确认：%q",
+				logId := writeFailedLog("缺证据拦截", msg, fmt.Sprintf("验真匹配：%q，入账确认：%q",
 					inv.VerificationResult, inv.EntryConfirmation))
 				results = append(results, models.BatchResult{
-					InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+					InvoiceID:        id,
+					InvoiceNo:        inv.InvoiceNo,
+					Success:          false,
+					Message:          msg,
+					ExceptionLogID:   logId,
+					FailureType:      "缺证据拦截",
+					SubmittedVersion: requestVersion,
+					ServerVersion:    inv.Version,
 				})
 				continue
 			}
@@ -1217,6 +1257,7 @@ func BatchReview(c echo.Context) error {
 		if action == "return" && req.Reason == "" {
 			results = append(results, models.BatchResult{
 				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "退回原因不能为空",
+				FailureType: "参数错误",
 			})
 			continue
 		}
@@ -1225,6 +1266,7 @@ func BatchReview(c echo.Context) error {
 		if txErr != nil {
 			results = append(results, models.BatchResult{
 				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "系统错误",
+				FailureType: "系统错误",
 			})
 			continue
 		}
@@ -1264,9 +1306,16 @@ func BatchReview(c echo.Context) error {
 		if updateErr != nil {
 			tx.Rollback()
 			msg := "版本冲突或更新失败"
-			writeFailedLog("更新失败", msg, updateErr.Error())
+			logId := writeFailedLog("更新失败", msg, updateErr.Error())
 			results = append(results, models.BatchResult{
-				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+				InvoiceID:        id,
+				InvoiceNo:        inv.InvoiceNo,
+				Success:          false,
+				Message:          msg,
+				ExceptionLogID:   logId,
+				FailureType:      "更新失败",
+				SubmittedVersion: requestVersion,
+				ServerVersion:    inv.Version,
 			})
 			continue
 		}
@@ -1275,9 +1324,16 @@ func BatchReview(c echo.Context) error {
 		if rowsAffected == 0 {
 			tx.Rollback()
 			msg := fmt.Sprintf("版本冲突，当前版本已变更，请刷新后重试")
-			writeFailedLog("版本冲突", msg, fmt.Sprintf("提交版本 v%d 已过期", inv.Version))
+			logId := writeFailedLog("版本冲突", msg, fmt.Sprintf("提交版本 v%d 已过期", inv.Version))
 			results = append(results, models.BatchResult{
-				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: msg,
+				InvoiceID:        id,
+				InvoiceNo:        inv.InvoiceNo,
+				Success:          false,
+				Message:          msg,
+				ExceptionLogID:   logId,
+				FailureType:      "版本冲突",
+				SubmittedVersion: requestVersion,
+				ServerVersion:    inv.Version,
 			})
 			continue
 		}
@@ -1293,6 +1349,7 @@ func BatchReview(c echo.Context) error {
 			tx.Rollback()
 			results = append(results, models.BatchResult{
 				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "记录处理日志失败",
+				FailureType: "系统错误",
 			})
 			continue
 		}
@@ -1300,6 +1357,7 @@ func BatchReview(c echo.Context) error {
 		if commitErr := tx.Commit(); commitErr != nil {
 			results = append(results, models.BatchResult{
 				InvoiceID: id, InvoiceNo: inv.InvoiceNo, Success: false, Message: "提交失败",
+				FailureType: "系统错误",
 			})
 		} else {
 			results = append(results, models.BatchResult{
