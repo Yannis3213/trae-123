@@ -13,7 +13,9 @@ class ApplicationDetail extends LitElement {
     activeTab: { type: String },
     showActionModal: { type: Boolean },
     currentAction: { type: String },
-    formData: { type: Object }
+    formData: { type: Object },
+    actionError: { type: Object },
+    actionLoading: { type: Boolean }
   }
 
   static styles = css`
@@ -237,6 +239,8 @@ class ApplicationDetail extends LitElement {
     this.currentAction = ''
     this.formData = {}
     this.noteContent = ''
+    this.actionError = null
+    this.actionLoading = false
   }
 
   firstUpdated() {
@@ -278,6 +282,7 @@ class ApplicationDetail extends LitElement {
   openActionModal(action) {
     this.currentAction = action
     this.formData = {}
+    this.actionError = null
     this.showActionModal = true
   }
 
@@ -285,6 +290,7 @@ class ApplicationDetail extends LitElement {
     this.showActionModal = false
     this.currentAction = ''
     this.formData = {}
+    this.actionError = null
   }
 
   updateForm(key, value) {
@@ -292,6 +298,8 @@ class ApplicationDetail extends LitElement {
   }
 
   async handleActionSubmit() {
+    this.actionLoading = true
+    this.actionError = null
     try {
       const version = this.application.version
       
@@ -303,7 +311,6 @@ class ApplicationDetail extends LitElement {
             evidence: this.formData.evidence,
             remark: this.formData.remark
           })
-          alert('过户资料提交成功')
           break
         case 'correction':
           await api.submitCorrection({
@@ -313,7 +320,6 @@ class ApplicationDetail extends LitElement {
             correction_content: this.formData.correction_content,
             remark: this.formData.remark
           })
-          alert('材料补正提交成功')
           break
         case 'completion':
           await api.submitCompletion({
@@ -323,7 +329,6 @@ class ApplicationDetail extends LitElement {
             transfer_certificate_no: this.formData.transfer_certificate_no,
             remark: this.formData.remark
           })
-          alert('办结回写成功')
           break
         case 'return':
           await api.returnApplication(this.applicationId, {
@@ -332,7 +337,6 @@ class ApplicationDetail extends LitElement {
             has_transfer_documents: this.formData.reset_transfer ? false : undefined,
             has_material_correction: this.formData.reset_correction ? false : undefined
           })
-          alert('退回成功')
           break
         case 'assign':
           await api.assignApplication(this.applicationId, {
@@ -340,14 +344,28 @@ class ApplicationDetail extends LitElement {
             version,
             handler_username: this.formData.handler_username
           })
-          alert('派发成功')
           break
       }
       
       this.closeActionModal()
       this.loadData()
     } catch (e) {
-      alert(e.message)
+      let parsedDetail = null
+      try {
+        parsedDetail = JSON.parse(e.message)
+      } catch {
+        parsedDetail = null
+      }
+      this.actionError = {
+        message: parsedDetail?.message || e.message,
+        exception_code: parsedDetail?.exception_code,
+        missing_items: parsedDetail?.missing_items,
+        current_version: parsedDetail?.current_version,
+        current_status: parsedDetail?.current_status
+      }
+      this.loadData()
+    } finally {
+      this.actionLoading = false
     }
   }
 
@@ -492,9 +510,35 @@ class ApplicationDetail extends LitElement {
           
           <div class="version-info">当前版本: v${this.application.version}</div>
           
+          ${this.actionError ? html`
+            <div class="alert-box alert-error" style="margin-top: 16px;">
+              <div><strong>操作失败:</strong> ${this.actionError.message}</div>
+              ${this.actionError.exception_code ? html`
+                <div style="margin-top: 4px; font-size: 13px;">
+                  <span style="background: #fff1f0; padding: 2px 8px; border-radius: 10px; color: #ff4d4f; font-size: 11px;">异常码: ${this.actionError.exception_code}</span>
+                </div>
+              ` : ''}
+              ${this.actionError.missing_items && this.actionError.missing_items.length > 0 ? html`
+                <div style="margin-top: 6px; font-size: 13px;">
+                  <strong style="color: #cf1322;">缺少前置模块:</strong>
+                  <ul style="margin: 4px 0 0 20px; padding: 0; color: #cf1322;">
+                    ${this.actionError.missing_items.map(m => html`<li>${m}</li>`)}
+                  </ul>
+                </div>
+              ` : ''}
+              ${this.actionError.current_version ? html`
+                <div style="margin-top: 4px; font-size: 12px; color: #888;">
+                  当前版本: v${this.actionError.current_version} | 状态: ${this.actionError.current_status || '-'}
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
           <div class="modal-actions">
             <button class="btn btn-secondary" @click="${this.closeActionModal}">取消</button>
-            <button class="btn btn-primary" @click="${this.handleActionSubmit}">确认提交</button>
+            <button class="btn btn-primary" @click="${this.handleActionSubmit}" ?disabled="${this.actionLoading}">
+              ${this.actionLoading ? '提交中...' : '确认提交'}
+            </button>
           </div>
         </div>
       </div>
@@ -530,7 +574,14 @@ class ApplicationDetail extends LitElement {
           
           ${app.exception_reason ? html`
             <div class="alert-box alert-warning">
-              ❗ 异常原因: ${app.exception_reason}
+              <div><strong>❗ 异常原因:</strong> ${app.exception_reason}</div>
+              ${app.exception_reason.includes('ERR_COMPLETE_001') || app.exception_reason.includes('ERR_BATCH_COMP_001') ? html`
+                <div style="margin-top: 6px; font-size: 13px;">
+                  <strong>说明:</strong> 该申请在办结回写环节因缺少前置模块被拦截，需先完成对应模块后再重试。
+                  ${!app.has_transfer_documents ? html`<span style="color: #cf1322; margin-left: 8px;">⚠ 缺少过户资料</span>` : ''}
+                  ${!app.has_material_correction ? html`<span style="color: #cf1322; margin-left: 8px;">⚠ 缺少材料补正</span>` : ''}
+                </div>
+              ` : ''}
             </div>
           ` : ''}
           

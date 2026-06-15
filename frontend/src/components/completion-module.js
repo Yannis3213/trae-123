@@ -417,10 +417,22 @@ class CompletionModule extends LitElement {
       }
       this.loadData()
     } catch (e) {
+      let parsedDetail = null
+      try {
+        parsedDetail = JSON.parse(e.message)
+      } catch {
+        parsedDetail = null
+      }
       this.singleResult = {
         success: false,
         application_no: this.currentApp?.application_no,
-        message: e.message
+        message: parsedDetail?.message || e.message,
+        detail: parsedDetail ? {
+          exception_code: parsedDetail.exception_code,
+          missing_items: parsedDetail.missing_items,
+          current_version: parsedDetail.current_version,
+          current_status: parsedDetail.current_status
+        } : null
       }
       this.loadData()
     } finally {
@@ -686,10 +698,28 @@ class CompletionModule extends LitElement {
                 <div class="result-box-title">
                   ${this.singleResult.success ? '✓ 办结成功' : '✗ 办结失败'}
                 </div>
-                ${this.singleResult.detail ? html`
+                ${this.singleResult.success && this.singleResult.detail ? html`
                   <div class="info-line">
                     新版本: v${this.singleResult.new_version} | 
                     新状态: <strong>${this.singleResult.new_status}</strong>
+                  </div>
+                ` : ''}
+                ${!this.singleResult.success && this.singleResult.detail ? html`
+                  <div style="margin-bottom: 8px;">
+                    ${this.singleResult.detail.exception_code ? html`
+                      <div style="margin-bottom: 4px;"><span class="error-tag">异常码: ${this.singleResult.detail.exception_code}</span></div>
+                    ` : ''}
+                    ${this.singleResult.detail.current_version ? html`
+                      <div class="info-line">当前版本: v${this.singleResult.detail.current_version} | 状态: ${this.singleResult.detail.current_status || '-'}</div>
+                    ` : ''}
+                    ${this.singleResult.detail.missing_items && this.singleResult.detail.missing_items.length > 0 ? html`
+                      <div style="margin-top: 6px;">
+                        <strong style="color: #cf1322;">缺少前置模块:</strong>
+                        <ul style="margin: 4px 0 0 20px; padding: 0; color: #cf1322; font-size: 13px;">
+                          ${this.singleResult.detail.missing_items.map(m => html`<li>${m}</li>`)}
+                        </ul>
+                      </div>
+                    ` : ''}
                   </div>
                 ` : ''}
                 <div>${this.singleResult.message}</div>

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 from typing import List, Optional
 import uuid
+import json
 import pandas as pd
 import io
 
@@ -89,6 +90,24 @@ def record_exception(
     )
     db.add(exc)
     return exc
+
+
+def record_audit_note(
+    db: Session,
+    application_id: int,
+    current_user: User,
+    note_type: str,
+    content: str
+) -> AuditNote:
+    note = AuditNote(
+        application_id=application_id,
+        operator_id=current_user.id,
+        operator_name=current_user.full_name or current_user.username,
+        note_type=note_type,
+        content=content
+    )
+    db.add(note)
+    return note
 
 
 @app.post("/api/auth/login", response_model=Token)
@@ -418,19 +437,42 @@ def submit_completion_writeback(
     submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
     if submission_issues:
         issue_msg = "; ".join(submission_issues)
+        old_version = application.version
         application.exception_reason = f"办结回写校验失败: {issue_msg}"
         application.updated_by = current_user.username
+        record_operation(
+            db, application.id, current_user,
+            action="办结回写校验失败",
+            module="办结回写",
+            from_status=application.status,
+            to_status=application.status,
+            version_before=old_version,
+            version_after=old_version,
+            remark=f"校验失败，缺少: {issue_msg}"
+        )
+        record_audit_note(
+            db, application.id, current_user,
+            note_type="异常",
+            content=f"办结回写校验失败: {issue_msg}，异常码 ERR_COMPLETE_001"
+        )
         for issue in submission_issues:
             record_exception(
                 db, application.id,
                 exception_type="办结回写校验失败",
                 exception_code="ERR_COMPLETE_001",
-                message=issue
+                message=issue,
+                detail=f"当前版本: v{old_version}, 缺少: {issue_msg}"
             )
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"办结回写缺记录，不能放行: {issue_msg}"
+            detail=json.dumps({
+                "message": f"办结回写缺记录，不能放行: {issue_msg}",
+                "exception_code": "ERR_COMPLETE_001",
+                "missing_items": submission_issues,
+                "current_version": old_version,
+                "current_status": application.status
+            }, ensure_ascii=False)
         )
 
     old_status = application.status
@@ -453,6 +495,11 @@ def submit_completion_writeback(
         version_after=application.version,
         remark=f"过户证书编号: {data.transfer_certificate_no}, 证据: {data.evidence}" +
                (f", 备注: {data.remark}" if data.remark else "")
+    )
+    record_audit_note(
+        db, application.id, current_user,
+        note_type="办结",
+        content=f"办结回写成功，申请已关闭。版本 v{old_version} → v{application.version}，过户证书: {data.transfer_certificate_no}"
     )
 
     db.commit()
@@ -967,15 +1014,31 @@ def batch_completion_writeback(
             submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
             if submission_issues:
                 issue_msg = "; ".join(submission_issues)
+                old_version = application.version
                 application.exception_reason = f"批量办结回写校验失败: {issue_msg}"
                 application.updated_by = current_user.username
+                record_operation(
+                    db, application.id, current_user,
+                    action="批量办结回写校验失败",
+                    module="办结回写",
+                    from_status=application.status,
+                    to_status=application.status,
+                    version_before=old_version,
+                    version_after=old_version,
+                    remark=f"批次 {batch_no}, 校验失败，缺少: {issue_msg}"
+                )
+                record_audit_note(
+                    db, application.id, current_user,
+                    note_type="异常",
+                    content=f"批量办结回写校验失败: {issue_msg}，批次 {batch_no}，异常码 ERR_BATCH_COMP_001"
+                )
                 record_exception(
                     db, application.id,
                     exception_type="批量办结回写校验失败",
                     exception_code="ERR_BATCH_COMP_001",
                     message=issue_msg,
                     batch_no=batch_no,
-                    detail=f"缺少: {issue_msg}"
+                    detail=f"缺少: {issue_msg}, 当前版本: v{old_version}"
                 )
                 db.flush()
                 results.append(BatchOperationResponseItem(
@@ -1013,6 +1076,11 @@ def batch_completion_writeback(
                 version_after=application.version,
                 remark=f"批次 {batch_no}, 过户证书: {transfer_cert}, 证据: {evidence}"
             )
+            record_audit_note(
+                db, application.id, current_user,
+                note_type="办结",
+                content=f"批量办结回写成功，批次 {batch_no}。版本 v{old_version} → v{application.version}，过户证书: {transfer_cert or '未提供'}"
+            )
 
             success_count += 1
             results.append(BatchOperationResponseItem(
@@ -1032,6 +1100,21 @@ def batch_completion_writeback(
                 if tmp_app:
                     tmp_app.exception_reason = e.detail
                     tmp_app.updated_by = current_user.username
+                    record_operation(
+                        db, tmp_app.id, current_user,
+                        action="批量办结回写异常",
+                        module="办结回写",
+                        from_status=tmp_app.status,
+                        to_status=tmp_app.status,
+                        version_before=tmp_app.version,
+                        version_after=tmp_app.version,
+                        remark=f"批次 {batch_no}, HTTP {e.status_code}: {e.detail}"
+                    )
+                    record_audit_note(
+                        db, tmp_app.id, current_user,
+                        note_type="异常",
+                        content=f"批量办结回写异常: {e.detail}，批次 {batch_no}，异常码 ERR_BATCH_COMP_{e.status_code}"
+                    )
                     record_exception(
                         db, tmp_app.id,
                         exception_type="批量办结回写异常",
@@ -1057,6 +1140,21 @@ def batch_completion_writeback(
                 if tmp_app:
                     tmp_app.exception_reason = f"系统异常: {str(e)}"
                     tmp_app.updated_by = current_user.username
+                    record_operation(
+                        db, tmp_app.id, current_user,
+                        action="批量办结回写系统异常",
+                        module="办结回写",
+                        from_status=tmp_app.status,
+                        to_status=tmp_app.status,
+                        version_before=tmp_app.version,
+                        version_after=tmp_app.version,
+                        remark=f"批次 {batch_no}, 系统异常: {str(e)}"
+                    )
+                    record_audit_note(
+                        db, tmp_app.id, current_user,
+                        note_type="异常",
+                        content=f"批量办结回写系统异常: {str(e)}，批次 {batch_no}"
+                    )
                     record_exception(
                         db, tmp_app.id,
                         exception_type="批量办结回写系统异常",

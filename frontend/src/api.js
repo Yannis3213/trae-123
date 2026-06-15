@@ -28,7 +28,17 @@ async function request(url, options = {}) {
   const data = await response.json().catch(() => ({}))
   
   if (!response.ok) {
-    throw new Error(data.detail || data.message || `请求失败: ${response.status}`)
+    let detail = data.detail || data.message || `请求失败: ${response.status}`
+    try {
+      const parsed = JSON.parse(detail)
+      if (parsed && typeof parsed === 'object') {
+        detail = parsed
+      }
+    } catch {}
+    if (typeof detail === 'object') {
+      throw new Error(JSON.stringify(detail))
+    }
+    throw new Error(detail)
   }
 
   return data
