@@ -4,42 +4,115 @@ const STATUS_FLOW = {
   draft: {
     allowedActions: ['submit'],
     nextStatuses: ['pending_dispatch'],
-    allowedRoles: ['registrar']
+    allowedRoles: ['registrar'],
+    requiredFields: [],
+    requireHandlerCheck: false
   },
   pending_dispatch: {
     allowedActions: ['dispatch', 'return_to_draft'],
     nextStatuses: ['processing', 'draft'],
-    allowedRoles: ['supervisor', 'manager']
+    allowedRoles: ['supervisor', 'manager'],
+    requiredFields: [],
+    requireHandlerCheck: true
   },
   processing: {
     allowedActions: ['submit_review', 'return_supplement', 'return_to_draft'],
     nextStatuses: ['pending_review', 'supplement_needed', 'draft'],
-    allowedRoles: ['supervisor']
+    allowedRoles: ['supervisor'],
+    requiredFields: [],
+    requireHandlerCheck: true
   },
   supplement_needed: {
     allowedActions: ['resubmit', 'return_to_draft'],
     nextStatuses: ['pending_dispatch', 'draft'],
-    allowedRoles: ['registrar']
+    allowedRoles: ['registrar'],
+    requiredFields: [],
+    requireHandlerCheck: true
   },
   pending_review: {
     allowedActions: ['approve', 'reject', 'return_supplement'],
     nextStatuses: ['completed', 'returned', 'supplement_needed'],
-    allowedRoles: ['manager']
+    allowedRoles: ['manager'],
+    requiredFields: [],
+    requireHandlerCheck: true
   },
   returned: {
     allowedActions: ['resubmit', 'return_to_draft'],
     nextStatuses: ['pending_review', 'draft'],
-    allowedRoles: ['supervisor']
+    allowedRoles: ['supervisor'],
+    requiredFields: [],
+    requireHandlerCheck: true
   },
   completed: {
     allowedActions: ['close', 'reopen'],
     nextStatuses: ['closed', 'pending_review'],
-    allowedRoles: ['manager']
+    allowedRoles: ['manager'],
+    requiredFields: [],
+    requireHandlerCheck: false
   },
   closed: {
     allowedActions: ['reopen'],
     nextStatuses: ['completed'],
-    allowedRoles: ['manager']
+    allowedRoles: ['manager'],
+    requiredFields: [],
+    requireHandlerCheck: false
+  }
+};
+
+const ACTION_CONFIG = {
+  submit: {
+    requireOpinion: false,
+    requireEvidence: false,
+    setSupervisor: true,
+    autoSetHandler: '李主管'
+  },
+  dispatch: {
+    requireOpinion: false,
+    requireEvidence: false,
+    setHandlerToCurrentUser: true
+  },
+  submit_review: {
+    requireOpinion: true,
+    requireEvidence: false,
+    requireReturnStatus: true,
+    setManager: true,
+    autoSetHandler: '王经理'
+  },
+  return_supplement: {
+    requireOpinion: true,
+    requireEvidence: true,
+    setExceptionReason: true
+  },
+  return_to_draft: {
+    requireOpinion: true,
+    requireEvidence: false,
+    clearHandler: true
+  },
+  approve: {
+    requireOpinion: false,
+    requireEvidence: false,
+    requireLossConfirmation: true,
+    clearHandler: true
+  },
+  reject: {
+    requireOpinion: true,
+    requireEvidence: true,
+    setExceptionReason: true,
+    autoSetHandler: 'supervisor'
+  },
+  resubmit: {
+    requireOpinion: false,
+    requireEvidence: false,
+    clearException: true
+  },
+  close: {
+    requireOpinion: false,
+    requireEvidence: false,
+    clearHandler: true
+  },
+  reopen: {
+    requireOpinion: true,
+    requireEvidence: false
   }
 };
 
@@ -59,29 +132,94 @@ function getNextStatus(fromStatus, action) {
   return flow.nextStatuses[actionIndex];
 }
 
-function validateStateTransition(orderId, action, userId, userRole, userName) {
+function validateStateTransition(orderId, action, userId, userRole, userName, requestVersion, opinion, evidence) {
   const order = db.prepare('SELECT * FROM equipment_orders WHERE id = ?').get(orderId);
   if (!order) {
-    return { valid: false, message: '单据不存在' };
+    return { valid: false, message: '单据不存在', code: 'NOT_FOUND' };
   }
 
   if (!canTransition(order.status, action, userRole)) {
     return { 
       valid: false, 
-      message: `当前状态「${order.status}」不允许执行操作「${action}」，或角色「${userRole}」无权限` 
+      message: `操作被拒绝：当前状态「${getStatusName(order.status)}」不允许执行「${getActionLabel(action)}」操作，或角色「${getRoleName(userRole)}」无权限`,
+      code: 'PERMISSION_DENIED'
     };
+  }
+
+  const flow = STATUS_FLOW[order.status];
+  if (flow.requireHandlerCheck && order.current_handler && order.current_handler !== userName) {
+    if (userRole === 'manager' && order.status === 'pending_review') {
+    } else if (userRole === 'supervisor' && order.status === 'pending_dispatch') {
+    } else {
+      return {
+        valid: false,
+        message: `操作被拒绝：当前单据处理人为「${order.current_handler}」，需由该处理人操作`,
+        code: 'HANDLER_MISMATCH'
+      };
+    }
+  }
+
+  if (requestVersion !== undefined && Number(requestVersion) !== order.version) {
+    return {
+      valid: false,
+      message: `版本冲突：当前版本为 v${order.version}，您提交的版本为 v${requestVersion}，请刷新页面后重试`,
+      code: 'VERSION_CONFLICT',
+      currentVersion: order.version
+    };
+  }
+
+  const actionConfig = ACTION_CONFIG[action];
+  if (actionConfig) {
+    if (actionConfig.requireOpinion && (!opinion || opinion.trim() === '')) {
+      return {
+        valid: false,
+        message: `操作「${getActionLabel(action)}」必须填写处理意见`,
+        code: 'OPINION_REQUIRED'
+      };
+    }
+
+    if (actionConfig.requireEvidence && (!evidence || evidence.length === 0)) {
+      if (!opinion || opinion.trim() === '') {
+        return {
+          valid: false,
+          message: `操作「${getActionLabel(action)}」必须上传证据材料或填写处理意见`,
+          code: 'EVIDENCE_REQUIRED'
+        };
+      }
+    }
+
+    if (actionConfig.requireReturnStatus) {
+      if (!order.return_status || order.return_status === '') {
+        return {
+          valid: false,
+          message: '请先填写归还验收信息（归还状态、验收结果）',
+          code: 'RETURN_STATUS_REQUIRED'
+        };
+      }
+    }
+
+    if (actionConfig.requireLossConfirmation && order.has_loss) {
+      if (!order.loss_confirmation || order.loss_confirmation !== 'confirmed') {
+        return {
+          valid: false,
+          message: '存在器材损耗，请先确认损耗信息',
+          code: 'LOSS_CONFIRMATION_REQUIRED'
+        };
+      }
+    }
   }
 
   const nextStatus = getNextStatus(order.status, action);
   if (!nextStatus) {
-    return { valid: false, message: '无效的状态转换' };
+    return { valid: false, message: '无效的状态转换', code: 'INVALID_TRANSITION' };
   }
 
   return {
     valid: true,
     order,
     nextStatus,
-    currentVersion: order.version
+    currentVersion: order.version,
+    actionConfig
   };
 }
 
@@ -118,12 +256,44 @@ function getRoleName(role) {
   return roleMap[role] || role;
 }
 
+function getActionLabel(action) {
+  const actionMap = {
+    submit: '提交审核',
+    dispatch: '派发处理',
+    submit_review: '提交复核',
+    return_supplement: '退回补正',
+    return_to_draft: '退回草稿',
+    approve: '复核通过',
+    reject: '复核驳回',
+    resubmit: '重新提交',
+    close: '关闭归档',
+    reopen: '重新打开'
+  };
+  return actionMap[action] || action;
+}
+
+function getAuditRemark(status) {
+  const auditMap = {
+    pending_dispatch: '待派发',
+    processing: '处理中',
+    pending_review: '待复核',
+    supplement_needed: '需补正',
+    returned: '已退回',
+    completed: '已完成',
+    closed: '已关闭'
+  };
+  return auditMap[status] || '';
+}
+
 module.exports = {
   STATUS_FLOW,
+  ACTION_CONFIG,
   canTransition,
   getNextStatus,
   validateStateTransition,
   getStatusName,
   getPriorityName,
-  getRoleName
+  getRoleName,
+  getActionLabel,
+  getAuditRemark
 };

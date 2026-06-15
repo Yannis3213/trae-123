@@ -1291,12 +1291,48 @@ export class OrderDetailComponent implements OnInit {
       return;
     }
 
+    const action = this.currentAction.action;
+    const needReturnData = ['submit_review', 'close'].includes(action);
+    const needLossData = ['approve', 'close'].includes(action);
+
+    let hasLoss = 0;
+    let lossAmount = 0;
+    
+    if (this.editItems && this.editItems.length > 0) {
+      this.editItems.forEach(item => {
+        if (item.is_damaged || item.return_condition === '损坏' || item.return_condition === '丢失') {
+          hasLoss = 1;
+          lossAmount += Number(item.loss_amount) || 0;
+        }
+      });
+    }
+
+    const extra: any = {};
+    
+    if (needReturnData) {
+      extra.return_status = this.editForm.return_status || this.order.return_status;
+      extra.acceptance_result = this.editForm.acceptance_result || this.order.acceptance_result;
+      extra.items = this.editItems;
+    }
+    
+    if (needLossData) {
+      extra.loss_confirmation = this.editForm.loss_confirmation || this.order.loss_confirmation;
+      extra.has_loss = hasLoss || this.order.has_loss;
+      extra.loss_amount = lossAmount || this.order.loss_amount;
+      extra.items = this.editItems;
+    }
+
+    if (['dispatch', 'submit_review'].includes(action)) {
+      extra.items = this.editItems;
+    }
+
     this.actionLoading = true;
     this.orderService.performAction(
       this.order.id, 
-      this.currentAction.action, 
+      action, 
       this.actionOpinion,
-      this.order.version
+      this.order.version,
+      Object.keys(extra).length > 0 ? extra : undefined
     ).subscribe({
       next: (res) => {
         this.actionLoading = false;
@@ -1313,7 +1349,7 @@ export class OrderDetailComponent implements OnInit {
         const status = err.status;
         const message = err.error?.message || '操作失败';
         if (status === 409) {
-          alert('版本冲突：' + message + '\\n请刷新页面后重试');
+          alert('版本冲突：' + message + '\n请刷新页面后重试');
         } else {
           alert(message);
         }

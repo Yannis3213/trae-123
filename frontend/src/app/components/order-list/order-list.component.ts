@@ -232,7 +232,7 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
         </div>
       </div>
 
-      <div class="modal-overlay" *ngIf="showBatchResult" (click)="showBatchResult = false">
+      <div class="modal-overlay" *ngIf="showBatchResult" (click)="closeBatchResult()">
         <div class="modal modal-large" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>批量操作结果</h3>
@@ -242,16 +242,46 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
             <div class="result-summary">
               <span>成功：{{ batchResult?.successCount || 0 }} 条</span>
               <span>失败：{{ batchResult?.failCount || 0 }} 条</span>
+              <button 
+                *ngIf="getFailedIds().length > 0"
+                class="btn btn-small btn-warning"
+                (click)="retryFailed()"
+              >
+                重试失败项 ({{ getFailedIds().length }})
+              </button>
+            </div>
+            <div class="result-filters">
+              <button 
+                class="filter-btn" 
+                [class.active]="resultFilter === 'all'"
+                (click)="resultFilter = 'all'"
+              >全部</button>
+              <button 
+                class="filter-btn" 
+                [class.active]="resultFilter === 'success'"
+                (click)="resultFilter = 'success'"
+              >成功</button>
+              <button 
+                class="filter-btn" 
+                [class.active]="resultFilter === 'fail'"
+                (click)="resultFilter = 'fail'"
+              >失败</button>
             </div>
             <div class="result-list">
               <div 
-                *ngFor="let item of batchResult?.results" 
+                *ngFor="let item of getFilteredResults()" 
                 class="result-item"
                 [ngClass]="item.success ? 'success' : 'fail'"
               >
                 <span class="result-order">{{ item.orderNo || ('单据#' + item.id) }}</span>
                 <span class="result-status">{{ item.success ? '✓ 成功' : '✗ 失败' }}</span>
                 <span class="result-message">{{ item.message }}</span>
+                <span *ngIf="item.errorCode" class="result-code">{{ item.errorCode }}</span>
+                <button 
+                  *ngIf="!item.success && item.id"
+                  class="link-btn"
+                  (click)="goToDetail(item.id)"
+                >去处理</button>
               </div>
             </div>
           </div>
@@ -558,6 +588,33 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
       gap: 24px;
       margin-bottom: 16px;
       font-size: 14px;
+      align-items: center;
+    }
+    .result-summary .btn {
+      margin-left: auto;
+    }
+    .result-filters {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .filter-btn {
+      padding: 6px 14px;
+      border: 1px solid #d9d9d9;
+      background: #fff;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: all 0.2s;
+    }
+    .filter-btn:hover {
+      border-color: #1890ff;
+      color: #1890ff;
+    }
+    .filter-btn.active {
+      background: #1890ff;
+      border-color: #1890ff;
+      color: #fff;
     }
     .result-list {
       max-height: 300px;
@@ -593,6 +650,14 @@ import { EquipmentOrder, OrderQueryParams } from '../../models';
       font-size: 12px;
       color: #666;
     }
+    .result-code {
+      font-size: 11px;
+      padding: 2px 6px;
+      background: #f5f5f5;
+      border-radius: 3px;
+      color: #999;
+      font-family: monospace;
+    }
   `]
 })
 export class OrderListComponent implements OnInit {
@@ -609,6 +674,7 @@ export class OrderListComponent implements OnInit {
   showBatchOpinion = false;
   batchOpinion = '';
   batchResult: any = null;
+  resultFilter: 'all' | 'success' | 'fail' = 'all';
   statusStats: any = {};
   overdueCount = 0;
   showCreateBtn = true;
@@ -786,6 +852,36 @@ export class OrderListComponent implements OnInit {
     this.showBatchOpinion = false;
     this.batchOpinion = '';
     this.batchResult = null;
+    this.resultFilter = 'all';
+  }
+
+  getFilteredResults(): any[] {
+    if (!this.batchResult?.results) return [];
+    if (this.resultFilter === 'all') return this.batchResult.results;
+    return this.batchResult.results.filter((r: any) => 
+      this.resultFilter === 'success' ? r.success : !r.success
+    );
+  }
+
+  getFailedIds(): number[] {
+    if (!this.batchResult?.results) return [];
+    return this.batchResult.results
+      .filter((r: any) => !r.success && r.id)
+      .map((r: any) => r.id);
+  }
+
+  retryFailed() {
+    const failedIds = this.getFailedIds();
+    if (failedIds.length === 0) return;
+    
+    this.selectedIds = failedIds;
+    this.showBatchResult = false;
+    this.showBatchModal = true;
+  }
+
+  goToDetail(id: number) {
+    this.showBatchResult = false;
+    this.router.navigate(['/orders', id]);
   }
 
   getPriorityName(priority: string): string {

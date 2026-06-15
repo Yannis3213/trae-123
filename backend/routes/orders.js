@@ -392,66 +392,71 @@ router.put('/:id', authMiddleware, async (ctx) => {
 router.post('/:id/action', authMiddleware, async (ctx) => {
   const { id } = ctx.params;
   const user = ctx.state.user;
-  const { action, opinion, version, evidence } = ctx.request.body;
+  const { action, opinion, version, evidence, return_status, acceptance_result, loss_confirmation, has_loss, loss_amount, items } = ctx.request.body;
 
-  const validation = validateStateTransition(id, action, user.id, user.role, user.realName);
+  const validation = validateStateTransition(
+    id, action, user.id, user.role, user.realName, 
+    version, opinion, evidence
+  );
   
   if (!validation.valid) {
-    ctx.status = 400;
-    ctx.body = { code: 400, message: validation.message };
-    return;
-  }
-
-  const order = validation.order;
-
-  if (version !== undefined && Number(version) !== order.version) {
-    addExceptionLog(id, order.order_no, 'version_conflict', 'E003', 
-      `版本冲突：当前版本${order.version}，提交版本${version}`, 
-      user.realName, user.role, 'version_check');
-    
-    ctx.status = 409;
+    const codeMap = {
+      'NOT_FOUND': 404,
+      'PERMISSION_DENIED': 403,
+      'HANDLER_MISMATCH': 403,
+      'VERSION_CONFLICT': 409,
+      'OPINION_REQUIRED': 400,
+      'EVIDENCE_REQUIRED': 400,
+      'RETURN_STATUS_REQUIRED': 400,
+      'LOSS_CONFIRMATION_REQUIRED': 400,
+      'INVALID_TRANSITION': 400
+    };
+    ctx.status = codeMap[validation.code] || 400;
     ctx.body = { 
-      code: 409, 
-      message: '版本冲突，请刷新页面后重试',
-      currentVersion: order.version
+      code: ctx.status, 
+      message: validation.message,
+      errorCode: validation.code,
+      currentVersion: validation.currentVersion
     };
     return;
   }
 
-  const requiredEvidenceActions = ['return_supplement', 'reject'];
-  if (requiredEvidenceActions.includes(action) && (!evidence || evidence.length === 0)) {
-    if (!opinion || opinion.trim() === '') {
-      ctx.status = 400;
-      ctx.body = { code: 400, message: '退回或驳回操作必须填写处理意见' };
-      return;
-    }
-  }
-
-  const nextStatus = getNextStatus(order.status, action);
-  const newVersion = order.version + 1;
+  const order = validation.order;
+  const actionConfig = validation.actionConfig;
+  const nextStatus = validation.nextStatus;
+  const newVersion = validation.currentVersion + 1;
 
   let currentHandler = null;
   let supervisor = order.supervisor;
   let manager = order.manager;
   let exceptionReason = order.exception_reason;
 
-  if (action === 'submit' || action === 'resubmit') {
-    currentHandler = '李主管';
-    supervisor = supervisor || '李主管';
-  } else if (action === 'dispatch') {
-    currentHandler = user.realName;
-    supervisor = user.realName;
-  } else if (action === 'submit_review') {
-    currentHandler = '王经理';
-    manager = manager || '王经理';
-  } else if (action === 'return_supplement') {
-    currentHandler = order.registrar;
-    exceptionReason = opinion || '需要补充材料';
-  } else if (action === 'approve' || action === 'close') {
-    currentHandler = null;
-  } else if (action === 'reject') {
-    currentHandler = order.supervisor;
-    exceptionReason = opinion || '复核不通过';
+  if (actionConfig) {
+    if (actionConfig.autoSetHandler) {
+      if (actionConfig.autoSetHandler === 'supervisor') {
+        currentHandler = order.supervisor;
+      } else {
+        currentHandler = actionConfig.autoSetHandler;
+      }
+    }
+    if (actionConfig.setHandlerToCurrentUser) {
+      currentHandler = user.realName;
+    }
+    if (actionConfig.setSupervisor) {
+      supervisor = supervisor || '李主管';
+    }
+    if (actionConfig.setManager) {
+      manager = manager || '王经理';
+    }
+    if (actionConfig.clearHandler) {
+      currentHandler = null;
+    }
+    if (actionConfig.setExceptionReason && opinion) {
+      exceptionReason = opinion;
+    }
+    if (actionConfig.clearException) {
+      exceptionReason = '';
+    }
   }
 
   const updateFields = [
@@ -471,12 +476,32 @@ router.post('/:id/action', authMiddleware, async (ctx) => {
     updateFields.push('manager = ?');
     updateValues.push(manager);
   }
-  if (exceptionReason) {
+  if (exceptionReason !== undefined) {
     updateFields.push('exception_reason = ?');
-    updateValues.push(exceptionReason);
+    updateValues.push(exceptionReason || '');
   }
 
-  if (action === 'submit_review' && opinion) {
+  if (return_status !== undefined) {
+    updateFields.push('return_status = ?');
+    updateValues.push(return_status);
+  }
+  if (acceptance_result !== undefined) {
+    updateFields.push('acceptance_result = ?');
+    updateValues.push(acceptance_result);
+  }
+  if (has_loss !== undefined) {
+    updateFields.push('has_loss = ?');
+    updateValues.push(has_loss);
+  }
+  if (loss_amount !== undefined) {
+    updateFields.push('loss_amount = ?');
+    updateValues.push(loss_amount);
+  }
+  if (loss_confirmation !== undefined) {
+    updateFields.push('loss_confirmation = ?');
+    updateValues.push(loss_confirmation);
+  }
+  if (opinion) {
     updateFields.push('handling_opinion = ?');
     updateValues.push(opinion);
   }
@@ -485,6 +510,57 @@ router.post('/:id/action', authMiddleware, async (ctx) => {
 
   const sql = `UPDATE equipment_orders SET ${updateFields.join(', ')} WHERE id = ?`;
   db.prepare(sql).run(...updateValues);
+
+  if (items && items.length > 0) {
+    db.prepare('DELETE FROM equipment_items WHERE order_id = ?').run(id);
+    
+    const insertItem = db.prepare(`
+      INSERT INTO equipment_items 
+      (order_id, order_no, equipment_name, equipment_code, specification, quantity, unit, unit_price, total_price, borrow_condition, return_condition, is_damaged, damage_description, loss_amount, remark, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    `);
+
+    let totalQty = 0;
+    let totalValue = 0;
+    let totalLoss = 0;
+    let hasDamage = 0;
+
+    items.forEach(item => {
+      const unitPrice = Number(item.unit_price) || 0;
+      const qty = Number(item.quantity) || 0;
+      const totalPrice = unitPrice * qty;
+      const lossAmt = Number(item.loss_amount) || 0;
+      
+      insertItem.run(
+        id,
+        order.order_no,
+        item.equipment_name,
+        item.equipment_code || '',
+        item.specification || '',
+        qty,
+        item.unit || '',
+        unitPrice,
+        totalPrice,
+        item.borrow_condition || '',
+        item.return_condition || '',
+        item.is_damaged || 0,
+        item.damage_description || '',
+        lossAmt,
+        item.remark || ''
+      );
+      
+      totalQty += qty;
+      totalValue += totalPrice;
+      if (lossAmt > 0) totalLoss += lossAmt;
+      if (item.is_damaged) hasDamage = 1;
+    });
+
+    db.prepare(`
+      UPDATE equipment_orders 
+      SET equipment_count = ?, total_value = ?, has_loss = ?, loss_amount = ?
+      WHERE id = ?
+    `).run(totalQty, totalValue, hasDamage, totalLoss, id);
+  }
 
   addProcessingRecord(
     id, order.order_no, 
@@ -495,22 +571,16 @@ router.post('/:id/action', authMiddleware, async (ctx) => {
     newVersion
   );
 
-  let auditRemark = '';
-  if (action === 'submit') auditRemark = '待派发';
-  else if (action === 'dispatch') auditRemark = '处理中';
-  else if (action === 'submit_review') auditRemark = '待复核';
-  else if (action === 'approve') auditRemark = '已完成';
-  else if (action === 'close') auditRemark = '已关闭';
-  else if (action === 'return_supplement') auditRemark = '需补正';
-  else if (action === 'reject') auditRemark = '已退回';
-
+  const auditRemark = getAuditRemark(nextStatus);
   const oldAudit = order.audit_remark || '';
-  const newAudit = oldAudit ? `${oldAudit} → ${auditRemark}` : auditRemark;
+  const newAudit = oldAudit && auditRemark ? `${oldAudit} → ${auditRemark}` : (auditRemark || oldAudit);
   
-  db.prepare('UPDATE equipment_orders SET audit_remark = ? WHERE id = ?')
-    .run(newAudit, id);
+  if (newAudit && newAudit !== oldAudit) {
+    db.prepare('UPDATE equipment_orders SET audit_remark = ? WHERE id = ?')
+      .run(newAudit, id);
+  }
 
-  addAuditLog(id, order.order_no, getActionLabel(action), user.realName, user.role, auditRemark);
+  addAuditLog(id, order.order_no, getActionLabel(action), user.realName, user.role, auditRemark || getActionLabel(action));
 
   if (action === 'return_supplement' || action === 'reject') {
     addExceptionLog(
@@ -523,14 +593,22 @@ router.post('/:id/action', authMiddleware, async (ctx) => {
     );
   }
 
+  if (validation.code === 'VERSION_CONFLICT') {
+    addExceptionLog(id, order.order_no, 'version_conflict', 'E003', 
+      `版本冲突：当前版本v${order.version}，提交版本v${version}`, 
+      user.realName, user.role, 'version_check');
+  }
+
   ctx.body = {
     code: 200,
     message: '操作成功',
     data: {
       id,
+      order_no: order.order_no,
       status: nextStatus,
       statusName: getStatusName(nextStatus),
-      version: newVersion
+      version: newVersion,
+      audit_remark: newAudit
     }
   };
 });
@@ -551,55 +629,98 @@ router.post('/batch/action', authMiddleware, async (ctx) => {
 
   for (const id of ids) {
     try {
-      const order = db.prepare('SELECT * FROM equipment_orders WHERE id = ?').get(id);
-      
-      if (!order) {
-        results.push({ id, success: false, message: '单据不存在' });
-        failCount++;
-        continue;
-      }
-
-      const validation = validateStateTransition(id, action, user.id, user.role, user.realName);
+      const validation = validateStateTransition(
+        id, action, user.id, user.role, user.realName,
+        undefined, opinion, undefined
+      );
       
       if (!validation.valid) {
+        const order = validation.order;
         results.push({ 
           id, 
-          orderNo: order.order_no,
+          orderNo: order?.order_no,
           success: false, 
-          message: validation.message 
+          message: validation.message,
+          errorCode: validation.code
         });
         failCount++;
         continue;
       }
 
-      const nextStatus = getNextStatus(order.status, action);
-      const newVersion = order.version + 1;
+      const order = validation.order;
+      const actionConfig = validation.actionConfig;
+      const nextStatus = validation.nextStatus;
+      const newVersion = validation.currentVersion + 1;
 
       let currentHandler = null;
       let supervisor = order.supervisor;
       let manager = order.manager;
+      let exceptionReason = order.exception_reason;
 
-      if (action === 'submit' || action === 'resubmit') {
-        currentHandler = '李主管';
-        supervisor = supervisor || '李主管';
-      } else if (action === 'dispatch') {
-        currentHandler = user.realName;
-        supervisor = user.realName;
-      } else if (action === 'submit_review') {
-        currentHandler = '王经理';
-        manager = manager || '王经理';
+      if (actionConfig) {
+        if (actionConfig.autoSetHandler) {
+          if (actionConfig.autoSetHandler === 'supervisor') {
+            currentHandler = order.supervisor;
+          } else {
+            currentHandler = actionConfig.autoSetHandler;
+          }
+        }
+        if (actionConfig.setHandlerToCurrentUser) {
+          currentHandler = user.realName;
+        }
+        if (actionConfig.setSupervisor) {
+          supervisor = supervisor || '李主管';
+        }
+        if (actionConfig.setManager) {
+          manager = manager || '王经理';
+        }
+        if (actionConfig.clearHandler) {
+          currentHandler = null;
+        }
+        if (actionConfig.setExceptionReason && opinion) {
+          exceptionReason = opinion;
+        }
+        if (actionConfig.clearException) {
+          exceptionReason = '';
+        }
       }
+
+      const updateFields = [
+        'status = ?',
+        'version = ?',
+        'current_handler = ?',
+        'supervisor = ?',
+        'manager = ?',
+        'exception_reason = ?',
+        'handling_opinion = ?',
+        'updated_at = datetime("now", "localtime")',
+        'updated_by = ?'
+      ];
+      const updateValues = [
+        nextStatus, newVersion, currentHandler,
+        supervisor || null, manager || null,
+        exceptionReason || '', opinion || '',
+        user.realName, id
+      ];
 
       db.prepare(`
         UPDATE equipment_orders 
-        SET status = ?, version = ?, current_handler = ?, supervisor = ?, manager = ?,
-            updated_at = datetime("now", "localtime"), updated_by = ?
+        SET ${updateFields.join(', ')}
         WHERE id = ?
-      `).run(nextStatus, newVersion, currentHandler, supervisor, manager, user.realName, id);
+      `).run(...updateValues);
+
+      const auditRemark = getAuditRemark(nextStatus);
+      const oldAudit = order.audit_remark || '';
+      const newAudit = oldAudit && auditRemark ? `${oldAudit} → ${auditRemark}` : (auditRemark || oldAudit);
+      
+      if (newAudit && newAudit !== oldAudit) {
+        db.prepare('UPDATE equipment_orders SET audit_remark = ? WHERE id = ?')
+          .run(newAudit, id);
+      }
 
       addProcessingRecord(
         id, order.order_no,
-        getActionLabel(action),
+        `批量${getActionLabel(action)}`,
         order.status, nextStatus,
         user.realName, user.role,
         opinion || '批量操作',
@@ -608,18 +729,35 @@ router.post('/batch/action', authMiddleware, async (ctx) => {
 
       addAuditLog(id, order.order_no, `批量${getActionLabel(action)}`, user.realName, user.role, '批量操作');
 
+      if (action === 'return_supplement' || action === 'reject') {
+        addExceptionLog(
+          id, order.order_no,
+          action === 'return_supplement' ? 'supplement_needed' : 'review_rejected',
+          action === 'return_supplement' ? 'E001' : 'E004',
+          opinion || `批量${getActionLabel(action)}`,
+          user.realName, user.role,
+          'batch_handling'
+        );
+      }
+
       results.push({
         id,
         orderNo: order.order_no,
         success: true,
         message: '操作成功',
         status: nextStatus,
-        statusName: getStatusName(nextStatus)
+        statusName: getStatusName(nextStatus),
+        version: newVersion
       });
       successCount++;
 
     } catch (err) {
-      results.push({ id, success: false, message: err.message });
+      results.push({ 
+        id, 
+        success: false, 
+        message: err.message || '系统错误',
+        errorCode: 'SYSTEM_ERROR'
+      });
       failCount++;
     }
   }

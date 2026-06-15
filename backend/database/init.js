@@ -131,6 +131,7 @@ function initDatabase() {
       old_value TEXT,
       new_value TEXT,
       audit_remark TEXT,
+      batch_no TEXT,
       operation_time TEXT DEFAULT (datetime('now', 'localtime')),
       ip_address TEXT,
       user_agent TEXT
@@ -147,6 +148,8 @@ function initDatabase() {
       operator TEXT,
       operator_role TEXT,
       evidence_type TEXT,
+      evidence_content TEXT,
+      batch_no TEXT,
       created_at TEXT DEFAULT (datetime('now', 'localtime')),
       resolved INTEGER DEFAULT 0,
       resolved_at TEXT,

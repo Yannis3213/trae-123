@@ -73,7 +73,7 @@ router.get('/batches/:batchNo/orders', authMiddleware, async (ctx) => {
 
 router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), async (ctx) => {
   const user = ctx.state.user;
-  const { orders, source = 'offline_import', batchRemark = '' } = ctx.request.body;
+  const { orders, source = 'offline_import', batchRemark = '', allowOverwrite = false } = ctx.request.body;
 
   if (!orders || !Array.isArray(orders) || orders.length === 0) {
     ctx.status = 400;
@@ -108,85 +108,138 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const addException = (orderId, orderNo, type, code, message, evidence) => {
+    db.prepare(`
+      INSERT INTO exception_logs 
+      (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type, evidence_content, batch_no)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(orderId || null, orderNo || '', type, code, message, user.realName, user.role, evidence, null, batchNo);
+  };
+
   for (let i = 0; i < orders.length; i++) {
     const orderData = orders[i];
+    const rowNo = i + 1;
     
     try {
       if (!orderData.title || !orderData.applicant || !orderData.venue || !orderData.borrow_date) {
-        results.push({ index: i, success: false, message: '必填项缺失' });
+        addException(null, orderData.order_no || `ROW${rowNo}`, 'validation_error', 'E003', 
+          `第${rowNo}行：必填项缺失（标题/申请人/场馆/借用日期）`, 'import_validation');
+        results.push({ 
+          index: i, 
+          rowNo,
+          success: false, 
+          message: '必填项缺失',
+          errorCode: 'E003',
+          errorType: 'validation_error'
+        });
         failCount++;
         continue;
       }
 
       if (orderData.offline_ledger_no) {
-        const existing = db.prepare(`
-          SELECT * FROM equipment_orders 
-          WHERE offline_ledger_no = ? AND source = 'offline_import'
-        `).get(orderData.offline_ledger_no);
-
-        if (existing) {
-          const exception = {
-            order_id: existing.id,
-            order_no: existing.order_no,
-            exception_type: 'duplicate_import',
-            exception_code: 'E005',
-            exception_message: `离线台账编号重复：${orderData.offline_ledger_no}`,
-            operator: user.realName,
-            operator_role: user.role,
-            evidence_type: 'duplicate_check'
-          };
-          db.prepare(`
-            INSERT INTO exception_logs 
-            (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type)
-            VALUES (@order_id, @order_no, @exception_type, @exception_code, @exception_message, @operator, @operator_role, @evidence_type)
-          `).run(exception);
-
-          results.push({ 
-            index: i, 
-            success: false, 
-            message: '离线台账编号重复，已存在相同记录',
-            offlineLedgerNo: orderData.offline_ledger_no
-          });
-          failCount++;
-          continue;
-        }
-      }
-
-      if (orderData.offline_ledger_no) {
-        const conflictCheck = db.prepare(`
+        const existingAll = db.prepare(`
           SELECT * FROM equipment_orders 
           WHERE offline_ledger_no = ?
-        `).get(orderData.offline_ledger_no);
+        `).all(orderData.offline_ledger_no);
 
-        if (conflictCheck && conflictCheck.source === 'manual_create') {
-          const exception = {
-            order_id: conflictCheck.id,
-            order_no: conflictCheck.order_no,
-            exception_type: 'online_offline_conflict',
-            exception_code: 'E002',
-            exception_message: `线上线下数据冲突：台账${orderData.offline_ledger_no}`,
-            operator: user.realName,
-            operator_role: user.role,
-            evidence_type: 'conflict_report'
-          };
-          db.prepare(`
-            INSERT INTO exception_logs 
-            (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type)
-            VALUES (@order_id, @order_no, @exception_type, @exception_code, @exception_message, @operator, @operator_role, @evidence_type)
-          `).run(exception);
+        if (existingAll.length > 0) {
+          const existingSameSource = existingAll.filter(e => e.source === source);
+          const existingDiffSource = existingAll.filter(e => e.source !== source);
 
+          if (existingSameSource.length > 0) {
+            const existing = existingSameSource[0];
+            addException(existing.id, existing.order_no, 'duplicate_import', 'E005', 
+              `第${rowNo}行：重复回填，离线台账${orderData.offline_ledger_no}已通过${source === 'offline_import' ? '离线导入' : '线上录入'}创建`, 
+              'duplicate_check');
+            results.push({ 
+              index: i, 
+              rowNo,
+              success: false, 
+              message: `离线台账编号重复，已存在相同来源记录（单据号：${existing.order_no}）`,
+              offlineLedgerNo: orderData.offline_ledger_no,
+              existingOrderNo: existing.order_no,
+              errorCode: 'E005',
+              errorType: 'duplicate_import'
+            });
+            failCount++;
+            continue;
+          }
+
+          if (existingDiffSource.length > 0) {
+            const existing = existingDiffSource[0];
+            addException(existing.id, existing.order_no, 'online_offline_conflict', 'E002', 
+              `第${rowNo}行：线上线下冲突，台账${orderData.offline_ledger_no}已通过${existing.source === 'manual_create' ? '线上手工' : '其他渠道'}创建，来源：${existing.source}`, 
+              'conflict_report');
+            results.push({ 
+              index: i, 
+              rowNo,
+              success: false, 
+              message: `线上线下数据冲突，已存在不同来源记录（单据号：${existing.order_no}，来源：${existing.source}）`,
+              offlineLedgerNo: orderData.offline_ledger_no,
+              existingOrderNo: existing.order_no,
+              existingSource: existing.source,
+              errorCode: 'E002',
+              errorType: 'online_offline_conflict'
+            });
+            failCount++;
+            continue;
+          }
+        }
+      }
+
+      if (orderData.order_no) {
+        const existingOrder = db.prepare(`
+          SELECT * FROM equipment_orders 
+          WHERE order_no = ?
+        `).get(orderData.order_no);
+
+        if (existingOrder) {
+          if (!allowOverwrite) {
+            addException(existingOrder.id, existingOrder.order_no, 'overwrite_blocked', 'E006', 
+              `第${rowNo}行：覆盖请求被拦截，单据号${orderData.order_no}已存在，如需覆盖请勾选"允许覆盖"`, 
+              'overwrite_protection');
+            results.push({ 
+              index: i, 
+              rowNo,
+              success: false, 
+              message: `覆盖请求被拦截，单据号已存在（单据号：${existingOrder.order_no}），如需覆盖请启用覆盖选项`,
+              existingOrderNo: existingOrder.order_no,
+              errorCode: 'E006',
+              errorType: 'overwrite_blocked'
+            });
+            failCount++;
+            continue;
+          } else {
+            db.prepare('DELETE FROM equipment_orders WHERE id = ?').run(existingOrder.id);
+            db.prepare('DELETE FROM equipment_items WHERE order_id = ?').run(existingOrder.id);
+            db.prepare('DELETE FROM processing_records WHERE order_id = ?').run(existingOrder.id);
+            db.prepare('DELETE FROM attachments WHERE order_id = ?').run(existingOrder.id);
+            addException(existingOrder.id, existingOrder.order_no, 'overwrite_performed', 'E007', 
+              `第${rowNo}行：已覆盖原有单据${existingOrder.order_no}`, 
+              'overwrite_execution');
+          }
+        }
+      }
+
+      if (orderData.borrow_date && orderData.return_date) {
+        if (dayjs(orderData.return_date).isBefore(orderData.borrow_date)) {
+          addException(null, orderData.order_no || `ROW${rowNo}`, 'validation_error', 'E003', 
+            `第${rowNo}行：归还日期不能早于借用日期`, 
+            'date_validation');
           results.push({ 
             index: i, 
+            rowNo,
             success: false, 
-            message: '线上线下数据冲突，已记录异常',
-            offlineLedgerNo: orderData.offline_ledger_no
+            message: '归还日期不能早于借用日期',
+            errorCode: 'E003',
+            errorType: 'date_validation'
           });
           failCount++;
           continue;
         }
       }
 
-      const orderNo = 'EQ' + dayjs().format('YYYYMMDD') + Math.floor(Math.random() * 10000).toString().padStart(4, '0') + i;
+      const orderNo = orderData.order_no || 'EQ' + dayjs().format('YYYYMMDD') + Math.floor(Math.random() * 10000).toString().padStart(4, '0') + i;
 
       const result = insertOrder.run(
         orderNo,
@@ -216,9 +269,17 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
       let totalQty = 0;
       let totalValue = 0;
+      let itemIndex = 0;
 
       if (orderData.items && orderData.items.length > 0) {
-        orderData.items.forEach(item => {
+        for (const item of orderData.items) {
+          itemIndex++;
+          if (!item.equipment_name || !item.quantity) {
+            addException(orderId, orderNo, 'validation_error', 'E003', 
+              `第${rowNo}行第${itemIndex}条器材：器材名称或数量缺失`, 
+              'item_validation');
+          }
+          
           const unitPrice = Number(item.unit_price) || 0;
           const qty = Number(item.quantity) || 0;
           const totalPrice = unitPrice * qty;
@@ -239,7 +300,7 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
           
           totalQty += qty;
           totalValue += totalPrice;
-        });
+        }
 
         db.prepare('UPDATE equipment_orders SET equipment_count = ?, total_value = ? WHERE id = ?')
           .run(totalQty, totalValue, orderId);
@@ -247,20 +308,39 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
       db.prepare(`
         INSERT INTO audit_logs 
-        (order_id, order_no, action, operator, operator_role, audit_remark)
-        VALUES (?, ?, '批量导入', ?, 'registrar', '导入创建')
+        (order_id, order_no, action, operator, operator_role, audit_remark, batch_no)
+        VALUES (?, ?, '批量导入', ?, 'registrar', '导入创建', ?)
+      `).run(orderId, orderNo, user.realName, batchNo);
+
+      db.prepare(`
+        INSERT INTO processing_records 
+        (order_id, order_no, action, from_status, to_status, operator, operator_role, opinion, version)
+        VALUES (?, ?, '创建单据', NULL, 'draft', ?, 'registrar', '批量导入', 1)
       `).run(orderId, orderNo, user.realName);
 
       results.push({
         index: i,
+        rowNo,
         success: true,
         orderNo,
-        message: '导入成功'
+        orderId,
+        message: '导入成功',
+        offlineLedgerNo: orderData.offline_ledger_no
       });
       successCount++;
 
     } catch (err) {
-      results.push({ index: i, success: false, message: err.message });
+      addException(null, orderData?.order_no || `ROW${rowNo}`, 'system_error', 'E999', 
+        `第${rowNo}行：${err.message}`, 
+        'exception');
+      results.push({ 
+        index: i, 
+        rowNo,
+        success: false, 
+        message: err.message || '系统错误',
+        errorCode: 'E999',
+        errorType: 'system_error'
+      });
       failCount++;
     }
   }

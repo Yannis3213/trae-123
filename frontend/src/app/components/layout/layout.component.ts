@@ -123,7 +123,7 @@ import { AuditService } from '../../services/audit.service';
               <span class="user-avatar">{{ currentUser?.realName?.charAt(0) }}</span>
               <div class="user-detail">
                 <span class="user-name">{{ currentUser?.realName }}</span>
-                <span class="user-role">{{ currentUser?.roleName }}</span>
+                <span class="user-role">{{ getRoleName(currentUser?.role) }}</span>
               </div>
             </div>
             <button class="logout-btn" (click)="logout()">退出</button>
@@ -379,7 +379,7 @@ export class LayoutComponent implements OnInit {
         const data = res.data;
         this.stats = {
           draftCount: data.statusStats?.draft?.count || 0,
-          processingCount: data.statusStats?.processing?.count || 0 + (data.statusStats?.pending_dispatch?.count || 0),
+          processingCount: (data.statusStats?.processing?.count || 0) + (data.statusStats?.pending_dispatch?.count || 0),
           reviewCount: data.statusStats?.pending_review?.count || 0
         };
         this.myTaskCount = data.myTaskCount || 0;
@@ -393,6 +393,15 @@ export class LayoutComponent implements OnInit {
     });
   }
 
+  getRoleName(role: string): string {
+    const roleMap: Record<string, string> = {
+      registrar: '场馆前台（登记员）',
+      supervisor: '运营主管（审核主管）',
+      manager: '场馆经理（复核负责人）'
+    };
+    return roleMap[role] || role;
+  }
+
   onRoleChange(event: Event) {
     const target = event.target as HTMLSelectElement;
     const role = target.value;
@@ -404,13 +413,29 @@ export class LayoutComponent implements OnInit {
           if (res.code === 200) {
             this.currentUser = res.data.user;
             this.loadStats();
-            this.router.navigate(['/']);
+            const defaultRoute = this.getDefaultRoute(role);
+            this.router.navigate([defaultRoute]).then(() => {
+              window.location.reload();
+            });
           }
         },
         error: () => {
           target.value = this.currentUser?.role || 'registrar';
         }
       });
+    }
+  }
+
+  getDefaultRoute(role: string): string {
+    switch (role) {
+      case 'registrar':
+        return '/orders/registration';
+      case 'supervisor':
+        return '/orders/verification';
+      case 'manager':
+        return '/orders/review';
+      default:
+        return '/orders';
     }
   }
 

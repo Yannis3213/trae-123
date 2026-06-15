@@ -108,20 +108,53 @@ import { OrderService } from '../../services/order.service';
         <div class="batch-info">
           <span>批次号：</span>
           <span class="batch-no">{{ importResult.batchNo }}</span>
+          <button 
+            *ngIf="getFailedRows().length > 0"
+            class="btn btn-small btn-warning"
+            style="margin-left: auto;"
+            (click)="retryFailed()"
+          >
+            重新导入失败项 ({{ getFailedRows().length }})
+          </button>
+        </div>
+
+        <div class="result-filters">
+          <button 
+            class="filter-btn" 
+            [class.active]="resultFilter === 'all'"
+            (click)="resultFilter = 'all'"
+          >全部</button>
+          <button 
+            class="filter-btn" 
+            [class.active]="resultFilter === 'success'"
+            (click)="resultFilter = 'success'"
+          >成功</button>
+          <button 
+            class="filter-btn" 
+            [class.active]="resultFilter === 'fail'"
+            (click)="resultFilter = 'fail'"
+          >失败</button>
         </div>
 
         <div class="result-detail">
           <h4>详细结果</h4>
           <div class="result-list">
             <div 
-              *ngFor="let item of importResult.results" 
+              *ngFor="let item of getFilteredResults()" 
               class="result-item"
               [ngClass]="item.success ? 'success' : 'fail'"
             >
-              <span class="result-index">第 {{ item.index + 1 }} 条</span>
+              <span class="result-index">第 {{ item.rowNo || (item.index + 1) }} 条</span>
               <span class="result-status">{{ item.success ? '✓ 成功' : '✗ 失败' }}</span>
               <span class="result-order" *ngIf="item.orderNo">{{ item.orderNo }}</span>
               <span class="result-message">{{ item.message }}</span>
+              <span *ngIf="item.errorCode" class="result-code">{{ item.errorCode }}</span>
+              <span *ngIf="item.errorType" class="result-type">{{ getErrorTypeName(item.errorType) }}</span>
+              <button 
+                *ngIf="!item.success && item.index !== undefined"
+                class="link-btn"
+                (click)="removeRow(item.index)"
+              >移除</button>
             </div>
           </div>
         </div>
@@ -348,11 +381,37 @@ import { OrderService } from '../../services/order.service';
       border-radius: 6px;
       margin-bottom: 16px;
       font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
     .batch-no {
       font-family: monospace;
       color: #1890ff;
       font-weight: 500;
+    }
+    .result-filters {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .filter-btn {
+      padding: 4px 12px;
+      border: 1px solid #d9d9d9;
+      background: #fff;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: all 0.2s;
+    }
+    .filter-btn:hover {
+      border-color: #1890ff;
+      color: #1890ff;
+    }
+    .filter-btn.active {
+      background: #1890ff;
+      border-color: #1890ff;
+      color: #fff;
     }
     .result-detail h4 {
       margin: 0 0 12px 0;
@@ -399,6 +458,46 @@ import { OrderService } from '../../services/order.service';
       color: #666;
       font-size: 12px;
     }
+    .result-code {
+      font-size: 11px;
+      padding: 2px 6px;
+      background: #f5f5f5;
+      border-radius: 3px;
+      color: #999;
+      font-family: monospace;
+    }
+    .result-type {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      background: #e6f7ff;
+      color: #1890ff;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: #ff4d4f;
+      cursor: pointer;
+      padding: 2px 6px;
+      font-size: 12px;
+    }
+    .link-btn:hover {
+      text-decoration: underline;
+    }
+    .btn-small {
+      padding: 4px 12px;
+      font-size: 12px;
+    }
+    .btn-warning {
+      background: #faad14;
+      border-color: #faad14;
+      color: #fff;
+    }
+    .btn-warning:hover {
+      background: #ffc53d;
+      border-color: #ffc53d;
+      color: #fff;
+    }
   `]
 })
 export class ImportComponent {
@@ -406,6 +505,8 @@ export class ImportComponent {
   importRemark = '';
   importing = false;
   importResult: any = null;
+  resultFilter: 'all' | 'success' | 'fail' = 'all';
+  failedIndices: number[] = [];
 
   previewData: any[] = [
     {
@@ -481,6 +582,9 @@ export class ImportComponent {
         this.importing = false;
         if (res.code === 200) {
           this.importResult = res.data;
+          this.failedIndices = res.data.results
+            .filter((r: any) => !r.success && r.index !== undefined)
+            .map((r: any) => r.index);
         } else {
           alert(res.message || '导入失败');
         }
@@ -490,5 +594,49 @@ export class ImportComponent {
         alert(err.error?.message || '导入失败');
       }
     });
+  }
+
+  getFilteredResults(): any[] {
+    if (!this.importResult?.results) return [];
+    if (this.resultFilter === 'all') return this.importResult.results;
+    return this.importResult.results.filter((r: any) => 
+      this.resultFilter === 'success' ? r.success : !r.success
+    );
+  }
+
+  getFailedRows(): any[] {
+    if (!this.importResult?.results) return [];
+    return this.importResult.results.filter((r: any) => !r.success);
+  }
+
+  getErrorTypeName(type: string): string {
+    const map: Record<string, string> = {
+      duplicate_import: '重复导入',
+      online_offline_conflict: '线上线下冲突',
+      overwrite_blocked: '覆盖被阻止',
+      validation_error: '数据校验错误',
+      date_validation: '日期校验错误',
+      item_validation: '明细校验错误',
+      system_error: '系统错误'
+    };
+    return map[type] || type;
+  }
+
+  removeRow(index: number) {
+    this.previewData.splice(index, 1);
+    this.failedIndices = this.failedIndices.filter(i => i !== index)
+      .map(i => i > index ? i - 1 : i);
+  }
+
+  retryFailed() {
+    const failedData = this.failedIndices.map(i => this.previewData[i]).filter(Boolean);
+    if (failedData.length === 0) {
+      alert('没有可重试的失败项');
+      return;
+    }
+    this.previewData = failedData;
+    this.importResult = null;
+    this.failedIndices = [];
+    this.resultFilter = 'all';
   }
 }
