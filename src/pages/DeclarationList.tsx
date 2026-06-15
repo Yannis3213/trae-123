@@ -12,6 +12,7 @@ import {
   getDeadlineText,
 } from '@/lib/constants';
 import { cn } from '@/lib/utils';
+import type { Declaration } from '@/lib/api';
 
 const tabConfig: Record<string, { label: string; statuses: string[] }> = {
   registration: { label: '交易申报单登记', statuses: ['pending', 'returned'] },
@@ -27,11 +28,17 @@ const roleDefaultTab: Record<string, string> = {
 };
 
 export default function DeclarationList() {
-  const { list, filters, loading, setFilters, fetchList, scope, setScope } = useDeclarationStore();
+  const { list, filters, loading, setFilters, fetchList, scope, setScope, changeStatus, addToast } =
+    useDeclarationStore();
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [keyword, setKeyword] = useState('');
+
+  const [returnTarget, setReturnTarget] = useState<Declaration | null>(null);
+  const [returnReason, setReturnReason] = useState('');
+  const [showReturnModal, setShowReturnModal] = useState(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   const tab = searchParams.get('tab') || roleDefaultTab[user?.role || ''] || 'registration';
 
@@ -74,20 +81,95 @@ export default function DeclarationList() {
     fetchList();
   };
 
-  const getCardActions = (d: any) => {
-    if (!user) return null;
-    const { role } = user;
-    const actions: { label: string; onClick: () => void; variant: string }[] = [];
+  const handleQuickAction = async (d: Declaration, toStatus: string, reason?: string) => {
+    setActionLoading(String(d.id));
+    try {
+      await changeStatus(d.id as any, {
+        toStatus,
+        version: d.version,
+        reason,
+      });
+      addToast('success', '操作成功');
+      await fetchList();
+    } catch (e: any) {
+      addToast('error', e.message || '操作失败');
+    } finally {
+      setActionLoading(null);
+    }
+  };
 
-    if (role === 'transaction_specialist' && d.status === 'pending') {
-      actions.push({ label: '认领', onClick: () => {}, variant: 'primary' });
+  const openReturnModal = (d: Declaration) => {
+    setReturnTarget(d);
+    setReturnReason('');
+    setShowReturnModal(true);
+  };
+
+  const confirmReturn = async () => {
+    if (!returnTarget || !returnReason.trim()) {
+      addToast('error', '请填写退回原因');
+      return;
     }
-    if (role === 'transaction_specialist' && d.status === 'transferred') {
-      actions.push({ label: '开始处理', onClick: () => {}, variant: 'primary' });
+    const targetStatus = returnTarget.status === 'reviewed' ? 'returned' : 'pending';
+    setShowReturnModal(false);
+    await handleQuickAction(returnTarget, targetStatus, returnReason.trim());
+    setReturnTarget(null);
+  };
+
+  const getCardActions = (d: Declaration) => {
+    if (!user) return [];
+    const { role, id: uid } = user;
+    const actions: Array<{
+      label: string;
+      onClick: () => void;
+      variant: 'primary' | 'danger';
+      disabled?: boolean;
+      title?: string;
+    }> = [];
+    const isAssigned = String(d.assignee_id || '') === String(uid);
+
+    if (role === 'transaction_specialist') {
+      if (d.status === 'pending') {
+        actions.push({ label: '认领', onClick: () => handleQuickAction(d, 'transferred'), variant: 'primary' });
+      }
+      if (d.status === 'transferred' && isAssigned) {
+        actions.push({ label: '开始处理', onClick: () => handleQuickAction(d, 'processing'), variant: 'primary' });
+      }
+      if (d.status === 'processing' && isAssigned) {
+        const disabled = !d.has_all_attachments;
+        actions.push({
+          label: '提交复核',
+          onClick: () => !disabled && handleQuickAction(d, 'reviewed'),
+          variant: 'primary',
+          disabled,
+          title: disabled ? '附件不齐全，无法提交复核' : undefined,
+        });
+      }
+      if (d.status === 'returned' && (isAssigned || !d.assignee_id)) {
+        actions.push({ label: '重新处理', onClick: () => handleQuickAction(d, 'processing'), variant: 'primary' });
+      }
     }
-    if (role === 'risk_manager' && d.status === 'reviewed') {
-      actions.push({ label: '归档', onClick: () => {}, variant: 'primary' });
-      actions.push({ label: '退回', onClick: () => {}, variant: 'danger' });
+
+    if (role === 'risk_manager') {
+      if (d.status === 'reviewed') {
+        const disabled = !d.has_all_attachments;
+        actions.push({
+          label: '归档',
+          onClick: () => !disabled && handleQuickAction(d, 'archived'),
+          variant: 'primary',
+          disabled,
+          title: disabled ? '附件不齐全，无法归档' : undefined,
+        });
+        actions.push({ label: '退回补正', onClick: () => openReturnModal(d), variant: 'danger' });
+      }
+      if (d.status === 'processing') {
+        actions.push({ label: '退回补正', onClick: () => openReturnModal(d), variant: 'danger' });
+      }
+    }
+
+    if (role === 'customer_manager') {
+      if (d.status === 'processing') {
+        actions.push({ label: '退回补正', onClick: () => openReturnModal(d), variant: 'danger' });
+      }
     }
 
     return actions;
@@ -180,6 +262,7 @@ export default function DeclarationList() {
         <div className="space-y-3">
           {list.map((d) => {
             const actions = getCardActions(d);
+            const isLoading = actionLoading === String(d.id);
             return (
               <div
                 key={d.id}
@@ -188,7 +271,7 @@ export default function DeclarationList() {
               >
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-2">
+                    <div className="flex items-center gap-3 mb-2 flex-wrap">
                       <span className="text-sm text-gray-500 font-mono">{d.serial_no}</span>
                       <span className={cn('badge', getStatusColor(d.status))}>
                         {STATUS_MAP[d.status] || d.status}
@@ -210,7 +293,7 @@ export default function DeclarationList() {
                       )}
                     </div>
                     <h3 className="font-medium text-gray-900 mb-2">{d.title}</h3>
-                    <div className="flex items-center gap-4 text-sm text-gray-500">
+                    <div className="flex items-center gap-4 text-sm text-gray-500 flex-wrap">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5" />
                         {getDeadlineText(d.deadline, d.overdue_level)}
@@ -224,26 +307,33 @@ export default function DeclarationList() {
                       <span>v{d.version}</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 ml-4">
+                  <div className="flex items-center gap-2 ml-4 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
                     {actions && actions.length > 0 && (
-                      <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex gap-2 flex-wrap justify-end">
                         {actions.map((action, i) => (
                           <button
                             key={i}
+                            disabled={action.disabled || isLoading}
+                            title={action.title}
                             className={cn(
-                              'px-3 py-1.5 rounded-lg text-sm font-medium transition-colors',
-                              action.variant === 'primary' ? 'bg-primary text-white hover:bg-primary-light' : 'bg-status-returned text-white hover:bg-red-600'
+                              'px-3 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap',
+                              action.variant === 'primary'
+                                ? 'bg-primary text-white hover:bg-primary-light disabled:opacity-50 disabled:cursor-not-allowed'
+                                : 'bg-status-returned text-white hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed'
                             )}
                             onClick={action.onClick}
                           >
-                            {action.label}
+                            {isLoading ? '处理中...' : action.label}
                           </button>
                         ))}
                       </div>
                     )}
                     <button
-                      className="p-2 text-gray-400 hover:text-primary"
-                      onClick={(e) => { e.stopPropagation(); navigate(`/declarations/${d.id}`); }}
+                      className="p-2 text-gray-400 hover:text-primary flex-shrink-0"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/declarations/${d.id}`);
+                      }}
                     >
                       <Eye className="w-5 h-5" />
                     </button>
@@ -252,6 +342,50 @@ export default function DeclarationList() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* 退回补正弹窗 */}
+      {showReturnModal && returnTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowReturnModal(false)}>
+          <div className="bg-white rounded-xl shadow-2xl w-[520px] max-w-[92vw] p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-gray-900 mb-2">退回补正</h3>
+            <p className="text-sm text-gray-500 mb-4">
+              申报单：<span className="font-mono text-gray-700">{returnTarget.serial_no}</span>
+              <span className="mx-2">|</span>
+              当前状态：
+              <span className="text-status-pending">{STATUS_MAP[returnTarget.status] || returnTarget.status}</span>
+            </p>
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                退回原因 <span className="text-status-returned">*</span>
+              </label>
+              <textarea
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                placeholder="请详细说明退回原因，例如：曲线校验不通过、客户公章缺失、报价明细不一致等"
+                rows={4}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-primary resize-none"
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setShowReturnModal(false)}
+                className="px-4 py-2 border border-gray-300 rounded-lg text-gray-600 hover:bg-gray-50"
+              >
+                取消
+              </button>
+              <button
+                onClick={confirmReturn}
+                disabled={!returnReason.trim()}
+                className={cn(
+                  'px-4 py-2 bg-status-returned text-white rounded-lg hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed'
+                )}
+              >
+                确认退回
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

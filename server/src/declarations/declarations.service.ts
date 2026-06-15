@@ -196,8 +196,11 @@ export class DeclarationsService {
       updateFields.assignee_id = user.id;
     }
 
-    if (toStatus === 'processing' && fromStatus === 'returned' && !decl.assignee_id) {
-      updateFields.assignee_id = user.id;
+    if (toStatus === 'processing' && fromStatus === 'returned') {
+      // 退回后没处理人 → 自动指派给当前处理的交易专员
+      if (!decl.assignee_id) {
+        updateFields.assignee_id = user.id;
+      }
     }
 
     if ((toStatus === 'pending' && fromStatus !== 'pending') || toStatus === 'returned') {
@@ -342,10 +345,9 @@ export class DeclarationsService {
       if (user.role !== 'transaction_specialist') {
         throw new ForbiddenException('只有交易专员可以重新处理退回的申报单');
       }
-      if (!decl.assignee_id) {
-        decl.assignee_id = user.id;
-      }
-      if (user.id !== decl.assignee_id) {
+      // 退回后没有处理人 → 允许任意交易专员处理（系统自动指派）
+      // 有处理人 → 必须是被指派的交易专员本人
+      if (decl.assignee_id && user.id !== decl.assignee_id) {
         throw new ForbiddenException('只有被指派的交易专员可以处理此申报单');
       }
       return;

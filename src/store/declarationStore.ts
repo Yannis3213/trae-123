@@ -113,13 +113,20 @@ export const useDeclarationStore = create<DeclarationState>((set, get) => ({
   createDeclaration: async (data) => {
     const decl = await declarationApi.create(data);
     get().addToast('success', '申报单创建成功');
+    // 刷新列表 + 统计，让新申报单立即出现在登记 tab
+    await Promise.all([get().fetchList(), get().fetchStats()]);
     return decl;
   },
 
   changeStatus: async (id, data) => {
     await declarationApi.changeStatus(id, data);
     get().addToast('success', '状态变更成功');
-    await get().fetchDetail(id);
+    // 并行刷新详情和列表，保证队列、详情、批量结果都显示最新数据
+    await Promise.all([
+      get().fetchDetail(id),
+      get().fetchList(),
+      get().fetchStats(),
+    ]);
   },
 
   batchProcess: async (items) => {

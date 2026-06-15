@@ -7,14 +7,16 @@ import { cn } from '@/lib/utils';
 import type { Declaration, BatchResult } from '@/lib/api';
 
 const processingActions = [
-  { value: 'archived', label: '批量归档', statuses: ['reviewed'] },
-  { value: 'returned', label: '批量复核退回', statuses: ['reviewed'] },
-  { value: 'pending', label: '批量退回补正', statuses: ['processing'] },
-  { value: 'transferred', label: '批量认领', statuses: ['pending'] },
+  { value: 'archived', label: '批量归档', statuses: ['reviewed'], needReason: false, desc: '风控经理批量归档已复核的申报单' },
+  { value: 'returned', label: '批量复核退回', statuses: ['reviewed'], needReason: true, desc: '风控经理批量将已复核申报单退回补正（reviewed → returned）' },
+  { value: 'pending', label: '批量退回补正', statuses: ['processing'], needReason: true, desc: '客户经理或风控经理批量退回处理中申报单（processing → pending）' },
+  { value: 'processing', label: '批量开始处理', statuses: ['transferred', 'returned'], needReason: false, desc: '交易专员批量开始处理已认领/退回申报单' },
+  { value: 'reviewed', label: '批量提交复核', statuses: ['processing'], needReason: false, desc: '交易专员批量提交处理完的申报单进入复核' },
+  { value: 'transferred', label: '批量认领', statuses: ['pending'], needReason: false, desc: '交易专员批量认领待分派申报单' },
 ];
 
 export default function BatchProcess() {
-  const { list, loading, fetchList, batchProcess, batchOverdue, addToast, setFilters, filters } = useDeclarationStore();
+  const { list, loading, fetchList, fetchStats, batchProcess, batchOverdue, addToast, setFilters, filters } = useDeclarationStore();
   const [searchParams] = useSearchParams();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [action, setAction] = useState('');
@@ -72,13 +74,9 @@ export default function BatchProcess() {
       return;
     }
 
-    if (action === 'pending' && !reason.trim()) {
-      addToast('error', '退回补正需填写原因');
-      return;
-    }
-
-    if (action === 'returned' && !reason.trim()) {
-      addToast('error', '复核退回需填写原因');
+    const currentAction = processingActions.find((a) => a.value === action);
+    if (currentAction?.needReason && !reason.trim()) {
+      addToast('error', currentAction.value === 'returned' ? '复核退回需填写原因' : '退回补正需填写原因');
       return;
     }
 
@@ -102,13 +100,14 @@ export default function BatchProcess() {
         const res = await batchOverdue(items);
         handleBatchResults(res, filteredList);
       } else {
+        const needReason = currentAction?.needReason;
         const items = filteredList
           .filter((d) => selected.has(d.id))
           .map((d) => ({
             declarationId: d.id,
             toStatus: action,
             version: d.version,
-            ...((action === 'pending' || action === 'returned') ? { reason } : {}),
+            ...(needReason ? { reason } : {}),
           }));
         const res = await batchProcess(items as any);
         handleBatchResults(res, filteredList);
@@ -135,7 +134,8 @@ export default function BatchProcess() {
     setSelected(new Set());
     setReason('');
     setAction('');
-    fetchList();
+    // 同步刷新列表 + 统计，驱动列表/详情/Dashboard 联动
+    Promise.all([fetchList(), fetchStats()]);
   };
 
   const successCount = results?.filter((r) => r.success).length || 0;
@@ -144,6 +144,7 @@ export default function BatchProcess() {
   const pageTitle = mode === 'overdue' ? '逾期批量推进' : '批量处理';
   const pageDesc = mode === 'overdue' ? '批量推进逾期申报单的处理流程' : '对多个申报单进行批量操作';
   const actionLabel = mode === 'overdue' ? '批量推进' : '执行';
+  const currentAction = processingActions.find((a) => a.value === action);
 
   return (
     <div className="p-6">
@@ -165,41 +166,64 @@ export default function BatchProcess() {
       )}
 
       <div className="card mb-4">
-        <div className="flex items-center gap-4 flex-wrap">
-          <button onClick={toggleAll} className="flex items-center gap-2 text-sm text-gray-600 hover:text-primary">
+        <div className="flex items-start gap-4 flex-wrap">
+          <button onClick={toggleAll} className="flex items-center gap-2 text-sm text-gray-600 hover:text-primary pt-2">
             {selected.size === filteredList.length ? <CheckSquare className="w-4 h-4 text-primary" /> : <Square className="w-4 h-4" />}
             {selected.size === filteredList.length ? '取消全选' : '全选'}
           </button>
-          <span className="text-sm text-gray-400">已选 {selected.size} 项</span>
+          <span className="text-sm text-gray-400 pt-2">已选 {selected.size} 项</span>
           <div className="flex-1" />
           {mode === 'processing' && (
-            <select
-              value={action}
-              onChange={(e) => setAction(e.target.value)}
-              className="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:border-primary"
+            <div className="flex flex-col gap-2 items-end">
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                <select
+                  value={action}
+                  onChange={(e) => { setAction(e.target.value); setReason(''); }}
+                  className="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:border-primary min-w-[180px]"
+                >
+                  <option value="">选择操作</option>
+                  {processingActions.map((a) => (
+                    <option key={a.value} value={a.value}>{a.label}</option>
+                  ))}
+                </select>
+                {currentAction?.needReason && (
+                  <div className="relative">
+                    <textarea
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder={action === 'returned' ? '复核退回原因（必填）...' : '退回补正原因（必填）...'}
+                      rows={1}
+                      className="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:border-primary w-64 resize-y min-h-[40px]"
+                    />
+                    <span className="absolute -top-1 -right-1 text-xs text-status-returned font-bold">*</span>
+                  </div>
+                )}
+                <button
+                  onClick={handleSubmit}
+                  disabled={processing}
+                  className={cn('btn-primary flex items-center gap-2', processing && 'opacity-50 cursor-not-allowed')}
+                >
+                  <Send className="w-4 h-4" />
+                  {processing ? '处理中...' : actionLabel}
+                </button>
+              </div>
+              {currentAction && (
+                <p className="text-xs text-gray-500 bg-gray-50 px-3 py-1.5 rounded-lg">
+                  💡 {currentAction.desc}
+                </p>
+              )}
+            </div>
+          )}
+          {mode === 'overdue' && (
+            <button
+              onClick={handleSubmit}
+              disabled={processing}
+              className={cn('btn-primary flex items-center gap-2', processing && 'opacity-50 cursor-not-allowed')}
             >
-              <option value="">选择操作</option>
-              {processingActions.map((a) => (
-                <option key={a.value} value={a.value}>{a.label}</option>
-              ))}
-            </select>
+              <Send className="w-4 h-4" />
+              {processing ? '处理中...' : actionLabel}
+            </button>
           )}
-          {action === 'pending' && (
-            <input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="退回原因..."
-              className="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:border-primary w-48"
-            />
-          )}
-          <button
-            onClick={handleSubmit}
-            disabled={processing}
-            className={cn('btn-primary flex items-center gap-2', processing && 'opacity-50 cursor-not-allowed')}
-          >
-            <Send className="w-4 h-4" />
-            {processing ? '处理中...' : actionLabel}
-          </button>
         </div>
       </div>
 
