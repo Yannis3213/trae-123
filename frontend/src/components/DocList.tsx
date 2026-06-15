@@ -68,10 +68,29 @@ export default function DocList({ userRole, onSelectDoc, selectedDocId }: DocLis
   };
 
   React.useEffect(() => {
-    const handleRefresh = () => loadData();
-    window.addEventListener('doc-updated', handleRefresh);
-    return () => window.removeEventListener('doc-updated', handleRefresh);
-  }, []);
+    const handleStateChanged = (e: any) => {
+      const { document: updatedDoc, stats: newStats } = e.detail || {};
+      if (newStats) {
+        setStats(newStats);
+      }
+      if (updatedDoc) {
+        setDocs((prevDocs) =>
+          prevDocs.map((d) => (d.id === updatedDoc.id ? { ...d, ...updatedDoc } : d))
+        );
+      }
+    };
+
+    const handleRefresh = () => {
+      loadData();
+    };
+
+    window.addEventListener('doc-state-changed', handleStateChanged);
+    window.addEventListener('doc-list-needs-refresh', handleRefresh);
+    return () => {
+      window.removeEventListener('doc-state-changed', handleStateChanged);
+      window.removeEventListener('doc-list-needs-refresh', handleRefresh);
+    };
+  }, [loadData]);
 
   return (
     <div className="flex-1 overflow-auto p-6">

@@ -114,10 +114,24 @@ type AuditLog struct {
 }
 
 type FieldDiff struct {
-	Field    string `json:"field"`
-	FieldCN  string `json:"field_cn"`
-	OldValue string `json:"old_value"`
-	NewValue string `json:"new_value"`
+	ID         int64     `json:"id"`
+	DocID      int64     `json:"doc_id"`
+	Field      string    `json:"field"`
+	FieldCN    string    `json:"field_cn"`
+	OldValue   string    `json:"old_value"`
+	NewValue   string    `json:"new_value"`
+	Source     string    `json:"source"`
+	DetectedAt time.Time `json:"detected_at"`
+}
+
+type ActionResponse struct {
+	Status     string              `json:"status"`
+	Message    string              `json:"message"`
+	Document   *OfficialDocument   `json:"document"`
+	Evidences  []*DocEvidence      `json:"evidences"`
+	AuditLogs  []*AuditLog         `json:"audit_logs"`
+	FieldDiffs []*FieldDiff        `json:"field_diffs"`
+	Stats      *DocStats           `json:"stats"`
 }
 
 type CorrectionRequest struct {

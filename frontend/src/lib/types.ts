@@ -84,10 +84,21 @@ export interface AuditLog {
 }
 
 export interface FieldDiff {
+  id: number;
+  doc_id: number;
   field: string;
   field_cn: string;
   old_value: string;
   new_value: string;
+  source: string;
+  detected_at: string;
+}
+
+export interface ActionResponse {
+  status: string;
+  message: string;
+  document: OfficialDocument;
+  stats: DocStats;
 }
 
 export interface DocStats {
@@ -108,6 +119,7 @@ export interface DocDetailResponse {
   evidences: DocEvidence[];
   audit_logs: AuditLog[];
   field_diffs: FieldDiff[];
+  stats: DocStats;
 }
 
 export const STATUS_MAP: Record<DocStatus, string> = {

@@ -120,3 +120,20 @@ INSERT OR IGNORE INTO audit_logs (id, doc_id, action, old_status, new_status, us
 (18, 8, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '接单办理'),
 (19, 8, 'verify', 'accepted', 'verified', 3, '王复核', 'reviewer', '复核通过，完成归档'),
 (20, 9, 'register', NULL, 'pending', 1, '张登记', 'clerk', '批量导入登记');
+
+-- 差异字段（线上记录与导入来源不一致）
+INSERT OR IGNORE INTO field_diffs (id, doc_id, field, field_cn, old_value, new_value, source, detected_at) VALUES
+-- GW-2024-0007 状态冲突：状态、优先级不一致
+(1, 7, 'status', '状态', 'pending', 'accepted', 'import_vs_online', datetime('now', '-7 days')),
+(2, 7, 'priority', '优先级', 'high', 'normal', 'import_vs_online', datetime('now', '-7 days')),
+(3, 7, 'remark', '备注', '导入时备注', '线上状态与导入时不一致，已同步更新', 'import_vs_online', datetime('now', '-7 days')),
+-- GW-2024-0005 逾期：是否逾期不一致
+(4, 5, 'is_overdue', '是否逾期', '否', '是', 'system_detect', datetime('now', '-2 days')),
+(5, 5, 'exception_reason', '异常原因', NULL, '年费缴纳期限已过，需尽快处理', 'system_detect', datetime('now', '-2 days')),
+-- GW-2024-0004 缺材料：补正后的差异记录
+(6, 4, 'correction_count', '补正次数', '0', '1', 'correction', datetime('now', '-3 days')),
+(7, 4, 'exception_reason', '异常原因', NULL, '缺少申请人身份证明文件、缺少委托书', 'correction', datetime('now', '-3 days')),
+-- GW-2024-0006 退回补正差异
+(8, 6, 'status', '状态', 'accepted', 'pending', 'return_correction', datetime('now', '-6 days')),
+(9, 6, 'correction_count', '补正次数', '1', '2', 'return_correction', datetime('now', '-6 days')),
+(10, 6, 'exception_reason', '异常原因', '第一次补正不完整', '权利要求书格式错误、说明书附图不清晰', 'return_correction', datetime('now', '-6 days'));

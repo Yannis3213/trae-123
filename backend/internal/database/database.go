@@ -115,10 +115,22 @@ func createTables() error {
 			remark TEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS field_diffs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			doc_id INTEGER NOT NULL,
+			field TEXT NOT NULL,
+			field_cn TEXT NOT NULL,
+			old_value TEXT,
+			new_value TEXT,
+			source TEXT DEFAULT 'import_vs_online',
+			detected_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (doc_id) REFERENCES official_documents(id) ON DELETE CASCADE
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_status ON official_documents(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_due_date ON official_documents(due_date)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_doc_id ON audit_logs(doc_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_evidence_doc_id ON doc_evidences(doc_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_field_diffs_doc_id ON field_diffs(doc_id)`,
 	}
 
 	for _, stmt := range statements {

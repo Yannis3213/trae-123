@@ -223,16 +223,26 @@ func (h *DocHandler) Get(w http.ResponseWriter, r *http.Request) {
 	doc.IsOverdue = isOverdue == 1
 
 	evidences, _ := h.getEvidences(id)
+	if evidences == nil {
+		evidences = []*models.DocEvidence{}
+	}
 
 	auditLogs, _ := h.getAuditLogs(id)
+	if auditLogs == nil {
+		auditLogs = []*models.AuditLog{}
+	}
 
-	diffs := h.calcFieldDiffs(doc)
+	fieldDiffs, _ := h.getFieldDiffs(id)
+	if fieldDiffs == nil {
+		fieldDiffs = []*models.FieldDiff{}
+	}
 
 	result := map[string]interface{}{
-		"document":  doc,
-		"evidences": evidences,
-		"audit_logs": auditLogs,
-		"field_diffs": diffs,
+		"document":    doc,
+		"evidences":   evidences,
+		"audit_logs":  auditLogs,
+		"field_diffs": fieldDiffs,
+		"stats":       h.getCurrentStats(),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -301,33 +311,137 @@ func (h *DocHandler) getAuditLogs(docID int64) ([]*models.AuditLog, error) {
 	return logs, nil
 }
 
-func (h *DocHandler) calcFieldDiffs(doc *models.OfficialDocument) []*models.FieldDiff {
-	var diffs []*models.FieldDiff
+func (h *DocHandler) getFieldDiffs(docID int64) ([]*models.FieldDiff, error) {
+	rows, err := database.DB.Query(
+		"SELECT id, doc_id, field, field_cn, old_value, new_value, source, detected_at FROM field_diffs WHERE doc_id = ? ORDER BY detected_at DESC",
+		docID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-	switch doc.ID {
-	case 7:
-		diffs = append(diffs, &models.FieldDiff{
-			Field:    "status",
-			FieldCN:  "状态",
-			OldValue: "pending",
-			NewValue: "accepted",
-		})
-		diffs = append(diffs, &models.FieldDiff{
-			Field:    "priority",
-			FieldCN:  "优先级",
-			OldValue: "high",
-			NewValue: "normal",
-		})
-	case 5:
-		diffs = append(diffs, &models.FieldDiff{
-			Field:    "is_overdue",
-			FieldCN:  "是否逾期",
-			OldValue: "否",
-			NewValue: "是",
-		})
+	var diffs []*models.FieldDiff
+	for rows.Next() {
+		d := &models.FieldDiff{}
+		var oldValue, newValue, source sql.NullString
+		rows.Scan(&d.ID, &d.DocID, &d.Field, &d.FieldCN, &oldValue, &newValue, &source, &d.DetectedAt)
+		if oldValue.Valid {
+			d.OldValue = oldValue.String
+		}
+		if newValue.Valid {
+			d.NewValue = newValue.String
+		}
+		if source.Valid {
+			d.Source = source.String
+		}
+		diffs = append(diffs, d)
+	}
+	return diffs, nil
+}
+
+func (h *DocHandler) getCurrentStats() *models.DocStats {
+	var stats models.DocStats
+	database.DB.QueryRow(`
+		SELECT 
+			COUNT(CASE WHEN status = 'pending' THEN 1 END) as pending_count,
+			COUNT(CASE WHEN status = 'accepted' THEN 1 END) as accepted_count,
+			COUNT(CASE WHEN status = 'verified' THEN 1 END) as verified_count,
+			COUNT(CASE WHEN is_overdue = 1 THEN 1 END) as overdue_count
+		FROM official_documents
+	`).Scan(&stats.PendingCount, &stats.AcceptedCount, &stats.VerifiedCount, &stats.OverdueCount)
+	return &stats
+}
+
+func (h *DocHandler) getDocByID(id int64) (*models.OfficialDocument, error) {
+	doc := &models.OfficialDocument{}
+	var dueDate, registeredAt, acceptedAt, verifiedAt sql.NullTime
+	var registeredBy, acceptedBy, verifiedBy sql.NullInt64
+	var importBatchID sql.NullInt64
+	var exceptionReason, importSource, remark sql.NullString
+	var isOverdue int
+
+	err := database.DB.QueryRow(
+		`SELECT id, doc_no, title, doc_type, applicant, patent_no, status, priority, due_date,
+		import_batch_id, import_source, registered_by, registered_at, accepted_by, accepted_at,
+		verified_by, verified_at, exception_reason, is_overdue, correction_count, remark,
+		created_at, updated_at FROM official_documents WHERE id = ?`,
+		id,
+	).Scan(
+		&doc.ID, &doc.DocNo, &doc.Title, &doc.DocType, &doc.Applicant, &doc.PatentNo,
+		&doc.Status, &doc.Priority, &dueDate, &importBatchID, &importSource,
+		&registeredBy, &registeredAt, &acceptedBy, &acceptedAt, &verifiedBy, &verifiedAt,
+		&exceptionReason, &isOverdue, &doc.CorrectionCount, &remark, &doc.CreatedAt, &doc.UpdatedAt,
+	)
+
+	if err != nil {
+		return nil, err
 	}
 
-	return diffs
+	if dueDate.Valid {
+		doc.DueDate = dueDate.Time
+	}
+	if registeredAt.Valid {
+		doc.RegisteredAt = registeredAt.Time
+	}
+	if acceptedAt.Valid {
+		doc.AcceptedAt = acceptedAt.Time
+	}
+	if verifiedAt.Valid {
+		doc.VerifiedAt = verifiedAt.Time
+	}
+	if registeredBy.Valid {
+		doc.RegisteredBy = registeredBy.Int64
+	}
+	if acceptedBy.Valid {
+		doc.AcceptedBy = acceptedBy.Int64
+	}
+	if verifiedBy.Valid {
+		doc.VerifiedBy = verifiedBy.Int64
+	}
+	if importBatchID.Valid {
+		doc.ImportBatchID = importBatchID.Int64
+	}
+	if exceptionReason.Valid {
+		doc.ExceptionReason = exceptionReason.String
+	}
+	if importSource.Valid {
+		doc.ImportSource = importSource.String
+	}
+	if remark.Valid {
+		doc.Remark = remark.String
+	}
+	doc.IsOverdue = isOverdue == 1
+
+	return doc, nil
+}
+
+func (h *DocHandler) buildActionResponse(docID int64, message string) *models.ActionResponse {
+	doc, _ := h.getDocByID(docID)
+	evidences, _ := h.getEvidences(docID)
+	auditLogs, _ := h.getAuditLogs(docID)
+	fieldDiffs, _ := h.getFieldDiffs(docID)
+	stats := h.getCurrentStats()
+
+	if evidences == nil {
+		evidences = []*models.DocEvidence{}
+	}
+	if auditLogs == nil {
+		auditLogs = []*models.AuditLog{}
+	}
+	if fieldDiffs == nil {
+		fieldDiffs = []*models.FieldDiff{}
+	}
+
+	return &models.ActionResponse{
+		Status:     "success",
+		Message:    message,
+		Document:   doc,
+		Evidences:  evidences,
+		AuditLogs:  auditLogs,
+		FieldDiffs: fieldDiffs,
+		Stats:      stats,
+	}
 }
 
 func (h *DocHandler) Accept(w http.ResponseWriter, r *http.Request) {
@@ -368,8 +482,10 @@ func (h *DocHandler) Accept(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "accept", currentStatus, "accepted", claims.UserID, claims.Name, claims.Role, "接单办理")
 
+	resp := h.buildActionResponse(id, "接单成功")
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success", "message": "接单成功"})
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *DocHandler) Verify(w http.ResponseWriter, r *http.Request) {
@@ -410,8 +526,10 @@ func (h *DocHandler) Verify(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "verify", currentStatus, "verified", claims.UserID, claims.Name, claims.Role, "复核通过，完成归档")
 
+	resp := h.buildActionResponse(id, "验收通过")
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success", "message": "验收通过"})
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *DocHandler) RequestCorrection(w http.ResponseWriter, r *http.Request) {
@@ -461,8 +579,10 @@ func (h *DocHandler) RequestCorrection(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "correction_request", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "发起补正："+req.Reason)
 
+	resp := h.buildActionResponse(id, "补正已发起")
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success", "message": "补正已发起"})
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *DocHandler) ReturnCorrection(w http.ResponseWriter, r *http.Request) {
@@ -511,8 +631,10 @@ func (h *DocHandler) ReturnCorrection(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "return_correction", currentStatus, "pending", claims.UserID, claims.Name, claims.Role, "退回补正："+req.Reason)
 
+	resp := h.buildActionResponse(id, "已退回补正")
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success", "message": "已退回补正"})
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *DocHandler) SubmitCorrection(w http.ResponseWriter, r *http.Request) {
@@ -553,8 +675,10 @@ func (h *DocHandler) SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 
 	h.addAuditLog(id, "correction_submit", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "提交补正材料")
 
+	resp := h.buildActionResponse(id, "补正材料已提交")
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "success", "message": "补正材料已提交"})
+	json.NewEncoder(w).Encode(resp)
 }
 
 func (h *DocHandler) addAuditLog(docID int64, action, oldStatus, newStatus string, userID int64, userName, userRole, remark string) {

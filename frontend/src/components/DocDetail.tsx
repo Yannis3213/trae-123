@@ -44,9 +44,15 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleAccept = async () => {
     if (!doc) return;
     try {
-      await api.acceptDoc(doc.id);
-      await loadData();
-      window.dispatchEvent(new CustomEvent('doc-updated'));
+      const result = await api.acceptDoc(doc.id);
+      setDoc(result.document);
+      setEvidences(result.evidences || []);
+      setAuditLogs(result.audit_logs || []);
+      setFieldDiffs(result.field_diffs || []);
+      const updateEvent = new CustomEvent('doc-state-changed', {
+        detail: { document: result.document, stats: result.stats },
+      });
+      window.dispatchEvent(updateEvent);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -55,9 +61,15 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleVerify = async () => {
     if (!doc) return;
     try {
-      await api.verifyDoc(doc.id);
-      await loadData();
-      window.dispatchEvent(new CustomEvent('doc-updated'));
+      const result = await api.verifyDoc(doc.id);
+      setDoc(result.document);
+      setEvidences(result.evidences || []);
+      setAuditLogs(result.audit_logs || []);
+      setFieldDiffs(result.field_diffs || []);
+      const updateEvent = new CustomEvent('doc-state-changed', {
+        detail: { document: result.document, stats: result.stats },
+      });
+      window.dispatchEvent(updateEvent);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -78,14 +90,21 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleSubmitCorrection = async () => {
     if (!doc) return;
     try {
+      let result;
       if (correctionType === 'request') {
-        await api.requestCorrection(doc.id, correctionReason);
+        result = await api.requestCorrection(doc.id, correctionReason);
       } else {
-        await api.returnCorrection(doc.id, correctionReason);
+        result = await api.returnCorrection(doc.id, correctionReason);
       }
       setShowCorrectionModal(false);
-      await loadData();
-      window.dispatchEvent(new CustomEvent('doc-updated'));
+      setDoc(result.document);
+      setEvidences(result.evidences || []);
+      setAuditLogs(result.audit_logs || []);
+      setFieldDiffs(result.field_diffs || []);
+      const updateEvent = new CustomEvent('doc-state-changed', {
+        detail: { document: result.document, stats: result.stats },
+      });
+      window.dispatchEvent(updateEvent);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -94,9 +113,15 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleSubmitCorrectionMaterial = async () => {
     if (!doc) return;
     try {
-      await api.submitCorrection(doc.id);
-      await loadData();
-      window.dispatchEvent(new CustomEvent('doc-updated'));
+      const result = await api.submitCorrection(doc.id);
+      setDoc(result.document);
+      setEvidences(result.evidences || []);
+      setAuditLogs(result.audit_logs || []);
+      setFieldDiffs(result.field_diffs || []);
+      const updateEvent = new CustomEvent('doc-state-changed', {
+        detail: { document: result.document, stats: result.stats },
+      });
+      window.dispatchEvent(updateEvent);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
