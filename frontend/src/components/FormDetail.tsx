@@ -406,55 +406,197 @@ export default function FormDetail({ formId }: FormDetailProps) {
 
       {/* 时间线和审计备注 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* 状态流转时间线 */}
+        {/* 状态流转时间线（整合：处置建议/复查登记/补正记录/异常说明） */}
         <div className="bg-white rounded-xl shadow-sm border border-border p-6">
           <h3 className="font-semibold text-text-primary mb-4 flex items-center gap-2">
             <Clock size={18} className="text-primary" />
-            状态流转记录
+            状态流转 & 内容记录
           </h3>
-          <div className="relative">
-            {timeline.length === 0 ? (
-              <p className="text-sm text-text-secondary">暂无记录</p>
-            ) : (
-              <div className="space-y-0">
-                {timeline.map((event, idx) => (
-                  <div key={event.id} className="flex gap-4">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-3 h-3 rounded-full mt-1.5 ${
-                          event.action === 'create'
-                            ? 'bg-blue-500'
-                            : event.action === 'approve' && event.to_status === 'verify_failed'
-                            ? 'bg-red-500'
-                            : event.action === 'approve'
-                            ? 'bg-green-500'
-                            : event.action === 'reject' || event.action === 'return'
-                            ? 'bg-red-500'
-                            : event.action === 'supplement'
-                            ? 'bg-amber-500'
-                            : event.action === 'archive'
-                            ? 'bg-gray-500'
-                            : 'bg-gray-400'
-                        }`}
-                      />
-                      {idx < timeline.length - 1 && (
-                        <div className="w-0.5 flex-1 bg-gray-200 min-h-8" />
-                      )}
-                    </div>
-                    <div className="pb-4 flex-1">
-                      <div className="text-sm text-text-primary">
-                        {event.comment || event.action}
-                      </div>
-                      <div className="text-xs text-text-secondary mt-0.5 flex items-center gap-2">
-                        <span>{event.operator}</span>
-                        <span>·</span>
-                        <span>{ROLE_LABELS[event.operator_role as keyof typeof ROLE_LABELS] || event.operator_role}</span>
-                        <span>·</span>
-                        <span>{event.created_at?.slice(0, 16)}</span>
-                      </div>
-                    </div>
+          <div className="relative space-y-5">
+            {/* 创建上报 */}
+            {form.report && (
+              <div className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className="w-3 h-3 rounded-full mt-1.5 bg-blue-500" />
+                  <div className="w-0.5 flex-1 bg-gray-200 min-h-4" />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm font-medium text-text-primary mb-1">创建病虫害上报单</div>
+                  <div className="bg-blue-50 rounded-lg border border-blue-100 p-3 space-y-1.5">
+                    <div className="text-xs text-text-secondary">上报人：<span className="text-text-primary">{form.report.reporter_name}</span></div>
+                    <div className="text-xs text-text-secondary">田间记录：<p className="text-text-primary mt-0.5 whitespace-pre-wrap">{form.report.field_notes}</p></div>
                   </div>
-                ))}
+                  <div className="text-xs text-text-secondary mt-1.5 flex items-center gap-2">
+                    <span>{form.report.reporter_name}</span>
+                    <span>·</span>
+                    <span>登记员</span>
+                    <span>·</span>
+                    <span>{form.report.created_at?.slice(0, 16) || form.created_at?.slice(0, 16)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 处置建议 */}
+            {form.treatment && (
+              <div className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className="w-3 h-3 rounded-full mt-1.5 bg-emerald-600" />
+                  <div className="w-0.5 flex-1 bg-gray-200 min-h-4" />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm font-medium text-text-primary mb-1 flex items-center gap-2">
+                    处置建议 - 上报段审核通过
+                    {form.treatment.created_at !== form.report?.created_at && form.status === 'verify_complete' && form.current_section === 'treatment' && (
+                      <span className="px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded">转入处置段</span>
+                    )}
+                  </div>
+                  <div className="bg-emerald-50 rounded-lg border border-emerald-100 p-3 space-y-1.5">
+                    <div className="text-xs text-text-secondary">农技员：<span className="text-text-primary">{form.treatment.advisor_name}</span></div>
+                    <div className="text-xs text-text-secondary">处置建议：<p className="text-text-primary mt-0.5 whitespace-pre-wrap">{form.treatment.treatment_advice}</p></div>
+                  </div>
+                  <div className="text-xs text-text-secondary mt-1.5 flex items-center gap-2">
+                    <span>{form.treatment.advisor_name}</span>
+                    <span>·</span>
+                    <span>审核主管</span>
+                    <span>·</span>
+                    <span>{form.treatment.created_at?.slice(0, 16)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 复查登记 */}
+            {form.recheck && (
+              <div className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className={`w-3 h-3 rounded-full mt-1.5 ${form.recheck.is_passed ? 'bg-green-600' : 'bg-red-600'}`} />
+                  <div className="w-0.5 flex-1 bg-gray-200 min-h-4" />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm font-medium text-text-primary mb-1 flex items-center gap-2">
+                    复查登记
+                    <span className={`px-1.5 py-0.5 text-[10px] rounded ${form.recheck.is_passed ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                      {form.recheck.is_passed ? '复查通过' : '复查未通过'}
+                    </span>
+                    {form.recheck.is_passed && form.status === 'verify_complete' && (
+                      <span className="px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded">全部完成</span>
+                    )}
+                  </div>
+                  <div className={`rounded-lg border p-3 space-y-1.5 ${form.recheck.is_passed ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
+                    <div className="text-xs text-text-secondary">复查人：<span className="text-text-primary">{form.recheck.rechecker_name}</span></div>
+                    <div className="text-xs text-text-secondary">复查结果：<p className="text-text-primary mt-0.5 whitespace-pre-wrap">{form.recheck.recheck_result}</p></div>
+                  </div>
+                  <div className="text-xs text-text-secondary mt-1.5 flex items-center gap-2">
+                    <span>{form.recheck.rechecker_name}</span>
+                    <span>·</span>
+                    <span>审核主管</span>
+                    <span>·</span>
+                    <span>{form.recheck.created_at?.slice(0, 16)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 补正记录（整合进时间线） */}
+            {supplements.map((sup) => (
+              <div key={sup.id} className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className="w-3 h-3 rounded-full mt-1.5 bg-amber-500" />
+                  <div className="w-0.5 flex-1 bg-gray-200 min-h-4" />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm font-medium text-text-primary mb-1 flex items-center gap-2">
+                    材料补正 - {SECTION_LABELS[sup.section as Section] || sup.section}段
+                    <span className="px-1.5 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded">重新进入待核验</span>
+                  </div>
+                  <div className="bg-amber-50 rounded-lg border border-amber-100 p-3 space-y-1.5">
+                    <div className="text-xs text-text-secondary">补正原因：<span className="text-amber-800">{sup.reason}</span></div>
+                    <div className="text-xs text-text-secondary">补正内容：<p className="text-text-primary mt-0.5 whitespace-pre-wrap">{sup.content}</p></div>
+                  </div>
+                  <div className="text-xs text-text-secondary mt-1.5 flex items-center gap-2">
+                    <span>{sup.operator}</span>
+                    <span>·</span>
+                    <span>登记员</span>
+                    <span>·</span>
+                    <span>{sup.created_at?.slice(0, 16)}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {/* 异常说明（整合进时间线） */}
+            {form.has_exception && exceptions.map((ex) => (
+              <div key={ex.id} className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className="w-3 h-3 rounded-full mt-1.5 bg-red-600" />
+                  <div className="w-0.5 flex-1 bg-gray-200 min-h-4" />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm font-medium text-text-primary mb-1 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600" />
+                    异常标记：{EXCEPTION_LABELS[ex.exception_type as keyof typeof EXCEPTION_LABELS] || ex.exception_type}
+                  </div>
+                  <div className="bg-red-50 rounded-lg border border-red-100 p-3">
+                    <p className="text-sm text-red-700 whitespace-pre-wrap">{ex.reason}</p>
+                  </div>
+                  <div className="text-xs text-text-secondary mt-1.5 flex items-center gap-2">
+                    <span>{ex.operator}</span>
+                    <span>·</span>
+                    <span>{ex.created_at?.slice(0, 16)}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {/* 历史 timeline 事件（非创建、非通过创建内容的事件，如驳回、退回、归档、拦截） */}
+            {timeline.filter((ev) => {
+              const createActions = ['create'];
+              const approveWithContent = ev.action === 'approve' &&
+                (form.treatment || form.recheck);
+              return !createActions.includes(ev.action) && !approveWithContent;
+            }).map((event) => (
+              <div key={event.id} className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div
+                    className={`w-3 h-3 rounded-full mt-1.5 ${
+                      event.action === 'reject' || event.action === 'return' || event.to_status === 'verify_failed'
+                        ? 'bg-red-500'
+                        : event.action === 'supplement'
+                        ? 'bg-amber-500'
+                        : event.action === 'archive'
+                        ? 'bg-gray-600'
+                        : event.comment?.includes('拦截')
+                        ? 'bg-orange-500'
+                        : 'bg-blue-400'
+                    }`}
+                  />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm text-text-primary">
+                    {event.comment || event.action}
+                  </div>
+                  <div className="text-xs text-text-secondary mt-0.5 flex items-center gap-2">
+                    <span>{event.operator}</span>
+                    <span>·</span>
+                    <span>{ROLE_LABELS[event.operator_role as keyof typeof ROLE_LABELS] || event.operator_role}</span>
+                    <span>·</span>
+                    <span>{event.created_at?.slice(0, 16)}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {/* 归档 */}
+            {form.status === 'archived' && (
+              <div className="flex gap-4">
+                <div className="flex flex-col items-center">
+                  <div className="w-3 h-3 rounded-full mt-1.5 bg-gray-600" />
+                </div>
+                <div className="pb-1 flex-1">
+                  <div className="text-sm font-medium text-text-primary">复核归档</div>
+                  <div className="text-xs text-text-secondary mt-0.5">合作社复核负责人</div>
+                </div>
               </div>
             )}
           </div>
