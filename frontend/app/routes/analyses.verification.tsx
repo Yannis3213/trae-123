@@ -393,6 +393,14 @@ export default function VerificationPage() {
                           新状态：{result.new_status} / {result.new_node_name}
                         </div>
                       )}
+                      {(result as any).analysis && (
+                        <div className="text-xs text-gray-500 mt-1">
+                          <span>当前处理人：{(result as any).analysis.current_handler?.name || '无'}</span>
+                          {(result as any).analysis.is_overdue && (
+                            <span className="ml-2 text-red-500">逾期</span>
+                          )}
+                        </div>
+                      )}
                       {!result.success && (
                         <div className="mt-2">
                           <Link

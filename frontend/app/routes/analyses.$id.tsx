@@ -570,6 +570,11 @@ export default function AnalysisDetail() {
                                 <div className="mt-1 text-xs text-gray-500">
                                   创建人：{ex.user_name} ·{' '}
                                   {new Date(ex.created_at).toLocaleString()}
+                                  {ex.processing_record_id && (
+                                    <span className="ml-2 text-gray-400">
+                                      关联记录 #{ex.processing_record_id}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                               {!ex.resolved && canProcess() && (
@@ -604,41 +609,68 @@ export default function AnalysisDetail() {
                     analysis.processing_records.length > 0 ? (
                       <div className="space-y-1">
                         {analysis.processing_records.map((record) => (
-                          <div key={record.id} className="timeline-item">
+                          <div
+                            key={record.id}
+                            className={`timeline-item ${record.is_failed ? 'border-l-4 border-red-400 pl-4' : ''}`}
+                          >
                             <div className="flex items-start justify-between">
-                              <div>
+                              <div className="flex-1">
                                 <div className="font-medium text-gray-900">
                                   {record.action_name}
+                                  {record.is_failed && (
+                                    <span className="ml-2 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded">
+                                      操作失败
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-sm text-gray-600">
                                   {record.node_name} · {record.user_name}
                                 </div>
+                                {record.previous_handler_name && (
+                                  <div className="text-sm text-gray-500">
+                                    上一处理人：{record.previous_handler_name}
+                                  </div>
+                                )}
+                                {record.new_handler_name && !record.is_failed && (
+                                  <div className="text-sm text-gray-500">
+                                    下一处理人：{record.new_handler_name}
+                                  </div>
+                                )}
                                 {record.comment && (
                                   <div className="text-sm text-gray-600">
                                     备注：{record.comment}
                                   </div>
                                 )}
                                 {record.return_opinion && (
-                                  <div className="text-sm text-red-600">
+                                  <div className="text-sm text-red-600 bg-red-50 p-1.5 rounded">
                                     退回意见：{record.return_opinion}
                                   </div>
                                 )}
                                 {record.correction_reason && (
-                                  <div className="text-sm text-blue-600">
+                                  <div className="text-sm text-blue-600 bg-blue-50 p-1.5 rounded">
                                     补正原因：{record.correction_reason}
                                   </div>
                                 )}
                                 {record.is_timeout && (
-                                  <div className="text-sm text-orange-600">
-                                    ⚠️ 节点超时，责任人：
-                                    {record.timeout_responsible_name || '未知'}
+                                  <div className="text-sm text-orange-600 bg-orange-50 p-1.5 rounded">
+                                    ⚠️ 节点超时，责任人：{record.timeout_responsible_name || '未知'}
+                                  </div>
+                                )}
+                                {record.is_failed && record.failure_reason && (
+                                  <div className="text-sm text-red-600 bg-red-50 p-1.5 rounded">
+                                    失败原因：{record.failure_reason === 'overdue' ? '单据已逾期' :
+                                      record.failure_reason === 'missing_evidence' ? '证据材料不完整' :
+                                      record.failure_reason === 'status_conflict' ? '状态冲突' :
+                                      record.failure_reason === 'version_conflict' ? '版本冲突' :
+                                      record.failure_reason === 'permission_denied' ? '无操作权限' :
+                                      record.failure_reason}
                                   </div>
                                 )}
                                 <div className="text-xs text-gray-400">
                                   版本 V{record.version_before} → V{record.version_after}
                                 </div>
                               </div>
-                              <div className="text-xs text-gray-500">
+                              <div className="text-xs text-gray-500 flex-shrink-0 ml-4">
                                 {record.processing_time
                                   ? new Date(record.processing_time).toLocaleString()
                                   : new Date(record.created_at).toLocaleString()}
@@ -659,15 +691,43 @@ export default function AnalysisDetail() {
                     {analysis.audit_notes && analysis.audit_notes.length > 0 ? (
                       <div className="space-y-2">
                         {analysis.audit_notes.map((note) => (
-                          <div key={note.id} className="p-3 bg-gray-50 rounded-lg">
+                          <div
+                            key={note.id}
+                            className={`p-3 rounded-lg ${
+                              note.note_type === 'overdue_blocked' ? 'bg-red-50 border border-red-200' :
+                              note.note_type === 'return' ? 'bg-orange-50 border border-orange-200' :
+                              note.note_type === 'version_conflict' ? 'bg-yellow-50 border border-yellow-200' :
+                              note.note_type === 'attachment' ? 'bg-blue-50 border border-blue-200' :
+                              'bg-gray-50'
+                            }`}
+                          >
                             <div className="flex items-start justify-between">
-                              <div>
+                              <div className="flex-1">
                                 <div className="font-medium text-gray-900">
                                   {note.content}
                                 </div>
-                                <div className="text-xs text-gray-500">
-                                  {note.user_name} ·{' '}
-                                  {new Date(note.created_at).toLocaleString()}
+                                <div className="text-xs text-gray-500 mt-1">
+                                  {note.user_name}
+                                  {note.note_type && (
+                                    <span className="ml-2 text-gray-400">
+                                      [{note.note_type === 'overdue_blocked' ? '逾期拦截' :
+                                        note.note_type === 'return' ? '退回' :
+                                        note.note_type === 'node_transition' ? '节点流转' :
+                                        note.note_type === 'version_conflict' ? '版本冲突' :
+                                        note.note_type === 'attachment' ? '附件' :
+                                        note.note_type === 'exception_resolve' ? '异常处理' :
+                                        note.note_type === 'batch' ? '批量处理' :
+                                        note.note_type}]
+                                    </span>
+                                  )}
+                                  {note.reference_record_id && (
+                                    <span className="ml-2 text-gray-400">
+                                      关联记录 #{note.reference_record_id}
+                                    </span>
+                                  )}
+                                  <span className="ml-2">
+                                    {new Date(note.created_at).toLocaleString()}
+                                  </span>
                                 </div>
                               </div>
                             </div>

@@ -141,32 +141,37 @@ def validate_analysis_permission(node=None, action=None):
                         'error_type': EXCEPTION_VERSION_CONFLICT,
                         'message': f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}，请刷新页面后重试',
                         'current_version': analysis.version,
-                        'client_version': client_version
+                        'client_version': client_version,
+                        'analysis': analysis.to_dict(include_details=True),
                     }), 409
             if analysis.status == STATUS_SYNCED:
                 return jsonify({
                     'error': EXCEPTION_STATUS_CONFLICT,
                     'error_type': EXCEPTION_STATUS_CONFLICT,
-                    'message': '该发电分析单已同步归档，无法再进行修改'
+                    'message': '该发电分析单已同步归档，无法再进行修改',
+                    'analysis': analysis.to_dict(include_details=True),
                 }), 409
             user = g.current_user
             if node == NODE_REGISTRATION and user.role != ROLE_INSPECTOR:
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': '只有站点巡检员可以处理登记节点'
+                    'message': '只有站点巡检员可以处理登记节点',
+                    'analysis': analysis.to_dict(include_details=True),
                 }), 403
             if node == NODE_VERIFICATION and user.role != ROLE_ENGINEER:
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': '只有运维工程师可以处理过程核验节点'
+                    'message': '只有运维工程师可以处理过程核验节点',
+                    'analysis': analysis.to_dict(include_details=True),
                 }), 403
             if node == NODE_REVIEW and user.role != ROLE_MANAGER:
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': '只有区域负责人可以处理复核归档节点'
+                    'message': '只有区域负责人可以处理复核归档节点',
+                    'analysis': analysis.to_dict(include_details=True),
                 }), 403
             if analysis.current_node != node:
                 node_names = {
@@ -177,14 +182,16 @@ def validate_analysis_permission(node=None, action=None):
                 return jsonify({
                     'error': EXCEPTION_STATUS_CONFLICT,
                     'error_type': EXCEPTION_STATUS_CONFLICT,
-                    'message': f'当前处理节点不匹配：当前节点为{node_names.get(analysis.current_node, analysis.current_node)}，无法进行{node_names.get(node, node)}操作'
+                    'message': f'当前处理节点不匹配：当前节点为{node_names.get(analysis.current_node, analysis.current_node)}，无法进行{node_names.get(node, node)}操作',
+                    'analysis': analysis.to_dict(include_details=True),
                 }), 409
             if analysis.current_handler_id and analysis.current_handler_id != user.id:
                 handler_name = analysis.current_handler.name if analysis.current_handler else '未知用户'
                 return jsonify({
                     'error': EXCEPTION_PERMISSION_DENIED,
                     'error_type': EXCEPTION_PERMISSION_DENIED,
-                    'message': f'该单据当前处理人为 {handler_name}，您无权处理此单据'
+                    'message': f'该单据当前处理人为 {handler_name}，您无权处理此单据',
+                    'analysis': analysis.to_dict(include_details=True),
                 }), 403
             g.analysis = analysis
             return f(*args, **kwargs)

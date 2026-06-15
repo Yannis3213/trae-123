@@ -288,6 +288,70 @@ def seed_analyses(users):
             'return_from_review': True,
         },
         {
+            'type': 'returned',
+            'name': '【复核退回后补正】东城区电站-工程师重新核验中',
+            'analysis_no': f'PV-{current_month}-RETURN03',
+            'station_name': '东城区光伏电站',
+            'month': current_month,
+            'power_generation': 415000,
+            'theoretical_power': 460000,
+            'efficiency': 90.2,
+            'abnormal_loss': 4500,
+            'status': STATUS_PENDING,
+            'current_node': NODE_VERIFICATION,
+            'current_handler_id': engineer1.id,
+            'registration_user_id': inspector1.id,
+            'verification_user_id': engineer1.id,
+            'review_user_id': None,
+            'deadline_days': 6,
+            'has_all_evidence': True,
+            'is_overdue': False,
+            'return_reason': '发电效率与异常损失数据存在矛盾，请重新核实后补充说明。',
+            'return_from_review': True,
+            'correction_done': True,
+            'correction_reason': '已重新核对数据，修正了异常损失计算口径，详见补正说明。',
+        },
+        {
+            'type': 'version_test',
+            'name': '【旧版本提交】西城区电站-登记中',
+            'analysis_no': f'PV-{current_month}-VERSION01',
+            'station_name': '西城区光伏电站',
+            'month': current_month,
+            'power_generation': 395000,
+            'theoretical_power': 445000,
+            'efficiency': 88.8,
+            'abnormal_loss': 5500,
+            'status': STATUS_PENDING,
+            'current_node': NODE_REGISTRATION,
+            'current_handler_id': inspector2.id,
+            'registration_user_id': inspector2.id,
+            'verification_user_id': None,
+            'review_user_id': None,
+            'deadline_days': 5,
+            'has_all_evidence': True,
+            'is_overdue': False,
+        },
+        {
+            'type': 'permission_test',
+            'name': '【负责人越权】东城区电站-核验节点',
+            'analysis_no': f'PV-{current_month}-PERM01',
+            'station_name': '东城区光伏电站',
+            'month': current_month,
+            'power_generation': 425000,
+            'theoretical_power': 475000,
+            'efficiency': 89.5,
+            'abnormal_loss': 6000,
+            'status': STATUS_PENDING,
+            'current_node': NODE_VERIFICATION,
+            'current_handler_id': engineer1.id,
+            'registration_user_id': inspector1.id,
+            'verification_user_id': None,
+            'review_user_id': None,
+            'deadline_days': 8,
+            'has_all_evidence': True,
+            'is_overdue': False,
+        },
+        {
             'type': 'completed',
             'name': '【已完成】东城区电站-上月归档',
             'analysis_no': f'PV-{last_month}-COMPLETE01',
@@ -524,6 +588,36 @@ def seed_analyses(users):
                 processing_record_id=return_record.id,
             )
             db.session.add(exception)
+        if data['type'] == 'returned' and data.get('correction_done'):
+            prev_version = analysis.version
+            analysis.version = prev_version + 1
+            correction_record = ProcessingRecord(
+                analysis_id=analysis.id,
+                node=NODE_REGISTRATION if not data.get('return_from_review') else NODE_VERIFICATION,
+                node_name=NODE_NAMES[NODE_REGISTRATION if not data.get('return_from_review') else NODE_VERIFICATION],
+                action=ACTION_SUBMIT,
+                action_name='补正提交',
+                user_id=data['registration_user_id'],
+                previous_status=STATUS_PENDING,
+                new_status=STATUS_PENDING,
+                previous_handler_id=data['registration_user_id'],
+                new_handler_id=engineer1.id,
+                version_before=prev_version,
+                version_after=analysis.version,
+                correction_reason=data.get('correction_reason', '已补正'),
+                comment='补正后重新提交',
+                processing_time=now - timedelta(hours=12),
+            )
+            db.session.add(correction_record)
+            db.session.flush()
+            audit = AuditNote(
+                analysis_id=analysis.id,
+                user_id=data['registration_user_id'],
+                note_type='node_transition',
+                content=f'补正提交：{data.get("correction_reason", "已补正")}',
+                reference_record_id=correction_record.id,
+            )
+            db.session.add(audit)
     db.session.commit()
     print('Seeding completed!')
 

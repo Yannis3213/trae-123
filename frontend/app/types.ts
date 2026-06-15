@@ -83,6 +83,8 @@ export interface ProcessingRecord {
   is_timeout: boolean;
   timeout_responsible_id?: number;
   timeout_responsible_name?: string;
+  is_failed: boolean;
+  failure_reason?: string;
   created_at: string;
 }
 

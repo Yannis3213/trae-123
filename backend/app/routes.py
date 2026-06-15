@@ -331,23 +331,56 @@ def submit_registration(analysis_id):
             'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。请上传所有必备证据后再提交。',
             'missing_evidence': evidence_check['missing_categories'],
             'exception_id': exception.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
     if analysis.is_overdue:
+        processing_time = datetime.utcnow()
+        record = ProcessingRecord(
+            analysis_id=analysis.id,
+            node=NODE_REGISTRATION,
+            node_name=NODE_NAMES[NODE_REGISTRATION],
+            action=ACTION_SUBMIT,
+            action_name=ACTION_NAMES[ACTION_SUBMIT],
+            user_id=user.id,
+            previous_status=analysis.status,
+            new_status=analysis.status,
+            previous_handler_id=analysis.current_handler_id,
+            new_handler_id=analysis.current_handler_id,
+            version_before=analysis.version,
+            version_after=analysis.version,
+            comment='提交拦截：单据已逾期，操作被拒绝',
+            processing_time=processing_time,
+            is_failed=True,
+            failure_reason=EXCEPTION_OVERDUE,
+        )
+        db.session.add(record)
+        db.session.flush()
         exception = ExceptionReason(
             analysis_id=analysis.id,
             exception_type=EXCEPTION_OVERDUE,
             exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_OVERDUE],
-            description='单据已逾期，无法直接提交。请先处理逾期问题或联系管理员。',
+            description='提交时检测到单据已逾期，已拦截，无法提交。',
             user_id=user.id,
+            processing_record_id=record.id,
         )
         db.session.add(exception)
+        audit = AuditNote(
+            analysis_id=analysis.id,
+            user_id=user.id,
+            note_type='overdue_blocked',
+            content='提交被拦截：单据已逾期，请先处理逾期问题。',
+            reference_record_id=record.id,
+        )
+        db.session.add(audit)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_OVERDUE,
             'error_type': EXCEPTION_OVERDUE,
             'message': '该单据已逾期，无法提交。请在详情页处理逾期问题后重试。',
             'exception_id': exception.id,
+            'record_id': record.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     engineers = User.query.filter_by(role=ROLE_ENGINEER).all()
     if not engineers:
@@ -421,28 +454,71 @@ def approve_verification(analysis_id):
     data = request.get_json() or {}
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
+        exception = ExceptionReason(
+            analysis_id=analysis.id,
+            exception_type=EXCEPTION_MISSING_EVIDENCE,
+            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
+            description=f'过程核验时证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}',
+            user_id=user.id,
+        )
+        db.session.add(exception)
+        db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
             'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。请要求巡检员补全证据后再核验。',
             'missing_evidence': evidence_check['missing_categories'],
+            'exception_id': exception.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
     if analysis.is_overdue:
+        processing_time = datetime.utcnow()
+        record = ProcessingRecord(
+            analysis_id=analysis.id,
+            node=NODE_VERIFICATION,
+            node_name=NODE_NAMES[NODE_VERIFICATION],
+            action=ACTION_APPROVE,
+            action_name=ACTION_NAMES[ACTION_APPROVE],
+            user_id=user.id,
+            previous_status=analysis.status,
+            new_status=analysis.status,
+            previous_handler_id=analysis.current_handler_id,
+            new_handler_id=analysis.current_handler_id,
+            version_before=analysis.version,
+            version_after=analysis.version,
+            comment='核验拦截：单据已逾期，操作被拒绝',
+            processing_time=processing_time,
+            is_failed=True,
+            failure_reason=EXCEPTION_OVERDUE,
+        )
+        db.session.add(record)
+        db.session.flush()
         exception = ExceptionReason(
             analysis_id=analysis.id,
             exception_type=EXCEPTION_OVERDUE,
             exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_OVERDUE],
             description='过程核验时检测到单据已逾期，已拦截，无法通过核验。',
             user_id=user.id,
+            processing_record_id=record.id,
         )
         db.session.add(exception)
+        audit = AuditNote(
+            analysis_id=analysis.id,
+            user_id=user.id,
+            note_type='overdue_blocked',
+            content='核验通过被拦截：单据已逾期，请先处理逾期问题。',
+            reference_record_id=record.id,
+        )
+        db.session.add(audit)
         db.session.commit()
         return jsonify({
             'error': EXCEPTION_OVERDUE,
             'error_type': EXCEPTION_OVERDUE,
             'message': '该单据已逾期，无法核验通过。请先处理逾期问题。',
             'exception_id': exception.id,
+            'record_id': record.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     is_overdue_before = analysis.is_overdue
     managers = User.query.filter_by(role=ROLE_MANAGER).all()
@@ -519,7 +595,9 @@ def return_verification(analysis_id):
     if not return_opinion:
         return jsonify({
             'error': 'missing_return_opinion',
-            'message': '退回时必须填写退回意见'
+            'error_type': 'missing_return_opinion',
+            'message': '退回时必须填写退回意见',
+            'analysis': analysis.to_dict(include_details=True),
         }), 400
     old_version = analysis.version
     old_status = analysis.status
@@ -586,11 +664,22 @@ def approve_review(analysis_id):
     data = request.get_json() or {}
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
+        exception = ExceptionReason(
+            analysis_id=analysis.id,
+            exception_type=EXCEPTION_MISSING_EVIDENCE,
+            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
+            description=f'复核时证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}',
+            user_id=user.id,
+        )
+        db.session.add(exception)
+        db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
             'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法完成复核。',
             'missing_evidence': evidence_check['missing_categories'],
+            'exception_id': exception.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
     if analysis.is_overdue:
@@ -704,7 +793,9 @@ def return_review(analysis_id):
     if not return_opinion:
         return jsonify({
             'error': 'missing_return_opinion',
-            'message': '退回时必须填写退回意见'
+            'error_type': 'missing_return_opinion',
+            'message': '退回时必须填写退回意见',
+            'analysis': analysis.to_dict(include_details=True),
         }), 400
     old_version = analysis.version
     old_status = analysis.status
@@ -775,20 +866,33 @@ def sync_analysis(analysis_id):
             'error': EXCEPTION_VERSION_CONFLICT,
             'error_type': EXCEPTION_VERSION_CONFLICT,
             'message': f'版本冲突：当前版本为 {analysis.version}，您提交的版本为 {client_version}。请刷新页面后重试。',
+            'analysis': analysis.to_dict(include_details=True),
         }), 409
     if analysis.status != STATUS_APPROVED:
         return jsonify({
             'error': EXCEPTION_STATUS_CONFLICT,
             'error_type': EXCEPTION_STATUS_CONFLICT,
-            'message': f'只有"审核通过"状态的单据才能同步归档，当前状态：{analysis.status}'
+            'message': f'只有"审核通过"状态的单据才能同步归档，当前状态：{analysis.status}',
+            'analysis': analysis.to_dict(include_details=True),
         }), 409
     evidence_check = check_evidence_logic(analysis_id)
     if not evidence_check['has_all_evidence']:
+        exception = ExceptionReason(
+            analysis_id=analysis.id,
+            exception_type=EXCEPTION_MISSING_EVIDENCE,
+            exception_type_name=EXCEPTION_TYPE_NAMES[EXCEPTION_MISSING_EVIDENCE],
+            description=f'同步归档时证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}',
+            user_id=user.id,
+        )
+        db.session.add(exception)
+        db.session.commit()
         return jsonify({
             'error': EXCEPTION_MISSING_EVIDENCE,
             'error_type': EXCEPTION_MISSING_EVIDENCE,
             'message': f'证据材料不完整，缺少：{", ".join(evidence_check["missing_names"])}。无法同步归档。',
             'missing_evidence': evidence_check['missing_categories'],
+            'exception_id': exception.id,
+            'analysis': analysis.to_dict(include_details=True),
         }), 422
     update_warning_status(analysis)
     if analysis.is_overdue:
@@ -1364,14 +1468,16 @@ def upload_attachment(analysis_id):
         return jsonify({
             'error': EXCEPTION_STATUS_CONFLICT,
             'error_type': EXCEPTION_STATUS_CONFLICT,
-            'message': '该单据已同步归档，无法上传附件'
+            'message': '该单据已同步归档，无法上传附件',
+            'analysis': analysis.to_dict(include_details=True),
         }), 409
     user = g.current_user
     if analysis.current_handler_id and analysis.current_handler_id != user.id:
         return jsonify({
             'error': EXCEPTION_PERMISSION_DENIED,
             'error_type': EXCEPTION_PERMISSION_DENIED,
-            'message': '您不是当前处理人，无法上传附件'
+            'message': '您不是当前处理人，无法上传附件',
+            'analysis': analysis.to_dict(include_details=True),
         }), 403
     if 'file' not in request.files:
         return jsonify({
@@ -1439,7 +1545,8 @@ def delete_attachment(analysis_id, attachment_id):
         return jsonify({
             'error': EXCEPTION_STATUS_CONFLICT,
             'error_type': EXCEPTION_STATUS_CONFLICT,
-            'message': '该单据已同步归档，无法删除附件'
+            'message': '该单据已同步归档，无法删除附件',
+            'analysis': analysis.to_dict(include_details=True),
         }), 409
     attachment = Attachment.query.get(attachment_id)
     if not attachment or attachment.analysis_id != analysis_id:
@@ -1452,7 +1559,8 @@ def delete_attachment(analysis_id, attachment_id):
         return jsonify({
             'error': EXCEPTION_PERMISSION_DENIED,
             'error_type': EXCEPTION_PERMISSION_DENIED,
-            'message': '只有上传者可以删除该附件'
+            'message': '只有上传者可以删除该附件',
+            'analysis': analysis.to_dict(include_details=True),
         }), 403
     if os.path.exists(attachment.file_path):
         os.remove(attachment.file_path)
@@ -1498,7 +1606,8 @@ def resolve_exception(analysis_id, exception_id):
             return jsonify({
                 'error': EXCEPTION_PERMISSION_DENIED,
                 'error_type': EXCEPTION_PERMISSION_DENIED,
-                'message': '只有区域负责人可以处理逾期异常'
+                'message': '只有区域负责人可以处理逾期异常',
+                'analysis': analysis.to_dict(include_details=True),
             }), 403
         new_deadline_days = data.get('new_deadline_days')
         if new_deadline_days:
@@ -1513,7 +1622,8 @@ def resolve_exception(analysis_id, exception_id):
             return jsonify({
                 'error': EXCEPTION_PERMISSION_DENIED,
                 'error_type': EXCEPTION_PERMISSION_DENIED,
-                'message': '只有当前处理人可以处理退回异常'
+                'message': '只有当前处理人可以处理退回异常',
+                'analysis': analysis.to_dict(include_details=True),
             }), 403
     old_version = analysis.version
     analysis.version = old_version + 1
