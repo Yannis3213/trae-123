@@ -120,6 +120,8 @@ def list_applications(
     overdue: Optional[bool] = None,
     missing_docs: Optional[bool] = None,
     search: Optional[str] = None,
+    import_batch_no: Optional[str] = None,
+    offline_ledger_no: Optional[str] = None,
     skip: int = 0,
     limit: int = 50,
     db: Session = Depends(get_db),
@@ -139,6 +141,10 @@ def list_applications(
             (TransferApplication.has_material_correction == False) |
             (TransferApplication.has_completion_writeback == False)
         )
+    if import_batch_no:
+        query = query.filter(TransferApplication.import_batch_no == import_batch_no)
+    if offline_ledger_no:
+        query = query.filter(TransferApplication.offline_ledger_no.contains(offline_ledger_no))
     if search:
         query = query.filter(
             (TransferApplication.application_no.contains(search)) |
@@ -411,6 +417,9 @@ def submit_completion_writeback(
     queue_check = ApplicationValidator.validate_queue_refresh(application)
     submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
     if submission_issues:
+        issue_msg = "; ".join(submission_issues)
+        application.exception_reason = f"办结回写校验失败: {issue_msg}"
+        application.updated_by = current_user.username
         for issue in submission_issues:
             record_exception(
                 db, application.id,
@@ -418,9 +427,10 @@ def submit_completion_writeback(
                 exception_code="ERR_COMPLETE_001",
                 message=issue
             )
+        db.commit()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"办结回写缺记录，不能放行: {'; '.join(submission_issues)}"
+            detail=f"办结回写缺记录，不能放行: {issue_msg}"
         )
 
     old_status = application.status
@@ -956,17 +966,33 @@ def batch_completion_writeback(
             queue_check = ApplicationValidator.validate_queue_refresh(application)
             submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
             if submission_issues:
+                issue_msg = "; ".join(submission_issues)
+                application.exception_reason = f"批量办结回写校验失败: {issue_msg}"
+                application.updated_by = current_user.username
                 record_exception(
                     db, application.id,
                     exception_type="批量办结回写校验失败",
                     exception_code="ERR_BATCH_COMP_001",
-                    message="; ".join(submission_issues),
-                    batch_no=batch_no
+                    message=issue_msg,
+                    batch_no=batch_no,
+                    detail=f"缺少: {issue_msg}"
                 )
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"办结回写缺记录，不能放行: {'; '.join(submission_issues)}"
-                )
+                db.flush()
+                results.append(BatchOperationResponseItem(
+                    application_id=application.id,
+                    application_no=application.application_no,
+                    success=False,
+                    message=f"办结回写缺记录，不能放行: {issue_msg}",
+                    detail={
+                        "error_code": status.HTTP_409_CONFLICT,
+                        "exception_code": "ERR_BATCH_COMP_001",
+                        "missing_items": submission_issues,
+                        "current_status": application.status,
+                        "current_version": application.version
+                    }
+                ))
+                fail_count += 1
+                continue
 
             old_status = application.status
             old_version = application.version
@@ -999,6 +1025,23 @@ def batch_completion_writeback(
 
         except HTTPException as e:
             fail_count += 1
+            try:
+                tmp_app = db.query(TransferApplication).filter(
+                    TransferApplication.id == item.application_id
+                ).first()
+                if tmp_app:
+                    tmp_app.exception_reason = e.detail
+                    tmp_app.updated_by = current_user.username
+                    record_exception(
+                        db, tmp_app.id,
+                        exception_type="批量办结回写异常",
+                        exception_code=f"ERR_BATCH_COMP_{e.status_code}",
+                        message=e.detail,
+                        batch_no=batch_no
+                    )
+                    db.flush()
+            except Exception:
+                pass
             results.append(BatchOperationResponseItem(
                 application_id=item.application_id,
                 success=False,
@@ -1007,6 +1050,23 @@ def batch_completion_writeback(
             ))
         except Exception as e:
             fail_count += 1
+            try:
+                tmp_app = db.query(TransferApplication).filter(
+                    TransferApplication.id == item.application_id
+                ).first()
+                if tmp_app:
+                    tmp_app.exception_reason = f"系统异常: {str(e)}"
+                    tmp_app.updated_by = current_user.username
+                    record_exception(
+                        db, tmp_app.id,
+                        exception_type="批量办结回写系统异常",
+                        exception_code="ERR_BATCH_COMP_500",
+                        message=str(e),
+                        batch_no=batch_no
+                    )
+                    db.flush()
+            except Exception:
+                pass
             results.append(BatchOperationResponseItem(
                 application_id=item.application_id,
                 success=False,

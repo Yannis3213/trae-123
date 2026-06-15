@@ -4,6 +4,7 @@ import { api } from '../api.js'
 class ApplicationList extends LitElement {
   static properties = {
     user: { type: Object },
+    pageParams: { type: Object },
     applications: { type: Array },
     total: { type: Number },
     loading: { type: Boolean },
@@ -219,7 +220,9 @@ class ApplicationList extends LitElement {
       handler: '',
       overdue: '',
       missing_docs: '',
-      search: ''
+      search: '',
+      import_batch_no: '',
+      offline_ledger_no: ''
     }
     this.selectedItems = {}
     this.showAssignModal = false
@@ -228,6 +231,12 @@ class ApplicationList extends LitElement {
   }
 
   firstUpdated() {
+    if (this.pageParams?.import_batch_no) {
+      this.filters.import_batch_no = this.pageParams.import_batch_no
+    }
+    if (this.pageParams?.offline_ledger_no) {
+      this.filters.offline_ledger_no = this.pageParams.offline_ledger_no
+    }
     this.loadData()
   }
 
@@ -263,7 +272,9 @@ class ApplicationList extends LitElement {
       handler: '',
       overdue: '',
       missing_docs: '',
-      search: ''
+      search: '',
+      import_batch_no: '',
+      offline_ledger_no: ''
     }
     this.loadData()
   }
@@ -388,6 +399,14 @@ class ApplicationList extends LitElement {
         <div class="filter-item">
           <span class="filter-label">搜索</span>
           <input class="filter-input" placeholder="申请编号/车牌号/VIN/买卖方" .value="${this.filters.search}" @input="${(e) => this.updateFilter('search', e.target.value)}">
+        </div>
+        <div class="filter-item">
+          <span class="filter-label">导入批次号</span>
+          <input class="filter-input" placeholder="精确匹配批次号" .value="${this.filters.import_batch_no}" @input="${(e) => this.updateFilter('import_batch_no', e.target.value)}">
+        </div>
+        <div class="filter-item">
+          <span class="filter-label">离线台账</span>
+          <input class="filter-input" placeholder="模糊匹配离线台账号" .value="${this.filters.offline_ledger_no}" @input="${(e) => this.updateFilter('offline_ledger_no', e.target.value)}">
         </div>
         <div style="display: flex; gap: 8px; align-items: flex-end;">
           <button class="btn btn-primary" @click="${this.handleSearch}">查询</button>

@@ -87,7 +87,10 @@ class App extends LitElement {
       case 'dashboard':
         return html`<dashboard-page .user="${this.user}"></dashboard-page>`
       case 'applications':
-        return html`<application-list .user="${this.user}"></application-list>`
+        return html`<application-list 
+          .user="${this.user}" 
+          .pageParams="${this.pageParams}">
+        </application-list>`
       case 'detail':
         return html`<application-detail 
           .applicationId="${this.pageParams?.id}" 

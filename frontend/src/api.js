@@ -6,8 +6,9 @@ function getAuthHeader() {
 }
 
 async function request(url, options = {}) {
+  const isFormData = options.body instanceof FormData
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...getAuthHeader(),
     ...(options.headers || {})
   }

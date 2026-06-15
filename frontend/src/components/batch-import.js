@@ -565,7 +565,7 @@ class BatchImport extends LitElement {
             <div class="result-actions">
               <button 
                 class="btn btn-secondary" 
-                @click="${() => this.navigate('applications')}">
+                @click="${() => this.navigate('applications', { import_batch_no: this.result.batch_no })}">
                 📋 查看过户申请列表
               </button>
               <button class="btn btn-secondary" @click="${this.clearFile}">🔄 重新导入</button>

@@ -285,6 +285,30 @@ class CompletionModule extends LitElement {
       margin-top: 12px;
       text-align: right;
     }
+    .error-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      background: #fff1f0;
+      color: #ff4d4f;
+      font-weight: 500;
+    }
+    .result-badge {
+      padding: 4px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .badge-success {
+      background: #d9f7be;
+      color: #389e0d;
+    }
+    .badge-fail {
+      background: #ffccc7;
+      color: #cf1322;
+    }
   `
 
   constructor() {
@@ -398,6 +422,7 @@ class CompletionModule extends LitElement {
         application_no: this.currentApp?.application_no,
         message: e.message
       }
+      this.loadData()
     } finally {
       this.loading = false
     }
@@ -457,10 +482,8 @@ class CompletionModule extends LitElement {
 
       this.batchResult = await api.batchCompletion(items)
       
-      if (this.batchResult.success_count > 0) {
-        this.selectedItems = {}
-        this.loadData()
-      }
+      this.selectedItems = {}
+      this.loadData()
     } catch (e) {
       this.batchResult = {
         success_count: 0,
@@ -472,6 +495,8 @@ class CompletionModule extends LitElement {
           message: e.message
         }))
       }
+      this.selectedItems = {}
+      this.loadData()
     } finally {
       this.loading = false
     }
@@ -519,9 +544,22 @@ class CompletionModule extends LitElement {
             ${item.application_no || ('申请ID: ' + item.application_id)}
           </div>
           <div class="result-item-msg">${item.message}</div>
+          ${item.detail?.exception_code ? html`
+            <div class="result-item-msg" style="margin-top: 4px;">
+              <span class="error-tag">异常码: ${item.detail.exception_code}</span>
+            </div>
+          ` : ''}
           ${item.detail?.error_code ? html`
             <div class="result-item-msg" style="margin-top: 4px;">
-              错误码: ${item.detail.error_code}
+              HTTP 状态码: ${item.detail.error_code}
+            </div>
+          ` : ''}
+          ${item.detail?.missing_items && item.detail.missing_items.length > 0 ? html`
+            <div class="result-item-msg" style="margin-top: 8px;">
+              <strong style="color: #cf1322;">缺少前置模块:</strong>
+              <ul style="margin: 4px 0 0 20px; padding: 0; color: #cf1322;">
+                ${item.detail.missing_items.map(m => html`<li>${m}</li>`)}
+              </ul>
             </div>
           ` : ''}
           ${item.detail?.new_version && item.success ? html`
@@ -529,8 +567,17 @@ class CompletionModule extends LitElement {
               新版本: v${item.detail.new_version} | 状态: ${item.detail.new_status || '不变'}
             </div>
           ` : ''}
+          ${!item.success && item.application_id > 0 ? html`
+            <div style="margin-top: 8px;">
+              <button class="btn btn-link" @click="${() => this.navigate('detail', { id: item.application_id })}">
+                查看申请详情 →
+              </button>
+            </div>
+          ` : ''}
         </div>
-        <span>${item.success ? '✓ 成功' : '✗ 失败'}</span>
+        <span class="result-badge ${item.success ? 'badge-success' : 'badge-fail'}">
+          ${item.success ? '✓ 成功' : '✗ 失败'}
+        </span>
       </div>
     `
   }
