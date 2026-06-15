@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -10,7 +11,10 @@ import * as path from 'path';
 import { Attachment, AttachmentType } from '../entities/attachment.entity';
 import { AuditLog, AuditAction } from '../entities/audit-log.entity';
 import { User } from '../entities/user.entity';
-import { MediaInvitation } from '../entities/media-invitation.entity';
+import {
+  MediaInvitation,
+  InvitationStatus,
+} from '../entities/media-invitation.entity';
 
 @Injectable()
 export class AttachmentService {
@@ -30,6 +34,14 @@ export class AttachmentService {
     }
   }
 
+  async findOne(id: string) {
+    const attachment = await this.attachmentRepo.findOne({ where: { id } });
+    if (!attachment) {
+      throw new NotFoundException('附件不存在');
+    }
+    return attachment;
+  }
+
   async upload(
     invitationId: string,
     file: Express.Multer.File,
@@ -42,6 +54,11 @@ export class AttachmentService {
     });
     if (!invitation) {
       throw new NotFoundException('邀约单不存在');
+    }
+
+    const finalStatuses = [InvitationStatus.ARCHIVED, InvitationStatus.REJECTED];
+    if (finalStatuses.includes(invitation.currentStatus)) {
+      throw new ForbiddenException('已归档/已驳回的邀约单不可上传附件');
     }
 
     const ext = path.extname(file.originalname);
@@ -67,13 +84,13 @@ export class AttachmentService {
         action: AuditAction.ATTACHMENT_ADDED,
         invitationId,
         userId: operator.id,
-        detail: `上传附件: ${file.originalname}`,
+        detail: `[${operator.role}]上传附件: ${file.originalname}`,
         newValue: JSON.stringify({
           fileName,
           attachmentType,
           size: file.size,
         }),
-      });
+      } as any);
     });
 
     return attachment;
@@ -92,6 +109,16 @@ export class AttachmentService {
       throw new NotFoundException('附件不存在');
     }
 
+    const invitation = await this.invitationRepo.findOne({
+      where: { id: attachment.invitationId },
+    });
+    if (invitation) {
+      const finalStatuses = [InvitationStatus.ARCHIVED, InvitationStatus.REJECTED];
+      if (finalStatuses.includes(invitation.currentStatus)) {
+        throw new ForbiddenException('已归档/已驳回的邀约单不可删除附件');
+      }
+    }
+
     const filePath = path.join(this.uploadDir, attachment.fileName);
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
@@ -103,9 +130,9 @@ export class AttachmentService {
         action: AuditAction.ATTACHMENT_REMOVED,
         invitationId: attachment.invitationId,
         userId: operator.id,
-        detail: `删除附件: ${attachment.originalName}`,
+        detail: `[${operator.role}]删除附件: ${attachment.originalName}`,
         oldValue: JSON.stringify(attachment),
-      });
+      } as any);
     });
 
     return { success: true };

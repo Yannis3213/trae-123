@@ -22,11 +22,15 @@ import { AttachmentType } from '../entities/attachment.entity';
 import { UserRole } from '../entities/user.entity';
 import { Response } from 'express';
 import { createReadStream } from 'fs';
+import { InvitationService } from '../services/invitation.service';
 
 @Controller('api/attachments')
 @UseGuards(AuthGuard('jwt'), RolesGuard)
 export class AttachmentController {
-  constructor(private readonly service: AttachmentService) {}
+  constructor(
+    private readonly service: AttachmentService,
+    private readonly invitationService: InvitationService,
+  ) {}
 
   @Post('invitation/:invitationId')
   @Roles(
@@ -45,6 +49,7 @@ export class AttachmentController {
     if (!file) {
       throw new HttpException('请上传文件', HttpStatus.BAD_REQUEST);
     }
+    await this.invitationService.findOne(invitationId, req.user);
     return this.service.upload(
       invitationId,
       file,
@@ -55,7 +60,11 @@ export class AttachmentController {
   }
 
   @Get('invitation/:invitationId')
-  async findByInvitation(@Param('invitationId') invitationId: string) {
+  async findByInvitation(
+    @Param('invitationId') invitationId: string,
+    @Request() req: any,
+  ) {
+    await this.invitationService.findOne(invitationId, req.user);
     return this.service.findByInvitation(invitationId);
   }
 
@@ -65,12 +74,19 @@ export class AttachmentController {
     UserRole.INVITATION_SUPERVISOR,
   )
   async remove(@Param('id') id: string, @Request() req: any) {
+    const attachment = await this.service.findOne(id);
+    await this.invitationService.findOne(attachment.invitationId, req.user);
     return this.service.remove(id, req.user);
   }
 
   @Get(':id/download')
-  async download(@Param('id') id: string, @Res() res: Response) {
+  async download(
+    @Param('id') id: string,
+    @Request() req: any,
+    @Res() res: Response,
+  ) {
     const { path, attachment } = await this.service.getFile(id);
+    await this.invitationService.findOne(attachment.invitationId, req.user);
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${encodeURIComponent(attachment.originalName)}"`,

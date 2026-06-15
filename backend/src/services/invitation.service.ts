@@ -12,10 +12,16 @@ import {
   InvitationStage,
   InvitationStatus,
 } from '../entities/media-invitation.entity';
-import { ProcessingRecord, ProcessingAction } from '../entities/processing-record.entity';
+import {
+  ProcessingRecord,
+  ProcessingAction,
+} from '../entities/processing-record.entity';
 import { AuditLog, AuditAction } from '../entities/audit-log.entity';
 import { Attachment } from '../entities/attachment.entity';
-import { ExceptionReason } from '../entities/exception-reason.entity';
+import {
+  ExceptionReason,
+  ExceptionCategory,
+} from '../entities/exception-reason.entity';
 import { User, UserRole } from '../entities/user.entity';
 
 export interface CreateInvitationDto {
@@ -77,6 +83,8 @@ export class InvitationService {
     private auditLogRepo: Repository<AuditLog>,
     @InjectRepository(User)
     private userRepo: Repository<User>,
+    @InjectRepository(ExceptionReason)
+    private exceptionRepo: Repository<ExceptionReason>,
   ) {}
 
   generateInvitationNo(): string {
@@ -155,35 +163,43 @@ export class InvitationService {
     if (batchNo) qb.andWhere('inv.batchNo = :batchNo', { batchNo });
     if (source) qb.andWhere('inv.source = :source', { source });
 
-    if (operator.role === UserRole.INVITATION_REGISTRAR) {
-      qb.andWhere('inv.registrarId = :rid OR inv.createdById = :rid', {
-        rid: operator.id,
-      });
-    }
-    if (operator.role === UserRole.INVITATION_SUPERVISOR) {
-      qb.andWhere(
-        'inv.currentStatus IN (:...statuses) OR inv.supervisorId = :sid',
-        {
-          statuses: [
-            InvitationStatus.PENDING_REVIEW,
-            InvitationStatus.IN_PROGRESS,
-            InvitationStatus.MATERIALS_MISSING,
-            InvitationStatus.TIMEOUT,
-            InvitationStatus.STATUS_CONFLICT,
-            InvitationStatus.PENDING_FINAL_REVIEW,
-          ],
-          sid: operator.id,
-        },
-      );
-    }
-    if (operator.role === UserRole.REVIEW_LEADER) {
-      qb.andWhere(
-        'inv.currentStatus = :status OR inv.reviewerId = :rid',
-        {
-          status: InvitationStatus.PENDING_FINAL_REVIEW,
+    switch (operator.role) {
+      case UserRole.ACCOUNT_MANAGER:
+        qb.andWhere('inv.createdById = :mid OR inv.source LIKE :src', {
+          mid: operator.id,
+          src: '%客户经理%',
+        });
+        break;
+      case UserRole.INVITATION_REGISTRAR:
+        qb.andWhere('inv.registrarId = :rid OR inv.createdById = :rid', {
           rid: operator.id,
-        },
-      );
+        });
+        break;
+      case UserRole.INVITATION_SUPERVISOR:
+        qb.andWhere(
+          '(inv.currentStatus IN (:...statuses) OR inv.supervisorId = :sid)',
+          {
+            statuses: [
+              InvitationStatus.PENDING_REVIEW,
+              InvitationStatus.IN_PROGRESS,
+              InvitationStatus.MATERIALS_MISSING,
+              InvitationStatus.TIMEOUT,
+              InvitationStatus.STATUS_CONFLICT,
+              InvitationStatus.PENDING_FINAL_REVIEW,
+            ],
+            sid: operator.id,
+          },
+        );
+        break;
+      case UserRole.REVIEW_LEADER:
+        qb.andWhere(
+          '(inv.currentStatus = :status OR inv.reviewerId = :rid)',
+          {
+            status: InvitationStatus.PENDING_FINAL_REVIEW,
+            rid: operator.id,
+          },
+        );
+        break;
     }
 
     const [items, total] = await qb
@@ -199,7 +215,44 @@ export class InvitationService {
     };
   }
 
-  async findOne(id: string) {
+  private checkVisibility(inv: MediaInvitation, operator: User): boolean {
+    switch (operator.role) {
+      case UserRole.ACCOUNT_MANAGER:
+        return (
+          inv.createdById === operator.id ||
+          (inv.source || '').includes('客户经理')
+        );
+      case UserRole.INVITATION_REGISTRAR:
+        return (
+          inv.registrarId === operator.id ||
+          inv.createdById === operator.id
+        );
+      case UserRole.INVITATION_SUPERVISOR:
+        const supervisorStatuses = [
+          InvitationStatus.PENDING_REVIEW,
+          InvitationStatus.IN_PROGRESS,
+          InvitationStatus.MATERIALS_MISSING,
+          InvitationStatus.TIMEOUT,
+          InvitationStatus.STATUS_CONFLICT,
+          InvitationStatus.PENDING_FINAL_REVIEW,
+        ];
+        return (
+          inv.supervisorId === operator.id ||
+          supervisorStatuses.includes(inv.currentStatus)
+        );
+      case UserRole.REVIEW_LEADER:
+        return (
+          inv.reviewerId === operator.id ||
+          inv.currentStatus === InvitationStatus.PENDING_FINAL_REVIEW ||
+          inv.currentStatus === InvitationStatus.ARCHIVED ||
+          inv.currentStatus === InvitationStatus.REJECTED
+        );
+      default:
+        return false;
+    }
+  }
+
+  async findOne(id: string, operator?: User) {
     const invitation = await this.invitationRepo
       .createQueryBuilder('inv')
       .leftJoinAndSelect('inv.createdBy', 'createdBy')
@@ -218,25 +271,58 @@ export class InvitationService {
     if (!invitation) {
       throw new NotFoundException('邀约单不存在');
     }
+
+    if (operator && !this.checkVisibility(invitation, operator)) {
+      throw new ForbiddenException(
+        `当前角色[${operator.role}]无权访问该邀约单详情`,
+      );
+    }
     return invitation;
   }
 
   async update(id: string, dto: UpdateInvitationDto, operator: User) {
-    const invitation = await this.findOne(id);
+    const invitation = await this.findOne(id, operator);
     const oldValue = JSON.stringify(invitation);
 
-    const editableStatuses = [
+    const finalStatuses = [
+      InvitationStatus.ARCHIVED,
+      InvitationStatus.REJECTED,
+    ];
+    if (finalStatuses.includes(invitation.currentStatus)) {
+      throw new ForbiddenException('已归档/已驳回的邀约单不可修改');
+    }
+
+    const registrarEditable = [
       InvitationStatus.DRAFT,
       InvitationStatus.PENDING_SUBMIT,
       InvitationStatus.RETURNED_FOR_CORRECTION,
       InvitationStatus.MATERIALS_MISSING,
     ];
+    const supervisorEditable = [
+      InvitationStatus.IN_PROGRESS,
+      InvitationStatus.PENDING_REVIEW,
+      InvitationStatus.PENDING_FINAL_REVIEW,
+      InvitationStatus.TIMEOUT,
+      InvitationStatus.STATUS_CONFLICT,
+    ];
+    const reviewerEditable = [InvitationStatus.PENDING_FINAL_REVIEW];
 
-    if (
-      operator.role === UserRole.INVITATION_REGISTRAR &&
-      !editableStatuses.includes(invitation.currentStatus)
-    ) {
-      throw new ForbiddenException('当前状态下登记员无法修改邀约单');
+    let canEdit = false;
+    if (operator.role === UserRole.INVITATION_REGISTRAR) {
+      canEdit = registrarEditable.includes(invitation.currentStatus);
+    } else if (operator.role === UserRole.INVITATION_SUPERVISOR) {
+      canEdit = supervisorEditable.includes(invitation.currentStatus);
+    } else if (operator.role === UserRole.REVIEW_LEADER) {
+      canEdit = reviewerEditable.includes(invitation.currentStatus);
+    } else if (operator.role === UserRole.ACCOUNT_MANAGER) {
+      canEdit = invitation.currentStatus === InvitationStatus.DRAFT &&
+        invitation.createdById === operator.id;
+    }
+
+    if (!canEdit) {
+      throw new ForbiddenException(
+        `当前角色[${operator.role}]在状态[${invitation.currentStatus}]下不可修改`,
+      );
     }
 
     Object.assign(invitation, dto);
@@ -246,7 +332,7 @@ export class InvitationService {
         action: AuditAction.UPDATED,
         invitationId: id,
         userId: operator.id,
-        detail: '更新邀约单信息',
+        detail: `[${operator.role}]更新邀约单信息`,
         oldValue,
         newValue: JSON.stringify(dto),
       });
@@ -259,20 +345,57 @@ export class InvitationService {
     if (operator.role !== UserRole.INVITATION_REGISTRAR) {
       throw new ForbiddenException('只有媒体邀约登记员可以提交审核');
     }
-    const invitation = await this.findOne(id);
+    const invitation = await this.findOne(id, operator);
     const fromStatus = invitation.currentStatus;
     const fromStage = invitation.currentStage;
+
+    const finalStatuses = [
+      InvitationStatus.ARCHIVED,
+      InvitationStatus.REJECTED,
+    ];
+    if (finalStatuses.includes(invitation.currentStatus)) {
+      throw new BadRequestException('已归档/已驳回的邀约单不可提交审核');
+    }
 
     if (
       invitation.currentStatus !== InvitationStatus.DRAFT &&
       invitation.currentStatus !== InvitationStatus.PENDING_SUBMIT &&
-      invitation.currentStatus !== InvitationStatus.RETURNED_FOR_CORRECTION
+      invitation.currentStatus !== InvitationStatus.RETURNED_FOR_CORRECTION &&
+      invitation.currentStatus !== InvitationStatus.MATERIALS_MISSING
     ) {
-      throw new BadRequestException('当前状态无法提交审核');
+      throw new BadRequestException(
+        `当前状态[${invitation.currentStatus}]无法提交审核`,
+      );
+    }
+
+    if (
+      invitation.registrarId !== operator.id &&
+      invitation.createdById !== operator.id
+    ) {
+      throw new ForbiddenException('仅可提交自己负责的邀约单');
+    }
+
+    const requiredErrors: string[] = [];
+    if (!invitation.mediaName || invitation.mediaName.trim() === '') {
+      requiredErrors.push('媒体名称必填');
+    }
+    if (!invitation.reporterName || invitation.reporterName.trim() === '') {
+      requiredErrors.push('记者姓名必填');
+    }
+    if (!invitation.interviewDate || invitation.interviewDate.trim() === '') {
+      requiredErrors.push('采访日期必填');
+    }
+    if (requiredErrors.length > 0) {
+      throw new BadRequestException(
+        `提交审核前请补齐必填项: ${requiredErrors.join('、')}`,
+      );
     }
 
     invitation.currentStatus = InvitationStatus.PENDING_REVIEW;
     invitation.registrarNote = remark || invitation.registrarNote;
+    if (!invitation.registrarId) {
+      invitation.registrarId = operator.id;
+    }
 
     await this.dataSource.transaction(async (manager) => {
       await manager.save(invitation);
@@ -285,15 +408,30 @@ export class InvitationService {
         invitationId: id,
         operatorId: operator.id,
         remark: remark || '提交主管审核',
-      });
+      } as any);
       await manager.save(AuditLog, {
         action: AuditAction.STATUS_CHANGED,
         invitationId: id,
         userId: operator.id,
-        detail: `状态变更: ${fromStatus} -> PENDING_REVIEW`,
+        detail: `[登记员提交] 状态: ${fromStatus} -> PENDING_REVIEW`,
         oldValue: fromStatus,
         newValue: InvitationStatus.PENDING_REVIEW,
+      } as any);
+
+      const pendingExceptions = await manager.find(ExceptionReason, {
+        where: { invitationId: id, resolved: false },
       });
+      for (const pe of pendingExceptions) {
+        if (
+          pe.category === ExceptionCategory.MATERIAL_MISSING ||
+          pe.category === ExceptionCategory.DATA_ERROR
+        ) {
+          pe.resolved = true;
+          pe.resolvedAt = new Date().toISOString();
+          pe.resolution = '登记员重新提交审核，视为已补正';
+          await manager.save(pe);
+        }
+      }
     });
 
     return this.findOne(id);
@@ -302,15 +440,30 @@ export class InvitationService {
   async processInvitation(
     id: string,
     operator: User,
-    action: 'approve' | 'return' | 'progress' | 'finalize' | 'mark_missing' | 'mark_timeout' | 'mark_conflict',
+    action:
+      | 'approve'
+      | 'return'
+      | 'progress'
+      | 'finalize'
+      | 'mark_missing'
+      | 'mark_timeout'
+      | 'mark_conflict',
     remark?: string,
   ) {
     if (operator.role !== UserRole.INVITATION_SUPERVISOR) {
       throw new ForbiddenException('只有媒体邀约审核主管可以办理');
     }
-    const invitation = await this.findOne(id);
+    const invitation = await this.findOne(id, operator);
     const fromStatus = invitation.currentStatus;
     const fromStage = invitation.currentStage;
+
+    const finalStatuses = [
+      InvitationStatus.ARCHIVED,
+      InvitationStatus.REJECTED,
+    ];
+    if (finalStatuses.includes(invitation.currentStatus)) {
+      throw new BadRequestException('已归档/已驳回的邀约单不可办理');
+    }
 
     const allowedInitial = [
       InvitationStatus.PENDING_REVIEW,
@@ -318,6 +471,7 @@ export class InvitationService {
       InvitationStatus.MATERIALS_MISSING,
       InvitationStatus.TIMEOUT,
       InvitationStatus.STATUS_CONFLICT,
+      InvitationStatus.RETURNED_FOR_CORRECTION,
     ];
     if (!allowedInitial.includes(invitation.currentStatus)) {
       throw new BadRequestException('当前状态无法执行该操作');
@@ -326,6 +480,11 @@ export class InvitationService {
     let newStatus: InvitationStatus = invitation.currentStatus;
     let newStage: InvitationStage = invitation.currentStage;
     let procAction: ProcessingAction;
+    let exceptionInfo: {
+      category: ExceptionCategory;
+      title: string;
+      description: string;
+    } | null = null;
 
     switch (action) {
       case 'approve':
@@ -333,7 +492,9 @@ export class InvitationService {
           newStage = InvitationStage.GUEST_CONFIRMATION;
           newStatus = InvitationStatus.IN_PROGRESS;
           procAction = ProcessingAction.REVIEW;
-        } else if (invitation.currentStage === InvitationStage.GUEST_CONFIRMATION) {
+        } else if (
+          invitation.currentStage === InvitationStage.GUEST_CONFIRMATION
+        ) {
           newStage = InvitationStage.INVITATION_REGISTRATION;
           newStatus = InvitationStatus.IN_PROGRESS;
           procAction = ProcessingAction.REVIEW;
@@ -357,14 +518,34 @@ export class InvitationService {
       case 'mark_missing':
         newStatus = InvitationStatus.MATERIALS_MISSING;
         procAction = ProcessingAction.SUPPLEMENT;
+        exceptionInfo = {
+          category: ExceptionCategory.MATERIAL_MISSING,
+          title: '主管标记：材料缺失',
+          description:
+            remark ||
+            '办理过程中发现材料不齐全，需要登记员补齐相关附件或字段',
+        };
         break;
       case 'mark_timeout':
         newStatus = InvitationStatus.TIMEOUT;
         procAction = ProcessingAction.MARK_TIMEOUT;
+        exceptionInfo = {
+          category: ExceptionCategory.TIMEOUT,
+          title: '主管标记：超时未完成',
+          description:
+            remark || '超过预约截止时间仍未完成办理，请登记员说明原因',
+        };
         break;
       case 'mark_conflict':
         newStatus = InvitationStatus.STATUS_CONFLICT;
         procAction = ProcessingAction.MARK_CONFLICT;
+        exceptionInfo = {
+          category: ExceptionCategory.STATUS_CONFLICT,
+          title: '主管标记：状态数据冲突',
+          description:
+            remark ||
+            '线下台账与系统登记数据不一致，请三方核实并提供凭证',
+        };
         break;
     }
 
@@ -372,6 +553,9 @@ export class InvitationService {
     invitation.currentStatus = newStatus;
     invitation.supervisorId = operator.id;
     invitation.supervisorNote = remark || invitation.supervisorNote;
+    if (exceptionInfo && !invitation.exceptionNote) {
+      invitation.exceptionNote = exceptionInfo.description;
+    }
 
     await this.dataSource.transaction(async (manager) => {
       await manager.save(invitation);
@@ -384,15 +568,50 @@ export class InvitationService {
         invitationId: id,
         operatorId: operator.id,
         remark: remark || `执行${action}操作`,
-      });
+      } as any);
       await manager.save(AuditLog, {
         action: AuditAction.STATUS_CHANGED,
         invitationId: id,
         userId: operator.id,
-        detail: `状态变更: ${fromStatus} -> ${newStatus}, 阶段: ${fromStage} -> ${newStage}`,
+        detail: `[主管办理] 状态变更: ${fromStatus} -> ${newStatus}, 阶段: ${fromStage} -> ${newStage}`,
         oldValue: `${fromStage}|${fromStatus}`,
         newValue: `${newStage}|${newStatus}`,
-      });
+      } as any);
+
+      if (exceptionInfo) {
+        await manager.save(ExceptionReason, {
+          category: exceptionInfo.category,
+          title: exceptionInfo.title,
+          description: exceptionInfo.description,
+          invitationId: id,
+          reportedById: operator.id,
+          resolved: false,
+        } as any);
+        await manager.save(AuditLog, {
+          action: AuditAction.EXCEPTION_REPORTED,
+          invitationId: id,
+          userId: operator.id,
+          detail: `主管标记异常: ${exceptionInfo.title}`,
+          newValue: JSON.stringify(exceptionInfo),
+        } as any);
+      }
+
+      if (action === 'approve' || action === 'progress' || action === 'finalize') {
+        const unresolved = await manager.find(ExceptionReason, {
+          where: { invitationId: id, resolved: false },
+        });
+        for (const ue of unresolved) {
+          if (
+            ue.category === ExceptionCategory.MATERIAL_MISSING ||
+            ue.category === ExceptionCategory.DATA_ERROR
+          ) {
+            ue.resolved = true;
+            ue.resolvedAt = new Date().toISOString();
+            ue.resolution = `主管执行[${action}]，异常视为已处理`;
+            await manager.save(ue);
+          }
+        }
+      }
     });
 
     return this.findOne(id);
@@ -407,29 +626,42 @@ export class InvitationService {
     if (operator.role !== UserRole.REVIEW_LEADER) {
       throw new ForbiddenException('只有复核负责人可以复核归档');
     }
-    const invitation = await this.findOne(id);
+    const invitation = await this.findOne(id, operator);
     const fromStatus = invitation.currentStatus;
     const fromStage = invitation.currentStage;
 
-    if (
-      invitation.currentStatus !== InvitationStatus.PENDING_FINAL_REVIEW &&
-      invitation.currentStatus !== InvitationStatus.ARCHIVED &&
-      invitation.currentStatus !== InvitationStatus.REJECTED
-    ) {
-      throw new BadRequestException('当前状态无法执行复核归档操作');
+    const finalStatuses = [
+      InvitationStatus.ARCHIVED,
+      InvitationStatus.REJECTED,
+    ];
+    if (finalStatuses.includes(invitation.currentStatus)) {
+      throw new BadRequestException('已归档/已驳回的邀约单不可再次复核');
+    }
+
+    if (invitation.currentStatus !== InvitationStatus.PENDING_FINAL_REVIEW) {
+      throw new BadRequestException('仅待复核状态可执行复核归档操作');
     }
 
     let newStatus: InvitationStatus;
     let procAction: ProcessingAction;
+    let resolveAll = false;
+    let createException: { category: ExceptionCategory; title: string; description: string } | null = null;
 
     switch (action) {
       case 'archive':
         newStatus = InvitationStatus.ARCHIVED;
         procAction = ProcessingAction.ARCHIVE;
+        resolveAll = true;
         break;
       case 'reject':
         newStatus = InvitationStatus.REJECTED;
         procAction = ProcessingAction.REJECT;
+        resolveAll = true;
+        createException = {
+          category: ExceptionCategory.OTHER,
+          title: '复核驳回',
+          description: remark || '复核负责人驳回该邀约单',
+        };
         break;
       case 'return':
         newStatus = InvitationStatus.RETURNED_FOR_CORRECTION;
@@ -451,16 +683,57 @@ export class InvitationService {
         toStatus: newStatus,
         invitationId: id,
         operatorId: operator.id,
-        remark: remark || `执行${action}操作`,
-      });
+        remark: remark || `复核执行${action}操作`,
+      } as any);
       await manager.save(AuditLog, {
         action: AuditAction.STATUS_CHANGED,
         invitationId: id,
         userId: operator.id,
-        detail: `复核操作: ${fromStatus} -> ${newStatus}`,
+        detail: `[复核归档] 状态: ${fromStatus} -> ${newStatus}`,
         oldValue: fromStatus,
         newValue: newStatus,
-      });
+      } as any);
+
+      if (createException) {
+        await manager.save(ExceptionReason, {
+          category: createException.category,
+          title: createException.title,
+          description: createException.description,
+          invitationId: id,
+          reportedById: operator.id,
+          resolved: true,
+          resolvedAt: new Date().toISOString(),
+          resolution: '复核阶段已终审驳回',
+        } as any);
+        await manager.save(AuditLog, {
+          action: AuditAction.EXCEPTION_REPORTED,
+          invitationId: id,
+          userId: operator.id,
+          detail: `复核记录异常: ${createException.title}`,
+          newValue: JSON.stringify(createException),
+        } as any);
+      }
+
+      if (resolveAll) {
+        const allUnresolved = await manager.find(ExceptionReason, {
+          where: { invitationId: id, resolved: false },
+        });
+        for (const ue of allUnresolved) {
+          ue.resolved = true;
+          ue.resolvedAt = new Date().toISOString();
+          ue.resolution = `复核${action === 'archive' ? '归档' : '驳回'}时终审处理`;
+          await manager.save(ue);
+        }
+        if (allUnresolved.length > 0) {
+          await manager.save(AuditLog, {
+            action: AuditAction.EXCEPTION_RESOLVED,
+            invitationId: id,
+            userId: operator.id,
+            detail: `复核${action === 'archive' ? '归档' : '驳回'}时批量解决 ${allUnresolved.length} 条未处理异常`,
+            newValue: `resolved=${allUnresolved.map((e) => e.id).join(',')}`,
+          } as any);
+        }
+      }
     });
 
     return this.findOne(id);
@@ -472,7 +745,35 @@ export class InvitationService {
     evidence: string,
     exception?: string,
   ) {
-    const invitation = await this.findOne(id);
+    const invitation = await this.findOne(id, operator);
+
+    const finalStatuses = [
+      InvitationStatus.ARCHIVED,
+      InvitationStatus.REJECTED,
+    ];
+    if (finalStatuses.includes(invitation.currentStatus)) {
+      throw new ForbiddenException('已归档/已驳回的邀约单不可补充证据');
+    }
+
+    const canEditRoles = [
+      UserRole.INVITATION_REGISTRAR,
+      UserRole.INVITATION_SUPERVISOR,
+      UserRole.REVIEW_LEADER,
+    ];
+    if (!canEditRoles.includes(operator.role)) {
+      throw new ForbiddenException(
+        '客户经理不可编辑证据，请联系登记员/主管/复核负责人操作',
+      );
+    }
+
+    if (
+      operator.role === UserRole.INVITATION_REGISTRAR &&
+      invitation.registrarId !== operator.id &&
+      invitation.createdById !== operator.id
+    ) {
+      throw new ForbiddenException('仅可编辑自己负责的邀约单');
+    }
+
     const oldEvidence = invitation.evidenceNote || '';
     const oldException = invitation.exceptionNote || '';
 
@@ -491,16 +792,16 @@ export class InvitationService {
         toStatus: invitation.currentStatus,
         invitationId: id,
         operatorId: operator.id,
-        remark: `证据补齐: ${evidence.substring(0, 100)}`,
-      });
+        remark: `[${operator.role}]证据补齐: ${evidence.substring(0, 100)}`,
+      } as any);
       await manager.save(AuditLog, {
         action: AuditAction.EVIDENCE_UPDATED,
         invitationId: id,
         userId: operator.id,
-        detail: '更新证据或异常说明',
+        detail: `[${operator.role}]更新证据或异常说明`,
         oldValue: JSON.stringify({ evidence: oldEvidence, exception: oldException }),
         newValue: JSON.stringify({ evidence, exception: exception || oldException }),
-      });
+      } as any);
     });
 
     return this.findOne(id);

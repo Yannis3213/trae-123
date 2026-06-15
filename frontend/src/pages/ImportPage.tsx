@@ -76,7 +76,7 @@ const ImportPage: React.FC = () => {
   const [manualModal, setManualModal] = useState(false);
   const fileInputRef = useRef<any>(null);
 
-  const isRegistrar = user?.role === UserRole.INVITATION_REGISTRAR;
+  const isRegistrar = user?.role === 'invitation_registrar';
 
   const canExecuteImport = isRegistrar && validations.length > 0 &&
     validations.some(v => v.valid && !v.isDuplicate);

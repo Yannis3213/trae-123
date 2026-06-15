@@ -38,12 +38,17 @@ export class InvitationController {
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.service.findOne(id);
+  async findOne(@Param('id') id: string, @Request() req: any) {
+    return this.service.findOne(id, req.user);
   }
 
   @Put(':id')
-  @Roles(UserRole.INVITATION_REGISTRAR, UserRole.INVITATION_SUPERVISOR)
+  @Roles(
+    UserRole.INVITATION_REGISTRAR,
+    UserRole.INVITATION_SUPERVISOR,
+    UserRole.REVIEW_LEADER,
+    UserRole.ACCOUNT_MANAGER,
+  )
   async update(
     @Param('id') id: string,
     @Body() dto: UpdateInvitationDto,
@@ -121,7 +126,8 @@ export class InvitationController {
   }
 
   @Get(':id/audit')
-  async getAuditTrail(@Param('id') id: string) {
+  async getAuditTrail(@Param('id') id: string, @Request() req: any) {
+    await this.service.findOne(id, req.user);
     return this.service.getAuditTrail(id);
   }
 

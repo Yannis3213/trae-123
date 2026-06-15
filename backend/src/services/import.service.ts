@@ -265,7 +265,7 @@ export class ImportService {
             createdById: operator.id,
             registrarId: operator.id,
           });
-          const saved = await manager.save(invitation);
+          const saved = await manager.save(invitation as any);
 
           await manager.save(ProcessingRecord, {
             action: ProcessingAction.CREATE,
@@ -276,7 +276,7 @@ export class ImportService {
             invitationId: saved.id,
             operatorId: operator.id,
             remark: `批量导入创建 (批次: ${actualBatchNo})`,
-          });
+          } as any);
 
           await manager.save(AuditLog, {
             action: AuditAction.BATCH_IMPORTED,
@@ -284,7 +284,25 @@ export class ImportService {
             userId: operator.id,
             detail: `批量导入，批次: ${actualBatchNo}`,
             newValue: v.originalData,
-          });
+          } as any);
+
+          if (v.differences.length > 0) {
+            await manager.save(ExceptionReason, {
+              category: ExceptionCategory.DATA_ERROR,
+              title: '导入数据与系统口径差异',
+              description: v.differences.join('；'),
+              invitationId: saved.id,
+              reportedById: operator.id,
+              resolved: false,
+            } as any);
+            await manager.save(AuditLog, {
+              action: AuditAction.EXCEPTION_REPORTED,
+              invitationId: saved.id,
+              userId: operator.id,
+              detail: `批量导入发现 ${v.differences.length} 项数据差异，请登记员核实`,
+              newValue: JSON.stringify(v.differences),
+            } as any);
+          }
 
           success++;
         } catch (e) {

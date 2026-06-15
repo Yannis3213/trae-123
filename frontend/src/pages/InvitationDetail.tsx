@@ -47,6 +47,8 @@ import {
   StopOutlined,
   ClockCircleFilled,
   QuestionCircleOutlined,
+  EyeOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -164,9 +166,22 @@ const InvitationDetail: React.FC = () => {
     );
   }
 
-  const isRegistrar = user?.role === UserRole.INVITATION_REGISTRAR;
-  const isSupervisor = user?.role === UserRole.INVITATION_SUPERVISOR;
-  const isReviewer = user?.role === UserRole.REVIEW_LEADER;
+  const isRegistrar = user?.role === 'invitation_registrar';
+  const isSupervisor = user?.role === 'invitation_supervisor';
+  const isReviewer = user?.role === 'review_leader';
+  const isAccountManager = user?.role === 'account_manager';
+  const isOwner =
+    detail.createdById === user?.id ||
+    detail.registrarId === user?.id ||
+    detail.supervisorId === user?.id ||
+    detail.reviewerId === user?.id;
+
+  const finalStatuses = [InvitationStatus.ARCHIVED, InvitationStatus.REJECTED];
+  const isFinal = finalStatuses.includes(detail.currentStatus);
+
+  const canEditEvidence = !isFinal && (isRegistrar || isSupervisor || isReviewer);
+  const canUploadAttachment = canEditEvidence;
+  const canDeleteAttachment = !isFinal && (isRegistrar || isSupervisor);
 
   const getCurrentStep = () => {
     if (detail.currentStage === InvitationStage.MEDIA_INVITATION) return 0;
@@ -266,7 +281,7 @@ const InvitationDetail: React.FC = () => {
           type="success"
           showIcon
           icon={<CheckOutlined />}
-          message="该邀约单已完成复核归档"
+          message="该邀约单已完成复核归档（终态，不可修改）"
           description={`复核人: ${detail.reviewerNote ? '已填写复核意见' : '完成归档'}`}
         />
       );
@@ -278,7 +293,7 @@ const InvitationDetail: React.FC = () => {
           type="error"
           showIcon
           icon={<StopOutlined />}
-          message="该邀约单已被驳回"
+          message="该邀约单已被驳回（终态，不可修改）"
           description={detail.reviewerNote || ''}
         />
       );
@@ -286,15 +301,45 @@ const InvitationDetail: React.FC = () => {
 
     const btns: React.ReactNode[] = [];
 
-    if (isRegistrar) {
+    if (isAccountManager) {
       if (
-        [
-          InvitationStatus.DRAFT,
-          InvitationStatus.PENDING_SUBMIT,
-          InvitationStatus.RETURNED_FOR_CORRECTION,
-          InvitationStatus.MATERIALS_MISSING,
-        ].includes(status)
+        status === InvitationStatus.DRAFT &&
+        detail.createdById === user?.id
       ) {
+        btns.push(
+          <Button
+            key="am_edit"
+            icon={<EditOutlined />}
+            onClick={() => {
+              editForm.setFieldsValue(detail);
+              setEditMode(true);
+            }}
+          >
+            修改媒体基础信息
+          </Button>,
+        );
+      }
+      if (btns.length === 0) {
+        return (
+          <Alert
+            type="warning"
+            showIcon
+            icon={<EyeOutlined />}
+            message="客户经理视角：仅可查看自己发起/来源标注的邀约单"
+            description="如需修改或推进流程，请联系媒体邀约登记员操作。"
+          />
+        );
+      }
+    }
+
+    if (isRegistrar) {
+      const registrarEditable = [
+        InvitationStatus.DRAFT,
+        InvitationStatus.PENDING_SUBMIT,
+        InvitationStatus.RETURNED_FOR_CORRECTION,
+        InvitationStatus.MATERIALS_MISSING,
+      ];
+      if (registrarEditable.includes(status)) {
         btns.push(
           <Button
             key="edit"
@@ -305,16 +350,16 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             修改信息
-          </Button>
+          </Button>,
         );
       }
-      if (
-        [
-          InvitationStatus.DRAFT,
-          InvitationStatus.PENDING_SUBMIT,
-          InvitationStatus.RETURNED_FOR_CORRECTION,
-        ].includes(status)
-      ) {
+      const submitable = [
+        InvitationStatus.DRAFT,
+        InvitationStatus.PENDING_SUBMIT,
+        InvitationStatus.RETURNED_FOR_CORRECTION,
+        InvitationStatus.MATERIALS_MISSING,
+      ];
+      if (submitable.includes(status)) {
         btns.push(
           <Button
             key="submit"
@@ -330,12 +375,36 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             提交审核
-          </Button>
+          </Button>,
         );
       }
     }
 
     if (isSupervisor) {
+      const supervisorEditable = [
+        InvitationStatus.PENDING_REVIEW,
+        InvitationStatus.IN_PROGRESS,
+        InvitationStatus.MATERIALS_MISSING,
+        InvitationStatus.TIMEOUT,
+        InvitationStatus.STATUS_CONFLICT,
+        InvitationStatus.RETURNED_FOR_CORRECTION,
+        InvitationStatus.PENDING_FINAL_REVIEW,
+      ];
+      if (supervisorEditable.includes(status)) {
+        btns.push(
+          <Button
+            key="s_edit"
+            icon={<EditOutlined />}
+            onClick={() => {
+              editForm.setFieldsValue(detail);
+              setEditMode(true);
+            }}
+          >
+            修改办理信息
+          </Button>,
+        );
+      }
+
       if (status === InvitationStatus.PENDING_REVIEW) {
         btns.push(
           <Button
@@ -347,14 +416,15 @@ const InvitationDetail: React.FC = () => {
               setProcessModal({
                 open: true,
                 action: 'approve',
-                title: stage === InvitationStage.INVITATION_REGISTRATION
-                  ? '办理通过并提交复核'
-                  : '审批通过 - 推进到下一阶段',
+                title:
+                  stage === InvitationStage.INVITATION_REGISTRATION
+                    ? '办理通过并提交复核'
+                    : '审批通过 - 推进到下一阶段',
               });
             }}
           >
             审批通过
-          </Button>
+          </Button>,
         );
         btns.push(
           <Button
@@ -366,14 +436,15 @@ const InvitationDetail: React.FC = () => {
               setProcessModal({
                 open: true,
                 action: 'return',
-                title: '退回补正',
+                title: '退回登记员补正',
               });
             }}
           >
             退回补正
-          </Button>
+          </Button>,
         );
       }
+
       if (
         [
           InvitationStatus.PENDING_REVIEW,
@@ -381,6 +452,7 @@ const InvitationDetail: React.FC = () => {
           InvitationStatus.MATERIALS_MISSING,
           InvitationStatus.TIMEOUT,
           InvitationStatus.STATUS_CONFLICT,
+          InvitationStatus.RETURNED_FOR_CORRECTION,
         ].includes(status)
       ) {
         btns.push(
@@ -397,7 +469,7 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             标记缺料
-          </Button>
+          </Button>,
         );
         btns.push(
           <Button
@@ -413,7 +485,7 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             标记超时
-          </Button>
+          </Button>,
         );
         btns.push(
           <Button
@@ -429,7 +501,7 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             标记冲突
-          </Button>
+          </Button>,
         );
         btns.push(
           <Button
@@ -445,7 +517,7 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             办理中
-          </Button>
+          </Button>,
         );
         btns.push(
           <Button
@@ -462,79 +534,106 @@ const InvitationDetail: React.FC = () => {
             }}
           >
             提交复核
-          </Button>
+          </Button>,
         );
       }
     }
 
-    if (isReviewer && status === InvitationStatus.PENDING_FINAL_REVIEW) {
+    if (isReviewer) {
+      if (status === InvitationStatus.PENDING_FINAL_REVIEW) {
+        btns.push(
+          <Button
+            key="r_edit"
+            icon={<EditOutlined />}
+            onClick={() => {
+              editForm.setFieldsValue(detail);
+              setEditMode(true);
+            }}
+          >
+            修改登记信息
+          </Button>,
+        );
+        btns.push(
+          <Button
+            key="archive"
+            type="primary"
+            icon={<FileProtectOutlined />}
+            onClick={() => {
+              processForm.resetFields();
+              setProcessModal({
+                open: true,
+                action: 'archive',
+                title: '复核通过并归档（终态）',
+              });
+            }}
+          >
+            复核归档
+          </Button>,
+        );
+        btns.push(
+          <Button
+            key="return"
+            icon={<RollbackOutlined />}
+            onClick={() => {
+              processForm.resetFields();
+              setProcessModal({
+                open: true,
+                action: 'return',
+                title: '退回主管补正',
+              });
+            }}
+          >
+            退回主管
+          </Button>,
+        );
+        btns.push(
+          <Button
+            key="reject"
+            danger
+            icon={<StopOutlined />}
+            onClick={() => {
+              processForm.resetFields();
+              setProcessModal({
+                open: true,
+                action: 'reject',
+                title: '驳回该邀约单（终态）',
+              });
+            }}
+          >
+            驳回
+          </Button>,
+        );
+      }
+    }
+
+    if (canEditEvidence) {
       btns.push(
         <Button
-          key="archive"
-          type="primary"
-          icon={<FileProtectOutlined />}
+          key="evidence"
+          icon={<EditOutlined />}
           onClick={() => {
-            processForm.resetFields();
-            setProcessModal({
-              open: true,
-              action: 'archive',
-              title: '复核通过并归档',
+            evidenceForm.setFieldsValue({
+              evidenceNote: detail.evidenceNote,
+              exceptionNote: detail.exceptionNote,
             });
+            setEvidenceModal(true);
           }}
         >
-          复核归档
-        </Button>
-      );
-      btns.push(
-        <Button
-          key="return"
-          icon={<RollbackOutlined />}
-          onClick={() => {
-            processForm.resetFields();
-            setProcessModal({
-              open: true,
-              action: 'return',
-              title: '退回主管补正',
-            });
-          }}
-        >
-          退回补正
-        </Button>
-      );
-      btns.push(
-        <Button
-          key="reject"
-          danger
-          icon={<StopOutlined />}
-          onClick={() => {
-            processForm.resetFields();
-            setProcessModal({
-              open: true,
-              action: 'reject',
-              title: '驳回该邀约单',
-            });
-          }}
-        >
-          驳回
-        </Button>
+          证据/异常说明
+        </Button>,
       );
     }
 
-    btns.push(
-      <Button
-        key="evidence"
-        icon={<EditOutlined />}
-        onClick={() => {
-          evidenceForm.setFieldsValue({
-            evidenceNote: detail.evidenceNote,
-            exceptionNote: detail.exceptionNote,
-          });
-          setEvidenceModal(true);
-        }}
-      >
-        证据/异常说明
-      </Button>
-    );
+    if (btns.length === 0) {
+      return (
+        <Alert
+          type="info"
+          showIcon
+          message="当前状态下无可执行操作"
+          description="如权限不符，请切换角色；如需操作请等待前序状态流转完成。"
+        />
+      );
+    }
 
     return (
       <Space wrap>
@@ -656,9 +755,11 @@ const InvitationDetail: React.FC = () => {
           )}
         </Space>
         <Space>
-          <Upload {...uploadProps}>
-            <Button icon={<UploadOutlined />}>上传附件</Button>
-          </Upload>
+          {canUploadAttachment && (
+            <Upload {...uploadProps}>
+              <Button icon={<UploadOutlined />}>上传附件</Button>
+            </Upload>
+          )}
           <Button icon={<ReloadOutlined />} onClick={loadDetail}>
             刷新
           </Button>
@@ -973,15 +1074,17 @@ const InvitationDetail: React.FC = () => {
             label: `附件 (${attachments.length})`,
             children: (
               <Card>
-                <Upload {...uploadProps}>
-                  <Button
-                    type="primary"
-                    icon={<UploadOutlined />}
-                    style={{ marginBottom: 16 }}
-                  >
-                    上传附件
-                  </Button>
-                </Upload>
+                {canUploadAttachment && (
+                  <Upload {...uploadProps}>
+                    <Button
+                      type="primary"
+                      icon={<UploadOutlined />}
+                      style={{ marginBottom: 16 }}
+                    >
+                      上传附件
+                    </Button>
+                  </Upload>
+                )}
                 {attachments.length === 0 ? (
                   <Empty description="暂无附件" />
                 ) : (
@@ -999,9 +1102,9 @@ const InvitationDetail: React.FC = () => {
                               <DownloadOutlined />
                             </a>
                           </Tooltip>,
-                          (isRegistrar || isSupervisor) && (
+                          canDeleteAttachment && (
                             <Popconfirm
-                              title="删除附件？"
+                              title="删除附件？（终态归档/驳回后不可删除）"
                               onConfirm={() => handleDeleteAttachment(item.id)}
                             >
                               <a>

@@ -79,18 +79,52 @@ const InvitationList: React.FC = () => {
       setTotal(res.total || 0);
 
       const allData = res.items || [];
+
+      let myPending = 0;
+      let myProcessing = 0;
+      allData.forEach((i: any) => {
+        if (user?.role === 'invitation_registrar') {
+          if (
+            ['pending_submit', 'returned_for_correction', 'materials_missing'].includes(
+              i.currentStatus
+            )
+          ) {
+            myPending++;
+          }
+        } else if (user?.role === 'invitation_supervisor') {
+          if (
+            ['pending_review', 'in_progress', 'timeout', 'status_conflict'].includes(
+              i.currentStatus
+            )
+          ) {
+            myProcessing++;
+          }
+        } else if (user?.role === 'review_leader') {
+          if (i.currentStatus === 'pending_final_review') {
+            myPending++;
+          }
+        }
+      });
+
       setStats({
         total: res.total || 0,
-        pending: allData.filter((i: any) =>
-          ['pending_review', 'pending_submit', 'pending_final_review'].includes(
-            i.currentStatus
-          )
-        ).length,
-        processing: allData.filter((i: any) =>
-          ['in_progress', 'returned_for_correction', 'materials_missing'].includes(
-            i.currentStatus
-          )
-        ).length,
+        pending:
+          user?.role === 'invitation_registrar' ||
+          user?.role === 'review_leader'
+            ? myPending
+            : allData.filter((i: any) =>
+                ['pending_review', 'pending_submit', 'pending_final_review'].includes(
+                  i.currentStatus
+                )
+              ).length,
+        processing:
+          user?.role === 'invitation_supervisor'
+            ? myProcessing
+            : allData.filter((i: any) =>
+                ['in_progress', 'returned_for_correction', 'materials_missing'].includes(
+                  i.currentStatus
+                )
+              ).length,
         exception: allData.filter((i: any) =>
           ['timeout', 'status_conflict', 'rejected'].includes(i.currentStatus)
         ).length,
@@ -131,9 +165,37 @@ const InvitationList: React.FC = () => {
   };
 
   const canCreate =
-    user?.role === UserRole.INVITATION_REGISTRAR ||
-    user?.role === UserRole.ACCOUNT_MANAGER;
-  const canSubmit = user?.role === UserRole.INVITATION_REGISTRAR;
+    user?.role === 'invitation_registrar' ||
+    user?.role === 'account_manager';
+  const canBatchImport = user?.role === 'invitation_registrar';
+  const canSubmit = user?.role === 'invitation_registrar';
+  const canSupervise = user?.role === 'invitation_supervisor';
+  const canReview = user?.role === 'review_leader';
+  const isAccountManager = user?.role === 'account_manager';
+
+  const submitableStatuses = [
+    'draft',
+    'pending_submit',
+    'returned_for_correction',
+    'materials_missing',
+  ];
+  const superviseStatuses = [
+    'pending_review',
+    'in_progress',
+    'materials_missing',
+    'timeout',
+    'status_conflict',
+    'returned_for_correction',
+  ];
+  const reviewStatuses = ['pending_final_review'];
+  const finalStatuses = ['archived', 'rejected'];
+
+  const roleDescription: Record<string, string> = {
+    ['account_manager']: '客户经理：查看自己发起/来源标注的邀约单',
+    ['invitation_registrar']: '登记员：新建/批量导入/提交审核/补正异常',
+    ['invitation_supervisor']: '审核主管：三阶段推进/标记异常/退回',
+    ['review_leader']: '复核负责人：终审归档/驳回/退回补正',
+  };
 
   const columns = [
     {
@@ -238,33 +300,56 @@ const InvitationList: React.FC = () => {
       title: '操作',
       key: 'actions',
       fixed: 'right' as const,
-      width: 220,
-      render: (_: any, rec: any) => (
-        <Space size="small">
-          <Button
-            size="small"
-            icon={<EyeOutlined />}
-            onClick={() => navigate(`/invitations/${rec.id}`)}
-          >
-            详情
-          </Button>
-          {canSubmit &&
-            ['draft', 'pending_submit', 'returned_for_correction'].includes(
-              rec.currentStatus
-            ) && (
-              <Popconfirm
-                title="确认提交审核？"
-                onConfirm={() => handleSubmit(rec.id)}
-                okText="提交"
-                cancelText="取消"
+      width: 260,
+      render: (_: any, rec: any) => {
+        const isFinal = finalStatuses.includes(rec.currentStatus);
+        return (
+          <Space size="small">
+            <Button
+              size="small"
+              icon={<EyeOutlined />}
+              onClick={() => navigate(`/invitations/${rec.id}`)}
+            >
+              详情
+            </Button>
+            {canSubmit &&
+              !isFinal &&
+              submitableStatuses.includes(rec.currentStatus) &&
+              (rec.registrarId === user?.id ||
+                rec.createdById === user?.id) && (
+                <Popconfirm
+                  title="确认提交审核？提交前请确保媒体名称、记者姓名、采访日期已填写。"
+                  onConfirm={() => handleSubmit(rec.id)}
+                  okText="提交"
+                  cancelText="取消"
+                >
+                  <Button size="small" type="primary">
+                    提交审核
+                  </Button>
+                </Popconfirm>
+              )}
+            {canSupervise && superviseStatuses.includes(rec.currentStatus) && (
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => navigate(`/invitations/${rec.id}`)}
               >
-                <Button size="small" type="primary">
-                  提交审核
-                </Button>
-              </Popconfirm>
+                办理
+              </Button>
             )}
-        </Space>
-      ),
+            {canReview && reviewStatuses.includes(rec.currentStatus) && (
+              <Button
+                size="small"
+                type="primary"
+                danger
+                onClick={() => navigate(`/invitations/${rec.id}`)}
+              >
+                复核
+              </Button>
+            )}
+          </Space>
+        );
+      },
     },
   ];
 
@@ -324,16 +409,43 @@ const InvitationList: React.FC = () => {
       </Row>
 
       <Card>
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 6,
+            marginBottom: 16,
+            background:
+              user?.role === 'account_manager'
+                ? '#fffbe6'
+                : user?.role === 'invitation_registrar'
+                ? '#e6f4ff'
+                : user?.role === 'invitation_supervisor'
+                ? '#f6ffed'
+                : '#fff1f0',
+            border: `1px solid ${
+              user?.role === 'account_manager'
+                ? '#ffe58f'
+                : user?.role === 'invitation_registrar'
+                ? '#91caff'
+                : user?.role === 'invitation_supervisor'
+                ? '#b7eb8f'
+                : '#ffa39e'
+            }`,
+          }}
+        >
+          <Text>
+            <strong>当前角色：</strong>
+            {roleDescription[user?.role || ''] || '未知角色'}
+          </Text>
+        </div>
+
         <div className="page-header">
           <h2 className="page-title">媒体邀约单列表</h2>
           <Space>
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={loadData}
-            >
+            <Button icon={<ReloadOutlined />} onClick={loadData}>
               刷新
             </Button>
-            {canCreate && (
+            {canBatchImport && (
               <Button
                 icon={<UploadOutlined />}
                 onClick={() => navigate('/import')}
@@ -342,13 +454,21 @@ const InvitationList: React.FC = () => {
               </Button>
             )}
             {canCreate && (
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => setCreateModal(true)}
+              <Tooltip
+                title={
+                  isAccountManager
+                    ? '客户经理可创建草稿，填写媒体基础信息后由登记员继续登记'
+                    : '创建媒体邀约单'
+                }
               >
-                新建邀约单
-              </Button>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => setCreateModal(true)}
+                >
+                  新建邀约单
+                </Button>
+              </Tooltip>
             )}
           </Space>
         </div>

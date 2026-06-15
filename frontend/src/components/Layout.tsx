@@ -33,8 +33,7 @@ const LayoutComponent: React.FC = () => {
   ];
 
   if (
-    user?.role === UserRole.INVITATION_REGISTRAR ||
-    user?.role === UserRole.ACCOUNT_MANAGER
+    user?.role === 'invitation_registrar'
   ) {
     menuItems.splice(1, 0, {
       key: '/import',
@@ -58,9 +57,9 @@ const LayoutComponent: React.FC = () => {
           <span>
             {user?.displayName}
             <Badge
-              color={ROLE_COLORS[user?.role || UserRole.ACCOUNT_MANAGER]}
+              color={ROLE_COLORS[user?.role || 'account_manager']}
               style={{ marginLeft: 8 }}
-              text={ROLE_NAMES[user?.role || UserRole.ACCOUNT_MANAGER]}
+              text={ROLE_NAMES[user?.role || 'account_manager']}
             />
           </span>
         ),
