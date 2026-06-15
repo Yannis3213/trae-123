@@ -1,0 +1,533 @@
+from datetime import datetime, timedelta
+from typing import Optional, List
+from litestar import Router, get, post, put
+from litestar.controller import Controller
+from litestar.di import Provide
+from litestar.params import Parameter
+from litestar.connection import Request
+from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_
+
+from app.database import get_db
+from app.models import ClaimCase, ProcessRecord, AuditNote, ExceptionReason, Attachment, User
+from app.schemas.schemas import (
+    ClaimCaseCreate, ClaimCaseSchema, ClaimCaseSupplement,
+    ClaimCaseAudit, ClaimCaseReview, BatchProcessRequest,
+    AuditNoteCreate, ProcessRecordSchema, ExceptionReasonSchema,
+    AuditNoteSchema, ClaimStats
+)
+from app.utils.helpers import (
+    success_response, error_response, ErrorCode,
+    ROLE_REGISTRAR, ROLE_AUDITOR, ROLE_REVIEWER,
+    STATUS_PENDING_SUPPLEMENT, STATUS_UNDER_REVIEW,
+    STATUS_COMPLETED, STATUS_RETURNED,
+    get_role_queue_statuses
+)
+from app.middleware.auth import get_current_user
+
+
+def generate_case_no() -> str:
+    now = datetime.now()
+    return f"CL{now.strftime('%Y%m%d%H%M%S')}"
+
+
+def add_process_record(db: Session, case_id: int, operator: str, operator_role: str,
+                       action: str, from_status: Optional[str], to_status: Optional[str],
+                       remark: Optional[str], version: int):
+    record = ProcessRecord(
+        case_id=case_id,
+        operator=operator,
+        operator_role=operator_role,
+        action=action,
+        from_status=from_status,
+        to_status=to_status,
+        remark=remark,
+        version=version
+    )
+    db.add(record)
+
+
+def add_exception_reason(db: Session, case_id: int, exc_type: str, reason: str, operator: str):
+    exc = ExceptionReason(
+        case_id=case_id,
+        type=exc_type,
+        reason=reason,
+        operator=operator
+    )
+    db.add(exc)
+
+
+class ClaimController(Controller):
+    path = "/api/claims"
+    dependencies = {"db": Provide(get_db)}
+
+    @get("/")
+    async def get_claims(
+        self,
+        request: Request,
+        db: Session,
+        status: Optional[str] = Parameter(default=None),
+        priority: Optional[str] = Parameter(default=None),
+        handler: Optional[str] = Parameter(default=None),
+        deadline_from: Optional[str] = Parameter(default=None),
+        deadline_to: Optional[str] = Parameter(default=None),
+        page: int = Parameter(default=1),
+        page_size: int = Parameter(default=20)
+    ) -> dict:
+        query = db.query(ClaimCase)
+
+        if status:
+            query = query.filter(ClaimCase.status == status)
+        if priority:
+            query = query.filter(ClaimCase.priority == priority)
+        if handler:
+            query = query.filter(ClaimCase.current_handler == handler)
+        if deadline_from:
+            query = query.filter(ClaimCase.deadline >= datetime.fromisoformat(deadline_from))
+        if deadline_to:
+            query = query.filter(ClaimCase.deadline <= datetime.fromisoformat(deadline_to))
+
+        total = query.count()
+        cases = query.order_by(ClaimCase.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+
+        case_list = []
+        for case in cases:
+            case_data = ClaimCaseSchema.model_validate(case).model_dump()
+            case_list.append(case_data)
+
+        return success_response({
+            "list": case_list,
+            "total": total,
+            "page": page,
+            "page_size": page_size
+        })
+
+    @get("/queue")
+    async def get_queue(self, request: Request, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        statuses = get_role_queue_statuses(role)
+        if not statuses:
+            return success_response([])
+
+        query = db.query(ClaimCase).filter(ClaimCase.status.in_(statuses))
+
+        if role == ROLE_AUDITOR:
+            query = query.filter(or_(ClaimCase.auditor == username, ClaimCase.auditor.is_(None)))
+        elif role == ROLE_REVIEWER:
+            query = query.filter(ClaimCase.status == STATUS_UNDER_REVIEW)
+
+        cases = query.order_by(ClaimCase.priority.desc(), ClaimCase.created_at.asc()).all()
+        case_list = [ClaimCaseSchema.model_validate(c).model_dump() for c in cases]
+        return success_response(case_list)
+
+    @get("/stats")
+    async def get_stats(self, db: Session) -> dict:
+        total = db.query(ClaimCase).count()
+        pending_supplement = db.query(ClaimCase).filter(ClaimCase.status == STATUS_PENDING_SUPPLEMENT).count()
+        under_review = db.query(ClaimCase).filter(ClaimCase.status == STATUS_UNDER_REVIEW).count()
+        completed = db.query(ClaimCase).filter(ClaimCase.status == STATUS_COMPLETED).count()
+        returned = db.query(ClaimCase).filter(ClaimCase.status == STATUS_RETURNED).count()
+        high_priority = db.query(ClaimCase).filter(ClaimCase.priority == "high").count()
+
+        stats = ClaimStats(
+            total=total,
+            pending_supplement=pending_supplement,
+            under_review=under_review,
+            completed=completed,
+            returned=returned,
+            high_priority=high_priority
+        )
+        return success_response(stats.model_dump())
+
+    @get("/{case_id:int}")
+    async def get_case_detail(self, case_id: int, db: Session) -> dict:
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        case_data = ClaimCaseSchema.model_validate(case).model_dump()
+        return success_response(case_data)
+
+    @post("/")
+    async def create_claim(self, request: Request, data: ClaimCaseCreate, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        if role != ROLE_REGISTRAR:
+            return error_response(ErrorCode.FORBIDDEN, "只有理赔登记员可以创建案件")
+
+        case_no = generate_case_no()
+        new_case = ClaimCase(
+            case_no=case_no,
+            title=data.title,
+            customer_name=data.customer_name,
+            insurance_type=data.insurance_type,
+            claim_amount=data.claim_amount,
+            priority=data.priority,
+            deadline=data.deadline,
+            status=STATUS_PENDING_SUPPLEMENT,
+            registrar=username,
+            current_handler=username,
+            version=1
+        )
+        db.add(new_case)
+        db.flush()
+
+        add_process_record(
+            db, new_case.id, username, role,
+            "创建案件", None, STATUS_PENDING_SUPPLEMENT,
+            f"创建理赔案件：{data.title}", 1
+        )
+        db.commit()
+        db.refresh(new_case)
+
+        case_data = ClaimCaseSchema.model_validate(new_case).model_dump()
+        return success_response(case_data)
+
+    @put("/{case_id:int}/supplement")
+    async def supplement_claim(self, request: Request, case_id: int, data: ClaimCaseSupplement, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        if role != ROLE_REGISTRAR:
+            return error_response(ErrorCode.FORBIDDEN, "只有理赔登记员可以补正材料")
+
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        if case.status not in [STATUS_PENDING_SUPPLEMENT, STATUS_RETURNED]:
+            return error_response(ErrorCode.STATUS_CONFLICT, f"当前状态[{case.status}]不允许补正")
+
+        if case.version != data.version:
+            return error_response(ErrorCode.VERSION_CONFLICT, "版本冲突，请刷新后重试")
+
+        if case.registrar != username:
+            return error_response(ErrorCode.FORBIDDEN, "只有案件登记员可以补正该案件")
+
+        old_status = case.status
+        case.status = STATUS_UNDER_REVIEW
+        case.supplement_notes = data.supplement_notes
+        case.current_handler = None
+        case.version += 1
+
+        add_process_record(
+            db, case_id, username, role,
+            "提交补正", old_status, STATUS_UNDER_REVIEW,
+            data.supplement_notes or "提交补正材料", case.version
+        )
+
+        db.commit()
+        db.refresh(case)
+
+        case_data = ClaimCaseSchema.model_validate(case).model_dump()
+        return success_response(case_data)
+
+    @put("/{case_id:int}/audit")
+    async def audit_claim(self, request: Request, case_id: int, data: ClaimCaseAudit, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        if role != ROLE_AUDITOR:
+            return error_response(ErrorCode.FORBIDDEN, "只有核保专员可以审核案件")
+
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        if case.status != STATUS_UNDER_REVIEW:
+            return error_response(ErrorCode.STATUS_CONFLICT, f"当前状态[{case.status}]不允许审核")
+
+        if case.version != data.version:
+            return error_response(ErrorCode.VERSION_CONFLICT, "版本冲突，请刷新后重试")
+
+        if case.auditor and case.auditor != username:
+            return error_response(ErrorCode.FORBIDDEN, "该案件已由其他核保专员处理")
+
+        old_status = case.status
+        case.auditor = username
+        case.version += 1
+
+        if data.action == "return":
+            case.status = STATUS_RETURNED
+            case.current_handler = case.registrar
+            add_process_record(
+                db, case_id, username, role,
+                "退回补正", old_status, STATUS_RETURNED,
+                data.remark or "审核不通过，退回补正", case.version
+            )
+            add_exception_reason(db, case_id, "missing_evidence", data.remark or "材料不齐全，需补正", username)
+        elif data.action == "approve":
+            case.current_handler = None
+            add_process_record(
+                db, case_id, username, role,
+                "审核通过", old_status, STATUS_UNDER_REVIEW,
+                data.remark or "核保审核通过，提交复核", case.version
+            )
+        else:
+            return error_response(ErrorCode.PARAM_ERROR, "无效的审核操作")
+
+        db.commit()
+        db.refresh(case)
+
+        case_data = ClaimCaseSchema.model_validate(case).model_dump()
+        return success_response(case_data)
+
+    @put("/{case_id:int}/review")
+    async def review_claim(self, request: Request, case_id: int, data: ClaimCaseReview, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        if role != ROLE_REVIEWER:
+            return error_response(ErrorCode.FORBIDDEN, "只有业务负责人可以复核案件")
+
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        if case.status != STATUS_UNDER_REVIEW:
+            return error_response(ErrorCode.STATUS_CONFLICT, f"当前状态[{case.status}]不允许复核")
+
+        if case.version != data.version:
+            return error_response(ErrorCode.VERSION_CONFLICT, "版本冲突，请刷新后重试")
+
+        if not case.auditor:
+            return error_response(ErrorCode.CONFLICT, "案件尚未经过核保专员审核，不能复核")
+
+        old_status = case.status
+        case.reviewer = username
+        case.version += 1
+
+        if data.action == "archive":
+            case.status = STATUS_COMPLETED
+            case.payout_amount = data.payout_amount or case.claim_amount
+            case.payout_time = datetime.utcnow()
+            case.current_handler = None
+            add_process_record(
+                db, case_id, username, role,
+                "复核归档", old_status, STATUS_COMPLETED,
+                data.remark or "复核通过，案件办结归档", case.version
+            )
+        elif data.action == "return":
+            case.status = STATUS_RETURNED
+            case.current_handler = case.registrar
+            add_process_record(
+                db, case_id, username, role,
+                "复核退回", old_status, STATUS_RETURNED,
+                data.remark or "复核不通过，退回补正", case.version
+            )
+            add_exception_reason(db, case_id, "state_conflict", data.remark or "复核不通过", username)
+        else:
+            return error_response(ErrorCode.PARAM_ERROR, "无效的复核操作")
+
+        db.commit()
+        db.refresh(case)
+
+        case_data = ClaimCaseSchema.model_validate(case).model_dump()
+        return success_response(case_data)
+
+    @post("/batch-process")
+    async def batch_process(self, request: Request, data: BatchProcessRequest, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        if role not in [ROLE_AUDITOR, ROLE_REVIEWER]:
+            return error_response(ErrorCode.FORBIDDEN, "无批量处理权限")
+
+        success_count = 0
+        failed_cases = []
+
+        for case_id in data.case_ids:
+            try:
+                case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+                if not case:
+                    failed_cases.append({"id": case_id, "reason": "案件不存在"})
+                    continue
+
+                if case.status != STATUS_UNDER_REVIEW:
+                    failed_cases.append({"id": case_id, "reason": f"状态[{case.status}]不支持批量处理"})
+                    continue
+
+                if role == ROLE_AUDITOR and data.action == "approve":
+                    if case.auditor and case.auditor != username:
+                        failed_cases.append({"id": case_id, "reason": "已由其他核保专员处理"})
+                        continue
+                    case.auditor = username
+                    case.version += 1
+                    add_process_record(
+                        db, case_id, username, role,
+                        "批量审核通过", STATUS_UNDER_REVIEW, STATUS_UNDER_REVIEW,
+                        data.remark or "批量审核通过", case.version
+                    )
+                    success_count += 1
+
+                elif role == ROLE_REVIEWER and data.action == "archive":
+                    if not case.auditor:
+                        failed_cases.append({"id": case_id, "reason": "尚未经过核保审核"})
+                        continue
+                    case.reviewer = username
+                    case.status = STATUS_COMPLETED
+                    case.payout_amount = data.payout_amount or case.claim_amount
+                    case.payout_time = datetime.utcnow()
+                    case.current_handler = None
+                    case.version += 1
+                    add_process_record(
+                        db, case_id, username, role,
+                        "批量复核归档", STATUS_UNDER_REVIEW, STATUS_COMPLETED,
+                        data.remark or "批量复核归档", case.version
+                    )
+                    success_count += 1
+                else:
+                    failed_cases.append({"id": case_id, "reason": "不支持的批量操作"})
+
+            except Exception as e:
+                failed_cases.append({"id": case_id, "reason": str(e)})
+
+        db.commit()
+
+        return success_response({
+            "success_count": success_count,
+            "failed_count": len(failed_cases),
+            "failed_cases": failed_cases
+        })
+
+    @get("/{case_id:int}/records")
+    async def get_process_records(self, case_id: int, db: Session) -> dict:
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        records = db.query(ProcessRecord).filter(ProcessRecord.case_id == case_id).order_by(ProcessRecord.created_at.desc()).all()
+        record_list = [ProcessRecordSchema.model_validate(r).model_dump() for r in records]
+        return success_response(record_list)
+
+    @get("/{case_id:int}/exceptions")
+    async def get_exceptions(self, case_id: int, db: Session) -> dict:
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        exceptions = db.query(ExceptionReason).filter(ExceptionReason.case_id == case_id).order_by(ExceptionReason.created_at.desc()).all()
+        exc_list = [ExceptionReasonSchema.model_validate(e).model_dump() for e in exceptions]
+        return success_response(exc_list)
+
+    @post("/{case_id:int}/notes")
+    async def add_audit_note(self, request: Request, case_id: int, data: AuditNoteCreate, db: Session) -> dict:
+        user = get_current_user(request)
+        username = user.get("username")
+
+        case = db.query(ClaimCase).filter(ClaimCase.id == case_id).first()
+        if not case:
+            return error_response(ErrorCode.NOT_FOUND, "案件不存在")
+
+        note = AuditNote(
+            case_id=case_id,
+            operator=username,
+            note=data.note
+        )
+        db.add(note)
+        db.commit()
+        db.refresh(note)
+
+        note_data = AuditNoteSchema.model_validate(note).model_dump()
+        return success_response(note_data)
+
+    @get("/warning-queue")
+    async def get_warning_queue(self, db: Session) -> dict:
+        now = datetime.utcnow()
+        three_days_later = now + timedelta(days=3)
+
+        all_cases = db.query(ClaimCase).filter(
+            ClaimCase.status != STATUS_COMPLETED
+        ).all()
+
+        normal = []
+        approaching = []
+        overdue = []
+
+        for case in all_cases:
+            case_data = ClaimCaseSchema.model_validate(case).model_dump()
+            if case.deadline and case.deadline < now:
+                overdue.append(case_data)
+            elif case.deadline and case.deadline <= three_days_later:
+                approaching.append(case_data)
+            else:
+                normal.append(case_data)
+
+        return success_response({
+            "normal": normal,
+            "approaching": approaching,
+            "overdue": overdue
+        })
+
+    @post("/batch-advance-overdue")
+    async def batch_advance_overdue(self, request: Request, db: Session) -> dict:
+        user = get_current_user(request)
+        role = user.get("role")
+        username = user.get("username")
+
+        if role != ROLE_REVIEWER:
+            return error_response(ErrorCode.FORBIDDEN, "只有业务负责人可以执行逾期批量推进")
+
+        now = datetime.utcnow()
+        overdue_cases = db.query(ClaimCase).filter(
+            ClaimCase.status == STATUS_UNDER_REVIEW,
+            ClaimCase.deadline < now
+        ).all()
+
+        results = []
+
+        for case in overdue_cases:
+            try:
+                if not case.auditor:
+                    add_exception_reason(db, case.id, "timeout", "逾期但未经过核保审核，无法自动推进", username)
+                    results.append({
+                        "id": case.id,
+                        "case_no": case.case_no,
+                        "success": False,
+                        "message": "案件尚未经过核保专员审核，无法自动推进"
+                    })
+                    continue
+
+                old_status = case.status
+                case.reviewer = username
+                case.status = STATUS_COMPLETED
+                case.payout_amount = case.claim_amount
+                case.payout_time = now
+                case.current_handler = None
+                case.version += 1
+
+                add_process_record(
+                    db, case.id, username, role,
+                    "逾期自动归档", old_status, STATUS_COMPLETED,
+                    "案件逾期，系统自动复核归档", case.version
+                )
+                add_exception_reason(db, case.id, "timeout", "案件逾期，自动推进归档", username)
+
+                results.append({
+                    "id": case.id,
+                    "case_no": case.case_no,
+                    "success": True,
+                    "message": "案件已自动复核归档"
+                })
+            except Exception as e:
+                results.append({
+                    "id": case.id,
+                    "case_no": case.case_no,
+                    "success": False,
+                    "message": f"处理失败：{str(e)}"
+                })
+
+        db.commit()
+        return success_response(results)
+
+
+claim_router = Router(path="/api/claims", route_handlers=[ClaimController])
