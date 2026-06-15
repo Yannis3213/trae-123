@@ -1,6 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { useRole } from '../contexts/RoleContext';
-import { getApplications, batchProcess } from '../api';
+import { getApplications, batchProcess, getWarningQueue } from '../api';
+
+const STATUS_MAP = {
+  pending_review: '待审核',
+  approved: '审核通过',
+  returned: '已退回',
+  synchronized: '已同步',
+};
+
+const PRIORITY_MAP = {
+  normal: '普通',
+  urgent: '紧急',
+  critical: '特急',
+};
 
 export default function BatchProcess({ onRefresh }) {
   const { currentRole, currentHandler } = useRole();
@@ -10,6 +23,7 @@ export default function BatchProcess({ onRefresh }) {
   const [loading, setLoading] = useState(false);
   const [comment, setComment] = useState('');
   const [results, setResults] = useState(null);
+  const [processing, setProcessing] = useState(false);
 
   useEffect(() => {
     fetchApplications();
@@ -18,7 +32,7 @@ export default function BatchProcess({ onRefresh }) {
   async function fetchApplications() {
     setLoading(true);
     try {
-      const params = { role: currentRole, page: 1, page_size: 100 };
+      const params = { role: currentRole };
       if (statusFilter) params.status = statusFilter;
       const data = await getApplications(params);
       setApplications(data.data || []);
@@ -46,16 +60,16 @@ export default function BatchProcess({ onRefresh }) {
   function getActions() {
     switch (currentRole) {
       case 'hr_specialist':
-        return [{ action: 'submit', label: '批量提交' }];
+        return [{ action: 'submit', label: '批量提交', type: 'primary' }];
       case 'compensation_supervisor':
         return [
-          { action: 'approve', label: '批量审核通过' },
-          { action: 'return', label: '批量退回' },
+          { action: 'approve', label: '批量审核通过', type: 'success' },
+          { action: 'return', label: '批量退回', type: 'warning' },
         ];
       case 'hrbp_lead':
         return [
-          { action: 'sync', label: '批量同步归档' },
-          { action: 'force_advance_overdue', label: '逾期批量推进' },
+          { action: 'sync', label: '批量同步归档', type: 'primary' },
+          { action: 'force_advance_overdue', label: '逾期批量推进', type: 'danger' },
         ];
       default:
         return [];
@@ -64,9 +78,17 @@ export default function BatchProcess({ onRefresh }) {
 
   async function executeBatch(action) {
     if (selectedIds.length === 0) {
-      setResults([{ success: false, reason: '请先选择申请' }]);
+      alert('请先选择至少一条申请');
       return;
     }
+
+    const actionLabel = getActions().find((a) => a.action === action)?.label || action;
+    if (!window.confirm(`确定要对选中的 ${selectedIds.length} 条申请执行「${actionLabel}」吗？`)) {
+      return;
+    }
+
+    setProcessing(true);
+    setResults(null);
     try {
       const data = await batchProcess({
         application_ids: selectedIds,
@@ -75,30 +97,40 @@ export default function BatchProcess({ onRefresh }) {
         handler: currentHandler,
         comment,
       });
-      setResults(
-        (data.results || []).map((r) => ({
-          application_id: r.application_id,
-          employee_name: r.employee_name || '',
-          success: r.success,
-          message: r.message || '',
-        }))
-      );
-      onRefresh();
-      fetchApplications();
+
+      const resultList = (data.results || []).map((r) => ({
+        application_id: r.application_id,
+        employee_name: r.employee_name || '',
+        success: r.success,
+        message: r.message || '',
+      }));
+
+      setResults(resultList);
       setSelectedIds([]);
+      fetchApplications();
+      if (onRefresh) onRefresh();
     } catch (e) {
-      setResults([{ success: false, message: e.message }]);
+      setResults([{ success: false, message: e.message, employee_name: '', application_id: '' }]);
+    } finally {
+      setProcessing(false);
     }
   }
 
   const actions = getActions();
+
+  const successCount = results ? results.filter((r) => r.success).length : 0;
+  const failCount = results ? results.filter((r) => !r.success).length : 0;
 
   return (
     <div className="batch-process">
       <div className="batch-toolbar">
         <div className="batch-filter">
           <label>状态筛选: </label>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="form-select">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="form-select"
+          >
             <option value="">全部</option>
             <option value="pending_review">待审核</option>
             <option value="approved">审核通过</option>
@@ -109,7 +141,7 @@ export default function BatchProcess({ onRefresh }) {
         <div className="batch-select-actions">
           <button className="btn btn-secondary btn-sm" onClick={selectAll}>全选</button>
           <button className="btn btn-secondary btn-sm" onClick={deselectAll}>取消全选</button>
-          <span className="selected-count">已选择 {selectedIds.length} 项</span>
+          <span className="selected-count">已选择 {selectedIds.length} 项 / 共 {applications.length} 项</span>
         </div>
       </div>
 
@@ -120,18 +152,38 @@ export default function BatchProcess({ onRefresh }) {
           {applications.length === 0 ? (
             <div className="empty-text">暂无数据</div>
           ) : (
-            applications.map((app) => (
-              <label key={app.id} className="batch-item">
-                <input
-                  type="checkbox"
-                  checked={selectedIds.includes(app.id)}
-                  onChange={() => toggleSelect(app.id)}
-                />
-                <span className="batch-item-name">{app.employee_name}</span>
-                <span className="batch-item-dept">{app.department}</span>
-                <span className="batch-item-status">{app.status}</span>
-              </label>
-            ))
+            applications.map((app) => {
+              const isOverdue = app.exception_tags && app.exception_tags.includes('overdue');
+              const isMissing = app.exception_tags && app.exception_tags.includes('missing_materials');
+              return (
+                <label key={app.id} className={`batch-item ${isOverdue ? 'batch-item-overdue' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(app.id)}
+                    onChange={() => toggleSelect(app.id)}
+                  />
+                  <div className="batch-item-info">
+                    <div className="batch-item-main">
+                      <span className="batch-item-name">{app.employee_name}</span>
+                      <span className={`priority-tag priority-${app.priority}`}>
+                        {PRIORITY_MAP[app.priority] || app.priority}
+                      </span>
+                      <span className={`status-tag status-${app.status}`}>
+                        {STATUS_MAP[app.status] || app.status}
+                      </span>
+                    </div>
+                    <div className="batch-item-sub">
+                      <span>{app.employee_id}</span>
+                      <span>{app.department}</span>
+                      <span>截止: {app.probation_end_date}</span>
+                      <span>处理人: {app.current_handler || '-'}</span>
+                      {isOverdue && <span className="batch-tag batch-tag-danger">逾期</span>}
+                      {isMissing && <span className="batch-tag batch-tag-warning">缺材料</span>}
+                    </div>
+                  </div>
+                </label>
+              );
+            })
           )}
         </div>
       )}
@@ -146,8 +198,13 @@ export default function BatchProcess({ onRefresh }) {
         />
         <div className="batch-action-buttons">
           {actions.map((act) => (
-            <button key={act.action} className="btn btn-primary" onClick={() => executeBatch(act.action)}>
-              {act.label}
+            <button
+              key={act.action}
+              className={`btn btn-${act.type}`}
+              onClick={() => executeBatch(act.action)}
+              disabled={processing || selectedIds.length === 0}
+            >
+              {processing ? '处理中...' : act.label}
             </button>
           ))}
         </div>
@@ -155,14 +212,35 @@ export default function BatchProcess({ onRefresh }) {
 
       {results && (
         <div className="batch-results">
-          <h4>处理结果</h4>
-          {results.map((r, i) => (
-            <div key={i} className={`batch-result-item ${r.success ? 'result-success' : 'result-failure'}`}>
-              {r.application_id ? `[${r.application_id}] ` : ''}
-              {r.employee_name ? `${r.employee_name}: ` : ''}
-              {r.success ? '成功' : `失败 - ${r.message}`}
+          <div className="batch-results-header">
+            <h4>处理结果</h4>
+            <div className="batch-results-summary">
+              <span className="result-summary success">成功: {successCount}</span>
+              <span className="result-summary failure">失败: {failCount}</span>
+              <span className="result-summary total">总计: {results.length}</span>
             </div>
-          ))}
+          </div>
+          <div className="batch-results-list">
+            {results.map((r, i) => (
+              <div
+                key={i}
+                className={`batch-result-item ${r.success ? 'result-success' : 'result-failure'}`}
+              >
+                <div className="result-item-header">
+                  <span className={`result-icon ${r.success ? 'icon-success' : 'icon-failure'}`}>
+                    {r.success ? 'OK' : 'X'}
+                  </span>
+                  <span className="result-item-name">
+                    {r.employee_name || '未知'}
+                    {r.application_id && ` (${r.application_id})`}
+                  </span>
+                </div>
+                <div className="result-item-message">
+                  {r.success ? '操作成功' : r.message}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

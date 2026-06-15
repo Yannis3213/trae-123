@@ -136,6 +136,7 @@ pub struct BatchProcessRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BatchProcessItemResult {
     pub application_id: String,
+    pub employee_name: String,
     pub success: bool,
     pub message: String,
 }

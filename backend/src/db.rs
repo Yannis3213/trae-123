@@ -104,6 +104,7 @@ fn seed_if_empty(conn: &Connection) -> Result<(), String> {
     seed_applications(conn, &now)?;
     seed_attachments(conn, &now)?;
     seed_processing_records(conn, &now)?;
+    seed_audit_notes(conn, &now)?;
     seed_exception_reasons(conn, &now)?;
 
     Ok(())
@@ -114,53 +115,65 @@ fn new_id() -> String {
 }
 
 fn seed_applications(conn: &Connection, now: &str) -> Result<(), String> {
+    use chrono::{Duration, Local};
+    let today = Local::now().date_naive();
+    let date_str = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+
+    let normal_end = today + Duration::days(30);
+    let approaching_end = today + Duration::days(5);
+    let overdue_end = today - Duration::days(10);
+    let returned_end = today + Duration::days(15);
+    let approved_end = today + Duration::days(20);
+    let synced_end = today - Duration::days(5);
+    let hire_offset = Duration::days(90);
+
     let apps = vec![
         (
             "normal_zhangsan",
             "张三", "EMP001", "技术部", "前端工程师",
-            "2025-01-15", "2025-04-15",
+            date_str(normal_end - hire_offset), date_str(normal_end),
             "pending_review", "normal", "李主管", "compensation_supervisor", "王专员",
         ),
         (
-            "normal_zhaoliu",
-            "赵六", "EMP006", "财务部", "会计",
-            "2025-02-01", "2025-05-01",
-            "pending_review", "normal", "李主管", "compensation_supervisor", "王专员",
+            "approaching_qian",
+            "钱十", "EMP010", "行政部", "行政专员",
+            date_str(approaching_end - hire_offset), date_str(approaching_end),
+            "pending_review", "urgent", "李主管", "compensation_supervisor", "王专员",
         ),
         (
             "missing_lisi",
             "李四", "EMP002", "市场部", "市场专员",
-            "2025-01-20", "2025-04-20",
+            date_str(approaching_end - hire_offset), date_str(approaching_end),
             "pending_review", "urgent", "李主管", "compensation_supervisor", "王专员",
         ),
         (
             "overdue_wangwu",
             "王五", "EMP003", "产品部", "产品经理",
-            "2024-10-01", "2025-01-01",
+            date_str(overdue_end - hire_offset), date_str(overdue_end),
             "pending_review", "critical", "李主管", "compensation_supervisor", "王专员",
         ),
         (
             "returned_chenqi",
             "陈七", "EMP004", "运营部", "运营专员",
-            "2025-01-10", "2025-04-10",
+            date_str(returned_end - hire_offset), date_str(returned_end),
             "returned", "normal", "王专员", "hr_specialist", "王专员",
         ),
         (
             "approved_zhouba",
             "周八", "EMP005", "技术部", "后端工程师",
-            "2025-01-15", "2025-04-15",
+            date_str(approved_end - hire_offset), date_str(approved_end),
             "approved", "normal", "刘负责人", "hrbp_lead", "王专员",
         ),
         (
             "approved_sunjiu",
             "孙九", "EMP007", "人事部", "招聘专员",
-            "2025-03-01", "2025-06-01",
+            date_str(approaching_end - hire_offset), date_str(approaching_end),
             "approved", "urgent", "刘负责人", "hrbp_lead", "王专员",
         ),
         (
             "synced_wushi",
             "吴十", "EMP008", "法务部", "法务助理",
-            "2025-02-15", "2025-05-15",
+            date_str(synced_end - hire_offset), date_str(synced_end),
             "synchronized", "normal", "", "", "王专员",
         ),
     ];
@@ -179,8 +192,8 @@ fn seed_attachments(conn: &Connection, now: &str) -> Result<(), String> {
     let attachments = vec![
         ("att_zs_1", "normal_zhangsan", "试用期评价表", "pdf", "王专员", "evaluation"),
         ("att_zs_2", "normal_zhangsan", "劳动合同", "pdf", "王专员", "contract"),
-        ("att_zl_1", "normal_zhaoliu", "试用期评价表", "pdf", "王专员", "evaluation"),
-        ("att_zl_2", "normal_zhaoliu", "劳动合同", "pdf", "王专员", "contract"),
+        ("att_qs_1", "approaching_qian", "试用期评价表", "pdf", "王专员", "evaluation"),
+        ("att_qs_2", "approaching_qian", "劳动合同", "pdf", "王专员", "contract"),
         ("att_ls_2", "missing_lisi", "劳动合同", "pdf", "王专员", "contract"),
         ("att_ww_1", "overdue_wangwu", "试用期评价表", "pdf", "王专员", "evaluation"),
         ("att_ww_2", "overdue_wangwu", "劳动合同", "pdf", "王专员", "contract"),
@@ -207,11 +220,15 @@ fn seed_processing_records(conn: &Connection, now: &str) -> Result<(), String> {
     let records = vec![
         (
             "pr_cq_1", "returned_chenqi", "return", "李主管",
-            "compensation_supervisor", "试用期评价表缺失，请补充后重新提交",
+            "compensation_supervisor", "试用期评价表缺失，请人事专员补充后重新提交",
+        ),
+        (
+            "pr_ww_intercept_1", "overdue_wangwu", "intercept_note", "系统",
+            "system", "试用期已逾期10天，薪酬主管未完成审批，已标记为逾期预警",
         ),
         (
             "pr_zb_1", "approved_zhouba", "approve", "李主管",
-            "compensation_supervisor", "审批通过",
+            "compensation_supervisor", "材料齐全，审批通过",
         ),
         (
             "pr_ws_1", "synced_wushi", "approve", "李主管",
@@ -219,7 +236,7 @@ fn seed_processing_records(conn: &Connection, now: &str) -> Result<(), String> {
         ),
         (
             "pr_ws_2", "synced_wushi", "sync", "刘负责人",
-            "hrbp_lead", "已同步至人事系统",
+            "hrbp_lead", "已同步至人事系统，流程办结",
         ),
     ];
 
@@ -228,6 +245,35 @@ fn seed_processing_records(conn: &Connection, now: &str) -> Result<(), String> {
             "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
             rusqlite::params![id, app_id, action, handler, handler_role, comment, now],
         ).map_err(|e| format!("Failed to seed processing record: {}", e))?;
+    }
+
+    Ok(())
+}
+
+fn seed_audit_notes(conn: &Connection, now: &str) -> Result<(), String> {
+    let notes = vec![
+        (
+            "an_ww_1", "overdue_wangwu",
+            "该申请已逾期10天，当前处理人为李主管（薪酬主管），需尽快推进审批。系统已自动标记逾期预警。",
+            "系统",
+        ),
+        (
+            "an_cq_1", "returned_chenqi",
+            "因缺少试用期评价表被退回，当前处理人已回退至人事专员王专员，待补充材料后重新提交。",
+            "李主管",
+        ),
+        (
+            "an_ls_1", "missing_lisi",
+            "临期预警：试用期截止5天内，目前缺少试用期评价表，需人事专员尽快补充，否则将影响审批进度。",
+            "系统",
+        ),
+    ];
+
+    for (id, app_id, note, created_by) in notes {
+        conn.execute(
+            "INSERT INTO audit_notes (id, application_id, note, created_by, created_at) VALUES (?1,?2,?3,?4,?5)",
+            rusqlite::params![id, app_id, note, created_by, now],
+        ).map_err(|e| format!("Failed to seed audit note: {}", e))?;
     }
 
     Ok(())

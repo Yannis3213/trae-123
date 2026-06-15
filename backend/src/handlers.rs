@@ -320,6 +320,48 @@ fn check_required_evidence(conn: &rusqlite::Connection, app_id: &str) -> Result<
     Ok(missing)
 }
 
+fn is_overdue(app: &Application) -> bool {
+    let today = chrono::Local::now().date_naive();
+    match chrono::NaiveDate::parse_from_str(&app.probation_end_date, "%Y-%m-%d") {
+        Ok(end_date) => end_date < today,
+        Err(_) => false,
+    }
+}
+
+fn insert_audit_note(conn: &rusqlite::Connection, app_id: &str, note: &str, created_by: &str) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let _ = conn.execute(
+        "INSERT INTO audit_notes (id, application_id, note, created_by, created_at) VALUES (?1,?2,?3,?4,?5)",
+        rusqlite::params![id, app_id, note, created_by, now],
+    );
+}
+
+fn insert_exception_reason(conn: &rusqlite::Connection, app_id: &str, reason_type: &str, description: &str, created_by: &str) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let _ = conn.execute(
+        "INSERT INTO exception_reasons (id, application_id, reason_type, description, created_by, created_at, resolved) VALUES (?1,?2,?3,?4,?5,?6,0)",
+        rusqlite::params![id, app_id, reason_type, description, created_by, now],
+    );
+}
+
+fn validate_handler_match(app: &Application, handler: &str, role: &str) -> Option<String> {
+    if app.current_handler_role != role {
+        return Some(format!(
+            "角色不匹配：当前处理角色为{}({})，您的角色为{}，无权办理此单据",
+            app.current_handler, app.current_handler_role, role
+        ));
+    }
+    if !app.current_handler.is_empty() && &app.current_handler != handler {
+        return Some(format!(
+            "处理人不匹配：当前处理人为{}，您为{}，属于冒名办理，已被拦截",
+            app.current_handler, handler
+        ));
+    }
+    None
+}
+
 fn process_single(
     conn: &rusqlite::Connection,
     app_id: &str,
@@ -348,23 +390,51 @@ fn process_single(
     };
 
     if existing.version != version {
+        let msg = format!(
+            "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
+            existing.current_handler, existing.current_handler_role
+        );
+        insert_audit_note(conn, app_id, &format!("版本冲突拦截：{} 尝试操作但版本不匹配", handler), "系统");
         return ProcessResponse {
             success: false,
-            message: format!(
-                "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
-                existing.current_handler, existing.current_handler_role
-            ),
+            message: msg,
             application: None,
         };
     }
 
-    let (new_status, new_handler, new_handler_role) = match (existing.status.as_str(), action, role) {
-        ("pending_review", "approve", "compensation_supervisor") => {
+    if action != "force_advance_overdue" {
+        if let Some(msg) = validate_handler_match(&existing, handler, role) {
+            insert_audit_note(conn, app_id, &format!("权限拦截：{}", msg), "系统");
+            insert_exception_reason(conn, app_id, "unauthorized_attempt", &format!("{}尝试越权办理：{}", handler, msg), "系统");
+            return ProcessResponse {
+                success: false,
+                message: msg,
+                application: None,
+            };
+        }
+    }
+
+    let overdue = is_overdue(&existing);
+
+    let (new_status, new_handler, new_handler_role) = match (existing.status.as_str(), action, role, overdue) {
+        ("pending_review", "approve", "compensation_supervisor", true) => {
+            let msg = "该申请已逾期，普通审批已被拦截。请联系HRBP负责人使用「逾期推进」功能办理。".to_string();
+            insert_audit_note(conn, app_id, &format!("逾期拦截：{}尝试普通审批已被拦截，提示使用逾期推进", handler), "系统");
+            return ProcessResponse {
+                success: false,
+                message: msg,
+                application: None,
+            };
+        }
+        ("pending_review", "approve", "compensation_supervisor", false) => {
             match check_required_evidence(conn, app_id) {
                 Ok(missing) if !missing.is_empty() => {
+                    let msg = format!("缺少必要材料：{}，请联系人事专员补充", missing.join("、"));
+                    insert_audit_note(conn, app_id, &format!("缺料拦截：{}", msg), handler);
+                    insert_exception_reason(conn, app_id, "missing_material", &msg, handler);
                     return ProcessResponse {
                         success: false,
-                        message: format!("缺少必要材料：{}，请联系人事专员补充", missing.join("、")),
+                        message: msg,
                         application: None,
                     };
                 }
@@ -379,22 +449,69 @@ fn process_single(
             }
             ("approved".to_string(), "刘负责人".to_string(), "hrbp_lead".to_string())
         }
-        ("pending_review", "return", "compensation_supervisor") => {
+        ("pending_review", "return", "compensation_supervisor", _) => {
             ("returned".to_string(), existing.responsible_person.clone(), "hr_specialist".to_string())
         }
-        ("returned", "submit", "hr_specialist") => {
+        ("returned", "submit", "hr_specialist", _) => {
             ("pending_review".to_string(), "李主管".to_string(), "compensation_supervisor".to_string())
         }
-        ("approved", "sync", "hrbp_lead") => {
+        ("approved", "sync", "hrbp_lead", _) => {
             ("synchronized".to_string(), "".to_string(), "".to_string())
         }
-        _ => {
+        ("pending_review", "force_advance_overdue", "hrbp_lead", true) => {
+            match check_required_evidence(conn, app_id) {
+                Ok(missing) if !missing.is_empty() => {
+                    let msg = format!("逾期推进失败：缺少必要材料{}，请先联系人事专员补充", missing.join("、"));
+                    insert_audit_note(conn, app_id, &format!("逾期推进缺料拦截：{}", msg), handler);
+                    return ProcessResponse {
+                        success: false,
+                        message: msg,
+                        application: None,
+                    };
+                }
+                Err(e) => {
+                    return ProcessResponse {
+                        success: false,
+                        message: e,
+                        application: None,
+                    };
+                }
+                _ => {}
+            }
+            insert_audit_note(
+                conn, app_id,
+                &format!("逾期强制推进：由HRBP负责人{}执行，逾期已{}天，强制推进至审核通过",
+                    handler,
+                    (chrono::Local::now().date_naive() - chrono::NaiveDate::parse_from_str(&existing.probation_end_date, "%Y-%m-%d").unwrap_or_default()).num_days()
+                ),
+                handler,
+            );
+            insert_exception_reason(conn, app_id, "overdue_advanced", "逾期强制推进至审核通过", handler);
+            ("approved".to_string(), "刘负责人".to_string(), "hrbp_lead".to_string())
+        }
+        ("pending_review", "force_advance_overdue", "hrbp_lead", false) => {
             return ProcessResponse {
                 success: false,
-                message: format!(
-                    "无法执行操作：当前状态为'{}'，角色'{}'无法执行'{}'操作",
-                    existing.status, role, action
-                ),
+                message: "逾期推进仅适用于已逾期的申请，该申请尚未逾期".to_string(),
+                application: None,
+            };
+        }
+        ("pending_review", "force_advance_overdue", role, _) => {
+            return ProcessResponse {
+                success: false,
+                message: format!("逾期推进仅HRBP负责人可执行，当前角色{}无此权限", role),
+                application: None,
+            };
+        }
+        _ => {
+            let msg = format!(
+                "无法执行操作：当前状态为'{}'，角色'{}'无法执行'{}'操作",
+                existing.status, role, action
+            );
+            insert_audit_note(conn, app_id, &format!("状态/角色不匹配拦截：{}", msg), "系统");
+            return ProcessResponse {
+                success: false,
+                message: msg,
                 application: None,
             };
         }
@@ -404,9 +521,24 @@ fn process_single(
     let new_version = existing.version + 1;
     let record_id = uuid::Uuid::new_v4().to_string();
 
+    let action_label = match action {
+        "approve" => "审批通过",
+        "return" => "已退回",
+        "submit" => "已重新提交",
+        "sync" => "已同步",
+        "force_advance_overdue" => "逾期强制推进",
+        _ => action,
+    };
+
+    let record_comment = if comment.is_empty() {
+        action_label.to_string()
+    } else {
+        format!("{}：{}", action_label, comment)
+    };
+
     if let Err(e) = conn.execute(
         "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        rusqlite::params![record_id, app_id, action, handler, role, comment, now],
+        rusqlite::params![record_id, app_id, action, handler, role, record_comment, now],
     ) {
         return ProcessResponse {
             success: false,
@@ -449,14 +581,6 @@ fn process_single(
                 application: None,
             }
         }
-    };
-
-    let action_label = match action {
-        "approve" => "审批通过",
-        "return" => "已退回",
-        "submit" => "已重新提交",
-        "sync" => "已同步",
-        _ => action,
     };
 
     ProcessResponse {
@@ -511,88 +635,44 @@ pub async fn batch_process(
     let mut results = Vec::new();
 
     for app_id in &body.application_ids {
-        if body.action == "force_advance_overdue" {
-            if body.role != "hrbp_lead" {
+        let existing = match query_application(&conn, app_id) {
+            Ok(Some(a)) => a,
+            Ok(None) => {
                 results.push(BatchProcessItemResult {
                     application_id: app_id.clone(),
+                    employee_name: String::new(),
                     success: false,
-                    message: "仅HRBP负责人可执行强制逾期推进".to_string(),
+                    message: "申请记录不存在".to_string(),
                 });
                 continue;
             }
+            Err(e) => {
+                results.push(BatchProcessItemResult {
+                    application_id: app_id.clone(),
+                    employee_name: String::new(),
+                    success: false,
+                    message: e,
+                });
+                continue;
+            }
+        };
 
-            let existing = match query_application(&conn, app_id) {
-                Ok(Some(a)) => a,
-                Ok(None) => {
-                    results.push(BatchProcessItemResult {
-                        application_id: app_id.clone(),
-                        success: false,
-                        message: "申请记录不存在".to_string(),
-                    });
-                    continue;
-                }
-                Err(e) => {
-                    results.push(BatchProcessItemResult {
-                        application_id: app_id.clone(),
-                        success: false,
-                        message: e,
-                    });
-                    continue;
-                }
-            };
+        let result = process_single(
+            &conn,
+            app_id,
+            &body.action,
+            &body.role,
+            &body.handler,
+            &body.comment,
+            existing.version,
+        );
 
-            let result = process_single(
-                &conn,
-                app_id,
-                "approve",
-                &body.role,
-                &body.handler,
-                &body.comment,
-                existing.version,
-            );
-
-            results.push(BatchProcessItemResult {
-                application_id: app_id.clone(),
-                success: result.success,
-                message: result.message,
-            });
-        } else {
-            let existing = match query_application(&conn, app_id) {
-                Ok(Some(a)) => a,
-                Ok(None) => {
-                    results.push(BatchProcessItemResult {
-                        application_id: app_id.clone(),
-                        success: false,
-                        message: "申请记录不存在".to_string(),
-                    });
-                    continue;
-                }
-                Err(e) => {
-                    results.push(BatchProcessItemResult {
-                        application_id: app_id.clone(),
-                        success: false,
-                        message: e,
-                    });
-                    continue;
-                }
-            };
-
-            let result = process_single(
-                &conn,
-                app_id,
-                &body.action,
-                &body.role,
-                &body.handler,
-                &body.comment,
-                existing.version,
-            );
-
-            results.push(BatchProcessItemResult {
-                application_id: app_id.clone(),
-                success: result.success,
-                message: result.message,
-            });
-        }
+        results.push(BatchProcessItemResult {
+            application_id: app_id.clone(),
+            employee_name: existing.employee_name.clone(),
+            success: result.success,
+            message: result.message,
+        });
     }
 
     HttpResponse::Ok().json(BatchProcessResponse { results })
