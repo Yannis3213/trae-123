@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from "axios";
+import type { ProcessingRequest, BatchProcessRequest, FilterParams, PaginationParams } from "./types";
 
 const API_BASE_URL = "http://localhost:8008/api";
 
@@ -72,17 +73,17 @@ export const authApi = {
 };
 
 export const billApi = {
-  getList: (params: any) => request.get("/bills", { params }),
+  getList: (params: FilterParams & PaginationParams) => request.get("/bills", { params }),
   getDetail: (id: number) => request.get(`/bills/${id}`),
-  create: (data: any) => request.post("/bills", data),
-  update: (id: number, data: any) => request.put(`/bills/${id}`, data),
-  process: (data: any) => request.post("/bills/process", data),
-  batchProcess: (data: any) => request.post("/bills/batch-process", data),
+  create: (data: Record<string, any>) => request.post("/bills", data),
+  update: (id: number, data: Record<string, any>) => request.put(`/bills/${id}`, data),
+  process: (data: ProcessingRequest) => request.post("/bills/process", data),
+  batchProcess: (data: BatchProcessRequest) => request.post("/bills/batch-process", data),
   retry: (data: { bill_ids: number[] }) => request.post("/bills/retry", data),
 };
 
 export const auditApi = {
-  getLogs: (params?: any) => request.get("/audit/logs", { params }),
+  getLogs: (params?: Record<string, any>) => request.get("/audit/logs", { params }),
   getBillTrail: (id: number) => request.get(`/audit/bill/${id}`),
   getRecords: (id: number) => request.get(`/audit/records/${id}`),
 };
@@ -90,14 +91,14 @@ export const auditApi = {
 export const importApi = {
   upload: (file: File, importSource: string = "excel") =>
     request.upload(`/import/upload?import_source=${importSource}`, file),
-  getBatches: (params?: any) => request.get("/import/batches", { params }),
-  getLedgers: (params?: any) => request.get("/import/ledgers", { params }),
+  getBatches: (params?: Record<string, any>) => request.get("/import/batches", { params }),
+  getLedgers: (params?: Record<string, any>) => request.get("/import/ledgers", { params }),
 };
 
 export const exportApi = {
-  exportBills: (filters: any) => request.post("/export/bills", filters),
+  exportBills: (filters: Record<string, any>) => request.post("/export/bills", filters),
   download: (filename: string) => `${API_BASE_URL}/export/download/${filename}`,
-  exportAuditLogs: (params?: any) => request.get("/export/audit-logs", { params }),
+  exportAuditLogs: (params?: Record<string, any>) => request.get("/export/audit-logs", { params }),
 };
 
 export const queueApi = {

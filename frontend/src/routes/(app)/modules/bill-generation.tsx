@@ -16,16 +16,16 @@ const BillGenerationPage: Component = () => {
     setLoading(true);
     try {
       const response = await billApi.getList({
-        current_module: "BILL_GENERATION",
+        current_module: "bill_generation",
         page_size: 100,
       });
       setBills(response.data.items);
       const items = response.data.items;
       setStats({
         total: items.length,
-        pending: items.filter((b: EnergyBill) => ["TRANSFERRED", "PROCESSING"].includes(b.status)).length,
-        completed: items.filter((b: EnergyBill) => ["REVIEWED", "PAID"].includes(b.status)).length,
-        abnormal: items.filter((b: EnergyBill) => ["MATERIALS_MISSING", "RETURNED", "OVERDUE"].includes(b.status)).length,
+        pending: items.filter((b: EnergyBill) => ["transferred", "in_process"].includes(b.status)).length,
+        completed: items.filter((b: EnergyBill) => ["reviewed", "paid"].includes(b.status)).length,
+        abnormal: items.filter((b: EnergyBill) => ["materials_missing", "returned", "overdue"].includes(b.status)).length,
       });
     } finally {
       setLoading(false);
@@ -109,10 +109,10 @@ const BillGenerationPage: Component = () => {
                   <tr class="hover:bg-gray-50">
                     <td class="px-4 py-3 text-sm font-medium text-blue-600">{bill.bill_no}</td>
                     <td class="px-4 py-3 text-sm text-gray-900">{bill.enterprise_name}</td>
-                    <td class="px-4 py-3 text-sm text-gray-500">{bill.park_building}</td>
+                    <td class="px-4 py-3 text-sm text-gray-500">{[bill.building_no, bill.floor_no, bill.room_no].filter(Boolean).join(' ') || '-'}</td>
                     <td class="px-4 py-3 text-sm text-gray-500">{ENERGY_TYPE_NAMES[bill.energy_type]}</td>
-                    <td class="px-4 py-3 text-sm text-gray-900">¥{bill.usage_fee?.toFixed(2)}</td>
-                    <td class="px-4 py-3 text-sm text-gray-900">¥{bill.additional_fee?.toFixed(2)}</td>
+                    <td class="px-4 py-3 text-sm text-gray-900">¥{bill.total_amount?.toFixed(2)}</td>
+                    <td class="px-4 py-3 text-sm text-gray-900">¥{bill.penalty_amount?.toFixed(2) || "0.00"}</td>
                     <td class="px-4 py-3 text-sm font-bold text-red-600">¥{bill.total_amount?.toFixed(2)}</td>
                     <td class="px-4 py-3">
                       <span class={`px-2 py-1 text-xs font-medium rounded-full ${STATUS_COLORS[bill.status]}`}>

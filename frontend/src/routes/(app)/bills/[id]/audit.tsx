@@ -17,9 +17,9 @@ const BillAuditPage: Component = () => {
     setLoading(true);
     try {
       const [billRes, auditRes, recordsRes] = await Promise.all([
-        billApi.getDetail(params.id),
-        auditApi.getBillAuditTrail(params.id),
-        auditApi.getProcessingRecords(params.id),
+        billApi.getDetail(parseInt(params.id)),
+        auditApi.getBillTrail(parseInt(params.id)),
+        auditApi.getRecords(parseInt(params.id)),
       ]);
       setBill(billRes.data);
       setAuditLogs(auditRes.data.items);
@@ -67,7 +67,7 @@ const BillAuditPage: Component = () => {
             </div>
             <div>
               <span class="text-gray-500">园区楼栋：</span>
-              <span class="font-medium">{bill()?.park_building}</span>
+              <span class="font-medium">{[bill()?.building_no, bill()?.floor_no, bill()?.room_no].filter(Boolean).join(' ') || '-'}</span>
             </div>
             <div>
               <span class="text-gray-500">账单金额：</span>
@@ -79,7 +79,7 @@ const BillAuditPage: Component = () => {
             </div>
             <div>
               <span class="text-gray-500">当前处理人：</span>
-              <span class="font-medium">{bill()?.current_handler_name || "未分派"}</span>
+              <span class="font-medium">{bill()?.current_handler || "未分派"}</span>
             </div>
           </div>
         </div>
@@ -122,7 +122,7 @@ const BillAuditPage: Component = () => {
                       <div class="flex items-start justify-between">
                         <div>
                           <div class="flex items-center space-x-2">
-                            <span class="font-medium">{log.operator_name}</span>
+                            <span class="font-medium">{log.operator}</span>
                             <span class="text-xs text-gray-500">
                               ({log.operator_role ? ROLE_NAMES[log.operator_role as keyof typeof ROLE_NAMES] : "-"})
                             </span>
@@ -131,26 +131,26 @@ const BillAuditPage: Component = () => {
                             </span>
                           </div>
                           <div class="text-sm text-gray-600 mt-1">
-                            <span class={log.from_status ? "text-gray-500" : ""}>
-                              {log.from_status ? STATUS_NAMES[log.from_status as keyof typeof STATUS_NAMES] : "新建"}
+                            <span class={log.previous_status ? "text-gray-500" : ""}>
+                              {log.previous_status ? STATUS_NAMES[log.previous_status as keyof typeof STATUS_NAMES] : "新建"}
                             </span>
                             <span class="mx-1">→</span>
                             <span class="text-blue-600 font-medium">
-                              {log.to_status ? STATUS_NAMES[log.to_status as keyof typeof STATUS_NAMES] : "-"}
+                              {log.current_status ? STATUS_NAMES[log.current_status as keyof typeof STATUS_NAMES] : "-"}
                             </span>
                           </div>
-                          <div class="text-sm text-gray-800 mt-1">{log.operation_detail || "-"}</div>
+                          <div class="text-sm text-gray-800 mt-1">{log.change_content || "-"}</div>
                           <Show when={log.failure_reason}>
                             <div class="mt-2 p-2 bg-red-50 rounded text-sm text-red-600">
                               失败原因：{log.failure_reason}
                             </div>
                           </Show>
                           <div class="text-xs text-gray-500 mt-1">
-                            版本：v{log.version}
+                            版本：v{log.bill_version}
                           </div>
                         </div>
                         <div class="text-xs text-gray-500">
-                          {dayjs(log.operated_at).format("YYYY-MM-DD HH:mm:ss")}
+                          {dayjs(log.created_at).format("YYYY-MM-DD HH:mm:ss")}
                         </div>
                       </div>
                     </div>
@@ -170,18 +170,18 @@ const BillAuditPage: Component = () => {
                       <div class="flex items-start justify-between">
                         <div class="flex-1">
                           <div class="flex items-center space-x-2">
-                            <span class="font-medium">{record.operator_name}</span>
+                            <span class="font-medium">{record.operator}</span>
                             <span class="text-xs text-gray-500">
                               ({record.operator_role ? ROLE_NAMES[record.operator_role as keyof typeof ROLE_NAMES] : "-"})
                             </span>
                           </div>
                           <div class="text-sm text-gray-600 mt-1">
                             <span class="text-gray-500">
-                              {record.from_status ? STATUS_NAMES[record.from_status as keyof typeof STATUS_NAMES] : "新建"}
+                              {record.previous_status ? STATUS_NAMES[record.previous_status as keyof typeof STATUS_NAMES] : "新建"}
                             </span>
                             <span class="mx-1">→</span>
                             <span class="text-blue-600 font-medium">
-                              {record.to_status ? STATUS_NAMES[record.to_status as keyof typeof STATUS_NAMES] : "-"}
+                              {STATUS_NAMES[record.current_status as keyof typeof STATUS_NAMES]}
                             </span>
                           </div>
                           <div class="text-sm text-gray-800 mt-2">{record.processing_opinion}</div>
@@ -200,9 +200,9 @@ const BillAuditPage: Component = () => {
                               审计备注：{record.audit_remark}
                             </div>
                           </Show>
-                          <Show when={record.failure_reason}>
+                          <Show when={record.exception_reason}>
                             <div class="mt-2 p-2 bg-red-50 rounded text-sm text-red-600">
-                              失败原因：{record.failure_reason}
+                              异常原因：{record.exception_reason}
                             </div>
                           </Show>
                           <Show when={record.evidence && Object.keys(record.evidence).length > 0}>
@@ -222,7 +222,7 @@ const BillAuditPage: Component = () => {
                           </Show>
                         </div>
                         <div class="text-xs text-gray-500 ml-4">
-                          {dayjs(record.operated_at).format("YYYY-MM-DD HH:mm:ss")}
+                          {dayjs(record.created_at).format("YYYY-MM-DD HH:mm:ss")}
                         </div>
                       </div>
                     </div>

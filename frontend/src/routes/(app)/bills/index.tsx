@@ -10,7 +10,7 @@ const BillsListPage: Component = () => {
   const { user, isParkManager, isEngineeringSupervisor, isEnterpriseCustomerService } = authStore();
   const [bills, setBills] = createSignal<EnergyBill[]>([]);
   const [loading, setLoading] = createSignal(true);
-  const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
+  const [selectedIds, setSelectedIds] = createSignal<number[]>([]);
   const [filters, setFilters] = createSignal({
     status: "" as BillStatus | "",
     energyType: "",
@@ -25,14 +25,7 @@ const BillsListPage: Component = () => {
     pageSize: 20,
     total: 0,
   });
-  const [statistics, setStatistics] = createSignal({
-    total: 0,
-    pending: 0,
-    processing: 0,
-    completed: 0,
-    overdue: 0,
-    returned: 0,
-  });
+  const [statistics, setStatistics] = createSignal<any>({});
 
   const loadBills = async () => {
     setLoading(true);
@@ -43,18 +36,16 @@ const BillsListPage: Component = () => {
       };
       if (filters().status) params.status = filters().status;
       if (filters().energyType) params.energy_type = filters().energyType;
-      if (filters().parkBuilding) params.park_building = filters().parkBuilding;
+      if (filters().parkBuilding) params.building_no = filters().parkBuilding;
       if (filters().enterpriseName) params.enterprise_name = filters().enterpriseName;
       if (filters().billNo) params.bill_no = filters().billNo;
-      if (filters().importBatchNo) params.import_batch_no = filters().importBatchNo;
+      if (filters().importBatchNo) params.batch_no = filters().importBatchNo;
       if (filters().isOverdue) params.is_overdue = filters().isOverdue === "true";
 
       const response = await billApi.getList(params);
       setBills(response.data.items);
       setPagination((prev) => ({ ...prev, total: response.data.total }));
-      setStatistics(response.data.statistics || {
-        total: 0, pending: 0, processing: 0, completed: 0, overdue: 0, returned: 0,
-      });
+      setStatistics(response.data.statistics || {});
     } finally {
       setLoading(false);
     }
@@ -69,10 +60,10 @@ const BillsListPage: Component = () => {
       const params: any = {};
       if (filters().status) params.status = filters().status;
       if (filters().energyType) params.energy_type = filters().energyType;
-      if (filters().parkBuilding) params.park_building = filters().parkBuilding;
+      if (filters().parkBuilding) params.building_no = filters().parkBuilding;
       if (filters().enterpriseName) params.enterprise_name = filters().enterpriseName;
       if (filters().billNo) params.bill_no = filters().billNo;
-      if (filters().importBatchNo) params.import_batch_no = filters().importBatchNo;
+      if (filters().importBatchNo) params.batch_no = filters().importBatchNo;
       if (filters().isOverdue) params.is_overdue = filters().isOverdue === "true";
 
       const response = await exportApi.exportBills(params);
@@ -98,7 +89,7 @@ const BillsListPage: Component = () => {
     }
   };
 
-  const toggleSelect = (id: string) => {
+  const toggleSelect = (id: number) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
     );
@@ -123,6 +114,7 @@ const BillsListPage: Component = () => {
     { value: "electricity", label: "电费" },
     { value: "water", label: "水费" },
     { value: "gas", label: "燃气费" },
+    { value: "heat", label: "供暖费" },
   ];
 
   const overdueOptions = [
@@ -156,27 +148,27 @@ const BillsListPage: Component = () => {
       <div class="grid grid-cols-6 gap-4">
         <div class="bg-white rounded-lg p-4 shadow-sm">
           <div class="text-sm text-gray-500">账单总数</div>
-          <div class="text-2xl font-bold text-gray-800">{statistics().total}</div>
+          <div class="text-2xl font-bold text-gray-800">{statistics().total_count || 0}</div>
         </div>
         <div class="bg-white rounded-lg p-4 shadow-sm">
           <div class="text-sm text-gray-500">待分派</div>
-          <div class="text-2xl font-bold text-yellow-600">{statistics().pending}</div>
+          <div class="text-2xl font-bold text-yellow-600">{statistics().status_distribution?.pending_assign?.count || 0}</div>
         </div>
         <div class="bg-white rounded-lg p-4 shadow-sm">
           <div class="text-sm text-gray-500">处理中</div>
-          <div class="text-2xl font-bold text-blue-600">{statistics().processing}</div>
+          <div class="text-2xl font-bold text-blue-600">{statistics().status_distribution?.in_process?.count || 0}</div>
         </div>
         <div class="bg-white rounded-lg p-4 shadow-sm">
           <div class="text-sm text-gray-500">已完成</div>
-          <div class="text-2xl font-bold text-green-600">{statistics().completed}</div>
+          <div class="text-2xl font-bold text-green-600">{statistics().status_distribution?.paid?.count || 0}</div>
         </div>
         <div class="bg-white rounded-lg p-4 shadow-sm">
           <div class="text-sm text-gray-500">已逾期</div>
-          <div class="text-2xl font-bold text-red-600">{statistics().overdue}</div>
+          <div class="text-2xl font-bold text-red-600">{statistics().overdue_count || 0}</div>
         </div>
         <div class="bg-white rounded-lg p-4 shadow-sm">
           <div class="text-sm text-gray-500">已退回</div>
-          <div class="text-2xl font-bold text-orange-600">{statistics().returned}</div>
+          <div class="text-2xl font-bold text-orange-600">{statistics().status_distribution?.returned?.count || 0}</div>
         </div>
       </div>
 
@@ -327,7 +319,7 @@ const BillsListPage: Component = () => {
                       </Show>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-900">{bill.enterprise_name}</td>
-                    <td class="px-4 py-3 text-sm text-gray-500">{bill.park_building}</td>
+                    <td class="px-4 py-3 text-sm text-gray-500">{[bill.building_no, bill.floor_no, bill.room_no].filter(Boolean).join(' ') || '-'}</td>
                     <td class="px-4 py-3 text-sm text-gray-500">{ENERGY_TYPE_NAMES[bill.energy_type]}</td>
                     <td class="px-4 py-3 text-sm font-medium text-gray-900">¥{bill.total_amount?.toFixed(2)}</td>
                     <td class="px-4 py-3">
@@ -336,10 +328,10 @@ const BillsListPage: Component = () => {
                       </span>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-500">
-                      {bill.current_handler_name || "-"}
+                      {bill.current_handler || "-"}
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-500">
-                      {bill.deadline ? dayjs(bill.deadline).format("YYYY-MM-DD") : "-"}
+                      {bill.due_date ? dayjs(bill.due_date).format("YYYY-MM-DD") : "-"}
                     </td>
                     <td class="px-4 py-3 text-sm space-x-2">
                       <A

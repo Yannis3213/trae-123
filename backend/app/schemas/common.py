@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Generic, TypeVar, Optional, List, Any
 from pydantic import BaseModel, Field, field_validator
 
@@ -8,9 +8,9 @@ T = TypeVar("T")
 
 class ApiResponse(BaseModel, Generic[T]):
     code: int = Field(default=200)
-    message: str = Field(default="success")
-    data: Optional[T] = None
-    timestamp: datetime = Field(default_factory=datetime.now)
+    message: str = Field(default="ok")
+    data: T = None
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 class PaginationParams(BaseModel):

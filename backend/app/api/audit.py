@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional
 from litestar import Router, get
 from litestar.exceptions import HTTPException
-from litestar.params import Query
+from litestar.params import Query, Dependency
 
 from app.api.deps import get_current_user
 from app.db.database import get_db_context
@@ -17,7 +17,7 @@ async def get_audit_logs(
     operation_type: Optional[str] = Query(default=None),
     skip: int = Query(default=0),
     limit: int = Query(default=100),
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[list]:
     with get_db_context() as db:
         audit_service = AuditService(db)
@@ -35,7 +35,7 @@ async def get_audit_logs(
 @get("/bill/{bill_id:int}")
 async def get_bill_audit_trail(
     bill_id: int,
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[Dict[str, Any]]:
     with get_db_context() as db:
         try:
@@ -51,7 +51,7 @@ async def get_processing_records(
     bill_id: int,
     skip: int = Query(default=0),
     limit: int = Query(default=50),
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[list]:
     with get_db_context() as db:
         audit_service = AuditService(db)

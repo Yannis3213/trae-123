@@ -118,33 +118,33 @@ ENERGY_TYPE_NAMES = {
 
 STATUS_TRANSITIONS = {
     Role.ENTERPRISE_CUSTOMER_SERVICE: {
-        BillStatus.PENDING_ASSIGN: [BillStatus.ASSIGNED, BillStatus.CANCELLED],
-        BillStatus.ASSIGNED: [BillStatus.IN_PROCESS, BillStatus.TRANSFERRED, BillStatus.MATERIALS_MISSING],
+        BillStatus.PENDING_ASSIGN: [BillStatus.ASSIGNED, BillStatus.IN_PROCESS],
+        BillStatus.ASSIGNED: [BillStatus.IN_PROCESS, BillStatus.TRANSFERRED, BillStatus.MATERIALS_MISSING, BillStatus.RETURNED],
         BillStatus.IN_PROCESS: [BillStatus.TRANSFERRED, BillStatus.MATERIALS_MISSING, BillStatus.RETURNED],
+        BillStatus.RETURNED: [BillStatus.IN_PROCESS, BillStatus.TRANSFERRED],
+        BillStatus.MATERIALS_MISSING: [BillStatus.IN_PROCESS, BillStatus.RETURNED],
         BillStatus.RECTIFIED: [BillStatus.IN_PROCESS, BillStatus.TRANSFERRED],
-        BillStatus.VISITED: [BillStatus.APPROVED, BillStatus.REJECTED, BillStatus.RETURNED],
     },
     Role.ENGINEERING_SUPERVISOR: {
-        BillStatus.TRANSFERRED: [BillStatus.IN_PROCESS, BillStatus.MATERIALS_MISSING, BillStatus.RETURNED, BillStatus.REVIEWED],
+        BillStatus.TRANSFERRED: [BillStatus.IN_PROCESS, BillStatus.REVIEWED, BillStatus.MATERIALS_MISSING, BillStatus.RETURNED],
+        BillStatus.MATERIALS_MISSING: [BillStatus.IN_PROCESS, BillStatus.REVIEWED, BillStatus.RETURNED],
         BillStatus.IN_PROCESS: [BillStatus.REVIEWED, BillStatus.MATERIALS_MISSING, BillStatus.RETURNED],
-        BillStatus.MATERIALS_MISSING: [BillStatus.RECTIFIED, BillStatus.CANCELLED],
-        BillStatus.RETURNED: [BillStatus.CANCELLED],
+        BillStatus.RETURNED: [BillStatus.IN_PROCESS, BillStatus.REVIEWED],
     },
     Role.PARK_MANAGER: {
-        BillStatus.REVIEWED: [BillStatus.VISITED, BillStatus.RETURNED, BillStatus.MATERIALS_MISSING],
-        BillStatus.VISITED: [BillStatus.PAID, BillStatus.RETURNED],
-        BillStatus.APPROVED: [BillStatus.PAID],
-        BillStatus.PAID: [],
+        BillStatus.REVIEWED: [BillStatus.PAID, BillStatus.RETURNED],
+        BillStatus.PAID: [BillStatus.VISITED, BillStatus.RETURNED],
+        BillStatus.RETURNED: [BillStatus.IN_PROCESS],
+        BillStatus.OVERDUE: [BillStatus.RETURNED, BillStatus.IN_PROCESS],
+        BillStatus.VISITED: [],
     },
 }
 
 REQUIRED_EVIDENCE = {
     BillStatus.TRANSFERRED: ["transfer_note"],
-    BillStatus.MATERIALS_MISSING: ["materials_list"],
-    BillStatus.RETURNED: ["return_reason", "evidence"],
-    BillStatus.REVIEWED: ["review_opinion", "check_evidence"],
-    BillStatus.VISITED: ["visit_record", "customer_signature"],
-    BillStatus.APPROVED: ["approval_opinion"],
-    BillStatus.REJECTED: ["rejection_reason"],
+    BillStatus.MATERIALS_MISSING: ["missing_materials"],
+    BillStatus.REVIEWED: ["meter_photo", "onsite_verification"],
     BillStatus.PAID: ["payment_voucher"],
+    BillStatus.VISITED: ["visit_record"],
+    BillStatus.RETURNED: ["return_reason"],
 }

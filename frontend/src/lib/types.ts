@@ -168,6 +168,35 @@ export interface AuditLog {
   created_at: string;
 }
 
+export interface ProcessingRequest {
+  bill_id?: number;
+  target_status: BillStatus;
+  bill_version?: number;
+  responsible_person: string;
+  deadline: string;
+  processing_opinion: string;
+  audit_remark?: string;
+  exception_reason?: string;
+  evidence?: Record<string, any>;
+  transfer_to?: string;
+}
+
+export interface BatchProcessItem {
+  bill_id: number;
+  bill_no?: string;
+  target_status: BillStatus;
+  bill_version?: number;
+  evidence?: Record<string, any>;
+}
+
+export interface BatchProcessRequest {
+  items: BatchProcessItem[];
+  processing_opinion: string;
+  audit_remark?: string;
+  responsible_person: string;
+  deadline: string;
+}
+
 export interface BatchProcessItemResult {
   bill_id: number;
   bill_no: string;

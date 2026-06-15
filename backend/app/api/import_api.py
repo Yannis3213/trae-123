@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional
 from litestar import Router, get, post
 from litestar.exceptions import HTTPException
-from litestar.params import Query, Body
+from litestar.params import Query, Body, Dependency
 from litestar.datastructures import UploadFile
 from litestar.enums import RequestEncodingType
 from litestar.params import Body as LitestarBody
@@ -22,8 +22,8 @@ from app.services.import_service import ImportService
 async def upload_import_file(
     file: UploadFile,
     import_source: str = "excel",
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[Dict[str, Any]]:
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     
@@ -63,7 +63,7 @@ async def upload_import_file(
 async def get_import_batches(
     skip: int = Query(default=0),
     limit: int = Query(default=50),
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[list]:
     with get_db_context() as db:
         import_service = ImportService(db)
@@ -78,7 +78,7 @@ async def get_offline_ledgers(
     has_diff: Optional[bool] = Query(default=None),
     skip: int = Query(default=0),
     limit: int = Query(default=100),
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[list]:
     with get_db_context() as db:
         import_service = ImportService(db)

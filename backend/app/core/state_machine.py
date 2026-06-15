@@ -1,5 +1,4 @@
 from typing import Optional, Tuple
-from fastapi import HTTPException, status
 
 from app.core.constants import (
     Role,

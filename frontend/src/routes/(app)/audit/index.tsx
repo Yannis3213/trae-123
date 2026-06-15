@@ -1,6 +1,6 @@
 import { A } from "@solidjs/router";
 import { Component, createEffect, createSignal, For, Show } from "solid-js";
-import { auditApi } from "~/lib/api";
+import { auditApi, exportApi } from "~/lib/api";
 import type { AuditLog } from "~/lib/types";
 import { STATUS_NAMES, OPERATION_NAMES, ROLE_NAMES } from "~/lib/types";
 import { authStore } from "~/store/auth";
@@ -36,7 +36,7 @@ const AuditPage: Component = () => {
       if (filters().start_date) params.start_date = filters().start_date;
       if (filters().end_date) params.end_date = filters().end_date;
 
-      const response = await auditApi.getAuditLogs(params);
+      const response = await auditApi.getLogs(params);
       setLogs(response.data.items);
       setPagination((prev) => ({ ...prev, total: response.data.total }));
     } finally {
@@ -50,18 +50,18 @@ const AuditPage: Component = () => {
 
   const operationOptions = [
     { value: "", label: "全部操作" },
-    { value: "IMPORT", label: "导入" },
-    { value: "CREATE", label: "创建" },
-    { value: "UPDATE", label: "更新" },
-    { value: "ASSIGN", label: "分派" },
-    { value: "TRANSFER", label: "转办" },
-    { value: "PROCESS", label: "处理" },
-    { value: "REVIEW", label: "复核" },
-    { value: "PAY", label: "缴费" },
-    { value: "VISIT", label: "回访" },
-    { value: "RETURN", label: "退回" },
-    { value: "BATCH_PROCESS", label: "批量处理" },
-    { value: "EXPORT", label: "导出" },
+    { value: "import", label: "导入" },
+    { value: "create", label: "创建" },
+    { value: "update", label: "更新" },
+    { value: "assign", label: "分派" },
+    { value: "transfer", label: "转办" },
+    { value: "process", label: "处理" },
+    { value: "review", label: "复核" },
+    { value: "pay", label: "缴费" },
+    { value: "visit", label: "回访" },
+    { value: "return", label: "退回" },
+    { value: "batch_process", label: "批量处理" },
+    { value: "export", label: "导出" },
   ];
 
   return (
@@ -73,7 +73,7 @@ const AuditPage: Component = () => {
             <button
               onClick={async () => {
                 try {
-                  const response = await auditApi.exportAuditLogs(filters() as any);
+                  const response = await exportApi.exportAuditLogs(filters() as any);
                   const blob = new Blob([response.data], {
                     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                   });
@@ -166,7 +166,7 @@ const AuditPage: Component = () => {
             <thead class="bg-gray-50">
               <tr>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">操作时间</th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">账单编号</th>
+                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">账单ID</th>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">操作人</th>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">角色</th>
                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">操作类型</th>
@@ -181,13 +181,13 @@ const AuditPage: Component = () => {
                 {(log) => (
                   <tr class="hover:bg-gray-50">
                     <td class="px-4 py-3 text-sm text-gray-500">
-                      {dayjs(log.operated_at).format("YYYY-MM-DD HH:mm:ss")}
+                      {dayjs(log.created_at).format("YYYY-MM-DD HH:mm:ss")}
                     </td>
                     <td class="px-4 py-3 text-sm font-medium text-blue-600">
-                      {log.bill_no || "-"}
+                      {log.bill_id ? `#${log.bill_id}` : "-"}
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-900">
-                      {log.operator_name || "-"}
+                      {log.operator || "-"}
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-500">
                       {log.operator_role ? ROLE_NAMES[log.operator_role as keyof typeof ROLE_NAMES] : "-"}
@@ -198,16 +198,16 @@ const AuditPage: Component = () => {
                       </span>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-600">
-                      <span class={log.from_status ? "text-gray-500" : ""}>
-                        {log.from_status ? STATUS_NAMES[log.from_status as keyof typeof STATUS_NAMES] : "新建"}
+                      <span class={log.previous_status ? "text-gray-500" : ""}>
+                        {log.previous_status ? STATUS_NAMES[log.previous_status as keyof typeof STATUS_NAMES] : "新建"}
                       </span>
                       <span class="mx-1">→</span>
                       <span class="text-blue-600 font-medium">
-                        {log.to_status ? STATUS_NAMES[log.to_status as keyof typeof STATUS_NAMES] : "-"}
+                        {log.current_status ? STATUS_NAMES[log.current_status as keyof typeof STATUS_NAMES] : "-"}
                       </span>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-800 max-w-xs truncate">
-                      {log.operation_detail || "-"}
+                      {log.change_content || "-"}
                     </td>
                     <td class="px-4 py-3 text-sm text-red-600">
                       {log.failure_reason || "-"}

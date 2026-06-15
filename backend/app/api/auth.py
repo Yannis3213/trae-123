@@ -1,12 +1,14 @@
 from typing import Dict, Any
 from litestar import Router, post, get
 from litestar.exceptions import HTTPException
+from litestar.params import Dependency
 
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_current_user
 from app.schemas.user import UserLogin, UserResponse
 from app.schemas.common import ApiResponse
 from app.services.auth_service import AuthService
 from app.db.database import get_db_context
+from app.core.constants import ROLE_NAMES, Role
 
 
 @post("/login")
@@ -21,14 +23,13 @@ async def login(data: UserLogin) -> ApiResponse[UserResponse]:
 
 
 @get("/me")
-async def get_me(user: Dict[str, Any] = get_current_user) -> ApiResponse[Dict[str, Any]]:
+async def get_me(user: Dict[str, Any] = Dependency(get_current_user)) -> ApiResponse[Dict[str, Any]]:
     with get_db_context() as db:
         auth_service = AuthService(db)
         db_user = auth_service.get_user_by_username(user["username"])
         if not db_user:
             raise HTTPException(status_code=404, detail="用户不存在")
         
-        from app.core.constants import ROLE_NAMES, Role
         return ApiResponse(data={
             "id": db_user.id,
             "username": db_user.username,

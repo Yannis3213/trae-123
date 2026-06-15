@@ -19,8 +19,8 @@ const ImportPage: Component = () => {
   const loadBatches = async () => {
     setLoading(true);
     try {
-      const response = await importApi.getBatchList();
-      setBatches(response.data.items);
+      const response = await importApi.getBatches();
+      setBatches(response.data.items || response.data || []);
     } finally {
       setLoading(false);
     }
@@ -29,8 +29,8 @@ const ImportPage: Component = () => {
   const loadLedgers = async (batchNo: string) => {
     setLoading(true);
     try {
-      const response = await importApi.getOfflineLedgers({ import_batch_no: batchNo });
-      setLedgers(response.data.items);
+      const response = await importApi.getLedgers({ batch_no: batchNo });
+      setLedgers(response.data.items || response.data || []);
     } finally {
       setLoading(false);
     }
@@ -53,11 +53,7 @@ const ImportPage: Component = () => {
     if (!file()) return;
     setUploading(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file()!);
-      formData.append("source", "offline_import");
-
-      const response = await importApi.uploadExcel(formData);
+      const response = await importApi.upload(file()!, "offline_import");
       setUploadResult(response.data);
     } catch (err: any) {
       alert(err.message || "导入失败");
@@ -175,19 +171,19 @@ const ImportPage: Component = () => {
                     <div class="grid grid-cols-4 gap-4">
                       <div class="bg-white border rounded-lg p-4 text-center">
                         <div class="text-sm text-gray-500">总记录数</div>
-                        <div class="text-2xl font-bold text-gray-800">{uploadResult()?.total}</div>
+                        <div class="text-2xl font-bold text-gray-800">{uploadResult()?.total_count}</div>
                       </div>
                       <div class="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
                         <div class="text-sm text-gray-500">成功导入</div>
-                        <div class="text-2xl font-bold text-green-600">{uploadResult()?.success}</div>
+                        <div class="text-2xl font-bold text-green-600">{uploadResult()?.success_count}</div>
                       </div>
                       <div class="bg-red-50 border border-red-200 rounded-lg p-4 text-center">
                         <div class="text-sm text-gray-500">失败</div>
-                        <div class="text-2xl font-bold text-red-600">{uploadResult()?.failed}</div>
+                        <div class="text-2xl font-bold text-red-600">{uploadResult()?.failed_count}</div>
                       </div>
                       <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-center">
                         <div class="text-sm text-gray-500">存在冲突</div>
-                        <div class="text-2xl font-bold text-yellow-600">{uploadResult()?.conflicts}</div>
+                        <div class="text-2xl font-bold text-yellow-600">{uploadResult()?.conflict_count}</div>
                       </div>
                     </div>
 
@@ -200,15 +196,15 @@ const ImportPage: Component = () => {
                         </div>
                         <div>
                           <span class="text-gray-500">导入时间：</span>
-                          <span class="font-medium">{dayjs(uploadResult()?.imported_at).format("YYYY-MM-DD HH:mm:ss")}</span>
+                          <span class="font-medium">{dayjs(uploadResult()?.import_time || uploadResult()?.created_at).format("YYYY-MM-DD HH:mm:ss")}</span>
                         </div>
                         <div>
                           <span class="text-gray-500">导入人：</span>
-                          <span class="font-medium">{user()?.name}</span>
+                          <span class="font-medium">{user()?.full_name}</span>
                         </div>
                         <div>
                           <span class="text-gray-500">数据来源：</span>
-                          <span class="font-medium">{uploadResult()?.source}</span>
+                          <span class="font-medium">{uploadResult()?.import_source || "Excel批量导入"}</span>
                         </div>
                       </div>
                     </div>
@@ -239,9 +235,9 @@ const ImportPage: Component = () => {
                                   <span class="text-sm">
                                     {detail.success
                                       ? "导入成功"
-                                      : detail.conflict
-                                      ? `冲突：${detail.conflict_remark}`
-                                      : `失败：${detail.failure_reason}`}
+                                      : detail.has_diff
+                                      ? `冲突：${detail.diff_value || detail.diff_field || "数据差异"}`
+                                      : `失败：${detail.reason || detail.error || "未知错误"}`}
                                   </span>
                                 </div>
                               </div>
@@ -281,14 +277,14 @@ const ImportPage: Component = () => {
                       {(batch) => (
                         <tr class="hover:bg-gray-50">
                           <td class="px-4 py-3 text-sm font-medium text-blue-600">{batch.batch_no}</td>
-                          <td class="px-4 py-3 text-sm text-gray-500">{batch.source}</td>
+                          <td class="px-4 py-3 text-sm text-gray-500">{batch.import_source || "-"}</td>
                           <td class="px-4 py-3 text-sm text-gray-900">{batch.total_count}</td>
                           <td class="px-4 py-3 text-sm text-green-600">{batch.success_count}</td>
                           <td class="px-4 py-3 text-sm text-red-600">{batch.failed_count}</td>
                           <td class="px-4 py-3 text-sm text-yellow-600">{batch.conflict_count}</td>
-                          <td class="px-4 py-3 text-sm text-gray-500">{batch.operator_name}</td>
+                          <td class="px-4 py-3 text-sm text-gray-500">{batch.importer || "-"}</td>
                           <td class="px-4 py-3 text-sm text-gray-500">
-                            {dayjs(batch.imported_at).format("YYYY-MM-DD HH:mm")}
+                            {dayjs(batch.import_time).format("YYYY-MM-DD HH:mm")}
                           </td>
                           <td class="px-4 py-3 text-sm">
                             <button
@@ -352,24 +348,24 @@ const ImportPage: Component = () => {
                       {(ledger) => (
                         <tr class="hover:bg-gray-50">
                           <td class="px-4 py-3 text-sm font-medium text-blue-600">{ledger.bill_no}</td>
-                          <td class="px-4 py-3 text-sm text-gray-500">{ledger.import_batch_no}</td>
-                          <td class="px-4 py-3 text-sm text-gray-500">{ledger.source}</td>
+                          <td class="px-4 py-3 text-sm text-gray-500">{ledger.batch_no || "-"}</td>
+                          <td class="px-4 py-3 text-sm text-gray-500">{ledger.source_type || "-"}</td>
                           <td class="px-4 py-3 text-sm text-gray-900">{ledger.enterprise_name}</td>
                           <td class="px-4 py-3 text-sm font-medium">¥{ledger.total_amount?.toFixed(2)}</td>
                           <td class="px-4 py-3">
                             <span
                               class={`px-2 py-1 text-xs font-medium rounded-full ${
-                                ledger.conflict_flag
+                                ledger.has_diff
                                   ? "bg-yellow-100 text-yellow-700"
                                   : "bg-green-100 text-green-700"
                               }`}
                             >
-                              {ledger.conflict_flag ? "是" : "否"}
+                              {ledger.has_diff ? "是" : "否"}
                             </span>
                           </td>
-                          <td class="px-4 py-3 text-sm text-red-600">{ledger.difference_remark || "-"}</td>
+                          <td class="px-4 py-3 text-sm text-red-600">{ledger.diff_value || "-"}</td>
                           <td class="px-4 py-3 text-sm text-gray-500">
-                            {dayjs(ledger.created_at).format("YYYY-MM-DD HH:mm")}
+                            {dayjs(ledger.imported_at).format("YYYY-MM-DD HH:mm")}
                           </td>
                         </tr>
                       )}

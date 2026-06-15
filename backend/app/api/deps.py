@@ -1,7 +1,7 @@
 from typing import Annotated, Dict, Any
 from litestar import Request, Response
 from litestar.exceptions import HTTPException
-from litestar.params import Header
+from litestar.params import Header, Dependency
 
 from app.core.security import get_current_user_info
 from app.core.constants import Role
@@ -18,7 +18,7 @@ def get_current_user(authorization: Annotated[str, Header()]) -> Dict[str, Any]:
     return get_current_user_info(token)
 
 
-def get_current_role(user: Dict[str, Any] = get_current_user) -> Role:
+def get_current_role(user: Dict[str, Any] = Dependency(get_current_user)) -> Role:
     try:
         return Role(user["role"])
     except ValueError:

@@ -142,7 +142,7 @@ const QueuePage: Component = () => {
                       </Show>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-900">{bill.enterprise_name}</td>
-                    <td class="px-4 py-3 text-sm text-gray-500">{bill.park_building}</td>
+                    <td class="px-4 py-3 text-sm text-gray-500">{[bill.building_no, bill.floor_no, bill.room_no].filter(Boolean).join(' ') || '-'}</td>
                     <td class="px-4 py-3 text-sm text-gray-500">{ENERGY_TYPE_NAMES[bill.energy_type]}</td>
                     <td class="px-4 py-3 text-sm font-medium text-gray-900">¥{bill.total_amount?.toFixed(2)}</td>
                     <td class="px-4 py-3">
@@ -151,7 +151,7 @@ const QueuePage: Component = () => {
                       </span>
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-500">
-                      {bill.deadline ? dayjs(bill.deadline).format("YYYY-MM-DD HH:mm") : "-"}
+                      {bill.due_date ? dayjs(bill.due_date).format("YYYY-MM-DD HH:mm") : "-"}
                     </td>
                     <td class="px-4 py-3 text-sm space-x-2">
                       <A

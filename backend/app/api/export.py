@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional
 from litestar import Router, get, post
 from litestar.exceptions import HTTPException
-from litestar.params import Query
+from litestar.params import Query, Dependency
 from litestar.response import File
 
 import os
@@ -17,8 +17,8 @@ from app.services.export_service import ExportService
 @post("/bills")
 async def export_bills(
     data: FilterParams,
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[Dict[str, Any]]:
     with get_db_context() as db:
         try:
@@ -36,7 +36,7 @@ async def export_bills(
 @get("/download/{filename:str}")
 async def download_export_file(
     filename: str,
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> File:
     from app.core.config import settings
     filepath = os.path.join(settings.EXPORT_DIR, filename)
@@ -58,8 +58,8 @@ async def download_export_file(
 async def export_audit_logs(
     bill_id: Optional[int] = Query(default=None),
     batch_no: Optional[str] = Query(default=None),
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[Dict[str, Any]]:
     with get_db_context() as db:
         try:

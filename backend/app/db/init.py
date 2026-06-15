@@ -5,7 +5,7 @@ from typing import Dict, Any
 from app.db.database import Base, engine, get_db_context
 from app.core.security import hash_password
 from app.core.constants import Role, BillStatus, EnergyType, ProcessModule, OperationType
-from app.models import User, EnergyBill, AuditLog, ProcessingRecord
+from app.models import User, EnergyBill, AuditLog, ProcessingRecord, ImportBatch, OfflineLedger, Attachment
 
 
 def init_database():
@@ -26,7 +26,10 @@ def init_database():
 def seed_demo_data():
     with get_db_context() as db:
         users = _create_demo_users(db)
-        _create_demo_bills(db, users)
+        bills = _create_demo_bills(db, users)
+        _create_import_batches(db, users, bills)
+        _create_offline_ledgers(db, users, bills)
+        _create_attachments(db, users, bills)
         print("演示数据创建完成")
 
 
@@ -86,7 +89,7 @@ def _create_demo_users(db) -> Dict[str, User]:
     return users
 
 
-def _create_demo_bills(db, users: Dict[str, User]):
+def _create_demo_bills(db, users: Dict[str, User]) -> Dict[str, EnergyBill]:
     now = datetime.now()
     kefu_user = users["kefu"]
     gongcheng_user = users["gongcheng"]
@@ -387,6 +390,7 @@ def _create_demo_bills(db, users: Dict[str, User]):
         },
     ]
     
+    bills = {}
     for bill_data in demo_bills:
         bill_type = bill_data.pop("bill_type")
         bill_description = bill_data.pop("description")
@@ -397,7 +401,10 @@ def _create_demo_bills(db, users: Dict[str, User]):
         
         _create_bill_history(db, bill, users, bill_type, now)
         
+        bills[bill.bill_no] = bill
         print(f"创建演示账单: {bill.bill_no} ({bill.enterprise_name}) - {bill_description}")
+    
+    return bills
 
 
 def _create_bill_history(db, bill: EnergyBill, users: Dict[str, User], bill_type: str, now: datetime):
@@ -1003,6 +1010,165 @@ def _create_bill_history(db, bill: EnergyBill, users: Dict[str, User], bill_type
             responsible_person=responsible_person,
         )
         db.add(processing_record)
+
+
+def _create_import_batches(db, users: Dict[str, User], bills: Dict[str, EnergyBill]):
+    now = datetime.now()
+    kefu_user = users["kefu"]
+
+    batch_data = [
+        {
+            "batch_no": "IMP20240601000001",
+            "import_source": "Excel批量导入",
+            "file_name": "能耗账单_2024年5月_A区.xlsx",
+            "total_count": 2,
+            "success_count": 2,
+            "failed_count": 0,
+            "conflict_count": 0,
+            "import_time": now - timedelta(days=12),
+            "importer": kefu_user.username,
+        },
+        {
+            "batch_no": "IMP20240601000002",
+            "import_source": "Excel批量导入",
+            "file_name": "能耗账单_2024年5月_B区.xlsx",
+            "total_count": 2,
+            "success_count": 1,
+            "failed_count": 0,
+            "conflict_count": 1,
+            "conflict_details": "EB202406003 线上线下读数冲突：线下台账读数455，系统读数450",
+            "import_time": now - timedelta(days=22),
+            "importer": kefu_user.username,
+        },
+        {
+            "batch_no": "IMP20240601000003",
+            "import_source": "Excel批量导入",
+            "file_name": "能耗账单_2024年5月_C区.xlsx",
+            "total_count": 2,
+            "success_count": 2,
+            "failed_count": 0,
+            "conflict_count": 0,
+            "import_time": now - timedelta(days=8),
+            "importer": kefu_user.username,
+        },
+        {
+            "batch_no": "IMP20240601000004",
+            "import_source": "Excel批量导入",
+            "file_name": "能耗账单_2024年5月_A区补充.xlsx",
+            "total_count": 2,
+            "success_count": 2,
+            "failed_count": 0,
+            "conflict_count": 0,
+            "import_time": now - timedelta(days=38),
+            "importer": kefu_user.username,
+        },
+    ]
+
+    for bd in batch_data:
+        batch = ImportBatch(**bd)
+        db.add(batch)
+        print(f"创建导入批次: {bd['batch_no']} ({bd['file_name']})")
+
+
+def _create_offline_ledgers(db, users: Dict[str, User], bills: Dict[str, EnergyBill]):
+    now = datetime.now()
+
+    ledger_data = [
+        {
+            "ledger_no": "OL2024060001",
+            "batch_no": "IMP20240601000001",
+            "bill_no": "EB202406001",
+            "park_name": "智慧产业园A区",
+            "enterprise_name": "科技创新有限公司",
+            "energy_type": "electricity",
+            "billing_period": "2024-05",
+            "last_reading": 12500.0,
+            "current_reading": 13200.0,
+            "consumption": 700.0,
+            "total_amount": 840.0,
+            "source_type": "offline_excel",
+            "source_note": "物业线下抄表Excel",
+            "has_diff": False,
+            "imported_at": now - timedelta(days=12),
+        },
+        {
+            "ledger_no": "OL2024060002",
+            "batch_no": "IMP20240601000002",
+            "bill_no": "EB202406003",
+            "park_name": "智慧产业园B区",
+            "enterprise_name": "软件开发有限公司",
+            "energy_type": "water",
+            "billing_period": "2024-05",
+            "last_reading": 320.0,
+            "current_reading": 455.0,
+            "consumption": 135.0,
+            "total_amount": 742.5,
+            "source_type": "offline_excel",
+            "source_note": "物业线下抄表Excel",
+            "has_diff": True,
+            "diff_field": "current_reading",
+            "diff_value": "线下台账: 455, 系统记录: 450, 差异: 5",
+            "imported_at": now - timedelta(days=22),
+        },
+        {
+            "ledger_no": "OL2024060003",
+            "batch_no": "IMP20240601000004",
+            "bill_no": "EB202406007",
+            "park_name": "智慧产业园A区",
+            "enterprise_name": "国际货运代理公司",
+            "energy_type": "heat",
+            "billing_period": "2024-05",
+            "last_reading": 8500.0,
+            "current_reading": 8900.0,
+            "consumption": 400.0,
+            "total_amount": 3400.0,
+            "source_type": "offline_excel",
+            "source_note": "物业线下抄表Excel",
+            "has_diff": False,
+            "imported_at": now - timedelta(days=38),
+        },
+    ]
+
+    for ld in ledger_data:
+        ledger = OfflineLedger(**ld)
+        db.add(ledger)
+        print(f"创建离线台账: {ld['ledger_no']} (bill: {ld['bill_no']}, has_diff: {ld['has_diff']})")
+
+
+def _create_attachments(db, users: Dict[str, User], bills: Dict[str, EnergyBill]):
+    reviewed_bill = bills.get("EB202406003")
+    if not reviewed_bill:
+        return
+
+    gongcheng_user = users["gongcheng"]
+
+    attachment_data = [
+        {
+            "bill_id": reviewed_bill.id,
+            "file_name": "B2栋2层水表照片_202405.jpg",
+            "file_path": "uploads/meter_photos/B2_2F_water_202405.jpg",
+            "file_size": 245760,
+            "file_type": "image/jpeg",
+            "evidence_type": "meter_photo",
+            "uploader": gongcheng_user.username,
+            "description": "B2栋2层水表读数现场照片",
+        },
+        {
+            "bill_id": reviewed_bill.id,
+            "file_name": "工程复核记录_202405.pdf",
+            "file_path": "uploads/review_records/engineering_review_202405.pdf",
+            "file_size": 157286,
+            "file_type": "application/pdf",
+            "evidence_type": "onsite_verification",
+            "uploader": gongcheng_user.username,
+            "description": "工程主管现场核实记录，确认系统读数正确",
+        },
+    ]
+
+    for ad in attachment_data:
+        attachment = Attachment(**ad)
+        db.add(attachment)
+        print(f"创建附件: {ad['file_name']} (bill: EB202406003)")
 
 
 if __name__ == "__main__":

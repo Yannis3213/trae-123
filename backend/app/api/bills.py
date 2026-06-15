@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional
 from litestar import Router, get, post, put, delete
 from litestar.exceptions import HTTPException
-from litestar.params import Query, Body
+from litestar.params import Query, Body, Dependency
 
 from app.api.deps import get_current_user, get_current_role
 from app.core.constants import Role
@@ -34,8 +34,8 @@ async def get_bills(
     keyword: Optional[str] = Query(default=None),
     page: int = Query(default=1),
     page_size: int = Query(default=20),
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[EnergyBillListResponse]:
     with get_db_context() as db:
         filters = FilterParams(
@@ -61,7 +61,7 @@ async def get_bills(
 @get("/{bill_id:int}")
 async def get_bill(
     bill_id: int,
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[EnergyBillResponse]:
     with get_db_context() as db:
         try:
@@ -75,7 +75,7 @@ async def get_bill(
 @post("")
 async def create_bill(
     data: EnergyBillCreate,
-    user: Dict[str, Any] = get_current_user,
+    user: Dict[str, Any] = Dependency(get_current_user),
 ) -> ApiResponse[EnergyBillResponse]:
     with get_db_context() as db:
         try:
@@ -90,8 +90,8 @@ async def create_bill(
 async def update_bill(
     bill_id: int,
     data: EnergyBillUpdate,
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[EnergyBillResponse]:
     with get_db_context() as db:
         try:
@@ -105,8 +105,8 @@ async def update_bill(
 @post("/process")
 async def process_bill(
     data: EnergyBillProcessRequest,
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[Dict[str, Any]]:
     with get_db_context() as db:
         try:
@@ -126,8 +126,8 @@ async def process_bill(
 @post("/batch-process")
 async def batch_process(
     data: BatchProcessRequest,
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[BatchProcessResult]:
     with get_db_context() as db:
         bill_service = BillService(db)
@@ -138,8 +138,8 @@ async def batch_process(
 @post("/retry")
 async def retry_failed_bills(
     data: Dict[str, Any],
-    user: Dict[str, Any] = get_current_user,
-    role: Role = get_current_role,
+    user: Dict[str, Any] = Dependency(get_current_user),
+    role: Role = Dependency(get_current_role),
 ) -> ApiResponse[list]:
     with get_db_context() as db:
         bill_ids = data.get("bill_ids", [])

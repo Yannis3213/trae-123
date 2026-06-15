@@ -1,7 +1,7 @@
 import { useNavigate } from "@solidjs/router";
 import { Component, createEffect, createSignal, For, Show } from "solid-js";
 import { billApi } from "~/lib/api";
-import type { EnergyBill, BillStatus, BatchProcessResult, ProcessingRequest } from "~/lib/types";
+import type { EnergyBill, BillStatus, BatchProcessResult, BatchProcessItemResult, ProcessingRequest, BatchProcessItem } from "~/lib/types";
 import { STATUS_NAMES, STATUS_COLORS, ENERGY_TYPE_NAMES } from "~/lib/types";
 import { authStore } from "~/store/auth";
 import dayjs from "dayjs";
@@ -9,12 +9,11 @@ import dayjs from "dayjs";
 const BatchProcessPage: Component = () => {
   const navigate = useNavigate();
   const { user, isParkManager, isEngineeringSupervisor, isEnterpriseCustomerService } = authStore();
-  const [searchParams] = useNavigate();
   const urlSearchParams = new URLSearchParams(window.location.search);
   const initialIds = urlSearchParams.get("ids")?.split(",") || [];
 
   const [selectedBills, setSelectedBills] = createSignal<EnergyBill[]>([]);
-  const [results, setResults] = createSignal<BatchProcessResult[]>([]);
+  const [results, setResults] = createSignal<BatchProcessItemResult[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [processing, setProcessing] = createSignal(false);
   const [showResults, setShowResults] = createSignal(false);
@@ -36,7 +35,7 @@ const BatchProcessPage: Component = () => {
     setLoading(true);
     try {
       const bills = await Promise.all(
-        initialIds.map((id) => billApi.getDetail(id).then((r) => r.data))
+        initialIds.map((id) => billApi.getDetail(parseInt(id)).then((r) => r.data))
       );
       setSelectedBills(bills);
     } finally {
@@ -125,12 +124,23 @@ const BatchProcessPage: Component = () => {
         throw new Error("请选择截止时间");
       }
 
+      const items: BatchProcessItem[] = selectedBills().map((bill) => ({
+        bill_id: bill.id,
+        bill_no: bill.bill_no,
+        target_status: formData.target_status,
+        bill_version: bill.version,
+        evidence: formData.evidence,
+      }));
+
       const response = await billApi.batchProcess({
-        bill_ids: initialIds,
-        ...formData,
+        items,
+        processing_opinion: formData.processing_opinion,
+        audit_remark: formData.audit_remark,
+        responsible_person: formData.responsible_person,
+        deadline: formData.deadline,
       });
 
-      setResults(response.data.results);
+      setResults(response.data.items || response.data.results || []);
       setShowResults(true);
     } catch (err: any) {
       setError(err.message || "批量处理失败");
@@ -140,23 +150,34 @@ const BatchProcessPage: Component = () => {
   };
 
   const handleRetryFailed = async () => {
-    const failedBills = results().filter((r) => !r.success).map((r) => r.bill_id);
+    const failedBills = results().filter((r) => !r.success);
     if (failedBills.length === 0) return;
+    const formData = processForm();
 
     try {
+      const items: BatchProcessItem[] = failedBills.map((r) => ({
+        bill_id: r.bill_id,
+        bill_no: r.bill_no,
+        target_status: formData.target_status,
+      }));
+
       const response = await billApi.batchProcess({
-        bill_ids: failedBills,
-        ...processForm(),
+        items,
+        processing_opinion: formData.processing_opinion,
+        audit_remark: formData.audit_remark,
+        responsible_person: formData.responsible_person,
+        deadline: formData.deadline,
       });
+      const newItems = response.data.items || response.data.results || [];
       setResults((prev) => {
-        const newResults = [...prev];
-        response.data.results.forEach((r: BatchProcessResult) => {
-          const idx = newResults.findIndex((p) => p.bill_id === r.bill_id);
+        const updated = [...prev];
+        newItems.forEach((r: BatchProcessItemResult) => {
+          const idx = updated.findIndex((p) => p.bill_id === r.bill_id);
           if (idx >= 0) {
-            newResults[idx] = r;
+            updated[idx] = r;
           }
         });
-        return newResults;
+        return updated;
       });
     } catch (err: any) {
       alert(err.message || "重试失败");
@@ -230,7 +251,7 @@ const BatchProcessPage: Component = () => {
                       </span>
                       <span class="font-medium">{result.bill_no}</span>
                       <span class="text-sm text-gray-500">
-                        {result.enterprise_name}
+                        {result.previous_status && `${result.previous_status} → ${result.current_status}`}
                       </span>
                     </div>
                     <div class="text-sm">
@@ -238,7 +259,7 @@ const BatchProcessPage: Component = () => {
                         <span class="text-green-600">处理成功</span>
                       ) : (
                         <span class="text-red-600">
-                          失败原因：{result.failure_reason || "未知错误"}
+                          失败原因：{result.reason || "未知错误"}
                           <span class="text-gray-400 ml-2">
                             (错误码: {result.error_code || "UNKNOWN"})
                           </span>
@@ -271,7 +292,7 @@ const BatchProcessPage: Component = () => {
                         <div class="flex items-center space-x-4">
                           <span class="font-medium text-blue-600">{bill.bill_no}</span>
                           <span class="text-sm text-gray-600">{bill.enterprise_name}</span>
-                          <span class="text-sm text-gray-500">{bill.park_building}</span>
+                          <span class="text-sm text-gray-500">{bill.building_no || "-"}</span>
                         </div>
                         <div class="flex items-center space-x-4">
                           <span class={`px-2 py-1 text-xs font-medium rounded-full ${STATUS_COLORS[bill.status]}`}>

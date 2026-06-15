@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, Integer, String, Float, DateTime, Text, UniqueConstraint
 from sqlalchemy.sql import func
 
 from app.db.database import Base

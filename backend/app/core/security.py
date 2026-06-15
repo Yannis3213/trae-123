@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import HTTPException, status
+from litestar.exceptions import HTTPException
 
 from app.core.config import settings
 from app.core.constants import Role
@@ -35,7 +35,7 @@ def decode_token(token: str) -> Dict[str, Any]:
         return payload
     except JWTError:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=401,
             detail="无效的认证令牌",
             headers={"WWW-Authenticate": "Bearer"},
         )
@@ -46,14 +46,14 @@ def get_current_user_role(token: str) -> Role:
     role = payload.get("role")
     if not role:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="用户角色信息缺失",
         )
     try:
         return Role(role)
     except ValueError:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
+            status_code=403,
             detail="无效的用户角色",
         )
 
@@ -65,7 +65,7 @@ def get_current_user_info(token: str) -> Dict[str, Any]:
     full_name = payload.get("full_name")
     if not username or not role:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=401,
             detail="认证信息不完整",
         )
     return {
