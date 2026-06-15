@@ -81,7 +81,7 @@ const props = defineProps<{
   records: ProcessRecord[]
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'preview', url: string): void
 }>()
 

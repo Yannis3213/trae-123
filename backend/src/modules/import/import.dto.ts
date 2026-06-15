@@ -102,6 +102,10 @@ export class ConfirmImportDto {
   @IsOptional()
   @IsArray()
   overrideIds?: number[];
+
+  @IsOptional()
+  @IsArray()
+  skipIds?: number[];
 }
 
 export class RetryBatchDto {

@@ -102,8 +102,34 @@ export function retryBatchItemApi(batchId: string, itemIds?: string[]) {
   })
 }
 
-export function confirmImportApi(id: string, params: { confirmOverride: boolean; overrideIds?: number[] }) {
-  return request<any, { data: { success: number; fail: number } }>({
+export function confirmImportApi(id: string, params: { 
+  confirmOverride: boolean; 
+  overrideIds?: number[];
+  skipIds?: number[];
+}) {
+  return request<any, { 
+    data: { 
+      batchId: string | number;
+      processedCount: number;
+      successCount: number;
+      failCount: number;
+      skippedCount: number;
+      currentStatus: string;
+      totalSuccessCount: number;
+      totalFailCount: number;
+      results: Array<{
+        batchItemId: number;
+        rowIndex: number;
+        receiptNo?: string;
+        success: boolean;
+        skipped: boolean;
+        error?: string;
+        reason?: string;
+        type?: string;
+        certReceiptId?: number;
+      }>
+    } 
+  }>({
     url: `/import/batches/${id}/confirm-import`,
     method: 'post',
     data: params

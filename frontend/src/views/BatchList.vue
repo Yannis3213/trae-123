@@ -145,6 +145,45 @@
     </el-dialog>
 
     <el-dialog
+      v-model="listImportResultVisible"
+      title="导入执行结果"
+      width="680px"
+      :close-on-click-modal="false"
+    >
+      <div style="margin-bottom: 16px">
+        <el-statistic type="success" :value="listImportResult.successCount" label="成功（条）" style="display: inline-block; margin-right: 40px" />
+        <el-statistic type="info" :value="listImportResult.skippedCount" label="跳过（条）" style="display: inline-block; margin-right: 40px" />
+        <el-statistic type="danger" :value="listImportResult.failCount" label="失败（条）" style="display: inline-block" />
+      </div>
+      <el-table :data="listImportResult.results" size="small" border stripe max-height="320">
+        <el-table-column label="序号" width="70" align="center">
+          <template #default="{ row }">{{ row.rowIndex }}</template>
+        </el-table-column>
+        <el-table-column label="领取单号" prop="receiptNo" width="180" />
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.success" type="success" size="small">成功</el-tag>
+            <el-tag v-else-if="row.skipped" type="info" size="small">跳过</el-tag>
+            <el-tag v-else type="danger" size="small">失败</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="结果说明" min-width="280">
+          <template #default="{ row }">
+            <span v-if="row.success && row.type === 'OVERRIDE_EXISTING'">覆盖已存在单据成功</span>
+            <span v-else-if="row.success && row.type === 'NEW_CREATE'">创建新单据成功</span>
+            <span v-else-if="row.skipped" style="color: var(--text-secondary)">{{ row.reason }}</span>
+            <span v-else style="color: var(--danger-color)">{{ row.error }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="listImportResultVisible = false; fetchList()">
+          确认并刷新
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="importFormVisible"
       title="创建导入批次"
       width="900px"
@@ -270,8 +309,15 @@ const pageSize = ref(10)
 const keyword = ref('')
 
 const confirmImportVisible = ref(false)
+const listImportResultVisible = ref(false)
 const overwriteOption = ref(false)
 const currentBatch = ref<Batch | null>(null)
+const listImportResult = reactive({
+  successCount: 0,
+  failCount: 0,
+  skippedCount: 0,
+  results: [] as any[]
+})
 
 const importFormVisible = ref(false)
 const importFormRef = ref<FormInstance>()
@@ -467,18 +513,30 @@ async function doConfirmImport() {
   try {
     const confirmOverride = overwriteOption.value
     let overrideIds: number[] | undefined = undefined
+    let skipIds: number[] | undefined = undefined
     
     if (confirmOverride && currentBatch.value.conflictList) {
       overrideIds = currentBatch.value.conflictList.map(item => parseInt(item.id, 10))
+    } else if (!confirmOverride && currentBatch.value.conflictList) {
+      skipIds = currentBatch.value.conflictList.map(item => parseInt(item.id, 10))
     }
-    
-    await confirmImportApi(currentBatch.value.id, { confirmOverride, overrideIds })
-    ElMessage.success(overwriteOption.value ? '已覆盖导入成功' : '已导入成功（跳过冲突项）')
+
+    const res = await confirmImportApi(currentBatch.value.id, { 
+      confirmOverride, 
+      overrideIds,
+      skipIds
+    })
+
+    listImportResult.successCount = res.data?.successCount || 0
+    listImportResult.failCount = res.data?.failCount || 0
+    listImportResult.skippedCount = res.data?.skippedCount || 0
+    listImportResult.results = res.data?.results || []
+
     confirmImportVisible.value = false
-    fetchList()
-  } catch (e) {
+    listImportResultVisible.value = true
+  } catch (e: any) {
     console.error(e)
-    ElMessage.error('导入失败，请重试')
+    ElMessage.error(e?.message || '导入失败，请重试')
     confirmImportVisible.value = false
     fetchList()
   }

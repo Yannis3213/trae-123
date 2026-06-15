@@ -89,10 +89,17 @@
                   重复数据（{{ detail.duplicateList.length }} 条）
                 </span>
               </template>
-              <el-table :data="detail.duplicateList" size="small" border stripe>
+              <el-table :data="detail.duplicateList" size="small" border stripe ref="duplicateTableRef">
+                <el-table-column type="selection" width="55" :selectable="() => true" />
                 <el-table-column label="序号" type="index" width="70" />
                 <el-table-column label="原始数据" prop="rawData" min-width="300" />
                 <el-table-column label="已有单据号" prop="receiptNo" width="200" />
+                <el-table-column label="处理策略" width="160">
+                  <template #default="{ row }">
+                    <el-tag v-if="duplicateStrategyMap[row.id] === 'override'" type="warning" effect="plain">覆盖已有</el-tag>
+                    <el-tag v-else type="info" effect="plain">跳过</el-tag>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-collapse-item>
             
@@ -103,7 +110,8 @@
                   线上线下冲突（{{ detail.conflictList.length }} 条）
                 </span>
               </template>
-              <el-table :data="detail.conflictList" size="small" border stripe>
+              <el-table :data="detail.conflictList" size="small" border stripe ref="conflictTableRef">
+                <el-table-column type="selection" width="55" :selectable="() => true" />
                 <el-table-column label="序号" type="index" width="70" />
                 <el-table-column label="原始数据" prop="rawData" min-width="250" />
                 <el-table-column label="冲突说明" min-width="250">
@@ -112,6 +120,12 @@
                   </template>
                 </el-table-column>
                 <el-table-column label="已有单据号" prop="receiptNo" width="200" />
+                <el-table-column label="处理策略" width="160">
+                  <template #default="{ row }">
+                    <el-tag v-if="conflictStrategyMap[row.id] === 'override'" type="danger" effect="plain">覆盖线上</el-tag>
+                    <el-tag v-else type="info" effect="plain">跳过</el-tag>
+                  </template>
+                </el-table-column>
               </el-table>
             </el-collapse-item>
           </el-collapse>
@@ -196,8 +210,8 @@
     
     <el-dialog
       v-model="confirmImportVisible"
-      title="确认导入"
-      width="520px"
+      title="确认导入策略"
+      width="620px"
       :close-on-click-modal="false"
     >
       <el-alert
@@ -208,25 +222,70 @@
       >
         <p>检测到本批次存在 <strong>{{ detail?.duplicateList.length || 0 }}</strong> 条重复数据，
           <strong>{{ detail?.conflictList.length || 0 }}</strong> 条冲突数据。</p>
-        <p style="margin-top: 8px">请选择处理策略：</p>
+        <p style="margin-top: 8px">请在「差异报告」中勾选需要<strong>覆盖</strong>的条目（未勾选的将跳过）。</p>
       </el-alert>
-      <el-form label-width="110px">
-        <el-form-item label="重复数据">
-          <el-radio-group v-model="skipDuplicate">
-            <el-radio :label="true">跳过重复</el-radio>
-            <el-radio :label="false">更新已有</el-radio>
+      <el-form label-width="120px">
+        <el-form-item label="重复数据默认">
+          <el-radio-group v-model="defaultDuplicateStrategy">
+            <el-radio label="skip">全部跳过</el-radio>
+            <el-radio label="override">全部覆盖</el-radio>
           </el-radio-group>
+          <el-button link type="primary" size="small" style="margin-left: 12px" @click="applyDefaultDuplicate">
+            应用到所有重复项
+          </el-button>
         </el-form-item>
-        <el-form-item label="冲突数据">
-          <el-radio-group v-model="overwriteConflict">
-            <el-radio :label="false">跳过冲突</el-radio>
-            <el-radio :label="true">覆盖线上</el-radio>
+        <el-form-item label="冲突数据默认">
+          <el-radio-group v-model="defaultConflictStrategy">
+            <el-radio label="skip">全部跳过</el-radio>
+            <el-radio label="override">全部覆盖</el-radio>
           </el-radio-group>
+          <el-button link type="primary" size="small" style="margin-left: 12px" @click="applyDefaultConflict">
+            应用到所有冲突项
+          </el-button>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="confirmImportVisible = false">取消</el-button>
-        <el-button type="primary" @click="doConfirmImport">确认导入</el-button>
+        <el-button type="primary" @click="doConfirmImport">执行导入</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="importResultVisible"
+      title="导入执行结果"
+      width="720px"
+      :close-on-click-modal="false"
+    >
+      <div style="margin-bottom: 16px">
+        <el-statistic type="success" :value="importResult.successCount" label="成功（条）" style="display: inline-block; margin-right: 40px" />
+        <el-statistic type="info" :value="importResult.skippedCount" label="跳过（条）" style="display: inline-block; margin-right: 40px" />
+        <el-statistic type="danger" :value="importResult.failCount" label="失败（条）" style="display: inline-block" />
+      </div>
+      <el-table :data="importResult.results" size="small" border stripe max-height="360">
+        <el-table-column label="序号" width="70" align="center">
+          <template #default="{ row }">{{ row.rowIndex }}</template>
+        </el-table-column>
+        <el-table-column label="领取单号" prop="receiptNo" width="180" />
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.success" type="success" size="small">成功</el-tag>
+            <el-tag v-else-if="row.skipped" type="info" size="small">跳过</el-tag>
+            <el-tag v-else type="danger" size="small">失败</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="结果说明" min-width="280">
+          <template #default="{ row }">
+            <span v-if="row.success && row.type === 'OVERRIDE_EXISTING'">覆盖已存在单据成功</span>
+            <span v-else-if="row.success && row.type === 'NEW_CREATE'">创建新单据成功</span>
+            <span v-else-if="row.skipped" style="color: var(--text-secondary)">{{ row.reason }}</span>
+            <span v-else style="color: var(--danger-color)">{{ row.error }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="importResultVisible = false; fetchDetail()">
+          确认并刷新
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -260,8 +319,19 @@ const itemPage = ref(1)
 const itemPageSize = ref(20)
 
 const confirmImportVisible = ref(false)
-const skipDuplicate = ref(true)
-const overwriteConflict = ref(false)
+const importResultVisible = ref(false)
+const defaultDuplicateStrategy = ref<'skip' | 'override'>('skip')
+const defaultConflictStrategy = ref<'skip' | 'override'>('skip')
+const duplicateStrategyMap = reactive<Record<string, 'skip' | 'override'>>({})
+const conflictStrategyMap = reactive<Record<string, 'skip' | 'override'>>({})
+const duplicateTableRef = ref()
+const conflictTableRef = ref()
+const importResult = reactive({
+  successCount: 0,
+  failCount: 0,
+  skippedCount: 0,
+  results: [] as any[]
+})
 
 onMounted(() => {
   fetchDetail()
@@ -368,40 +438,90 @@ function filterItems() {
 
 function showConfirmDialog() {
   confirmImportVisible.value = true
-  skipDuplicate.value = true
-  overwriteConflict.value = false
+  defaultDuplicateStrategy.value = 'skip'
+  defaultConflictStrategy.value = 'skip'
+  applyDefaultDuplicate()
+  applyDefaultConflict()
+}
+
+function applyDefaultDuplicate() {
+  if (!detail.value?.duplicateList) return
+  detail.value.duplicateList.forEach(item => {
+    duplicateStrategyMap[item.id] = defaultDuplicateStrategy.value
+  })
+  if (duplicateTableRef.value) {
+    duplicateTableRef.value.clearSelection()
+    if (defaultDuplicateStrategy.value === 'override') {
+      detail.value.duplicateList.forEach(item => {
+        duplicateTableRef.value.toggleRowSelection(item, true)
+      })
+    }
+  }
+}
+
+function applyDefaultConflict() {
+  if (!detail.value?.conflictList) return
+  detail.value.conflictList.forEach(item => {
+    conflictStrategyMap[item.id] = defaultConflictStrategy.value
+  })
+  if (conflictTableRef.value) {
+    conflictTableRef.value.clearSelection()
+    if (defaultConflictStrategy.value === 'override') {
+      detail.value.conflictList.forEach(item => {
+        conflictTableRef.value.toggleRowSelection(item, true)
+      })
+    }
+  }
 }
 
 async function doConfirmImport() {
   if (!detail.value) return
   try {
-    const confirmOverride = overwriteConflict.value || !skipDuplicate.value
-    let overrideIds: number[] | undefined = undefined
-    
-    if (!skipDuplicate.value || overwriteConflict.value) {
-      const selectedItems: number[] = []
-      if (!skipDuplicate.value && detail.value.duplicateList) {
-        detail.value.duplicateList.forEach(item => {
-          selectedItems.push(parseInt(item.id, 10))
-        })
-      }
-      if (overwriteConflict.value && detail.value.conflictList) {
-        detail.value.conflictList.forEach(item => {
-          selectedItems.push(parseInt(item.id, 10))
-        })
-      }
-      if (selectedItems.length > 0) {
-        overrideIds = selectedItems
-      }
+    const overrideIds: number[] = []
+    const skipIds: number[] = []
+
+    if (detail.value.duplicateList) {
+      detail.value.duplicateList.forEach(item => {
+        const strategy = duplicateStrategyMap[item.id] || defaultDuplicateStrategy.value
+        const itemId = parseInt(item.id, 10)
+        if (strategy === 'override') {
+          overrideIds.push(itemId)
+        } else {
+          skipIds.push(itemId)
+        }
+      })
     }
-    
-    await confirmImportApi(detail.value.id, { confirmOverride, overrideIds })
-    ElMessage.success('已按策略导入成功')
+
+    if (detail.value.conflictList) {
+      detail.value.conflictList.forEach(item => {
+        const strategy = conflictStrategyMap[item.id] || defaultConflictStrategy.value
+        const itemId = parseInt(item.id, 10)
+        if (strategy === 'override') {
+          overrideIds.push(itemId)
+        } else {
+          skipIds.push(itemId)
+        }
+      })
+    }
+
+    const confirmOverride = overrideIds.length > 0
+
+    const res = await confirmImportApi(detail.value.id, { 
+      confirmOverride, 
+      overrideIds: overrideIds.length > 0 ? overrideIds : undefined,
+      skipIds: skipIds.length > 0 ? skipIds : undefined
+    })
+
+    importResult.successCount = res.data?.successCount || 0
+    importResult.failCount = res.data?.failCount || 0
+    importResult.skippedCount = res.data?.skippedCount || 0
+    importResult.results = res.data?.results || []
+
     confirmImportVisible.value = false
-    fetchDetail()
-  } catch (e) {
+    importResultVisible.value = true
+  } catch (e: any) {
     console.error(e)
-    ElMessage.error('导入失败，请重试')
+    ElMessage.error(e?.message || '导入失败，请重试')
     confirmImportVisible.value = false
     fetchDetail()
   }

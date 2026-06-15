@@ -456,9 +456,6 @@ export class ImportService {
     if (user.role === UserRole.APPROVAL_OFFICER) {
       throw new ForbiddenException('审批科员无确认导入权限');
     }
-    if (!dto.confirmOverride) {
-      throw new BadRequestException('必须设置 confirmOverride=true 确认覆盖');
-    }
 
     const batch = await this.importBatchRepository.findOne({ where: { id } });
     if (!batch) {
@@ -472,14 +469,38 @@ export class ImportService {
     let processedCount = 0;
     let successCount = 0;
     let failCount = 0;
+    let skippedCount = 0;
     const results = [];
 
     for (const batchItem of failedItems) {
-      if (
-        dto.overrideIds &&
-        dto.overrideIds.length > 0 &&
-        !dto.overrideIds.includes(batchItem.id)
-      ) {
+      const inSkipList = dto.skipIds && dto.skipIds.length > 0 && dto.skipIds.includes(batchItem.id);
+      const inOverrideList = dto.overrideIds && dto.overrideIds.length > 0 && dto.overrideIds.includes(batchItem.id);
+      const shouldOverride = dto.confirmOverride && (dto.overrideIds ? inOverrideList : true);
+      const shouldSkip = !dto.confirmOverride && (dto.skipIds ? inSkipList : true);
+
+      if (shouldSkip) {
+        skippedCount++;
+        results.push({
+          batchItemId: batchItem.id,
+          rowIndex: batchItem.rowIndex,
+          receiptNo: batchItem.getOriginalDataObj()?.receiptNo,
+          success: false,
+          skipped: true,
+          reason: batchItem.errorMessage || '按策略跳过',
+        });
+        continue;
+      }
+
+      if (!shouldOverride && !shouldSkip) {
+        skippedCount++;
+        results.push({
+          batchItemId: batchItem.id,
+          rowIndex: batchItem.rowIndex,
+          receiptNo: batchItem.getOriginalDataObj()?.receiptNo,
+          success: false,
+          skipped: true,
+          reason: batchItem.errorMessage || '未选择覆盖，按策略跳过',
+        });
         continue;
       }
 
@@ -490,6 +511,7 @@ export class ImportService {
           batchItemId: batchItem.id,
           rowIndex: batchItem.rowIndex,
           success: false,
+          skipped: false,
           error: '原始数据无效',
         });
         failCount++;
@@ -514,6 +536,7 @@ export class ImportService {
             rowIndex: batchItem.rowIndex,
             receiptNo: itemData.receiptNo,
             success: true,
+            skipped: false,
             type: 'OVERRIDE_EXISTING',
             certReceiptId: updated.id,
           });
@@ -530,6 +553,7 @@ export class ImportService {
             rowIndex: batchItem.rowIndex,
             receiptNo: itemData.receiptNo,
             success: true,
+            skipped: false,
             type: 'NEW_CREATE',
             certReceiptId: created.id,
           });
@@ -543,6 +567,7 @@ export class ImportService {
           rowIndex: batchItem.rowIndex,
           receiptNo: itemData.receiptNo,
           success: false,
+          skipped: false,
           error: e.message || '确认覆盖失败',
         });
       }
@@ -562,6 +587,7 @@ export class ImportService {
       processedCount,
       successCount,
       failCount,
+      skippedCount,
       results,
       currentStatus: batch.status,
       totalSuccessCount: batch.successCount,
