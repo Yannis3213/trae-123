@@ -28,15 +28,21 @@ import { SupplyRequest, ProcessingRecord } from '../../types';
         </div>
       </div>
 
-      <div *ngIf="req.exception_reason" class="alert alert-danger">
-        ⚠️ 异常原因：{{ req.exception_type }} — {{ req.exception_reason }}
-        <span style="margin-left:10px;">
-          <button class="btn btn-warning btn-sm" (click)="actionFixException()">补正清异常</button>
-          <button *ngIf="auth.isRole(['行政经理'])" class="btn btn-default btn-sm" (click)="actionResetDeadline()">调整截止日</button>
-        </span>
+      <div *ngIf="req.has_exception" class="alert alert-danger">
+        ⚠️ 异常：<b>{{ req.exception_type }}</b> — {{ req.exception_reason }}
+        <div style="margin-top: 8px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button *ngIf="canFixMaterial" class="btn btn-warning btn-sm" (click)="openFixMaterial()">📎 补正材料</button>
+          <button *ngIf="canResetDeadline && isDeadlineException" class="btn btn-default btn-sm" (click)="openResetDeadline()">📅 调整截止日</button>
+          <button *ngIf="canClearException" class="btn btn-success btn-sm" (click)="doClearException()">✅ 确认清异常</button>
+          <button *ngIf="canReview && req.status==='待审核'" class="btn btn-primary btn-sm" (click)="scrollToReview()">→ 去审核</button>
+          <button *ngIf="canDeduct && req.status==='审核通过'" class="btn btn-success btn-sm" (click)="scrollToDeduct()">→ 去扣减</button>
+        </div>
       </div>
-      <div *ngIf="req.is_overdue && !req.exception_reason" class="alert alert-warning">
-        ⏰ 节点超时：截止日期 {{ req.deadline }} 已过期，请尽快处理或调整截止日
+      <div *ngIf="req.is_overdue && !req.has_exception" class="alert alert-warning">
+        ⏰ 节点超时：截止日期 {{ req.deadline }} 已过期，请尽快处理
+        <span style="margin-left:10px;">
+          <button *ngIf="canResetDeadline" class="btn btn-default btn-sm" (click)="openResetDeadline()">调整截止日</button>
+        </span>
       </div>
 
       <!-- 三个业务模块并列 -->
@@ -61,11 +67,14 @@ import { SupplyRequest, ProcessingRecord } from '../../types';
             </tfoot>
           </table>
 
-          <div class="section-title">申领材料（附件）</div>
+          <div class="section-title">申领材料（附件）
+            <button *ngIf="canFixMaterial" class="btn btn-sm btn-default" style="float:right;" (click)="openFixMaterial()">+ 补正材料</button>
+          </div>
           <div *ngIf="!req.attachments?.length" style="color:#8c8c8c; font-size:13px;">（无附件 - 材料缺失会被拦截）</div>
           <div *ngFor="let a of req.attachments" style="padding:5px 0; font-size:13px;">
             📎 <b>{{ a.file_name }}</b>
             <span style="color:#8c8c8c;"> · {{ a.evidence_type }}</span>
+            <span style="color:#bfbfbf; font-size:11px; margin-left:6px;">{{ a.uploaded_at }}</span>
           </div>
 
           <div class="section-title">申领基础信息</div>
@@ -82,7 +91,7 @@ import { SupplyRequest, ProcessingRecord } from '../../types';
         </div>
 
         <!-- 模块 2: 申领审批 -->
-        <div class="card">
+        <div class="card" id="review-section">
           <h2>✅ 申领审批
             <span [class]="'tag tag-'+(req.approver_name?'approved':'pending')" style="margin-left:8px; font-weight:normal;">
               {{ req.approver_name ? '已完成' : '待处理' }}
@@ -117,7 +126,7 @@ import { SupplyRequest, ProcessingRecord } from '../../types';
         </div>
 
         <!-- 模块 3: 库存扣减 -->
-        <div class="card">
+        <div class="card" id="deduct-section">
           <h2>📦 库存扣减
             <span [class]="'tag tag-'+(req.stock_operator_name?'synced':'approved')" style="margin-left:8px; font-weight:normal;">
               {{ req.stock_operator_name ? '已扣减同步' : (req.status==='审核通过'?'待扣减':'未开始') }}
@@ -168,12 +177,12 @@ import { SupplyRequest, ProcessingRecord } from '../../types';
       </div>
 
       <!-- 审计备注 -->
-      <div class="card" style="margin-top: 16px;">
-        <h2>📝 审计备注 / 沟通记录</h2>
+      <div class="card" style="margin-top: 16px;" id="notes-section">
+        <h2>📝 审计备注 / 沟通记录（共 {{ req.notes?.length || 0 }} 条）</h2>
         <div style="display:flex; gap:10px; margin-bottom: 12px;">
           <input type="text" style="flex:1; padding:8px; border-radius:6px; border:1px solid #d9d9d9;"
-            [(ngModel)]="noteInput" placeholder="在此输入备注内容..." (keyup.enter)="addNote()">
-          <button class="btn btn-primary" (click)="addNote()">提交备注</button>
+            [(ngModel)]="noteInput" placeholder="在此输入备注内容，按回车或点击提交..." (keyup.enter)="addNote()">
+          <button class="btn btn-primary" (click)="addNote()" [disabled]="sendingNote">提交备注</button>
         </div>
         <div *ngIf="!req.notes?.length" style="color:#8c8c8c; font-size:13px;">暂无备注</div>
         <div *ngFor="let n of req.notes" style="padding:8px 0; border-bottom:1px dashed #f0f0f0;">
@@ -220,27 +229,46 @@ import { SupplyRequest, ProcessingRecord } from '../../types';
       <div style="padding:80px; text-align:center; color:#8c8c8c;">加载中...</div>
     </ng-template>
 
-    <!-- 补正对话框 -->
+    <!-- 操作对话框 -->
     <div *ngIf="showModal" class="modal-bg" (click)="showModal=false">
-      <div class="modal" (click)="$event.stopPropagation()">
-        <div class="modal-head"><h3>{{ modalTitle }}</h3></div>
+      <div class="modal" style="max-width: 560px;" (click)="$event.stopPropagation()">
+        <div class="modal-head">
+          <h3>{{ modalTitle }}</h3>
+          <button class="btn btn-default btn-sm" (click)="showModal=false">✕</button>
+        </div>
         <div class="modal-body">
-          <div class="form-group full" *ngIf="showModal==='fix'">
-            <label>补正说明 *（需详细描述如何补正，附件请后续在系统补充）</label>
-            <textarea rows="3" [(ngModel)]="fixForm.remark" placeholder="如：已在 OA 上传附件编号 OA-XXX，确认已补齐"></textarea>
+          <div *ngIf="showModal==='fixMaterial'">
+            <p style="font-size:13px; color:#595959; margin-bottom:12px;">补充申领材料：可更新材料清单和添加附件，补正后异常可被清除。</p>
+            <div class="form-group full">
+              <label>材料清单（文字描述）</label>
+              <textarea rows="2" [(ngModel)]="materialForm.materials" placeholder="如：预算审批单.pdf,需求汇总表.xlsx"></textarea>
+            </div>
+            <div class="form-group full">
+              <label>新增附件（文件名，用英文逗号分隔）</label>
+              <input type="text" [(ngModel)]="materialForm.attachmentNames" placeholder="如：附件1.pdf,附件2.xlsx">
+            </div>
+            <div class="form-group full">
+              <label>补正说明 *</label>
+              <textarea rows="2" [(ngModel)]="materialForm.remark" placeholder="请描述补正情况（必填）"></textarea>
+            </div>
           </div>
-          <div class="form-group full" *ngIf="showModal==='reset'">
-            <label>新截止日期 *</label>
-            <input type="date" [(ngModel)]="fixForm.deadline_reset">
-          </div>
-          <div class="form-group full" *ngIf="showModal==='reset'">
-            <label>调整原因 *</label>
-            <input type="text" [(ngModel)]="fixForm.remark" placeholder="如：展会延期，申领单同步延期">
+
+          <div *ngIf="showModal==='resetDeadline'">
+            <div class="form-group full">
+              <label>新截止日期 *</label>
+              <input type="date" [(ngModel)]="deadlineForm.deadline">
+            </div>
+            <div class="form-group full">
+              <label>调整原因 *</label>
+              <input type="text" [(ngModel)]="deadlineForm.remark" placeholder="如：展会延期，申领单同步延期">
+            </div>
           </div>
         </div>
         <div class="modal-foot">
           <button class="btn btn-default" (click)="showModal=false">取消</button>
-          <button class="btn btn-primary" (click)="doFix()">确认</button>
+          <button class="btn btn-primary" (click)="doModalAction()" [disabled]="modalLoading">
+            {{ modalLoading ? '处理中...' : '确认提交' }}
+          </button>
         </div>
       </div>
     </div>
@@ -255,15 +283,18 @@ export class RequestDetailComponent implements OnInit {
   id = '';
   req: SupplyRequest | null = null;
   sending = false;
+  sendingNote = false;
   noteInput = '';
   allSupplies: any[] = [];
 
   reviewForm = { remark: '', evidence: '' };
   deductForm = { evidence: '', remark: '' };
-  fixForm = { remark: '', deadline_reset: '' };
+  materialForm = { materials: '', attachmentNames: '', remark: '' };
+  deadlineForm = { deadline: '', remark: '' };
 
-  showModal: false | 'fix' | 'reset' = false;
+  showModal: false | 'fixMaterial' | 'resetDeadline' = false;
   modalTitle = '';
+  modalLoading = false;
 
   constructor(
     private api: ApiService, public auth: AuthState,
@@ -303,6 +334,31 @@ export class RequestDetailComponent implements OnInit {
       && (!this.req?.current_handler || this.req.current_handler === this.auth.getUserId());
   }
 
+  get canFixMaterial() {
+    return this.auth.isRole(['行政专员', '申请人', '行政经理']);
+  }
+
+  get canResetDeadline() {
+    return this.auth.isRole(['行政经理']);
+  }
+
+  get canClearException() {
+    if (!this.req?.has_exception) return false;
+    const ex = this.req.exception_type || '';
+    if (ex === 'MATERIAL_MISSING') {
+      return this.canFixMaterial && (!!this.req.materials || (this.req.attachments && this.req.attachments.length > 0));
+    }
+    if (ex === 'APPROVE_TIMEOUT' || ex === 'DEADLINE_EXCEEDED') {
+      return this.canResetDeadline && !this.req.is_overdue;
+    }
+    return this.auth.isRole(['行政经理', '后勤主管']);
+  }
+
+  get isDeadlineException() {
+    const ex = this.req?.exception_type || '';
+    return ex === 'APPROVE_TIMEOUT' || ex === 'DEADLINE_EXCEEDED';
+  }
+
   refresh() {
     this.api.getRequest(this.id).subscribe((res: any) => {
       if (res.success) this.req = res.data;
@@ -310,6 +366,13 @@ export class RequestDetailComponent implements OnInit {
         alert('申领单不存在'); this.router.navigate(['/requests']);
       }
     });
+  }
+
+  scrollToReview() {
+    document.getElementById('review-section')?.scrollIntoView({ behavior: 'smooth' });
+  }
+  scrollToDeduct() {
+    document.getElementById('deduct-section')?.scrollIntoView({ behavior: 'smooth' });
   }
 
   doReview(action: string) {
@@ -363,47 +426,99 @@ export class RequestDetailComponent implements OnInit {
     });
   }
 
-  actionFixException() {
-    this.modalTitle = '🔧 补正清异常';
-    this.fixForm = { remark: '', deadline_reset: '' };
-    this.showModal = 'fix';
-  }
-  actionResetDeadline() {
-    this.modalTitle = '📅 调整截止日期';
-    this.fixForm = { remark: '', deadline_reset: '' };
-    this.showModal = 'reset';
+  openFixMaterial() {
+    this.materialForm = { materials: this.req?.materials || '', attachmentNames: '', remark: '' };
+    this.modalTitle = '📎 补正材料';
+    this.showModal = 'fixMaterial';
   }
 
-  doFix() {
-    if (this.showModal === 'fix' && !this.fixForm.remark) { alert('请填写补正说明'); return; }
-    if (this.showModal === 'reset' && (!this.fixForm.deadline_reset || !this.fixForm.remark)) { alert('请完整填写'); return; }
-    this.api.batchProcess({
-      action: this.showModal === 'fix' ? 'fix-exception' : 'reset-deadline',
-      ids: [this.id],
-      remark: this.fixForm.remark,
-      deadline_reset: this.fixForm.deadline_reset
-    }).subscribe((res: any) => {
-      this.showModal = false;
-      if (res.success && res.data.details[0]?.success) {
-        alert('✅ ' + res.data.details[0].message);
-        this.refresh();
-      } else {
-        alert('❌ ' + (res.data?.details?.[0]?.message || res.message));
+  openResetDeadline() {
+    this.deadlineForm = { deadline: this.req?.deadline || '', remark: '' };
+    this.modalTitle = '📅 调整截止日期';
+    this.showModal = 'resetDeadline';
+  }
+
+  doModalAction() {
+    if (this.showModal === 'fixMaterial') {
+      if (!this.materialForm.remark) { alert('请填写补正说明'); return; }
+      const attachments = this.materialForm.attachmentNames
+        .split(/[,，]/).map((s: string) => s.trim()).filter(Boolean)
+        .map((name: string) => ({ file_name: name, file_type: name.split('.').pop() || 'file', file_size: 0 }));
+      this.modalLoading = true;
+      this.api.fixMaterial(this.id, {
+        materials: this.materialForm.materials,
+        attachments,
+        remark: this.materialForm.remark,
+        version: this.req?.version
+      }).subscribe({
+        next: (res: any) => {
+          this.modalLoading = false;
+          if (res.success) {
+            this.showModal = false;
+            this.req = res.data;
+            alert('✅ 材料补正成功');
+          } else {
+            alert('❌ ' + res.message);
+          }
+        },
+        error: () => { this.modalLoading = false; alert('网络错误'); }
+      });
+    } else if (this.showModal === 'resetDeadline') {
+      if (!this.deadlineForm.deadline || !this.deadlineForm.remark) {
+        alert('请填写新截止日期和调整原因'); return;
       }
+      this.modalLoading = true;
+      this.api.resetDeadline(this.id, {
+        deadline: this.deadlineForm.deadline,
+        remark: this.deadlineForm.remark,
+        version: this.req?.version
+      }).subscribe({
+        next: (res: any) => {
+          this.modalLoading = false;
+          if (res.success) {
+            this.showModal = false;
+            this.req = res.data;
+            alert('✅ ' + res.message);
+          } else {
+            alert('❌ ' + res.message);
+          }
+        },
+        error: () => { this.modalLoading = false; alert('网络错误'); }
+      });
+    }
+  }
+
+  doClearException() {
+    if (!confirm('确认清除该异常？清除后可继续办理流程。')) return;
+    this.api.clearException(this.id, { version: this.req?.version }).subscribe({
+      next: (res: any) => {
+        if (res.success) {
+          this.req = res.data;
+          alert('✅ 异常已清除，可继续办理');
+        } else {
+          let msg = res.message;
+          if (res.exception?.reason) msg += '\n\n原因：' + res.exception.reason;
+          alert('❌ ' + msg);
+        }
+      },
+      error: () => alert('网络错误')
     });
   }
 
   addNote() {
     if (!this.noteInput.trim() || !this.req) return;
-    const u = this.auth.get()!;
-    // 用 processing records 模拟备注（简化）；真实场景可单独 note 接口
-    this.api.batchProcess({
-      action: 'fix-exception',
-      ids: [this.id],
-      remark: `【备注】${this.noteInput}`
-    }).subscribe(() => {
-      this.noteInput = '';
-      this.refresh();
+    this.sendingNote = true;
+    this.api.addNote(this.id, { content: this.noteInput }).subscribe({
+      next: (res: any) => {
+        this.sendingNote = false;
+        if (res.success) {
+          this.noteInput = '';
+          this.refresh();
+        } else {
+          alert('❌ ' + res.message);
+        }
+      },
+      error: () => { this.sendingNote = false; alert('网络错误'); }
     });
   }
 }

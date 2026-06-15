@@ -99,12 +99,16 @@ import { SupplyRequest, BatchResult, OfficeSupply } from '../../types';
       </div>
       <div *ngIf="batchResult" class="alert" [class.alert-success]="batchResult.success===batchResult.total" [class.alert-warning]="batchResult.failed>0" style="margin-top:12px;">
         <b>批量结果：成功 {{batchResult.success}} / 失败 {{batchResult.failed}}</b>
-        <div style="margin-top:6px; max-height: 120px; overflow-y:auto; font-size:12px;">
-          <div *ngFor="let d of batchResult.details" style="padding:3px 0; display:flex; gap:10px;">
-            <span style="color: {{d.success?'#237804':'#8c0014'}};">{{ d.success?'✅':'❌' }}</span>
-            <span style="font-family:monospace;">{{ d.request_no }}</span>
-            <span style="color:#8c8c8c;">{{ d.message }}</span>
+        <button class="btn btn-default btn-sm" style="float:right;" (click)="expandBatch=!expandBatch">
+          {{ expandBatch ? '收起详情' : '展开详情' }}
+        </button>
+        <div *ngIf="expandBatch" style="margin-top:8px; max-height: 280px; overflow-y:auto; font-size:12px;">
+          <div *ngFor="let d of batchResult.details" style="padding:5px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; border-bottom:1px dashed #f0f0f0;">
+            <span style="color: {{d.success?'#237804':'#8c0014'}}; font-size:14px;">{{ d.success?'✅':'❌' }}</span>
+            <span style="font-family:monospace; font-weight:500;">{{ d.request_no }}</span>
+            <span style="color:#595959; flex:1;">{{ d.message }}</span>
             <span *ngIf="d.exception?.type" class="tag tag-exception">{{ d.exception.type }}</span>
+            <button class="btn btn-sm btn-default" [routerLink]="['/requests', d.request_id]">→ 查看详情</button>
           </div>
         </div>
       </div>
@@ -150,11 +154,14 @@ import { SupplyRequest, BatchResult, OfficeSupply } from '../../types';
                 <div>{{ r.department }}</div>
                 <div style="font-size:12px; color:#8c8c8c;">{{ r.applicant_name }}</div>
               </td>
-              <td style="font-size:12px;">
-                <div *ngFor="let it of (r.items||[])" style="line-height:1.8;">
-                  · {{ it.supply_name }} × {{ it.quantity }}{{ getUnit(it.supply_name) }}
-                  <span *ngIf="it.stock_deducted" style="color:#52c41a;">(已扣)</span>
-                  <span *ngIf="!it.stock_deducted && r.status==='已同步'" style="color:#8c8c8c;">—</span>
+              <td style="font-size:12px; max-width:240px;">
+                <div style="font-weight:500; color:#262626;">
+                  {{ r.item_summary || '（无用品明细）' }}
+                </div>
+                <div style="color:#8c8c8c; margin-top:2px;">
+                  共 {{ r.item_count || 0 }} 项
+                  <span *ngIf="r.item_more">（还有 {{ r.item_more }} 项…）</span>
+                  <span style="margin-left:8px;">📎 {{ r.attachments_count || 0 }} 附件</span>
                 </div>
               </td>
               <td>
@@ -173,13 +180,16 @@ import { SupplyRequest, BatchResult, OfficeSupply } from '../../types';
                 <div style="font-size:11px; color:#8c8c8c; margin-top:3px;">{{ r.deadline }}</div>
               </td>
               <td style="font-size:12px;">
-                <div>
-                  <span class="badge-dot" [class.green]="r.approver_name" [class.orange]="!r.approver_name"></span>
-                  申领审批：{{ r.approver_name ? '已通过' : (r.status==='已同步'?'已完成':'待审核') }}
+                <div style="display:flex; align-items:center; gap:4px;">
+                  <span class="badge-dot" [class.green]="r.review_status==='已核验'" [class.red]="r.review_status==='异常'" [class.orange]="r.review_status==='待核验'"></span>
+                  审批核验：<b>{{ r.review_status || '待核验' }}</b>
                 </div>
-                <div style="margin-top:3px;">
-                  <span class="badge-dot" [class.green]="r.stock_operator_name" [class.orange]="!r.stock_operator_name"></span>
-                  库存扣减：{{ r.stock_operator_name ? '已扣减' : (r.status==='待审核'?'未开始':(r.status==='审核通过'?'待扣减':'—')) }}
+                <div style="display:flex; align-items:center; gap:4px; margin-top:4px;">
+                  <span class="badge-dot" [class.green]="r.stock_status==='已核验'" [class.red]="r.stock_status==='异常'" [class.orange]="r.stock_status==='待核验'"></span>
+                  扣减核验：<b>{{ r.stock_status || '未开始' }}</b>
+                </div>
+                <div style="margin-top:4px; color:#8c8c8c;">
+                  记录 {{ r.records_count || 0 }} · 备注 {{ r.notes_count || 0 }}
                 </div>
               </td>
               <td>
@@ -320,6 +330,7 @@ export class RequestsComponent implements OnInit {
 
   selectedIds: string[] = [];
   batchResult: BatchResult | null = null;
+  expandBatch = false;
 
   showCreate = false;
   creating = false;
@@ -456,6 +467,7 @@ export class RequestsComponent implements OnInit {
     }).subscribe((res: any) => {
       if (res.success) {
         this.batchResult = res.data;
+        this.expandBatch = true;
         this.selectedIds = [];
         this.load();
       } else {

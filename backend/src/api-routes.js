@@ -1,6 +1,6 @@
 const Router = require('koa-router');
 const { getDb } = require('./db');
-const { authenticate, ROLES, STATUS, STATUS_FLOW, ROLE_PERMISSIONS, getToday, getDeadlineGroup, getRequestFull } = require('./common');
+const { authenticate, ROLES, STATUS, STATUS_FLOW, ROLE_PERMISSIONS, getToday, getDeadlineGroup, getRequestFull, enrichRequestList } = require('./common');
 const { v4: uuid } = require('uuid');
 
 const router = new Router({ prefix: '/api' });
@@ -66,11 +66,7 @@ router.get('/supply-requests', async (ctx) => {
   const rows = db.prepare(sql).all(...args);
 
   const today = getToday();
-  const result = rows.map(r => ({
-    ...r,
-    deadline_group: getDeadlineGroup(r.deadline),
-    is_overdue: new Date(r.deadline) < new Date(today) && r.status !== STATUS.SYNCED,
-  }));
+  const result = enrichRequestList(db, rows, today);
 
   let filtered = result;
   if (deadline_group) {
@@ -713,6 +709,244 @@ router.get('/stats/supply-usage', async (ctx) => {
     ORDER BY used_qty DESC, os.category
   `).all();
   ctx.body = { success: true, data: list };
+});
+
+router.post('/supply-requests/:id/fix-material', async (ctx) => {
+  const auth = authenticate(ctx);
+  if (!auth.ok) { ctx.status = auth.status; ctx.body = { success: false, message: auth.message }; return; }
+  const user = auth.user;
+  const perm = ROLE_PERMISSIONS[user.role] || {};
+
+  const { id } = ctx.params;
+  const body = ctx.request.body || {};
+  const { materials = '', attachments = [], version, remark = '' } = body;
+
+  const db = getDb();
+  const req = db.prepare('SELECT * FROM supply_requests WHERE id = ?').get(id);
+  if (!req) { ctx.status = 404; ctx.body = { success: false, message: '申领单不存在' }; return; }
+  if (version !== undefined && Number(version) !== req.version) {
+    ctx.status = 409; ctx.body = { success: false, message: `版本冲突：当前版本 v${req.version}`, type: 'VERSION_CONFLICT' }; return;
+  }
+  if (req.archived) { ctx.status = 400; ctx.body = { success: false, message: '已归档，无法操作' }; return; }
+
+  if (user.role !== ROLES.ADMIN_CLERK && user.role !== ROLES.APPLICANT && !perm.canReview) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: '越权：您无权补正材料', type: 'PERMISSION_DENIED' };
+    return;
+  }
+  if (!materials && (!attachments || attachments.length === 0)) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '请提供材料清单或附件', type: 'MATERIAL_REQUIRED' };
+    return;
+  }
+
+  const today = getToday();
+  const newVersion = req.version + 1;
+  const tx = db.transaction(() => {
+    db.prepare(`
+      UPDATE supply_requests SET materials = ?, version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(materials || req.materials || '', newVersion, id);
+
+    if (attachments && attachments.length > 0) {
+      const ins = db.prepare(`
+        INSERT INTO attachments (id, request_id, file_name, file_type, file_size, uploaded_by, evidence_type)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      attachments.forEach((a) => {
+        ins.run(uuid(), id, a.file_name || '附件', a.file_type || '', a.file_size || 0, user.id, 'material');
+      });
+    }
+
+    db.prepare(`
+      INSERT INTO processing_records (id, request_id, action, from_status, to_status,
+        operator_id, operator_name, operator_role, remark, evidence_provided,
+        exception_detected, version_before, version_after)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      uuid(), id, '材料补正', req.status, req.status,
+      user.id, user.display_name, user.role,
+      remark || '补充申领材料',
+      `材料：${materials || req.materials || ''}；附件 ${attachments?.length || 0} 个`,
+      null, req.version, newVersion
+    );
+  });
+  tx();
+
+  const result = getRequestFull(db, id);
+  ctx.body = { success: true, data: result, message: '材料补正成功' };
+});
+
+router.post('/supply-requests/:id/reset-deadline', async (ctx) => {
+  const auth = authenticate(ctx);
+  if (!auth.ok) { ctx.status = auth.status; ctx.body = { success: false, message: auth.message }; return; }
+  const user = auth.user;
+  const perm = ROLE_PERMISSIONS[user.role] || {};
+
+  const { id } = ctx.params;
+  const body = ctx.request.body || {};
+  const { deadline, version, remark = '' } = body;
+
+  const db = getDb();
+  const req = db.prepare('SELECT * FROM supply_requests WHERE id = ?').get(id);
+  if (!req) { ctx.status = 404; ctx.body = { success: false, message: '申领单不存在' }; return; }
+  if (version !== undefined && Number(version) !== req.version) {
+    ctx.status = 409; ctx.body = { success: false, message: `版本冲突：当前版本 v${req.version}`, type: 'VERSION_CONFLICT' }; return;
+  }
+  if (req.archived) { ctx.status = 400; ctx.body = { success: false, message: '已归档，无法操作' }; return; }
+
+  if (!perm.canReview) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: '越权：只有行政经理可调整截止日期', type: 'PERMISSION_DENIED' };
+    return;
+  }
+  if (!deadline) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '请指定新的截止日期', type: 'DEADLINE_REQUIRED' };
+    return;
+  }
+
+  const today = getToday();
+  const newVersion = req.version + 1;
+  const cleared = req.has_exception && (req.exception_type === 'APPROVE_TIMEOUT' || req.exception_type === 'DEADLINE_EXCEEDED');
+
+  const tx = db.transaction(() => {
+    let sql = 'UPDATE supply_requests SET deadline = ?, version = ?, updated_at = CURRENT_TIMESTAMP';
+    const args = [deadline, newVersion];
+    if (cleared) {
+      sql += ', has_exception = 0, exception_reason = NULL, exception_type = NULL';
+    }
+    sql += ' WHERE id = ?';
+    args.push(id);
+    db.prepare(sql).run(...args);
+
+    db.prepare(`
+      INSERT INTO processing_records (id, request_id, action, from_status, to_status,
+        operator_id, operator_name, operator_role, remark, evidence_provided,
+        exception_detected, version_before, version_after)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      uuid(), id, '调整截止日', req.status, req.status,
+      user.id, user.display_name, user.role,
+      remark || '调整截止日期',
+      `原：${req.deadline} → 新：${deadline}`,
+      cleared ? '已清除：APPROVE_TIMEOUT' : null,
+      req.version, newVersion
+    );
+  });
+  tx();
+
+  const result = getRequestFull(db, id);
+  ctx.body = { success: true, data: result, message: cleared ? '截止日期已调整，逾期异常已清除' : '截止日期已调整' };
+});
+
+router.post('/supply-requests/:id/add-note', async (ctx) => {
+  const auth = authenticate(ctx);
+  if (!auth.ok) { ctx.status = auth.status; ctx.body = { success: false, message: auth.message }; return; }
+  const user = auth.user;
+
+  const { id } = ctx.params;
+  const body = ctx.request.body || {};
+  const { content } = body;
+
+  const db = getDb();
+  const req = db.prepare('SELECT * FROM supply_requests WHERE id = ?').get(id);
+  if (!req) { ctx.status = 404; ctx.body = { success: false, message: '申领单不存在' }; return; }
+  if (!content || !content.trim()) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '备注内容不能为空', type: 'NOTE_CONTENT_REQUIRED' };
+    return;
+  }
+
+  const noteId = uuid();
+  db.prepare(`
+    INSERT INTO audit_notes (id, request_id, author_id, author_name, author_role, content)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(noteId, id, user.id, user.display_name, user.role, content.trim());
+
+  const note = db.prepare('SELECT * FROM audit_notes WHERE id = ?').get(noteId);
+  ctx.body = { success: true, data: note, message: '备注已添加' };
+});
+
+router.post('/supply-requests/:id/clear-exception', async (ctx) => {
+  const auth = authenticate(ctx);
+  if (!auth.ok) { ctx.status = auth.status; ctx.body = { success: false, message: auth.message }; return; }
+  const user = auth.user;
+  const perm = ROLE_PERMISSIONS[user.role] || {};
+
+  const { id } = ctx.params;
+  const body = ctx.request.body || {};
+  const { version, remark = '' } = body;
+
+  const db = getDb();
+  const req = db.prepare('SELECT * FROM supply_requests WHERE id = ?').get(id);
+  if (!req) { ctx.status = 404; ctx.body = { success: false, message: '申领单不存在' }; return; }
+  if (version !== undefined && Number(version) !== req.version) {
+    ctx.status = 409; ctx.body = { success: false, message: `版本冲突：当前版本 v${req.version}`, type: 'VERSION_CONFLICT' }; return;
+  }
+  if (req.archived) { ctx.status = 400; ctx.body = { success: false, message: '已归档，无法操作' }; return; }
+  if (!req.has_exception) {
+    ctx.status = 400;
+    ctx.body = { success: false, message: '该申领单当前无异常', type: 'NO_EXCEPTION' };
+    return;
+  }
+
+  const exType = req.exception_type || '';
+  const attachCount = db.prepare('SELECT COUNT(*) AS c FROM attachments WHERE request_id = ?').get(id).c;
+  const today = getToday();
+
+  if (exType === 'MATERIAL_MISSING') {
+    if (!req.materials && attachCount === 0) {
+      ctx.status = 422;
+      ctx.body = { success: false, message: '无法清除异常：仍缺少申领材料，请先补正材料', type: 'EXCEPTION_BLOCKED', exception: { type: 'MATERIAL_MISSING' } };
+      return;
+    }
+  }
+  if (exType === 'APPROVE_TIMEOUT' || exType === 'DEADLINE_EXCEEDED') {
+    if (new Date(req.deadline) < new Date(today)) {
+      ctx.status = 422;
+      ctx.body = { success: false, message: '无法清除异常：仍处于逾期状态，请先调整截止日期', type: 'EXCEPTION_BLOCKED', exception: { type: 'DEADLINE_EXCEEDED' } };
+      return;
+    }
+  }
+  if (exType === 'STOCK_EVIDENCE_MISSING') {
+    ctx.status = 422;
+    ctx.body = { success: false, message: '无法清除异常：库存扣减证据缺失，请在扣减时提供凭证', type: 'EXCEPTION_BLOCKED', exception: { type: 'STOCK_EVIDENCE_MISSING' } };
+    return;
+  }
+
+  if (!perm.canReview && !perm.canDeductStock && user.role !== ROLES.ADMIN_CLERK && user.role !== ROLES.APPLICANT) {
+    ctx.status = 403;
+    ctx.body = { success: false, message: '越权：您无权清除异常', type: 'PERMISSION_DENIED' };
+    return;
+  }
+
+  const newVersion = req.version + 1;
+  const tx = db.transaction(() => {
+    db.prepare(`
+      UPDATE supply_requests SET has_exception = 0, exception_reason = NULL, exception_type = NULL,
+        version = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(newVersion, id);
+
+    db.prepare(`
+      INSERT INTO processing_records (id, request_id, action, from_status, to_status,
+        operator_id, operator_name, operator_role, remark, evidence_provided,
+        exception_detected, version_before, version_after)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      uuid(), id, '清除异常', req.status, req.status,
+      user.id, user.display_name, user.role,
+      remark || '补正后清除异常',
+      '',
+      `已清除：${exType}`,
+      req.version, newVersion
+    );
+  });
+  tx();
+
+  const result = getRequestFull(db, id);
+  ctx.body = { success: true, data: result, message: '异常已清除，可继续办理' };
 });
 
 module.exports = router;

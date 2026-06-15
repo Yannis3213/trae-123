@@ -69,6 +69,18 @@ export class ApiService {
   processingRecords(id: string) {
     return this.get<any[]>('/api/supply-requests/' + id + '/processing-records');
   }
+  fixMaterial(id: string, body: any) {
+    return this.post<SupplyRequest>('/api/supply-requests/' + id + '/fix-material', body);
+  }
+  resetDeadline(id: string, body: any) {
+    return this.post<SupplyRequest>('/api/supply-requests/' + id + '/reset-deadline', body);
+  }
+  addNote(id: string, body: any) {
+    return this.post<any>('/api/supply-requests/' + id + '/add-note', body);
+  }
+  clearException(id: string, body: any) {
+    return this.post<SupplyRequest>('/api/supply-requests/' + id + '/clear-exception', body);
+  }
 
   dashboardStats() {
     return this.get<DashboardStats>('/api/stats/dashboard');
