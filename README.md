@@ -8,12 +8,13 @@
 
 ## 技术栈
 
-- **前端**: Vite + React 18 + TypeScript + TanStack Router + TanStack Query + Zustand + Tailwind CSS
+- **前端**: TanStack Start + React 18 + TypeScript + TanStack Router（文件路由）+ TanStack Query + Zustand + Tailwind CSS + Vinxi
 - **后端**: Rust + Rocket + SQLite + sqlx + JWT
 - **数据存储**: 本地 SQLite 数据库
 - **认证**: JWT Token
+- **渲染模式**: SSR（服务端渲染）+ 客户端 Hydration
 
-> 前端采用 TanStack 生态核心技术（TanStack Router + TanStack Query），与 TanStack Start 同一技术体系。
+> 前端采用官方 TanStack Start 全栈框架，内置文件路由、SSR、代码分割等能力。
 
 ## 端口配置
 
@@ -36,15 +37,30 @@ trae-123-7/
 │   ├── Cargo.toml
 │   ├── Rocket.toml
 │   └── scf.db             # SQLite 数据库（自动生成）
-├── frontend/              # 前端 React 项目
-│   ├── src/
-│   │   ├── routes/        # 页面路由
+├── frontend/              # 前端 TanStack Start 项目
+│   ├── app/
+│   │   ├── routes/        # 文件路由（自动生成路由树）
+│   │   │   ├── __root.tsx
+│   │   │   ├── login.lazy.tsx
+│   │   │   ├── index.lazy.tsx
+│   │   │   ├── batch.lazy.tsx
+│   │   │   ├── batch/$id.lazy.tsx
+│   │   │   ├── receivables.lazy.tsx
+│   │   │   ├── receivables/index.lazy.tsx
+│   │   │   ├── receivables/$id.lazy.tsx
+│   │   │   ├── receivables/registration.lazy.tsx
+│   │   │   └── receivables/verification.lazy.tsx
+│   │   ├── components/    # 共享组件（筛选、表格、批量操作栏）
 │   │   ├── lib/           # 工具库（API、状态、类型）
 │   │   ├── styles/        # 样式
-│   │   └── main.tsx       # 入口文件
+│   │   ├── client.tsx     # 客户端入口（hydrate）
+│   │   ├── ssr.tsx        # 服务端渲染入口
+│   │   └── routeTree.gen.ts  # 自动生成的路由树
 │   ├── package.json
-│   ├── vite.config.ts
-│   └── index.html
+│   ├── app.config.ts      # TanStack Start 配置
+│   ├── tsconfig.json
+│   ├── tailwind.config.js
+│   └── postcss.config.js
 └── README.md
 ```
 
@@ -194,15 +210,21 @@ cargo run
 
 如果数据库文件已存在且有数据，则不会重复 Seed。
 
-## 前端启动
+## 前端启动（TanStack Start）
 
 ```bash
 cd frontend
 npm install
+# 开发模式（端口 3007）
 npm run dev
+# 或生产构建
+npm run build
+npm run start
 ```
 
 服务将在 `http://localhost:3007` 启动。
+
+> 前端使用 **TanStack Start 文件路由**，路由文件位于 `app/routes/` 目录，`routeTree.gen.ts` 自动生成。
 
 ## 功能页面
 

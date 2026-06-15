@@ -4,27 +4,35 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 3007",
-    "build": "tsc && vite build",
-    "preview": "vite preview --port 3007"
+    "dev": "vinxi dev --port 3007",
+    "build": "vinxi build",
+    "start": "vinxi start --port 3007"
   },
   "dependencies": {
-    "@tanstack/react-router": "^1.35.0",
     "@tanstack/react-query": "^5.40.0",
+    "@tanstack/react-router": "1.89.2",
+    "@tanstack/start": "1.89.2",
+    "clsx": "^2.1.1",
+    "date-fns": "^3.6.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "zustand": "^4.5.2",
-    "clsx": "^2.1.1",
-    "date-fns": "^3.6.0"
+    "vinxi": "0.5.1",
+    "zustand": "^4.5.2"
   },
   "devDependencies": {
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.0",
+    "autoprefixer": "^10.4.19",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.0",
     "typescript": "^5.4.5",
     "vite": "^5.2.0",
-    "tailwindcss": "^3.4.0",
-    "postcss": "^8.4.38",
-    "autoprefixer": "^10.4.19"
+    "vite-tsconfig-paths": "^4.3.2"
+  },
+  "overrides": {
+    "@tanstack/react-router": "1.89.2",
+    "@tanstack/router-generator": "1.87.7",
+    "@tanstack/router-plugin": "1.87.13",
+    "vinxi": "0.5.1"
   }
 }

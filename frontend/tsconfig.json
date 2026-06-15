@@ -20,9 +20,9 @@
 
     "baseUrl": ".",
     "paths": {
-      "~/*": ["src/*"]
+      "~/*": ["app/*", "src/*"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "app", "app.config.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
