@@ -30,11 +30,11 @@
 </template>
 
 <script setup lang="ts">
-import type { BatchResponse, UserRole } from '~/types'
+import type { BatchResponse, BatchFormItem, UserRole, WitnessSamplingForm } from '~/types'
 
 const props = defineProps<{
   visible: boolean
-  formIds: number[]
+  forms: WitnessSamplingForm[]
   action: string
   role: UserRole | null
 }>()
@@ -50,6 +50,8 @@ const opinion = ref('')
 const submitting = ref(false)
 const errorMsg = ref('')
 const result = ref<BatchResponse | null>(null)
+
+const formIds = computed(() => props.forms.map(f => f.id))
 
 const isReturn = computed(() => props.action === 'return')
 
@@ -82,7 +84,7 @@ const onSubmit = async () => {
   try {
     const body: any = {
       action: props.action,
-      form_ids: props.formIds,
+      forms: props.forms.map(f => ({ form_id: f.id, version: f.version }) as BatchFormItem),
       opinion: opinion.value
     }
     if (isReturn.value) {

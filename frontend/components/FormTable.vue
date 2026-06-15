@@ -33,6 +33,7 @@
               <input
                 type="checkbox"
                 :checked="selectedIds.includes(form.id)"
+                :disabled="!isActionable(form)"
                 @change="toggleSelect(form.id)"
               />
             </label>
@@ -80,6 +81,8 @@ const emit = defineEmits<{
   'update:selectedIds': [ids: number[]]
 }>()
 
+const { currentUser } = useAuth()
+
 const statusDisplay = (status: FormStatus) => STATUS_DISPLAY[status] || status
 
 const handlerDisplay = (form: WitnessSamplingForm) => {
@@ -88,15 +91,24 @@ const handlerDisplay = (form: WitnessSamplingForm) => {
   return (ROLE_DISPLAY as Record<string, string>)[form.current_handler_role] || form.current_handler_role
 }
 
+const isActionable = (form: WitnessSamplingForm) => {
+  if (form.status === 'archived') return false
+  if (!currentUser.value) return false
+  return form.current_handler_id === currentUser.value.id
+}
+
+const actionableForms = computed(() => props.forms.filter(f => isActionable(f)))
+
 const allSelected = computed(() => {
-  return props.forms.length > 0 && props.forms.every(f => props.selectedIds.includes(f.id))
+  const actionable = actionableForms.value
+  return actionable.length > 0 && actionable.every(f => props.selectedIds.includes(f.id))
 })
 
 const toggleAll = () => {
   if (allSelected.value) {
     emit('update:selectedIds', [])
   } else {
-    emit('update:selectedIds', props.forms.map(f => f.id))
+    emit('update:selectedIds', actionableForms.value.map(f => f.id))
   }
 }
 

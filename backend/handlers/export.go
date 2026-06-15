@@ -68,6 +68,17 @@ func ExportCSV(c *fiber.Ctx) error {
 		}
 	}
 
+	userRole := c.Locals("userRole").(string)
+	userID := c.Locals("userID").(int64)
+
+	if userRole == "registrar" {
+		query += " AND ((status IN ('draft','returned') AND (current_handler_role = 'registrar' AND current_handler_id = ?)) OR status = 'archived')"
+		args = append(args, userID)
+	} else if userRole == "supervisor" || userRole == "reviewer" {
+		query += " AND ((current_handler_role = ? AND current_handler_id = ?) OR status = 'archived')"
+		args = append(args, userRole, userID)
+	}
+
 	query += " ORDER BY updated_at DESC"
 
 	rows, err := database.DB.Query(query, args...)

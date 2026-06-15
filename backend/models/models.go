@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type User struct {
 	ID          int64  `json:"id"`
@@ -177,11 +180,17 @@ type StatusActionRequest struct {
 	Version      int    `json:"version"`
 }
 
-type BatchProcessRequest struct {
-	Action       string  `json:"action"`
-	FormIDs      []int64 `json:"form_ids"`
-	Opinion      string  `json:"opinion"`
-	ReturnReason string  `json:"return_reason"`
+type BatchFormItem struct {
+	FormID  int64 `json:"form_id"`
+	Version int   `json:"version"`
+}
+
+type BatchRequest struct {
+	Action       string          `json:"action"`
+	Forms        []BatchFormItem `json:"forms"`
+	FormIDs      []int64         `json:"form_ids"`
+	Opinion      string          `json:"opinion"`
+	ReturnReason string          `json:"return_reason"`
 }
 
 type BatchResultItem struct {
@@ -283,4 +292,8 @@ func GetOverdueResponsible(form WitnessSamplingForm) string {
 		handlerName = "创建人"
 	}
 	return handlerName
+}
+
+func IsBlank(s string) bool {
+	return strings.TrimSpace(s) == ""
 }

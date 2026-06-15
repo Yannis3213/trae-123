@@ -75,21 +75,21 @@
       </div>
       <div class="bottom-bar-right">
         <button
-          v-if="canProcess && selectedIds.length > 0"
+          v-if="canProcess && selectedActionableIds.length > 0"
           class="btn btn-success"
           @click="openBatchDialog('process')"
         >
           批量办理
         </button>
         <button
-          v-if="canReview && selectedIds.length > 0"
+          v-if="canReview && selectedActionableIds.length > 0"
           class="btn btn-success"
           @click="openBatchDialog('review')"
         >
           批量复核
         </button>
         <button
-          v-if="canReturn && selectedIds.length > 0"
+          v-if="canReturn && selectedActionableIds.length > 0"
           class="btn btn-warning"
           @click="openBatchDialog('return')"
         >
@@ -108,7 +108,7 @@
 
     <BatchDialog
       :visible="showBatchDialog"
-      :form-ids="selectedIds"
+      :forms="selectedActionableForms"
       :action="batchAction"
       :role="currentRole"
       @close="onBatchClose"
@@ -179,15 +179,34 @@ const actionTargetForm = ref<WitnessSamplingForm | null>(null)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
+const selectedForms = computed(() => {
+  return forms.value.filter(f => selectedIds.value.includes(f.id))
+})
+
+const selectedActionableForms = computed(() => {
+  if (!currentUser.value) return []
+  return selectedForms.value.filter(f => f.status !== 'archived' && f.current_handler_id === currentUser.value!.id)
+})
+
+const selectedActionableIds = computed(() => {
+  return selectedActionableForms.value.map(f => f.id)
+})
+
+const actionableForms = computed(() => {
+  if (!currentUser.value) return []
+  return forms.value.filter(f => f.status !== 'archived' && f.current_handler_id === currentUser.value!.id)
+})
+
 const allSelected = computed(() => {
-  return forms.value.length > 0 && forms.value.every(f => selectedIds.value.includes(f.id))
+  const actionable = actionableForms.value
+  return actionable.length > 0 && actionable.every(f => selectedIds.value.includes(f.id))
 })
 
 const toggleAll = () => {
   if (allSelected.value) {
     selectedIds.value = []
   } else {
-    selectedIds.value = forms.value.map(f => f.id)
+    selectedIds.value = actionableForms.value.map(f => f.id)
   }
 }
 

@@ -11,7 +11,7 @@ import (
 )
 
 func BatchProcess(c *fiber.Ctx) error {
-	var req models.BatchProcessRequest
+	var req models.BatchRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
@@ -19,7 +19,16 @@ func BatchProcess(c *fiber.Ctx) error {
 		})
 	}
 
-	if len(req.FormIDs) == 0 {
+	var formItems []models.BatchFormItem
+	if len(req.Forms) > 0 {
+		formItems = req.Forms
+	} else {
+		for _, id := range req.FormIDs {
+			formItems = append(formItems, models.BatchFormItem{FormID: id, Version: 0})
+		}
+	}
+
+	if len(formItems) == 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "未选择见证取样单",
 			Code:  "BAD_REQUEST",
@@ -34,8 +43,8 @@ func BatchProcess(c *fiber.Ctx) error {
 	successCount := 0
 	failCount := 0
 
-	for _, formID := range req.FormIDs {
-		result := processSingleForm(formID, req.Action, userID, userRole, userName, req.Opinion, req.ReturnReason)
+	for _, item := range formItems {
+		result := processSingleForm(item.FormID, item.Version, req.Action, userID, userRole, userName, req.Opinion, req.ReturnReason)
 		results = append(results, result)
 		if result.Success {
 			successCount++
@@ -46,27 +55,34 @@ func BatchProcess(c *fiber.Ctx) error {
 
 	return c.JSON(models.BatchProcessResponse{
 		Results:      results,
-		Total:        len(req.FormIDs),
+		Total:        len(formItems),
 		SuccessCount: successCount,
 		FailCount:    failCount,
 	})
 }
 
-func processSingleForm(formID int64, action string, userID int64, userRole, userName, opinion, returnReason string) models.BatchResultItem {
+func processSingleForm(formID int64, version int, action string, userID int64, userRole, userName, opinion, returnReason string) models.BatchResultItem {
 	result := models.BatchResultItem{
 		FormID: formID,
 	}
 
 	var form models.WitnessSamplingForm
+	var currentHandlerRole string
 	err := database.DB.QueryRow(
-		"SELECT id, form_no, status, version, deadline, current_handler_id FROM witness_sampling_forms WHERE id = ?", formID,
-	).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.Deadline, &form.CurrentHandlerID)
+		"SELECT id, form_no, status, version, deadline, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", formID,
+	).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.Deadline, &currentHandlerRole, &form.CurrentHandlerID)
 	if err != nil {
 		result.Reason = "见证取样单不存在"
 		return result
 	}
 
 	result.FormNo = form.FormNo
+
+	if version > 0 && form.Version != version {
+		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "数据版本不匹配，请刷新后重试")
+		result.Reason = "数据版本不匹配，请刷新后重试"
+		return result
+	}
 
 	today := time.Now()
 	deadlineTime, err := time.Parse("2006-01-02", form.Deadline)
@@ -80,6 +96,22 @@ func processSingleForm(formID int64, action string, userID int64, userRole, user
 		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "当前处理人不是您，无法执行此操作")
 		result.Reason = "当前处理人不是您，无法执行此操作"
 		return result
+	}
+
+	if action == "submit" {
+		validationErrors := validateEvidence(formID)
+		if len(validationErrors) > 0 {
+			msg := ""
+			for i, m := range validationErrors {
+				if i > 0 {
+					msg += "；"
+				}
+				msg += m
+			}
+			createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", msg)
+			result.Reason = msg
+			return result
+		}
 	}
 
 	var requiredRole string

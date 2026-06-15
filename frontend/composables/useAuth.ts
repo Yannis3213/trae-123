@@ -4,7 +4,8 @@ import { ROLE_DISPLAY } from '~/types'
 const AUTH_USERS = [
   { username: 'zhangsan', display_name: '张三(登记员)', role: 'registrar' as UserRole },
   { username: 'lisi', display_name: '李四(审核主管)', role: 'supervisor' as UserRole },
-  { username: 'wangwu', display_name: '王五(复核负责人)', role: 'reviewer' as UserRole }
+  { username: 'wangwu', display_name: '王五(复核负责人)', role: 'reviewer' as UserRole },
+  { username: 'zhaoliu', display_name: '赵六(审核主管)', role: 'supervisor' as UserRole }
 ]
 
 export function useAuth() {

@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"strconv"
 	"time"
 
@@ -29,6 +30,7 @@ func GetForms(c *fiber.Ctx) error {
 	query := "SELECT id, form_no, project_name, sampling_location, sampling_date, material_name, material_spec, sample_quantity, sample_unit, deadline, status, current_handler_role, current_handler_id, version, return_reason, created_by, created_at, updated_at FROM witness_sampling_forms WHERE 1=1"
 	countQuery := "SELECT COUNT(*) FROM witness_sampling_forms WHERE 1=1"
 	args := []interface{}{}
+	countArgs := []interface{}{}
 
 	if statusGroup != "" {
 		var statuses []string
@@ -48,6 +50,7 @@ func GetForms(c *fiber.Ctx) error {
 				}
 				placeholders += "?"
 				args = append(args, s)
+				countArgs = append(countArgs, s)
 			}
 			query += " AND status IN (" + placeholders + ")"
 			countQuery += " AND status IN (" + placeholders + ")"
@@ -56,12 +59,14 @@ func GetForms(c *fiber.Ctx) error {
 		query += " AND status = ?"
 		countQuery += " AND status = ?"
 		args = append(args, status)
+		countArgs = append(countArgs, status)
 	}
 
 	if search != "" {
 		query += " AND (form_no LIKE ? OR project_name LIKE ?)"
 		countQuery += " AND (form_no LIKE ? OR project_name LIKE ?)"
 		args = append(args, "%"+search+"%", "%"+search+"%")
+		countArgs = append(countArgs, "%"+search+"%", "%"+search+"%")
 	}
 
 	if overdue != "" {
@@ -71,22 +76,40 @@ func GetForms(c *fiber.Ctx) error {
 			query += " AND deadline < ?"
 			countQuery += " AND deadline < ?"
 			args = append(args, today)
+			countArgs = append(countArgs, today)
 		case "approaching":
 			threeDaysLater := time.Now().Add(3 * 24 * time.Hour).Format("2006-01-02")
 			query += " AND deadline >= ? AND deadline <= ?"
 			countQuery += " AND deadline >= ? AND deadline <= ?"
 			args = append(args, today, threeDaysLater)
+			countArgs = append(countArgs, today, threeDaysLater)
 		case "normal":
 			threeDaysLater := time.Now().Add(3 * 24 * time.Hour).Format("2006-01-02")
 			query += " AND deadline > ?"
 			countQuery += " AND deadline > ?"
 			args = append(args, threeDaysLater)
+			countArgs = append(countArgs, threeDaysLater)
 		}
 	}
 
+	userRole := c.Locals("userRole").(string)
+	userID := c.Locals("userID").(int64)
+
+	if userRole == "registrar" {
+		query += " AND ((status IN ('draft','returned') AND (current_handler_role = 'registrar' AND current_handler_id = ?)) OR status = 'archived')"
+		countQuery += " AND ((status IN ('draft','returned') AND (current_handler_role = 'registrar' AND current_handler_id = ?)) OR status = 'archived')"
+		args = append(args, userID)
+		countArgs = append(countArgs, userID)
+	} else if userRole == "supervisor" || userRole == "reviewer" {
+		query += " AND ((current_handler_role = ? AND current_handler_id = ?) OR status = 'archived')"
+		countQuery += " AND ((current_handler_role = ? AND current_handler_id = ?) OR status = 'archived')"
+		args = append(args, userRole, userID)
+		countArgs = append(countArgs, userRole, userID)
+	}
+
+	stats := calculateFormStats()
+
 	var total int
-	countArgs := make([]interface{}, len(args))
-	copy(countArgs, args)
 	err := database.DB.QueryRow(countQuery, countArgs...).Scan(&total)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
@@ -129,8 +152,6 @@ func GetForms(c *fiber.Ctx) error {
 		forms = append(forms, f)
 	}
 
-	stats := calculateFormStats()
-
 	return c.JSON(models.FormListResponse{
 		List:  forms,
 		Total: total,
@@ -156,9 +177,18 @@ func GetFormStats(c *fiber.Ctx) error {
 func calculateFormStats() models.FormStats {
 	var draft, pending, archived int
 
-	database.DB.QueryRow("SELECT COUNT(*) FROM witness_sampling_forms WHERE status IN ('draft', 'returned')").Scan(&draft)
-	database.DB.QueryRow("SELECT COUNT(*) FROM witness_sampling_forms WHERE status IN ('pending_supervisor', 'pending_reviewer')").Scan(&pending)
-	database.DB.QueryRow("SELECT COUNT(*) FROM witness_sampling_forms WHERE status = 'archived'").Scan(&archived)
+	err := database.DB.QueryRow("SELECT COUNT(*) FROM witness_sampling_forms WHERE status IN ('draft', 'returned')").Scan(&draft)
+	if err != nil {
+		log.Printf("Error calculating draft stats: %v", err)
+	}
+	err = database.DB.QueryRow("SELECT COUNT(*) FROM witness_sampling_forms WHERE status IN ('pending_supervisor', 'pending_reviewer')").Scan(&pending)
+	if err != nil {
+		log.Printf("Error calculating pending stats: %v", err)
+	}
+	err = database.DB.QueryRow("SELECT COUNT(*) FROM witness_sampling_forms WHERE status = 'archived'").Scan(&archived)
+	if err != nil {
+		log.Printf("Error calculating archived stats: %v", err)
+	}
 
 	return models.FormStats{
 		Draft:    draft,
@@ -194,6 +224,27 @@ func GetForm(c *fiber.Ctx) error {
 	}
 
 	f.OverdueLevel = models.CalculateOverdueLevel(f.Deadline)
+
+	userRole := c.Locals("userRole").(string)
+	userID := c.Locals("userID").(int64)
+
+	if f.Status != "archived" {
+		if userRole == "supervisor" || userRole == "reviewer" {
+			if f.CurrentHandlerRole != userRole || f.CurrentHandlerID != userID {
+				return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+					Error: "您不是当前处理人，无权查看此表单",
+					Code:  "HANDLER_MISMATCH",
+				})
+			}
+		} else if userRole == "registrar" {
+			if (f.Status == "draft" || f.Status == "returned") && (f.CurrentHandlerRole != "registrar" || f.CurrentHandlerID != userID) {
+				return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+					Error: "您不是当前处理人，无权查看此表单",
+					Code:  "HANDLER_MISMATCH",
+				})
+			}
+		}
+	}
 
 	detail := models.FormDetail{
 		WitnessSamplingForm:  f,
@@ -401,7 +452,9 @@ func UpdateForm(c *fiber.Ctx) error {
 
 	var currentStatus string
 	var currentVersion int
-	err = database.DB.QueryRow("SELECT status, version FROM witness_sampling_forms WHERE id = ?", id).Scan(&currentStatus, &currentVersion)
+	var currentHandlerRole string
+	var currentHandlerID int64
+	err = database.DB.QueryRow("SELECT status, version, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id).Scan(&currentStatus, &currentVersion, &currentHandlerRole, &currentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
@@ -416,7 +469,20 @@ func UpdateForm(c *fiber.Ctx) error {
 		})
 	}
 
+	userID := c.Locals("userID").(int64)
+	userRole := c.Locals("userRole").(string)
+	userName := c.Locals("displayName").(string)
+
+	if userRole != "registrar" || currentHandlerRole != "registrar" || currentHandlerID != userID {
+		createAuditLog(id, "update", currentStatus, currentStatus, userID, userName, userRole, "", "当前处理人不是您，无法编辑此表单")
+		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+			Error: "您不是当前处理人，无权编辑此表单",
+			Code:  "HANDLER_MISMATCH",
+		})
+	}
+
 	if req.Version != currentVersion {
+		createAuditLog(id, "update", currentStatus, currentStatus, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
 		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
 			Error: "数据已被他人修改，请刷新后重试",
 			Code:  "VERSION_CONFLICT",
@@ -631,24 +697,10 @@ func SubmitForm(c *fiber.Ctx) error {
 		})
 	}
 
-	missingMsgs := []string{}
-	var mwCount, trCount, rrCount int
-	database.DB.QueryRow("SELECT COUNT(*) FROM material_witnesses WHERE form_id = ?", id).Scan(&mwCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM testing_registrations WHERE form_id = ?", id).Scan(&trCount)
-	database.DB.QueryRow("SELECT COUNT(*) FROM report_recoveries WHERE form_id = ?", id).Scan(&rrCount)
-
-	if mwCount == 0 {
-		missingMsgs = append(missingMsgs, "缺少材料见证信息")
-	}
-	if trCount == 0 {
-		missingMsgs = append(missingMsgs, "缺少送检登记信息")
-	}
-	if rrCount == 0 {
-		missingMsgs = append(missingMsgs, "缺少报告回收信息")
-	}
-	if len(missingMsgs) > 0 {
+	validationErrors := validateEvidence(id)
+	if len(validationErrors) > 0 {
 		msg := ""
-		for i, m := range missingMsgs {
+		for i, m := range validationErrors {
 			if i > 0 {
 				msg += "；"
 			}
@@ -1049,6 +1101,105 @@ func ReturnForm(c *fiber.Ctx) error {
 	createAuditLog(id, "return", beforeStatus, afterStatus, userID, userName, userRole, fmt.Sprintf("退回原因: %s", req.ReturnReason), "")
 
 	return c.JSON(fiber.Map{"message": "已退回"})
+}
+
+func validateEvidence(formID int64) []string {
+	var errors []string
+
+	var mwCount int
+	database.DB.QueryRow("SELECT COUNT(*) FROM material_witnesses WHERE form_id = ?", formID).Scan(&mwCount)
+	if mwCount == 0 {
+		errors = append(errors, "缺少材料见证信息")
+	} else {
+		mwRows, _ := database.DB.Query("SELECT witness_method, witness_result, witness_person, witness_date FROM material_witnesses WHERE form_id = ? ORDER BY id", formID)
+		if mwRows != nil {
+			defer mwRows.Close()
+			idx := 1
+			for mwRows.Next() {
+				var witnessMethod, witnessResult, witnessPerson, witnessDate string
+				mwRows.Scan(&witnessMethod, &witnessResult, &witnessPerson, &witnessDate)
+				if models.IsBlank(witnessMethod) {
+					errors = append(errors, fmt.Sprintf("材料见证第%d条缺少见证方式", idx))
+				}
+				if models.IsBlank(witnessResult) {
+					errors = append(errors, fmt.Sprintf("材料见证第%d条缺少见证结果", idx))
+				}
+				if models.IsBlank(witnessPerson) {
+					errors = append(errors, fmt.Sprintf("材料见证第%d条缺少见证人员", idx))
+				}
+				if models.IsBlank(witnessDate) {
+					errors = append(errors, fmt.Sprintf("材料见证第%d条缺少见证日期", idx))
+				}
+				idx++
+			}
+		}
+	}
+
+	var trCount int
+	database.DB.QueryRow("SELECT COUNT(*) FROM testing_registrations WHERE form_id = ?", formID).Scan(&trCount)
+	if trCount == 0 {
+		errors = append(errors, "缺少送检登记信息")
+	} else {
+		trRows, _ := database.DB.Query("SELECT test_item, test_institution, sent_date, expected_return_date FROM testing_registrations WHERE form_id = ? ORDER BY id", formID)
+		if trRows != nil {
+			defer trRows.Close()
+			idx := 1
+			for trRows.Next() {
+				var testItem, testInstitution, sentDate, expectedReturnDate string
+				trRows.Scan(&testItem, &testInstitution, &sentDate, &expectedReturnDate)
+				if models.IsBlank(testItem) {
+					errors = append(errors, fmt.Sprintf("送检登记第%d条缺少检验项目", idx))
+				}
+				if models.IsBlank(testInstitution) {
+					errors = append(errors, fmt.Sprintf("送检登记第%d条缺少检验机构", idx))
+				}
+				if models.IsBlank(sentDate) {
+					errors = append(errors, fmt.Sprintf("送检登记第%d条缺少送检日期", idx))
+				}
+				if models.IsBlank(expectedReturnDate) {
+					errors = append(errors, fmt.Sprintf("送检登记第%d条缺少预计报告日期", idx))
+				}
+				idx++
+			}
+		}
+	}
+
+	var rrCount int
+	database.DB.QueryRow("SELECT COUNT(*) FROM report_recoveries WHERE form_id = ?", formID).Scan(&rrCount)
+	if rrCount == 0 {
+		errors = append(errors, "缺少报告回收信息")
+	} else {
+		rrRows, _ := database.DB.Query("SELECT report_no, report_date, test_result, conclusion, receiver, receive_date FROM report_recoveries WHERE form_id = ? ORDER BY id", formID)
+		if rrRows != nil {
+			defer rrRows.Close()
+			idx := 1
+			for rrRows.Next() {
+				var reportNo, reportDate, testResult, conclusion, receiver, receiveDate string
+				rrRows.Scan(&reportNo, &reportDate, &testResult, &conclusion, &receiver, &receiveDate)
+				if models.IsBlank(reportNo) {
+					errors = append(errors, fmt.Sprintf("报告回收第%d条缺少报告编号", idx))
+				}
+				if models.IsBlank(reportDate) {
+					errors = append(errors, fmt.Sprintf("报告回收第%d条缺少报告日期", idx))
+				}
+				if models.IsBlank(testResult) {
+					errors = append(errors, fmt.Sprintf("报告回收第%d条缺少检验结果", idx))
+				}
+				if models.IsBlank(conclusion) {
+					errors = append(errors, fmt.Sprintf("报告回收第%d条缺少结论", idx))
+				}
+				if models.IsBlank(receiver) {
+					errors = append(errors, fmt.Sprintf("报告回收第%d条缺少接收人", idx))
+				}
+				if models.IsBlank(receiveDate) {
+					errors = append(errors, fmt.Sprintf("报告回收第%d条缺少接收日期", idx))
+				}
+				idx++
+			}
+		}
+	}
+
+	return errors
 }
 
 func createAuditLog(formID int64, action, beforeStatus, afterStatus string, operatorID int64, operatorName, operatorRole, detail, failureReason string) {

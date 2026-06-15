@@ -246,7 +246,7 @@ import { STATUS_DISPLAY, ERROR_CODE_MESSAGES } from '~/types'
 
 const route = useRoute()
 const { request } = useApi()
-const { currentRole, initFromStorage } = useAuth()
+const { currentRole, currentUser, initFromStorage } = useAuth()
 
 const formId = computed(() => Number(route.params.id))
 const formData = ref<WitnessSamplingForm | null>(null)
@@ -273,10 +273,17 @@ const tabs = [
 
 const statusDisplay = (status: FormStatus) => STATUS_DISPLAY[status] || status
 
+const isCurrentHandler = computed(() => {
+  if (!formData.value || !currentUser.value) return false
+  if (formData.value.status === 'archived') return true
+  return formData.value.current_handler_id === currentUser.value.id
+})
+
 const isEditable = computed(() => {
   if (!formData.value || !currentRole.value) return false
   return currentRole.value === 'registrar' &&
-    (formData.value.status === 'draft' || formData.value.status === 'returned')
+    (formData.value.status === 'draft' || formData.value.status === 'returned') &&
+    isCurrentHandler.value
 })
 
 const editData = ref({
@@ -297,7 +304,8 @@ const currentReports = ref<ReportRecovery[]>([])
 const hasActions = computed(() => {
   if (!formData.value) return false
   const s = formData.value.status
-  return s === 'draft' || s === 'returned' || s === 'pending_supervisor' || s === 'pending_reviewer'
+  if (s === 'archived') return false
+  return isCurrentHandler.value && (s === 'draft' || s === 'returned' || s === 'pending_supervisor' || s === 'pending_reviewer')
 })
 
 const canSave = computed(() => {
@@ -307,20 +315,26 @@ const canSave = computed(() => {
 const canSubmitForm = computed(() => {
   return currentRole.value === 'registrar' &&
     formData.value &&
-    (formData.value.status === 'draft' || formData.value.status === 'returned')
+    (formData.value.status === 'draft' || formData.value.status === 'returned') &&
+    isCurrentHandler.value
 })
 
 const canProcessForm = computed(() => {
-  return currentRole.value === 'supervisor' && formData.value?.status === 'pending_supervisor'
+  return currentRole.value === 'supervisor' &&
+    formData.value?.status === 'pending_supervisor' &&
+    isCurrentHandler.value
 })
 
 const canReviewForm = computed(() => {
-  return currentRole.value === 'reviewer' && formData.value?.status === 'pending_reviewer'
+  return currentRole.value === 'reviewer' &&
+    formData.value?.status === 'pending_reviewer' &&
+    isCurrentHandler.value
 })
 
 const canReturnForm = computed(() => {
-  return (currentRole.value === 'supervisor' && formData.value?.status === 'pending_supervisor') ||
+  const isHandlerRole = (currentRole.value === 'supervisor' && formData.value?.status === 'pending_supervisor') ||
     (currentRole.value === 'reviewer' && formData.value?.status === 'pending_reviewer')
+  return isHandlerRole && isCurrentHandler.value
 })
 
 const loadForm = async () => {

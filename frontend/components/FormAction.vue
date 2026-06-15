@@ -50,27 +50,43 @@ defineEmits<{
   action: [payload: { action: string; form: WitnessSamplingForm }]
 }>()
 
-const { currentRole } = useAuth()
+const { currentRole, currentUser } = useAuth()
+
+const isCurrentHandler = computed(() => {
+  if (props.form.status === 'archived') return true
+  if (!currentUser.value) return false
+  const uid = currentUser.value.id
+  return props.form.current_handler_id === uid
+})
 
 const showEdit = computed(() => {
-  return currentRole.value === 'registrar' && (props.form.status === 'draft' || props.form.status === 'returned')
+  return currentRole.value === 'registrar' &&
+    (props.form.status === 'draft' || props.form.status === 'returned') &&
+    isCurrentHandler.value
 })
 
 const showSubmit = computed(() => {
-  return currentRole.value === 'registrar' && (props.form.status === 'draft' || props.form.status === 'returned')
+  return currentRole.value === 'registrar' &&
+    (props.form.status === 'draft' || props.form.status === 'returned') &&
+    isCurrentHandler.value
 })
 
 const showProcess = computed(() => {
-  return currentRole.value === 'supervisor' && props.form.status === 'pending_supervisor'
+  return currentRole.value === 'supervisor' &&
+    props.form.status === 'pending_supervisor' &&
+    isCurrentHandler.value
 })
 
 const showReview = computed(() => {
-  return currentRole.value === 'reviewer' && props.form.status === 'pending_reviewer'
+  return currentRole.value === 'reviewer' &&
+    props.form.status === 'pending_reviewer' &&
+    isCurrentHandler.value
 })
 
 const showReturn = computed(() => {
-  return (currentRole.value === 'supervisor' && props.form.status === 'pending_supervisor') ||
+  const isHandlerRole = (currentRole.value === 'supervisor' && props.form.status === 'pending_supervisor') ||
     (currentRole.value === 'reviewer' && props.form.status === 'pending_reviewer')
+  return isHandlerRole && isCurrentHandler.value
 })
 </script>
 

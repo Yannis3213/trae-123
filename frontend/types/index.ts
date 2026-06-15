@@ -118,6 +118,11 @@ export interface FormStatsResponse {
   overdue_count: number
 }
 
+export interface BatchFormItem {
+  form_id: number
+  version: number
+}
+
 export interface BatchResponse {
   results: BatchResult[]
   total: number
