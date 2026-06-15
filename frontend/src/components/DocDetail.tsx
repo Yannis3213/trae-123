@@ -1,7 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../lib/api';
 import StatusBadge from './StatusBadge';
-import type { OfficialDocument, DocEvidence, AuditLog, FieldDiff, DocStatus, UserRole } from '../lib/types';
+import type {
+  OfficialDocument,
+  DocEvidence,
+  AuditLog,
+  FieldDiff,
+  DocStatus,
+  UserRole,
+  ActionType,
+  ActionResponse,
+} from '../lib/types';
 import { STATUS_MAP, ROLE_MAP, ACTION_MAP } from '../lib/types';
 
 interface DocDetailProps {
@@ -41,18 +50,36 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
     }
   }, [docId, loadData]);
 
+  const dispatchStateChange = (
+    action: ActionType,
+    oldStatus: DocStatus,
+    result: ActionResponse
+  ) => {
+    const updateEvent = new CustomEvent('doc-state-changed', {
+      detail: {
+        action,
+        document: result.document,
+        evidences: result.evidences || [],
+        audit_logs: result.audit_logs || [],
+        field_diffs: result.field_diffs || [],
+        stats: result.stats,
+        old_status: oldStatus,
+        new_status: result.document.status as DocStatus,
+      },
+    });
+    window.dispatchEvent(updateEvent);
+  };
+
   const handleAccept = async () => {
     if (!doc) return;
     try {
+      const oldStatus = doc.status as DocStatus;
       const result = await api.acceptDoc(doc.id);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      const updateEvent = new CustomEvent('doc-state-changed', {
-        detail: { document: result.document, stats: result.stats },
-      });
-      window.dispatchEvent(updateEvent);
+      dispatchStateChange('accept', oldStatus, result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -61,15 +88,13 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleVerify = async () => {
     if (!doc) return;
     try {
+      const oldStatus = doc.status as DocStatus;
       const result = await api.verifyDoc(doc.id);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      const updateEvent = new CustomEvent('doc-state-changed', {
-        detail: { document: result.document, stats: result.stats },
-      });
-      window.dispatchEvent(updateEvent);
+      dispatchStateChange('verify', oldStatus, result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -90,21 +115,22 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleSubmitCorrection = async () => {
     if (!doc) return;
     try {
+      const oldStatus = doc.status as DocStatus;
       let result;
+      let actionType: ActionType;
       if (correctionType === 'request') {
         result = await api.requestCorrection(doc.id, correctionReason);
+        actionType = 'correction_request';
       } else {
         result = await api.returnCorrection(doc.id, correctionReason);
+        actionType = 'return_correction';
       }
       setShowCorrectionModal(false);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      const updateEvent = new CustomEvent('doc-state-changed', {
-        detail: { document: result.document, stats: result.stats },
-      });
-      window.dispatchEvent(updateEvent);
+      dispatchStateChange(actionType, oldStatus, result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }
@@ -113,15 +139,13 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const handleSubmitCorrectionMaterial = async () => {
     if (!doc) return;
     try {
+      const oldStatus = doc.status as DocStatus;
       const result = await api.submitCorrection(doc.id);
       setDoc(result.document);
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
-      const updateEvent = new CustomEvent('doc-state-changed', {
-        detail: { document: result.document, stats: result.stats },
-      });
-      window.dispatchEvent(updateEvent);
+      dispatchStateChange('correction_submit', oldStatus, result);
     } catch (err: any) {
       alert(err.message || '操作失败');
     }

@@ -20,6 +20,18 @@ export default function MainLayout({ onLogout }: MainLayoutProps) {
     setUser(userData);
   }, []);
 
+  useEffect(() => {
+    const handleSelectionChange = (e: any) => {
+      const { docId, removed } = e.detail || {};
+      if (removed && selectedDocId === docId) {
+        setSelectedDocId(null);
+        setShowMobileDetail(false);
+      }
+    };
+    window.addEventListener('doc-selection-changed', handleSelectionChange);
+    return () => window.removeEventListener('doc-selection-changed', handleSelectionChange);
+  }, [selectedDocId]);
+
   const handleSelectDoc = (docId: number) => {
     setSelectedDocId(docId);
     setShowMobileDetail(true);

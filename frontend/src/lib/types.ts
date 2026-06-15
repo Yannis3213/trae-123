@@ -98,7 +98,23 @@ export interface ActionResponse {
   status: string;
   message: string;
   document: OfficialDocument;
+  evidences: DocEvidence[];
+  audit_logs: AuditLog[];
+  field_diffs: FieldDiff[];
   stats: DocStats;
+}
+
+export type ActionType = 'accept' | 'verify' | 'correction_request' | 'correction_submit' | 'return_correction';
+
+export interface DocStateChangedDetail {
+  action: ActionType;
+  document: OfficialDocument;
+  evidences: DocEvidence[];
+  audit_logs: AuditLog[];
+  field_diffs: FieldDiff[];
+  stats: DocStats;
+  old_status: DocStatus;
+  new_status: DocStatus;
 }
 
 export interface DocStats {

@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../lib/api';
 import StatusBadge from './StatusBadge';
 import StatsCards from './StatsCards';
-import type { OfficialDocument, DocStats, DocStatus, UserRole } from '../lib/types';
+import type { OfficialDocument, DocStats, DocStatus, UserRole, DocStateChangedDetail } from '../lib/types';
 import { ROLE_MAP } from '../lib/types';
 
 interface DocListProps {
@@ -67,16 +67,96 @@ export default function DocList({ userRole, onSelectDoc, selectedDocId }: DocLis
     loadData();
   };
 
+  const statusFilterRef = useRef(statusFilter);
+  const keywordRef = useRef(keyword);
+  const pageRef = useRef(page);
+  const selectedDocIdRef = useRef(selectedDocId);
+  const docsRef = useRef(docs);
+
+  useEffect(() => { statusFilterRef.current = statusFilter; }, [statusFilter]);
+  useEffect(() => { keywordRef.current = keyword; }, [keyword]);
+  useEffect(() => { pageRef.current = page; }, [page]);
+  useEffect(() => { selectedDocIdRef.current = selectedDocId; }, [selectedDocId]);
+  useEffect(() => { docsRef.current = docs; }, [docs]);
+
+  const dispatchSelectionChange = (detail: {
+    docId: number;
+    removed: boolean;
+    fallbackDocId?: number | null;
+  }) => {
+    window.dispatchEvent(new CustomEvent('doc-selection-changed', { detail }));
+  };
+
+  const statusMatchesFilter = (status: DocStatus, filter: string): boolean => {
+    if (!filter || filter === 'all') return true;
+    return status === filter;
+  };
+
+  const loadDataWithCurrentState = async () => {
+    setLoading(true);
+    try {
+      const result = await api.getDocs({
+        status: statusFilterRef.current === 'all' ? '' : statusFilterRef.current,
+        keyword: keywordRef.current,
+        page: pageRef.current,
+        page_size: 10,
+      });
+      setDocs(result.list);
+      setStats(result.stats);
+      setTotal(result.total);
+    } catch (err) {
+      console.error('Failed to load docs:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   React.useEffect(() => {
-    const handleStateChanged = (e: any) => {
-      const { document: updatedDoc, stats: newStats } = e.detail || {};
+    const handleStateChanged = async (e: any) => {
+      const detail = e.detail as DocStateChangedDetail;
+      if (!detail?.document) return;
+
+      const { document: updatedDoc, stats: newStats, new_status, old_status } = detail;
+      const currentFilter = statusFilterRef.current;
+      const currentPage = pageRef.current;
+      const isSelected = selectedDocIdRef.current === updatedDoc.id;
+
       if (newStats) {
         setStats(newStats);
       }
-      if (updatedDoc) {
-        setDocs((prevDocs) =>
-          prevDocs.map((d) => (d.id === updatedDoc.id ? { ...d, ...updatedDoc } : d))
-        );
+
+      const oldMatches = statusMatchesFilter(old_status, currentFilter);
+      const newMatches = statusMatchesFilter(new_status as DocStatus, currentFilter);
+
+      if (newMatches) {
+        setDocs((prevDocs) => {
+          const exists = prevDocs.some((d) => d.id === updatedDoc.id);
+          if (exists) {
+            return prevDocs.map((d) => (d.id === updatedDoc.id ? { ...d, ...updatedDoc } : d));
+          }
+          return prevDocs;
+        });
+        return;
+      }
+
+      if (oldMatches && !newMatches) {
+        const prevDocs = docsRef.current;
+        const remainingDocs = prevDocs.filter((d) => d.id !== updatedDoc.id);
+        setDocs(remainingDocs);
+
+        if (remainingDocs.length === 0 && currentPage > 1) {
+          setPage(Math.max(1, currentPage - 1));
+        } else {
+          await loadDataWithCurrentState();
+        }
+
+        if (isSelected) {
+          dispatchSelectionChange({
+            docId: updatedDoc.id,
+            removed: true,
+            fallbackDocId: null,
+          });
+        }
       }
     };
 
