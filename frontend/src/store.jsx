@@ -6,19 +6,37 @@ const useStore = create((set, get) => ({
   applications: [],
   selectedApp: null,
   alerts: { normal: 0, warning: 0, overdue: 0 },
+  alertsByRole: { manager: { normal: 0, warning: 0, overdue: 0 }, supervisor: { normal: 0, warning: 0, overdue: 0 }, president: { normal: 0, warning: 0, overdue: 0 } },
   stats: {},
   filters: { status: '', search: '', alertType: '' },
   batchResults: null,
+  showCreateModal: false,
 
   login: async (username, password) => {
     const data = await api.login(username, password);
     localStorage.setItem('token', data.token);
     set({ currentUser: data.user });
+    get().fetchAllData();
+  },
+
+  loginByRole: async (role) => {
+    const data = await api.loginByRole(role);
+    localStorage.setItem('token', data.token);
+    set({ currentUser: data.user });
+    get().fetchAllData();
   },
 
   logout: () => {
     localStorage.removeItem('token');
     set({ currentUser: null, applications: [], selectedApp: null, alerts: { normal: 0, warning: 0, overdue: 0 }, stats: {}, batchResults: null });
+  },
+
+  fetchAllData: async () => {
+    await Promise.all([
+      get().fetchApplications(),
+      get().fetchAlerts(),
+      get().fetchStats(),
+    ]);
   },
 
   fetchApplications: async () => {
@@ -37,7 +55,9 @@ const useStore = create((set, get) => ({
 
   createApplication: async (appData) => {
     const data = await api.createApplication(appData);
-    set((state) => ({ applications: [data, ...state.applications] }));
+    set((state) => ({ applications: [data, ...state.applications], showCreateModal: false }));
+    get().fetchAlerts();
+    get().fetchStats();
     return data;
   },
 
@@ -47,11 +67,12 @@ const useStore = create((set, get) => ({
       applications: state.applications.map((a) => (a.id === id ? data : a)),
       selectedApp: state.selectedApp && state.selectedApp.id === id ? data : state.selectedApp,
     }));
+    get().fetchAlerts();
+    get().fetchStats();
     return data;
   },
 
   batchUpdate: async (ids, targetStatus) => {
-    const user = get().currentUser;
     const apps = get().applications.filter((a) => ids.includes(a.id));
     const items = apps.map((app) => ({
       application_id: app.id,
@@ -59,20 +80,33 @@ const useStore = create((set, get) => ({
       version: app.version,
     }));
     const data = await api.batchUpdate({ items });
-    set({ batchResults: Array.isArray(data) ? data : data.results || [] });
+    const results = Array.isArray(data) ? data : data.results || [];
+    set({ batchResults: results });
     await get().fetchApplications();
-    return data;
+    get().fetchAlerts();
+    get().fetchStats();
+    return results;
   },
 
   fetchAlerts: async () => {
     const data = await api.getAlerts();
     const alerts = { normal: 0, warning: 0, overdue: 0 };
+    const alertsByRole = { manager: { normal: 0, warning: 0, overdue: 0 }, supervisor: { normal: 0, warning: 0, overdue: 0 }, president: { normal: 0, warning: 0, overdue: 0 } };
     if (data && typeof data === 'object') {
       alerts.normal = (data.normal || []).length;
       alerts.warning = (data.warning || []).length;
       alerts.overdue = (data.overdue || []).length;
+      if (data.by_role) {
+        for (const role of ['manager', 'supervisor', 'president']) {
+          if (data.by_role[role]) {
+            alertsByRole[role].normal = (data.by_role[role].normal || []).length;
+            alertsByRole[role].warning = (data.by_role[role].warning || []).length;
+            alertsByRole[role].overdue = (data.by_role[role].overdue || []).length;
+          }
+        }
+      }
     }
-    set({ alerts });
+    set({ alerts, alertsByRole });
   },
 
   fetchStats: async () => {
@@ -86,12 +120,20 @@ const useStore = create((set, get) => ({
     }));
   },
 
-  switchRole: (role) => {
-    const user = get().currentUser;
-    if (user) {
-      set({ currentUser: { ...user, role } });
+  uploadAttachment: async (appId, attData) => {
+    const data = await api.uploadAttachment(appId, attData);
+    const selectedApp = get().selectedApp;
+    if (selectedApp && selectedApp.id === appId) {
+      const newAttachments = [data, ...(selectedApp.attachments || [])];
+      set({ selectedApp: { ...selectedApp, attachments: newAttachments } });
     }
+    get().fetchApplication(appId);
+    return data;
   },
+
+  setShowCreateModal: (show) => set({ showCreateModal: show }),
+
+  setBatchResults: (results) => set({ batchResults: results }),
 }));
 
 export default useStore;

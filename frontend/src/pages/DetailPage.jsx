@@ -19,6 +19,17 @@ const TABS = [
   { key: 'disbursement', label: '放款确认' },
 ];
 
+const ATTACHMENT_TYPES = [
+  '身份证明',
+  '收入证明',
+  '银行流水',
+  '房产证',
+  '营业执照',
+  '征信报告',
+  '补充材料',
+  '其他',
+];
+
 function getActions(role, status) {
   const actions = [];
   if (role === 'supervisor' && status === 'pending_review') {
@@ -44,7 +55,7 @@ function getActions(role, status) {
 }
 
 export default function DetailPage({ id }) {
-  const { currentUser, selectedApp, fetchApplication, updateStatus } = useStore();
+  const { currentUser, selectedApp, fetchApplication, updateStatus, uploadAttachment } = useStore();
   const [activeTab, setActiveTab] = useState('loan');
   const [abnormalReason, setAbnormalReason] = useState('');
   const [showReasonInput, setShowReasonInput] = useState(false);
@@ -52,6 +63,11 @@ export default function DetailPage({ id }) {
   const [evidence, setEvidence] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errMsg, setErrMsg] = useState('');
+
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [uploadForm, setUploadForm] = useState({ name: '', type: '补充材料', content: '' });
+  const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadErr, setUploadErr] = useState('');
 
   useEffect(() => {
     if (id) {
@@ -85,6 +101,8 @@ export default function DetailPage({ id }) {
   const role = currentUser?.role || 'manager';
   const statusInfo = STATUS_MAP[app.status] || { label: app.status, color: 'bg-gray-100 text-gray-800' };
   const actions = getActions(role, app.status);
+  const isReturned = app.status === 'returned';
+  const attachments = app.attachments || [];
 
   const handleAction = async (action) => {
     if (action.needReason && !showReasonInput) {
@@ -117,10 +135,32 @@ export default function DetailPage({ id }) {
     try {
       const updated = await api.updateEvidence(app.id, activeTab, evidence);
       setEvidence(updated);
+      fetchApplication(app.id);
     } catch (err) {
       setErrMsg(err.message || '保存失败');
     }
     setLoading(false);
+  };
+
+  const handleUpload = async () => {
+    setUploadErr('');
+    if (!uploadForm.name.trim()) {
+      setUploadErr('请输入附件名称');
+      return;
+    }
+    setUploadLoading(true);
+    try {
+      await uploadAttachment(app.id, {
+        name: uploadForm.name.trim(),
+        type: uploadForm.type,
+        content: uploadForm.content,
+      });
+      setShowUploadModal(false);
+      setUploadForm({ name: '', type: '补充材料', content: '' });
+    } catch (err) {
+      setUploadErr(err.message || '上传失败');
+    }
+    setUploadLoading(false);
   };
 
   const el = app.evidence_loan;
@@ -133,7 +173,7 @@ export default function DetailPage({ id }) {
         <div>
           <label className="block text-sm font-medium text-gray-600 mb-1">客户信息</label>
           <textarea
-            value={evidence?.customer_info || (el ? JSON.stringify(JSON.parse(el.customer_info), null, 2) : '')}
+            value={evidence?.customer_info || (el ? (typeof el.customer_info === 'string' ? el.customer_info : JSON.stringify(el.customer_info, null, 2)) : '')}
             onInput={(e) => setEvidence({ ...evidence, customer_info: e.target.value })}
             rows={4}
             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a365d] font-mono"
@@ -143,14 +183,14 @@ export default function DetailPage({ id }) {
           <label className="block text-sm font-medium text-gray-600 mb-1">贷款金额</label>
           <input
             type="number"
-            value={evidence?.loan_amount || el?.loan_amount || ''}
+            value={evidence?.loan_amount ?? el?.loan_amount ?? ''}
             onInput={(e) => setEvidence({ ...evidence, loan_amount: Number(e.target.value) })}
             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a365d]"
           />
           <label className="block text-sm font-medium text-gray-600 mb-1 mt-3">贷款期限(月)</label>
           <input
             type="number"
-            value={evidence?.loan_term || el?.loan_term || ''}
+            value={evidence?.loan_term ?? el?.loan_term ?? ''}
             onInput={(e) => setEvidence({ ...evidence, loan_term: Number(e.target.value) })}
             className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a365d]"
           />
@@ -316,6 +356,7 @@ export default function DetailPage({ id }) {
             <div className="text-right">
               <p className="text-lg font-semibold text-[#1a365d]">¥{Number(app.loan_amount).toLocaleString()}</p>
               <p className="text-xs text-gray-400">到期日：{app.due_date || '-'} | 版本：v{app.version}</p>
+              <p className="text-xs text-gray-400">当前处理人：{app.current_handler || '-'}</p>
             </div>
           </div>
         </div>
@@ -323,6 +364,23 @@ export default function DetailPage({ id }) {
         {errMsg && (
           <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 mb-4 text-sm text-[#e53e3e]">
             {errMsg}
+          </div>
+        )}
+
+        {isReturned && role === 'manager' && (
+          <div className="bg-orange-50 border border-orange-200 rounded-lg p-4 mb-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-semibold text-orange-800 mb-1">📋 补正材料区</h4>
+                <p className="text-xs text-orange-600">退回原因：{app.abnormal_reason || '未填写'}</p>
+              </div>
+              <button
+                onClick={() => setShowUploadModal(true)}
+                className="px-4 py-2 bg-[#d69e2e] text-white text-sm rounded-lg hover:bg-[#b7791f] transition-colors font-medium"
+              >
+                + 上传补正材料
+              </button>
+            </div>
           </div>
         )}
 
@@ -422,8 +480,35 @@ export default function DetailPage({ id }) {
           </div>
         )}
 
+        <div className="bg-white rounded-lg border border-gray-200 p-6 mb-4">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-gray-700">附件</h3>
+            <button
+              onClick={() => setShowUploadModal(true)}
+              className="text-xs text-[#1a365d] hover:underline"
+            >
+              + 上传附件
+            </button>
+          </div>
+          {attachments.length === 0 ? (
+            <p className="text-gray-400 text-sm text-center py-4">暂无附件</p>
+          ) : (
+            <div className="space-y-2">
+              {attachments.map((att) => (
+                <div key={att.id} className="flex items-center gap-3 p-2 bg-gray-50 rounded-lg">
+                  <span className="text-lg">📎</span>
+                  <div className="flex-1">
+                    <p className="text-sm text-gray-800 font-medium">{att.name}</p>
+                    <p className="text-xs text-gray-400">{att.type} · {att.uploaded_by} · {att.uploaded_at}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {processRecords.length > 0 && (
-          <div className="bg-white rounded-lg border border-gray-200 p-6 mb-4">
+          <div className="bg-white rounded-lg border border-gray-200 p-6">
             <h3 className="text-sm font-semibold text-gray-700 mb-4">处理历史</h3>
             <div className="space-y-3">
               {processRecords.map((rec) => (
@@ -444,24 +529,88 @@ export default function DetailPage({ id }) {
             </div>
           </div>
         )}
+      </div>
 
-        {app.attachments && app.attachments.length > 0 && (
-          <div className="bg-white rounded-lg border border-gray-200 p-6">
-            <h3 className="text-sm font-semibold text-gray-700 mb-4">附件</h3>
-            <div className="space-y-2">
-              {app.attachments.map((att) => (
-                <div key={att.id} className="flex items-center gap-3 p-2 bg-gray-50 rounded-lg">
-                  <span className="text-lg">📎</span>
-                  <div className="flex-1">
-                    <p className="text-sm text-gray-800">{att.name}</p>
-                    <p className="text-xs text-gray-400">{att.type} · {att.uploaded_by} · {att.uploaded_at}</p>
-                  </div>
+      {showUploadModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4">
+            <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-gray-900">
+                {isReturned ? '上传补正材料' : '上传附件'}
+              </h3>
+              <button
+                onClick={() => setShowUploadModal(false)}
+                className="text-gray-400 hover:text-gray-600 text-xl"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {uploadErr && (
+                <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-2 text-sm text-[#e53e3e]">
+                  {uploadErr}
                 </div>
-              ))}
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">附件名称 *</label>
+                <input
+                  type="text"
+                  value={uploadForm.name}
+                  onInput={(e) => setUploadForm({ ...uploadForm, name: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a365d]"
+                  placeholder="请输入附件名称"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">附件类型</label>
+                <select
+                  value={uploadForm.type}
+                  onChange={(e) => setUploadForm({ ...uploadForm, type: e.target.value })}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a365d]"
+                >
+                  {ATTACHMENT_TYPES.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">附件内容描述</label>
+                <textarea
+                  value={uploadForm.content}
+                  onInput={(e) => setUploadForm({ ...uploadForm, content: e.target.value })}
+                  rows={4}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1a365d]"
+                  placeholder="请输入附件内容描述或备注..."
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  onClick={() => {
+                    setShowUploadModal(false);
+                    setUploadForm({ name: '', type: '补充材料', content: '' });
+                    setUploadErr('');
+                  }}
+                  className="px-4 py-2 border border-gray-300 text-gray-700 text-sm rounded-lg hover:bg-gray-50 transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={handleUpload}
+                  disabled={uploadLoading}
+                  className="px-4 py-2 bg-[#1a365d] text-white text-sm rounded-lg hover:bg-[#2a4a7f] transition-colors disabled:opacity-50"
+                >
+                  {uploadLoading ? '上传中...' : '确认上传'}
+                </button>
+              </div>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

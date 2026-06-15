@@ -5,6 +5,7 @@ import AlertBar from '../components/AlertBar';
 import ApplicationList from '../components/ApplicationList';
 import EvidenceSidebar from '../components/EvidenceSidebar';
 import BatchResultModal from '../components/BatchResultModal';
+import CreateApplicationModal from '../components/CreateApplicationModal';
 import LoginForm from '../components/LoginForm';
 
 export default function HomePage() {
@@ -45,6 +46,7 @@ export default function HomePage() {
         </div>
       </main>
       {batchResults && <BatchResultModal />}
+      <CreateApplicationModal />
     </div>
   );
 }

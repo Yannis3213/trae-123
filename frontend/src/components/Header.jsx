@@ -1,3 +1,4 @@
+import { useState } from 'preact/hooks';
 import useStore from '../store';
 
 const ROLES = [
@@ -7,9 +8,21 @@ const ROLES = [
 ];
 
 export default function Header() {
-  const { currentUser, logout, switchRole } = useStore();
+  const { currentUser, logout, loginByRole } = useStore();
+  const [loadingRole, setLoadingRole] = useState('');
 
   const currentRole = currentUser?.role || 'manager';
+
+  const handleSwitchRole = async (roleKey) => {
+    if (roleKey === currentRole) return;
+    setLoadingRole(roleKey);
+    try {
+      await loginByRole(roleKey);
+    } catch (e) {
+      console.error('切换角色失败:', e);
+    }
+    setLoadingRole('');
+  };
 
   return (
     <header className="bg-[#1a365d] text-white px-6 py-3 flex items-center justify-between shadow-lg">
@@ -21,14 +34,15 @@ export default function Header() {
           {ROLES.map((role) => (
             <button
               key={role.key}
-              onClick={() => switchRole(role.key)}
-              className={`px-4 py-1.5 rounded-t-lg text-sm font-medium transition-colors ${
+              onClick={() => handleSwitchRole(role.key)}
+              disabled={loadingRole === role.key}
+              className={`px-4 py-1.5 rounded-t-lg text-sm font-medium transition-colors disabled:opacity-50 ${
                 currentRole === role.key
                   ? 'bg-white text-[#1a365d]'
                   : 'bg-[#2a4a7f] text-gray-300 hover:bg-[#3a5a8f] hover:text-white'
               }`}
             >
-              {role.label}
+              {loadingRole === role.key ? '切换中...' : role.label}
             </button>
           ))}
         </nav>

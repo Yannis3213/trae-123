@@ -85,3 +85,26 @@ export async function getStats() {
 export async function getAlerts() {
   return request('/alerts');
 }
+
+export async function uploadAttachment(appId, data) {
+  return request(`/applications/${appId}/attachments`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getAttachments(appId) {
+  return request(`/applications/${appId}/attachments`);
+}
+
+const ACCOUNT_MAP = {
+  manager: { username: 'manager01', password: '123456' },
+  supervisor: { username: 'supervisor01', password: '123456' },
+  president: { username: 'president01', password: '123456' },
+};
+
+export async function loginByRole(role) {
+  const account = ACCOUNT_MAP[role];
+  if (!account) throw new Error('无效的角色');
+  return login(account.username, account.password);
+}

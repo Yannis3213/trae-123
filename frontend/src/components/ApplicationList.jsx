@@ -30,7 +30,7 @@ function getAlertBadge(alertType) {
 }
 
 export default function ApplicationList() {
-  const { applications, filters, setFilter, batchUpdate, fetchApplications, currentUser } = useStore();
+  const { applications, filters, setFilter, batchUpdate, fetchApplications, currentUser, setShowCreateModal } = useStore();
   const [selected, setSelected] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -92,6 +92,14 @@ export default function ApplicationList() {
               </option>
             ))}
           </select>
+          {role === 'manager' && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="px-3 py-1.5 bg-[#d69e2e] text-white text-sm rounded-lg hover:bg-[#b7791f] transition-colors font-medium"
+            >
+              + 新建进件
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {selected.length > 0 && batchAction && (
