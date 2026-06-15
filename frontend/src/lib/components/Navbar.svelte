@@ -36,7 +36,7 @@
       </svg>
     </button>
     <h1 class="text-xl font-bold text-gray-800">
-      <span class="text-primary-600">保险代理公司</span>
+      <span class="text-blue-600">保险代理公司</span>
       <span class="text-gray-600">-</span>
       月底集中处理理赔案件系统
     </h1>
@@ -46,7 +46,7 @@
     <div class="relative">
       <button
         on:click={() => { showRoleMenu = !showRoleMenu; showUserMenu = false; }}
-        class="flex items-center gap-2 px-4 py-2 bg-primary-50 text-primary-700 rounded-lg hover:bg-primary-100 transition-colors"
+        class="flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-colors"
       >
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
@@ -66,7 +66,7 @@
             <button
               on:click={() => switchRole(role.value)}
               class="w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors {
-                $userStore?.role === role.value ? 'bg-primary-50 text-primary-700' : 'text-gray-700'
+                $userStore?.role === role.value ? 'bg-blue-50 text-blue-700' : 'text-gray-700'
               }"
             >
               <div class="font-medium">{role.label}</div>
@@ -82,7 +82,7 @@
         on:click={() => { showUserMenu = !showUserMenu; showRoleMenu = false; }}
         class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-gray-100 transition-colors"
       >
-        <div class="w-9 h-9 rounded-full bg-primary-500 text-white flex items-center justify-center font-medium">
+        <div class="w-9 h-9 rounded-full bg-blue-500 text-white flex items-center justify-center font-medium">
           {$userStore?.name?.charAt(0) || '用'}
         </div>
         <div class="text-left">

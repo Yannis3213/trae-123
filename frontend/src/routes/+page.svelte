@@ -102,7 +102,7 @@
   <div class="bg-white rounded-xl shadow-sm border border-gray-100">
     <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
       <h3 class="font-semibold text-gray-800">最近案件</h3>
-      <a href="/registration" class="text-sm text-primary-600 hover:text-primary-700">查看全部 →</a>
+      <a href="/registration" class="text-sm text-blue-600 hover:text-blue-700">查看全部 →</a>
     </div>
     <div class="overflow-x-auto">
       <table class="w-full">
@@ -119,7 +119,7 @@
         <tbody>
           {#each recentCases as caseItem}
             <tr class="border-b border-gray-50 hover:bg-gray-50">
-              <td class="px-6 py-4 text-sm font-medium text-primary-600">{caseItem.caseNo}</td>
+              <td class="px-6 py-4 text-sm font-medium text-blue-600">{caseItem.caseNo}</td>
               <td class="px-6 py-4 text-sm text-gray-700">{caseItem.customerName}</td>
               <td class="px-6 py-4 text-sm text-gray-600">{caseItem.insuranceType}</td>
               <td class="px-6 py-4 text-sm text-gray-700 font-medium">¥{caseItem.claimAmount.toLocaleString()}</td>

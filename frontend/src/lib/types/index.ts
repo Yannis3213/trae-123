@@ -2,100 +2,168 @@ export type Role = 'REGISTRAR' | 'AUDITOR' | 'REVIEWER';
 
 export type ClaimStatus = 'PENDING_SUPPLEMENT' | 'UNDER_REVIEW' | 'COMPLETED' | 'RETURNED';
 
-export type Priority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+export type Priority = 'low' | 'medium' | 'high';
 
 export type WarningLevel = 'NORMAL' | 'APPROACHING' | 'OVERDUE';
 
+export type EvidenceType = 'report' | 'supplement' | 'payout';
+
 export interface User {
-  id: string;
+  id: number;
+  username: string;
   name: string;
   role: Role;
-  avatar?: string;
+  createdAt?: string;
+}
+
+export interface Attachment {
+  id: number;
+  caseId: number;
+  fileName: string;
+  fileType?: string;
+  fileSize?: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  evidenceType: EvidenceType;
+}
+
+export interface AttachmentInput {
+  fileName: string;
+  fileType?: string;
+  fileSize?: number;
 }
 
 export interface ProcessRecord {
-  id: string;
-  action: string;
+  id: number;
+  caseId: number;
   operator: string;
+  operatorRole: string;
+  action: string;
+  fromStatus?: ClaimStatus;
+  toStatus?: ClaimStatus;
   remark?: string;
   createdAt: string;
+  version?: number;
 }
 
 export interface ExceptionReason {
-  id: string;
+  id: number;
+  caseId: number;
+  type: string;
   reason: string;
-  level: string;
+  operator: string;
+  createdAt: string;
+}
+
+export interface AuditNote {
+  id: number;
+  caseId: number;
+  operator: string;
+  note: string;
   createdAt: string;
 }
 
 export interface ClaimCase {
-  id: string;
+  id: number;
   caseNo: string;
-  title?: string;
+  title: string;
   customerName: string;
   insuranceType: string;
   claimAmount: number;
-  reportTime: string;
-  reportContent: string;
+  reportTime?: string;
+  reportContent?: string;
   status: ClaimStatus;
   priority: Priority;
-  deadline: string;
+  deadline?: string;
+  currentHandler?: string;
   registrar: string;
   auditor?: string;
   reviewer?: string;
-  supplementNote?: string;
-  supplementAttachment?: string;
+  supplementNotes?: string;
   payoutAmount?: number;
   payoutTime?: string;
-  reviewNote?: string;
-  version?: number;
-  attachments?: string[];
-  processRecords?: ProcessRecord[];
-  auditNotes?: string[];
-  exceptionReasons?: ExceptionReason[];
+  version: number;
+  attachments: Attachment[];
+  processRecords: ProcessRecord[];
+  auditNotes: AuditNote[];
+  exceptionReasons: ExceptionReason[];
   createdAt: string;
   updatedAt: string;
 }
 
 export interface CreateCaseRequest {
+  title: string;
   customerName: string;
   insuranceType: string;
   claimAmount: number;
-  reportContent: string;
   priority: Priority;
-  deadline: string;
-}
-
-export interface UpdateCaseRequest {
-  customerName?: string;
-  insuranceType?: string;
-  claimAmount?: number;
-  reportContent?: string;
-  priority?: Priority;
   deadline?: string;
-  supplementNote?: string;
-  supplementAttachment?: string;
+  reportContent?: string;
+  reportAttachments?: AttachmentInput[];
 }
 
-export interface AuditRequest {
-  passed: boolean;
-  note?: string;
+export interface SupplementCaseRequest {
+  supplementNotes?: string;
+  supplementAttachments?: AttachmentInput[];
+  version: number;
+}
+
+export interface AuditCaseRequest {
+  action: 'approve' | 'return';
+  version: number;
+  remark?: string;
+  payoutAmount?: number;
+  payoutAttachments?: AttachmentInput[];
+}
+
+export interface ReviewCaseRequest {
+  action: 'archive' | 'return';
+  version: number;
+  remark?: string;
+  payoutAmount?: number;
+}
+
+export interface BatchProcessRequest {
+  caseIds: number[];
+  action: string;
+  remark?: string;
   payoutAmount?: number;
 }
 
 export interface BatchResult {
-  id: string;
+  id: number;
   caseNo: string;
   success: boolean;
   message: string;
 }
 
 export interface CaseFilter {
-  registrar?: string;
-  priority?: Priority;
   status?: ClaimStatus;
+  priority?: Priority;
+  handler?: string;
   deadlineFrom?: string;
   deadlineTo?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface ClaimStats {
+  total: number;
+  pendingSupplement: number;
+  underReview: number;
+  completed: number;
+  returned: number;
+  highPriority: number;
+}
+
+export interface WarningQueue {
+  normal: ClaimCase[];
+  approaching: ClaimCase[];
+  overdue: ClaimCase[];
+}
+
+export interface BatchProcessResponse {
+  successCount: number;
+  failedCount: number;
+  results: BatchResult[];
 }

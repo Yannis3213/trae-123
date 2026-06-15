@@ -30,6 +30,12 @@ class ApiResponse(BaseModel):
     data: Optional[dict] = None
 
 
+class AttachmentInput(BaseModel):
+    file_name: str
+    file_type: Optional[str] = None
+    file_size: Optional[int] = 0
+
+
 class AttachmentSchema(BaseModel):
     id: int
     case_id: int
@@ -121,10 +127,13 @@ class ClaimCaseCreate(BaseModel):
     claim_amount: float = Field(..., gt=0)
     priority: str = "medium"
     deadline: Optional[datetime] = None
+    report_content: Optional[str] = None
+    report_attachments: Optional[List[AttachmentInput]] = None
 
 
 class ClaimCaseSupplement(BaseModel):
     supplement_notes: Optional[str] = None
+    supplement_attachments: Optional[List[AttachmentInput]] = None
     version: int
 
 
@@ -133,6 +142,7 @@ class ClaimCaseAudit(BaseModel):
     version: int
     remark: Optional[str] = None
     payout_amount: Optional[float] = None
+    payout_attachments: Optional[List[AttachmentInput]] = None
 
 
 class ClaimCaseReview(BaseModel):
@@ -147,6 +157,13 @@ class BatchProcessRequest(BaseModel):
     action: str
     remark: Optional[str] = None
     payout_amount: Optional[float] = None
+
+
+class BatchResultItem(BaseModel):
+    id: int
+    case_no: str
+    success: bool
+    message: str
 
 
 class AuditNoteCreate(BaseModel):

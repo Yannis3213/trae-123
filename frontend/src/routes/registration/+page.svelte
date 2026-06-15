@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { caseApi } from '$lib/api/cases';
-  import type { ClaimCase, Priority, ClaimStatus } from '$lib/types';
+  import type { ClaimCase, Priority, ClaimStatus, CaseFilter } from '$lib/types';
   import { statusLabels, statusColors, priorityLabels, priorityColors } from '$lib/store/user';
   import { formatDate, formatCurrency, getWarningLevel } from '$lib/utils/format';
   import NewCaseForm from '$lib/components/NewCaseForm.svelte';
@@ -11,7 +11,7 @@
   let showNewModal = false;
 
   let filters = {
-    registrar: '',
+    handler: '',
     priority: '' as Priority | '',
     status: '' as ClaimStatus | '',
     deadlineFrom: '',
@@ -21,8 +21,8 @@
   async function loadCases() {
     loading = true;
     try {
-      const params: Record<string, string | undefined> = {};
-      if (filters.registrar) params.registrar = filters.registrar;
+      const params: CaseFilter = {};
+      if (filters.handler) params.handler = filters.handler;
       if (filters.priority) params.priority = filters.priority;
       if (filters.status) params.status = filters.status;
       if (filters.deadlineFrom) params.deadlineFrom = filters.deadlineFrom;
@@ -39,12 +39,17 @@
 
   function resetFilters() {
     filters = {
-      registrar: '',
+      handler: '',
       priority: '',
       status: '',
       deadlineFrom: '',
       deadlineTo: ''
     };
+    loadCases();
+  }
+
+  function onCreated() {
+    showNewModal = false;
     loadCases();
   }
 
@@ -61,8 +66,7 @@
     </div>
     <button
       on:click={() => showNewModal = true}
-      class="px-4 py-2.5 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 transition-colors flex items-center gap-2"
-    >
+      class="px-4 py-2.5 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center gap-2">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
       </svg>
@@ -76,10 +80,10 @@
         <label class="block text-sm font-medium text-gray-700 mb-1.5">责任人</label>
         <input
           type="text"
-          bind:value={filters.registrar}
+          bind:value={filters.handler}
           on:change={loadCases}
-          placeholder="输入责任人姓名"
-          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"
+          placeholder="输入责任人用户名"
+          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
         />
       </div>
       <div>
@@ -87,13 +91,11 @@
         <select
           bind:value={filters.priority}
           on:change={loadCases}
-          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"
-        >
+          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm">
           <option value="">全部</option>
-          <option value="LOW">低</option>
-          <option value="MEDIUM">中</option>
-          <option value="HIGH">高</option>
-          <option value="URGENT">紧急</option>
+          <option value="low">低</option>
+          <option value="medium">中</option>
+          <option value="high">高</option>
         </select>
       </div>
       <div>
@@ -101,8 +103,7 @@
         <select
           bind:value={filters.status}
           on:change={loadCases}
-          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"
-        >
+          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm">
           <option value="">全部</option>
           <option value="PENDING_SUPPLEMENT">待补正</option>
           <option value="UNDER_REVIEW">复核中</option>
@@ -116,7 +117,7 @@
           type="date"
           bind:value={filters.deadlineFrom}
           on:change={loadCases}
-          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"
+          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
         />
       </div>
       <div>
@@ -125,15 +126,13 @@
           type="date"
           bind:value={filters.deadlineTo}
           on:change={loadCases}
-          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"
+          class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
         />
       </div>
     </div>
     <div class="mt-4 flex justify-end">
-      <button
-        on:click={resetFilters}
-        class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg text-sm transition-colors"
-      >
+      <button on:click={resetFilters}
+        class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg text-sm transition-colors">
         重置筛选
       </button>
     </div>
@@ -155,12 +154,13 @@
           <thead class="bg-gray-50">
             <tr class="text-left text-sm text-gray-600">
               <th class="px-6 py-3 font-medium">案件编号</th>
-              <th class="px-6 py-3 font-medium">客户姓名</th>
+              <th class="px-6 py-3 font-medium">标题</th>
+              <th class="px-6 py-3 font-medium">客户</th>
               <th class="px-6 py-3 font-medium">险种</th>
               <th class="px-6 py-3 font-medium">报案金额</th>
               <th class="px-6 py-3 font-medium">优先级</th>
               <th class="px-6 py-3 font-medium">状态</th>
-              <th class="px-6 py-3 font-medium">责任人</th>
+              <th class="px-6 py-3 font-medium">登记员</th>
               <th class="px-6 py-3 font-medium">截止时间</th>
               <th class="px-6 py-3 font-medium">操作</th>
             </tr>
@@ -169,8 +169,9 @@
             {#each cases as caseItem}
               <tr class="hover:bg-gray-50 transition-colors">
                 <td class="px-6 py-4">
-                  <span class="text-sm font-medium text-primary-600">{caseItem.caseNo}</span>
+                  <span class="text-sm font-medium text-blue-600">{caseItem.caseNo}</span>
                 </td>
+                <td class="px-6 py-4 text-sm text-gray-800">{caseItem.title}</td>
                 <td class="px-6 py-4 text-sm text-gray-700">{caseItem.customerName}</td>
                 <td class="px-6 py-4 text-sm text-gray-600">{caseItem.insuranceType}</td>
                 <td class="px-6 py-4 text-sm text-gray-700 font-medium">{formatCurrency(caseItem.claimAmount)}</td>
@@ -195,12 +196,8 @@
                   </div>
                 </td>
                 <td class="px-6 py-4">
-                  <a
-                    href={`/registration/${caseItem.id}`}
-                    class="text-sm text-primary-600 hover:text-primary-700 font-medium"
-                  >
-                    查看
-                  </a>
+                  <a href={`/registration/${caseItem.id}`}
+                    class="text-sm text-blue-600 hover:text-blue-700 font-medium">查看</a>
                 </td>
               </tr>
             {/each}
@@ -213,7 +210,7 @@
 
 {#if showNewModal}
   <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden">
+    <div class="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden">
       <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
         <h3 class="text-lg font-semibold text-gray-800">新建理赔案件</h3>
         <button on:click={() => showNewModal = false} class="text-gray-400 hover:text-gray-600">
@@ -222,16 +219,9 @@
           </svg>
         </button>
       </div>
-      <div class="p-6 overflow-y-auto max-h-[calc(90vh-130px)]">
-        <NewCaseForm
-          on:created={() => {
-            showNewModal = false;
-            loadCases();
-          }}
-          on:cancel={() => showNewModal = false}
-        />
+      <div class="p-6 overflow-y-auto max-h-[calc(90vh-80px)]">
+        <NewCaseForm onSuccess={onCreated} />
       </div>
     </div>
   </div>
 {/if}
-

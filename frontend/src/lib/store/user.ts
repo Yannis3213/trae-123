@@ -101,15 +101,21 @@ export const statusColors: Record<string, string> = {
 };
 
 export const priorityLabels: Record<string, string> = {
-  LOW: '低',
-  MEDIUM: '中',
-  HIGH: '高',
-  URGENT: '紧急'
+  low: '低',
+  medium: '中',
+  high: '高',
+  urgent: '紧急'
 };
 
 export const priorityColors: Record<string, string> = {
-  LOW: 'bg-gray-100 text-gray-800',
-  MEDIUM: 'bg-blue-100 text-blue-800',
-  HIGH: 'bg-orange-100 text-orange-800',
-  URGENT: 'bg-red-100 text-red-800'
+  low: 'bg-gray-100 text-gray-800',
+  medium: 'bg-blue-100 text-blue-800',
+  high: 'bg-orange-100 text-orange-800',
+  urgent: 'bg-red-100 text-red-800'
+};
+
+export const evidenceTypeLabels: Record<string, string> = {
+  report: '报案材料',
+  supplement: '补正附件',
+  payout: '赔付材料'
 };
