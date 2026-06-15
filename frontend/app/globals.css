@@ -1,0 +1,132 @@
+* {
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+}
+
+html,
+body {
+  max-width: 100vw;
+  overflow-x: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, 'Noto Sans', sans-serif;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.login-container {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.login-card {
+  width: 420px;
+  padding: 40px;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.15);
+}
+
+.login-title {
+  text-align: center;
+  margin-bottom: 8px;
+  font-size: 24px;
+  font-weight: 600;
+  color: #1a1a2e;
+}
+
+.login-subtitle {
+  text-align: center;
+  margin-bottom: 32px;
+  font-size: 14px;
+  color: #666;
+}
+
+.layout {
+  min-height: 100vh;
+}
+
+.layout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  height: 64px;
+}
+
+.layout-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #1a1a2e;
+  margin: 0;
+}
+
+.layout-content {
+  padding: 24px;
+  background: #f0f2f5;
+  min-height: calc(100vh - 64px);
+}
+
+.user-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.warning-normal {
+  color: #52c41a;
+}
+
+.warning-approaching {
+  color: #fa8c16;
+}
+
+.warning-overdue {
+  color: #ff4d4f;
+  font-weight: 600;
+}
+
+.evidence-missing {
+  color: #ff4d4f;
+}
+
+.evidence-complete {
+  color: #52c41a;
+}
+
+.record-timeline .ant-timeline-item-content {
+  padding-bottom: 16px;
+}
+
+.stage-card {
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid #e8e8e8;
+  margin-bottom: 12px;
+}
+
+.stage-card.active {
+  border-color: #1890ff;
+  background: #e6f7ff;
+}
+
+.stage-card.completed {
+  border-color: #52c41a;
+  background: #f6ffed;
+}
+
+.batch-result-success {
+  color: #52c41a;
+}
+
+.batch-result-failed {
+  color: #ff4d4f;
+}
