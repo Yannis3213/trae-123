@@ -62,6 +62,9 @@
         <a href="/batch" class="nav-link" class:active={$page.url.pathname === '/batch'}>
           批量结果
         </a>
+        <a href="/statistics" class="nav-link" class:active={$page.url.pathname === '/statistics'}>
+          统计视图
+        </a>
       </nav>
     </header>
     <main class="app-main">

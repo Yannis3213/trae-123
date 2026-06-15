@@ -315,6 +315,7 @@
             <th>严重程度</th>
             <th>状态</th>
             <th>当前处理人</th>
+            <th>版本</th>
             <th>截止日期</th>
             <th>操作</th>
           </tr>
@@ -343,6 +344,7 @@
                 </span>
               </td>
               <td>{defect.current_handler || '-'}</td>
+              <td><span class="version-badge">v{defect.version}</span></td>
               <td>{defect.due_date || '-'}</td>
               <td>
                 <button class="link-btn" on:click={() => goToDetail(defect.id)}>查看详情</button>
@@ -635,6 +637,15 @@
 
   .link-btn:hover {
     text-decoration: underline;
+  }
+
+  .version-badge {
+    padding: 3px 9px;
+    background: #edf2f7;
+    color: #4a5568;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 500;
   }
 
   .loading, .empty {
