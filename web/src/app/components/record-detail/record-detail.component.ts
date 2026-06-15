@@ -195,8 +195,8 @@ export class RecordDetailComponent implements OnInit {
 
   completeMaterials() {
     const r = this.detail!.record;
-    this.api.updateRecord(r.id, { version: r.version, has_all_materials: true }).subscribe({
-      next: () => this.loadDetail(),
+    this.api.completeMaterials(r.id, { version: r.version, has_all_materials: true }).subscribe({
+      next: () => { this.loadDetail(); this.refresh.emit(); },
       error: (e) => { this.actionError = e.message || '操作失败'; }
     });
   }

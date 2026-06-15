@@ -450,10 +450,11 @@ pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecord
     } else {
         (existing.status.as_str(), existing.status.as_str())
     };
+    let window_staff_id = get_first_window_staff_id(conn).unwrap_or(user.id);
 
     conn.execute(
-        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, status=?1, remark=?2, updated_at=?3 WHERE id=?4 AND version=?5",
-        rusqlite::params![new_status, remark, now, id, req.version],
+        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, status=?1, handler_id=?2, handler_role='window_staff', remark=?3, updated_at=?4 WHERE id=?5 AND version=?6",
+        rusqlite::params![new_status, window_staff_id, remark, now, id, req.version],
     ).map_err(|e| e.to_string())?;
 
     if conn.changes() == 0 {
@@ -473,6 +474,14 @@ pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecord
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![id, format!("窗口人员{}已补齐相关材料，确认材料齐全", user.display_name), user.id, user.display_name, user.role, now],
     ).map_err(|e| e.to_string())?;
+
+    if existing.status == "returned" {
+        conn.execute(
+            "INSERT INTO exception_reasons (record_id, reason, created_by, created_by_name, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![id, format!("补正完成：退回补正材料已补齐，由{}提交复核", user.display_name), user.id, user.display_name, now],
+        ).map_err(|e| e.to_string())?;
+    }
 
     get_record_by_id(conn, id)?.ok_or("Failed to retrieve updated record".into())
 }

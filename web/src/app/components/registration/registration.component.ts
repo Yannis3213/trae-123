@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../services/api.service';
 import { AuthService } from '../../services/auth.service';
+import { RefreshService } from '../../services/refresh.service';
 import { RecordDetailComponent } from '../record-detail/record-detail.component';
 import {
   MeterReadingRecord, StatsOverview, CreateRecordRequest, BatchProcessResponse
@@ -147,7 +148,7 @@ export class RegistrationComponent implements OnInit {
     due_date: '', reading_type: 'normal', remark: ''
   };
 
-  constructor(public api: ApiService, public auth: AuthService) {}
+  constructor(public api: ApiService, public auth: AuthService, private refresh: RefreshService) {}
 
   ngOnInit() { this.loadRecords(); this.loadStats(); }
 
@@ -191,7 +192,12 @@ export class RegistrationComponent implements OnInit {
 
   viewDetail(r: MeterReadingRecord) { this.detailRecord = r; }
 
-  onDetailRefresh() { this.detailRecord = null; this.loadRecords(); this.loadStats(); }
+  onDetailRefresh() {
+    this.detailRecord = null;
+    this.loadRecords();
+    this.loadStats();
+    this.refresh.triggerAll();
+  }
 
   completeMaterials(r: MeterReadingRecord) {
     this.api.completeMaterials(r.id, { version: r.version, has_all_materials: true }).subscribe({
@@ -201,7 +207,10 @@ export class RegistrationComponent implements OnInit {
         if (this.detailRecord && this.detailRecord.id === r.id) {
           this.detailRecord = updated;
         }
+        const sIdx = this.selectedIds.indexOf(r.id);
+        if (sIdx >= 0) this.selectedIds.splice(sIdx, 1);
         this.loadStats();
+        this.refresh.triggerAll();
       },
       error: (e) => { alert(e.message || '操作失败'); }
     });
@@ -215,6 +224,7 @@ export class RegistrationComponent implements OnInit {
     }).subscribe({
       next: (res) => {
         this.batchResult = res;
+        const failedIds: number[] = [];
         res.results.forEach(r => {
           if (r.success) {
             const idx = this.records.findIndex(x => x.id === r.record_id);
@@ -228,10 +238,13 @@ export class RegistrationComponent implements OnInit {
               const newStatus = rec.status === 'returned' ? 'pending_review' : rec.status;
               this.detailRecord = { ...rec, has_all_materials: true, version: rec.version + 1, status: newStatus };
             }
+          } else {
+            failedIds.push(r.record_id);
           }
         });
-        this.selectedIds = [];
+        this.selectedIds = failedIds;
         this.loadStats();
+        this.refresh.triggerAll();
       },
       error: (e) => { alert(e.message || '批量处理失败'); }
     });

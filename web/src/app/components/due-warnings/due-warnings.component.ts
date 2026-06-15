@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { Router, NavigationEnd } from '@angular/router';
 import { ApiService } from '../../services/api.service';
 import { AuthService } from '../../services/auth.service';
+import { RefreshService } from '../../services/refresh.service';
 import { RecordDetailComponent } from '../record-detail/record-detail.component';
 import { DueWarningItem } from '../../models/interfaces';
 import { filter } from 'rxjs/operators';
@@ -90,11 +91,12 @@ export class DueWarningsComponent implements OnInit {
   groups: WarningGroup[] = [];
   detailRecord: any = null;
 
-  constructor(private api: ApiService, public auth: AuthService, private router: Router) {}
+  constructor(private api: ApiService, public auth: AuthService, private router: Router, private refresh: RefreshService) {}
 
   ngOnInit() {
     this.loadWarnings();
     this.router.events.pipe(filter(e => e instanceof NavigationEnd)).subscribe(() => this.loadWarnings());
+    this.refresh.refreshWarnings$.subscribe(() => this.loadWarnings());
   }
 
   loadWarnings() {

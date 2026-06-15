@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../services/api.service';
 import { AuthService } from '../../services/auth.service';
+import { RefreshService } from '../../services/refresh.service';
 import { RecordDetailComponent } from '../record-detail/record-detail.component';
 import { MeterReadingRecord, StatsOverview, BatchProcessResponse } from '../../models/interfaces';
 
@@ -114,7 +115,7 @@ export class VerificationComponent implements OnInit {
   returnRemark = '';
   batchResult: BatchProcessResponse | null = null;
 
-  constructor(public api: ApiService, public auth: AuthService) {}
+  constructor(public api: ApiService, public auth: AuthService, private refresh: RefreshService) {}
 
   ngOnInit() { this.loadRecords(); this.loadStats(); }
 
@@ -139,12 +140,12 @@ export class VerificationComponent implements OnInit {
   toggleAll(event: Event) { const c = (event.target as HTMLInputElement).checked; this.selectedIds = c ? this.records.filter(r => r.has_all_materials).map(r => r.id) : []; }
 
   viewDetail(r: MeterReadingRecord) { this.detailRecord = r; }
-  onRefresh() { this.detailRecord = null; this.loadRecords(); this.loadStats(); }
+  onRefresh() { this.detailRecord = null; this.loadRecords(); this.loadStats(); this.refresh.triggerAll(); }
 
   approveRecord(r: MeterReadingRecord) {
     if (!r.has_all_materials) { alert('资料缺失，无法审核通过'); return; }
     this.api.processRecord(r.id, { action: 'approve', version: r.version }).subscribe({
-      next: () => { this.loadRecords(); this.loadStats(); },
+      next: () => { this.loadRecords(); this.loadStats(); this.refresh.triggerAll(); },
       error: (e) => { alert(e.message || '审核失败'); }
     });
   }
@@ -155,7 +156,7 @@ export class VerificationComponent implements OnInit {
     if (!this.returnRemark) { alert('请填写退回原因'); return; }
     const r = this.returningRecord!;
     this.api.returnRecord(r.id, { remark: this.returnRemark, version: r.version }).subscribe({
-      next: () => { this.returningRecord = null; this.loadRecords(); this.loadStats(); },
+      next: () => { this.returningRecord = null; this.loadRecords(); this.loadStats(); this.refresh.triggerAll(); },
       error: (e) => { alert(e.message || '退回失败'); }
     });
   }
@@ -169,6 +170,7 @@ export class VerificationComponent implements OnInit {
         this.selectedIds = keptIds;
         this.loadRecords();
         this.loadStats();
+        this.refresh.triggerAll();
       },
       error: (e) => { alert(e.message || '批量处理失败'); }
     });
