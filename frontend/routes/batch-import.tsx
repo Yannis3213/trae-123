@@ -62,7 +62,7 @@ const BatchImport: Component<PageProps> = () => {
               <label class="block text-sm font-medium text-gray-700 mb-1">离线台账编号</label>
               <input
                 type="text"
-                id="offlineLedgerRef"
+                id="offlineLedgerNo"
                 placeholder="例如: OFFLINE-LEDGER-2024-001"
                 class="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm"
               />
@@ -189,7 +189,7 @@ const BatchImport: Component<PageProps> = () => {
                 const formData = new FormData();
                 formData.append('file', selectedFile);
                 formData.append('source', document.getElementById('source').value);
-                formData.append('offline_ledger_ref', document.getElementById('offlineLedgerRef').value);
+                formData.append('offline_ledger_no', document.getElementById('offlineLedgerNo').value);
                 
                 const res = await fetch(API_BASE + '/batch/import', {
                   method: 'POST',
@@ -213,6 +213,8 @@ const BatchImport: Component<PageProps> = () => {
             
             function showImportResult(result) {
               const content = document.getElementById('importResultContent');
+              var sourceVal = document.getElementById('source').value || '-';
+              var ledgerVal = document.getElementById('offlineLedgerNo').value || '-';
               content.innerHTML = 
                 '<div class="mb-4 p-4 bg-gray-50 rounded-lg">' +
                   '<div class="grid grid-cols-3 gap-4 text-center">' +
@@ -220,7 +222,11 @@ const BatchImport: Component<PageProps> = () => {
                     '<div><p class="text-2xl font-bold text-green-600">' + result.success_count + '</p><p class="text-sm text-gray-500">成功</p></div>' +
                     '<div><p class="text-2xl font-bold text-red-600">' + result.fail_count + '</p><p class="text-sm text-gray-500">失败</p></div>' +
                   '</div>' +
-                  '<p class="text-sm text-gray-500 text-center mt-2">批次号: ' + result.batch_no + '</p>' +
+                  '<div class="grid grid-cols-3 gap-4 text-center mt-3 pt-3 border-t">' +
+                    '<div><p class="text-sm font-medium text-gray-700">' + result.batch_no + '</p><p class="text-xs text-gray-500">批次号</p></div>' +
+                    '<div><p class="text-sm font-medium text-gray-700">' + sourceVal + '</p><p class="text-xs text-gray-500">来源</p></div>' +
+                    '<div><p class="text-sm font-medium text-gray-700">' + ledgerVal + '</p><p class="text-xs text-gray-500">离线台账号</p></div>' +
+                  '</div>' +
                 '</div>' +
                 '<div class="space-y-2 max-h-60 overflow-y-auto">' +
                   result.results.map(r => 
@@ -258,16 +264,17 @@ const BatchImport: Component<PageProps> = () => {
                 }
                 
                 const res = await fetch(API_BASE + '/batch/batches', { headers: getAuthHeaders() });
-                const batches = await res.json();
+                const data = await res.json();
+                const batchesList = data.list || [];
                 
                 const container = document.getElementById('batchList');
-                if (!batches || batches.length === 0) {
+                if (batchesList.length === 0) {
                   container.innerHTML = '<div class="text-center py-8 text-gray-400">暂无历史批次</div>';
                   return;
                 }
                 
-                container.innerHTML = batches.slice(0, 10).map(batch => 
-                  '<div class="p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer" onclick="window.location.search = \'?batch=\' + encodeURIComponent(batch.batch_no)">' +
+                container.innerHTML = batchesList.slice(0, 10).map(batch => 
+                  '<div class="p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer" onclick="window.location.href = \'/batch-results?batch=\' + encodeURIComponent(\'' + batch.batch_no + '\')">' +
                     '<div class="flex items-center justify-between">' +
                       '<div>' +
                         '<p class="font-mono text-sm font-medium text-gray-800">' + batch.batch_no + '</p>' +

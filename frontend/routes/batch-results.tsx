@@ -41,34 +41,34 @@ const BatchResults: Component<PageProps> = () => {
                   renderOperationResult(data);
                 } else if (batchNo) {
                   const batchesRes = await fetch(API_BASE + '/batch/batches', { headers: getAuthHeaders() });
-                  const batches = await batchesRes.json();
-                  const batch = batches.find(b => b.batch_no === batchNo);
+                  const batchesData = await batchesRes.json();
+                  const batch = (batchesData.list || []).find(b => b.batch_no === batchNo);
                   
                   if (batch) {
-                    const claims = await fetch(API_BASE + '/batch/batches/' + batch.id + '/claims', { headers: getAuthHeaders() }).then(r => r.json());
-                    renderImportBatch(batch, claims);
+                    const claimsData = await fetch(API_BASE + '/batch/batches/' + batch.id + '/claims', { headers: getAuthHeaders() }).then(r => r.json());
+                    renderImportBatch(claimsData.batch || batch, claimsData.claims);
                   } else {
                     container.innerHTML = '<div class="text-center py-12 text-red-500">批次不存在</div>';
                   }
                 } else {
                   const batchesRes = await fetch(API_BASE + '/batch/batches', { headers: getAuthHeaders() });
-                  const batches = await batchesRes.json();
-                  renderBatchList(batches);
+                  const batchesData = await batchesRes.json();
+                  renderBatchList(batchesData.list || []);
                 }
               } catch (err) {
                 container.innerHTML = '<div class="text-center py-12 text-red-500">加载失败: ' + err.message + '</div>';
               }
             }
             
-            function renderBatchList(batches) {
+            function renderBatchList(batchesList) {
               const container = document.getElementById('resultContent');
               container.innerHTML = 
                 '<div class="grid grid-cols-2 gap-6">' +
                   '<div class="bg-white rounded-xl shadow-sm p-6">' +
                     '<h2 class="text-lg font-semibold mb-4">导入批次</h2>' +
                     '<div class="space-y-3">' +
-                      batches.map(batch => 
-                        '<div class="p-4 border rounded-lg hover:shadow-md transition-shadow cursor-pointer" onclick="window.location.search = \'?batch=\' + encodeURIComponent(batch.batch_no)">' +
+                      batchesList.map(batch => 
+                        '<div class="p-4 border rounded-lg hover:shadow-md transition-shadow cursor-pointer" onclick="window.location.search = \'?batch=\' + encodeURIComponent(\'' + batch.batch_no + '\')">' +
                           '<div class="flex items-center justify-between mb-2">' +
                             '<span class="font-mono text-sm font-medium text-blue-600">' + batch.batch_no + '</span>' +
                             '<span class="text-xs text-gray-500">' + formatDate(batch.created_at) + '</span>' +
@@ -143,11 +143,12 @@ const BatchResults: Component<PageProps> = () => {
                 '<div class="mb-6"><button onclick="window.location.search = \'\'" class="text-blue-600 hover:underline text-sm">← 返回列表</button></div>' +
                 '<div class="bg-white rounded-xl shadow-sm p-6 mb-6">' +
                   '<h2 class="text-lg font-semibold mb-4">导入批次详情</h2>' +
-                  '<div class="grid grid-cols-4 gap-4">' +
+                  '<div class="grid grid-cols-5 gap-4">' +
                     '<div class="p-4 bg-gray-50 rounded-lg"><p class="text-sm text-gray-500">批次号</p><p class="text-lg font-mono font-medium text-gray-800">' + batch.batch_no + '</p></div>' +
                     '<div class="p-4 bg-gray-50 rounded-lg"><p class="text-sm text-gray-500">文件</p><p class="text-lg font-medium text-gray-800">' + batch.filename + '</p></div>' +
                     '<div class="p-4 bg-gray-50 rounded-lg"><p class="text-sm text-gray-500">导入人</p><p class="text-lg font-medium text-gray-800">' + (batch.imported_by_name || '-') + '</p></div>' +
                     '<div class="p-4 bg-gray-50 rounded-lg"><p class="text-sm text-gray-500">来源</p><p class="text-lg font-medium text-gray-800">' + (batch.source || '-') + '</p></div>' +
+                    '<div class="p-4 bg-gray-50 rounded-lg"><p class="text-sm text-gray-500">离线台账号</p><p class="text-lg font-medium text-gray-800">' + (batch.offline_ledger_no || '-') + '</p></div>' +
                   '</div>' +
                   '<div class="grid grid-cols-3 gap-4 mt-4">' +
                     '<div class="p-4 bg-blue-50 rounded-lg text-center"><p class="text-2xl font-bold text-blue-600">' + batch.total_count + '</p><p class="text-sm text-gray-500">总计</p></div>' +
@@ -162,21 +163,30 @@ const BatchResults: Component<PageProps> = () => {
                     '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">企业名称</th>' +
                     '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">政策类型</th>' +
                     '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">金额</th>' +
+                    '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">离线台账号</th>' +
+                    '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">来源</th>' +
+                    '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">数据差异</th>' +
                     '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">状态</th>' +
-                    '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">处理人</th>' +
                     '<th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">操作</th>' +
                   '</tr></thead><tbody class="divide-y divide-gray-100">' +
-                    claims.map(claim => 
-                      '<tr class="hover:bg-gray-50">' +
+                    claims.map(claim => {
+                      var diffDisplay = '-';
+                      if (claim.data_diff) {
+                        try { diffDisplay = JSON.parse(claim.data_diff).map(function(d) { return d.field + ': ' + d.old + '→' + d.new; }).join('; '); }
+                        catch(e) { diffDisplay = claim.data_diff; }
+                      }
+                      return '<tr class="hover:bg-gray-50">' +
                         '<td class="px-4 py-3 font-mono text-sm text-blue-600">' + claim.claim_no + '</td>' +
                         '<td class="px-4 py-3 text-sm text-gray-800">' + claim.company_name + '</td>' +
                         '<td class="px-4 py-3 text-sm text-gray-600">' + claim.policy_type + '</td>' +
                         '<td class="px-4 py-3 text-sm font-medium text-gray-800">' + formatCurrency(claim.claim_amount) + '</td>' +
+                        '<td class="px-4 py-3 text-sm text-gray-600">' + (claim.offline_ledger_no || '-') + '</td>' +
+                        '<td class="px-4 py-3 text-sm text-gray-600">' + (claim.source || '-') + '</td>' +
+                        '<td class="px-4 py-3 text-sm text-orange-600">' + diffDisplay + '</td>' +
                         '<td class="px-4 py-3"><span class="px-2 py-1 rounded-full text-xs font-medium ' + getStatusClass(claim.status) + '">' + claim.status + '</span></td>' +
-                        '<td class="px-4 py-3 text-sm text-gray-600">' + (claim.handler_name || '-') + '</td>' +
                         '<td class="px-4 py-3"><a href="/claim/' + claim.id + '" class="text-blue-600 hover:underline text-sm">查看详情 →</a></td>' +
-                      '</tr>'
-                    ).join('') +
+                      '</tr>';
+                    }).join('') +
                   '</tbody></table>' +
                 '</div>';
             }

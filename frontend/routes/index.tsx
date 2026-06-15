@@ -277,12 +277,12 @@ const Index: Component<PageProps> = () => {
             
             function renderStats(stats) {
               const cards = [
-                { label: '全部', value: stats?.[0]?.count || 0, color: 'bg-gray-500' },
-                { label: '待分派', value: stats?.[1]?.count || 0, color: 'bg-yellow-500' },
-                { label: '已转办', value: stats?.[2]?.count || 0, color: 'bg-blue-500' },
-                { label: '已回访', value: stats?.[3]?.count || 0, color: 'bg-green-500' },
-                { label: '退回补正', value: stats?.[4]?.count || 0, color: 'bg-red-500' },
-                { label: '异常单据', value: stats?.[5]?.count || 0, color: 'bg-orange-500' },
+                { label: '全部', value: stats?.total || 0, color: 'bg-gray-500' },
+                { label: '待分派', value: stats?.待分派 || 0, color: 'bg-yellow-500' },
+                { label: '已转办', value: stats?.已转办 || 0, color: 'bg-blue-500' },
+                { label: '已回访', value: stats?.已回访 || 0, color: 'bg-green-500' },
+                { label: '退回补正', value: stats?.退回补正 || 0, color: 'bg-red-500' },
+                { label: '异常单据', value: stats?.异常 || 0, color: 'bg-orange-500' },
               ];
               
               const container = document.getElementById('statsCards');

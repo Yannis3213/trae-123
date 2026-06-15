@@ -82,16 +82,24 @@ app.get('/statistics', allRoles, async (c) => {
   const db = getDb();
 
   const stats = db.prepare(`
-    SELECT status, COUNT(*) as count FROM policy_claims GROUP BY status
-  `).all();
+    SELECT
+      COUNT(*) as total,
+      SUM(CASE WHEN status = '待分派' THEN 1 ELSE 0 END) as '待分派',
+      SUM(CASE WHEN status = '已转办' THEN 1 ELSE 0 END) as '已转办',
+      SUM(CASE WHEN status = '已回访' THEN 1 ELSE 0 END) as '已回访',
+      SUM(CASE WHEN status = '退回补正' THEN 1 ELSE 0 END) as '退回补正',
+      SUM(CASE WHEN exception_reason IS NOT NULL AND exception_reason != '' THEN 1 ELSE 0 END) as '异常',
+      SUM(CASE WHEN is_overdue = 1 THEN 1 ELSE 0 END) as '逾期'
+    FROM policy_claims
+  `).get();
 
-  const moduleStats = db.prepare(`
+  const byModule = db.prepare(`
     SELECT current_module, status, COUNT(*) as count
     FROM policy_claims
     GROUP BY current_module, status
   `).all();
 
-  const exceptionStats = db.prepare(`
+  const exceptions = db.prepare(`
     SELECT exception_type, COUNT(*) as total,
            SUM(CASE WHEN resolved = 0 THEN 1 ELSE 0 END) as unresolved
     FROM exception_records
@@ -99,9 +107,9 @@ app.get('/statistics', allRoles, async (c) => {
   `).all();
 
   return c.json({
-    byStatus: stats,
-    byModule: moduleStats,
-    exceptions: exceptionStats
+    stats,
+    byModule,
+    exceptions
   });
 });
 

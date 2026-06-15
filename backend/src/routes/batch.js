@@ -63,6 +63,10 @@ app.post('/import', specialistOnly, async (c) => {
           throw new Error(`第${rowNum}行: 缺少必填字段`);
         }
 
+        if (row.overwrite === true) {
+          throw new Error(`第${rowNum}行: 覆盖请求被拦截，不允许覆盖已有数据`);
+        }
+
         if (offline_ledger_no) {
           const existing = db.prepare('SELECT id FROM policy_claims WHERE offline_ledger_no = ?').get(offline_ledger_no);
           if (existing) {
@@ -87,6 +91,10 @@ app.post('/import', specialistOnly, async (c) => {
         );
 
         const claimId = claimResult.lastInsertRowid;
+
+        if (row.data_diff && row.data_diff.offline_amount != null && Number(row.data_diff.offline_amount) !== Number(claim_amount)) {
+          addExceptionRecord(claimId, '金额冲突', `线下金额 ${row.data_diff.offline_amount} 与申报金额 ${claim_amount} 不一致`, user.id);
+        }
 
         addProcessingRecord({
           claim_id: claimId,
@@ -338,27 +346,25 @@ app.post('/process', allRoles, async (c) => {
         }
       }
 
-      if (newStatus !== claim.status || newModule !== claim.current_module) {
-        addProcessingRecord({
-          claim_id: claim.id,
-          module: claim.current_module,
-          handler_id: user.id,
-          handler_name: user.name,
-          handler_role: user.role,
-          action: actionName,
-          from_status: claim.status,
-          to_status: newStatus,
-          opinion: opinion || null,
-          remark: remark || null,
-          correction_reason: correction_reason || null,
-          return_reason: return_reason || null,
-          has_evidence: hasAllEvidence ? 1 : 0,
-          evidence_missing: currentMissing,
-          version: claim.version
-        });
+      addProcessingRecord({
+        claim_id: claim.id,
+        module: claim.current_module,
+        handler_id: user.id,
+        handler_name: user.name,
+        handler_role: user.role,
+        action: actionName,
+        from_status: claim.status,
+        to_status: newStatus,
+        opinion: opinion || null,
+        remark: remark || null,
+        correction_reason: correction_reason || null,
+        return_reason: return_reason || null,
+        has_evidence: hasAllEvidence ? 1 : 0,
+        evidence_missing: currentMissing,
+        version: claim.version
+      });
 
-        logAudit(claim.id, user, actionName, claim.current_module, claim.status, newStatus, batchOperationId);
-      }
+      logAudit(claim.id, user, actionName, claim.current_module, claim.status, newStatus, batchOperationId);
 
       updateClaimStatus(
         claim.id, newStatus, newModule, newHandler,
