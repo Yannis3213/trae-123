@@ -188,7 +188,6 @@ type BatchFormItem struct {
 type BatchRequest struct {
 	Action       string          `json:"action"`
 	Forms        []BatchFormItem `json:"forms"`
-	FormIDs      []int64         `json:"form_ids"`
 	Opinion      string          `json:"opinion"`
 	ReturnReason string          `json:"return_reason"`
 }

@@ -15,24 +15,24 @@ func BatchProcess(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
-	var formItems []models.BatchFormItem
-	if len(req.Forms) > 0 {
-		formItems = req.Forms
-	} else {
-		for _, id := range req.FormIDs {
-			formItems = append(formItems, models.BatchFormItem{FormID: id, Version: 0})
-		}
-	}
-
-	if len(formItems) == 0 {
+	if len(req.Forms) == 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
-			Error: "未选择见证取样单",
-			Code:  "BAD_REQUEST",
+			Error: "未选择见证取样单或缺少版本信息",
+			Code:  ErrCodeBadRequest,
 		})
+	}
+
+	for _, item := range req.Forms {
+		if item.Version <= 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
+				Error: fmt.Sprintf("见证取样单 #%d 缺少版本信息", item.FormID),
+				Code:  ErrCodeBadRequest,
+			})
+		}
 	}
 
 	userID := c.Locals("userID").(int64)
@@ -43,7 +43,7 @@ func BatchProcess(c *fiber.Ctx) error {
 	successCount := 0
 	failCount := 0
 
-	for _, item := range formItems {
+	for _, item := range req.Forms {
 		result := processSingleForm(item.FormID, item.Version, req.Action, userID, userRole, userName, req.Opinion, req.ReturnReason)
 		results = append(results, result)
 		if result.Success {
@@ -55,7 +55,7 @@ func BatchProcess(c *fiber.Ctx) error {
 
 	return c.JSON(models.BatchProcessResponse{
 		Results:      results,
-		Total:        len(formItems),
+		Total:        len(req.Forms),
 		SuccessCount: successCount,
 		FailCount:    failCount,
 	})
@@ -67,10 +67,9 @@ func processSingleForm(formID int64, version int, action string, userID int64, u
 	}
 
 	var form models.WitnessSamplingForm
-	var currentHandlerRole string
 	err := database.DB.QueryRow(
-		"SELECT id, form_no, status, version, deadline, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", formID,
-	).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.Deadline, &currentHandlerRole, &form.CurrentHandlerID)
+		"SELECT id, form_no, status, version, deadline, current_handler_role, current_handler_id, created_by FROM witness_sampling_forms WHERE id = ?", formID,
+	).Scan(&form.ID, &form.FormNo, &form.Status, &form.Version, &form.Deadline, &form.CurrentHandlerRole, &form.CurrentHandlerID, &form.CreatedBy)
 	if err != nil {
 		result.Reason = "见证取样单不存在"
 		return result
@@ -78,9 +77,10 @@ func processSingleForm(formID int64, version int, action string, userID int64, u
 
 	result.FormNo = form.FormNo
 
-	if version > 0 && form.Version != version {
-		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "数据版本不匹配，请刷新后重试")
-		result.Reason = "数据版本不匹配，请刷新后重试"
+	vr := validateFormAccess(form, userRole, userID, action, version)
+	if !vr.Valid {
+		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", vr.ErrMsg)
+		result.Reason = vr.ErrMsg
 		return result
 	}
 
@@ -89,12 +89,6 @@ func processSingleForm(formID int64, version int, action string, userID int64, u
 	if err == nil && deadlineTime.Before(time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())) {
 		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "逾期见证取样单需逐条处理")
 		result.Reason = "逾期见证取样单需逐条处理"
-		return result
-	}
-
-	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
-		createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", "当前处理人不是您，无法执行此操作")
-		result.Reason = "当前处理人不是您，无法执行此操作"
 		return result
 	}
 
@@ -114,56 +108,26 @@ func processSingleForm(formID int64, version int, action string, userID int64, u
 		}
 	}
 
-	var requiredRole string
-	var expectedStatus string
 	var afterStatus string
 	var nextHandlerRole string
 	var actionName string
 
 	switch action {
 	case "process":
-		requiredRole = "supervisor"
-		expectedStatus = "pending_supervisor"
 		afterStatus = "pending_reviewer"
 		nextHandlerRole = "reviewer"
 		actionName = "process"
 	case "review":
-		requiredRole = "reviewer"
-		expectedStatus = "pending_reviewer"
 		afterStatus = "archived"
 		nextHandlerRole = ""
 		actionName = "review"
 	case "return":
-		if form.Status == "pending_supervisor" {
-			requiredRole = "supervisor"
-		} else if form.Status == "pending_reviewer" {
-			requiredRole = "reviewer"
-		} else {
-			createAuditLog(formID, action, form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status))
-			result.Reason = fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status)
-			return result
-		}
-		expectedStatus = form.Status
 		afterStatus = "returned"
 		nextHandlerRole = "registrar"
 		actionName = "return"
 	default:
 		result.Reason = "无效的操作类型"
 		return result
-	}
-
-	if userRole != requiredRole {
-		createAuditLog(formID, actionName, form.Status, form.Status, userID, userName, userRole, "", "当前角色无权执行此操作")
-		result.Reason = "当前角色无权执行此操作"
-		return result
-	}
-
-	if form.Status != expectedStatus {
-		if action != "return" {
-			createAuditLog(formID, actionName, form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status))
-			result.Reason = fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status)
-			return result
-		}
 	}
 
 	beforeStatus := form.Status

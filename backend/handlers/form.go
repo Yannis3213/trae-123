@@ -13,6 +13,156 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+const (
+	ErrCodeRoleDenied      = "ROLE_DENIED"
+	ErrCodeStatusConflict  = "STATUS_CONFLICT"
+	ErrCodeVersionConflict = "VERSION_CONFLICT"
+	ErrCodeMissingEvidence = "MISSING_EVIDENCE"
+	ErrCodeOverdueBlocked  = "OVERDUE_BLOCKED"
+	ErrCodeHandlerMismatch = "HANDLER_MISMATCH"
+	ErrCodeNotFound        = "NOT_FOUND"
+	ErrCodeUnauthorized    = "UNAUTHORIZED"
+	ErrCodeBadRequest      = "BAD_REQUEST"
+	ErrCodeInternalError   = "INTERNAL_ERROR"
+)
+
+const (
+	ActionView    = "view"
+	ActionEdit    = "edit"
+	ActionSubmit  = "submit"
+	ActionProcess = "process"
+	ActionReview  = "review"
+	ActionReturn  = "return"
+)
+
+type FormValidationResult struct {
+	Valid   bool
+	ErrMsg  string
+	ErrCode string
+}
+
+func validateFormAccess(form models.WitnessSamplingForm, userRole string, userID int64, action string, requestVersion int) FormValidationResult {
+	if action != ActionView {
+		if form.Status != "archived" && form.CurrentHandlerID != userID {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前处理人不是您，无法执行此操作",
+				ErrCode: ErrCodeHandlerMismatch,
+			}
+		}
+	}
+
+	switch action {
+	case ActionView:
+		if form.Status != "archived" && form.CurrentHandlerRole != userRole {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "您不是当前处理人，无权查看此表单",
+				ErrCode: ErrCodeHandlerMismatch,
+			}
+		}
+		if form.Status != "archived" && form.CurrentHandlerID != userID {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "您不是当前处理人，无权查看此表单",
+				ErrCode: ErrCodeHandlerMismatch,
+			}
+		}
+	case ActionEdit:
+		if userRole != "registrar" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前角色无权编辑此表单",
+				ErrCode: ErrCodeRoleDenied,
+			}
+		}
+		if form.Status != "draft" && form.Status != "returned" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前状态不允许编辑",
+				ErrCode: ErrCodeStatusConflict,
+			}
+		}
+	case ActionSubmit:
+		if userRole != "registrar" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前角色无权提交此表单",
+				ErrCode: ErrCodeRoleDenied,
+			}
+		}
+		if form.Status != "draft" && form.Status != "returned" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前状态不允许提交",
+				ErrCode: ErrCodeStatusConflict,
+			}
+		}
+	case ActionProcess:
+		if userRole != "supervisor" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前角色无权办理此表单",
+				ErrCode: ErrCodeRoleDenied,
+			}
+		}
+		if form.Status != "pending_supervisor" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前状态不允许办理",
+				ErrCode: ErrCodeStatusConflict,
+			}
+		}
+	case ActionReview:
+		if userRole != "reviewer" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前角色无权复核此表单",
+				ErrCode: ErrCodeRoleDenied,
+			}
+		}
+		if form.Status != "pending_reviewer" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前状态不允许复核",
+				ErrCode: ErrCodeStatusConflict,
+			}
+		}
+	case ActionReturn:
+		if userRole != "supervisor" && userRole != "reviewer" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前角色无权退回此表单",
+				ErrCode: ErrCodeRoleDenied,
+			}
+		}
+		if userRole == "supervisor" && form.Status != "pending_supervisor" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前状态不允许退回",
+				ErrCode: ErrCodeStatusConflict,
+			}
+		}
+		if userRole == "reviewer" && form.Status != "pending_reviewer" {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "当前状态不允许退回",
+				ErrCode: ErrCodeStatusConflict,
+			}
+		}
+	}
+
+	if action != ActionView && requestVersion > 0 && form.Version != requestVersion {
+		return FormValidationResult{
+			Valid:   false,
+			ErrMsg:  "数据版本不匹配，请刷新后重试",
+			ErrCode: ErrCodeVersionConflict,
+		}
+	}
+
+	return FormValidationResult{Valid: true}
+}
+
 func GetForms(c *fiber.Ctx) error {
 	statusGroup := c.Query("status_group")
 	status := c.Query("status")
@@ -202,7 +352,7 @@ func GetForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "无效的ID",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -219,7 +369,7 @@ func GetForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
-			Code:  "NOT_FOUND",
+			Code:  ErrCodeNotFound,
 		})
 	}
 
@@ -228,22 +378,12 @@ func GetForm(c *fiber.Ctx) error {
 	userRole := c.Locals("userRole").(string)
 	userID := c.Locals("userID").(int64)
 
-	if f.Status != "archived" {
-		if userRole == "supervisor" || userRole == "reviewer" {
-			if f.CurrentHandlerRole != userRole || f.CurrentHandlerID != userID {
-				return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-					Error: "您不是当前处理人，无权查看此表单",
-					Code:  "HANDLER_MISMATCH",
-				})
-			}
-		} else if userRole == "registrar" {
-			if (f.Status == "draft" || f.Status == "returned") && (f.CurrentHandlerRole != "registrar" || f.CurrentHandlerID != userID) {
-				return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-					Error: "您不是当前处理人，无权查看此表单",
-					Code:  "HANDLER_MISMATCH",
-				})
-			}
-		}
+	vr := validateFormAccess(f, userRole, userID, ActionView, 0)
+	if !vr.Valid {
+		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+			Error: vr.ErrMsg,
+			Code:  vr.ErrCode,
+		})
 	}
 
 	detail := models.FormDetail{
@@ -438,7 +578,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "无效的ID",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -446,26 +586,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
-		})
-	}
-
-	var currentStatus string
-	var currentVersion int
-	var currentHandlerRole string
-	var currentHandlerID int64
-	err = database.DB.QueryRow("SELECT status, version, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id).Scan(&currentStatus, &currentVersion, &currentHandlerRole, &currentHandlerID)
-	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
-			Error: "见证取样单不存在",
-			Code:  "NOT_FOUND",
-		})
-	}
-
-	if currentStatus != "draft" && currentStatus != "returned" {
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: "只有草稿或已退回状态的见证取样单才能编辑",
-			Code:  "STATUS_CONFLICT",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -473,19 +594,27 @@ func UpdateForm(c *fiber.Ctx) error {
 	userRole := c.Locals("userRole").(string)
 	userName := c.Locals("displayName").(string)
 
-	if userRole != "registrar" || currentHandlerRole != "registrar" || currentHandlerID != userID {
-		createAuditLog(id, "update", currentStatus, currentStatus, userID, userName, userRole, "", "当前处理人不是您，无法编辑此表单")
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "您不是当前处理人，无权编辑此表单",
-			Code:  "HANDLER_MISMATCH",
+	var form models.WitnessSamplingForm
+	err = database.DB.QueryRow(
+		"SELECT id, status, version, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerRole, &form.CurrentHandlerID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
+			Error: "见证取样单不存在",
+			Code:  ErrCodeNotFound,
 		})
 	}
 
-	if req.Version != currentVersion {
-		createAuditLog(id, "update", currentStatus, currentStatus, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: "数据已被他人修改，请刷新后重试",
-			Code:  "VERSION_CONFLICT",
+	vr := validateFormAccess(form, userRole, userID, ActionEdit, req.Version)
+	if !vr.Valid {
+		createAuditLog(id, "update", form.Status, form.Status, userID, userName, userRole, "", vr.ErrMsg)
+		status := fiber.StatusForbidden
+		if vr.ErrCode == ErrCodeStatusConflict || vr.ErrCode == ErrCodeVersionConflict {
+			status = fiber.StatusConflict
+		}
+		return c.Status(status).JSON(models.ErrorResponse{
+			Error: vr.ErrMsg,
+			Code:  vr.ErrCode,
 		})
 	}
 
@@ -493,7 +622,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "数据库事务启动失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 	defer tx.Rollback()
@@ -507,7 +636,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "更新见证取样单失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -515,7 +644,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "清理旧数据失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -523,7 +652,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "清理旧数据失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -531,7 +660,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "清理旧数据失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -543,7 +672,7 @@ func UpdateForm(c *fiber.Ctx) error {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 				Error: "保存材料见证信息失败",
-				Code:  "INTERNAL_ERROR",
+				Code:  ErrCodeInternalError,
 			})
 		}
 	}
@@ -556,7 +685,7 @@ func UpdateForm(c *fiber.Ctx) error {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 				Error: "保存送检登记信息失败",
-				Code:  "INTERNAL_ERROR",
+				Code:  ErrCodeInternalError,
 			})
 		}
 	}
@@ -569,7 +698,7 @@ func UpdateForm(c *fiber.Ctx) error {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 				Error: "保存报告回收信息失败",
-				Code:  "INTERNAL_ERROR",
+				Code:  ErrCodeInternalError,
 			})
 		}
 	}
@@ -577,7 +706,7 @@ func UpdateForm(c *fiber.Ctx) error {
 	if err = tx.Commit(); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "提交事务失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -646,7 +775,7 @@ func SubmitForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "无效的ID",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -654,7 +783,7 @@ func SubmitForm(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -664,36 +793,25 @@ func SubmitForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version, deadline FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version, &form.Deadline)
+		"SELECT id, status, version, deadline, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.Deadline, &form.CurrentHandlerRole, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
-			Code:  "NOT_FOUND",
+			Code:  ErrCodeNotFound,
 		})
 	}
 
-	if userRole != "registrar" {
-		createAuditLog(id, "submit", form.Status, form.Status, userID, userName, userRole, "", "当前角色无权执行此操作")
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "当前角色无权执行此操作",
-			Code:  "ROLE_DENIED",
-		})
-	}
-
-	if form.Status != "draft" && form.Status != "returned" {
-		createAuditLog(id, "submit", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status))
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status),
-			Code:  "STATUS_CONFLICT",
-		})
-	}
-
-	if req.Version != form.Version {
-		createAuditLog(id, "submit", form.Status, form.Status, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: "数据已被他人修改，请刷新后重试",
-			Code:  "VERSION_CONFLICT",
+	vr := validateFormAccess(form, userRole, userID, ActionSubmit, req.Version)
+	if !vr.Valid {
+		createAuditLog(id, "submit", form.Status, form.Status, userID, userName, userRole, "", vr.ErrMsg)
+		status := fiber.StatusForbidden
+		if vr.ErrCode == ErrCodeStatusConflict || vr.ErrCode == ErrCodeVersionConflict {
+			status = fiber.StatusConflict
+		}
+		return c.Status(status).JSON(models.ErrorResponse{
+			Error: vr.ErrMsg,
+			Code:  vr.ErrCode,
 		})
 	}
 
@@ -709,7 +827,7 @@ func SubmitForm(c *fiber.Ctx) error {
 		createAuditLog(id, "submit", form.Status, form.Status, userID, userName, userRole, "", msg)
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: msg,
-			Code:  "MISSING_EVIDENCE",
+			Code:  ErrCodeMissingEvidence,
 		})
 	}
 
@@ -721,7 +839,7 @@ func SubmitForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "数据库事务启动失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 	defer tx.Rollback()
@@ -733,7 +851,7 @@ func SubmitForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "更新状态失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -744,14 +862,14 @@ func SubmitForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "创建处理记录失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
 	if err = tx.Commit(); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "提交事务失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -765,7 +883,7 @@ func ProcessForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "无效的ID",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -773,7 +891,7 @@ func ProcessForm(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -783,44 +901,25 @@ func ProcessForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerID)
+		"SELECT id, status, version, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerRole, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
-			Code:  "NOT_FOUND",
+			Code:  ErrCodeNotFound,
 		})
 	}
 
-	if userRole != "supervisor" {
-		createAuditLog(id, "process", form.Status, form.Status, userID, userName, userRole, "", "当前角色无权执行此操作")
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "当前角色无权执行此操作",
-			Code:  "ROLE_DENIED",
-		})
-	}
-
-	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
-		createAuditLog(id, "process", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("当前处理人不是您，当前处理人ID: %d", form.CurrentHandlerID))
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "当前处理人不是您，无法执行此操作",
-			Code:  "HANDLER_MISMATCH",
-		})
-	}
-
-	if form.Status != "pending_supervisor" {
-		createAuditLog(id, "process", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status))
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status),
-			Code:  "STATUS_CONFLICT",
-		})
-	}
-
-	if req.Version != form.Version {
-		createAuditLog(id, "process", form.Status, form.Status, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: "数据已被他人修改，请刷新后重试",
-			Code:  "VERSION_CONFLICT",
+	vr := validateFormAccess(form, userRole, userID, ActionProcess, req.Version)
+	if !vr.Valid {
+		createAuditLog(id, "process", form.Status, form.Status, userID, userName, userRole, "", vr.ErrMsg)
+		status := fiber.StatusForbidden
+		if vr.ErrCode == ErrCodeStatusConflict || vr.ErrCode == ErrCodeVersionConflict {
+			status = fiber.StatusConflict
+		}
+		return c.Status(status).JSON(models.ErrorResponse{
+			Error: vr.ErrMsg,
+			Code:  vr.ErrCode,
 		})
 	}
 
@@ -832,7 +931,7 @@ func ProcessForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "数据库事务启动失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 	defer tx.Rollback()
@@ -844,7 +943,7 @@ func ProcessForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "更新状态失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -855,14 +954,14 @@ func ProcessForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "创建处理记录失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
 	if err = tx.Commit(); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "提交事务失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -876,7 +975,7 @@ func ReviewForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "无效的ID",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -884,7 +983,7 @@ func ReviewForm(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -894,44 +993,25 @@ func ReviewForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerID)
+		"SELECT id, status, version, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerRole, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
-			Code:  "NOT_FOUND",
+			Code:  ErrCodeNotFound,
 		})
 	}
 
-	if userRole != "reviewer" {
-		createAuditLog(id, "review", form.Status, form.Status, userID, userName, userRole, "", "当前角色无权执行此操作")
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "当前角色无权执行此操作",
-			Code:  "ROLE_DENIED",
-		})
-	}
-
-	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
-		createAuditLog(id, "review", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("当前处理人不是您，当前处理人ID: %d", form.CurrentHandlerID))
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "当前处理人不是您，无法执行此操作",
-			Code:  "HANDLER_MISMATCH",
-		})
-	}
-
-	if form.Status != "pending_reviewer" {
-		createAuditLog(id, "review", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status))
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status),
-			Code:  "STATUS_CONFLICT",
-		})
-	}
-
-	if req.Version != form.Version {
-		createAuditLog(id, "review", form.Status, form.Status, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: "数据已被他人修改，请刷新后重试",
-			Code:  "VERSION_CONFLICT",
+	vr := validateFormAccess(form, userRole, userID, ActionReview, req.Version)
+	if !vr.Valid {
+		createAuditLog(id, "review", form.Status, form.Status, userID, userName, userRole, "", vr.ErrMsg)
+		status := fiber.StatusForbidden
+		if vr.ErrCode == ErrCodeStatusConflict || vr.ErrCode == ErrCodeVersionConflict {
+			status = fiber.StatusConflict
+		}
+		return c.Status(status).JSON(models.ErrorResponse{
+			Error: vr.ErrMsg,
+			Code:  vr.ErrCode,
 		})
 	}
 
@@ -942,7 +1022,7 @@ func ReviewForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "数据库事务启动失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 	defer tx.Rollback()
@@ -954,7 +1034,7 @@ func ReviewForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "更新状态失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -965,14 +1045,14 @@ func ReviewForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "创建处理记录失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
 	if err = tx.Commit(); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "提交事务失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -986,7 +1066,7 @@ func ReturnForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "无效的ID",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -994,7 +1074,7 @@ func ReturnForm(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
 
@@ -1004,55 +1084,25 @@ func ReturnForm(c *fiber.Ctx) error {
 
 	var form models.WitnessSamplingForm
 	err = database.DB.QueryRow(
-		"SELECT id, status, version, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
-	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerID)
+		"SELECT id, status, version, current_handler_role, current_handler_id FROM witness_sampling_forms WHERE id = ?", id,
+	).Scan(&form.ID, &form.Status, &form.Version, &form.CurrentHandlerRole, &form.CurrentHandlerID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(models.ErrorResponse{
 			Error: "见证取样单不存在",
-			Code:  "NOT_FOUND",
+			Code:  ErrCodeNotFound,
 		})
 	}
 
-	if (form.Status == "pending_supervisor" && userRole != "supervisor") ||
-		(form.Status == "pending_reviewer" && userRole != "reviewer") ||
-		(form.Status != "pending_supervisor" && form.Status != "pending_reviewer") {
-		if userRole != "supervisor" && userRole != "reviewer" {
-			createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", "当前角色无权执行此操作")
-			return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-				Error: "当前角色无权执行此操作",
-				Code:  "ROLE_DENIED",
-			})
+	vr := validateFormAccess(form, userRole, userID, ActionReturn, req.Version)
+	if !vr.Valid {
+		createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", vr.ErrMsg)
+		status := fiber.StatusForbidden
+		if vr.ErrCode == ErrCodeStatusConflict || vr.ErrCode == ErrCodeVersionConflict {
+			status = fiber.StatusConflict
 		}
-		if form.Status != "pending_supervisor" && form.Status != "pending_reviewer" {
-			createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status))
-			return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-				Error: fmt.Sprintf("见证取样单当前状态不允许此操作，当前状态: %s", form.Status),
-				Code:  "STATUS_CONFLICT",
-			})
-		}
-		if (form.Status == "pending_supervisor" && userRole != "supervisor") ||
-			(form.Status == "pending_reviewer" && userRole != "reviewer") {
-			createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", "当前角色无权执行此操作")
-			return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-				Error: "当前角色无权执行此操作",
-				Code:  "ROLE_DENIED",
-			})
-		}
-	}
-
-	if form.CurrentHandlerID != 0 && form.CurrentHandlerID != userID {
-		createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", fmt.Sprintf("当前处理人不是您，当前处理人ID: %d", form.CurrentHandlerID))
-		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
-			Error: "当前处理人不是您，无法执行此操作",
-			Code:  "HANDLER_MISMATCH",
-		})
-	}
-
-	if req.Version != form.Version {
-		createAuditLog(id, "return", form.Status, form.Status, userID, userName, userRole, "", "数据已被他人修改，请刷新后重试")
-		return c.Status(fiber.StatusConflict).JSON(models.ErrorResponse{
-			Error: "数据已被他人修改，请刷新后重试",
-			Code:  "VERSION_CONFLICT",
+		return c.Status(status).JSON(models.ErrorResponse{
+			Error: vr.ErrMsg,
+			Code:  vr.ErrCode,
 		})
 	}
 
@@ -1064,7 +1114,7 @@ func ReturnForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "数据库事务启动失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 	defer tx.Rollback()
@@ -1076,7 +1126,7 @@ func ReturnForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "更新状态失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
@@ -1087,14 +1137,14 @@ func ReturnForm(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "创建处理记录失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 
 	if err = tx.Commit(); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorResponse{
 			Error: "提交事务失败",
-			Code:  "INTERNAL_ERROR",
+			Code:  ErrCodeInternalError,
 		})
 	}
 

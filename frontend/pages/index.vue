@@ -147,7 +147,7 @@
 import type { WitnessSamplingForm, FormStatus, FormListResponse, FormStatsResponse } from '~/types'
 import { STATUS_GROUPS, ERROR_CODE_MESSAGES } from '~/types'
 
-const { currentRole, canSubmit, canProcess, canReview, canReturn, initFromStorage } = useAuth()
+const { currentUser, currentRole, canSubmit, canProcess, canReview, canReturn, initFromStorage } = useAuth()
 const { request } = useApi()
 
 const statusGroup = ref('draft')
@@ -272,8 +272,22 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
     return
   }
 
+  let targetForm = form
+  if (action === 'submit' || action === 'process' || action === 'review' || action === 'return') {
+    if (!currentUser.value || form.current_handler_id !== currentUser.value.id) {
+      alert('您不是当前处理人，无法执行此操作')
+      return
+    }
+    try {
+      targetForm = await request<WitnessSamplingForm>(`/api/forms/${form.id}`)
+    } catch (err: any) {
+      alert(err.message || '加载详情失败')
+      return
+    }
+  }
+
   if (action === 'submit') {
-    actionTargetForm.value = form
+    actionTargetForm.value = targetForm
     actionDialogType.value = 'submit'
     actionDialogTitle.value = '提交见证取样单'
     actionOpinion.value = ''
@@ -283,7 +297,7 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
   }
 
   if (action === 'process') {
-    actionTargetForm.value = form
+    actionTargetForm.value = targetForm
     actionDialogType.value = 'process'
     actionDialogTitle.value = '审核办理'
     actionOpinion.value = ''
@@ -293,7 +307,7 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
   }
 
   if (action === 'review') {
-    actionTargetForm.value = form
+    actionTargetForm.value = targetForm
     actionDialogType.value = 'review'
     actionDialogTitle.value = '复核归档'
     actionOpinion.value = ''
@@ -303,7 +317,7 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
   }
 
   if (action === 'return') {
-    actionTargetForm.value = form
+    actionTargetForm.value = targetForm
     actionDialogType.value = 'return'
     actionDialogTitle.value = '退回见证取样单'
     actionOpinion.value = ''

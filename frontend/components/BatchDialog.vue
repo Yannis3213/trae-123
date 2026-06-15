@@ -7,7 +7,14 @@
       </div>
       <div class="modal-body">
         <div v-if="!result">
-          <p style="margin-bottom: 12px">已选择 <strong>{{ formIds.length }}</strong> 条见证取样单</p>
+          <p style="margin-bottom: 12px">已选择 <strong>{{ validForms.length }}</strong> 条见证取样单（当前处理人：{{ currentUser?.display_name }}）</p>
+          <div class="batch-form-list">
+            <div v-for="f in validForms" :key="f.id" class="batch-form-item">
+              <span class="batch-form-no">{{ f.form_no }}</span>
+              <span class="batch-form-project">{{ f.project_name }}</span>
+              <span class="batch-form-version">v{{ f.version }}</span>
+            </div>
+          </div>
           <div class="form-group">
             <label class="form-label">{{ isReturn ? '退回原因' : '审批意见' }}</label>
             <textarea v-model="opinion" class="textarea input-full" rows="3" :placeholder="isReturn ? '请输入退回原因' : '请输入审批意见（可选）'" />
@@ -20,7 +27,7 @@
       </div>
       <div class="modal-footer">
         <button v-if="!result" class="btn" @click="$emit('close')">取消</button>
-        <button v-if="!result" class="btn btn-primary" :disabled="submitting" @click="onSubmit">
+        <button v-if="!result" class="btn btn-primary" :disabled="submitting || validForms.length === 0" @click="onSubmit">
           {{ submitting ? '处理中...' : '确认' }}
         </button>
         <button v-if="result" class="btn btn-primary" @click="$emit('close')">关闭</button>
@@ -44,6 +51,7 @@ const emit = defineEmits<{
   done: []
 }>()
 
+const { currentUser } = useAuth()
 const { request } = useApi()
 
 const opinion = ref('')
@@ -51,7 +59,14 @@ const submitting = ref(false)
 const errorMsg = ref('')
 const result = ref<BatchResponse | null>(null)
 
-const formIds = computed(() => props.forms.map(f => f.id))
+const validForms = computed(() => {
+  if (!currentUser.value) return []
+  return props.forms.filter(f => 
+    f.status !== 'archived' && 
+    f.current_handler_id === currentUser.value!.id &&
+    typeof f.version === 'number' && f.version > 0
+  )
+})
 
 const isReturn = computed(() => props.action === 'return')
 
@@ -75,6 +90,14 @@ watch(() => props.visible, (val) => {
 })
 
 const onSubmit = async () => {
+  if (!currentUser.value) {
+    errorMsg.value = '请先登录'
+    return
+  }
+  if (validForms.value.length === 0) {
+    errorMsg.value = '没有可处理的表单'
+    return
+  }
   if (isReturn.value && !opinion.value.trim()) {
     errorMsg.value = '退回时必须填写退回原因'
     return
@@ -84,7 +107,7 @@ const onSubmit = async () => {
   try {
     const body: any = {
       action: props.action,
-      forms: props.forms.map(f => ({ form_id: f.id, version: f.version }) as BatchFormItem),
+      forms: validForms.value.map(f => ({ form_id: f.id, version: f.version }) as BatchFormItem),
       opinion: opinion.value
     }
     if (isReturn.value) {
@@ -102,3 +125,38 @@ const onSubmit = async () => {
   }
 }
 </script>
+
+<style scoped>
+.batch-form-list {
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  margin-bottom: 12px;
+}
+.batch-form-item {
+  display: flex;
+  padding: 8px 12px;
+  border-bottom: 1px solid #f3f4f6;
+  gap: 12px;
+  font-size: 13px;
+}
+.batch-form-item:last-child {
+  border-bottom: none;
+}
+.batch-form-no {
+  font-weight: 600;
+  color: #1f2937;
+  min-width: 140px;
+}
+.batch-form-project {
+  flex: 1;
+  color: #6b7280;
+}
+.batch-form-version {
+  color: #10b981;
+  font-weight: 500;
+  min-width: 40px;
+  text-align: right;
+}
+</style>

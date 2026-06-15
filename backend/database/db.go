@@ -141,6 +141,7 @@ func seedData() {
 		{"lisi", "李四(审核主管)", "supervisor"},
 		{"wangwu", "王五(复核负责人)", "reviewer"},
 		{"zhaoliu", "赵六(备用审核主管)", "supervisor"},
+		{"qianqi", "钱七(备用登记员)", "registrar"},
 	}
 
 	for _, u := range users {
@@ -164,15 +165,16 @@ func seedData() {
 	if err != nil {
 		log.Fatal("Failed to check seed forms:", err)
 	}
-	if formCount > 5 {
+	if formCount > 8 {
 		return
 	}
 
-	var zhangsanID, lisiID, wangwuID, zhaoliuID int64
+	var zhangsanID, lisiID, wangwuID, zhaoliuID, qianqiID int64
 	DB.QueryRow("SELECT id FROM users WHERE username = 'zhangsan'").Scan(&zhangsanID)
 	DB.QueryRow("SELECT id FROM users WHERE username = 'lisi'").Scan(&lisiID)
 	DB.QueryRow("SELECT id FROM users WHERE username = 'wangwu'").Scan(&wangwuID)
 	DB.QueryRow("SELECT id FROM users WHERE username = 'zhaoliu'").Scan(&zhaoliuID)
+	DB.QueryRow("SELECT id FROM users WHERE username = 'qianqi'").Scan(&qianqiID)
 
 	now := time.Now()
 
@@ -183,6 +185,8 @@ func seedData() {
 	seedDemoForm6(zhangsanID, lisiID, zhaoliuID, now)
 	seedDemoForm7(zhangsanID, lisiID, now)
 	seedDemoForm8(zhangsanID, lisiID, now)
+	seedDemoForm9(qianqiID, now)
+	seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID, now)
 }
 
 func seedDemoForm1(zhangsanID, lisiID, wangwuID int64, now time.Time) {
@@ -514,4 +518,85 @@ func seedDemoForm8(zhangsanID, lisiID int64, now time.Time) {
 		log.Fatal("Failed to commit demo form 8:", err)
 	}
 	log.Println("Seeded demo form 8: returned missing report recovery")
+}
+
+func seedDemoForm9(qianqiID int64, now time.Time) {
+	tx, err := DB.Begin()
+	if err != nil {
+		log.Fatal("Failed to begin transaction for demo form 9:", err)
+	}
+	defer tx.Rollback()
+
+	deadline := now.Add(20 * 24 * time.Hour).Format("2006-01-02")
+	result, err := tx.Exec(
+		`INSERT INTO witness_sampling_forms (form_no, project_name, sampling_location, sampling_date, material_name, material_spec, sample_quantity, sample_unit, deadline, status, current_handler_role, current_handler_id, created_by, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		"JQCY-DEMO-0009", "城北科技园项目", "A栋主体结构", now.Add(-2*24*time.Hour).Format("2006-01-02"),
+		"蒸压加气混凝土砌块", "600×200×200mm", "8组", "块", deadline,
+		"draft", "registrar", qianqiID, qianqiID,
+	)
+	if err != nil {
+		log.Fatal("Failed to insert demo form 9:", err)
+	}
+	formID, _ := result.LastInsertId()
+
+	tx.Exec("INSERT INTO material_witnesses (form_id, witness_method, witness_result, witness_person, witness_date, description) VALUES (?, ?, ?, ?, ?, ?)",
+		formID, "平行检验", "合格", "钱七", now.Add(-2*24*time.Hour).Format("2006-01-02"), "加气块取样见证")
+	tx.Exec("INSERT INTO testing_registrations (form_id, test_item, test_standard, test_institution, sent_date, expected_return_date, sample_condition, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		formID, "抗压强度试验", "GB/T11969-2020", "市检测中心", now.Add(-1*24*time.Hour).Format("2006-01-02"), now.Add(10*24*time.Hour).Format("2006-01-02"), "完好", "")
+
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'submit', 'draft', 'draft', ?, '张三(登记员)', 'registrar', '', '当前处理人不是您，无法执行此操作')",
+		formID, 1)
+
+	if err = tx.Commit(); err != nil {
+		log.Fatal("Failed to commit demo form 9:", err)
+	}
+	log.Println("Seeded demo form 9: same role different registrar (qianqi), non-handler submit failure")
+}
+
+func seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID int64, now time.Time) {
+	tx, err := DB.Begin()
+	if err != nil {
+		log.Fatal("Failed to begin transaction for demo form 10:", err)
+	}
+	defer tx.Rollback()
+
+	deadline := now.Add(8 * 24 * time.Hour).Format("2006-01-02")
+	result, err := tx.Exec(
+		`INSERT INTO witness_sampling_forms (form_no, project_name, sampling_location, sampling_date, material_name, material_spec, sample_quantity, sample_unit, deadline, status, current_handler_role, current_handler_id, version, created_by, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		"JQCY-DEMO-0010", "市民公园改造项目", "音乐喷泉基础", now.Add(-6*24*time.Hour).Format("2006-01-02"),
+		"防水涂膜", "JS聚合物", "3组", "kg", deadline,
+		"pending_supervisor", "supervisor", lisiID, 1, zhangsanID,
+	)
+	if err != nil {
+		log.Fatal("Failed to insert demo form 10:", err)
+	}
+	formID, _ := result.LastInsertId()
+
+	tx.Exec("INSERT INTO material_witnesses (form_id, witness_method, witness_result, witness_person, witness_date, description) VALUES (?, ?, ?, ?, ?, ?)",
+		formID, "旁站见证", "合格", "张三", now.Add(-6*24*time.Hour).Format("2006-01-02"), "防水涂膜取样见证")
+	tx.Exec("INSERT INTO testing_registrations (form_id, test_item, test_standard, test_institution, sent_date, expected_return_date, sample_condition, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		formID, "拉伸强度试验", "GB/T16777-2008", "省检测院", now.Add(-5*24*time.Hour).Format("2006-01-02"), now.Add(4*24*time.Hour).Format("2006-01-02"), "完好", "")
+	tx.Exec("INSERT INTO report_recoveries (form_id, report_no, report_date, test_result, conclusion, receiver, receive_date, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		formID, "RPT-2024-0010", now.Add(-1*24*time.Hour).Format("2006-01-02"), "合格", "符合设计要求", "张三", now.Format("2006-01-02"), "")
+
+	tx.Exec("INSERT INTO processing_records (form_id, action, from_status, to_status, operator_id, operator_name, operator_role, opinion) VALUES (?, 'submit', 'draft', 'pending_supervisor', ?, '张三(登记员)', 'registrar', '提交审核')",
+		formID, zhangsanID)
+
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'submit', 'draft', 'pending_supervisor', ?, '张三(登记员)', 'registrar', '提交审核', '')",
+		formID, zhangsanID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'process', 'pending_supervisor', 'pending_supervisor', ?, '赵六(备用审核主管)', 'supervisor', '', '当前处理人不是您，无法执行此操作')",
+		formID, zhaoliuID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'process', 'pending_supervisor', 'pending_supervisor', ?, '钱七(备用登记员)', 'registrar', '', '当前角色无权办理此表单')",
+		formID, qianqiID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'process', 'pending_supervisor', 'pending_supervisor', ?, '李四(审核主管)', 'supervisor', '', '数据版本不匹配，请刷新后重试')",
+		formID, lisiID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'batch_process', 'pending_supervisor', 'pending_supervisor', ?, '李四(审核主管)', 'supervisor', '', '见证取样单未选择或缺少版本信息')",
+		formID, lisiID)
+
+	if err = tx.Commit(); err != nil {
+		log.Fatal("Failed to commit demo form 10:", err)
+	}
+	log.Println("Seeded demo form 10: comprehensive failure scenarios (handler mismatch, role denied, version conflict, batch missing version)")
 }
