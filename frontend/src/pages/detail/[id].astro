@@ -1,0 +1,14 @@
+---
+import MainLayout from '../../layouts/MainLayout.astro';
+import FormDetail from '../../components/FormDetail';
+
+export function getStaticPaths() {
+  return [];
+}
+
+const { id } = Astro.params;
+---
+
+<MainLayout title="处理单详情 - 病虫害处理单系统">
+  <FormDetail client:load formId={id!} />
+</MainLayout>
