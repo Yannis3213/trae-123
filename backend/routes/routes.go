@@ -31,6 +31,7 @@ func RegisterRoutes(e *echo.Echo) {
 			quotes.POST("/:id/transition", handlers.TransitionQuote)
 			quotes.POST("/batch-transition", handlers.BatchTransitionQuotes)
 			quotes.POST("/:id/attachments", handlers.UploadAttachment)
+			quotes.DELETE("/:id/attachments/:attachment_id", handlers.DeleteAttachment)
 			quotes.GET("/:id/records", handlers.GetQuoteRecords)
 			quotes.POST("/import", handlers.ImportQuotes)
 		}

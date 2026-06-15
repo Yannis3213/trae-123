@@ -25,6 +25,8 @@ import {
   X,
   DollarSign,
   Package,
+  Database,
+  User as UserIcon,
 } from 'lucide-react'
 import dayjs from 'dayjs'
 import ProtectedRoute from '@/components/ProtectedRoute'
@@ -63,6 +65,8 @@ export default function QuoteDetailPage() {
   const [activeEvidenceTab, setActiveEvidenceTab] = useState<AttachmentType>('quote_confirm')
   const [showReturnModal, setShowReturnModal] = useState(false)
   const [returnOpinion, setReturnOpinion] = useState('')
+  const [showSupplementModal, setShowSupplementModal] = useState(false)
+  const [supplementReason, setSupplementReason] = useState('')
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [auditNotes, setAuditNotes] = useState<AuditNote[]>([])
   const [processingRecords, setProcessingRecords] = useState<ProcessingRecord[]>([])
@@ -104,6 +108,10 @@ export default function QuoteDetailPage() {
   const handleAction = async (action: 'submit' | 'return' | 'audit' | 'review' | 'archive') => {
     if (action === 'return') {
       setShowReturnModal(true)
+      return
+    }
+    if (action === 'submit' && quote?.status === 'returned') {
+      setShowSupplementModal(true)
       return
     }
     if (!quote) return
@@ -160,6 +168,34 @@ export default function QuoteDetailPage() {
     }
   }
 
+  const handleSupplementSubmit = async () => {
+    if (!supplementReason.trim()) {
+      alert('请填写补正说明')
+      return
+    }
+    if (!quote) return
+    setActionLoading('submit')
+    try {
+      const allAttachmentIds = (quote.attachments || []).map((a) => a.id)
+      await quotesApi.transition(quoteId, {
+        to_status: 'pending_review',
+        version: quote.version,
+        remark: '',
+        return_opinion: '',
+        supplement_reason: supplementReason,
+        evidence_ids: allAttachmentIds,
+      })
+      setShowSupplementModal(false)
+      setSupplementReason('')
+      await fetchQuoteDetail()
+    } catch (e: any) {
+      console.error('补正提交失败', e)
+      alert(e?.response?.data?.message || '补正提交失败')
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !quote) return
@@ -178,6 +214,9 @@ export default function QuoteDetailPage() {
   }
 
   const handleDeleteAttachment = async (attachmentId: number) => {
+    if (!confirm('确定要删除该附件吗？')) {
+      return
+    }
     try {
       await quotesApi.deleteAttachment(quoteId, attachmentId)
       await fetchQuoteDetail()
@@ -250,7 +289,7 @@ export default function QuoteDetailPage() {
             <div className="flex items-center gap-2 flex-wrap">
               {availableActions.submit && (
                 <ActionButton
-                  label="提交审核"
+                  label={quote.status === 'returned' ? '补正提交' : '提交审核'}
                   icon={Send}
                   color="blue"
                   loading={actionLoading === 'submit'}
@@ -330,6 +369,49 @@ export default function QuoteDetailPage() {
                   <div className="text-sm text-gray-500 mb-1">故障描述</div>
                   <div className="text-sm text-gray-900">{quote.fault_desc}</div>
                 </div>
+
+                {(quote.import_batch?.batch_no || quote.import_batch_no || quote.data_source === 'import' || quote.offline_ledger_no) && (
+                  <div className="mt-4 pt-4 border-t border-gray-100">
+                    <div className="text-sm font-medium text-gray-900 mb-3">导入信息</div>
+                    <div className="grid grid-cols-2 gap-4">
+                      {(quote.import_batch?.batch_no || quote.import_batch_no) && (
+                        <InfoItem
+                          icon={Database}
+                          label="导入批次号"
+                          value={quote.import_batch?.batch_no || quote.import_batch_no || ''}
+                        />
+                      )}
+                      {quote.data_source && (
+                        <InfoItem
+                          icon={Upload}
+                          label="数据来源"
+                          value={quote.data_source === 'import' ? '批量导入' : quote.data_source === 'online' ? '线上录入' : quote.data_source}
+                        />
+                      )}
+                      {quote.offline_ledger_no && (
+                        <InfoItem
+                          icon={FileText}
+                          label="离线台账号"
+                          value={quote.offline_ledger_no}
+                        />
+                      )}
+                      {quote.import_batch?.importer?.name && (
+                        <InfoItem
+                          icon={UserIcon}
+                          label="批次导入人"
+                          value={quote.import_batch.importer.name}
+                        />
+                      )}
+                      {quote.import_batch?.imported_at && (
+                        <InfoItem
+                          icon={Calendar}
+                          label="批次导入时间"
+                          value={dayjs(quote.import_batch.imported_at).format('YYYY-MM-DD HH:mm')}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="bg-white rounded-xl border border-gray-200 p-6">
@@ -538,6 +620,50 @@ export default function QuoteDetailPage() {
                 >
                   {actionLoading === 'return' && <Loader2 className="w-4 h-4 animate-spin" />}
                   确认退回
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showSupplementModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+              <div className="flex items-center justify-between p-6 border-b border-gray-100">
+                <h3 className="text-lg font-semibold text-gray-900">补正提交</h3>
+                <button
+                  onClick={() => setShowSupplementModal(false)}
+                  className="p-1 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-6">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  补正原因
+                </label>
+                <textarea
+                  value={supplementReason}
+                  onChange={(e) => setSupplementReason(e.target.value)}
+                  rows={4}
+                  placeholder="请填写补正说明..."
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none resize-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-100">
+                <button
+                  onClick={() => setShowSupplementModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={handleSupplementSubmit}
+                  disabled={actionLoading === 'submit' || !supplementReason.trim()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {actionLoading === 'submit' && <Loader2 className="w-4 h-4 animate-spin" />}
+                  确认提交
                 </button>
               </div>
             </div>

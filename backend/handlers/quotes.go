@@ -211,10 +211,6 @@ func getFirstUserByRole(db *gorm.DB, role models.UserRole) *uint {
 func resolveCurrentHandler(tx *gorm.DB, from, to models.QuoteStatus, quote *models.RepairQuote) *uint {
 	switch to {
 	case models.StatusPendingReview:
-		if from == models.StatusReturned {
-			handlerID := quote.CreatedBy
-			return &handlerID
-		}
 		return getFirstUserByRole(tx, models.RoleAuditor)
 	case models.StatusReturned:
 		handlerID := quote.CreatedBy
@@ -290,7 +286,11 @@ func processTransition(tx *gorm.DB, quote *models.RepairQuote, req *TransitionRe
 	fromStatus := quote.Status
 	quote.Status = req.ToStatus
 	quote.Version++
-	quote.NeedSupplement = req.ToStatus == models.StatusReturned
+	if req.ToStatus == models.StatusReturned {
+		quote.NeedSupplement = true
+	} else if fromStatus == models.StatusReturned && req.ToStatus == models.StatusPendingReview {
+		quote.NeedSupplement = false
+	}
 	quote.CurrentHandler = resolveCurrentHandler(tx, fromStatus, req.ToStatus, quote)
 
 	record := models.ProcessingRecord{
@@ -354,7 +354,7 @@ func ListQuotes(c echo.Context) error {
 
 	var quotes []models.RepairQuote
 	offset := (page - 1) * pageSize
-	if err := db.Preload("Creator").Preload("Handler").
+	if err := db.Preload("Creator").Preload("Handler").Preload("Attachments").
 		Order("created_at DESC").
 		Offset(offset).Limit(pageSize).
 		Find(&quotes).Error; err != nil {
@@ -677,6 +677,67 @@ func UploadAttachment(c echo.Context) error {
 	return successResponse(c, attachment)
 }
 
+func DeleteAttachment(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	attachmentIDStr := c.Param("attachment_id")
+	attachmentID, err := strconv.ParseUint(attachmentIDStr, 10, 32)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid attachment id")
+	}
+
+	var quote models.RepairQuote
+	if err := database.DB.First(&quote, id).Error; err != nil {
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	var attachment models.QuoteAttachment
+	if err := database.DB.Where("id = ? AND quote_id = ?", uint(attachmentID), id).First(&attachment).Error; err != nil {
+		return errorResponse(c, http.StatusNotFound, "attachment not found")
+	}
+
+	if attachment.UploadedBy != user.ID && user.Role != models.RoleManager {
+		return errorResponse(c, http.StatusForbidden, "permission denied: only uploader or manager can delete")
+	}
+
+	tx := database.DB.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
+
+	if err := tx.Delete(&attachment).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusInternalServerError, "failed to delete attachment")
+	}
+
+	auditNote := models.AuditNote{
+		QuoteID:      quote.ID,
+		OperatorID:   user.ID,
+		OperatorName: user.Name,
+		Content:      fmt.Sprintf("删除附件: %s - %s", attachment.Type, attachment.FileName),
+	}
+	if err := tx.Create(&auditNote).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusInternalServerError, "failed to create audit note")
+	}
+
+	tx.Commit()
+	return successResponse(c, map[string]interface{}{
+		"message": "attachment deleted successfully",
+	})
+}
+
 func GetQuoteRecords(c echo.Context) error {
 	user, err := getCurrentUser(c)
 	if err != nil {
@@ -804,6 +865,13 @@ func ImportQuotes(c echo.Context) error {
 				} else {
 					itemResult.Message = fmt.Sprintf("overwrite blocked: ledger %s already imported", item.OfflineLedgerNo)
 				}
+				auditNote := models.AuditNote{
+					QuoteID:      existingQuote.ID,
+					OperatorID:   user.ID,
+					OperatorName: user.Name,
+					Content:      fmt.Sprintf("导入失败: %s", itemResult.Message),
+				}
+				tx.Create(&auditNote)
 				itemResults = append(itemResults, itemResult)
 				failCount++
 				continue

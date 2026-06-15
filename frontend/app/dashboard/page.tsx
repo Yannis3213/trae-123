@@ -9,14 +9,18 @@ import {
   FileText,
   Search,
   RefreshCw,
+  Upload,
+  X,
+  Loader2,
 } from 'lucide-react'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import Layout from '@/components/Layout'
 import QuoteList from '@/components/QuoteList'
 import EvidenceSummary from '@/components/EvidenceSummary'
 import BatchOperation from '@/components/BatchOperation'
+import ImportResultModal from '@/components/ImportResultModal'
 import { quotesApi } from '@/lib/api'
-import type { RepairQuote, QuoteStatus } from '@/types'
+import type { RepairQuote, QuoteStatus, ImportBatch, ImportItemResult, ImportQuoteItem } from '@/types'
 
 type TabKey = 'pending' | 'returned' | 'completed'
 
@@ -40,6 +44,13 @@ export default function DashboardPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [selectedQuote, setSelectedQuote] = useState<RepairQuote | null>(null)
   const [stats, setStats] = useState({ pending: 0, returned: 0, completed: 0 })
+  const [showImportModal, setShowImportModal] = useState(false)
+  const [showImportResult, setShowImportResult] = useState(false)
+  const [importLoading, setImportLoading] = useState(false)
+  const [importFileName, setImportFileName] = useState('')
+  const [importSource, setImportSource] = useState('offline')
+  const [importBatch, setImportBatch] = useState<ImportBatch | null>(null)
+  const [importResults, setImportResults] = useState<ImportItemResult[]>([])
 
   const fetchQuotes = useCallback(async () => {
     setLoading(true)
@@ -144,13 +155,92 @@ export default function DashboardPage() {
     }
   }
 
+  const handleOpenImport = () => {
+    setImportFileName('')
+    setImportSource('offline')
+    setShowImportModal(true)
+  }
+
+  const handleImportSubmit = async () => {
+    if (!importFileName.trim()) {
+      alert('请输入文件名')
+      return
+    }
+
+    const demoItems: ImportQuoteItem[] = [
+      {
+        customer_name: '张三',
+        phone: '13800138001',
+        device_type: '手机',
+        device_model: 'iPhone 14 Pro',
+        fault_desc: '屏幕碎裂，需要更换',
+        estimated_amount: 1500,
+        offline_ledger_no: 'OFF202401001',
+      },
+      {
+        customer_name: '李四',
+        phone: '13800138002',
+        device_type: '平板',
+        device_model: 'iPad Air 5',
+        fault_desc: '电池不耐用',
+        estimated_amount: 599,
+        offline_ledger_no: 'OFF202401002',
+      },
+      {
+        customer_name: '王五',
+        phone: '13800138003',
+        device_type: '手机',
+        device_model: '华为 Mate 60',
+        fault_desc: '摄像头故障',
+        estimated_amount: 800,
+        offline_ledger_no: 'OFF202401003',
+      },
+    ]
+
+    setImportLoading(true)
+    try {
+      const response = await quotesApi.import({
+        file_name: importFileName,
+        source: importSource,
+        items: demoItems,
+      })
+      const { batch, results } = response.data.data
+      setImportBatch(batch)
+      setImportResults(results)
+      setShowImportModal(false)
+      setShowImportResult(true)
+      await fetchQuotes()
+      await fetchStats()
+    } catch (e: any) {
+      console.error('导入失败', e)
+      alert(e?.response?.data?.message || '导入失败')
+    } finally {
+      setImportLoading(false)
+    }
+  }
+
+  const handleImportResultClose = () => {
+    setShowImportResult(false)
+    setImportBatch(null)
+    setImportResults([])
+  }
+
   return (
     <ProtectedRoute>
       <Layout>
         <div className="space-y-6 pb-20">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900">维修服务平台-批量导入后校验维修报价单系统</h1>
-            <p className="text-sm text-gray-500 mt-1">维修报价单队列管理与证据校验</p>
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <h1 className="text-xl font-bold text-gray-900">维修服务平台-批量导入后校验维修报价单系统</h1>
+              <p className="text-sm text-gray-500 mt-1">维修报价单队列管理与证据校验</p>
+            </div>
+            <button
+              onClick={handleOpenImport}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              导入报价单
+            </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -278,6 +368,79 @@ export default function DashboardPage() {
             }}
           />
         </div>
+
+        {showImportModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
+              <div className="flex items-center justify-between p-6 border-b border-gray-100">
+                <h3 className="text-lg font-semibold text-gray-900">导入报价单</h3>
+                <button
+                  onClick={() => setShowImportModal(false)}
+                  className="p-1 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    文件名
+                  </label>
+                  <input
+                    type="text"
+                    value={importFileName}
+                    onChange={(e) => setImportFileName(e.target.value)}
+                    placeholder="请输入文件名，如：报价单202401.xlsx"
+                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    数据来源
+                  </label>
+                  <select
+                    value={importSource}
+                    onChange={(e) => setImportSource(e.target.value)}
+                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm bg-white"
+                  >
+                    <option value="offline">离线台导入</option>
+                    <option value="excel">Excel 导入</option>
+                    <option value="other">其他来源</option>
+                  </select>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-4">
+                  <div className="text-sm font-medium text-blue-900 mb-2">演示数据</div>
+                  <p className="text-xs text-blue-700">
+                    将导入 3 条演示数据，用于测试导入功能。
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-100">
+                <button
+                  onClick={() => setShowImportModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={handleImportSubmit}
+                  disabled={importLoading || !importFileName.trim()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {importLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  开始导入
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <ImportResultModal
+          open={showImportResult}
+          onClose={handleImportResultClose}
+          batch={importBatch}
+          results={importResults}
+        />
       </Layout>
     </ProtectedRoute>
   )
