@@ -1,21 +1,70 @@
-export type BatchResultStatus = 'success' | 'failed' | 'pending';
-
-export interface BatchImportResult {
-  id: string;
-  batch_id: string;
-  row_index: number;
-  status: BatchResultStatus;
-  order_no?: string;
-  error_message?: string;
-  data: Record<string, unknown>;
+export interface ImportBatch {
+  id: number;
+  batch_no: string;
+  file_name: string;
+  total_count: number;
+  success_count: number;
+  fail_count: number;
+  imported_by: string;
+  imported_at: string;
+  source: string;
 }
 
-export interface BatchProcessResponse {
-  batch_id: string;
-  total: number;
-  success: number;
-  failed: number;
-  results: BatchImportResult[];
+export interface ImportResult {
+  id: number;
+  batch_no: string;
+  row_index: number;
+  order_no: string;
+  success: boolean;
+  message: string;
+}
+
+export interface BatchImportItem {
+  order_no?: string;
+  title: string;
+  sku: string;
+  quantity: number;
+  reason?: string;
+  source_type?: string;
+  batch_no?: string;
+  offline_ledger?: string;
+  description?: string;
+}
+
+export interface BatchImportRequest {
+  file_name?: string;
+  source?: string;
+  items: BatchImportItem[];
+}
+
+export interface BatchImportResponse {
+  batch_no: string;
+  total_count: number;
+  success_count: number;
+  fail_count: number;
+  results: BatchProcessResult[];
+}
+
+export interface BatchProcessItem {
+  id: number;
+  version: number;
+  action: string;
+  remark?: string;
+}
+
+export interface BatchProcessRequest {
+  items: BatchProcessItem[];
+}
+
+export interface BatchProcessResult {
+  id: number;
+  success: boolean;
+  message: string;
+}
+
+export interface BatchResultsResponse {
+  batch: ImportBatch;
+  results: ImportResult[];
 }
 
 export interface DashboardStats {

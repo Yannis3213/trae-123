@@ -58,6 +58,7 @@ const OrderDetail: Component = () => {
       setExceptionReasons(exceptionsData);
     } catch (err) {
       console.error('加载订单详情失败:', err);
+      alert('加载订单详情失败：' + err);
     } finally {
       setLoading(false);
     }
@@ -74,7 +75,9 @@ const OrderDetail: Component = () => {
     setSubmitting(true);
     try {
       await ordersApi.submit(order()!.id, order()!.version);
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('提交失败：' + err);
     } finally {
       setSubmitting(false);
     }
@@ -85,7 +88,9 @@ const OrderDetail: Component = () => {
     setSubmitting(true);
     try {
       await ordersApi.resubmit(order()!.id, order()!.version);
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('重新提交失败：' + err);
     } finally {
       setSubmitting(false);
     }
@@ -96,7 +101,9 @@ const OrderDetail: Component = () => {
     setSubmitting(true);
     try {
       await ordersApi.review(order()!.id, order()!.version);
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('核验失败：' + err);
     } finally {
       setSubmitting(false);
     }
@@ -110,7 +117,9 @@ const OrderDetail: Component = () => {
       setShowReturnModal(false);
       setReturnReason('');
       setReturnDetail('');
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('退回失败：' + err);
     } finally {
       setSubmitting(false);
     }
@@ -121,7 +130,9 @@ const OrderDetail: Component = () => {
     setSubmitting(true);
     try {
       await ordersApi.recheck(order()!.id, order()!.version);
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('复核失败：' + err);
     } finally {
       setSubmitting(false);
     }
@@ -132,7 +143,9 @@ const OrderDetail: Component = () => {
     setSubmitting(true);
     try {
       await ordersApi.archive(order()!.id, order()!.version);
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('归档失败：' + err);
     } finally {
       setSubmitting(false);
     }
@@ -146,7 +159,9 @@ const OrderDetail: Component = () => {
     setUploading(true);
     try {
       await ordersApi.uploadAttachment(order()!.id, file);
-      loadData();
+      await loadData();
+    } catch (err) {
+      alert('上传失败：' + err);
     } finally {
       setUploading(false);
       target.value = '';
@@ -182,6 +197,8 @@ const OrderDetail: Component = () => {
     return exceptions[exceptions.length - 1];
   };
 
+  const hasExceptions = () => exceptionReasons().length > 0;
+
   return (
     <div class="space-y-6">
       <div class="flex items-center justify-between">
@@ -195,10 +212,13 @@ const OrderDetail: Component = () => {
             </svg>
           </button>
           <div>
-            <h1 class="text-xl font-semibold text-gray-900">{order()!.title}</h1>
-            <div class="flex items-center space-x-2 mt-1">
-              <span class="text-sm text-gray-500">{order()!.order_no}</span>
+            <div class="flex items-center space-x-3">
+              <h1 class="text-xl font-semibold text-gray-900">{order()!.title}</h1>
               <StatusBadge status={order()!.status} size="sm" />
+            </div>
+            <div class="flex items-center space-x-4 mt-1">
+              <span class="text-sm text-gray-500">单号：{order()!.order_no}</span>
+              <span class="text-sm text-gray-500">版本：v{order()!.version}</span>
             </div>
           </div>
         </div>
@@ -240,6 +260,30 @@ const OrderDetail: Component = () => {
           )}
         </div>
       </div>
+
+      <Show when={hasExceptions()}>
+        <div class="bg-red-50 border border-red-200 rounded-lg p-4">
+          <div class="flex items-start">
+            <div class="flex-shrink-0">
+              <svg class="h-5 w-5 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+            </div>
+            <div class="ml-3 flex-1">
+              <h3 class="text-sm font-medium text-red-800">存在异常问题</h3>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <For each={exceptionReasons()}>
+                  {(exc) => (
+                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                      {ExceptionTypeLabels[exc.type]}
+                    </span>
+                  )}
+                </For>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Show>
 
       <div class="grid grid-cols-3 gap-6">
         <div class="col-span-2 space-y-6">
@@ -286,6 +330,14 @@ const OrderDetail: Component = () => {
                 <label class="text-sm text-gray-500">截止时间</label>
                 <p class="mt-1 text-sm font-medium text-gray-900">{order()!.deadline_at ? formatDate(order()!.deadline_at!) : '-'}</p>
               </div>
+              <div>
+                <label class="text-sm text-gray-500">核验时间</label>
+                <p class="mt-1 text-sm font-medium text-gray-900">{order()!.reviewed_at ? formatDate(order()!.reviewed_at!) : '-'}</p>
+              </div>
+              <div>
+                <label class="text-sm text-gray-500">归档时间</label>
+                <p class="mt-1 text-sm font-medium text-gray-900">{order()!.archived_at ? formatDate(order()!.archived_at!) : '-'}</p>
+              </div>
               <div class="col-span-2">
                 <label class="text-sm text-gray-500">调整说明</label>
                 <p class="mt-1 text-sm text-gray-900">{order()!.description || '-'}</p>
@@ -316,6 +368,40 @@ const OrderDetail: Component = () => {
               </table>
             </div>
           </div>
+
+          <Show when={hasExceptions()}>
+            <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+              <h3 class="text-lg font-medium text-gray-900 mb-4">异常记录</h3>
+              <div class="space-y-4">
+                <For each={exceptionReasons()}>
+                  {(exc) => (
+                    <div class="border border-red-200 rounded-lg p-4 bg-red-50">
+                      <div class="flex items-start justify-between mb-2">
+                        <div class="flex items-center space-x-2">
+                          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                            {ExceptionTypeLabels[exc.type]}
+                          </span>
+                          <span class="text-xs text-gray-500">{exc.raised_by} · {formatDate(exc.raised_at)}</span>
+                        </div>
+                      </div>
+                      <div class="space-y-2">
+                        <div>
+                          <label class="text-xs text-gray-500">原因：</label>
+                          <p class="text-sm text-gray-900">{exc.reason}</p>
+                        </div>
+                        <Show when={exc.detail}>
+                          <div>
+                            <label class="text-xs text-gray-500">详情：</label>
+                            <p class="text-sm text-gray-600">{exc.detail}</p>
+                          </div>
+                        </Show>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
 
           <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div class="flex items-center justify-between mb-4">
@@ -364,42 +450,6 @@ const OrderDetail: Component = () => {
             <h3 class="text-lg font-medium text-gray-900 mb-4">状态流转</h3>
             <Timeline items={getTimelineItems()} />
           </div>
-
-          <Show when={order()!.status === 'returned' && latestException()}>
-            <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-              <h3 class="text-lg font-medium text-gray-900 mb-4">异常原因</h3>
-              <div class="space-y-3">
-                <div>
-                  <label class="text-sm text-gray-500">异常类型</label>
-                  <span class="ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                    {latestException() ? ExceptionTypeLabels[latestException()!.type] : '-'}
-                  </span>
-                </div>
-                <div>
-                  <label class="text-sm text-gray-500">退回说明</label>
-                  <p class="mt-1 text-sm text-gray-900 bg-red-50 p-3 rounded-lg border border-red-100">
-                    {latestException()?.reason || '-'}
-                  </p>
-                </div>
-                <Show when={latestException()?.detail}>
-                  <div>
-                    <label class="text-sm text-gray-500">详细信息</label>
-                    <p class="mt-1 text-sm text-gray-600 bg-gray-50 p-3 rounded-lg border border-gray-200">
-                      {latestException()!.detail}
-                    </p>
-                  </div>
-                </Show>
-                <div>
-                  <label class="text-sm text-gray-500">提出人</label>
-                  <p class="mt-1 text-sm text-gray-900">{latestException()?.raised_by || '-'}</p>
-                </div>
-                <div>
-                  <label class="text-sm text-gray-500">提出时间</label>
-                  <p class="mt-1 text-sm text-gray-900">{latestException()?.raised_at ? formatDate(latestException()!.raised_at) : '-'}</p>
-                </div>
-              </div>
-            </div>
-          </Show>
 
           <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div class="flex items-center justify-between mb-4">

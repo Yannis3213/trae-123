@@ -191,8 +191,8 @@ const OrderList: Component<OrderListProps> = (props) => {
                       {formatDate(order.updated_at)}
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-right text-sm">
-                      <A href={`/orders/${order.id}`} class="text-blue-600 hover:text-blue-700 mr-4">
-                        查看
+                      <A href={`/orders/${order.id}`} class="text-blue-600 hover:text-blue-700 font-medium mr-4">
+                        办理
                       </A>
                       {['draft', 'returned'].includes(order.status) && canCreate(user()?.role) && (
                         <A href={`/orders/${order.id}/edit`} class="text-green-600 hover:text-green-700">

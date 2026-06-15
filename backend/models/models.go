@@ -115,7 +115,7 @@ type CreateOrderRequest struct {
 	Title         string `json:"title" binding:"required"`
 	Description   string `json:"description"`
 	SKU           string `json:"sku" binding:"required"`
-	Quantity      int    `json:"quantity" binding:"required,min=1"`
+	Quantity      int    `json:"quantity" binding:"required,ne=0"`
 	Reason        string `json:"reason"`
 	SourceType    string `json:"source_type"`
 	BatchNo       string `json:"batch_no"`
@@ -165,10 +165,13 @@ type BatchImportRequest struct {
 }
 
 type BatchProcessItem struct {
-	ID      uint   `json:"id" binding:"required"`
-	Version int    `json:"version" binding:"required"`
-	Action  string `json:"action" binding:"required"`
-	Remark  string `json:"remark"`
+	ID         uint   `json:"id" binding:"required"`
+	Version    int    `json:"version" binding:"required"`
+	Action     string `json:"action" binding:"required"`
+	Remark     string `json:"remark"`
+	ReasonType string `json:"reason_type"`
+	Reason     string `json:"reason"`
+	Detail     string `json:"detail"`
 }
 
 type BatchProcessRequest struct {

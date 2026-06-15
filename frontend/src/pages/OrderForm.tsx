@@ -23,6 +23,7 @@ const OrderForm: Component = () => {
   const [sourceType, setSourceType] = createSignal<SourceType>('inventory_check');
   const [batchNo, setBatchNo] = createSignal('');
   const [offlineLedger, setOfflineLedger] = createSignal('');
+  const [version, setVersion] = createSignal(1);
   const [loading, setLoading] = createSignal(false);
   const [submitting, setSubmitting] = createSignal(false);
 
@@ -42,8 +43,10 @@ const OrderForm: Component = () => {
       setSourceType(order.source_type);
       setBatchNo(order.batch_no || '');
       setOfflineLedger(order.offline_ledger || '');
+      setVersion(order.version);
     } catch (err) {
       console.error('加载订单失败:', err);
+      alert('加载订单失败：' + err);
     } finally {
       setLoading(false);
     }
@@ -53,25 +56,40 @@ const OrderForm: Component = () => {
     loadData();
   });
 
+  const validateForm = (): boolean => {
+    if (!title().trim()) {
+      alert('请输入标题');
+      return false;
+    }
+    if (!sku().trim()) {
+      alert('请输入 SKU 编码');
+      return false;
+    }
+    if (!reason().trim()) {
+      alert('请输入调整原因');
+      return false;
+    }
+    if (!sourceType()) {
+      alert('请选择来源类型');
+      return false;
+    }
+    if (quantity() === 0) {
+      alert('调整数量不能为 0');
+      return false;
+    }
+    return true;
+  };
+
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
 
-    if (!title()) {
-      alert('请输入标题');
-      return;
-    }
-    if (!sku()) {
-      alert('请输入 SKU 编码');
-      return;
-    }
-    if (!reason()) {
-      alert('请输入调整原因');
+    if (!validateForm()) {
       return;
     }
 
     setSubmitting(true);
     try {
-      const orderData: Partial<AdjustmentOrder> = {
+      const orderData: Partial<AdjustmentOrder> & { version?: number } = {
         title: title(),
         description: description() || null,
         sku: sku(),
@@ -83,7 +101,8 @@ const OrderForm: Component = () => {
       };
 
       if (isEdit) {
-        await ordersApi.update(orderId(), orderData);
+        orderData.version = version();
+        await ordersApi.update(orderId(), orderData as any);
       } else {
         await ordersApi.create(orderData);
       }
@@ -99,23 +118,14 @@ const OrderForm: Component = () => {
   const handleSaveAndSubmit = async (e: Event) => {
     e.preventDefault();
 
-    if (!title()) {
-      alert('请输入标题');
-      return;
-    }
-    if (!sku()) {
-      alert('请输入 SKU 编码');
-      return;
-    }
-    if (!reason()) {
-      alert('请输入调整原因');
+    if (!validateForm()) {
       return;
     }
 
     setSubmitting(true);
     try {
       let order: AdjustmentOrder;
-      const orderData: Partial<AdjustmentOrder> = {
+      const orderData: Partial<AdjustmentOrder> & { version?: number } = {
         title: title(),
         description: description() || null,
         sku: sku(),
@@ -127,12 +137,13 @@ const OrderForm: Component = () => {
       };
 
       if (isEdit) {
-        order = await ordersApi.update(orderId(), orderData);
-        await ordersApi.submit(order.id, order.version);
+        orderData.version = version();
+        order = await ordersApi.update(orderId(), orderData as any);
       } else {
         order = await ordersApi.create(orderData);
-        await ordersApi.submit(order.id, order.version);
       }
+
+      await ordersApi.submit(order.id, order.version);
 
       navigate('/orders');
     } catch (err) {
@@ -171,6 +182,11 @@ const OrderForm: Component = () => {
             {isEdit ? '编辑库存调整单' : '新建库存调整单'}
           </h1>
         </div>
+        {isEdit && (
+          <div class="text-sm text-gray-500">
+            版本号：v{version()}
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit}>
@@ -263,10 +279,10 @@ const OrderForm: Component = () => {
                 type="number"
                 value={quantity()}
                 onInput={(e) => setQuantity(Number(e.target.value))}
-                placeholder="请输入调整数量（正数为增加，负数为减少）"
+                placeholder="请输入调整数量"
                 class="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               />
-              <p class="mt-1 text-xs text-gray-500">正数为增加库存，负数为减少库存</p>
+              <p class="mt-1 text-xs text-gray-500">正数增加库存，负数减少库存，不能为 0</p>
             </div>
             <div class="col-span-2">
               <label class="block text-sm font-medium text-gray-700 mb-2">

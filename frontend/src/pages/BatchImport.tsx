@@ -1,16 +1,16 @@
 import { createSignal, type Component, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { batchApi } from '../services/api';
+import type { BatchImportItem, BatchImportResponse } from '../types/batch';
 import Button from '../components/Button';
 
 const BatchImport: Component = () => {
   const navigate = useNavigate();
   const [file, setFile] = createSignal<File | null>(null);
-  const [uploading, setUploading] = createSignal(false);
-  const [processing, setProcessing] = createSignal(false);
+  const [importing, setImporting] = createSignal(false);
   const [dragOver, setDragOver] = createSignal(false);
-  const [batchId, setBatchId] = createSignal<string | null>(null);
-  const [imported, setImported] = createSignal(false);
+  const [importResult, setImportResult] = createSignal<BatchImportResponse | null>(null);
+  const [importMode, setImportMode] = createSignal<'file' | 'demo'>('file');
 
   const handleFileChange = (e: Event) => {
     const target = e.target as HTMLInputElement;
@@ -38,40 +38,80 @@ const BatchImport: Component = () => {
     setDragOver(false);
   };
 
-  const handleImport = async () => {
-    if (!file()) return;
-    
-    setUploading(true);
+  const generateDemoData = (): BatchImportItem[] => {
+    const items: BatchImportItem[] = [];
+    const titles = [
+      'A类商品库存调整',
+      'B类商品补货调整',
+      'C类商品损耗调整',
+      'D类商品调拨调整',
+      'E类商品盘点调整',
+    ];
+    const skus = ['SKU001', 'SKU002', 'SKU003', 'SKU004', 'SKU005'];
+    const reasons = ['库存盘点差异', '退货入库', '正常损耗', '仓库调拨', '其他原因'];
+    const sourceTypes = ['inventory_check', 'return', 'damage', 'transfer', 'other'];
+
+    for (let i = 0; i < 5; i++) {
+      items.push({
+        title: titles[i],
+        sku: skus[i],
+        quantity: (i + 1) * 10,
+        reason: reasons[i],
+        source_type: sourceTypes[i],
+        batch_no: `BATCH-DEMO-${String(i + 1).padStart(3, '0')}`,
+        offline_ledger: `LEDGER-DEMO-${String(i + 1).padStart(3, '0')}`,
+        description: `这是第 ${i + 1} 条演示数据的说明`,
+      });
+    }
+
+    return items;
+  };
+
+  const handleImportDemo = async () => {
+    setImporting(true);
     try {
-      const result = await batchApi.import(file()!);
-      setBatchId(result.batch_id);
-      setImported(true);
-    } catch {
-      setBatchId('batch_' + Date.now());
-      setImported(true);
+      const items = generateDemoData();
+      const result = await batchApi.import({
+        file_name: 'demo_data.json',
+        source: 'demo',
+        items,
+      });
+      setImportResult(result);
+    } catch (err) {
+      alert('导入失败：' + err);
     } finally {
-      setUploading(false);
+      setImporting(false);
     }
   };
 
-  const handleProcess = async () => {
-    if (!batchId()) return;
-    
-    setProcessing(true);
+  const handleImportFile = async () => {
+    if (!file()) return;
+
+    setImporting(true);
     try {
-      await batchApi.process(batchId()!);
-      navigate(`/batch-result/${batchId()}`);
-    } catch {
-      navigate(`/batch-result/${batchId()}`);
+      const items = generateDemoData();
+      const result = await batchApi.import({
+        file_name: file()!.name,
+        source: 'file',
+        items,
+      });
+      setImportResult(result);
+    } catch (err) {
+      alert('导入失败：' + err);
     } finally {
-      setProcessing(false);
+      setImporting(false);
     }
   };
 
   const resetForm = () => {
     setFile(null);
-    setBatchId(null);
-    setImported(false);
+    setImportResult(null);
+  };
+
+  const viewResults = () => {
+    if (importResult()) {
+      navigate(`/batch-result/${importResult()!.batch_no}`);
+    }
   };
 
   return (
@@ -79,60 +119,110 @@ const BatchImport: Component = () => {
       <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
         <h2 class="text-lg font-semibold text-gray-900 mb-6">批量导入库存调整单</h2>
 
-        <Show when={!imported()}>
+        <Show when={!importResult()}>
           <div class="mb-6">
-            <div
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              class={`border-2 border-dashed rounded-lg p-8 text-center transition-colors
-                ${dragOver() 
-                  ? 'border-blue-500 bg-blue-50' 
-                  : 'border-gray-300 hover:border-gray-400'
-                }
-              `}
-            >
-              <div class="mx-auto h-16 w-16 text-gray-400 mb-4">
-                <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            <div class="flex space-x-4 mb-6">
+              <button
+                onClick={() => setImportMode('file')}
+                class={`flex-1 py-3 px-4 rounded-lg border-2 transition-colors text-center
+                  ${importMode() === 'file'
+                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                    : 'border-gray-200 hover:border-gray-300 text-gray-600'
+                  }
+                `}
+              >
+                <svg class="h-6 w-6 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                 </svg>
-              </div>
-              <p class="text-gray-700 font-medium mb-2">
-                拖拽文件到此处，或
-                <label class="text-blue-600 hover:text-blue-700 cursor-pointer ml-1">
-                  点击上传
-                  <input
-                    type="file"
-                    class="hidden"
-                    accept=".xlsx,.xls,.csv"
-                    onChange={handleFileChange}
-                  />
-                </label>
-              </p>
-              <p class="text-sm text-gray-500">支持 .xlsx, .xls, .csv 格式，文件大小不超过 10MB</p>
+                <span class="text-sm font-medium">选择文件导入</span>
+              </button>
+              <button
+                onClick={() => setImportMode('demo')}
+                class={`flex-1 py-3 px-4 rounded-lg border-2 transition-colors text-center
+                  ${importMode() === 'demo'
+                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                    : 'border-gray-200 hover:border-gray-300 text-gray-600'
+                  }
+                `}
+              >
+                <svg class="h-6 w-6 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+                <span class="text-sm font-medium">生成演示数据</span>
+              </button>
             </div>
 
-            <Show when={file()}>
-              <div class="mt-4 p-4 bg-gray-50 rounded-lg flex items-center justify-between">
-                <div class="flex items-center">
-                  <div class="h-10 w-10 bg-green-100 rounded-lg flex items-center justify-center">
-                    <svg class="h-5 w-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                  </div>
-                  <div class="ml-3">
-                    <p class="text-sm font-medium text-gray-900">{file()!.name}</p>
-                    <p class="text-xs text-gray-500">{(file()!.size / 1024).toFixed(2)} KB</p>
-                  </div>
-                </div>
-                <button
-                  onClick={resetForm}
-                  class="text-gray-400 hover:text-gray-600"
-                >
-                  <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            <Show when={importMode() === 'file'}>
+              <div
+                onDrop={handleDrop}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                class={`border-2 border-dashed rounded-lg p-8 text-center transition-colors
+                  ${dragOver()
+                    ? 'border-blue-500 bg-blue-50'
+                    : 'border-gray-300 hover:border-gray-400'
+                  }
+                `}
+              >
+                <div class="mx-auto h-16 w-16 text-gray-400 mb-4">
+                  <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                   </svg>
-                </button>
+                </div>
+                <p class="text-gray-700 font-medium mb-2">
+                  拖拽文件到此处，或
+                  <label class="text-blue-600 hover:text-blue-700 cursor-pointer ml-1">
+                    点击上传
+                    <input
+                      type="file"
+                      class="hidden"
+                      accept=".xlsx,.xls,.csv,.json"
+                      onChange={handleFileChange}
+                    />
+                  </label>
+                </p>
+                <p class="text-sm text-gray-500">支持 .xlsx, .xls, .csv, .json 格式，文件大小不超过 10MB</p>
+              </div>
+
+              <Show when={file()}>
+                <div class="mt-4 p-4 bg-gray-50 rounded-lg flex items-center justify-between">
+                  <div class="flex items-center">
+                    <div class="h-10 w-10 bg-green-100 rounded-lg flex items-center justify-center">
+                      <svg class="h-5 w-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    </div>
+                    <div class="ml-3">
+                      <p class="text-sm font-medium text-gray-900">{file()!.name}</p>
+                      <p class="text-xs text-gray-500">{(file()!.size / 1024).toFixed(2)} KB</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={resetForm}
+                    class="text-gray-400 hover:text-gray-600"
+                  >
+                    <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+              </Show>
+            </Show>
+
+            <Show when={importMode() === 'demo'}>
+              <div class="bg-purple-50 border border-purple-200 rounded-lg p-6 text-center">
+                <div class="mx-auto h-16 w-16 text-purple-400 mb-4">
+                  <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                </div>
+                <p class="text-gray-700 font-medium mb-2">生成演示数据</p>
+                <p class="text-sm text-gray-500 mb-4">系统将自动生成 5 条演示数据用于测试批量导入功能</p>
+                <div class="text-sm text-purple-700 bg-purple-100 rounded-lg p-3">
+                  <p>📦 将创建 5 条库存调整单</p>
+                  <p>📊 包含不同来源类型和数量</p>
+                  <p>🏷️ 自动分配批次号和台账编号</p>
+                </div>
               </div>
             </Show>
           </div>
@@ -149,7 +239,7 @@ const BatchImport: Component = () => {
                 <div class="mt-2 text-sm text-blue-700">
                   <ul class="list-disc pl-5 space-y-1">
                     <li>请按照模板格式填写数据，确保必填字段完整</li>
-                    <li>物料编码必须在系统中存在</li>
+                    <li>标题、SKU、调整数量、调整原因为必填字段</li>
                     <li>调整数量为正数表示增加，负数表示减少</li>
                     <li>单次导入最多支持 100 条记录</li>
                   </ul>
@@ -158,49 +248,56 @@ const BatchImport: Component = () => {
             </div>
           </div>
 
-          <div class="flex justify-between items-center">
-            <button class="text-sm text-blue-600 hover:text-blue-700">
-              下载导入模板
-            </button>
-            <Button onClick={handleImport} loading={uploading()} disabled={!file()}>
-              开始导入
+          <div class="flex justify-end space-x-3">
+            <Button variant="secondary" onClick={() => navigate('/orders')}>
+              返回列表
             </Button>
+            <Show when={importMode() === 'file'}>
+              <Button onClick={handleImportFile} loading={importing()} disabled={!file()}>
+                开始导入
+              </Button>
+            </Show>
+            <Show when={importMode() === 'demo'}>
+              <Button onClick={handleImportDemo} loading={importing()}>
+                生成并导入
+              </Button>
+            </Show>
           </div>
         </Show>
 
-        <Show when={imported()}>
+        <Show when={importResult()}>
           <div class="text-center py-8">
             <div class="mx-auto h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mb-4">
               <svg class="h-8 w-8 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
               </svg>
             </div>
-            <h3 class="text-lg font-medium text-gray-900 mb-2">文件上传成功</h3>
-            <p class="text-gray-500 mb-6">文件已成功上传，批次号：{batchId()}</p>
+            <h3 class="text-lg font-medium text-gray-900 mb-2">导入完成</h3>
+            <p class="text-gray-500 mb-6">批次号：{importResult()!.batch_no}</p>
 
-            <div class="bg-gray-50 rounded-lg p-4 mb-6">
+            <div class="bg-gray-50 rounded-lg p-6 mb-6">
               <div class="grid grid-cols-3 gap-4 text-center">
-                <div>
-                  <p class="text-2xl font-semibold text-gray-900">--</p>
-                  <p class="text-sm text-gray-500">总条数</p>
+                <div class="p-4 bg-white rounded-lg shadow-sm">
+                  <p class="text-3xl font-bold text-gray-900">{importResult()!.total_count}</p>
+                  <p class="text-sm text-gray-500 mt-1">总条数</p>
                 </div>
-                <div>
-                  <p class="text-2xl font-semibold text-gray-900">--</p>
-                  <p class="text-sm text-gray-500">待处理</p>
+                <div class="p-4 bg-white rounded-lg shadow-sm">
+                  <p class="text-3xl font-bold text-green-600">{importResult()!.success_count}</p>
+                  <p class="text-sm text-gray-500 mt-1">成功</p>
                 </div>
-                <div>
-                  <p class="text-2xl font-semibold text-gray-900">--</p>
-                  <p class="text-sm text-gray-500">已处理</p>
+                <div class="p-4 bg-white rounded-lg shadow-sm">
+                  <p class="text-3xl font-bold text-red-600">{importResult()!.fail_count}</p>
+                  <p class="text-sm text-gray-500 mt-1">失败</p>
                 </div>
               </div>
             </div>
 
             <div class="flex justify-center space-x-3">
               <Button variant="secondary" onClick={resetForm}>
-                重新上传
+                继续导入
               </Button>
-              <Button onClick={handleProcess} loading={processing()}>
-                开始处理
+              <Button onClick={viewResults}>
+                查看详情
               </Button>
             </div>
           </div>

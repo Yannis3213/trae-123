@@ -171,36 +171,17 @@ func UpdateOrder(c *gin.Context) {
 
 	tx := database.DB.Begin()
 
-	updates := map[string]interface{}{
-		"version": order.Version + 1,
-	}
+	order.Title = req.Title
+	order.Description = req.Description
+	order.SKU = req.SKU
+	order.Quantity = req.Quantity
+	order.Reason = req.Reason
+	order.SourceType = req.SourceType
+	order.BatchNo = req.BatchNo
+	order.OfflineLedger = req.OfflineLedger
+	order.Version = order.Version + 1
 
-	if req.Title != "" {
-		updates["title"] = req.Title
-	}
-	if req.Description != "" {
-		updates["description"] = req.Description
-	}
-	if req.SKU != "" {
-		updates["sku"] = req.SKU
-	}
-	if req.Quantity > 0 {
-		updates["quantity"] = req.Quantity
-	}
-	if req.Reason != "" {
-		updates["reason"] = req.Reason
-	}
-	if req.SourceType != "" {
-		updates["source_type"] = req.SourceType
-	}
-	if req.BatchNo != "" {
-		updates["batch_no"] = req.BatchNo
-	}
-	if req.OfflineLedger != "" {
-		updates["offline_ledger"] = req.OfflineLedger
-	}
-
-	if err := tx.Model(&order).Updates(updates).Error; err != nil {
+	if err := tx.Save(&order).Error; err != nil {
 		tx.Rollback()
 		utils.Error(c, utils.ErrCodeInternal, "更新订单失败")
 		return
@@ -263,14 +244,33 @@ func SubmitOrder(c *gin.Context) {
 		return
 	}
 
+	if order.Title == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "标题不能为空")
+		return
+	}
+	if order.SKU == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "SKU不能为空")
+		return
+	}
+	if order.Reason == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "原因不能为空")
+		return
+	}
+	if order.SourceType == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "来源类型不能为空")
+		return
+	}
+
 	tx := database.DB.Begin()
 
 	now := time.Now()
+	deadline := now.AddDate(0, 0, 7)
 	updates := map[string]interface{}{
 		"status":          config.StatusSubmitted,
 		"current_handler": "supervisor",
 		"version":         order.Version + 1,
 		"submitted_at":    &now,
+		"deadline_at":     &deadline,
 	}
 
 	if err := tx.Model(&order).Updates(updates).Error; err != nil {
@@ -334,6 +334,11 @@ func ReviewOrder(c *gin.Context) {
 
 	if order.Status != config.StatusSubmitted && order.Status != config.StatusResubmitted && order.Status != config.StatusReviewing {
 		utils.Error(c, utils.ErrCodeStatusConflict, "当前状态不允许核验")
+		return
+	}
+
+	if order.CurrentHandler != username.(string) {
+		utils.Error(c, utils.ErrCodePermission, "无权核验此订单，您不是当前处理人")
 		return
 	}
 
@@ -428,6 +433,24 @@ func ReturnOrder(c *gin.Context) {
 	}
 	if !valid {
 		utils.Error(c, utils.ErrCodeStatusConflict, "当前状态不允许退回")
+		return
+	}
+
+	if order.CurrentHandler != username.(string) {
+		utils.Error(c, utils.ErrCodePermission, "无权退回此订单，您不是当前处理人")
+		return
+	}
+
+	validReasonTypes := []string{"material", "authority", "time", "status"}
+	reasonTypeValid := false
+	for _, t := range validReasonTypes {
+		if req.ReasonType == t {
+			reasonTypeValid = true
+			break
+		}
+	}
+	if !reasonTypeValid {
+		utils.Error(c, utils.ErrCodeBadRequest, "无效的异常原因类型，必须是 material/authority/time/status 之一")
 		return
 	}
 
@@ -530,13 +553,32 @@ func ResubmitOrder(c *gin.Context) {
 		return
 	}
 
+	if order.Title == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "标题不能为空")
+		return
+	}
+	if order.SKU == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "SKU不能为空")
+		return
+	}
+	if order.Reason == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "原因不能为空")
+		return
+	}
+	if order.SourceType == "" {
+		utils.Error(c, utils.ErrCodeBadRequest, "来源类型不能为空")
+		return
+	}
+
 	tx := database.DB.Begin()
 
 	now := time.Now()
+	deadline := now.AddDate(0, 0, 7)
 	updates := map[string]interface{}{
 		"status":          config.StatusResubmitted,
 		"current_handler": "supervisor",
 		"version":         order.Version + 1,
+		"deadline_at":     &deadline,
 	}
 
 	if err := tx.Model(&order).Updates(updates).Error; err != nil {
@@ -599,24 +641,34 @@ func RecheckOrder(c *gin.Context) {
 	role, _ := c.Get("role")
 
 	if order.Status != config.StatusRechecking {
-		utils.Error(c, utils.ErrCodeStatusConflict, "当前状态不允许复核")
+		utils.Error(c, utils.ErrCodeStatusConflict, "状态异常：当前状态不是复核中，无法复核")
 		return
 	}
 
-	if order.Version != req.Version {
-		utils.Error(c, utils.ErrCodeVersionConflict, "版本冲突，请刷新后重试")
+	if role != config.RoleOperationManager {
+		utils.Error(c, utils.ErrCodePermission, "权限异常：只有运营经理才能执行复核操作")
+		return
+	}
+
+	if order.CurrentHandler != username.(string) {
+		utils.Error(c, utils.ErrCodePermission, "权限异常：您不是当前处理人，无权复核此订单")
 		return
 	}
 
 	var attachmentCount int64
 	database.DB.Model(&models.Attachment{}).Where("order_id = ?", order.ID).Count(&attachmentCount)
 	if attachmentCount == 0 {
-		utils.Error(c, utils.ErrCodeMissingEvidence, "缺少必要的附件证据，无法复核")
+		utils.Error(c, utils.ErrCodeMissingEvidence, "材料异常：缺少必要的附件证据，无法复核")
 		return
 	}
 
 	if order.DeadlineAt != nil && time.Now().After(*order.DeadlineAt) {
-		utils.Error(c, utils.ErrCodeStatusConflict, "单据已超期，无法继续复核，请先处理超期问题")
+		utils.Error(c, utils.ErrCodeStatusConflict, "时限异常：单据已超期，无法继续复核，请先处理超期问题")
+		return
+	}
+
+	if order.Version != req.Version {
+		utils.Error(c, utils.ErrCodeVersionConflict, "版本冲突，请刷新后重试")
 		return
 	}
 

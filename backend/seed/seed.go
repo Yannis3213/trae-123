@@ -222,6 +222,7 @@ func seedOrders() {
 func seedProcessingRecords() {
 	now := time.Now()
 	past := now.AddDate(0, 0, -2)
+	earlier := now.AddDate(0, 0, -5)
 
 	records := []models.ProcessingRecord{
 		{
@@ -232,7 +233,7 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交库存盘点调整单",
-			CreatedAt:    past,
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      1,
@@ -242,7 +243,7 @@ func seedProcessingRecords() {
 			Operator:     "supervisor",
 			OperatorRole: config.RoleWarehouseSupervisor,
 			Remark:       "核验通过，提交运营经理复核",
-			CreatedAt:    now,
+			CreatedAt:    past,
 		},
 		{
 			OrderID:      2,
@@ -252,6 +253,26 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交新品入库调整单",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      2,
+			Action:       "review",
+			FromStatus:   config.StatusSubmitted,
+			ToStatus:     config.StatusReviewing,
+			Operator:     "supervisor",
+			OperatorRole: config.RoleWarehouseSupervisor,
+			Remark:       "开始核验",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      3,
+			Action:       "create",
+			FromStatus:   "",
+			ToStatus:     config.StatusDraft,
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Remark:       "创建草稿单据",
 			CreatedAt:    past,
 		},
 		{
@@ -262,7 +283,7 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交退货调整单",
-			CreatedAt:    past,
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      4,
@@ -272,7 +293,7 @@ func seedProcessingRecords() {
 			Operator:     "supervisor",
 			OperatorRole: config.RoleWarehouseSupervisor,
 			Remark:       "缺少必要证明材料，请补充",
-			CreatedAt:    now,
+			CreatedAt:    past,
 		},
 		{
 			OrderID:      5,
@@ -282,6 +303,16 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交调拨差异调整单",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      5,
+			Action:       "review",
+			FromStatus:   config.StatusSubmitted,
+			ToStatus:     config.StatusReviewing,
+			Operator:     "supervisor",
+			OperatorRole: config.RoleWarehouseSupervisor,
+			Remark:       "开始核验",
 			CreatedAt:    past,
 		},
 		{
@@ -292,7 +323,7 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交盘点调整单",
-			CreatedAt:    past,
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      6,
@@ -322,7 +353,7 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交质量问题调整单",
-			CreatedAt:    now,
+			CreatedAt:    past,
 		},
 		{
 			OrderID:      8,
@@ -332,7 +363,7 @@ func seedProcessingRecords() {
 			Operator:     "keeper",
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "提交供应商差异调整单",
-			CreatedAt:    past,
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      8,
@@ -367,6 +398,7 @@ func seedProcessingRecords() {
 func seedExceptionReasons() {
 	now := time.Now()
 	past := now.AddDate(0, 0, -1)
+	earlier := now.AddDate(0, 0, -3)
 
 	reasons := []models.ExceptionReason{
 		{
@@ -375,7 +407,7 @@ func seedExceptionReasons() {
 			Reason:   "缺少必要证明材料",
 			Detail:   "缺少退货验收单和质检报告，需要补充上传",
 			RaisedBy: "supervisor",
-			RaisedAt: now,
+			RaisedAt: past,
 		},
 		{
 			OrderID:  5,
@@ -383,7 +415,7 @@ func seedExceptionReasons() {
 			Reason:   "处理超时",
 			Detail:   "单据已超过处理期限3天，请尽快处理",
 			RaisedBy: "system",
-			RaisedAt: past,
+			RaisedAt: earlier,
 		},
 		{
 			OrderID:  7,
@@ -392,6 +424,14 @@ func seedExceptionReasons() {
 			Detail:   "缺少质量检验报告等证明文件",
 			RaisedBy: "supervisor",
 			RaisedAt: past,
+		},
+		{
+			OrderID:  8,
+			Type:     "material",
+			Reason:   "资料不齐",
+			Detail:   "缺少供应商对账单和入库凭证",
+			RaisedBy: "supervisor",
+			RaisedAt: earlier,
 		},
 	}
 
@@ -406,6 +446,7 @@ func seedExceptionReasons() {
 func seedAuditLogs() {
 	now := time.Now()
 	past := now.AddDate(0, 0, -2)
+	earlier := now.AddDate(0, 0, -5)
 
 	logs := []models.AuditLog{
 		{
@@ -415,7 +456,7 @@ func seedAuditLogs() {
 			OperatorRole: config.RoleWarehouseKeeper,
 			Detail:       "创建库存盘点差异调整单",
 			IP:           "192.168.1.100",
-			CreatedAt:    past,
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      1,
@@ -424,7 +465,7 @@ func seedAuditLogs() {
 			OperatorRole: config.RoleWarehouseKeeper,
 			Detail:       "提交单据进入审核流程",
 			IP:           "192.168.1.100",
-			CreatedAt:    past,
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      1,
@@ -433,7 +474,61 @@ func seedAuditLogs() {
 			OperatorRole: config.RoleWarehouseSupervisor,
 			Detail:       "仓储主管核验通过，提交运营经理复核",
 			IP:           "192.168.1.101",
-			CreatedAt:    now,
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      2,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建新品入库调整单",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      2,
+			Action:       "提交单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "提交单据进入审核流程",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      2,
+			Action:       "开始核验",
+			Operator:     "supervisor",
+			OperatorRole: config.RoleWarehouseSupervisor,
+			Detail:       "仓储主管开始核验",
+			IP:           "192.168.1.101",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      3,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建损耗调整单（草稿）",
+			IP:           "192.168.1.100",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      4,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建退货调整单",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      4,
+			Action:       "提交单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "提交单据进入审核流程",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
 		},
 		{
 			OrderID:      4,
@@ -442,6 +537,123 @@ func seedAuditLogs() {
 			OperatorRole: config.RoleWarehouseSupervisor,
 			Detail:       "因缺少材料退回，需补充证明文件",
 			IP:           "192.168.1.101",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      5,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建调拨差异调整单",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      5,
+			Action:       "提交单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "提交单据进入审核流程",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      5,
+			Action:       "开始核验",
+			Operator:     "supervisor",
+			OperatorRole: config.RoleWarehouseSupervisor,
+			Detail:       "仓储主管开始核验",
+			IP:           "192.168.1.101",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      6,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建历史盘点调整单",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      6,
+			Action:       "提交单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "提交单据进入审核流程",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      6,
+			Action:       "核验通过",
+			Operator:     "supervisor",
+			OperatorRole: config.RoleWarehouseSupervisor,
+			Detail:       "仓储主管核验通过",
+			IP:           "192.168.1.101",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      6,
+			Action:       "复核通过",
+			Operator:     "manager",
+			OperatorRole: config.RoleOperationManager,
+			Detail:       "运营经理复核通过，单据归档",
+			IP:           "192.168.1.102",
+			CreatedAt:    now,
+		},
+		{
+			OrderID:      7,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建质量问题调整单",
+			IP:           "192.168.1.100",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      7,
+			Action:       "提交单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "提交单据进入审核流程",
+			IP:           "192.168.1.100",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      8,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建供应商差异调整单",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      8,
+			Action:       "提交单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "提交单据进入审核流程",
+			IP:           "192.168.1.100",
+			CreatedAt:    earlier,
+		},
+		{
+			OrderID:      8,
+			Action:       "退回单据",
+			Operator:     "supervisor",
+			OperatorRole: config.RoleWarehouseSupervisor,
+			Detail:       "因资料不齐退回，需补充材料",
+			IP:           "192.168.1.101",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      8,
+			Action:       "重新提交",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "补充材料后重新提交审核",
+			IP:           "192.168.1.100",
 			CreatedAt:    now,
 		},
 	}
@@ -456,6 +668,8 @@ func seedAuditLogs() {
 
 func seedAttachments() {
 	now := time.Now()
+	past := now.AddDate(0, 0, -2)
+	earlier := now.AddDate(0, 0, -5)
 
 	attachments := []models.Attachment{
 		{
@@ -464,7 +678,7 @@ func seedAttachments() {
 			FileType:     "pdf",
 			FileURL:      "/uploads/2024/01/inventory_report.pdf",
 			UploadedBy:   "keeper",
-			UploadedAt:   now,
+			UploadedAt:   earlier,
 			EvidenceType: "report",
 		},
 		{
@@ -473,7 +687,7 @@ func seedAttachments() {
 			FileType:     "excel",
 			FileURL:      "/uploads/2024/01/diff_detail.xlsx",
 			UploadedBy:   "keeper",
-			UploadedAt:   now,
+			UploadedAt:   earlier,
 			EvidenceType: "detail",
 		},
 		{
@@ -482,8 +696,17 @@ func seedAttachments() {
 			FileType:     "pdf",
 			FileURL:      "/uploads/2024/01/receipt.pdf",
 			UploadedBy:   "keeper",
-			UploadedAt:   now,
+			UploadedAt:   earlier,
 			EvidenceType: "receipt",
+		},
+		{
+			OrderID:      5,
+			FileName:     "调拨单.pdf",
+			FileType:     "pdf",
+			FileURL:      "/uploads/2024/01/transfer.pdf",
+			UploadedBy:   "keeper",
+			UploadedAt:   earlier,
+			EvidenceType: "transfer",
 		},
 		{
 			OrderID:      6,
@@ -491,8 +714,26 @@ func seedAttachments() {
 			FileType:     "pdf",
 			FileURL:      "/uploads/2024/01/history.pdf",
 			UploadedBy:   "keeper",
-			UploadedAt:   now,
+			UploadedAt:   earlier,
 			EvidenceType: "record",
+		},
+		{
+			OrderID:      8,
+			FileName:     "供应商对账单.xlsx",
+			FileType:     "excel",
+			FileURL:      "/uploads/2024/01/supplier_statement.xlsx",
+			UploadedBy:   "keeper",
+			UploadedAt:   past,
+			EvidenceType: "statement",
+		},
+		{
+			OrderID:      8,
+			FileName:     "入库凭证.pdf",
+			FileType:     "pdf",
+			FileURL:      "/uploads/2024/01/warehouse_receipt.pdf",
+			UploadedBy:   "keeper",
+			UploadedAt:   past,
+			EvidenceType: "receipt",
 		},
 	}
 

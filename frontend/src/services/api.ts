@@ -10,7 +10,14 @@ import type {
 } from '../types/order';
 import type { AuditLog } from '../types/audit';
 import type { Attachment } from '../types/attachment';
-import type { BatchProcessResponse, DashboardStats } from '../types/batch';
+import type {
+  BatchImportRequest,
+  BatchImportResponse,
+  BatchProcessRequest,
+  BatchProcessResult,
+  BatchResultsResponse,
+  DashboardStats,
+} from '../types/batch';
 
 export interface ApiResponse<T> {
   code: number;
@@ -71,10 +78,10 @@ export const ordersApi = {
   create: (data: Partial<AdjustmentOrder>): Promise<AdjustmentOrder> =>
     api.post('/adjustment-orders', data),
 
-  update: (id: number, data: Partial<AdjustmentOrder>): Promise<AdjustmentOrder> =>
+  update: (id: number, data: Partial<AdjustmentOrder> & { version: number }): Promise<AdjustmentOrder> =>
     api.put(`/adjustment-orders/${id}`, data),
 
-  submit: (id: number, version?: number): Promise<AdjustmentOrder> =>
+  submit: (id: number, version: number): Promise<AdjustmentOrder> =>
     api.post(`/adjustment-orders/${id}/submit`, { version }),
 
   review: (id: number, version: number, remark?: string): Promise<AdjustmentOrder> =>
@@ -83,13 +90,13 @@ export const ordersApi = {
   returnOrder: (id: number, reason: string, reasonType: ExceptionType, version: number, detail?: string): Promise<AdjustmentOrder> =>
     api.post(`/adjustment-orders/${id}/return`, { reason, reason_type: reasonType, version, detail }),
 
-  resubmit: (id: number, version?: number): Promise<AdjustmentOrder> =>
+  resubmit: (id: number, version: number): Promise<AdjustmentOrder> =>
     api.post(`/adjustment-orders/${id}/resubmit`, { version }),
 
   recheck: (id: number, version: number, remark?: string): Promise<AdjustmentOrder> =>
     api.post(`/adjustment-orders/${id}/recheck`, { version, remark }),
 
-  archive: (id: number, version?: number): Promise<AdjustmentOrder> =>
+  archive: (id: number, version: number): Promise<AdjustmentOrder> =>
     api.post(`/adjustment-orders/${id}/archive`, { version }),
 
   getAuditLogs: (id: number): Promise<AuditLog[]> =>
@@ -117,19 +124,14 @@ export const ordersApi = {
 };
 
 export const batchApi = {
-  import: (file: File): Promise<{ batch_id: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return api.post('/batch/import', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  },
+  import: (data: BatchImportRequest): Promise<BatchImportResponse> =>
+    api.post('/batch/import', data),
 
-  process: (batchId: string): Promise<BatchProcessResponse> =>
-    api.post(`/batch/${batchId}/process`),
+  process: (data: BatchProcessRequest): Promise<BatchProcessResult[]> =>
+    api.post('/batch/process', data),
 
-  getResults: (batchId: string): Promise<BatchProcessResponse> =>
-    api.get(`/batch/${batchId}/results`),
+  getResults: (batchNo: string): Promise<BatchResultsResponse> =>
+    api.get(`/batch/${batchNo}/results`),
 };
 
 export const dashboardApi = {
