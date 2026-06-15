@@ -4,8 +4,27 @@ use crate::db::Db;
 use crate::models::*;
 use chrono::Utc;
 
+fn write_log(
+    conn: &rusqlite::Connection,
+    requisition_id: &str,
+    action: &str,
+    operator: &str,
+    operator_role: &str,
+    detail: &str,
+    version: Option<i32>,
+    err_code: Option<&str>,
+) -> Result<(), String> {
+    let log_id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
+    conn.execute(
+        "INSERT INTO operation_logs (id, requisition_id, action, operator, operator_role, detail, version, err_code, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![log_id, requisition_id, action, operator, operator_role, detail, version, err_code, now],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[post("/auth/login", data = "<input>")]
-pub fn login(db: &State<Db>, input: Json<LoginInput>) -> Json<Result<LoginResponse, String>> {
+pub fn login(db: &State<Db>, input: Json<LoginInput>) -> Json<ApiResponse<LoginResponse>> {
     let conn = db.0.lock().map_err(|e| e.to_string()).unwrap();
     let mut stmt = conn.prepare("SELECT id, username, password, display_name, role, store_name FROM users WHERE username = ?1")
         .map_err(|e| e.to_string()).unwrap();
@@ -22,21 +41,21 @@ pub fn login(db: &State<Db>, input: Json<LoginInput>) -> Json<Result<LoginRespon
 
     match user_result {
         Ok(user) if user.password == input.password => {
-            Json(Ok(LoginResponse {
+            Json(ApiResponse::success(LoginResponse {
                 token: format!("token-{}", user.id),
                 user,
             }))
         }
-        Ok(_) => Json(Err("密码错误".to_string())),
-        Err(_) => Json(Err("用户不存在".to_string())),
+        Ok(_) => Json(ApiResponse::error("密码错误".to_string(), Some(ERR_INVALID_INPUT.to_string()))),
+        Err(_) => Json(ApiResponse::error("用户不存在".to_string(), Some(ERR_NOT_FOUND.to_string()))),
     }
 }
 
 #[get("/users")]
-pub fn get_users(db: &State<Db>) -> Json<Vec<User>> {
+pub fn get_users(db: &State<Db>) -> Json<ApiResponse<Vec<User>>> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn.prepare("SELECT id, username, password, display_name, role, store_name FROM users").unwrap();
-    let users = stmt.query_map([], |row| {
+    let users: Vec<User> = stmt.query_map([], |row| {
         Ok(User {
             id: row.get(0)?,
             username: row.get(1)?,
@@ -46,7 +65,7 @@ pub fn get_users(db: &State<Db>) -> Json<Vec<User>> {
             store_name: row.get(5)?,
         })
     }).unwrap().filter_map(|u| u.ok()).collect();
-    Json(users)
+    Json(ApiResponse::success(users))
 }
 
 fn row_to_requisition(row: &rusqlite::Row) -> rusqlite::Result<Requisition> {
@@ -83,7 +102,7 @@ pub fn list_requisitions(
     deadline_to: Option<&str>,
     store_name: Option<&str>,
     keyword: Option<&str>,
-) -> Json<Vec<Requisition>> {
+) -> Json<ApiResponse<Vec<Requisition>>> {
     let conn = db.0.lock().unwrap();
     let mut sql = String::from(
         "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE 1=1"
@@ -141,22 +160,25 @@ pub fn list_requisitions(
         .unwrap()
         .filter_map(|r| r.ok())
         .collect();
-    Json(results)
+    Json(ApiResponse::success(results))
 }
 
 #[get("/requisitions/<id>")]
-pub fn get_requisition(db: &State<Db>, id: &str) -> Json<Option<Requisition>> {
+pub fn get_requisition(db: &State<Db>, id: &str) -> Json<ApiResponse<Requisition>> {
     let conn = db.0.lock().unwrap();
     let result = conn.query_row(
         "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE id = ?1",
         rusqlite::params![id],
         |row| row_to_requisition(row),
-    ).ok();
-    Json(result)
+    );
+    match result {
+        Ok(r) => Json(ApiResponse::success(r)),
+        Err(_) => Json(ApiResponse::error("整改单不存在".to_string(), Some(ERR_NOT_FOUND.to_string()))),
+    }
 }
 
 #[post("/requisitions", data = "<input>")]
-pub fn create_requisition(db: &State<Db>, input: Json<CreateRequisitionInput>) -> Json<Result<Requisition, String>> {
+pub fn create_requisition(db: &State<Db>, input: Json<CreateRequisitionInput>) -> Json<ApiResponse<Requisition>> {
     let conn = db.0.lock().map_err(|e| e.to_string()).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let now = Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
@@ -166,11 +188,7 @@ pub fn create_requisition(db: &State<Db>, input: Json<CreateRequisitionInput>) -
         rusqlite::params![id, input.title, input.store_name, input.responsible_person, input.responsible_person_id, input.priority, input.deadline, input.inspection_category, input.inspection_items, input.rectification_items, input.review_items, input.evidence_urls, now, now],
     ).map_err(|e: rusqlite::Error| -> String { e.to_string() }).unwrap();
 
-    let log_id = uuid::Uuid::new_v4().to_string();
-    let _ = conn.execute(
-        "INSERT INTO operation_logs (id, requisition_id, action, operator, operator_role, detail, created_at) VALUES (?1, ?2, 'create', ?3, ?4, '创建巡检整改单', ?5)",
-        rusqlite::params![log_id, id, input.responsible_person, "store_manager", now],
-    );
+    let _ = write_log(&conn, &id, "create", &input.responsible_person, "store_manager", "创建巡检整改单", Some(1), None);
 
     let result = conn.query_row(
         "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE id = ?1",
@@ -178,11 +196,14 @@ pub fn create_requisition(db: &State<Db>, input: Json<CreateRequisitionInput>) -
         |row| row_to_requisition(row),
     ).map_err(|e| e.to_string());
 
-    Json(result)
+    match result {
+        Ok(r) => Json(ApiResponse::success(r)),
+        Err(e) => Json(ApiResponse::error(e, Some(ERR_INVALID_INPUT.to_string()))),
+    }
 }
 
 #[put("/requisitions/<id>", data = "<input>")]
-pub fn update_requisition(db: &State<Db>, id: &str, input: Json<UpdateRequisitionInput>) -> Json<Result<Requisition, String>> {
+pub fn update_requisition(db: &State<Db>, id: &str, input: Json<UpdateRequisitionInput>) -> Json<ApiResponse<Requisition>> {
     let conn = db.0.lock().map_err(|e| e.to_string()).unwrap();
 
     let existing: Option<Requisition> = conn.query_row(
@@ -193,11 +214,16 @@ pub fn update_requisition(db: &State<Db>, id: &str, input: Json<UpdateRequisitio
 
     let existing = match existing {
         Some(e) => e,
-        None => return Json(Err("整改单不存在".to_string())),
+        None => return Json(ApiResponse::error("整改单不存在".to_string(), Some(ERR_NOT_FOUND.to_string()))),
     };
 
+    if existing.version != input.version {
+        let _ = write_log(&conn, id, "update_failed", &input.responsible_person.clone().unwrap_or(existing.responsible_person.clone()), "store_manager", &format!("旧版本冲突：当前版本{}，请求版本{}", existing.version, input.version), Some(existing.version), Some(ERR_VERSION_CONFLICT));
+        return Json(ApiResponse::error(format!("旧版本冲突：当前版本{}，请刷新后重试", existing.version), Some(ERR_VERSION_CONFLICT.to_string())));
+    }
+
     if existing.status != "draft" && existing.status != "rejected" && existing.status != "resubmitted" {
-        return Json(Err("当前状态不允许编辑".to_string()));
+        return Json(ApiResponse::error("当前状态不允许编辑".to_string(), Some(ERR_STATUS_CONFLICT.to_string())));
     }
 
     let now = Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
@@ -219,17 +245,22 @@ pub fn update_requisition(db: &State<Db>, id: &str, input: Json<UpdateRequisitio
         rusqlite::params![title, store_name, responsible_person, responsible_person_id, priority, deadline, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, new_version, now, id],
     ).map_err(|e| e.to_string()).unwrap();
 
+    let _ = write_log(&conn, id, "update", responsible_person, "store_manager", "编辑更新整改单", Some(new_version), None);
+
     let result = conn.query_row(
         "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE id = ?1",
         rusqlite::params![id],
         |row| row_to_requisition(row),
     ).map_err(|e| e.to_string());
 
-    Json(result)
+    match result {
+        Ok(r) => Json(ApiResponse::success(r)),
+        Err(e) => Json(ApiResponse::error(e, Some(ERR_INVALID_INPUT.to_string()))),
+    }
 }
 
 #[post("/requisitions/<id>/action", data = "<input>")]
-pub fn change_status(db: &State<Db>, id: &str, input: Json<StatusChangeInput>) -> Json<Result<Requisition, String>> {
+pub fn change_status(db: &State<Db>, id: &str, input: Json<StatusChangeInput>) -> Json<ApiResponse<Requisition>> {
     let conn = db.0.lock().map_err(|e| e.to_string()).unwrap();
 
     let existing: Option<Requisition> = conn.query_row(
@@ -240,83 +271,100 @@ pub fn change_status(db: &State<Db>, id: &str, input: Json<StatusChangeInput>) -
 
     let existing = match existing {
         Some(e) => e,
-        None => return Json(Err("整改单不存在".to_string())),
+        None => return Json(ApiResponse::error("整改单不存在".to_string(), Some(ERR_NOT_FOUND.to_string()))),
     };
 
+    if existing.version != input.version {
+        let _ = write_log(&conn, id, "action_failed", &input.operator_name, &input.operator_role, &format!("旧版本冲突：当前版本{}，请求版本{}", existing.version, input.version), Some(existing.version), Some(ERR_VERSION_CONFLICT));
+        return Json(ApiResponse::error(format!("旧版本冲突：当前版本{}，请刷新后重试", existing.version), Some(ERR_VERSION_CONFLICT.to_string())));
+    }
+
     let now = Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
-    let (new_status, new_stage, action_label, detail) = match input.action.as_str() {
+
+    enum ActionResult {
+        Success { new_status: String, new_stage: String, action_label: String, detail: String },
+        Error { msg: String, code: &'static str },
+    }
+
+    let result = match input.action.as_str() {
         "submit" => {
             if existing.status != "draft" && existing.status != "rejected" && existing.status != "resubmitted" {
-                return Json(Err("状态冲突：当前状态不允许提交".to_string()));
+                ActionResult::Error { msg: format!("状态冲突：{}当前为{}，不允许提交", id, existing.status), code: ERR_STATUS_CONFLICT }
+            } else if existing.evidence_urls == "[]" || existing.evidence_urls.is_empty() {
+                ActionResult::Error { msg: format!("缺证据：{}未上传整改证据", id), code: ERR_MISSING_EVIDENCE }
+            } else if input.operator_role != "store_manager" {
+                ActionResult::Error { msg: format!("越权：{}需门店店长提交", id), code: ERR_UNAUTHORIZED }
+            } else {
+                ActionResult::Success { new_status: "submitted".to_string(), new_stage: "verification".to_string(), action_label: "submit".to_string(), detail: "提交整改单进入核验阶段".to_string() }
             }
-            if existing.evidence_urls == "[]" || existing.evidence_urls.is_empty() {
-                return Json(Err("缺证据：请先上传整改证据".to_string()));
-            }
-            if input.operator_role != "store_manager" {
-                return Json(Err("越权：只有门店店长可以提交整改单".to_string()));
-            }
-            ("submitted".to_string(), "verification".to_string(), "submit".to_string(), "提交整改单进入核验阶段".to_string())
         }
         "verify" => {
             if existing.status != "submitted" {
-                return Json(Err("状态冲突：当前状态不允许核验".to_string()));
+                ActionResult::Error { msg: format!("状态冲突：{}当前为{}，不允许核验", id, existing.status), code: ERR_STATUS_CONFLICT }
+            } else if input.operator_role != "qc_specialist" {
+                ActionResult::Error { msg: format!("越权：{}需品控专员核验", id), code: ERR_UNAUTHORIZED }
+            } else {
+                ActionResult::Success { new_status: "verified".to_string(), new_stage: "archive".to_string(), action_label: "verify".to_string(), detail: "核验通过，进入复核归档阶段".to_string() }
             }
-            if input.operator_role != "qc_specialist" {
-                return Json(Err("越权：只有品控专员可以核验".to_string()));
-            }
-            ("verified".to_string(), "archive".to_string(), "verify".to_string(), "核验通过，进入复核归档阶段".to_string())
         }
         "review" => {
             if existing.status != "verified" {
-                return Json(Err("状态冲突：当前状态不允许复核".to_string()));
+                ActionResult::Error { msg: format!("状态冲突：{}当前为{}，不允许复核", id, existing.status), code: ERR_STATUS_CONFLICT }
+            } else if input.operator_role != "operations_manager" {
+                ActionResult::Error { msg: format!("越权：{}需营运经理复核", id), code: ERR_UNAUTHORIZED }
+            } else {
+                ActionResult::Success { new_status: "archived".to_string(), new_stage: "archive".to_string(), action_label: "review".to_string(), detail: "复核通过，已归档".to_string() }
             }
-            if input.operator_role != "operations_manager" {
-                return Json(Err("越权：只有营运经理可以复核归档".to_string()));
-            }
-            ("archived".to_string(), "archive".to_string(), "review".to_string(), "复核通过，已归档".to_string())
         }
         "reject" => {
             if existing.status != "submitted" && existing.status != "verified" {
-                return Json(Err("状态冲突：当前状态不允许退回".to_string()));
+                ActionResult::Error { msg: format!("状态冲突：{}当前为{}，不允许退回", id, existing.status), code: ERR_STATUS_CONFLICT }
+            } else if input.operator_role != "qc_specialist" && input.operator_role != "operations_manager" {
+                ActionResult::Error { msg: format!("越权：{}需品控专员或营运经理退回", id), code: ERR_UNAUTHORIZED }
+            } else {
+                let reason = input.reason.as_deref().unwrap_or("未说明原因");
+                ActionResult::Success { new_status: "rejected".to_string(), new_stage: "registration".to_string(), action_label: "reject".to_string(), detail: format!("退回整改单，原因：{}", reason) }
             }
-            if input.operator_role != "qc_specialist" && input.operator_role != "operations_manager" {
-                return Json(Err("越权：只有品控专员或营运经理可以退回".to_string()));
-            }
-            let reason = input.reason.as_deref().unwrap_or("未说明原因");
-            ("rejected".to_string(), "registration".to_string(), "reject".to_string(), format!("退回整改单，原因：{}", reason))
         }
         "resubmit" => {
             if existing.status != "rejected" {
-                return Json(Err("状态冲突：只有被退回的单据可以重新提交".to_string()));
+                ActionResult::Error { msg: format!("状态冲突：{}当前为{}，只有被退回的单据可以重新提交", id, existing.status), code: ERR_STATUS_CONFLICT }
+            } else if input.operator_role != "store_manager" {
+                ActionResult::Error { msg: format!("越权：{}需门店店长重新提交", id), code: ERR_UNAUTHORIZED }
+            } else {
+                ActionResult::Success { new_status: "resubmitted".to_string(), new_stage: "registration".to_string(), action_label: "resubmit".to_string(), detail: "重新提交整改单".to_string() }
             }
-            if input.operator_role != "store_manager" {
-                return Json(Err("越权：只有门店店长可以重新提交".to_string()));
-            }
-            ("resubmitted".to_string(), "registration".to_string(), "resubmit".to_string(), "重新提交整改单".to_string())
         }
-        _ => return Json(Err(format!("未知操作：{}", input.action))),
+        _ => ActionResult::Error { msg: format!("未知操作：{}", input.action), code: ERR_INVALID_INPUT },
     };
 
-    let new_version = if input.action == "reject" { existing.version + 1 } else { existing.version };
+    match result {
+        ActionResult::Error { msg, code } => {
+            let _ = write_log(&conn, id, &format!("{}_failed", input.action), &input.operator_name, &input.operator_role, &msg, Some(existing.version), Some(code));
+            return Json(ApiResponse::error(msg, Some(code.to_string())));
+        }
+        ActionResult::Success { new_status, new_stage, action_label, detail } => {
+            let new_version = if input.action == "reject" { existing.version + 1 } else { existing.version };
 
-    conn.execute(
-        "UPDATE requisitions SET status=?1, stage=?2, rejection_reason=?3, version=?4, updated_at=?5 WHERE id=?6",
-        rusqlite::params![new_status, new_stage, input.reason, new_version, now, id],
-    ).map_err(|e| e.to_string()).unwrap();
+            conn.execute(
+                "UPDATE requisitions SET status=?1, stage=?2, rejection_reason=?3, version=?4, updated_at=?5 WHERE id=?6",
+                rusqlite::params![new_status, new_stage, input.reason, new_version, now, id],
+            ).map_err(|e| e.to_string()).unwrap();
 
-    let log_id = uuid::Uuid::new_v4().to_string();
-    let _ = conn.execute(
-        "INSERT INTO operation_logs (id, requisition_id, action, operator, operator_role, detail, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        rusqlite::params![log_id, id, action_label, input.operator_name, input.operator_role, detail, now],
-    );
+            let _ = write_log(&conn, id, &action_label, &input.operator_name, &input.operator_role, &detail, Some(new_version), None);
 
-    let result = conn.query_row(
-        "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE id = ?1",
-        rusqlite::params![id],
-        |row| row_to_requisition(row),
-    ).map_err(|e| e.to_string());
+            let result = conn.query_row(
+                "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE id = ?1",
+                rusqlite::params![id],
+                |row| row_to_requisition(row),
+            ).map_err(|e| e.to_string());
 
-    Json(result)
+            match result {
+                Ok(r) => Json(ApiResponse::success(r)),
+                Err(e) => Json(ApiResponse::error(e, Some(ERR_INVALID_INPUT.to_string()))),
+            }
+        }
+    }
 }
 
 struct BatchCheckResult {
@@ -325,55 +373,56 @@ struct BatchCheckResult {
     new_stage: String,
     action_label: String,
     detail: String,
+    err_code: String,
 }
 
 fn check_batch_action(action: &str, existing: &Requisition, operator_role: &str, rid: &str) -> BatchCheckResult {
     match action {
         "submit" => {
             if existing.status != "draft" && existing.status != "rejected" && existing.status != "resubmitted" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许提交", rid, existing.status) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许提交", rid, existing.status), err_code: ERR_STATUS_CONFLICT.to_string() };
             }
             if existing.evidence_urls == "[]" || existing.evidence_urls.is_empty() {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("缺证据：{}未上传整改证据", rid) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("缺证据：{}未上传整改证据", rid), err_code: ERR_MISSING_EVIDENCE.to_string() };
             }
             if operator_role != "store_manager" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需门店店长提交", rid) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需门店店长提交", rid), err_code: ERR_UNAUTHORIZED.to_string() };
             }
-            BatchCheckResult { can_proceed: true, new_status: "submitted".to_string(), new_stage: "verification".to_string(), action_label: "submit".to_string(), detail: "提交整改单进入核验阶段".to_string() }
+            BatchCheckResult { can_proceed: true, new_status: "submitted".to_string(), new_stage: "verification".to_string(), action_label: "submit".to_string(), detail: "提交整改单进入核验阶段".to_string(), err_code: String::new() }
         }
         "verify" => {
             if existing.status != "submitted" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许核验", rid, existing.status) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许核验", rid, existing.status), err_code: ERR_STATUS_CONFLICT.to_string() };
             }
             if operator_role != "qc_specialist" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需品控专员核验", rid) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需品控专员核验", rid), err_code: ERR_UNAUTHORIZED.to_string() };
             }
-            BatchCheckResult { can_proceed: true, new_status: "verified".to_string(), new_stage: "archive".to_string(), action_label: "verify".to_string(), detail: "核验通过，进入复核归档阶段".to_string() }
+            BatchCheckResult { can_proceed: true, new_status: "verified".to_string(), new_stage: "archive".to_string(), action_label: "verify".to_string(), detail: "核验通过，进入复核归档阶段".to_string(), err_code: String::new() }
         }
         "review" => {
             if existing.status != "verified" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许复核", rid, existing.status) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许复核", rid, existing.status), err_code: ERR_STATUS_CONFLICT.to_string() };
             }
             if operator_role != "operations_manager" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需营运经理复核", rid) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需营运经理复核", rid), err_code: ERR_UNAUTHORIZED.to_string() };
             }
-            BatchCheckResult { can_proceed: true, new_status: "archived".to_string(), new_stage: "archive".to_string(), action_label: "review".to_string(), detail: "复核通过，已归档".to_string() }
+            BatchCheckResult { can_proceed: true, new_status: "archived".to_string(), new_stage: "archive".to_string(), action_label: "review".to_string(), detail: "复核通过，已归档".to_string(), err_code: String::new() }
         }
         "reject" => {
             if existing.status != "submitted" && existing.status != "verified" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许退回", rid, existing.status) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("状态冲突：{}当前为{}，不允许退回", rid, existing.status), err_code: ERR_STATUS_CONFLICT.to_string() };
             }
             if operator_role != "qc_specialist" && operator_role != "operations_manager" {
-                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需品控专员或营运经理退回", rid) };
+                return BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("越权：{}需品控专员或营运经理退回", rid), err_code: ERR_UNAUTHORIZED.to_string() };
             }
-            BatchCheckResult { can_proceed: true, new_status: "rejected".to_string(), new_stage: "registration".to_string(), action_label: "reject".to_string(), detail: "批量退回整改单".to_string() }
+            BatchCheckResult { can_proceed: true, new_status: "rejected".to_string(), new_stage: "registration".to_string(), action_label: "reject".to_string(), detail: "批量退回整改单".to_string(), err_code: String::new() }
         }
-        _ => BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: "未知操作".to_string() },
+        _ => BatchCheckResult { can_proceed: false, new_status: String::new(), new_stage: String::new(), action_label: String::new(), detail: format!("未知操作：{}", action), err_code: ERR_INVALID_INPUT.to_string() },
     }
 }
 
 #[post("/requisitions/batch", data = "<input>")]
-pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<BatchResult> {
+pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<ApiResponse<BatchResult>> {
     let mut success_ids = Vec::new();
     let mut failed = Vec::new();
 
@@ -388,7 +437,7 @@ pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<Batch
         let existing = match existing {
             Some(e) => e,
             None => {
-                failed.push(BatchFailure { requisition_id: rid.clone(), reason: "整改单不存在".to_string() });
+                failed.push(BatchFailure { requisition_id: rid.clone(), reason: "整改单不存在".to_string(), err_code: ERR_NOT_FOUND.to_string() });
                 continue;
             }
         };
@@ -397,7 +446,8 @@ pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<Batch
         let check = check_batch_action(&input.action, &existing, &input.operator_role, rid);
 
         if !check.can_proceed {
-            failed.push(BatchFailure { requisition_id: rid.clone(), reason: check.detail });
+            let _ = write_log(&conn, rid, &format!("{}_failed", input.action), &input.operator_name, &input.operator_role, &check.detail, Some(existing.version), Some(check.err_code.as_str()));
+            failed.push(BatchFailure { requisition_id: rid.clone(), reason: check.detail, err_code: check.err_code });
             continue;
         }
 
@@ -408,27 +458,23 @@ pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<Batch
             rusqlite::params![check.new_status, check.new_stage, new_version, now, rid],
         ) {
             Ok(_) => {
-                let log_id = uuid::Uuid::new_v4().to_string();
-                let _ = conn.execute(
-                    "INSERT INTO operation_logs (id, requisition_id, action, operator, operator_role, detail, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    rusqlite::params![log_id, rid, check.action_label, input.operator_name, input.operator_role, check.detail, now],
-                );
+                let _ = write_log(&conn, rid, &check.action_label, &input.operator_name, &input.operator_role, &check.detail, Some(new_version), None);
                 success_ids.push(rid.clone());
             }
             Err(e) => {
-                failed.push(BatchFailure { requisition_id: rid.clone(), reason: e.to_string() });
+                failed.push(BatchFailure { requisition_id: rid.clone(), reason: e.to_string(), err_code: ERR_INVALID_INPUT.to_string() });
             }
         }
     }
 
-    Json(BatchResult { success_ids, failed })
+    Json(ApiResponse::success(BatchResult { success_ids, failed }))
 }
 
 #[get("/requisitions/<id>/logs")]
-pub fn get_operation_logs(db: &State<Db>, id: &str) -> Json<Vec<OperationLog>> {
+pub fn get_operation_logs(db: &State<Db>, id: &str) -> Json<ApiResponse<Vec<OperationLog>>> {
     let conn = db.0.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT id, requisition_id, action, operator, operator_role, detail, created_at FROM operation_logs WHERE requisition_id = ?1 ORDER BY created_at DESC"
+        "SELECT id, requisition_id, action, operator, operator_role, detail, version, err_code, created_at FROM operation_logs WHERE requisition_id = ?1 ORDER BY created_at DESC"
     ).unwrap();
     let logs: Vec<OperationLog> = stmt.query_map(rusqlite::params![id], |row| {
         Ok(OperationLog {
@@ -438,14 +484,16 @@ pub fn get_operation_logs(db: &State<Db>, id: &str) -> Json<Vec<OperationLog>> {
             operator: row.get(3)?,
             operator_role: row.get(4)?,
             detail: row.get(5)?,
-            created_at: row.get(6)?,
+            version: row.get(6)?,
+            err_code: row.get(7)?,
+            created_at: row.get(8)?,
         })
     }).unwrap().filter_map(|l| l.ok()).collect();
-    Json(logs)
+    Json(ApiResponse::success(logs))
 }
 
 #[get("/requisitions/stats")]
-pub fn get_stats(db: &State<Db>) -> Json<StatsResponse> {
+pub fn get_stats(db: &State<Db>) -> Json<ApiResponse<StatsResponse>> {
     let conn = db.0.lock().unwrap();
     let now_str = Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
     let near_due_str = (Utc::now() + chrono::Duration::days(3)).naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
@@ -482,13 +530,13 @@ pub fn get_stats(db: &State<Db>) -> Json<StatsResponse> {
     }).unwrap().filter_map(|r| r.ok()).collect();
     for (k, v) in rows { by_priority.insert(k, v); }
 
-    Json(StatsResponse { total, by_status, by_stage, by_priority, overdue_count, near_due_count, normal_count })
+    Json(ApiResponse::success(StatsResponse { total, by_status, by_stage, by_priority, overdue_count, near_due_count, normal_count }))
 }
 
 #[post("/seed/reset")]
-pub fn reset_seed(db: &State<Db>) -> Json<Result<String, String>> {
+pub fn reset_seed(db: &State<Db>) -> Json<ApiResponse<String>> {
     match db.reset_seed() {
-        Ok(_) => Json(Ok("种子数据已重置".to_string())),
-        Err(e) => Json(Err(e)),
+        Ok(_) => Json(ApiResponse::success("种子数据已重置".to_string())),
+        Err(e) => Json(ApiResponse::error(e, Some(ERR_INVALID_INPUT.to_string()))),
     }
 }

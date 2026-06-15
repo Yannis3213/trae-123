@@ -31,6 +31,7 @@ export default function CreateRequisition(props) {
       props.showToast(result.err, 'error');
     } else {
       props.showToast('创建成功', 'success');
+      store.triggerRefresh();
       props.onClose();
     }
   };

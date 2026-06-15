@@ -1,6 +1,32 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiResponse<T> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub err: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub err_code: Option<String>,
+}
+
+impl<T> ApiResponse<T> {
+    pub fn success(data: T) -> Self {
+        ApiResponse { ok: Some(data), err: None, err_code: None }
+    }
+    pub fn error(msg: String, code: Option<String>) -> Self {
+        ApiResponse { ok: None, err: Some(msg), err_code: code }
+    }
+}
+
+pub const ERR_MISSING_EVIDENCE: &str = "MISSING_EVIDENCE";
+pub const ERR_UNAUTHORIZED: &str = "UNAUTHORIZED";
+pub const ERR_VERSION_CONFLICT: &str = "VERSION_CONFLICT";
+pub const ERR_STATUS_CONFLICT: &str = "STATUS_CONFLICT";
+pub const ERR_NOT_FOUND: &str = "NOT_FOUND";
+pub const ERR_INVALID_INPUT: &str = "INVALID_INPUT";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
     pub username: String,
@@ -41,6 +67,8 @@ pub struct OperationLog {
     pub operator_role: String,
     pub detail: String,
     pub created_at: String,
+    pub version: Option<i32>,
+    pub err_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +99,7 @@ pub struct UpdateRequisitionInput {
     pub rectification_items: Option<String>,
     pub review_items: Option<String>,
     pub evidence_urls: Option<String>,
+    pub version: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +109,7 @@ pub struct StatusChangeInput {
     pub operator_id: String,
     pub operator_name: String,
     pub operator_role: String,
+    pub version: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +131,7 @@ pub struct BatchResult {
 pub struct BatchFailure {
     pub requisition_id: String,
     pub reason: String,
+    pub err_code: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

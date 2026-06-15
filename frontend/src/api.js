@@ -1,5 +1,143 @@
 const BASE = '/api';
 
+/**
+ * @template T
+ * @typedef {Object} ApiResponse
+ * @property {T} [ok] - 成功时返回业务数据
+ * @property {string} [err] - 失败时返回错误信息
+ * @property {string} [err_code] - 错误码（可选）
+ */
+
+/**
+ * @typedef {Object} User
+ * @property {string} id
+ * @property {string} username
+ * @property {string} display_name
+ * @property {string} role
+ * @property {string} [store_name]
+ */
+
+/**
+ * @typedef {Object} LoginResponse
+ * @property {User} user
+ * @property {string} token
+ */
+
+/**
+ * @typedef {Object} Requisition
+ * @property {string} id
+ * @property {string} title
+ * @property {string} store_name
+ * @property {string} responsible_person
+ * @property {string} responsible_person_id
+ * @property {string} priority
+ * @property {string} deadline
+ * @property {string} status
+ * @property {string} stage
+ * @property {string} inspection_category
+ * @property {string} inspection_items
+ * @property {string} rectification_items
+ * @property {string} review_items
+ * @property {string} evidence_urls
+ * @property {string} [rejection_reason]
+ * @property {number} version
+ * @property {string} created_at
+ * @property {string} updated_at
+ */
+
+/**
+ * @typedef {Object} OperationLog
+ * @property {string} id
+ * @property {string} requisition_id
+ * @property {string} action
+ * @property {string} operator
+ * @property {string} operator_role
+ * @property {string} detail
+ * @property {string} created_at
+ * @property {number} [version]
+ * @property {string} [err_code]
+ */
+
+/**
+ * @typedef {Object} CreateRequisitionInput
+ * @property {string} title
+ * @property {string} store_name
+ * @property {string} responsible_person
+ * @property {string} responsible_person_id
+ * @property {string} priority
+ * @property {string} deadline
+ * @property {string} inspection_category
+ * @property {string} inspection_items
+ * @property {string} rectification_items
+ * @property {string} review_items
+ * @property {string} evidence_urls
+ */
+
+/**
+ * @typedef {Object} UpdateRequisitionInput
+ * @property {string} [title]
+ * @property {string} [store_name]
+ * @property {string} [responsible_person]
+ * @property {string} [responsible_person_id]
+ * @property {string} [priority]
+ * @property {string} [deadline]
+ * @property {string} [inspection_category]
+ * @property {string} [inspection_items]
+ * @property {string} [rectification_items]
+ * @property {string} [review_items]
+ * @property {string} [evidence_urls]
+ * @property {number} version
+ */
+
+/**
+ * @typedef {Object} StatusChangeInput
+ * @property {string} action
+ * @property {string} [reason]
+ * @property {string} operator_id
+ * @property {string} operator_name
+ * @property {string} operator_role
+ * @property {number} version
+ */
+
+/**
+ * @typedef {Object} BatchActionInput
+ * @property {string[]} requisition_ids
+ * @property {string} action
+ * @property {string} operator_id
+ * @property {string} operator_name
+ * @property {string} operator_role
+ */
+
+/**
+ * @typedef {Object} BatchFailure
+ * @property {string} requisition_id
+ * @property {string} reason
+ * @property {string} err_code
+ */
+
+/**
+ * @typedef {Object} BatchResult
+ * @property {string[]} success_ids
+ * @property {BatchFailure[]} failed
+ */
+
+/**
+ * @typedef {Object} StatsResponse
+ * @property {number} total
+ * @property {Record<string, number>} by_status
+ * @property {Record<string, number>} by_stage
+ * @property {Record<string, number>} by_priority
+ * @property {number} overdue_count
+ * @property {number} near_due_count
+ * @property {number} normal_count
+ */
+
+/**
+ * @template T
+ * @param {string} path
+ * @param {RequestInit} [options]
+ * @returns {Promise<ApiResponse<T>>}
+ */
 async function request(path, options = {}) {
   const url = `${BASE}${path}`;
   const headers = { 'Content-Type': 'application/json', ...options.headers };
@@ -13,9 +151,28 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  login: (username, password) => request('/auth/login', { method: 'POST', body: { username, password } }),
-  getUsers: () => request('/users'),
-  listRequisitions: (params = {}) => {
+  /**
+   * @param {string} username
+   * @param {string} password
+   * @returns {Promise<ApiResponse<LoginResponse>>}
+   */
+  login: async (username, password) => {
+    const data = await request('/auth/login', { method: 'POST', body: { username, password } });
+    return data;
+  },
+
+  /**
+   * @returns {Promise<ApiResponse<User[]>>}
+   */
+  getUsers: async () => {
+    return request('/users');
+  },
+
+  /**
+   * @param {Object} [params]
+   * @returns {Promise<ApiResponse<Requisition[]>>}
+   */
+  listRequisitions: async (params = {}) => {
     const qs = new URLSearchParams();
     if (params.status) qs.set('status', params.status);
     if (params.stage) qs.set('stage', params.stage);
@@ -28,12 +185,68 @@ export const api = {
     const query = qs.toString();
     return request(`/requisitions${query ? '?' + query : ''}`);
   },
-  getRequisition: (id) => request(`/requisitions/${id}`),
-  createRequisition: (data) => request('/requisitions', { method: 'POST', body: data }),
-  updateRequisition: (id, data) => request(`/requisitions/${id}`, { method: 'PUT', body: data }),
-  changeStatus: (id, data) => request(`/requisitions/${id}/action`, { method: 'POST', body: data }),
-  batchAction: (data) => request('/requisitions/batch', { method: 'POST', body: data }),
-  getOperationLogs: (id) => request(`/requisitions/${id}/logs`),
-  getStats: () => request('/requisitions/stats'),
-  resetSeed: () => request('/seed/reset', { method: 'POST' }),
+
+  /**
+   * @param {string} id
+   * @returns {Promise<ApiResponse<Requisition>>}
+   */
+  getRequisition: async (id) => {
+    return request(`/requisitions/${id}`);
+  },
+
+  /**
+   * @param {CreateRequisitionInput} data
+   * @returns {Promise<ApiResponse<Requisition>>}
+   */
+  createRequisition: async (data) => {
+    return request('/requisitions', { method: 'POST', body: data });
+  },
+
+  /**
+   * @param {string} id
+   * @param {UpdateRequisitionInput} data
+   * @returns {Promise<ApiResponse<Requisition>>}
+   */
+  updateRequisition: async (id, data) => {
+    return request(`/requisitions/${id}`, { method: 'PUT', body: data });
+  },
+
+  /**
+   * @param {string} id
+   * @param {StatusChangeInput} data
+   * @returns {Promise<ApiResponse<Requisition>>}
+   */
+  changeStatus: async (id, data) => {
+    return request(`/requisitions/${id}/action`, { method: 'POST', body: data });
+  },
+
+  /**
+   * @param {BatchActionInput} data
+   * @returns {Promise<ApiResponse<BatchResult>>}
+   */
+  batchAction: async (data) => {
+    return request('/requisitions/batch', { method: 'POST', body: data });
+  },
+
+  /**
+   * @param {string} id
+   * @returns {Promise<ApiResponse<OperationLog[]>>}
+   */
+  getOperationLogs: async (id) => {
+    return request(`/requisitions/${id}/logs`);
+  },
+
+  /**
+   * @returns {Promise<ApiResponse<StatsResponse>>}
+   */
+  getStats: async () => {
+    return request('/requisitions/stats');
+  },
+
+  /**
+   * @returns {Promise<ApiResponse<string>>}
+   */
+  resetSeed: async () => {
+    return request('/seed/reset', { method: 'POST' });
+  },
 };

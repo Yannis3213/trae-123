@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onMount } from 'solid-js';
+import { createSignal, For, Show, onMount, createEffect } from 'solid-js';
 import { useApp } from './store';
 import { api } from './api';
 
@@ -14,13 +14,29 @@ export default function RequisitionDetail(props) {
   const loadData = async () => {
     const id = store.selectedId();
     if (!id) return;
-    const data = await api.getRequisition(id);
-    setRequisition(data);
-    const logData = await api.getOperationLogs(id);
-    setLogs(Array.isArray(logData) ? logData : []);
+    const result = await api.getRequisition(id);
+    if (result.err) {
+      props.showToast(result.err, 'error');
+      setRequisition(null);
+    } else {
+      setRequisition(result.ok);
+    }
+    const logResult = await api.getOperationLogs(id);
+    if (logResult.err) {
+      setLogs([]);
+    } else {
+      setLogs(Array.isArray(logResult.ok) ? logResult.ok : []);
+    }
   };
 
   onMount(loadData);
+
+  createEffect(() => {
+    const key = store.refreshKey();
+    if (store.selectedId()) {
+      loadData();
+    }
+  });
 
   const getDueStatus = (deadline, status) => {
     if (status === 'archived') return 'normal';
@@ -79,12 +95,14 @@ export default function RequisitionDetail(props) {
       operator_id: u.id,
       operator_name: u.display_name,
       operator_role: u.role,
+      version: r.version,
     });
     if (result.err) {
       props.showToast(result.err, 'error');
+      loadData();
     } else {
       props.showToast(action === 'submit' ? '提交成功' : action === 'verify' ? '核验通过' : action === 'review' ? '归档成功' : '操作成功', 'success');
-      loadData();
+      store.triggerRefresh();
     }
   };
 
@@ -97,14 +115,16 @@ export default function RequisitionDetail(props) {
       operator_id: u.id,
       operator_name: u.display_name,
       operator_role: u.role,
+      version: r.version,
     });
     if (result.err) {
       props.showToast(result.err, 'error');
+      loadData();
     } else {
       props.showToast('已退回', 'warning');
       setShowRejectModal(false);
       setRejectReason('');
-      loadData();
+      store.triggerRefresh();
     }
   };
 
@@ -121,6 +141,7 @@ export default function RequisitionDetail(props) {
       rectification_items: r.rectification_items,
       review_items: r.review_items,
       evidence_urls: r.evidence_urls,
+      version: r.version,
     });
     setEditing(true);
   };
@@ -130,10 +151,11 @@ export default function RequisitionDetail(props) {
     const result = await api.updateRequisition(r.id, editData());
     if (result.err) {
       props.showToast(result.err, 'error');
+      loadData();
     } else {
       props.showToast('保存成功', 'success');
       setEditing(false);
-      loadData();
+      store.triggerRefresh();
     }
   };
 
@@ -326,6 +348,12 @@ export default function RequisitionDetail(props) {
                   <div class="log-item-header">
                     <span class="log-item-action">{actionLabels[log.action] || log.action}</span>
                     <span class="log-item-time">{log.created_at.replace('T', ' ').substring(0, 16)}</span>
+                    <Show when={log.version != null}>
+                      <span class="badge badge-version">v{log.version}</span>
+                    </Show>
+                    <Show when={log.err_code}>
+                      <span class="badge badge-error">{log.err_code}</span>
+                    </Show>
                   </div>
                   <div class="log-item-detail">
                     {log.operator}（{props.roleLabels[log.operator_role] || log.operator_role}）{log.detail}

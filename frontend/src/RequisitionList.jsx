@@ -28,21 +28,32 @@ export default function RequisitionList(props) {
     if (filterDeadlineTo()) params.deadline_to = filterDeadlineTo();
     if (filterKeyword()) params.keyword = filterKeyword();
 
-    const data = await api.listRequisitions(params);
-    setRequisitions(Array.isArray(data) ? data : []);
+    const result = await api.listRequisitions(params);
+    if (result.err) {
+      props.showToast(result.err, 'error');
+      setRequisitions([]);
+    } else {
+      setRequisitions(Array.isArray(result.ok) ? result.ok : []);
+    }
     setSelectedIds([]);
     setBatchResult(null);
   };
 
   const loadStats = async () => {
-    const data = await api.getStats();
-    setStats(data);
+    const result = await api.getStats();
+    if (result.err) {
+      props.showToast(result.err, 'error');
+      setStats(null);
+    } else {
+      setStats(result.ok);
+    }
   };
 
   onMount(() => { loadData(); loadStats(); });
 
   createEffect(() => {
     const stage = store.filterStage();
+    const key = store.refreshKey();
     loadData();
     loadStats();
   });
@@ -92,26 +103,29 @@ export default function RequisitionList(props) {
       operator_name: store.user().display_name,
       operator_role: store.user().role,
     });
-    setBatchResult(result);
-    if (result.failed && result.failed.length === 0) {
-      props.showToast(`批量操作成功，共${result.success_ids.length}条`, 'success');
-    } else if (result.success_ids && result.success_ids.length > 0) {
-      props.showToast(`部分成功：${result.success_ids.length}条成功，${result.failed.length}条失败`, 'warning');
+    if (result.err) {
+      props.showToast(result.err, 'error');
+      return;
+    }
+    const batchData = result.ok;
+    setBatchResult(batchData);
+    if (batchData.failed && batchData.failed.length === 0) {
+      props.showToast(`批量操作成功，共${batchData.success_ids.length}条`, 'success');
+    } else if (batchData.success_ids && batchData.success_ids.length > 0) {
+      props.showToast(`部分成功：${batchData.success_ids.length}条成功，${batchData.failed.length}条失败`, 'warning');
     } else {
       props.showToast('批量操作全部失败', 'error');
     }
-    loadData();
-    loadStats();
+    store.triggerRefresh();
   };
 
   const handleResetSeed = async () => {
     const result = await api.resetSeed();
-    if (result.ok) {
-      props.showToast('种子数据已重置', 'success');
-      loadData();
-      loadStats();
+    if (result.err) {
+      props.showToast(result.err, 'error');
     } else {
-      props.showToast('重置失败', 'error');
+      props.showToast('种子数据已重置', 'success');
+      store.triggerRefresh();
     }
   };
 

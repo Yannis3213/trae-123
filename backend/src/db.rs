@@ -21,7 +21,10 @@ impl Db {
     pub fn create_tables(&self) -> Result<(), String> {
         let conn = self.0.lock().map_err(|e| e.to_string())?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS users (
+            "DROP TABLE IF EXISTS operation_logs;
+             DROP TABLE IF EXISTS requisitions;
+             DROP TABLE IF EXISTS users;
+             CREATE TABLE users (
                 id TEXT PRIMARY KEY,
                 username TEXT NOT NULL UNIQUE,
                 password TEXT NOT NULL,
@@ -29,7 +32,7 @@ impl Db {
                 role TEXT NOT NULL,
                 store_name TEXT
             );
-            CREATE TABLE IF NOT EXISTS requisitions (
+            CREATE TABLE requisitions (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 store_name TEXT NOT NULL,
@@ -49,13 +52,15 @@ impl Db {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS operation_logs (
+            CREATE TABLE operation_logs (
                 id TEXT PRIMARY KEY,
                 requisition_id TEXT NOT NULL,
                 action TEXT NOT NULL,
                 operator TEXT NOT NULL,
                 operator_role TEXT NOT NULL,
                 detail TEXT NOT NULL DEFAULT '',
+                version INTEGER,
+                err_code TEXT,
                 created_at TEXT NOT NULL
             );"
         ).map_err(|e| e.to_string())?;
@@ -175,7 +180,7 @@ impl Db {
                 review_items: "".into(),
                 evidence_urls: "[]".into(),
                 rejection_reason: Some("整改措施不够具体，请补充完成时限和验收标准".into()),
-                version: 1,
+                version: 2,
                 created_at: now.clone(),
                 updated_at: now.clone(),
             },
@@ -211,37 +216,98 @@ impl Db {
         let logs = vec![
             OperationLog {
                 id: "log001".into(),
+                requisition_id: "r001".into(),
+                action: "create".into(),
+                operator: "张店长".into(),
+                operator_role: "store_manager".into(),
+                detail: "创建巡检整改单".into(),
+                created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
+            },
+            OperationLog {
+                id: "log002".into(),
                 requisition_id: "r002".into(),
                 action: "submit".into(),
                 operator: "张店长".into(),
                 operator_role: "store_manager".into(),
                 detail: "提交巡检整改单进入核验阶段".into(),
                 created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
             },
             OperationLog {
-                id: "log002".into(),
+                id: "log003".into(),
+                requisition_id: "r003".into(),
+                action: "create".into(),
+                operator: "李店长".into(),
+                operator_role: "store_manager".into(),
+                detail: "创建巡检整改单".into(),
+                created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
+            },
+            OperationLog {
+                id: "log004".into(),
+                requisition_id: "r003".into(),
+                action: "submit".into(),
+                operator: "李店长".into(),
+                operator_role: "store_manager".into(),
+                detail: "提交巡检整改单进入核验阶段".into(),
+                created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
+            },
+            OperationLog {
+                id: "log005".into(),
                 requisition_id: "r003".into(),
                 action: "reject".into(),
                 operator: "王品控".into(),
                 operator_role: "qc_specialist".into(),
                 detail: "整改措施不够具体，请补充完成时限和验收标准".into(),
                 created_at: now.clone(),
+                version: Some(2),
+                err_code: Some("STATUS_CONFLICT".into()),
             },
             OperationLog {
-                id: "log003".into(),
+                id: "log006".into(),
+                requisition_id: "r004".into(),
+                action: "create".into(),
+                operator: "李店长".into(),
+                operator_role: "store_manager".into(),
+                detail: "创建巡检整改单".into(),
+                created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
+            },
+            OperationLog {
+                id: "log007".into(),
+                requisition_id: "r004".into(),
+                action: "submit".into(),
+                operator: "李店长".into(),
+                operator_role: "store_manager".into(),
+                detail: "提交巡检整改单进入核验阶段".into(),
+                created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
+            },
+            OperationLog {
+                id: "log008".into(),
                 requisition_id: "r004".into(),
                 action: "verify".into(),
                 operator: "王品控".into(),
                 operator_role: "qc_specialist".into(),
                 detail: "核验通过，整改措施落实到位".into(),
                 created_at: now.clone(),
+                version: Some(1),
+                err_code: None,
             },
         ];
 
         for l in &logs {
             conn.execute(
-                "INSERT INTO operation_logs (id, requisition_id, action, operator, operator_role, detail, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                rusqlite::params![l.id, l.requisition_id, l.action, l.operator, l.operator_role, l.detail, l.created_at],
+                "INSERT INTO operation_logs (id, requisition_id, action, operator, operator_role, detail, version, err_code, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                rusqlite::params![l.id, l.requisition_id, l.action, l.operator, l.operator_role, l.detail, l.version, l.err_code, l.created_at],
             ).map_err(|e| e.to_string())?;
         }
 
@@ -250,8 +316,11 @@ impl Db {
 
     pub fn reset_seed(&self) -> Result<(), String> {
         let conn = self.0.lock().map_err(|e| e.to_string())?;
-        conn.execute_batch("DELETE FROM operation_logs; DELETE FROM requisitions; DELETE FROM users;")
-            .map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "DELETE FROM operation_logs;
+             DELETE FROM requisitions;
+             DELETE FROM users;"
+        ).map_err(|e| e.to_string())?;
         drop(conn);
         self.seed_data()
     }

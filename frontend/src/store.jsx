@@ -8,6 +8,9 @@ export function AppProvider(props) {
   const [selectedId, setSelectedId] = createSignal(null);
   const [filterStage, setFilterStage] = createSignal('registration');
   const [filters, setFilters] = createSignal({});
+  const [refreshKey, setRefreshKey] = createSignal(0);
+
+  const triggerRefresh = () => setRefreshKey(prev => prev + 1);
 
   const store = {
     user, setUser,
@@ -15,6 +18,7 @@ export function AppProvider(props) {
     selectedId, setSelectedId,
     filterStage, setFilterStage,
     filters, setFilters,
+    refreshKey, triggerRefresh,
   };
 
   return (

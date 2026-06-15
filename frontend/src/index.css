@@ -278,6 +278,9 @@ tbody tr:hover { background: var(--primary-light); }
 .badge-near-due { background: #fef7e0; color: #e37400; }
 .badge-normal { background: #e6f4ea; color: #34a853; }
 
+.badge-version { background: #e8f0fe; color: #1a73e8; font-size: 11px; padding: 2px 8px; }
+.badge-error { background: #fce8e6; color: #ea4335; font-size: 11px; padding: 2px 8px; }
+
 .stats-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -409,12 +412,14 @@ tbody tr:hover { background: var(--primary-light); }
 
 .log-item-header {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 4px;
+  flex-wrap: wrap;
 }
 
 .log-item-action { font-weight: 600; }
-.log-item-time { color: var(--text-secondary); font-size: 12px; }
+.log-item-time { color: var(--text-secondary); font-size: 12px; margin-left: auto; }
 .log-item-detail { color: var(--text-secondary); }
 
 .login-container {

@@ -80,6 +80,35 @@ npm run dev
 
 ## API 说明
 
+### 统一返回格式
+
+所有接口统一返回以下 JSON 格式：
+
+```json
+{
+  "ok": "成功时返回业务数据",
+  "err": "失败时返回错误信息",
+  "err_code": "错误码（可选）"
+}
+```
+
+- 成功响应：`ok` 字段存在，`err` 和 `err_code` 为 `null`
+- 失败响应：`err` 和 `err_code` 字段存在，`ok` 为 `null`
+- 前端通过检查 `result.err` 是否存在来判断请求是否成功
+
+### 错误码表
+
+| 错误码 | 说明 | 场景 |
+|--------|------|------|
+| `MISSING_EVIDENCE` | 缺证据 | 提交时整改证据为空 |
+| `UNAUTHORIZED` | 越权 | 当前角色无权执行此操作 |
+| `VERSION_CONFLICT` | 旧版本冲突 | 提交的 version 与数据库中不一致 |
+| `STATUS_CONFLICT` | 状态冲突 | 当前单据状态不允许此操作 |
+| `NOT_FOUND` | 资源不存在 | 整改单 ID 不存在 |
+| `INVALID_INPUT` | 参数错误 | 请求参数校验失败 |
+
+### 接口列表
+
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/auth/login` | 登录 |
@@ -87,12 +116,21 @@ npm run dev
 | GET | `/api/requisitions` | 整改单列表（支持筛选） |
 | GET | `/api/requisitions/:id` | 整改单详情 |
 | POST | `/api/requisitions` | 创建整改单 |
-| PUT | `/api/requisitions/:id` | 更新整改单 |
-| POST | `/api/requisitions/:id/action` | 状态变更（提交/核验/复核/退回） |
-| POST | `/api/requisitions/batch` | 批量操作 |
-| GET | `/api/requisitions/:id/logs` | 操作记录 |
+| PUT | `/api/requisitions/:id` | 更新整改单（需带 version） |
+| POST | `/api/requisitions/:id/action` | 状态变更（需带 version） |
+| POST | `/api/requisitions/batch` | 批量操作（逐单返回结果） |
+| GET | `/api/requisitions/:id/logs` | 操作记录（含 version 和 err_code） |
 | GET | `/api/requisitions/stats` | 统计数据 |
 | POST | `/api/seed/reset` | 重置种子数据 |
+
+### 乐观锁机制（version 字段）
+
+所有编辑和状态流转接口使用 `version` 字段实现乐观锁，防止并发修改冲突：
+
+1. 前端获取详情时记录当前 `version` 值
+2. 提交更新或状态变更时携带 `version` 字段
+3. 后端检查提交的 `version` 是否与数据库中一致
+4. 不一致则返回 `VERSION_CONFLICT` 错误，提示用户刷新后重试
 
 ### 筛选参数
 
@@ -105,6 +143,22 @@ npm run dev
 - `deadline_from` / `deadline_to` — 截止时间范围
 - `store_name` — 门店名称
 - `keyword` — 关键词搜索（标题/类别）
+
+### 操作记录结构
+
+每条操作记录包含完整的审计信息：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | string | 日志 ID |
+| `requisition_id` | string | 整改单 ID |
+| `action` | string | 操作类型（create/submit/verify/review/reject） |
+| `operator` | string | 操作人姓名 |
+| `operator_role` | string | 操作人角色 |
+| `detail` | string | 操作详情 |
+| `version` | number | 操作时的单据版本 |
+| `err_code` | string | 错误码（失败时记录） |
+| `created_at` | string | 操作时间 |
 
 ## 业务规则
 
