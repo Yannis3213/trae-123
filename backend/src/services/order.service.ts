@@ -239,14 +239,15 @@ export class OrderService {
     source: string,
     ordersData: Partial<DishOrder>[],
     userId: string,
-    userName: string
+    userName: string,
+    userRole: string
   ): {
     batchId: string;
     batchNo: string;
     totalCount: number;
     successCount: number;
     failCount: number;
-    results: (BatchResultItem & { failReason?: string; originalIndex?: number })[];
+    results: (BatchResultItem &amp; { failReason?: string; originalIndex?: number })[];
     conflictDetails?: string;
     existingBatch?: any;
   } {
@@ -373,21 +374,13 @@ export class OrderService {
         const orderDataWithBatch = { ...orderData, import_batch_id: batch.id };
         const order = this.createOrder(orderDataWithBatch, userId, userName);
 
-        this.orderRepository.addException({
-          order_id: order.id,
-          type: 'DATA_CONFLICT',
-          message: `批量导入创建成功，批次号: ${batchNo}，来源: ${source}`,
-          operator_id: userId,
-          resolved: true,
-        });
-
         this.orderRepository.addRecord({
           order_id: order.id,
           operator_id: userId,
           operator_name: userName,
-          operator_role: 'IMPORT' as any,
-          action: '批量导入',
-          from_status: '' as any,
+          operator_role: userRole as any,
+          action: '批量导入创建',
+          from_status: 'DRAFT' as any,
           to_status: 'DRAFT' as any,
           remark: `通过批次${batchNo}导入创建，来源: ${source}`,
         });

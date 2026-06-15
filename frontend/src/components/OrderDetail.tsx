@@ -21,6 +21,43 @@ import { StatusBadge, PriorityBadge, formatDate } from './StatusBadge';
 import type { DishOrder, ProcessRecord, Attachment, ExceptionReason, OrderStatus } from '../types';
 import { STATUS_LABELS, STATUS_COLORS, ROLE_LABELS } from '../types';
 
+interface ParsedConflictDetail {
+  summary: string[];
+  details: Array<{
+    originalIndex?: number;
+    orderNo?: string;
+    title?: string;
+    existingOrderId?: string;
+    existingOrderNo?: string;
+    dupField?: string;
+    diffFields?: string[];
+    error?: string;
+    failReason?: string;
+  }>;
+}
+
+const parseConflictDetails = (raw: string | undefined | null): ParsedConflictDetail | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && 'summary' in parsed && 'details' in parsed) {
+      return {
+        summary: Array.isArray(parsed.summary) ? parsed.summary : [String(parsed.summary)],
+        details: Array.isArray(parsed.details) ? parsed.details : [],
+      };
+    }
+    if (Array.isArray(parsed)) {
+      return {
+        summary: parsed.map(String),
+        details: [],
+      };
+    }
+    return { summary: [String(parsed)], details: [] };
+  } catch {
+    return { summary: [raw], details: [] };
+  }
+};
+
 interface OrderDetailProps {
   orderId: string;
 }

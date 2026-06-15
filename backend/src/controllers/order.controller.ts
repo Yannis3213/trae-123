@@ -294,7 +294,8 @@ export class OrderController {
       source,
       orders,
       req.user.userId,
-      req.user.name
+      req.user.name,
+      req.user.role
     );
 
     res.json({
