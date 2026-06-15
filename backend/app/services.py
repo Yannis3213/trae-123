@@ -1,3 +1,5 @@
+import os
+import base64
 from datetime import datetime, timedelta
 import uuid
 from typing import List, Tuple, Optional, Dict
@@ -44,6 +46,123 @@ def create_user(db: Session, username: str, password: str, name: str, role: str)
     db.commit()
     db.refresh(db_user)
     return db_user
+
+
+def create_attachment(
+    db: Session,
+    order_id: int,
+    file_name: str,
+    file_type: str,
+    file_size: int,
+    file_data: str,
+    evidence_type: str,
+    current_user: dict,
+    expected_version: Optional[int] = None,
+) -> Attachment:
+    order = get_inspection_order(db, order_id)
+
+    if expected_version is not None and order.version != expected_version:
+        raise ConflictException(
+            f"版本冲突：当前版本 {order.version}，提交版本 {expected_version}，请刷新后重试"
+        )
+
+    if order.current_handler != current_user["role"]:
+        raise PermissionDeniedException(
+            f"当前处理人为 {order.current_handler}，{current_user['role']} 无上传权限"
+        )
+
+    valid_statuses = ["待补正", "复核中"]
+    if order.status not in valid_statuses:
+        raise BadRequestException(
+            f"状态为 {order.status} 的单据不允许上传附件，只能在 {valid_statuses} 状态下上传"
+        )
+
+    os.makedirs(os.path.join(os.path.dirname(__file__), "..", "data", "attachments"), exist_ok=True)
+    file_ext = os.path.splitext(file_name)[1] or ".bin"
+    stored_file_name = f"{uuid.uuid4().hex}{file_ext}"
+    file_path = os.path.join("data", "attachments", stored_file_name)
+    full_path = os.path.join(os.path.dirname(__file__), "..", file_path)
+
+    try:
+        file_bytes = base64.b64decode(file_data)
+        with open(full_path, "wb") as f:
+            f.write(file_bytes)
+    except Exception as e:
+        raise BadRequestException(f"文件保存失败: {str(e)}")
+
+    db_attachment = Attachment(
+        order_id=order_id,
+        file_name=file_name,
+        file_type=file_type,
+        file_size=file_size,
+        file_path=file_path,
+        evidence_type=evidence_type,
+        uploaded_by=current_user["username"],
+    )
+    db.add(db_attachment)
+    db.flush()
+
+    order.version += 1
+    order.updated_at = datetime.utcnow()
+
+    audit_log = AuditLog(
+        order_id=order_id,
+        operator_id=current_user["user_id"],
+        operator_name=current_user["name"],
+        operator_role=current_user["role"],
+        action="上传附件",
+        detail=f"上传 {evidence_type}：{file_name}",
+    )
+    db.add(audit_log)
+
+    db.commit()
+    db.refresh(db_attachment)
+    return db_attachment
+
+
+def delete_attachment(
+    db: Session,
+    attachment_id: int,
+    current_user: dict,
+) -> None:
+    attachment = db.query(Attachment).filter(Attachment.id == attachment_id).first()
+    if not attachment:
+        raise NotFoundException(f"附件 {attachment_id} 不存在")
+
+    order = get_inspection_order(db, attachment.order_id)
+
+    if order.current_handler != current_user["role"]:
+        raise PermissionDeniedException(
+            f"当前处理人为 {order.current_handler}，{current_user['role']} 无删除权限"
+        )
+
+    if order.status not in ["待补正", "复核中"]:
+        raise BadRequestException(
+            f"状态为 {order.status} 的单据不允许删除附件"
+        )
+
+    try:
+        full_path = os.path.join(os.path.dirname(__file__), "..", attachment.file_path)
+        if os.path.exists(full_path):
+            os.remove(full_path)
+    except Exception:
+        pass
+
+    audit_log = AuditLog(
+        order_id=attachment.order_id,
+        operator_id=current_user["user_id"],
+        operator_name=current_user["name"],
+        operator_role=current_user["role"],
+        action="删除附件",
+        detail=f"删除 {attachment.evidence_type}：{attachment.file_name}",
+    )
+    db.add(audit_log)
+
+    order.version += 1
+    order.updated_at = datetime.utcnow()
+
+    db.delete(attachment)
+    db.commit()
 
 
 def generate_order_no() -> str:

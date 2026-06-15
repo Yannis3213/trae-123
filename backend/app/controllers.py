@@ -21,6 +21,8 @@ from .schemas import (
     ImportBatchResponse,
     ProcessingRecordResponse,
     AuditLogResponse,
+    AttachmentUploadRequest,
+    AttachmentResponse,
 )
 from .services import (
     create_inspection_order,
@@ -32,6 +34,8 @@ from .services import (
     get_statistics,
     is_overdue,
     batch_import_orders,
+    create_attachment,
+    delete_attachment,
 )
 from .auth import (
     create_access_token,
@@ -497,6 +501,71 @@ async def list_batch_operations(
     }
 
 
+@post("/api/inspection-orders/{order_id:int}/attachments")
+async def upload_attachment(
+    request: Request,
+    order_id: int,
+    data: AttachmentUploadRequest,
+    db: Session,
+) -> AttachmentResponse:
+    current_user = get_current_user(request)
+    attachment = create_attachment(
+        db,
+        order_id=order_id,
+        file_name=data.file_name,
+        file_type=data.file_type,
+        file_size=data.file_size,
+        file_data=data.file_data,
+        evidence_type=data.evidence_type,
+        current_user=current_user,
+        expected_version=data.expected_version,
+    )
+    return AttachmentResponse(
+        id=attachment.id,
+        order_id=attachment.order_id,
+        file_name=attachment.file_name,
+        file_type=attachment.file_type,
+        file_size=attachment.file_size,
+        evidence_type=attachment.evidence_type,
+        uploaded_by=attachment.uploaded_by,
+        created_at=attachment.created_at,
+    )
+
+
+@get("/api/inspection-orders/{order_id:int}/attachments")
+async def list_attachments(
+    request: Request,
+    order_id: int,
+    db: Session,
+) -> List[AttachmentResponse]:
+    get_current_user(request)
+    order = get_inspection_order(db, order_id)
+    return [
+        AttachmentResponse(
+            id=a.id,
+            order_id=a.order_id,
+            file_name=a.file_name,
+            file_type=a.file_type,
+            file_size=a.file_size,
+            evidence_type=a.evidence_type,
+            uploaded_by=a.uploaded_by,
+            created_at=a.created_at,
+        )
+        for a in order.attachments
+    ]
+
+
+@post("/api/attachments/{attachment_id:int}/delete")
+async def remove_attachment(
+    request: Request,
+    attachment_id: int,
+    db: Session,
+) -> Dict[str, Any]:
+    current_user = get_current_user(request)
+    delete_attachment(db, attachment_id, current_user)
+    return {"success": True, "message": "删除成功"}
+
+
 api_router = Router(
     path="",
     route_handlers=[
@@ -514,6 +583,9 @@ api_router = Router(
         list_processing_records,
         list_import_batches,
         list_batch_operations,
+        upload_attachment,
+        list_attachments,
+        remove_attachment,
     ],
     dependencies={"db": Provide(get_db)},
 )

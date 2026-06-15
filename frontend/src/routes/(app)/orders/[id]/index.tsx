@@ -4,7 +4,10 @@ import {
   getOrderDetail,
   transitionOrder,
   updateOrder,
+  uploadAttachment,
+  deleteAttachment,
   type InspectionOrderDetail,
+  type Attachment,
 } from "~/lib/api";
 import {
   getStatusLabel,
@@ -41,6 +44,10 @@ export default component$(() => {
     anomaly_description: "",
     material_status: "正常",
   });
+  const showUploadModal = useSignal(false);
+  const uploadEvidenceType = useSignal("巡检照片");
+  const uploadFile = useSignal<File | null>(null);
+  const uploadLoading = useSignal(false);
 
   const loadOrder = $(async () => {
     loading.value = true;
@@ -145,6 +152,75 @@ export default component$(() => {
       };
     }
     isEditing.value = false;
+  });
+
+  const openUpload = $((evidenceType: string) => {
+    uploadEvidenceType.value = evidenceType;
+    uploadFile.value = null;
+    showUploadModal.value = true;
+  });
+
+  const handleFileSelect = $((e: Event) => {
+    const target = e.target as HTMLInputElement;
+    if (target.files && target.files[0]) {
+      uploadFile.value = target.files[0];
+    }
+  });
+
+  const executeUpload = $(async () => {
+    if (!order.value || !uploadFile.value) return;
+
+    uploadLoading.value = true;
+    error.value = "";
+
+    try {
+      const file = uploadFile.value;
+      const reader = new FileReader();
+
+      const fileData = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => {
+          const base64 = (reader.result as string).split(",")[1];
+          resolve(base64);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+
+      await uploadAttachment({
+        order_id: orderId,
+        file_name: file.name,
+        file_type: file.type,
+        file_size: file.size,
+        file_data: fileData,
+        evidence_type: uploadEvidenceType.value,
+        expected_version: order.value.version,
+      });
+
+      successMsg.value = "上传成功";
+      showUploadModal.value = false;
+      uploadFile.value = null;
+      await loadOrder();
+      setTimeout(() => (successMsg.value = ""), 3000);
+    } catch (e: any) {
+      error.value = e.message;
+      setTimeout(() => (error.value = ""), 3000);
+    } finally {
+      uploadLoading.value = false;
+    }
+  });
+
+  const handleDeleteAttachment = $(async (attachmentId: number) => {
+    if (!confirm("确定要删除该附件吗？")) return;
+
+    try {
+      await deleteAttachment(attachmentId);
+      successMsg.value = "删除成功";
+      await loadOrder();
+      setTimeout(() => (successMsg.value = ""), 3000);
+    } catch (e: any) {
+      error.value = e.message;
+      setTimeout(() => (error.value = ""), 3000);
+    }
   });
 
   if (loading.value) {
@@ -365,7 +441,34 @@ export default component$(() => {
               </div>
             )}
 
-            <h3 class="section-title">附件证据</h3>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+              <h3 class="section-title" style="margin: 0;">附件证据</h3>
+              {canHandle && ["待补正", "复核中"].includes(order.value.status) && (
+                <div style="display: flex; gap: 8px;">
+                  <button class="btn btn-secondary" style="padding: 4px 12px; font-size: 12px;" onClick$={() => openUpload("巡检照片")}>
+                    📷 上传巡检照片
+                  </button>
+                  <button class="btn btn-secondary" style="padding: 4px 12px; font-size: 12px;" onClick$={() => openUpload("巡检记录")}>
+                    📄 上传巡检记录
+                  </button>
+                  {order.value.status === "复核中" && (
+                    <>
+                      <button class="btn btn-secondary" style="padding: 4px 12px; font-size: 12px;" onClick$={() => openUpload("维修确认单")}>
+                        📋 上传维修确认单
+                      </button>
+                      <button class="btn btn-secondary" style="padding: 4px 12px; font-size: 12px;" onClick$={() => openUpload("验收照片")}>
+                        ✅ 上传验收照片
+                      </button>
+                    </>
+                  )}
+                  {order.value.material_status === "缺料" && (
+                    <button class="btn btn-warning" style="padding: 4px 12px; font-size: 12px;" onClick$={() => openUpload("缺料证明")}>
+                      ⚠️ 上传缺料证明
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             {order.value.attachments.length === 0 ? (
               <div class="empty-state" style="padding: 30px;">
                 暂无附件
@@ -378,6 +481,7 @@ export default component$(() => {
                     <th>证据类型</th>
                     <th>上传人</th>
                     <th>上传时间</th>
+                    <th style="width: 80px;">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -389,15 +493,37 @@ export default component$(() => {
                       </td>
                       <td>{a.uploaded_by}</td>
                       <td>{formatDate(a.created_at)}</td>
+                      <td>
+                        {canHandle && ["待补正", "复核中"].includes(order.value.status) && (
+                          <button
+                            class="btn btn-secondary"
+                            style="padding: 2px 8px; font-size: 11px;"
+                            onClick$={() => handleDeleteAttachment(a.id)}
+                          >
+                            删除
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
-            <div style="margin-top: 8px; font-size: 13px; color: #64748b;">
-              <div>📋 推进到「复核中」需要：巡检照片、巡检记录</div>
-              <div>📋 推进到「办结」需要：维修确认单、验收照片</div>
-              <div>📋 缺料状态需要额外上传：缺料证明</div>
+            <div style="margin-top: 16px; padding: 12px; background: #f8fafc; border-radius: 8px; font-size: 13px;">
+              <div style="font-weight: 500; margin-bottom: 8px;">📋 证据要求</div>
+              <div style="color: #64748b;">
+                <div>{order.value.attachments.some(a => a.evidence_type === "巡检照片") ? "✅" : "❌"} 巡检照片</div>
+                <div>{order.value.attachments.some(a => a.evidence_type === "巡检记录") ? "✅" : "❌"} 巡检记录</div>
+                {order.value.status === "复核中" && (
+                  <>
+                    <div>{order.value.attachments.some(a => a.evidence_type === "维修确认单") ? "✅" : "❌"} 维修确认单</div>
+                    <div>{order.value.attachments.some(a => a.evidence_type === "验收照片") ? "✅" : "❌"} 验收照片</div>
+                  </>
+                )}
+                {order.value.material_status === "缺料" && (
+                  <div>{order.value.attachments.some(a => a.evidence_type === "缺料证明") ? "✅" : "❌"} 缺料证明</div>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -502,6 +628,66 @@ export default component$(() => {
               </button>
               <button class="btn btn-primary" onClick$={executeTransition}>
                 确认操作
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showUploadModal.value && (
+        <div class="modal-overlay" onClick$={() => (showUploadModal.value = false)}>
+          <div class="modal" onClick$={(e) => e.stopPropagation()}>
+            <div class="modal-header">
+              <h3 class="modal-title">上传{uploadEvidenceType.value}</h3>
+              <button
+                class="btn btn-secondary"
+                style="padding: 4px 12px;"
+                onClick$={() => (showUploadModal.value = false)}
+              >
+                ✕
+              </button>
+            </div>
+            <div class="form-group">
+              <label class="form-label">证据类型</label>
+              <select
+                class="form-select"
+                value={uploadEvidenceType.value}
+                onChange$={(e) => (uploadEvidenceType.value = (e.target as HTMLSelectElement).value)}
+              >
+                <option value="巡检照片">巡检照片</option>
+                <option value="巡检记录">巡检记录</option>
+                <option value="维修确认单">维修确认单</option>
+                <option value="验收照片">验收照片</option>
+                <option value="缺料证明">缺料证明</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">选择文件</label>
+              <input
+                type="file"
+                class="form-input"
+                onChange$={handleFileSelect}
+                accept="image/*,.pdf,.doc,.docx"
+              />
+              {uploadFile.value && (
+                <div style="margin-top: 8px; font-size: 13px; color: #64748b;">
+                  已选择: {uploadFile.value.name} ({Math.round(uploadFile.value.size / 1024)} KB)
+                </div>
+              )}
+            </div>
+            <div class="modal-actions">
+              <button
+                class="btn btn-secondary"
+                onClick$={() => (showUploadModal.value = false)}
+              >
+                取消
+              </button>
+              <button
+                class="btn btn-primary"
+                onClick$={executeUpload}
+                disabled={!uploadFile.value || uploadLoading.value}
+              >
+                {uploadLoading.value ? "上传中..." : "确认上传"}
               </button>
             </div>
           </div>

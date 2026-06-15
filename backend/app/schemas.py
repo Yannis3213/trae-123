@@ -129,6 +129,22 @@ class BatchOperationResponse(BaseModel):
     results: List[BatchOperationResult]
 
 
+class AttachmentUploadRequest(BaseModel):
+    file_name: str
+    file_type: str
+    file_size: int
+    file_data: str
+    evidence_type: str
+    expected_version: Optional[int] = None
+
+    @field_validator("evidence_type")
+    def validate_evidence_type(cls, v):
+        valid_types = ["巡检照片", "巡检记录", "维修确认单", "验收照片", "缺料证明"]
+        if v not in valid_types:
+            raise ValueError(f"无效的证据类型，必须是: {valid_types}")
+        return v
+
+
 class AttachmentResponse(BaseModel):
     id: int
     order_id: int

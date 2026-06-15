@@ -330,3 +330,35 @@ export async function getBatchOperations(params?: {
     `/batch-operations${queryString ? `?${queryString}` : ""}`
   );
 }
+
+export async function uploadAttachment(params: {
+  order_id: number;
+  file_name: string;
+  file_type: string;
+  file_size: number;
+  file_data: string;
+  evidence_type: string;
+  expected_version?: number;
+}): Promise<Attachment> {
+  return apiRequest<Attachment>(`/inspection-orders/${params.order_id}/attachments`, {
+    method: "POST",
+    body: JSON.stringify({
+      file_name: params.file_name,
+      file_type: params.file_type,
+      file_size: params.file_size,
+      file_data: params.file_data,
+      evidence_type: params.evidence_type,
+      expected_version: params.expected_version,
+    }),
+  });
+}
+
+export async function getAttachments(orderId: number): Promise<Attachment[]> {
+  return apiRequest<Attachment[]>(`/inspection-orders/${orderId}/attachments`);
+}
+
+export async function deleteAttachment(attachmentId: number): Promise<{ success: boolean; message: string }> {
+  return apiRequest<{ success: boolean; message: string }>(`/attachments/${attachmentId}/delete`, {
+    method: "POST",
+  });
+}

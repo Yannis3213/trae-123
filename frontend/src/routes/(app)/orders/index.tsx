@@ -191,7 +191,7 @@ export default component$(() => {
             class="form-input"
             placeholder="搜索器械名称..."
             value={searchKeyword.value}
-            onInput$={(e) => (searchKeyword.value = (e.target as HTMLInputElement).value}
+            onInput$={(e) => (searchKeyword.value = (e.target as HTMLInputElement).value)}
             onKeyDown$={(e) => {
               if ((e as KeyboardEvent).key === "Enter") {
                 loadData();
