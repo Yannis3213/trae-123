@@ -1,0 +1,12 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import AppShell from '../../islands/AppShell.tsx';
+import OrderDetailIsland from '../../islands/OrderDetailIsland.tsx';
+
+const id = Astro.params.id || '';
+---
+<Layout title={`单据详情 - 消防救援站巡检单校验系统`}>
+  <AppShell active="orders">
+    <OrderDetailIsland client:load orderId={id} />
+  </AppShell>
+</Layout>

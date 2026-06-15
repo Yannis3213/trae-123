@@ -1,0 +1,10 @@
+---
+import Layout from '../layouts/Layout.astro';
+import AppShell from '../islands/AppShell.tsx';
+import ImportIsland from '../islands/ImportIsland.tsx';
+---
+<Layout title="批量导入 - 消防救援站巡检单校验系统">
+  <AppShell active="import">
+    <ImportIsland client:load />
+  </AppShell>
+</Layout>

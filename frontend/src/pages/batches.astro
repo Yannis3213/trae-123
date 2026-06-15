@@ -1,0 +1,10 @@
+---
+import Layout from '../layouts/Layout.astro';
+import AppShell from '../islands/AppShell.tsx';
+import BatchesIsland from '../islands/BatchesIsland.tsx';
+---
+<Layout title="导入批次 - 消防救援站巡检单校验系统">
+  <AppShell active="batches">
+    <BatchesIsland client:load />
+  </AppShell>
+</Layout>

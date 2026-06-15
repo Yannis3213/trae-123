@@ -1,0 +1,253 @@
+---
+export interface Props {
+  title?: string;
+}
+const { title = '消防救援站-批量导入后校验器材巡检单系统' } = Astro.props;
+---
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{title}</title>
+  <style is:global>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: #f5f7fa;
+      color: #303133;
+      line-height: 1.6;
+    }
+    a { color: #409eff; text-decoration: none; }
+    button { cursor: pointer; font-family: inherit; }
+    input, textarea, select { font-family: inherit; }
+    .btn {
+      padding: 8px 16px;
+      border: 1px solid #dcdfe6;
+      border-radius: 4px;
+      background: #fff;
+      font-size: 14px;
+      transition: all 0.2s;
+    }
+    .btn:hover { color: #409eff; border-color: #c6e2ff; background: #ecf5ff; }
+    .btn-primary { background: #409eff; border-color: #409eff; color: #fff; }
+    .btn-primary:hover { background: #66b1ff; border-color: #66b1ff; color: #fff; }
+    .btn-success { background: #67c23a; border-color: #67c23a; color: #fff; }
+    .btn-success:hover { background: #85ce61; border-color: #85ce61; color: #fff; }
+    .btn-warning { background: #e6a23c; border-color: #e6a23c; color: #fff; }
+    .btn-warning:hover { background: #ebb563; border-color: #ebb563; color: #fff; }
+    .btn-danger { background: #f56c6c; border-color: #f56c6c; color: #fff; }
+    .btn-danger:hover { background: #f78989; border-color: #f78989; color: #fff; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .input, .select, .textarea {
+      padding: 8px 12px;
+      border: 1px solid #dcdfe6;
+      border-radius: 4px;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s;
+      width: 100%;
+    }
+    .input:focus, .select:focus, .textarea:focus { border-color: #409eff; }
+    .textarea { resize: vertical; min-height: 80px; }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+    }
+    .badge-pending { background: #fdf6ec; color: #e6a23c; }
+    .badge-accepted { background: #ecf5ff; color: #409eff; }
+    .badge-passed { background: #f0f9eb; color: #67c23a; }
+    .badge-overdue { background: #fef0f0; color: #f56c6c; }
+    .badge-role-clerk { background: #f4f4f5; color: #909399; }
+    .badge-role-supervisor { background: #ecf5ff; color: #409eff; }
+    .badge-role-station_chief { background: #f0f9eb; color: #67c23a; }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      background: #f4f4f5;
+      color: #909399;
+      margin-right: 6px;
+    }
+    .tag-success { background: #f0f9eb; color: #67c23a; }
+    .tag-warning { background: #fdf6ec; color: #e6a23c; }
+    .tag-danger { background: #fef0f0; color: #f56c6c; }
+    .tag-info { background: #ecf5ff; color: #409eff; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td {
+      padding: 12px 8px;
+      text-align: left;
+      border-bottom: 1px solid #ebeef5;
+    }
+    th { background: #fafafa; font-weight: 500; color: #606266; }
+    tbody tr:hover { background: #f5f7fa; }
+    .form-row { margin-bottom: 16px; }
+    .form-label { display: block; margin-bottom: 6px; font-size: 14px; color: #606266; font-weight: 500; }
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+    .page-title { font-size: 22px; font-weight: 600; }
+    .toolbar {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      margin-bottom: 16px;
+    }
+    .toolbar > div { display: flex; flex-direction: column; }
+    .toolbar label { font-size: 12px; color: #909399; margin-bottom: 4px; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .stat-card {
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+    }
+    .stat-label { font-size: 13px; color: #909399; margin-bottom: 8px; }
+    .stat-value { font-size: 28px; font-weight: 600; color: #303133; }
+    .layout { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: 220px;
+      background: #304156;
+      color: #bfcbd9;
+      flex-shrink: 0;
+    }
+    .sidebar-logo {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      border-bottom: 1px solid #1f2d3d;
+      padding: 0 12px;
+      text-align: center;
+    }
+    .sidebar-menu { padding: 12px 0; }
+    .sidebar-item {
+      padding: 12px 20px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: all 0.2s;
+      display: block;
+      color: #bfcbd9;
+    }
+    .sidebar-item:hover { background: #263445; color: #fff; }
+    .sidebar-item.active { background: #409eff; color: #fff; }
+    .main { flex: 1; display: flex; flex-direction: column; }
+    .topbar {
+      height: 60px;
+      background: #fff;
+      border-bottom: 1px solid #ebeef5;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+    }
+    .user-info { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+    .content { flex: 1; padding: 20px; overflow: auto; }
+    .tabs {
+      display: flex;
+      border-bottom: 2px solid #e4e7ed;
+      margin-bottom: 20px;
+      gap: 4px;
+    }
+    .tab {
+      padding: 12px 20px;
+      cursor: pointer;
+      font-size: 14px;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -2px;
+      color: #606266;
+    }
+    .tab.active { color: #409eff; border-bottom-color: #409eff; font-weight: 500; }
+    .modal-mask {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.5);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 1000;
+    }
+    .modal {
+      background: #fff; border-radius: 8px;
+      width: 560px; max-width: 90vw; max-height: 80vh;
+      overflow: auto;
+    }
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid #ebeef5;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-title { font-size: 16px; font-weight: 600; }
+    .modal-close { background: none; border: none; font-size: 20px; color: #909399; cursor: pointer; }
+    .modal-body { padding: 20px; }
+    .modal-footer {
+      padding: 12px 20px;
+      border-top: 1px solid #ebeef5;
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+    .alert {
+      padding: 12px 16px;
+      border-radius: 4px;
+      margin-bottom: 16px;
+      font-size: 14px;
+    }
+    .alert-error { background: #fef0f0; color: #f56c6c; border: 1px solid #fbc4c4; }
+    .alert-success { background: #f0f9eb; color: #67c23a; border: 1px solid #c2e7b0; }
+    .alert-warning { background: #fdf6ec; color: #e6a23c; border: 1px solid #f5dab1; }
+    .alert-info { background: #ecf5ff; color: #409eff; border: 1px solid #b3d8ff; }
+    .timeline { padding-left: 0; list-style: none; }
+    .timeline-item {
+      position: relative;
+      padding-left: 24px;
+      padding-bottom: 16px;
+      border-left: 2px solid #e4e7ed;
+    }
+    .timeline-item:last-child { border-left-color: transparent; }
+    .timeline-item::before {
+      content: '';
+      position: absolute;
+      left: -7px; top: 0;
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      background: #409eff;
+      border: 2px solid #fff;
+    }
+    .timeline-time { font-size: 12px; color: #909399; }
+    .timeline-content { font-size: 14px; margin-top: 4px; }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px 24px;
+      margin-bottom: 20px;
+    }
+    .detail-item { font-size: 14px; }
+    .detail-label { color: #909399; }
+    .detail-value { color: #303133; }
+    .checkbox {
+      width: 16px; height: 16px;
+    }
+  </style>
+</head>
+<body>
+  <slot />
+</body>
+</html>
