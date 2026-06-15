@@ -104,6 +104,7 @@ const emit = defineEmits<{
   saved: []
 }>()
 
+const { currentUser, canSubmit } = useAuth()
 const { request } = useApi()
 
 const saving = ref(false)
@@ -188,6 +189,21 @@ const addReportRecovery = () => {
 
 const onSave = async () => {
   errorMsg.value = ''
+  if (isEdit.value) {
+    if (!currentUser.value || props.editForm?.current_handler_id !== currentUser.value.id) {
+      errorMsg.value = '您不是当前处理人，无法执行此操作'
+      return
+    }
+    if (!form.value.version || form.value.version <= 0) {
+      errorMsg.value = '缺少版本信息，请刷新后重试'
+      return
+    }
+  } else {
+    if (!canSubmit.value) {
+      errorMsg.value = '当前角色无权创建见证取样单'
+      return
+    }
+  }
   saving.value = true
   try {
     const body = {

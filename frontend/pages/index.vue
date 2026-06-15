@@ -261,8 +261,16 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
   const { action, form } = payload
 
   if (action === 'edit') {
+    if (!currentUser.value || form.current_handler_id !== currentUser.value.id) {
+      alert('您不是当前处理人，无法执行此操作')
+      return
+    }
     try {
       const detail = await request<any>(`/api/forms/${form.id}`)
+      if (!detail.version || detail.version <= 0) {
+        alert('缺少版本信息，请刷新后重试')
+        return
+      }
       editForm.value = detail
     } catch (err: any) {
       alert(err.message || '加载详情失败')
@@ -282,6 +290,10 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
       targetForm = await request<WitnessSamplingForm>(`/api/forms/${form.id}`)
     } catch (err: any) {
       alert(err.message || '加载详情失败')
+      return
+    }
+    if (!targetForm.version || targetForm.version <= 0) {
+      alert('缺少版本信息，请刷新后重试')
       return
     }
   }
@@ -329,6 +341,14 @@ const handleAction = async (payload: { action: string; form: WitnessSamplingForm
 
 const submitAction = async () => {
   if (!actionTargetForm.value) return
+  if (!currentUser.value || actionTargetForm.value.current_handler_id !== currentUser.value.id) {
+    actionError.value = '您不是当前处理人，无法执行此操作'
+    return
+  }
+  if (!actionTargetForm.value.version || actionTargetForm.value.version <= 0) {
+    actionError.value = '缺少版本信息，请刷新后重试'
+    return
+  }
   if (actionDialogType.value === 'return' && !actionOpinion.value.trim()) {
     actionError.value = '退回时必须填写退回原因'
     return

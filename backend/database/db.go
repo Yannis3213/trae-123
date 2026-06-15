@@ -165,7 +165,7 @@ func seedData() {
 	if err != nil {
 		log.Fatal("Failed to check seed forms:", err)
 	}
-	if formCount > 8 {
+	if formCount > 9 {
 		return
 	}
 
@@ -186,7 +186,7 @@ func seedData() {
 	seedDemoForm7(zhangsanID, lisiID, now)
 	seedDemoForm8(zhangsanID, lisiID, now)
 	seedDemoForm9(qianqiID, now)
-	seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID, now)
+	seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID, wangwuID, now)
 }
 
 func seedDemoForm1(zhangsanID, lisiID, wangwuID int64, now time.Time) {
@@ -554,7 +554,7 @@ func seedDemoForm9(qianqiID int64, now time.Time) {
 	log.Println("Seeded demo form 9: same role different registrar (qianqi), non-handler submit failure")
 }
 
-func seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID int64, now time.Time) {
+func seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID, wangwuID int64, now time.Time) {
 	tx, err := DB.Begin()
 	if err != nil {
 		log.Fatal("Failed to begin transaction for demo form 10:", err)
@@ -592,11 +592,20 @@ func seedDemoForm10(zhangsanID, qianqiID, lisiID, zhaoliuID int64, now time.Time
 		formID, qianqiID)
 	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'process', 'pending_supervisor', 'pending_supervisor', ?, '李四(审核主管)', 'supervisor', '', '数据版本不匹配，请刷新后重试')",
 		formID, lisiID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'process', 'pending_supervisor', 'pending_supervisor', ?, '李四(审核主管)', 'supervisor', '', '缺少版本信息，请刷新后重试')",
+		formID, lisiID)
 	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (?, 'batch_process', 'pending_supervisor', 'pending_supervisor', ?, '李四(审核主管)', 'supervisor', '', '见证取样单未选择或缺少版本信息')",
 		formID, lisiID)
+
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (0, 'create', '', '', ?, '李四(审核主管)', 'supervisor', '', '当前角色无权创建见证取样单')",
+		lisiID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (0, 'create', '', '', ?, '王五(复核负责人)', 'reviewer', '', '当前角色无权创建见证取样单')",
+		wangwuID)
+	tx.Exec("INSERT INTO audit_logs (form_id, action, before_status, after_status, operator_id, operator_name, operator_role, detail, failure_reason) VALUES (0, 'create', '', '', ?, '赵六(备用审核主管)', 'supervisor', '', '当前角色无权创建见证取样单')",
+		zhaoliuID)
 
 	if err = tx.Commit(); err != nil {
 		log.Fatal("Failed to commit demo form 10:", err)
 	}
-	log.Println("Seeded demo form 10: comprehensive failure scenarios (handler mismatch, role denied, version conflict, batch missing version)")
+	log.Println("Seeded demo form 10: comprehensive failure scenarios (handler mismatch, role denied, version conflict, batch missing version, create role denied)")
 }

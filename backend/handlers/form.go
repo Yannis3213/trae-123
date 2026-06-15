@@ -50,6 +50,13 @@ func validateFormAccess(form models.WitnessSamplingForm, userRole string, userID
 				ErrCode: ErrCodeHandlerMismatch,
 			}
 		}
+		if requestVersion <= 0 {
+			return FormValidationResult{
+				Valid:   false,
+				ErrMsg:  "缺少版本信息，请刷新后重试",
+				ErrCode: ErrCodeBadRequest,
+			}
+		}
 	}
 
 	switch action {
@@ -152,7 +159,7 @@ func validateFormAccess(form models.WitnessSamplingForm, userRole string, userID
 		}
 	}
 
-	if action != ActionView && requestVersion > 0 && form.Version != requestVersion {
+	if action != ActionView && form.Version != requestVersion {
 		return FormValidationResult{
 			Valid:   false,
 			ErrMsg:  "数据版本不匹配，请刷新后重试",
@@ -474,7 +481,19 @@ func CreateForm(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "请求格式错误",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
+		})
+	}
+
+	userID := c.Locals("userID").(int64)
+	userRole := c.Locals("userRole").(string)
+	userName := c.Locals("displayName").(string)
+
+	if userRole != "registrar" {
+		createAuditLog(0, "create", "", "", userID, userName, userRole, "", "当前角色无权创建见证取样单")
+		return c.Status(fiber.StatusForbidden).JSON(models.ErrorResponse{
+			Error: "当前角色无权创建见证取样单",
+			Code:  ErrCodeRoleDenied,
 		})
 	}
 
@@ -482,11 +501,9 @@ func CreateForm(c *fiber.Ctx) error {
 		req.MaterialName == "" || req.SampleQuantity == "" || req.Deadline == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorResponse{
 			Error: "缺少必填字段",
-			Code:  "BAD_REQUEST",
+			Code:  ErrCodeBadRequest,
 		})
 	}
-
-	userID := c.Locals("userID").(int64)
 
 	formNo, err := generateFormNo()
 	if err != nil {
