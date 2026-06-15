@@ -765,7 +765,9 @@ export class OrderDetail extends LitElement {
           <div class="info-item">
             <span class="info-label">优先级</span>
             <span class="info-value">
-              ${this.order.priority === 'high' ? '高' : this.order.priority === 'low' ? '低' : '中'}
+              ${this.order.priority === 'urgent' ? '紧急' : 
+                this.order.priority === 'high' ? '高' : 
+                this.order.priority === 'low' ? '低' : '中'}
             </span>
           </div>
           <div class="info-item">

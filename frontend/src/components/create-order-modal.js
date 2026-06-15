@@ -272,7 +272,7 @@ export class CreateOrderModal extends LitElement {
       instrument_id: '',
       title: '',
       description: '',
-      priority: 'normal',
+      priority: 'medium',
       assignee_id: '',
       due_date: '',
       source: 'manual',
@@ -400,8 +400,9 @@ export class CreateOrderModal extends LitElement {
                 <select .value=${this.formData.priority}
                         @input=${(e) => this._handleInput(e, 'priority')}>
                   <option value="low">低</option>
-                  <option value="normal">中</option>
+                  <option value="medium">中</option>
                   <option value="high">高</option>
+                  <option value="urgent">紧急</option>
                 </select>
               </div>
             </div>

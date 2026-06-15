@@ -176,12 +176,12 @@ func CreateMaintenanceOrder(c *fiber.Ctx) error {
 	}
 
 	var instrument models.Instrument
-	if err := database.DB.Where("id = ? AND is_deleted = ?", req.InstrumentID, false).First(&instrument).Error; err != nil {
+	if err := database.DB.Where("id = ?", req.InstrumentID).First(&instrument).Error; err != nil {
 		database.CreateAuditLog("", userCtx.UserID, "create_order_invalid_instrument",
 			fmt.Sprintf("尝试使用不存在的仪器ID: %s", req.InstrumentID), c.IP(), true, "instrument_not_found")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error":   "Invalid instrument",
-			"message": "指定的仪器不存在或已被删除",
+			"message": "指定的仪器不存在",
 		})
 	}
 
@@ -210,7 +210,7 @@ func CreateMaintenanceOrder(c *fiber.Ctx) error {
 	var assigneeID *string
 	if req.AssigneeID != "" {
 		var assignee models.User
-		if err := database.DB.Where("id = ? AND role = ? AND is_deleted = ?", req.AssigneeID, models.RoleSampler, false).First(&assignee).Error; err != nil {
+		if err := database.DB.Where("id = ? AND role = ?", req.AssigneeID, models.RoleSampler).First(&assignee).Error; err != nil {
 			database.CreateAuditLog("", userCtx.UserID, "create_order_invalid_assignee",
 				fmt.Sprintf("尝试指派不存在或非采样员角色的处理人: %s", req.AssigneeID), c.IP(), true, "invalid_assignee")
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -223,7 +223,7 @@ func CreateMaintenanceOrder(c *fiber.Ctx) error {
 		assigneeID = samplerID
 	} else {
 		var availableSampler models.User
-		if err := database.DB.Where("role = ? AND is_deleted = ?", models.RoleSampler, false).First(&availableSampler).Error; err == nil {
+		if err := database.DB.Where("role = ?", models.RoleSampler).First(&availableSampler).Error; err == nil {
 			assigneeID = &availableSampler.ID
 		}
 	}

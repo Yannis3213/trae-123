@@ -699,13 +699,13 @@ export class OrderPage extends LitElement {
 
             <div class="filter-section">
               <h4>优先级</h4>
-              ${['', 'high', 'normal', 'low'].map(priority => html`
+              ${['', 'urgent', 'high', 'medium', 'low'].map(priority => html`
                 <div class="filter-option">
                   <input type="radio" name="priority" 
                          ?checked=${this.filters.priority === priority}
                          @change=${(e) => this._handleFilterChange(e, 'priority')}
                          value=${priority}>
-                  <span>${priority === '' ? '全部' : priority === 'high' ? '高' : priority === 'normal' ? '中' : '低'}</span>
+                  <span>${priority === '' ? '全部' : priority === 'urgent' ? '紧急' : priority === 'high' ? '高' : priority === 'medium' ? '中' : '低'}</span>
                 </div>
               `)}
             </div>
@@ -840,7 +840,8 @@ export class OrderPage extends LitElement {
                     </td>
                     <td>${this._getPhaseLabel(order.current_phase)}</td>
                     <td>
-                      ${order.priority === 'high' ? html`<span class="tag tag-error">高</span>` : 
+                      ${order.priority === 'urgent' ? html`<span class="tag tag-error" style="background:#ff4d4f;color:#fff;border-color:#ff4d4f;">紧急</span>` :
+                        order.priority === 'high' ? html`<span class="tag tag-error">高</span>` : 
                         order.priority === 'low' ? html`<span class="tag tag-default">低</span>` : 
                         html`<span class="tag">中</span>`}
                     </td>

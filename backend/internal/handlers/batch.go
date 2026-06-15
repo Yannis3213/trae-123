@@ -32,13 +32,20 @@ type BatchImportRequest struct {
 }
 
 type BatchImportResultItem struct {
-	RowIndex    int    `json:"row_index"`
-	OrderNo     string `json:"order_no"`
-	IsSuccess   bool   `json:"is_success"`
-	OrderID     string `json:"order_id,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
-	IsDuplicate bool   `json:"is_duplicate"`
-	IsConflict  bool   `json:"is_conflict"`
+	RowIndex       int    `json:"row_index"`
+	OrderNo        string `json:"order_no"`
+	IsSuccess      bool   `json:"is_success"`
+	OrderID        string `json:"order_id,omitempty"`
+	ErrorMessage   string `json:"error_message,omitempty"`
+	IsDuplicate    bool   `json:"is_duplicate"`
+	IsConflict     bool   `json:"is_conflict"`
+	IsNew          bool   `json:"is_new"`
+	IsOverwrite    bool   `json:"is_overwrite"`
+	IsOverdue      bool   `json:"is_overdue"`
+	ConflictReason string `json:"conflict_reason,omitempty"`
+	DiffSummary    string `json:"diff_summary,omitempty"`
+	InstrumentNo   string `json:"instrument_no"`
+	Title          string `json:"title"`
 }
 
 type BatchImportResponse struct {
@@ -122,8 +129,10 @@ func BatchImportOrders(c *fiber.Ctx) error {
 
 	for idx, item := range req.Items {
 		result := BatchImportResultItem{
-			RowIndex: idx + 1,
-			OrderNo:  item.OrderNo,
+			RowIndex:     idx + 1,
+			OrderNo:      item.OrderNo,
+			InstrumentNo: item.InstrumentNo,
+			Title:        item.Title,
 		}
 
 		isOverdue := false
@@ -135,7 +144,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 		if item.InstrumentNo == "" || item.Title == "" {
 			failedCount++
 			result.IsSuccess = false
+			result.IsOverdue = isOverdue
 			result.ErrorMessage = "仪器编号和标题不能为空"
+			result.ConflictReason = "必填字段缺失"
 			results = append(results, result)
 			createImportItem(batchImport.ID, idx+1, item, false, "仪器编号和标题不能为空",
 				false, false, false, false, isOverdue, "必填字段缺失", "", nil, nil)
@@ -148,7 +159,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			conflictCount++
 			result.IsSuccess = false
 			result.IsConflict = true
+			result.IsOverdue = isOverdue
 			result.ErrorMessage = fmt.Sprintf("仪器不存在: %s", item.InstrumentNo)
+			result.ConflictReason = "仪器不存在"
 			results = append(results, result)
 			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
 				false, false, false, true, isOverdue, "仪器不存在", "", nil, nil)
@@ -165,7 +178,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.IsSuccess = false
 				result.IsDuplicate = true
 				result.IsConflict = true
+				result.IsOverdue = isOverdue
 				result.ErrorMessage = fmt.Sprintf("批次内重复单号，与第 %d 行相同", prevIdx)
+				result.ConflictReason = fmt.Sprintf("批次内与第%d行重复", prevIdx)
 				results = append(results, result)
 				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
 					false, false, true, true, isOverdue,
@@ -188,7 +203,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				result.IsSuccess = false
 				result.IsDuplicate = true
 				result.IsConflict = true
+				result.IsOverdue = isOverdue
 				result.ErrorMessage = fmt.Sprintf("维护单编号已存在: %s", orderNo)
+				result.ConflictReason = "编号重复(未开启覆盖)"
 				results = append(results, result)
 				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
 					false, false, true, true, isOverdue, "编号重复(未开启覆盖)",
@@ -203,7 +220,9 @@ func BatchImportOrders(c *fiber.Ctx) error {
 				conflictCount++
 				result.IsSuccess = false
 				result.IsConflict = true
+				result.IsOverdue = isOverdue
 				result.ErrorMessage = "已关闭的维护单不能覆盖"
+				result.ConflictReason = "状态冲突(已关闭不可覆盖)"
 				results = append(results, result)
 				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
 					false, false, false, true, isOverdue, "状态冲突(已关闭不可覆盖)",
@@ -244,6 +263,8 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			if err := database.DB.Save(existingOrder).Error; err != nil {
 				failedCount++
 				result.IsSuccess = false
+				result.IsOverdue = isOverdue
+				result.DiffSummary = diffSummary
 				result.ErrorMessage = fmt.Sprintf("更新失败: %v", err)
 				results = append(results, result)
 				createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
@@ -254,7 +275,10 @@ func BatchImportOrders(c *fiber.Ctx) error {
 			successCount++
 			overwriteCount++
 			result.IsSuccess = true
+			result.IsOverwrite = true
+			result.IsOverdue = isOverdue
 			result.OrderID = existingOrder.ID
+			result.DiffSummary = diffSummary
 			results = append(results, result)
 			createImportItem(batchImport.ID, idx+1, item, true, "",
 				false, true, false, false, isOverdue, "", diffSummary, &instr.ID, &existingOrder.ID)
@@ -265,8 +289,7 @@ func BatchImportOrders(c *fiber.Ctx) error {
 		}
 
 		if orderNo == "" {
-			now := time.Now()
-			orderNo = fmt.Sprintf("MO-%s-%03d", now.Format("20060102"), idx+1)
+			orderNo = generateOrderNoFromBatch(batchNo, idx+1)
 			result.OrderNo = orderNo
 		}
 
@@ -293,17 +316,22 @@ func BatchImportOrders(c *fiber.Ctx) error {
 		if err := database.DB.Create(order).Error; err != nil {
 			failedCount++
 			result.IsSuccess = false
+			result.IsOverdue = isOverdue
+			result.DiffSummary = "新创建失败"
 			result.ErrorMessage = fmt.Sprintf("创建失败: %v", err)
 			results = append(results, result)
 			createImportItem(batchImport.ID, idx+1, item, false, result.ErrorMessage,
-				false, false, false, false, isOverdue, "", "", &instr.ID, nil)
+				false, false, false, false, isOverdue, "", "新创建失败", &instr.ID, nil)
 			continue
 		}
 
 		successCount++
 		newCount++
 		result.IsSuccess = true
+		result.IsNew = true
+		result.IsOverdue = isOverdue
 		result.OrderID = order.ID
+		result.DiffSummary = "新创建"
 		results = append(results, result)
 		createImportItem(batchImport.ID, idx+1, item, true, "",
 			true, false, false, false, isOverdue, "", "新创建", &instr.ID, &order.ID)
@@ -335,6 +363,18 @@ func BatchImportOrders(c *fiber.Ctx) error {
 		FailedCount:   failedCount,
 		Results:       results,
 	})
+}
+
+func generateOrderNoFromBatch(batchNo string, rowIndex int) string {
+	parts := strings.Split(batchNo, "-")
+	if len(parts) >= 3 {
+		datePart := parts[1]
+		seqPart := parts[2]
+		if len(datePart) == 8 {
+			return fmt.Sprintf("MO-%s-%s-%03d", datePart, seqPart, rowIndex)
+		}
+	}
+	return fmt.Sprintf("MO-%s-%06d-%03d", time.Now().Format("20060102"), time.Now().Unix()%1000000, rowIndex)
 }
 
 func createImportItem(batchID string, rowIdx int, item BatchImportItem, isSuccess bool, errMsg string,
