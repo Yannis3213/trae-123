@@ -122,6 +122,9 @@ const useStore = create((set, get) => ({
   updateEvidence: async (appId, evidenceType, data) => {
     const selectedApp = get().selectedApp;
     const version = selectedApp && selectedApp.id === appId ? selectedApp.version : undefined;
+    if (version === undefined) {
+      throw new Error('缺少申请版本号，请刷新页面后重试');
+    }
     await api.updateEvidence(appId, evidenceType, data, version);
     const detail = await api.getApplication(appId);
     if (selectedApp && selectedApp.id === appId) {
@@ -130,7 +133,7 @@ const useStore = create((set, get) => ({
     set((state) => ({
       applications: state.applications.map((a) =>
         a.id === appId
-          ? { ...a, version: detail.version, status: detail.status, alert_type: detail.alert_type, abnormal_reason: detail.abnormal_reason }
+          ? { ...a, version: detail.version, status: detail.status, alert_type: detail.alert_type, abnormal_reason: detail.abnormal_reason, current_role: detail.current_role, current_handler: detail.current_handler, updated_at: detail.updated_at }
           : a
       ),
     }));

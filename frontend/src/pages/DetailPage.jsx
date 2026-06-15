@@ -508,23 +508,39 @@ export default function DetailPage({ id }) {
 
         {processRecords.length > 0 && (
           <div className="bg-white rounded-lg border border-gray-200 p-6">
-            <h3 className="text-sm font-semibold text-gray-700 mb-4">处理历史</h3>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-sm font-semibold text-gray-700">处理历史</h3>
+              <span className="text-xs text-gray-400">共 {processRecords.length} 条</span>
+            </div>
             <div className="space-y-3">
-              {processRecords.map((rec) => (
-                <div key={rec.id} className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-[#1a365d] mt-1.5 flex-shrink-0" />
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-gray-800">{rec.action}</span>
-                      <span className="text-xs text-gray-400">{rec.created_at}</span>
+              {processRecords.map((rec) => {
+                const isBlocked = rec.action.includes('被拦截');
+                const dotColor = isBlocked
+                  ? 'bg-[#e53e3e]'
+                  : rec.action.includes('修改')
+                  ? 'bg-[#d69e2e]'
+                  : rec.action.includes('上传')
+                  ? 'bg-[#38a169]'
+                  : 'bg-[#1a365d]';
+                const badgeClass = isBlocked
+                  ? 'bg-red-50 text-[#e53e3e] border border-red-200'
+                  : 'text-gray-800';
+                return (
+                  <div key={rec.id} className={`flex items-start gap-3 p-3 rounded-lg ${isBlocked ? 'bg-red-50/50' : ''}`}>
+                    <div className={`w-2 h-2 rounded-full ${dotColor} mt-1.5 flex-shrink-0`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-sm font-medium px-2 py-0.5 rounded ${badgeClass}`}>{rec.action}</span>
+                        <span className="text-xs text-gray-400 flex-shrink-0">{rec.created_at}</span>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {rec.operator}({rec.operator_role}) · {STATUS_MAP[rec.from_status]?.label || rec.from_status || '创建'} → {STATUS_MAP[rec.to_status]?.label || rec.to_status}
+                      </p>
+                      {rec.remark && <p className={`text-xs mt-0.5 ${isBlocked ? 'text-[#e53e3e]' : 'text-gray-400'}`}>{rec.remark}</p>}
                     </div>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      {rec.operator}({rec.operator_role}) · {STATUS_MAP[rec.from_status]?.label || rec.from_status || '创建'} → {STATUS_MAP[rec.to_status]?.label || rec.to_status}
-                    </p>
-                    {rec.remark && <p className="text-xs text-gray-400 mt-0.5">{rec.remark}</p>}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
