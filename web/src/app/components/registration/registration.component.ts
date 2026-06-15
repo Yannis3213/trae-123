@@ -41,24 +41,29 @@ import {
           <thead>
             <tr>
               <th><input type="checkbox" (change)="toggleAll($event)"></th>
-              <th>编号</th><th>客户</th><th>地址</th><th>抄读值</th><th>用量</th><th>类型</th><th>状态</th><th>到期日</th><th>材料</th><th>操作</th>
+              <th>编号</th><th>客户</th><th>地址</th><th>用量</th><th>类型</th><th>状态</th><th>责任人</th><th>到期日</th><th>材料</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr *ngFor="let r of records" [class.row-returned]="r.status==='returned'" [class.row-overdue]="isOverdue(r)">
-              <td><input type="checkbox" [checked]="selectedIds.includes(r.id)" (change)="toggleSelect(r.id)"></td>
+              <td><input type="checkbox" [checked]="selectedIds.includes(r.id)" (change)="toggleSelect(r.id)" [disabled]="!auth.isHandler(r)"></td>
               <td>{{r.meter_code}}</td>
               <td>{{r.customer_name}}</td>
               <td>{{r.customer_address}}</td>
-              <td>{{r.reading_value | number:'1.0-0'}}</td>
               <td>{{r.water_usage | number:'1.0-0'}}</td>
               <td>{{readingTypeLabel(r.reading_type)}}</td>
               <td><span class="badge" [class]="statusBadge(r.status)">{{statusLabel(r.status)}}</span></td>
+              <td>
+                <span [class.text-muted]="!auth.isHandler(r)" [class.text-primary]="auth.isHandler(r)">
+                  {{r.handler_name}} ({{roleLabel(r.handler_role)}})
+                  <span class="badge badge-passed" *ngIf="auth.isHandler(r)" style="margin-left:4px">我</span>
+                </span>
+              </td>
               <td>{{r.due_date}} <span class="badge badge-overdue" *ngIf="isOverdue(r)">逾期</span></td>
               <td><span [class.error-msg]="!r.has_all_materials" [class.success-msg]="r.has_all_materials">{{r.has_all_materials ? '齐' : '缺'}}</span></td>
               <td>
                 <button class="btn btn-default btn-sm" (click)="viewDetail(r)">详情</button>
-                <button class="btn btn-primary btn-sm" *ngIf="auth.canCreate() && !r.has_all_materials && (r.status==='pending_review' || r.status==='returned')" (click)="completeMaterials(r)">补齐</button>
+                <button class="btn btn-primary btn-sm" *ngIf="auth.canCreate() && auth.isHandler(r) && !r.has_all_materials && (r.status==='pending_review' || r.status==='returned')" (click)="completeMaterials(r)">补齐</button>
               </td>
             </tr>
           </tbody>
@@ -127,6 +132,8 @@ import {
   styles: [`
     .row-returned { background: #fffbe6 !important; }
     .row-overdue { background: #fff1f0 !important; }
+    .text-muted { color: #999 !important; }
+    .text-primary { color: #1890ff !important; font-weight: 600; }
   `]
 })
 export class RegistrationComponent implements OnInit {
@@ -172,6 +179,10 @@ export class RegistrationComponent implements OnInit {
     return { pending_review: 'badge-pending', review_passed: 'badge-passed', synchronized: 'badge-synced', returned: 'badge-returned' }[s] || '';
   }
 
+  roleLabel(s: string): string {
+    return { window_staff: '窗口人员', supervisor: '抄表主管', manager: '营业经理' }[s] || s;
+  }
+
   readingTypeLabel(t: string): string {
     return { normal: '正常', estimated: '估算', anomaly: '异常' }[t] || t;
   }
@@ -187,7 +198,7 @@ export class RegistrationComponent implements OnInit {
 
   toggleAll(event: Event) {
     const checked = (event.target as HTMLInputElement).checked;
-    this.selectedIds = checked ? this.records.map(r => r.id) : [];
+    this.selectedIds = checked ? this.records.filter(r => this.auth.isHandler(r)).map(r => r.id) : [];
   }
 
   viewDetail(r: MeterReadingRecord) { this.detailRecord = r; }

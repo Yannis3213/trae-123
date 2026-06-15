@@ -29,6 +29,7 @@ export interface MeterReadingRecord {
   version: number;
   handler_id: number;
   handler_role: string;
+  handler_name: string;
   due_date: string;
   has_all_materials: boolean;
   remark: string;

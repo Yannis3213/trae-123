@@ -31,11 +31,12 @@ interface WarningGroup {
           <span class="badge badge-overdue">逾期</span>
         </div>
 
-        <div class="warning-group" *ngFor="let group of groups">
+        <div class="warning-group" *ngFor="let group of groups" [class.group-mine]="isMyGroup(group)">
           <div class="group-header">
             <div class="group-title">
-              <span class="handler-name">{{group.handler_name}}</span>
+              <span class="handler-name" [class.text-primary]="isMyGroup(group)">{{group.handler_name}}</span>
               <span class="handler-role">({{roleLabel(group.handler_role)}})</span>
+              <span class="badge badge-passed" *ngIf="isMyGroup(group)" style="margin-left:4px">我</span>
             </div>
             <div class="group-stats">
               <span class="badge badge-normal">{{group.normal_count}} 正常</span>
@@ -79,11 +80,14 @@ interface WarningGroup {
     .row-overdue { background: #fff1f0 !important; }
     .row-due-soon { background: #fffbe6 !important; }
     .warning-group { margin-bottom: 24px; border: 1px solid #e8e8e8; border-radius: 8px; overflow: hidden; }
+    .warning-group.group-mine { border-color: #1890ff; box-shadow: 0 2px 8px rgba(24, 144, 255, 0.15); }
     .group-header { padding: 12px 16px; background: #f5f5f5; display: flex; justify-content: space-between; align-items: center; }
+    .group-mine .group-header { background: #e6f7ff; }
     .group-title { font-weight: 600; font-size: 15px; }
     .handler-name { color: #1a1a1a; }
     .handler-role { color: #888; font-weight: normal; margin-left: 8px; font-size: 13px; }
     .group-stats { display: flex; gap: 8px; }
+    .text-primary { color: #1890ff !important; font-weight: 600; }
   `]
 })
 export class DueWarningsComponent implements OnInit {
@@ -142,6 +146,7 @@ export class DueWarningsComponent implements OnInit {
   dueStatusLabel(s: string): string { return { normal: '正常', due_soon: '临期', overdue: '逾期' }[s] || s; }
   statusLabel(s: string): string { return { pending_review: '待审核', review_passed: '审核通过', synchronized: '已同步', returned: '退回补正' }[s] || s; }
   roleLabel(s: string): string { return { window_staff: '窗口人员', supervisor: '抄表主管', manager: '营业经理' }[s] || s; }
+  isMyGroup(g: WarningGroup): boolean { return g.handler_name === this.auth.getUserName(); }
 
   viewDetail(r: any) { this.detailRecord = r; }
 }

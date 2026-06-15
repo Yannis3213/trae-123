@@ -129,10 +129,11 @@ pub fn verify_password(conn: &Connection, username: &str, password: &str) -> Res
 
 pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Result<Vec<models::MeterReadingRecord>, String> {
     let mut sql = String::from(
-        "SELECT id, meter_code, customer_name, customer_address, reading_value, previous_reading, \
-         water_usage, reading_date, reading_type, status, version, handler_id, handler_role, \
-         due_date, has_all_materials, remark, created_at, updated_at \
-         FROM meter_reading_records WHERE 1=1"
+        "SELECT m.id, m.meter_code, m.customer_name, m.customer_address, m.reading_value, m.previous_reading, \
+         m.water_usage, m.reading_date, m.reading_type, m.status, m.version, m.handler_id, m.handler_role, \
+         COALESCE(u.display_name, '未指派') as handler_name, \
+         m.due_date, m.has_all_materials, m.remark, m.created_at, m.updated_at \
+         FROM meter_reading_records m LEFT JOIN users u ON m.handler_id = u.id WHERE 1=1"
     );
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
@@ -141,19 +142,19 @@ pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Resul
             let parts: Vec<&str> = status.split(',').collect();
             if parts.len() > 1 {
                 let placeholders: Vec<&str> = (0..parts.len()).map(|_| "?").collect();
-                sql.push_str(&format!(" AND status IN ({})", placeholders.join(",")));
+                sql.push_str(&format!(" AND m.status IN ({})", placeholders.join(",")));
                 for p in parts {
                     params.push(Box::new(p.to_string()));
                 }
             } else {
-                sql.push_str(" AND status = ?");
+                sql.push_str(" AND m.status = ?");
                 params.push(Box::new(status.clone()));
             }
         }
     }
     if let Some(ref role) = query.role {
         if !role.is_empty() {
-            sql.push_str(" AND handler_role = ?");
+            sql.push_str(" AND m.handler_role = ?");
             params.push(Box::new(role.clone()));
         }
     }
@@ -163,16 +164,16 @@ pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Resul
             let soon = (chrono::Local::now() + chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
             match due_status.as_str() {
                 "normal" => {
-                    sql.push_str(" AND due_date > ?");
+                    sql.push_str(" AND m.due_date > ?");
                     params.push(Box::new(soon));
                 }
                 "due_soon" => {
-                    sql.push_str(" AND due_date >= ? AND due_date <= ?");
+                    sql.push_str(" AND m.due_date >= ? AND m.due_date <= ?");
                     params.push(Box::new(today));
                     params.push(Box::new(soon));
                 }
                 "overdue" => {
-                    sql.push_str(" AND due_date < ?");
+                    sql.push_str(" AND m.due_date < ?");
                     params.push(Box::new(today));
                 }
                 _ => {}
@@ -181,14 +182,14 @@ pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Resul
     }
     if let Some(ref keyword) = query.keyword {
         if !keyword.is_empty() {
-            sql.push_str(" AND (meter_code LIKE ? OR customer_name LIKE ? OR customer_address LIKE ?)");
+            sql.push_str(" AND (m.meter_code LIKE ? OR m.customer_name LIKE ? OR m.customer_address LIKE ?)");
             let kw = format!("%{}%", keyword);
             params.push(Box::new(kw.clone()));
             params.push(Box::new(kw.clone()));
             params.push(Box::new(kw));
         }
     }
-    sql.push_str(" ORDER BY updated_at DESC");
+    sql.push_str(" ORDER BY m.updated_at DESC");
 
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
@@ -207,11 +208,12 @@ pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Resul
             version: row.get(10)?,
             handler_id: row.get(11)?,
             handler_role: row.get(12)?,
-            due_date: row.get(13)?,
-            has_all_materials: row.get::<_, i64>(14)? != 0,
-            remark: row.get(15)?,
-            created_at: row.get(16)?,
-            updated_at: row.get(17)?,
+            handler_name: row.get(13)?,
+            due_date: row.get(14)?,
+            has_all_materials: row.get::<_, i64>(15)? != 0,
+            remark: row.get(16)?,
+            created_at: row.get(17)?,
+            updated_at: row.get(18)?,
         })
     }).map_err(|e| e.to_string())?
     .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
@@ -221,10 +223,11 @@ pub fn list_records(conn: &Connection, query: &models::RecordListQuery) -> Resul
 
 pub fn get_record_by_id(conn: &Connection, id: i64) -> Result<Option<models::MeterReadingRecord>, String> {
     let mut stmt = conn.prepare(
-        "SELECT id, meter_code, customer_name, customer_address, reading_value, previous_reading, \
-         water_usage, reading_date, reading_type, status, version, handler_id, handler_role, \
-         due_date, has_all_materials, remark, created_at, updated_at \
-         FROM meter_reading_records WHERE id = ?1"
+        "SELECT m.id, m.meter_code, m.customer_name, m.customer_address, m.reading_value, m.previous_reading, \
+         m.water_usage, m.reading_date, m.reading_type, m.status, m.version, m.handler_id, m.handler_role, \
+         COALESCE(u.display_name, '未指派') as handler_name, \
+         m.due_date, m.has_all_materials, m.remark, m.created_at, m.updated_at \
+         FROM meter_reading_records m LEFT JOIN users u ON m.handler_id = u.id WHERE m.id = ?1"
     ).map_err(|e| e.to_string())?;
     let result = stmt.query_row([id], |row| {
         Ok(models::MeterReadingRecord {
@@ -241,11 +244,12 @@ pub fn get_record_by_id(conn: &Connection, id: i64) -> Result<Option<models::Met
             version: row.get(10)?,
             handler_id: row.get(11)?,
             handler_role: row.get(12)?,
-            due_date: row.get(13)?,
-            has_all_materials: row.get::<_, i64>(14)? != 0,
-            remark: row.get(15)?,
-            created_at: row.get(16)?,
-            updated_at: row.get(17)?,
+            handler_name: row.get(13)?,
+            due_date: row.get(14)?,
+            has_all_materials: row.get::<_, i64>(15)? != 0,
+            remark: row.get(16)?,
+            created_at: row.get(17)?,
+            updated_at: row.get(18)?,
         })
     }).ok();
     Ok(result)
@@ -320,6 +324,8 @@ pub fn process_record(conn: &Connection, id: i64, req: &models::ProcessRecordReq
         return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
     }
 
+    check_handler_permission(&existing, user)?;
+
     let action = req.action.as_str();
     if action == "complete_materials" {
         let update_req = models::UpdateRecordRequest {
@@ -362,16 +368,16 @@ pub fn process_record(conn: &Connection, id: i64, req: &models::ProcessRecordReq
 
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let remark = req.remark.as_deref().unwrap_or("");
-    let new_handler_role = match next_status {
-        "review_passed" => "supervisor",
-        "synchronized" => "manager",
-        _ => &existing.handler_role,
+    let (new_handler_role, new_handler_id) = match next_status {
+        "review_passed" => ("manager", get_first_manager_id(conn).unwrap_or(3)),
+        "synchronized" => ("manager", user.id),
+        _ => (existing.handler_role.as_str(), existing.handler_id),
     };
 
     conn.execute(
         "UPDATE meter_reading_records SET status=?1, version=version+1, handler_id=?2, \
          handler_role=?3, updated_at=?4 WHERE id=?5 AND version=?6",
-        rusqlite::params![next_status, user.id, new_handler_role, now, id, req.version],
+        rusqlite::params![next_status, new_handler_id, new_handler_role, now, id, req.version],
     ).map_err(|e| e.to_string())?;
 
     if conn.changes() == 0 {
@@ -385,6 +391,27 @@ pub fn process_record(conn: &Connection, id: i64, req: &models::ProcessRecordReq
     };
     add_processing_record(conn, id, action_label, &existing.status, next_status, user, remark)?;
 
+    if next_status == "review_passed" {
+        let manager_name: Option<String> = conn.query_row(
+            "SELECT display_name FROM users WHERE id=?1",
+            [new_handler_id],
+            |row| row.get(0),
+        ).ok();
+        let manager_name_str = manager_name.unwrap_or_else(|| "营业经理".to_string());
+        conn.execute(
+            "INSERT INTO audit_notes (record_id, content, author_id, author_name, author_role, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                id,
+                format!("责任人交接：审核通过，责任人由{}（{}）变更为{}（经理）", user.display_name, user.role, manager_name_str),
+                user.id,
+                user.display_name,
+                user.role,
+                now
+            ],
+        ).map_err(|e| e.to_string())?;
+    }
+
     get_record_by_id(conn, id)?.ok_or("Failed to retrieve processed record".into())
 }
 
@@ -393,6 +420,8 @@ pub fn return_record(conn: &Connection, id: i64, req: &models::ReturnRecordReque
     if existing.version != req.version {
         return Err("版本冲突：记录已被其他人员修改，请刷新后重试".into());
     }
+
+    check_handler_permission(&existing, user)?;
 
     match (existing.status.as_str(), user.role.as_str()) {
         ("pending_review", "supervisor") => {},
@@ -416,6 +445,25 @@ pub fn return_record(conn: &Connection, id: i64, req: &models::ReturnRecordReque
     add_processing_record(conn, id, "return", &existing.status, "returned", user, &req.remark)?;
     add_exception_reason(conn, id, &format!("退回补正：{}", req.remark), user)?;
 
+    let window_staff_name: Option<String> = conn.query_row(
+        "SELECT display_name FROM users WHERE id=?1",
+        [window_staff_id],
+        |row| row.get(0),
+    ).ok();
+    let window_staff_name_str = window_staff_name.unwrap_or_else(|| "窗口人员".to_string());
+    conn.execute(
+        "INSERT INTO audit_notes (record_id, content, author_id, author_name, author_role, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            id,
+            format!("责任人交接：退回补正，责任人由{}（{}）变更为{}（窗口人员），退回原因：{}", user.display_name, user.role, window_staff_name_str, req.remark),
+            user.id,
+            user.display_name,
+            user.role,
+            now
+        ],
+    ).map_err(|e| e.to_string())?;
+
     get_record_by_id(conn, id)?.ok_or("Failed to retrieve returned record".into())
 }
 
@@ -426,6 +474,31 @@ fn get_first_window_staff_id(conn: &Connection) -> Result<i64, String> {
         |row| row.get(0),
     ).ok();
     Ok(id.unwrap_or(1))
+}
+
+fn get_first_manager_id(conn: &Connection) -> Result<i64, String> {
+    let id: Option<i64> = conn.query_row(
+        "SELECT id FROM users WHERE role='manager' LIMIT 1",
+        [],
+        |row| row.get(0),
+    ).ok();
+    Ok(id.unwrap_or(3))
+}
+
+fn check_handler_permission(existing: &models::MeterReadingRecord, user: &models::User) -> Result<(), String> {
+    if existing.handler_id != user.id {
+        return Err(format!(
+            "越权操作：当前记录责任人为{}（ID:{}），您（{}，ID:{}）不是当前责任人，无权推进此记录",
+            existing.handler_name, existing.handler_id, user.display_name, user.id
+        ));
+    }
+    if existing.handler_role != user.role {
+        return Err(format!(
+            "越权操作：当前记录责任人角色为{}，您的角色为{}，角色不匹配，无权推进此记录",
+            existing.handler_role, user.role
+        ));
+    }
+    Ok(())
 }
 
 pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecordRequest, user: &models::User) -> Result<models::MeterReadingRecord, String> {
@@ -443,18 +516,25 @@ pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecord
         return Err("材料已齐全，无需重复操作".into());
     }
 
+    check_handler_permission(&existing, user)?;
+
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let remark = req.remark.as_deref().unwrap_or("");
-    let (new_status, to_status_label) = if existing.status == "returned" {
-        ("pending_review", "pending_review")
+    
+    let (new_status, to_status_label, new_handler_role, new_handler_id) = if existing.status == "returned" {
+        let supervisor_id: Option<i64> = conn.query_row(
+            "SELECT id FROM users WHERE role='supervisor' LIMIT 1",
+            [],
+            |row| row.get(0),
+        ).ok();
+        ("pending_review", "pending_review", "supervisor", supervisor_id.unwrap_or(2))
     } else {
-        (existing.status.as_str(), existing.status.as_str())
+        (existing.status.as_str(), existing.status.as_str(), "window_staff", user.id)
     };
-    let window_staff_id = get_first_window_staff_id(conn).unwrap_or(user.id);
 
     conn.execute(
-        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, status=?1, handler_id=?2, handler_role='window_staff', remark=?3, updated_at=?4 WHERE id=?5 AND version=?6",
-        rusqlite::params![new_status, window_staff_id, remark, now, id, req.version],
+        "UPDATE meter_reading_records SET has_all_materials=1, version=version+1, status=?1, handler_id=?2, handler_role=?3, remark=?4, updated_at=?5 WHERE id=?6 AND version=?7",
+        rusqlite::params![new_status, new_handler_id, new_handler_role, remark, now, id, req.version],
     ).map_err(|e| e.to_string())?;
 
     if conn.changes() == 0 {
@@ -480,6 +560,25 @@ pub fn complete_materials(conn: &Connection, id: i64, req: &models::UpdateRecord
             "INSERT INTO exception_reasons (record_id, reason, created_by, created_by_name, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![id, format!("补正完成：退回补正材料已补齐，由{}提交复核", user.display_name), user.id, user.display_name, now],
+        ).map_err(|e| e.to_string())?;
+
+        let supervisor_name: Option<String> = conn.query_row(
+            "SELECT display_name FROM users WHERE id=?1",
+            [new_handler_id],
+            |row| row.get(0),
+        ).ok();
+        let supervisor_name_str = supervisor_name.unwrap_or_else(|| "抄表主管".to_string());
+        conn.execute(
+            "INSERT INTO audit_notes (record_id, content, author_id, author_name, author_role, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                id,
+                format!("责任人交接：补齐材料完成，责任人由{}（窗口人员）变更为{}（抄表主管），提交审核", user.display_name, supervisor_name_str),
+                user.id,
+                user.display_name,
+                user.role,
+                now
+            ],
         ).map_err(|e| e.to_string())?;
     }
 
@@ -661,6 +760,7 @@ pub fn get_due_warnings(conn: &Connection) -> Result<Vec<models::DueWarningItem>
     ).map_err(|e| e.to_string())?;
 
     let items = stmt.query_map([], |row| {
+        let handler_name: String = row.get(18)?;
         let record = models::MeterReadingRecord {
             id: row.get(0)?,
             meter_code: row.get(1)?,
@@ -675,13 +775,13 @@ pub fn get_due_warnings(conn: &Connection) -> Result<Vec<models::DueWarningItem>
             version: row.get(10)?,
             handler_id: row.get(11)?,
             handler_role: row.get(12)?,
+            handler_name: handler_name.clone(),
             due_date: row.get(13)?,
             has_all_materials: row.get::<_, i64>(14)? != 0,
             remark: row.get(15)?,
             created_at: row.get(16)?,
             updated_at: row.get(17)?,
         };
-        let handler_name: String = row.get(18)?;
         let due_date: String = row.get(13)?;
         let due_status = if due_date < today {
             "overdue".to_string()

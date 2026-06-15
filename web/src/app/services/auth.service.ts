@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import { User, LoginRequest } from '../models/interfaces';
+import { User, LoginRequest, MeterReadingRecord } from '../models/interfaces';
 import { ApiService } from './api.service';
 
 @Injectable({ providedIn: 'root' })
@@ -44,6 +44,14 @@ export class AuthService {
     return this.login({ username, password });
   }
 
+  getUserId(): number {
+    return this.currentUser()?.id || 0;
+  }
+
+  getUserName(): string {
+    return this.currentUser()?.display_name || '';
+  }
+
   getRole(): string {
     return this.currentUser()?.role || '';
   }
@@ -56,6 +64,10 @@ export class AuthService {
       case 'manager': return '营业经理';
       default: return '';
     }
+  }
+
+  isHandler(record: MeterReadingRecord): boolean {
+    return record.handler_id === this.getUserId();
   }
 
   canCreate(): boolean {

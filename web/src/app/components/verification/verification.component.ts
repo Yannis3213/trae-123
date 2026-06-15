@@ -39,12 +39,12 @@ import { MeterReadingRecord, StatsOverview, BatchProcessResponse } from '../../m
           <thead>
             <tr>
               <th><input type="checkbox" (change)="toggleAll($event)"></th>
-              <th>编号</th><th>客户</th><th>用量</th><th>类型</th><th>到期日</th><th>材料</th><th>操作</th>
+              <th>编号</th><th>客户</th><th>用量</th><th>类型</th><th>责任人</th><th>到期日</th><th>材料</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr *ngFor="let r of records" [class.row-overdue]="isOverdue(r)">
-              <td><input type="checkbox" [checked]="selectedIds.includes(r.id)" (change)="toggleSelect(r.id)" [disabled]="!r.has_all_materials"></td>
+              <td><input type="checkbox" [checked]="selectedIds.includes(r.id)" (change)="toggleSelect(r.id)" [disabled]="!r.has_all_materials || !auth.isHandler(r)"></td>
               <td>{{r.meter_code}}</td>
               <td>{{r.customer_name}}</td>
               <td>{{r.water_usage | number:'1.0-0'}}</td>
@@ -53,11 +53,17 @@ import { MeterReadingRecord, StatsOverview, BatchProcessResponse } from '../../m
                   {{readingTypeLabel(r.reading_type)}}
                 </span>
               </td>
+              <td>
+                <span [class.text-muted]="!auth.isHandler(r)" [class.text-primary]="auth.isHandler(r)">
+                  {{r.handler_name}} ({{roleLabel(r.handler_role)}})
+                  <span class="badge badge-passed" *ngIf="auth.isHandler(r)" style="margin-left:4px">我</span>
+                </span>
+              </td>
               <td>{{r.due_date}} <span class="badge badge-overdue" *ngIf="isOverdue(r)">逾期</span><span class="badge badge-due-soon" *ngIf="isDueSoon(r)">临期</span></td>
               <td><span [class.error-msg]="!r.has_all_materials" [class.success-msg]="r.has_all_materials">{{r.has_all_materials ? '齐' : '缺'}}</span></td>
               <td>
                 <button class="btn btn-default btn-sm" (click)="viewDetail(r)">详情</button>
-                <ng-container *ngIf="auth.canProcessPending()">
+                <ng-container *ngIf="auth.canProcessPending() && auth.isHandler(r)">
                   <button class="btn btn-success btn-sm" (click)="approveRecord(r)" [disabled]="!r.has_all_materials">审核通过</button>
                   <button class="btn btn-danger btn-sm" (click)="returnRecord(r)">退回</button>
                 </ng-container>
@@ -102,7 +108,11 @@ import { MeterReadingRecord, StatsOverview, BatchProcessResponse } from '../../m
       </div>
     </div>
   `,
-  styles: [`.row-overdue { background: #fff1f0 !important; }`]
+  styles: [`
+    .row-overdue { background: #fff1f0 !important; }
+    .text-muted { color: #999 !important; }
+    .text-primary { color: #1890ff !important; font-weight: 600; }
+  `]
 })
 export class VerificationComponent implements OnInit {
   records: MeterReadingRecord[] = [];
@@ -129,6 +139,7 @@ export class VerificationComponent implements OnInit {
   }
 
   readingTypeLabel(t: string): string { return { normal: '正常', estimated: '估算', anomaly: '异常' }[t] || t; }
+  roleLabel(s: string): string { return { window_staff: '窗口人员', supervisor: '抄表主管', manager: '营业经理' }[s] || s; }
   isOverdue(r: MeterReadingRecord): boolean { return r.due_date < new Date().toISOString().slice(0, 10); }
   isDueSoon(r: MeterReadingRecord): boolean {
     const today = new Date().toISOString().slice(0, 10);
@@ -137,7 +148,7 @@ export class VerificationComponent implements OnInit {
   }
 
   toggleSelect(id: number) { const i = this.selectedIds.indexOf(id); if (i >= 0) this.selectedIds.splice(i, 1); else this.selectedIds.push(id); }
-  toggleAll(event: Event) { const c = (event.target as HTMLInputElement).checked; this.selectedIds = c ? this.records.filter(r => r.has_all_materials).map(r => r.id) : []; }
+  toggleAll(event: Event) { const c = (event.target as HTMLInputElement).checked; this.selectedIds = c ? this.records.filter(r => r.has_all_materials && this.auth.isHandler(r)).map(r => r.id) : []; }
 
   viewDetail(r: MeterReadingRecord) { this.detailRecord = r; }
   onRefresh() { this.detailRecord = null; this.loadRecords(); this.loadStats(); this.refresh.triggerAll(); }

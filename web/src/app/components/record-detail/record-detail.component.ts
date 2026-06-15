@@ -38,6 +38,12 @@ import {
           <div class="detail-row"><span>当前状态</span>
             <span class="badge" [class]="statusBadge(detail.record.status)">{{statusLabel(detail.record.status)}}</span>
           </div>
+          <div class="detail-row"><span>当前责任人</span>
+            <span [class.text-muted]="!auth.isHandler(detail.record)" [class.text-primary]="auth.isHandler(detail.record)">
+              {{detail.record.handler_name}} ({{roleLabel(detail.record.handler_role)}})
+              <span class="badge badge-passed" *ngIf="auth.isHandler(detail.record)" style="margin-left:4px">我</span>
+            </span>
+          </div>
           <div class="detail-row"><span>版本号</span><span>v{{detail.record.version}}</span></div>
           <div class="detail-row"><span>备注</span><span>{{detail.record.remark || '无'}}</span></div>
         </div>
@@ -133,6 +139,8 @@ import {
     .exception-item { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 13px; }
     .return-form { margin-bottom: 12px; }
     .empty-hint { color: #999; font-size: 13px; }
+    .text-muted { color: #999 !important; }
+    .text-primary { color: #1890ff !important; font-weight: 600; }
   `]
 })
 export class RecordDetailComponent implements OnInit {
@@ -165,17 +173,18 @@ export class RecordDetailComponent implements OnInit {
   roleLabel(r: string): string { return { window_staff: '窗口人员', supervisor: '抄表主管', manager: '营业经理' }[r] || r; }
   formatSize(bytes: number): string { return bytes > 1024 ? (bytes / 1024).toFixed(1) + 'KB' : bytes + 'B'; }
 
-  canApprove(): boolean { return this.auth.canProcessPending() && this.detail?.record.status === 'pending_review' && this.detail.record.has_all_materials; }
-  canSync(): boolean { return this.auth.canProcessPassed() && this.detail?.record.status === 'review_passed'; }
+  canApprove(): boolean { return this.auth.canProcessPending() && this.auth.isHandler(this.detail!.record) && this.detail?.record.status === 'pending_review' && this.detail.record.has_all_materials; }
+  canSync(): boolean { return this.auth.canProcessPassed() && this.auth.isHandler(this.detail!.record) && this.detail?.record.status === 'review_passed'; }
   canReturn(): boolean {
     const r = this.detail?.record;
     if (!r) return false;
     if (r.status === 'synchronized') return false;
+    if (!this.auth.isHandler(r)) return false;
     if (r.status === 'pending_review' && this.auth.canProcessPending()) return true;
     if (r.status === 'review_passed' && this.auth.canProcessPassed()) return true;
     return false;
   }
-  canCompleteMaterials(): boolean { return this.auth.canCreate() && !this.detail?.record.has_all_materials && (this.detail?.record.status === 'pending_review' || this.detail?.record.status === 'returned'); }
+  canCompleteMaterials(): boolean { return this.auth.canCreate() && this.auth.isHandler(this.detail!.record) && !this.detail?.record.has_all_materials && (this.detail?.record.status === 'pending_review' || this.detail?.record.status === 'returned'); }
 
   approveRecord() {
     const r = this.detail!.record;

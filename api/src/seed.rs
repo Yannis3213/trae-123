@@ -36,13 +36,13 @@ fn seed_records(conn: &Connection) -> Result<(), String> {
     let ds = |d: i64| -> String { (now + chrono::Duration::days(d)).format("%Y-%m-%d").to_string() };
 
     let records: Vec<(&str, &str, &str, f64, f64, &str, String, bool, &str, i64, i64, &str, &str)> = vec![
-        ("WM-2026-001", "张三", "阳光小区1栋301室", 1250.0, 1200.0, "normal", ds(7), true, "pending_review", 1, 1, "window_staff", ""),
-        ("WM-2026-002", "李四", "和谐花园5栋202室", 890.0, 850.0, "normal", ds(10), true, "review_passed", 2, 2, "supervisor", "审核通过，数据正常"),
-        ("WM-2026-003", "王五", "翠湖苑3栋501室", 2100.0, 2000.0, "normal", ds(5), true, "pending_review", 1, 1, "window_staff", ""),
-        ("WM-2026-004", "赵六", "锦绣家园2栋103室", 560.0, 520.0, "estimated", ds(4), false, "pending_review", 1, 1, "window_staff", "缺少现场照片"),
-        ("WM-2026-005", "孙七", "碧水湾8栋602室", 3200.0, 3000.0, "anomaly", ds(3), false, "pending_review", 1, 1, "window_staff", "异常用量，缺少复核材料"),
-        ("WM-2026-006", "周八", "龙腾小区4栋401室", 780.0, 750.0, "normal", ds(-3), true, "pending_review", 1, 1, "window_staff", "已逾期未审核"),
-        ("WM-2026-007", "吴九", "凤鸣花园6栋305室", 1500.0, 1400.0, "normal", ds(-5), true, "review_passed", 2, 2, "supervisor", "已逾期未同步"),
+        ("WM-2026-001", "张三", "阳光小区1栋301室", 1250.0, 1200.0, "normal", ds(7), true, "pending_review", 1, 2, "supervisor", ""),
+        ("WM-2026-002", "李四", "和谐花园5栋202室", 890.0, 850.0, "normal", ds(10), true, "review_passed", 2, 3, "manager", "审核通过，数据正常"),
+        ("WM-2026-003", "王五", "翠湖苑3栋501室", 2100.0, 2000.0, "normal", ds(5), true, "pending_review", 1, 2, "supervisor", ""),
+        ("WM-2026-004", "赵六", "锦绣家园2栋103室", 560.0, 520.0, "estimated", ds(4), false, "pending_review", 1, 2, "supervisor", "缺少现场照片"),
+        ("WM-2026-005", "孙七", "碧水湾8栋602室", 3200.0, 3000.0, "anomaly", ds(3), false, "pending_review", 1, 2, "supervisor", "异常用量，缺少复核材料"),
+        ("WM-2026-006", "周八", "龙腾小区4栋401室", 780.0, 750.0, "normal", ds(-3), true, "pending_review", 1, 2, "supervisor", "已逾期未审核"),
+        ("WM-2026-007", "吴九", "凤鸣花园6栋305室", 1500.0, 1400.0, "normal", ds(-5), true, "review_passed", 2, 3, "manager", "已逾期未同步"),
         ("WM-2026-008", "郑十", "银杏苑7栋201室", 4500.0, 4000.0, "anomaly", ds(6), false, "returned", 3, 1, "window_staff", "退回补正：用量异常需补充说明"),
         ("WM-2026-009", "冯十一", "梧桐居9栋102室", 100.0, 90.0, "estimated", ds(2), false, "returned", 2, 1, "window_staff", "退回补正：估算记录需现场核实照片"),
     ];

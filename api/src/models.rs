@@ -35,6 +35,7 @@ pub struct MeterReadingRecord {
     pub version: i64,
     pub handler_id: i64,
     pub handler_role: String,
+    pub handler_name: String,
     pub due_date: String,
     pub has_all_materials: bool,
     pub remark: String,
