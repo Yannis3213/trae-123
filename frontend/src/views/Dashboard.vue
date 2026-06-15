@@ -259,8 +259,14 @@ async function fetchStats() {
   loading.value = true
   try {
     const res = await getReceiptStatsApi()
-    Object.assign(stats, res.data)
-    todoList.value = res.data.todoList
+    const d = res.data
+    stats.pending = d.pending || d.statusCounts?.PENDING_SIGN || 0
+    stats.returned = d.returned || d.statusCounts?.EXCEPTION_RETURN || 0
+    stats.completed = d.completed || d.statusCounts?.SIGN_COMPLETED || 0
+    stats.archived = d.archived || d.statusCounts?.ARCHIVED || 0
+    stats.priorityStats = d.priorityStats || { low: 0, medium: 0, high: 0, urgent: 0 }
+    stats.trendStats = d.trendStats || []
+    todoList.value = d.todoList || []
   } catch (e) {
     console.error(e)
     const mockStats = generateMockStats()

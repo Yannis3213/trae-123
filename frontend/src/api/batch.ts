@@ -34,11 +34,47 @@ export interface BatchListResponse {
   pageSize: number
 }
 
+function mapBatchItemFromBackend(raw: any): BatchItem {
+  const originalData = typeof raw.originalData === 'string' ? raw.originalData : JSON.stringify(raw.originalData || {})
+  return {
+    id: String(raw.id),
+    index: raw.rowIndex,
+    rawData: originalData,
+    receiptId: raw.certReceiptId ? String(raw.certReceiptId) : undefined,
+    receiptNo: raw.receiptNo || undefined,
+    success: raw.success,
+    failReason: raw.errorMessage || undefined,
+  }
+}
+
+function mapBatchFromBackend(raw: any): Batch {
+  return {
+    id: String(raw.id),
+    batchNo: raw.batchNo,
+    source: raw.source,
+    fileName: raw.fileName,
+    total: raw.totalCount,
+    successCount: raw.successCount,
+    failCount: raw.failCount,
+    importer: raw.importedByName || String(raw.importedBy || ''),
+    importTime: raw.importedAt,
+    status: raw.status,
+    duplicateList: (raw.duplicateList || []).map(mapBatchItemFromBackend),
+    conflictList: (raw.conflictList || []).map(mapBatchItemFromBackend),
+    items: (raw.items || []).map(mapBatchItemFromBackend),
+  }
+}
+
 export function getBatchListApi(params: { page?: number; pageSize?: number; keyword?: string }) {
   return request<any, { data: BatchListResponse }>({
     url: '/import/batches',
     method: 'get',
     params
+  }).then((res: any) => {
+    if (res.data?.list) {
+      res.data.list = res.data.list.map(mapBatchFromBackend)
+    }
+    return res
   })
 }
 
@@ -46,6 +82,11 @@ export function getBatchDetailApi(id: string) {
   return request<any, { data: Batch }>({
     url: `/import/batches/${id}`,
     method: 'get'
+  }).then((res: any) => {
+    if (res.data) {
+      res.data = mapBatchFromBackend(res.data)
+    }
+    return res
   })
 }
 
@@ -65,10 +106,30 @@ export function confirmImportApi(id: string) {
   })
 }
 
-export function createMockImportBatchApi(data?: any) {
+export interface CreateImportBatchParams {
+  batchNo: string
+  source?: string
+  fileName?: string
+  items: Array<{
+    receiptNo: string
+    certType: string
+    certName: string
+    certNo: string
+    recipientName: string
+    recipientIdCard: string
+    recipientPhone?: string
+    receiveAddress?: string
+    priority?: string
+    deadline?: string
+  }>
+  confirmOverride?: boolean
+  remark?: string
+}
+
+export function createImportBatchApi(data: CreateImportBatchParams) {
   return request<any, { data: Batch }>({
     url: '/import/batches',
     method: 'post',
-    data: data || {}
+    data
   })
 }

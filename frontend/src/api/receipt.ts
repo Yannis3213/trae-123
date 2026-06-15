@@ -40,7 +40,7 @@ export interface ProcessRecord {
   toStatus?: ReceiptStatus
   result?: string
   rejectReason?: string
-  evidenceFiles?: Attachment[]
+  evidenceFiles?: string[]
   remark?: string
 }
 
@@ -58,8 +58,10 @@ export interface Receipt {
   deadline: string
   responsiblePerson: string
   responsiblePersonName?: string
+  responsiblePersonId?: number
   currentHandler: string
   currentHandlerName?: string
+  currentHandlerId?: number
   status: ReceiptStatus
   exceptionTags: ExceptionTag[]
   batchNo: string
@@ -83,13 +85,103 @@ export interface ReceiptListResponse {
 }
 
 export interface ReceiptStatsResponse {
+  total: number
   pending: number
   returned: number
   completed: number
   archived: number
+  draft: number
+  statusCounts: Record<string, number>
   priorityStats: { low: number; medium: number; high: number; urgent: number }
+  priorityCounts: Record<string, number>
+  exceptionCount: number
   trendStats: Array<{ date: string; returned: number; completed: number }>
   todoList: Receipt[]
+}
+
+function mapAttachmentFromBackend(raw: any): Attachment {
+  return {
+    id: String(raw.id),
+    fileName: raw.fileName,
+    fileType: raw.fileType,
+    fileSize: raw.fileSize,
+    url: raw.fileUrl,
+    uploadTime: raw.uploadedAt,
+    uploader: String(raw.uploadedBy),
+  }
+}
+
+function mapProcessRecordFromBackend(raw: any): ProcessRecord {
+  return {
+    id: String(raw.id),
+    time: raw.processedAt,
+    operator: raw.operatorName,
+    action: raw.actionType,
+    fromStatus: raw.fromStatus,
+    toStatus: raw.toStatus,
+    result: raw.processResult,
+    rejectReason: raw.rejectReason,
+    evidenceFiles: Array.isArray(raw.evidenceFiles) ? raw.evidenceFiles : [],
+    remark: raw.remark,
+  }
+}
+
+function mapExceptionFromBackend(raw: any): ExceptionInfo {
+  return {
+    id: String(raw.id),
+    type: raw.type,
+    description: raw.description,
+    reporter: raw.reportedByName || String(raw.reportedBy || ''),
+    reportTime: raw.reportedAt,
+    resolved: raw.resolved,
+    resolver: raw.resolverName || (raw.resolverId ? String(raw.resolverId) : undefined),
+    resolveTime: raw.resolvedAt,
+  }
+}
+
+function mapAuditNoteFromBackend(raw: any): AuditNote {
+  return {
+    id: String(raw.id),
+    time: raw.createdAt,
+    operator: raw.operatorName,
+    operationType: raw.action,
+    content: raw.content,
+  }
+}
+
+export function mapReceiptFromBackend(raw: any): Receipt {
+  return {
+    id: String(raw.id),
+    receiptNo: raw.receiptNo,
+    certificateType: raw.certType,
+    certificateName: raw.certName,
+    certificateNo: raw.certNo,
+    receiverName: raw.recipientName,
+    receiverIdCard: raw.recipientIdCard,
+    receiverPhone: raw.recipientPhone,
+    receiverAddress: raw.receiveAddress,
+    priority: raw.priority,
+    deadline: raw.deadline,
+    responsiblePerson: raw.responsiblePersonName || String(raw.responsiblePersonId || ''),
+    responsiblePersonName: raw.responsiblePersonName,
+    responsiblePersonId: raw.responsiblePersonId,
+    currentHandler: raw.currentHandlerName || String(raw.currentHandlerId || ''),
+    currentHandlerName: raw.currentHandlerName,
+    currentHandlerId: raw.currentHandlerId,
+    status: raw.status,
+    exceptionTags: Array.isArray(raw.exceptionTags) ? raw.exceptionTags : [],
+    batchNo: raw.importBatchNo || '',
+    importBatchId: raw.importBatchId ? String(raw.importBatchId) : undefined,
+    source: raw.source,
+    version: raw.version,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+    attachments: (raw.attachments || []).map(mapAttachmentFromBackend),
+    processRecords: (raw.processRecords || []).map(mapProcessRecordFromBackend),
+    exceptions: (raw.exceptionReasons || []).map(mapExceptionFromBackend),
+    exceptionReasons: (raw.exceptionReasons || []).map(mapExceptionFromBackend),
+    auditNotes: (raw.auditNotes || []).map(mapAuditNoteFromBackend),
+  }
 }
 
 export function getReceiptListApi(filters: Partial<ReceiptFilter>) {
@@ -110,6 +202,11 @@ export function getReceiptListApi(filters: Partial<ReceiptFilter>) {
     url: '/cert-receipts',
     method: 'get',
     params
+  }).then(res => {
+    if (res.data?.list) {
+      res.data.list = res.data.list.map(mapReceiptFromBackend)
+    }
+    return res
   })
 }
 
@@ -117,6 +214,11 @@ export function getReceiptDetailApi(id: string) {
   return request<any, { data: Receipt }>({
     url: `/cert-receipts/${id}`,
     method: 'get'
+  }).then(res => {
+    if (res.data) {
+      res.data = mapReceiptFromBackend(res.data)
+    }
+    return res
   })
 }
 
@@ -124,6 +226,11 @@ export function getReceiptStatsApi() {
   return request<any, { data: ReceiptStatsResponse }>({
     url: '/cert-receipts/stats',
     method: 'get'
+  }).then(res => {
+    if (res.data?.todoList) {
+      res.data.todoList = res.data.todoList.map(mapReceiptFromBackend)
+    }
+    return res
   })
 }
 
@@ -228,15 +335,15 @@ export interface BatchStatusResponse {
   results: BatchOperationResult[]
 }
 
-export function batchExceptionReturnApi(ids: string[], reason: string, exceptionType: ExceptionTag) {
+export function batchExceptionReturnApi(items: Array<{ id: string | number; version: number }>, reason: string) {
   return request<any, { data: BatchStatusResponse }>({
     url: '/cert-receipts/batch-status',
     method: 'post',
     data: {
-      items: ids.map(id => ({
-        id,
+      items: items.map(item => ({
+        id: Number(item.id),
         targetStatus: 'EXCEPTION_RETURN',
-        version: 1,
+        version: item.version,
         rejectReason: reason
       })),
       continueOnError: true
@@ -244,15 +351,15 @@ export function batchExceptionReturnApi(ids: string[], reason: string, exception
   })
 }
 
-export function batchSignCompleteApi(ids: string[]) {
+export function batchSignCompleteApi(items: Array<{ id: string | number; version: number }>) {
   return request<any, { data: BatchStatusResponse }>({
     url: '/cert-receipts/batch-status',
     method: 'post',
     data: {
-      items: ids.map(id => ({
-        id,
+      items: items.map(item => ({
+        id: Number(item.id),
         targetStatus: 'SIGN_COMPLETED',
-        version: 1,
+        version: item.version,
         evidenceFiles: ['/uploads/batch-placeholder.pdf']
       })),
       continueOnError: true
@@ -260,15 +367,15 @@ export function batchSignCompleteApi(ids: string[]) {
   })
 }
 
-export function batchArchiveApi(ids: string[]) {
+export function batchArchiveApi(items: Array<{ id: string | number; version: number }>) {
   return request<any, { data: BatchStatusResponse }>({
     url: '/cert-receipts/batch-status',
     method: 'post',
     data: {
-      items: ids.map(id => ({
-        id,
+      items: items.map(item => ({
+        id: Number(item.id),
         targetStatus: 'ARCHIVED',
-        version: 1
+        version: item.version
       })),
       continueOnError: true
     }

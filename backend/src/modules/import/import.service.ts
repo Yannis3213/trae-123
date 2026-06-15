@@ -154,6 +154,22 @@ export class ImportService {
     savedBatch.failCount = failCount;
     await this.importBatchRepository.save(savedBatch);
 
+    const receiptItems = await Promise.all(batchItems.map(async (savedItem) => {
+      let receiptNo = null;
+      if (savedItem.certReceiptId) {
+        const receipt = await this.certReceiptRepository.findOne({ where: { id: savedItem.certReceiptId } });
+        receiptNo = receipt?.receiptNo || null;
+      }
+      return {
+        id: savedItem.id,
+        rowIndex: savedItem.rowIndex,
+        certReceiptId: savedItem.certReceiptId,
+        receiptNo,
+        success: savedItem.success,
+        errorMessage: savedItem.errorMessage,
+      };
+    }));
+
     return {
       id: savedBatch.id,
       batchNo: savedBatch.batchNo,
@@ -164,6 +180,7 @@ export class ImportService {
       status: savedBatch.status,
       duplicates,
       conflicts,
+      items: receiptItems,
       importedAt: savedBatch.importedAt,
     };
   }
@@ -287,39 +304,37 @@ export class ImportService {
       where: { id: batch.importedBy },
     });
 
-    const duplicateReport = [];
-    const conflictReport = [];
-    const receiptNos = new Set<string>();
-    const receiptItemMap = new Map<string, any>();
-
-    for (const item of items) {
-      const originalData = item.getOriginalDataObj();
-      if (originalData && originalData.receiptNo) {
-        if (receiptNos.has(originalData.receiptNo)) {
-          duplicateReport.push({
-            rowIndex: item.rowIndex,
-            receiptNo: originalData.receiptNo,
-            type: 'BATCH_INTERNAL_DUPLICATE',
-            message: '批次内重复单据号',
-          });
-        } else {
-          receiptNos.add(originalData.receiptNo);
-          receiptItemMap.set(originalData.receiptNo, { item, originalData });
-        }
+    const itemsWithReceiptNo = await Promise.all(items.map(async (item) => {
+      let receiptNo = null;
+      if (item.certReceiptId) {
+        const receipt = await this.certReceiptRepository.findOne({ where: { id: item.certReceiptId } });
+        receiptNo = receipt?.receiptNo || null;
       }
+      return {
+        ...item,
+        originalData: item.getOriginalDataObj(),
+        receiptNo,
+      };
+    }));
 
-      if (item.errorMessage) {
-        if (item.errorMessage.includes('状态冲突')) {
-          conflictReport.push({
+    const duplicateList = [];
+    const conflictList = [];
+    for (const item of items) {
+      if (!item.success && item.errorMessage) {
+        if (item.errorMessage.includes('重复')) {
+          const originalData = item.getOriginalDataObj();
+          duplicateList.push({
+            id: item.id,
             rowIndex: item.rowIndex,
-            receiptNo: originalData?.receiptNo,
+            receiptNo: originalData?.receiptNo || null,
             errorMessage: item.errorMessage,
           });
-        } else if (item.errorMessage.includes('已存在')) {
-          duplicateReport.push({
+        } else if (item.errorMessage.includes('冲突')) {
+          const originalData = item.getOriginalDataObj();
+          conflictList.push({
+            id: item.id,
             rowIndex: item.rowIndex,
-            receiptNo: originalData?.receiptNo,
-            type: 'SYSTEM_DUPLICATE',
+            receiptNo: originalData?.receiptNo || null,
             errorMessage: item.errorMessage,
           });
         }
@@ -329,12 +344,9 @@ export class ImportService {
     return {
       ...batch,
       importedByName: importer?.realName || null,
-      items: items.map((item) => ({
-        ...item,
-        originalData: item.getOriginalDataObj(),
-      })),
-      duplicateReport,
-      conflictReport,
+      items: itemsWithReceiptNo,
+      duplicateList,
+      conflictList,
     };
   }
 

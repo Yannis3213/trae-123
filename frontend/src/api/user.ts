@@ -25,7 +25,7 @@ export function switchRoleApi(role: Role) {
   return request<any, { data: any }>({
     url: '/auth/switch-role',
     method: 'post',
-    data: { role }
+    data: { targetRole: role }
   })
 }
 

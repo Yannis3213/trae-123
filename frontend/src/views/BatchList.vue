@@ -160,7 +160,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { Upload, Search, Refresh } from '@element-plus/icons-vue'
-import { getBatchListApi, confirmImportApi, retryBatchItemApi, createMockImportBatchApi, type Batch } from '@/api/batch'
+import { getBatchListApi, confirmImportApi, retryBatchItemApi, createImportBatchApi, type Batch } from '@/api/batch'
 import { BatchStatus, BatchStatusMap } from '@/utils/constants'
 
 const router = useRouter()
@@ -254,8 +254,22 @@ function goDetail(id: string) {
 async function handleImportFile(file: any) {
   ElMessage.success(`文件 ${file.name} 已选择，正在解析...`)
   try {
-    await createMockImportBatchApi({ fileName: file.name, source: '线下窗口' })
-    ElMessage.success('导入任务已提交，请在列表中查看处理进度')
+    const batchNo = `BATCH${dayjs().format('YYYYMMDDHHmmss')}`
+    await createImportBatchApi({
+      batchNo,
+      source: 'OFFLINE_LEDGER',
+      fileName: file.name,
+      items: [{
+        receiptNo: `ZZ${dayjs().format('YYYYMMDD')}001`,
+        certType: '居民身份证',
+        certName: '居民身份证',
+        certNo: 'IMPORT_MOCK',
+        recipientName: '导入测试',
+        recipientIdCard: '310101200001010011',
+      }],
+      confirmOverride: false,
+    })
+    ElMessage.success('导入任务已提交')
     fetchList()
   } catch (e) {
     console.error(e)

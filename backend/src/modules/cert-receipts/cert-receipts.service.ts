@@ -13,7 +13,9 @@ import { AuditNote } from '../../entities/audit-note.entity';
 import { Attachment } from '../../entities/attachment.entity';
 import { ExceptionReason } from '../../entities/exception-reason.entity';
 import { User } from '../../entities/user.entity';
+import { ImportBatch } from '../../entities/import-batch.entity';
 import { CertStatus } from '../../common/enums/cert-status.enum';
+import { Priority } from '../../common/enums/priority.enum';
 import { UserRole } from '../../common/enums/role.enum';
 import { ActionType } from '../../common/enums/action-type.enum';
 import {
@@ -48,6 +50,8 @@ export class CertReceiptsService {
     private exceptionReasonRepository: Repository<ExceptionReason>,
     @InjectRepository(User)
     private userRepository: Repository<User>,
+    @InjectRepository(ImportBatch)
+    private importBatchRepository: Repository<ImportBatch>,
   ) {}
 
   async findAll(query: QueryCertReceiptsDto, user: CurrentUserPayload) {
@@ -68,7 +72,8 @@ export class CertReceiptsService {
     const qb = this.certReceiptRepository
       .createQueryBuilder('cr')
       .leftJoinAndSelect(User, 'u_rp', 'u_rp.id = cr.responsiblePersonId')
-      .leftJoinAndSelect(User, 'u_ch', 'u_ch.id = cr.currentHandlerId');
+      .leftJoinAndSelect(User, 'u_ch', 'u_ch.id = cr.currentHandlerId')
+      .leftJoinAndSelect(ImportBatch, 'ib', 'ib.id = cr.importBatchId');
 
     if (user.role === UserRole.WINDOW_CLERK) {
       qb.where('cr.id IN (SELECT certReceiptId FROM process_records WHERE operatorId = :uid AND actionType = :act)', {
@@ -140,6 +145,7 @@ export class CertReceiptsService {
       currentHandlerName: raw.u_ch_realName || null,
       exceptionTags: this.parseJsonSafe(raw.cr_exceptionTags, []),
       importBatchId: raw.cr_importBatchId,
+      importBatchNo: raw.ib_batchNo || null,
       source: raw.cr_source,
       version: raw.cr_version,
       createdAt: raw.cr_createdAt,
@@ -180,6 +186,17 @@ export class CertReceiptsService {
       statusCounts,
       priorityCounts,
       exceptionCount,
+      pending: statusCounts[CertStatus.PENDING_SIGN] || 0,
+      returned: statusCounts[CertStatus.EXCEPTION_RETURN] || 0,
+      completed: statusCounts[CertStatus.SIGN_COMPLETED] || 0,
+      archived: statusCounts[CertStatus.ARCHIVED] || 0,
+      draft: statusCounts[CertStatus.DRAFT] || 0,
+      priorityStats: {
+        low: priorityCounts[Priority.LOW] || 0,
+        medium: priorityCounts[Priority.MEDIUM] || 0,
+        high: priorityCounts[Priority.HIGH] || 0,
+        urgent: priorityCounts[Priority.URGENT] || 0,
+      },
     };
   }
 
@@ -223,15 +240,32 @@ export class CertReceiptsService {
       ? await this.userRepository.findOne({ where: { id: cr.currentHandlerId } })
       : null;
 
+    let importBatchNo = null;
+    if (cr.importBatchId) {
+      const batch = await this.importBatchRepository.findOne({ where: { id: cr.importBatchId } });
+      importBatchNo = batch?.batchNo || null;
+    }
+
+    const exceptionReasonsWithNames = await Promise.all(exceptionReasons.map(async (er) => {
+      const reporter = er.reportedBy ? await this.userRepository.findOne({ where: { id: er.reportedBy } }) : null;
+      const resolver = er.resolverId ? await this.userRepository.findOne({ where: { id: er.resolverId } }) : null;
+      return {
+        ...er,
+        reportedByName: reporter?.realName || null,
+        resolverName: resolver?.realName || null,
+      };
+    }));
+
     return {
       ...cr,
       exceptionTags: cr.getExceptionTagsList(),
       attachments,
       processRecords,
       auditNotes,
-      exceptionReasons,
+      exceptionReasons: exceptionReasonsWithNames,
       responsiblePersonName: rpUser?.realName || null,
       currentHandlerName: chUser?.realName || null,
+      importBatchNo,
     };
   }
 

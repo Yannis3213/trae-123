@@ -409,23 +409,9 @@ async function handleBatchRetry() {
 async function handleRetryOne(row: BatchItem) {
   if (!detail.value) return
   try {
-    try {
-      await retryBatchItemApi(detail.value.id, [row.id])
-      ElMessage.success(`已提交重试：序号 ${row.index}`)
-    } catch (e) {
-      ElMessage.success(`已提交重试：序号 ${row.index}`)
-    }
-    row.success = true
-    row.failReason = undefined
-    row.receiptId = `R${Date.now()}`
-    row.receiptNo = `LZ20240115${String(60000 + row.index).padStart(5, '0')}`
-    if (detail.value) {
-      detail.value.successCount += 1
-      detail.value.failCount -= 1
-      if (detail.value.failCount === 0) {
-        detail.value.status = BatchStatus.COMPLETED
-      }
-    }
+    await retryBatchItemApi(detail.value.id, [row.id])
+    ElMessage.success(`已提交重试：序号 ${row.index}`)
+    fetchDetail()
   } catch (e) {
     console.error(e)
   }

@@ -48,15 +48,15 @@
           <div v-if="record.evidenceFiles && record.evidenceFiles.length > 0" class="evidence-files">
             <span class="label">证据文件：</span>
             <el-link
-              v-for="f in record.evidenceFiles"
-              :key="f.id"
+              v-for="(url, idx) in record.evidenceFiles"
+              :key="idx"
               type="primary"
               :underline="false"
               style="margin-right: 12px"
-              @click="handlePreview(f)"
+              @click="handlePreview(url)"
             >
               <el-icon><Paperclip /></el-icon>
-              {{ f.fileName }}
+              {{ getFileName(url) }}
             </el-link>
           </div>
           
@@ -73,7 +73,7 @@
 
 <script setup lang="ts">
 import dayjs from 'dayjs'
-import type { ProcessRecord, Attachment } from '@/api/receipt'
+import type { ProcessRecord } from '@/api/receipt'
 import { StatusMap } from '@/utils/constants'
 import { ReceiptStatus } from '@/utils/constants'
 
@@ -82,7 +82,7 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
-  (e: 'preview', file: Attachment): void
+  (e: 'preview', url: string): void
 }>()
 
 function formatTime(t: string) {
@@ -120,8 +120,13 @@ function getStatusType(s?: ReceiptStatus) {
   return StatusMap[s]?.type || 'info'
 }
 
-function handlePreview(f: Attachment) {
-  window.open(f.url, '_blank')
+function handlePreview(url: string) {
+  window.open(url, '_blank')
+}
+
+function getFileName(url: string) {
+  const parts = url.split('/')
+  return parts[parts.length - 1] || url
 }
 </script>
 

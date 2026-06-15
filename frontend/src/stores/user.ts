@@ -52,11 +52,20 @@ export const useUserStore = defineStore('user', () => {
       const res = await switchRoleApi(role)
       currentRole.value = role
       if (res.data) {
-        userInfo.value = {
-          ...res.data,
-          id: String(res.data.id),
-          roleName: RoleMap[res.data.role]?.label || '',
-          department: res.data.dept,
+        if (res.data.accessToken) {
+          token.value = res.data.accessToken
+          localStorage.setItem('token', res.data.accessToken)
+        }
+        if (res.data.user) {
+          userInfo.value = {
+            ...res.data.user,
+            id: String(res.data.user.id),
+            roleName: RoleMap[res.data.user.role]?.label || '',
+            department: res.data.user.dept,
+          }
+        } else if (userInfo.value) {
+          userInfo.value.role = role
+          userInfo.value.roleName = RoleMap[role]?.label || ''
         }
       } else if (userInfo.value) {
         userInfo.value.role = role

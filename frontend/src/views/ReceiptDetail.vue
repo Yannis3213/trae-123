@@ -184,7 +184,7 @@
           <el-tab-pane label="退回/异常原因" name="exceptions">
             <div class="card">
               <div class="section-title">异常记录</div>
-              <el-table :data="detail.exceptions" border stripe empty-text="暂无异常记录">
+              <el-table :data="detail.exceptionReasons || detail.exceptions" border stripe empty-text="暂无异常记录">
                 <el-table-column label="异常类型" width="140">
                   <template #default="{ row }">
                     <el-tag
@@ -385,10 +385,7 @@ import {
   type Attachment,
   type ExceptionReturnParams,
   type SignCompleteParams,
-  type AddAuditNoteParams,
-  type ProcessRecord,
-  type ExceptionInfo,
-  type AuditNote
+  type AddAuditNoteParams
 } from '@/api/receipt'
 import {
   StatusMap, PriorityMap, ExceptionTagMap, ReceiptStatus, ExceptionTag, Priority
@@ -594,18 +591,9 @@ async function handleSubmit() {
   if (!detail.value) return
   try {
     await ElMessageBox.confirm('确认将单据提交到待签收状态？', '提交确认', { type: 'primary' })
-    const res = await submitReceiptApi(detail.value.id, detail.value.version)
+    await submitReceiptApi(detail.value.id, detail.value.version)
     ElMessage.success('提交成功')
-    detail.value = res.data
-    addProcessRecord({
-      id: 'p' + Date.now(),
-      time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      operator: `${userStore.userInfo?.username} (${userStore.roleName})`,
-      action: '提交待签收',
-      fromStatus: ReceiptStatus.DRAFT,
-      toStatus: ReceiptStatus.PENDING_SIGN,
-      result: '提交成功'
-    })
+    fetchDetail()
   } catch (e) {}
 }
 
@@ -630,7 +618,7 @@ async function handleExceptionReturn() {
       url: f.url || `#upload-${i}`
     }))
     
-    const res = await exceptionReturnApi(detail.value.id, {
+    await exceptionReturnApi(detail.value.id, {
       reason: exceptionForm.reason,
       exceptionType: exceptionForm.exceptionType,
       attachments: uploadAttachments,
@@ -638,27 +626,8 @@ async function handleExceptionReturn() {
     })
     
     ElMessage.success('异常回传成功')
-    detail.value = res.data
-    addProcessRecord({
-      id: 'p' + Date.now(),
-      time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      operator: `${userStore.userInfo?.username} (${userStore.roleName})`,
-      action: '异常回传',
-      fromStatus: ReceiptStatus.PENDING_SIGN,
-      toStatus: ReceiptStatus.EXCEPTION_RETURN,
-      rejectReason: exceptionForm.reason,
-      result: '异常回传成功',
-      evidenceFiles: uploadAttachments
-    })
-    addExceptionRecord({
-      id: 'e' + Date.now(),
-      type: exceptionForm.exceptionType,
-      description: exceptionForm.reason,
-      reporter: userStore.userInfo?.username || '',
-      reportTime: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      resolved: false
-    })
     exceptionDialogVisible.value = false
+    fetchDetail()
   } catch (e) {
     console.error(e)
   }
@@ -690,26 +659,15 @@ async function handleSignComplete() {
       url: f.url || `#upload-${i}`
     }))
     
-    const res = await signCompleteApi(detail.value.id, {
+    await signCompleteApi(detail.value.id, {
       result: signForm.result,
       evidenceFiles: evidenceAttachments,
       version: detail.value.version
     })
     
     ElMessage.success('签收完成')
-    detail.value = res.data
-    addProcessRecord({
-      id: 'p' + Date.now(),
-      time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      operator: `${userStore.userInfo?.username} (${userStore.roleName})`,
-      action: '签收完成',
-      fromStatus: ReceiptStatus.PENDING_SIGN,
-      toStatus: ReceiptStatus.SIGN_COMPLETED,
-      result: signForm.result,
-      evidenceFiles: evidenceAttachments,
-      remark: signForm.result
-    })
     signCompleteDialogVisible.value = false
+    fetchDetail()
   } catch (e) {
     console.error(e)
   }
@@ -723,18 +681,9 @@ async function handleArchive() {
       '归档确认',
       { type: 'warning', confirmButtonText: '确认归档' }
     )
-    const res = await archiveReceiptApi(detail.value.id, detail.value.version)
+    await archiveReceiptApi(detail.value.id, detail.value.version)
     ElMessage.success('归档成功')
-    detail.value = res.data
-    addProcessRecord({
-      id: 'p' + Date.now(),
-      time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      operator: `${userStore.userInfo?.username} (${userStore.roleName})`,
-      action: '归档确认',
-      fromStatus: ReceiptStatus.SIGN_COMPLETED,
-      toStatus: ReceiptStatus.ARCHIVED,
-      result: '单据已归档'
-    })
+    fetchDetail()
   } catch (e) {}
 }
 
@@ -742,24 +691,9 @@ async function handleResubmit() {
   if (!detail.value) return
   try {
     await ElMessageBox.confirm('确认补正后重新提交到待签收？', '补正重提确认', { type: 'primary' })
-    const res = await resubmitApi(detail.value.id, detail.value.version)
+    await resubmitApi(detail.value.id, detail.value.version)
     ElMessage.success('已重新提交')
-    detail.value = res.data
-    addProcessRecord({
-      id: 'p' + Date.now(),
-      time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
-      operator: `${userStore.userInfo?.username} (${userStore.roleName})`,
-      action: '补正重提',
-      fromStatus: ReceiptStatus.EXCEPTION_RETURN,
-      toStatus: ReceiptStatus.PENDING_SIGN,
-      result: '已补正并重新提交'
-    })
-    if (detail.value.exceptions.length > 0) {
-      const last = detail.value.exceptions[detail.value.exceptions.length - 1]
-      last.resolved = true
-      last.resolver = userStore.userInfo?.username || ''
-      last.resolveTime = dayjs().format('YYYY-MM-DD HH:mm:ss')
-    }
+    fetchDetail()
   } catch (e) {}
 }
 
@@ -772,31 +706,16 @@ async function handleAddNote() {
   }
   
   try {
-    const res = await addAuditNoteApi(detail.value.id, {
+    await addAuditNoteApi(detail.value.id, {
       content: noteForm.content,
       operationType: noteForm.operationType
     })
     ElMessage.success('备注已添加')
-    if (detail.value) {
-      detail.value.auditNotes.unshift({
-        ...res.data,
-        operator: `${userStore.userInfo?.username} (${userStore.roleName})`
-      })
-    }
     addNoteDialogVisible.value = false
+    fetchDetail()
   } catch (e) {
     console.error(e)
   }
-}
-
-function addProcessRecord(r: ProcessRecord) {
-  if (!detail.value) return
-  detail.value.processRecords.unshift(r)
-}
-
-function addExceptionRecord(e: ExceptionInfo) {
-  if (!detail.value) return
-  detail.value.exceptions.unshift(e)
 }
 
 function handleUploadChange(file: UploadFile) {

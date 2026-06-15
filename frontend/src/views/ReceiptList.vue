@@ -398,7 +398,10 @@ function handleReset() {
   fetchList()
 }
 
+const selectedRows = ref<Receipt[]>([])
+
 function handleSelectionChange(val: Receipt[]) {
+  selectedRows.value = val
   receiptStore.setSelection(val.map(r => r.id))
 }
 
@@ -432,11 +435,8 @@ async function handleBatchExceptionReturn() {
   
   receiptStore.batchLoading = true
   try {
-    const res = await batchExceptionReturnApi(
-      receiptStore.selectedIds,
-      batchExceptionForm.reason,
-      batchExceptionForm.exceptionType
-    )
+    const items = selectedRows.value.map(r => ({ id: r.id, version: r.version }))
+    const res = await batchExceptionReturnApi(items, batchExceptionForm.reason)
     batchResults.value = res.data.results.map(r => ({
       ...r,
       receiptNo: r.id,
@@ -467,7 +467,8 @@ async function handleBatchSignComplete() {
     )
     
     receiptStore.batchLoading = true
-    const res = await batchSignCompleteApi(receiptStore.selectedIds)
+    const items = selectedRows.value.map(r => ({ id: r.id, version: r.version }))
+    const res = await batchSignCompleteApi(items)
     batchResults.value = res.data.results.map(r => ({
       ...r,
       receiptNo: r.id,
@@ -496,7 +497,8 @@ async function handleBatchArchive() {
     )
     
     receiptStore.batchLoading = true
-    const res = await batchArchiveApi(receiptStore.selectedIds)
+    const items = selectedRows.value.map(r => ({ id: r.id, version: r.version }))
+    const res = await batchArchiveApi(items)
     batchResults.value = res.data.results.map(r => ({
       ...r,
       receiptNo: r.id,

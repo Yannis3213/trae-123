@@ -6,6 +6,7 @@ import { AuditNote } from '../../entities/audit-note.entity';
 import { Attachment } from '../../entities/attachment.entity';
 import { ExceptionReason } from '../../entities/exception-reason.entity';
 import { User } from '../../entities/user.entity';
+import { ImportBatch } from '../../entities/import-batch.entity';
 import { CertReceiptsController } from './cert-receipts.controller';
 import { CertReceiptsService } from './cert-receipts.service';
 
@@ -18,6 +19,7 @@ import { CertReceiptsService } from './cert-receipts.service';
       Attachment,
       ExceptionReason,
       User,
+      ImportBatch,
     ]),
   ],
   controllers: [CertReceiptsController],
