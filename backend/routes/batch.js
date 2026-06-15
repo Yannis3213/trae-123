@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../utils/db');
 const { authMiddleware } = require('../middleware/auth');
-const { ValidationError, validateDuplicateBackfill, validateOverwrite } = require('../utils/validator');
+const { ValidationError } = require('../utils/validator');
 const { getStatusText, getRoleText } = require('../utils/status');
 
 function generateBatchNo() {
@@ -23,55 +23,130 @@ function generateApplicationNo() {
   return `SQ${dateStr}${random}`;
 }
 
-function addAuditNote(applicationId, batchId, action, operator, operatorRole, detail) {
-  db.prepare(`
-    INSERT INTO audit_notes (application_id, batch_id, action, operator, operator_role, detail)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(applicationId || null, batchId || null, action, operator, operatorRole, detail);
+function computeDiff(oldApp, newItem) {
+  const diffs = [];
+  const fields = [
+    { key: 'merchant_name', label: '商家名称' },
+    { key: 'credit_limit', label: '授信额度' },
+    { key: 'account_period_days', label: '账期天数' },
+    { key: 'offline_ledger_no', label: '离线台账号' }
+  ];
+  for (const f of fields) {
+    const oldVal = oldApp[f.key];
+    const newVal = newItem[f.key];
+    if (oldVal !== undefined && newVal !== undefined && String(oldVal) !== String(newVal)) {
+      diffs.push({
+        field: f.key,
+        label: f.label,
+        old_value: oldVal === null || oldVal === undefined ? '' : String(oldVal),
+        new_value: String(newVal)
+      });
+    }
+  }
+  return diffs;
 }
 
-function addProcessingRecord(applicationId, moduleType, action, actionText, fromStatus, toStatus, handler, handlerRole, remark, version) {
-  db.prepare(`
-    INSERT INTO processing_records (application_id, module_type, action, action_text, from_status, to_status, handler, handler_role, remark, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(applicationId, moduleType, action, actionText, fromStatus, toStatus, handler, handlerRole, remark, version);
-}
+function writeExceptionBackToQueue(application, errorCode, errorMessage, importRecordId, batchId, operator, operatorRole) {
+  if (!application || !application.id) return null;
 
-function addException(applicationId, moduleType, reasonType, description, reportedBy) {
+  const moduleType = application.current_module || 'account_period';
+  const now = new Date().toISOString();
+
   db.prepare(`
-    INSERT INTO exception_reasons (application_id, module_type, reason_type, description, reported_by)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(applicationId, moduleType, reasonType, description, reportedBy);
+    UPDATE credit_applications
+    SET previous_status = ?,
+        previous_module = ?,
+        status = 'ABNORMAL',
+        status_text = '异常',
+        current_handler = ?,
+        current_handler_role = 'merchant_operations',
+        version = version + 1,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND status != 'ABNORMAL'
+  `).run(
+    application.status,
+    application.current_module,
+    null,
+    application.id
+  );
+
+  db.prepare(`
+    INSERT INTO exception_reasons (
+      application_id, module_type, reason_type, description,
+      reported_by, status, batch_id, import_record_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)
+  `).run(
+    application.id,
+    moduleType,
+    errorCode,
+    `批量导入异常: ${errorMessage}`,
+    operator,
+    batchId,
+    importRecordId,
+    now
+  );
+
+  db.prepare(`
+    INSERT INTO audit_notes (
+      application_id, batch_id, action, operator, operator_role, detail
+    ) VALUES (?, ?, 'BATCH_EXCEPTION_WRITEBACK', ?, ?, ?)
+  `).run(
+    application.id,
+    batchId,
+    operator,
+    operatorRole,
+    `异常回写申请队列: [${errorCode}] ${errorMessage}`
+  );
+
+  db.prepare(`
+    INSERT INTO processing_records (
+      application_id, module_type, action, action_text,
+      from_status, to_status, handler, handler_role, remark, version
+    ) VALUES (?, ?, 'BATCH_ABNORMAL', '批量导入异常标记', ?, 'ABNORMAL', ?, ?, ?, ?)
+  `).run(
+    application.id,
+    moduleType,
+    application.status,
+    operator,
+    operatorRole,
+    `批量导入异常: ${errorMessage}`,
+    application.version + 1
+  );
+
+  return true;
 }
 
 router.get('/', authMiddleware, (req, res) => {
   const { page = 1, pageSize = 20, source, status } = req.query;
-  
+
   let whereClauses = [];
   let params = [];
-  
+
   if (source) {
     whereClauses.push('source = ?');
     params.push(source);
   }
-  
+
   if (status) {
     whereClauses.push('status = ?');
     params.push(status);
   }
-  
+
   const whereSql = whereClauses.length > 0 ? 'WHERE ' + whereClauses.join(' AND ') : '';
-  
+
   const countResult = db.prepare(`SELECT COUNT(*) as total FROM import_batches ${whereSql}`).get(...params);
-  
+
   const offset = (page - 1) * pageSize;
   const batches = db.prepare(`
-    SELECT * FROM import_batches
+    SELECT b.*,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND r.is_exception_written = 1) AS exception_written_count,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND (r.is_exception_written IS NULL OR r.is_exception_written = 0)) AS exception_pending_count
+    FROM import_batches b
     ${whereSql}
     ORDER BY imported_at DESC
     LIMIT ? OFFSET ?
   `).all(...params, parseInt(pageSize), offset);
-  
+
   res.json({
     list: batches,
     total: countResult.total,
@@ -82,15 +157,24 @@ router.get('/', authMiddleware, (req, res) => {
 
 router.get('/:batchId', authMiddleware, (req, res) => {
   const { batchId } = req.params;
-  
-  const batch = db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId);
-  
+
+  const batch = db.prepare(`
+    SELECT b.*,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND r.is_exception_written = 1) AS exception_written_count,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND (r.is_exception_written IS NULL OR r.is_exception_written = 0)) AS exception_pending_count
+    FROM import_batches b WHERE id = ?
+  `).get(batchId);
+
   if (!batch) {
     return res.status(404).json({ error: '批次不存在', code: 'NOT_FOUND' });
   }
-  
-  const records = db.prepare('SELECT * FROM import_records WHERE batch_id = ? ORDER BY row_index').all(batchId);
-  
+
+  const records = db.prepare(`
+    SELECT r.*,
+      CASE r.status WHEN 'SUCCESS' THEN '成功' WHEN 'FAILED' THEN '失败' ELSE r.status END AS status_text
+    FROM import_records r WHERE batch_id = ? ORDER BY row_index
+  `).all(batchId);
+
   res.json({
     batch,
     records
@@ -99,30 +183,41 @@ router.get('/:batchId', authMiddleware, (req, res) => {
 
 router.get('/:batchId/records', authMiddleware, (req, res) => {
   const { batchId } = req.params;
-  const { page = 1, pageSize = 50, status } = req.query;
-  
+  const { page = 1, pageSize = 50, status, exception_written } = req.query;
+
   let whereClauses = ['batch_id = ?'];
   let params = [batchId];
-  
+
   if (status) {
     whereClauses.push('status = ?');
     params.push(status);
   }
-  
+
+  if (exception_written === '1') {
+    whereClauses.push('is_exception_written = 1');
+  } else if (exception_written === '0') {
+    whereClauses.push('(is_exception_written IS NULL OR is_exception_written = 0)');
+  }
+
   const whereSql = 'WHERE ' + whereClauses.join(' AND ');
-  
+
   const countResult = db.prepare(`SELECT COUNT(*) as total FROM import_records ${whereSql}`).get(...params);
-  
+
   const offset = (page - 1) * pageSize;
   const records = db.prepare(`
-    SELECT * FROM import_records
+    SELECT r.*,
+      CASE r.status WHEN 'SUCCESS' THEN '成功' WHEN 'FAILED' THEN '失败' ELSE r.status END AS status_text
+    FROM import_records r
     ${whereSql}
     ORDER BY row_index
     LIMIT ? OFFSET ?
   `).all(...params, parseInt(pageSize), offset);
-  
+
   res.json({
-    list: records,
+    list: records.map(r => ({
+      ...r,
+      diff_result_parsed: r.diff_result ? (() => { try { return JSON.parse(r.diff_result); } catch { return null; } })() : null
+    })),
     total: countResult.total,
     page: parseInt(page),
     pageSize: parseInt(pageSize)
@@ -131,276 +226,559 @@ router.get('/:batchId/records', authMiddleware, (req, res) => {
 
 router.post('/import', authMiddleware, (req, res) => {
   const user = req.user;
-  const { items, file_name = '批量导入', source = 'OFFLINE_LEDGER' } = req.body;
-  
+  const { items, file_name = '批量导入', source = 'OFFLINE_LEDGER', write_back_exceptions = true } = req.body;
+
   if (!items || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: '导入数据不能为空', code: 'EMPTY_DATA' });
   }
-  
+
   const batchNo = generateBatchNo();
-  
+
   const batchResult = db.prepare(`
     INSERT INTO import_batches (batch_no, file_name, source, total_count, success_count, fail_count, imported_by, status)
     VALUES (?, ?, ?, ?, 0, 0, ?, 'PROCESSING')
   `).run(batchNo, file_name, source, items.length, user.username);
-  
+
   const batchId = batchResult.lastInsertRowid;
-  
+
   let successCount = 0;
   let failCount = 0;
+  let exceptionWrittenCount = 0;
   const results = [];
-  
-  const insertRecord = db.prepare(`
-    INSERT INTO import_records (batch_id, row_index, application_no, merchant_name, application_id, status, error_message, raw_data)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+
+  const insertRecordStmt = db.prepare(`
+    INSERT INTO import_records (
+      batch_id, row_index, application_no, merchant_name, application_id,
+      status, error_message, error_code, raw_data, source, offline_ledger_no,
+      diff_result, is_exception_written
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  
+
+  const updateRecordExceptionWritten = db.prepare(`
+    UPDATE import_records SET is_exception_written = 1 WHERE id = ?
+  `);
+
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const rowIndex = i + 1;
     const rawData = JSON.stringify(item);
-    
-    try {
-      if (!item.merchant_name) {
-        throw new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME');
-      }
-      
+    const offlineLedgerNo = item.offline_ledger_no || null;
+
+    const processItem = db.transaction(() => {
+      let status = 'SUCCESS';
+      let errorMessage = null;
+      let errorCode = null;
       let applicationNo = item.application_no;
-      
-      if (applicationNo) {
-        const existing = db.prepare('SELECT id, status, source FROM credit_applications WHERE application_no = ?').get(applicationNo);
-        
-        if (existing) {
-          if (existing.source === 'OFFLINE_IMPORT' && source === 'OFFLINE_IMPORT') {
-            throw new ValidationError(`申请单号 ${applicationNo} 已存在，禁止重复回填`, 'DUPLICATE_BACKFILL');
+      let appId = null;
+      let diffResult = null;
+      let exceptionWritten = 0;
+
+      try {
+        if (!item.merchant_name || !String(item.merchant_name).trim()) {
+          throw new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME');
+        }
+
+        if (applicationNo) {
+          const existing = db.prepare(
+            'SELECT id, status, source, status_text, current_module, version FROM credit_applications WHERE application_no = ?'
+          ).get(applicationNo);
+
+          if (existing) {
+            if (existing.source === 'OFFLINE_IMPORT' && source === 'OFFLINE_IMPORT') {
+              throw Object.assign(
+                new ValidationError(`申请单号 ${applicationNo} 已存在，禁止重复回填`, 'DUPLICATE_BACKFILL'),
+                { relatedApp: existing }
+              );
+            }
+            if (existing.source && existing.source !== source) {
+              const sourceLabel = existing.source === 'ONLINE' ? '线上' : '线下';
+              throw Object.assign(
+                new ValidationError(`申请单号 ${applicationNo} 已存在${sourceLabel}记录，存在线上线下冲突`, 'ONLINE_OFFLINE_CONFLICT'),
+                { relatedApp: existing }
+              );
+            }
           }
-          if (existing.source !== source) {
-            throw new ValidationError(`申请单号 ${applicationNo} 已存在${existing.source === 'ONLINE' ? '线上' : '线下'}记录，存在线上线下冲突`, 'ONLINE_OFFLINE_CONFLICT');
+        } else {
+          applicationNo = generateApplicationNo();
+        }
+
+        const existingApp = db.prepare(
+          'SELECT id, import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no, status, status_text, current_module, version FROM credit_applications WHERE application_no = ?'
+        ).get(applicationNo);
+
+        if (existingApp && existingApp.import_batch_id && existingApp.import_batch_id !== batchId) {
+          throw Object.assign(
+            new ValidationError('该申请已被其他批次导入，禁止覆盖', 'OVERWRITE_REQUEST'),
+            { relatedApp: existingApp }
+          );
+        }
+
+        if (existingApp) {
+          const diffs = computeDiff(existingApp, { ...item, offline_ledger_no: offlineLedgerNo });
+          diffResult = diffs.length > 0 ? JSON.stringify(diffs) : null;
+
+          db.prepare(`
+            UPDATE credit_applications
+            SET merchant_name = ?, credit_limit = ?, account_period_days = ?,
+                offline_ledger_no = COALESCE(?, offline_ledger_no),
+                version = version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(
+            item.merchant_name,
+            item.credit_limit || 0,
+            item.account_period_days || 0,
+            offlineLedgerNo,
+            existingApp.id
+          );
+          appId = existingApp.id;
+
+          db.prepare(`
+            INSERT INTO processing_records (
+              application_id, module_type, action, action_text,
+              handler, handler_role, remark, version
+            ) VALUES (?, ?, 'BATCH_UPDATE', '批量更新', ?, ?, ?, ?)
+          `).run(
+            appId,
+            existingApp.current_module,
+            user.username,
+            user.role,
+            `批次${batchNo}更新${diffs.length > 0 ? '（差异字段:' + diffs.map(d => d.label).join('/') + '）' : ''}`,
+            existingApp.version + 1
+          );
+
+          db.prepare(`
+            INSERT INTO audit_notes (application_id, batch_id, action, operator, operator_role, detail)
+            VALUES (?, ?, 'BATCH_UPDATE', ?, ?, ?)
+          `).run(
+            appId,
+            batchId,
+            user.username,
+            user.role,
+            `批次${batchNo}更新申请${diffs.length > 0 ? '，差异:' + diffs.map(d => `${d.label}(${d.old_value}→${d.new_value})`).join(';') : ''}`
+          );
+        } else {
+          const appResult = db.prepare(`
+            INSERT INTO credit_applications (
+              application_no, merchant_name, credit_limit, account_period_days,
+              status, status_text, created_by, created_by_role, import_batch_id,
+              source, offline_ledger_no, current_module, current_handler_role
+            ) VALUES (?, ?, ?, ?, 'PENDING_CONFIRMATION', '待确认', ?, ?, ?, ?, ?, 'account_period', 'credit_supervisor')
+          `).run(
+            applicationNo,
+            item.merchant_name,
+            item.credit_limit || 0,
+            item.account_period_days || 0,
+            user.username,
+            user.role,
+            batchId,
+            source,
+            offlineLedgerNo
+          );
+          appId = appResult.lastInsertRowid;
+
+          db.prepare(`
+            INSERT INTO processing_records (
+              application_id, module_type, action, action_text,
+              from_status, to_status, handler, handler_role, remark, version
+            ) VALUES (?, ?, 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', ?, ?, ?, 1)
+          `).run(
+            appId,
+            'account_period',
+            user.username,
+            user.role,
+            `批次${batchNo}导入`,
+            1
+          );
+
+          db.prepare(`
+            INSERT INTO audit_notes (application_id, batch_id, action, operator, operator_role, detail)
+            VALUES (?, ?, 'BATCH_IMPORT', ?, ?, ?)
+          `).run(
+            appId,
+            batchId,
+            user.username,
+            user.role,
+            `批次${batchNo}导入申请，来源:${source}`
+          );
+        }
+
+        successCount++;
+        return {
+          status, errorMessage, errorCode, applicationNo, appId, diffResult, exceptionWritten
+        };
+
+      } catch (e) {
+        failCount++;
+        status = 'FAILED';
+        errorMessage = e.message || '未知错误';
+        errorCode = e.code || 'UNKNOWN_ERROR';
+
+        if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE') {
+          try {
+            writeExceptionBackToQueue(
+              e.relatedApp,
+              errorCode,
+              errorMessage,
+              null,
+              batchId,
+              user.username,
+              user.role
+            );
+            exceptionWritten = 1;
+            exceptionWrittenCount++;
+          } catch (wbErr) {
+            console.error('异常回写失败:', wbErr);
           }
         }
-      } else {
-        applicationNo = generateApplicationNo();
-      }
-      
-      const existingApp = db.prepare('SELECT id, import_batch_id FROM credit_applications WHERE application_no = ?').get(applicationNo);
-      
-      if (existingApp && existingApp.import_batch_id && existingApp.import_batch_id !== batchId) {
-        throw new ValidationError('该申请已被其他批次导入，禁止覆盖', 'OVERWRITE_REQUEST');
-      }
-      
-      let appId;
-      
-      if (existingApp) {
+
         db.prepare(`
-          UPDATE credit_applications
-          SET merchant_name = ?, credit_limit = ?, account_period_days = ?,
-              version = version + 1, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?
+          INSERT INTO audit_notes (batch_id, action, operator, operator_role, detail)
+          VALUES (?, 'IMPORT_EXCEPTION', ?, ?, ?)
         `).run(
-          item.merchant_name,
-          item.credit_limit || 0,
-          item.account_period_days || 0,
-          existingApp.id
-        );
-        appId = existingApp.id;
-        
-        addProcessingRecord(appId, null, 'BATCH_UPDATE', '批量更新', null, null, user.username, user.role, `批次${batchNo}更新`, null);
-        addAuditNote(appId, batchId, 'BATCH_UPDATE', user.username, user.role, `批次${batchNo}更新申请`);
-      } else {
-        const appResult = db.prepare(`
-          INSERT INTO credit_applications (application_no, merchant_name, credit_limit, account_period_days, status, status_text, created_by, created_by_role, import_batch_id, source, offline_ledger_no, current_module, current_handler_role)
-          VALUES (?, ?, ?, ?, 'PENDING_CONFIRMATION', '待确认', ?, ?, ?, ?, ?, 'account_period', 'credit_supervisor')
-        `).run(
-          applicationNo,
-          item.merchant_name,
-          item.credit_limit || 0,
-          item.account_period_days || 0,
+          batchId,
           user.username,
           user.role,
-          batchId,
-          source,
-          item.offline_ledger_no || null
+          `第${rowIndex}行[${errorCode}]: ${errorMessage}${exceptionWritten ? '（已回写申请队列）' : ''}`
         );
-        appId = appResult.lastInsertRowid;
-        
-        addProcessingRecord(appId, 'account_period', 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', user.username, user.role, `批次${batchNo}导入`, 1);
-        addAuditNote(appId, batchId, 'BATCH_IMPORT', user.username, user.role, `批次${batchNo}导入申请`);
+
+        return {
+          status, errorMessage, errorCode, applicationNo, appId, diffResult, exceptionWritten
+        };
       }
-      
-      successCount++;
-      insertRecord.run(batchId, rowIndex, applicationNo, item.merchant_name, appId, 'SUCCESS', null, rawData);
-      
-      results.push({
-        row_index: rowIndex,
-        application_no: applicationNo,
-        merchant_name: item.merchant_name,
-        status: 'SUCCESS',
-        application_id: appId
-      });
-      
-    } catch (e) {
-      failCount++;
-      const errorMessage = e.message || '未知错误';
-      const errorCode = e.code || 'UNKNOWN_ERROR';
-      
-      insertRecord.run(batchId, rowIndex, item.application_no || null, item.merchant_name || null, null, 'FAILED', `${errorCode}: ${errorMessage}`, rawData);
-      
-      if (e.code === 'DUPLICATE_BACKFILL' || e.code === 'ONLINE_OFFLINE_CONFLICT' || e.code === 'OVERWRITE_REQUEST') {
-        addAuditNote(null, batchId, 'IMPORT_EXCEPTION', user.username, user.role, `第${rowIndex}行: ${errorMessage}`);
-      }
-      
-      results.push({
-        row_index: rowIndex,
-        application_no: item.application_no || null,
-        merchant_name: item.merchant_name || null,
-        status: 'FAILED',
-        error_message: errorMessage,
-        error_code: errorCode
-      });
+    });
+
+    const processed = processItem();
+
+    const recordResult = insertRecordStmt.run(
+      batchId, rowIndex, processed.applicationNo, item.merchant_name || null, processed.appId,
+      processed.status, processed.errorMessage, processed.errorCode, rawData,
+      source, offlineLedgerNo, processed.diffResult, processed.exceptionWritten
+    );
+
+    if (processed.exceptionWritten && recordResult.lastInsertRowid) {
+      db.prepare(`
+        UPDATE exception_reasons
+        SET import_record_id = ?
+        WHERE batch_id = ? AND import_record_id IS NULL
+        ORDER BY id DESC LIMIT 1
+      `).run(recordResult.lastInsertRowid, batchId);
+      updateRecordExceptionWritten.run(recordResult.lastInsertRowid);
     }
+
+    results.push({
+      row_index: rowIndex,
+      application_no: processed.applicationNo || item.application_no || null,
+      merchant_name: item.merchant_name || null,
+      application_id: processed.appId,
+      status: processed.status,
+      error_message: processed.errorMessage,
+      error_code: processed.errorCode,
+      offline_ledger_no: offlineLedgerNo,
+      source,
+      exception_written: processed.exceptionWritten === 1,
+      diff_result_parsed: processed.diffResult ? (() => { try { return JSON.parse(processed.diffResult); } catch { return null; } })() : null
+    });
   }
-  
+
   db.prepare(`
     UPDATE import_batches
     SET success_count = ?, fail_count = ?, status = 'COMPLETED'
     WHERE id = ?
   `).run(successCount, failCount, batchId);
-  
-  addAuditNote(null, batchId, 'BATCH_IMPORT_COMPLETE', user.username, user.role, `批次${batchNo}导入完成，成功${successCount}条，失败${failCount}条`);
-  
-  const batch = db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId);
-  
+
+  db.prepare(`
+    INSERT INTO audit_notes (batch_id, action, operator, operator_role, detail)
+    VALUES (?, 'BATCH_IMPORT_COMPLETE', ?, ?, ?)
+  `).run(
+    batchId,
+    user.username,
+    user.role,
+    `批次${batchNo}导入完成，总数${items.length}，成功${successCount}，失败${failCount}，异常回写${exceptionWrittenCount}`
+  );
+
+  const batch = db.prepare(`
+    SELECT b.*,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND r.is_exception_written = 1) AS exception_written_count,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND (r.is_exception_written IS NULL OR r.is_exception_written = 0)) AS exception_pending_count
+    FROM import_batches b WHERE id = ?
+  `).get(batchId);
+
   res.json({
     batch,
     results,
     success_count: successCount,
     fail_count: failCount,
+    exception_written_count: exceptionWrittenCount,
     total_count: items.length
+  });
+});
+
+router.post('/:batchId/write-back-exceptions', authMiddleware, (req, res) => {
+  const { batchId } = req.params;
+  const user = req.user;
+
+  const batch = db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId);
+  if (!batch) {
+    return res.status(404).json({ error: '批次不存在', code: 'NOT_FOUND' });
+  }
+
+  if (user.role !== 'merchant_operations' && user.role !== 'credit_supervisor' && user.role !== 'platform_reviewer') {
+    return res.status(403).json({ error: '无权限执行异常回写操作', code: 'PERMISSION_DENIED' });
+  }
+
+  const pendingRecords = db.prepare(`
+    SELECT r.*
+    FROM import_records r
+    WHERE r.batch_id = ?
+      AND r.status = 'FAILED'
+      AND (r.is_exception_written IS NULL OR r.is_exception_written = 0)
+      AND r.application_no IS NOT NULL
+  `).all(batchId);
+
+  let writtenCount = 0;
+  let skippedCount = 0;
+  const details = [];
+
+  for (const record of pendingRecords) {
+    const process = db.transaction(() => {
+      const application = db.prepare(
+        'SELECT * FROM credit_applications WHERE application_no = ?'
+      ).get(record.application_no);
+
+      if (!application) {
+        return { written: false, skip_reason: '申请不存在，无法关联' };
+      }
+      if (application.status === 'ABNORMAL') {
+        return { written: false, skip_reason: '已处于异常状态' };
+      }
+      if (application.status === 'EFFECTIVE' || application.status === 'REJECTED') {
+        return { written: false, skip_reason: `终态(${getStatusText(application.status)})不处理` };
+      }
+
+      writeExceptionBackToQueue(
+        application,
+        record.error_code || 'IMPORT_ERROR',
+        record.error_message || '批量导入失败',
+        record.id,
+        batchId,
+        user.username,
+        user.role
+      );
+
+      db.prepare('UPDATE import_records SET is_exception_written = 1 WHERE id = ?').run(record.id);
+
+      return { written: true, skip_reason: null };
+    });
+
+    const result = process();
+    if (result.written) {
+      writtenCount++;
+    } else {
+      skippedCount++;
+    }
+    details.push({
+      record_id: record.id,
+      row_index: record.row_index,
+      application_no: record.application_no,
+      written: result.written,
+      skip_reason: result.skip_reason
+    });
+  }
+
+  db.prepare(`
+    INSERT INTO audit_notes (batch_id, action, operator, operator_role, detail)
+    VALUES (?, 'BATCH_WRITEBACK_EXCEPTIONS', ?, ?, ?)
+  `).run(
+    batchId,
+    user.username,
+    user.role,
+    `批次${batch.batch_no}手动异常回写完成，回写${writtenCount}，跳过${skippedCount}`
+  );
+
+  res.json({
+    written_count: writtenCount,
+    skipped_count: skippedCount,
+    details
   });
 });
 
 router.post('/:batchId/retry', authMiddleware, (req, res) => {
   const { batchId } = req.params;
   const user = req.user;
-  
+  const { write_back_exceptions = true } = req.body;
+
   const batch = db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId);
-  
   if (!batch) {
     return res.status(404).json({ error: '批次不存在', code: 'NOT_FOUND' });
   }
-  
+
   const failedRecords = db.prepare(`
     SELECT * FROM import_records WHERE batch_id = ? AND status = 'FAILED'
   `).all(batchId);
-  
+
   if (failedRecords.length === 0) {
     return res.json({ message: '没有失败的记录需要重试', retry_count: 0 });
   }
-  
+
   let retrySuccessCount = 0;
   let retryFailCount = 0;
+  let exceptionWrittenCount = 0;
   const results = [];
-  
+
   for (const record of failedRecords) {
-    try {
-      const item = JSON.parse(record.raw_data || '{}');
-      
-      if (!item.merchant_name) {
-        throw new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME');
-      }
-      
-      let applicationNo = item.application_no || record.application_no;
-      
-      if (!applicationNo) {
-        applicationNo = generateApplicationNo();
-      }
-      
-      const existingApp = db.prepare('SELECT id, import_batch_id, source FROM credit_applications WHERE application_no = ?').get(applicationNo);
-      
-      let appId;
-      
-      if (existingApp) {
-        if (existingApp.import_batch_id && existingApp.import_batch_id !== parseInt(batchId)) {
-          throw new ValidationError('该申请已被其他批次导入，禁止覆盖', 'OVERWRITE_REQUEST');
+    const process = db.transaction(() => {
+      let retryOk = false;
+      let errorMsg = null;
+      let errCode = null;
+      let exceptionWritten = 0;
+      let appId = record.application_id;
+
+      try {
+        const item = JSON.parse(record.raw_data || '{}');
+        if (!item.merchant_name || !String(item.merchant_name).trim()) {
+          throw new ValidationError('商家名称不能为空', 'MISSING_MERCHANT_NAME');
         }
+
+        let applicationNo = item.application_no || record.application_no;
+        if (!applicationNo) {
+          applicationNo = generateApplicationNo();
+        }
+
+        const existingApp = db.prepare(
+          'SELECT id, import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no, status, status_text, current_module, version, source FROM credit_applications WHERE application_no = ?'
+        ).get(applicationNo);
+
+        if (existingApp && existingApp.import_batch_id && existingApp.import_batch_id !== parseInt(batchId)) {
+          throw Object.assign(
+            new ValidationError('该申请已被其他批次导入，禁止覆盖', 'OVERWRITE_REQUEST'),
+            { relatedApp: existingApp }
+          );
+        }
+
+        if (existingApp) {
+          db.prepare(`
+            UPDATE credit_applications
+            SET merchant_name = ?, credit_limit = ?, account_period_days = ?,
+                version = version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(
+            item.merchant_name,
+            item.credit_limit || 0,
+            item.account_period_days || 0,
+            existingApp.id
+          );
+          appId = existingApp.id;
+        } else {
+          const appResult = db.prepare(`
+            INSERT INTO credit_applications (
+              application_no, merchant_name, credit_limit, account_period_days,
+              status, status_text, created_by, created_by_role, import_batch_id,
+              source, current_module, current_handler_role
+            ) VALUES (?, ?, ?, ?, 'PENDING_CONFIRMATION', '待确认', ?, ?, ?, ?, 'account_period', 'credit_supervisor')
+          `).run(
+            applicationNo,
+            item.merchant_name,
+            item.credit_limit || 0,
+            item.account_period_days || 0,
+            user.username,
+            user.role,
+            batchId,
+            batch.source
+          );
+          appId = appResult.lastInsertRowid;
+
+          db.prepare(`
+            INSERT INTO processing_records (
+              application_id, module_type, action, action_text,
+              from_status, to_status, handler, handler_role, remark, version
+            ) VALUES (?, ?, 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', ?, ?, ?, 1)
+          `).run(
+            appId, 'account_period', user.username, user.role, `批次${batch.batch_no}重试导入`, 1
+          );
+        }
+
         db.prepare(`
-          UPDATE credit_applications
-          SET merchant_name = ?, credit_limit = ?, account_period_days = ?,
-              version = version + 1, updated_at = CURRENT_TIMESTAMP
+          UPDATE import_records
+          SET status = 'SUCCESS', error_message = NULL, error_code = NULL,
+              application_id = ?, is_exception_written = 0
           WHERE id = ?
-        `).run(
-          item.merchant_name,
-          item.credit_limit || 0,
-          item.account_period_days || 0,
-          existingApp.id
-        );
-        appId = existingApp.id;
-      } else {
-        const appResult = db.prepare(`
-          INSERT INTO credit_applications (application_no, merchant_name, credit_limit, account_period_days, status, status_text, created_by, created_by_role, import_batch_id, source, current_module, current_handler_role)
-          VALUES (?, ?, ?, ?, 'PENDING_CONFIRMATION', '待确认', ?, ?, ?, ?, 'account_period', 'credit_supervisor')
-        `).run(
-          applicationNo,
-          item.merchant_name,
-          item.credit_limit || 0,
-          item.account_period_days || 0,
-          user.username,
-          user.role,
-          batchId,
-          batch.source
-        );
-        appId = appResult.lastInsertRowid;
-        
-        addProcessingRecord(appId, 'account_period', 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', user.username, user.role, `批次${batch.batch_no}重试导入`, 1);
+        `).run(appId, record.id);
+
+        retryOk = true;
+
+      } catch (e) {
+        errorMsg = e.message;
+        errCode = e.code || 'UNKNOWN_ERROR';
+
+        db.prepare(`
+          UPDATE import_records SET error_message = ?, error_code = ? WHERE id = ?
+        `).run(`${errCode}: ${errorMsg}`, errCode, record.id);
+
+        if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE') {
+          try {
+            writeExceptionBackToQueue(
+              e.relatedApp, errCode, errorMsg, record.id, batchId, user.username, user.role
+            );
+            exceptionWritten = 1;
+            db.prepare('UPDATE import_records SET is_exception_written = 1 WHERE id = ?').run(record.id);
+          } catch (wbErr) {
+            console.error('重试异常回写失败:', wbErr);
+          }
+        }
       }
-      
-      db.prepare(`
-        UPDATE import_records
-        SET status = 'SUCCESS', error_message = NULL, application_id = ?
-        WHERE id = ?
-      `).run(appId, record.id);
-      
+
+      return { retryOk, errorMsg, errCode, appId, exceptionWritten };
+    });
+
+    const result = process();
+    if (result.retryOk) {
       retrySuccessCount++;
-      results.push({
-        record_id: record.id,
-        application_no: applicationNo,
-        status: 'SUCCESS'
-      });
-      
-    } catch (e) {
+    } else {
       retryFailCount++;
-      db.prepare(`
-        UPDATE import_records
-        SET error_message = ?
-        WHERE id = ?
-      `).run(`${e.code || 'UNKNOWN_ERROR'}: ${e.message}`, record.id);
-      
-      results.push({
-        record_id: record.id,
-        status: 'FAILED',
-        error_message: e.message
-      });
+      if (result.exceptionWritten) exceptionWrittenCount++;
     }
+
+    results.push({
+      record_id: record.id,
+      row_index: record.row_index,
+      application_no: record.application_no,
+      application_id: result.appId,
+      status: result.retryOk ? 'SUCCESS' : 'FAILED',
+      error_message: result.errorMsg,
+      exception_written: result.exceptionWritten === 1
+    });
   }
-  
+
   const newSuccessCount = batch.success_count + retrySuccessCount;
   const newFailCount = batch.fail_count - retrySuccessCount;
-  
+
   db.prepare(`
-    UPDATE import_batches
-    SET success_count = ?, fail_count = ?
-    WHERE id = ?
+    UPDATE import_batches SET success_count = ?, fail_count = ? WHERE id = ?
   `).run(newSuccessCount, newFailCount, batchId);
-  
-  addAuditNote(null, batchId, 'BATCH_RETRY', user.username, user.role, `批次${batch.batch_no}重试完成，重试成功${retrySuccessCount}条，重试失败${retryFailCount}条`);
-  
-  const updatedBatch = db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId);
-  
+
+  db.prepare(`
+    INSERT INTO audit_notes (batch_id, action, operator, operator_role, detail)
+    VALUES (?, 'BATCH_RETRY', ?, ?, ?)
+  `).run(
+    batchId,
+    user.username,
+    user.role,
+    `批次${batch.batch_no}重试完成，重试成功${retrySuccessCount}，重试失败${retryFailCount}，异常回写${exceptionWrittenCount}`
+  );
+
+  const updatedBatch = db.prepare(`
+    SELECT b.*,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND r.is_exception_written = 1) AS exception_written_count,
+      (SELECT COUNT(*) FROM import_records r WHERE r.batch_id = b.id AND r.status = 'FAILED' AND (r.is_exception_written IS NULL OR r.is_exception_written = 0)) AS exception_pending_count
+    FROM import_batches b WHERE id = ?
+  `).get(batchId);
+
   res.json({
     batch: updatedBatch,
     results,
     retry_success_count: retrySuccessCount,
-    retry_fail_count: retryFailCount
+    retry_fail_count: retryFailCount,
+    exception_written_count: exceptionWrittenCount
   });
 });
 

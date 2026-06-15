@@ -113,7 +113,12 @@ function initDatabase() {
       application_id INTEGER,
       status TEXT NOT NULL,
       error_message TEXT,
+      error_code TEXT,
       raw_data TEXT,
+      source TEXT DEFAULT 'OFFLINE_LEDGER',
+      offline_ledger_no TEXT,
+      diff_result TEXT,
+      is_exception_written INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (batch_id) REFERENCES import_batches(id)
     );
@@ -135,6 +140,36 @@ function initDatabase() {
     { username: 'merchant_op1', name: '孙运营', role: 'merchant_operations' },
     { username: 'invest1', name: '周招商', role: 'platform_investment' }
   ];
+
+  function columnExists(tableName, columnName) {
+    const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+    return cols.some(c => c.name === columnName);
+  }
+
+  function addColumnIfMissing(tableName, columnName, definition) {
+    if (!columnExists(tableName, columnName)) {
+      try {
+        db.prepare(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`).run();
+        console.log(`  ✅ 升级 ${tableName}：新增列 ${columnName}`);
+      } catch (e) {
+        console.error(`  ❌ 升级 ${tableName} 失败: ${e.message}`);
+      }
+    }
+  }
+
+  addColumnIfMissing('import_records', 'error_code', 'TEXT');
+  addColumnIfMissing('import_records', 'source', "TEXT DEFAULT 'OFFLINE_LEDGER'");
+  addColumnIfMissing('import_records', 'offline_ledger_no', 'TEXT');
+  addColumnIfMissing('import_records', 'diff_result', 'TEXT');
+  addColumnIfMissing('import_records', 'is_exception_written', 'INTEGER DEFAULT 0');
+
+  addColumnIfMissing('credit_applications', 'previous_status', 'TEXT');
+  addColumnIfMissing('credit_applications', 'previous_module', 'TEXT');
+
+  addColumnIfMissing('exception_reasons', 'batch_id', 'INTEGER');
+  addColumnIfMissing('exception_reasons', 'import_record_id', 'INTEGER');
+  addColumnIfMissing('exception_reasons', 'resolution_note', 'TEXT');
+  addColumnIfMissing('exception_reasons', 'resolved_by', 'TEXT');
 
   const insertUser = db.prepare('INSERT OR IGNORE INTO users (username, name, role) VALUES (?, ?, ?)');
   const insertTx = db.transaction((userList) => {

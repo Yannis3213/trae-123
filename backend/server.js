@@ -25,7 +25,8 @@ initDatabase();
 
 const authRoutes = require('./routes/auth');
 const applicationRoutes = require('./routes/applications');
-const attachmentRoutes = require('./routes/attachments');
+const attachmentModule = require('./routes/attachments');
+const attachmentRoutes = attachmentModule.router;
 const auditRoutes = require('./routes/audit');
 const batchRoutes = require('./routes/batch');
 
