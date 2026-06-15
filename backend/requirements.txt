@@ -1,0 +1,6 @@
+Django>=4.2,<5.0
+django-ninja>=1.1.0
+django-cors-headers>=4.2.0
+pydantic>=2.0.0
+python-multipart>=0.0.6
+openpyxl>=3.1.0
