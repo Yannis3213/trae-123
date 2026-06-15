@@ -611,17 +611,31 @@ pub async fn transition_task(
 
     let transition = find_transition(&task.status, &body.action, &role);
     if transition.is_none() {
+        let msg = format!(
+            "当前角色「{}」无权对状态为「{}」的任务执行「{}」操作",
+            role.display_name(),
+            task.status.display_name(),
+            body.action
+        );
+        let an_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO anomaly_records (id, task_id, category, description, detected_at, detected_by, resolved)
+             VALUES (?, ?, ?, ?, ?, ?, 0)"
+        )
+        .bind(an_id.to_string())
+        .bind(&task_id)
+        .bind(AnomalyCategory::Permission.as_str())
+        .bind(&msg)
+        .bind(Utc::now().to_rfc3339())
+        .bind(&user)
+        .execute(&**pool)
+        .await.ok();
+
         tx.rollback().await.ok();
         return Ok(Json(ApiResponse {
             success: false,
             data: None,
-            error: Some(format!(
-                "{}: 当前角色「{}」无权对状态为「{}」的任务执行「{}」操作",
-                AnomalyCategory::Permission.display_name(),
-                role.display_name(),
-                task.status.display_name(),
-                body.action
-            )),
+            error: Some(format!("{}: {}", AnomalyCategory::Permission.display_name(), msg)),
         }));
     }
     let transition = transition.unwrap();

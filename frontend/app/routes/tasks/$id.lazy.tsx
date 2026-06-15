@@ -418,11 +418,11 @@ function TaskDetailPage() {
             if (resultMsg.success) {
               setSuccessMsg(resultMsg.msg ?? null);
               setTimeout(() => setSuccessMsg(null), 3000);
-              load();
             } else if (resultMsg.msg) {
               setError(resultMsg.msg ?? null);
               setTimeout(() => setError(null), 4000);
             }
+            load();
           }}
         />
       )}
@@ -438,11 +438,11 @@ function TaskDetailPage() {
             if (result.success) {
               setSuccessMsg(result.msg || "操作成功");
               setTimeout(() => setSuccessMsg(null), 2500);
-              load();
             } else if (result.msg) {
               setError(result.msg);
               setTimeout(() => setError(null), 4000);
             }
+            load();
           }}
         />
       )}
