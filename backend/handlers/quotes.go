@@ -1,0 +1,763 @@
+package handlers
+
+import (
+	"fmt"
+	"net/http"
+	"repair-quote-system/database"
+	"repair-quote-system/models"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
+)
+
+type CreateQuoteRequest struct {
+	CustomerName    string   `json:"customer_name"`
+	Phone           string   `json:"phone"`
+	DeviceType      string   `json:"device_type"`
+	DeviceModel     string   `json:"device_model"`
+	FaultDesc       string   `json:"fault_desc"`
+	EstimatedAmount float64  `json:"estimated_amount"`
+	ImportBatchNo   *string  `json:"import_batch_no"`
+	OfflineLedgerNo *string  `json:"offline_ledger_no"`
+	DataSource      string   `json:"data_source"`
+}
+
+type UpdateQuoteRequest struct {
+	CustomerName    string   `json:"customer_name"`
+	Phone           string   `json:"phone"`
+	DeviceType      string   `json:"device_type"`
+	DeviceModel     string   `json:"device_model"`
+	FaultDesc       string   `json:"fault_desc"`
+	EstimatedAmount float64  `json:"estimated_amount"`
+	ActualAmount    *float64 `json:"actual_amount"`
+	Version         int      `json:"version"`
+}
+
+type TransitionRequest struct {
+	ToStatus         models.QuoteStatus `json:"to_status"`
+	Remark           string             `json:"remark"`
+	SupplementReason string             `json:"supplement_reason"`
+	ReturnOpinion    string             `json:"return_opinion"`
+	EvidenceIDs      []uint             `json:"evidence_ids"`
+	Version          int                `json:"version"`
+}
+
+type BatchTransitionRequest struct {
+	QuoteIDs         []string           `json:"quote_ids"`
+	ToStatus         models.QuoteStatus `json:"to_status"`
+	Remark           string             `json:"remark"`
+	SupplementReason string             `json:"supplement_reason"`
+	ReturnOpinion    string             `json:"return_opinion"`
+}
+
+type BatchTransitionResult struct {
+	QuoteID string `json:"quote_id"`
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+}
+
+type UploadAttachmentRequest struct {
+	Type     models.AttachmentType `json:"type"`
+	FileName string                `json:"file_name"`
+	FilePath string                `json:"file_path"`
+	FileSize int64                 `json:"file_size"`
+}
+
+type ImportRequest struct {
+	FileName   string `json:"file_name"`
+	TotalCount int    `json:"total_count"`
+	Source     string `json:"source"`
+}
+
+func getCurrentUser(c echo.Context) (*models.User, error) {
+	userID, err := getCurrentUserID(c)
+	if err != nil {
+		return nil, err
+	}
+	var user models.User
+	if err := database.DB.First(&user, userID).Error; err != nil {
+		return nil, echo.NewHTTPError(http.StatusNotFound, "user not found")
+	}
+	return &user, nil
+}
+
+func applyRoleFilter(db *gorm.DB, user *models.User) *gorm.DB {
+	switch user.Role {
+	case models.RoleRegistrar:
+		db = db.Where("created_by = ? AND status IN ?", user.ID, []models.QuoteStatus{
+			models.StatusPendingReview,
+			models.StatusReturned,
+		})
+	case models.RoleAuditor:
+		db = db.Where("current_handler = ? AND status IN ?", user.ID, []models.QuoteStatus{
+			models.StatusPendingReview,
+			models.StatusReturned,
+		})
+	case models.RoleReviewer:
+		db = db.Where("status = ?", models.StatusAudited)
+	case models.RoleCS, models.RoleDispatcher:
+		db = db.Where("current_handler = ?", user.ID)
+	case models.RoleManager:
+	default:
+		db = db.Where("1 = 0")
+	}
+	return db
+}
+
+func isValidTransition(from, to models.QuoteStatus) bool {
+	transitions := map[models.QuoteStatus][]models.QuoteStatus{
+		models.StatusPendingReview: {models.StatusReturned, models.StatusAudited},
+		models.StatusReturned:      {models.StatusPendingReview},
+		models.StatusAudited:       {models.StatusCompleted, models.StatusArchived},
+		models.StatusCompleted:     {models.StatusArchived},
+	}
+	allowed, ok := transitions[from]
+	if !ok {
+		return false
+	}
+	for _, s := range allowed {
+		if s == to {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPermissionForTransition(user *models.User, from, to models.QuoteStatus) bool {
+	switch user.Role {
+	case models.RoleRegistrar:
+		return from == models.StatusReturned && to == models.StatusPendingReview
+	case models.RoleAuditor:
+		return from == models.StatusPendingReview && (to == models.StatusReturned || to == models.StatusAudited)
+	case models.RoleReviewer:
+		return from == models.StatusAudited && (to == models.StatusCompleted || to == models.StatusArchived)
+	case models.RoleManager:
+		return true
+	default:
+		return false
+	}
+}
+
+func checkEvidence(db *gorm.DB, quoteID uuid.UUID, evidenceIDs []uint) (bool, string) {
+	if len(evidenceIDs) == 0 {
+		return false, "evidence_ids is required"
+	}
+	var attachments []models.QuoteAttachment
+	if err := db.Where("id IN ? AND quote_id = ?", evidenceIDs, quoteID).Find(&attachments).Error; err != nil {
+		return false, "failed to query attachments"
+	}
+
+	typeSet := make(map[models.AttachmentType]bool)
+	for _, a := range attachments {
+		typeSet[a.Type] = true
+	}
+
+	required := []models.AttachmentType{
+		models.AttachmentQuoteConfirm,
+		models.AttachmentPayment,
+		models.AttachmentInvoice,
+	}
+	var missing []string
+	for _, r := range required {
+		if !typeSet[r] {
+			missing = append(missing, string(r))
+		}
+	}
+	if len(missing) > 0 {
+		return false, fmt.Sprintf("missing evidence types: %s", strings.Join(missing, ", "))
+	}
+	return true, ""
+}
+
+func generateQuoteNo() string {
+	return fmt.Sprintf("Q%s%s", time.Now().Format("20060102"), strings.ToUpper(uuid.New().String()[:8]))
+}
+
+func ListQuotes(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	status := c.QueryParam("status")
+	keyword := c.QueryParam("keyword")
+	page, _ := strconv.Atoi(c.DefaultQueryParam("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQueryParam("page_size", "20"))
+
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+
+	db := database.DB.Model(&models.RepairQuote{})
+	db = applyRoleFilter(db, user)
+
+	if status != "" {
+		db = db.Where("status = ?", status)
+	}
+	if keyword != "" {
+		db = db.Where("quote_no LIKE ? OR customer_name LIKE ? OR phone LIKE ?",
+			"%"+keyword+"%", "%"+keyword+"%", "%"+keyword+"%")
+	}
+
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to count quotes")
+	}
+
+	var quotes []models.RepairQuote
+	offset := (page - 1) * pageSize
+	if err := db.Preload("Creator").Preload("Handler").
+		Order("created_at DESC").
+		Offset(offset).Limit(pageSize).
+		Find(&quotes).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to query quotes")
+	}
+
+	return successResponse(c, map[string]interface{}{
+		"items":     quotes,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	})
+}
+
+func GetQuote(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	db := database.DB.Model(&models.RepairQuote{})
+	db = applyRoleFilter(db, user)
+
+	var quote models.RepairQuote
+	if err := db.Where("id = ?", id).
+		Preload("Creator").Preload("Handler").
+		Preload("Attachments").Preload("Attachments.Uploader").
+		Preload("ProcessingRecords").Preload("ProcessingRecords.Operator").
+		Preload("AuditNotes").Preload("AuditNotes.Operator").
+		Preload("AbnormalReasons").
+		Preload("ImportBatch").Preload("ImportBatch.Importer").
+		First(&quote).Error; err != nil {
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	return successResponse(c, quote)
+}
+
+func CreateQuote(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+	if user.Role != models.RoleRegistrar {
+		return errorResponse(c, http.StatusForbidden, "only registrar can create quotes")
+	}
+
+	var req CreateQuoteRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+	if req.CustomerName == "" {
+		return errorResponse(c, http.StatusBadRequest, "customer_name is required")
+	}
+
+	quote := models.RepairQuote{
+		ID:              uuid.New(),
+		QuoteNo:         generateQuoteNo(),
+		CustomerName:    req.CustomerName,
+		Phone:           req.Phone,
+		DeviceType:      req.DeviceType,
+		DeviceModel:     req.DeviceModel,
+		FaultDesc:       req.FaultDesc,
+		EstimatedAmount: req.EstimatedAmount,
+		Status:          models.StatusPendingReview,
+		Version:         1,
+		CreatedBy:       user.ID,
+		CurrentHandler:  nil,
+		ImportBatchNo:   req.ImportBatchNo,
+		OfflineLedgerNo: req.OfflineLedgerNo,
+		DataSource:      req.DataSource,
+	}
+	if quote.DataSource == "" {
+		quote.DataSource = "online"
+	}
+
+	if err := database.DB.Create(&quote).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to create quote")
+	}
+
+	record := models.ProcessingRecord{
+		QuoteID:      quote.ID,
+		OperatorID:   user.ID,
+		OperatorName: user.Name,
+		OperatorRole: user.Role,
+		FromStatus:   "",
+		ToStatus:     models.StatusPendingReview,
+		Action:       "create",
+		Remark:       "创建报价单",
+	}
+	database.DB.Create(&record)
+
+	return successResponse(c, quote)
+}
+
+func UpdateQuote(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	var req UpdateQuoteRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+
+	var quote models.RepairQuote
+	if err := database.DB.First(&quote, id).Error; err != nil {
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	if quote.Version != req.Version {
+		return errorResponse(c, http.StatusConflict, "version mismatch, please refresh and try again")
+	}
+
+	if user.Role == models.RoleRegistrar && quote.CreatedBy != user.ID {
+		return errorResponse(c, http.StatusForbidden, "you can only update your own quotes")
+	}
+	if user.Role != models.RoleRegistrar && user.Role != models.RoleManager {
+		return errorResponse(c, http.StatusForbidden, "permission denied")
+	}
+
+	quote.CustomerName = req.CustomerName
+	quote.Phone = req.Phone
+	quote.DeviceType = req.DeviceType
+	quote.DeviceModel = req.DeviceModel
+	quote.FaultDesc = req.FaultDesc
+	quote.EstimatedAmount = req.EstimatedAmount
+	quote.ActualAmount = req.ActualAmount
+	quote.Version++
+
+	if err := database.DB.Save(&quote).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to update quote")
+	}
+
+	return successResponse(c, quote)
+}
+
+func processTransition(tx *gorm.DB, quote *models.RepairQuote, req *TransitionRequest, user *models.User) error {
+	if quote.Version != req.Version {
+		return fmt.Errorf("version mismatch")
+	}
+
+	if !hasPermissionForTransition(user, quote.Status, req.ToStatus) {
+		return fmt.Errorf("permission denied for this transition")
+	}
+
+	if !isValidTransition(quote.Status, req.ToStatus) {
+		return fmt.Errorf("invalid status transition from %s to %s", quote.Status, req.ToStatus)
+	}
+
+	if req.ToStatus != models.StatusReturned && req.ToStatus != models.StatusPendingReview {
+		if req.ToStatus == models.StatusAudited {
+			ok, msg := checkEvidence(tx, quote.ID, req.EvidenceIDs)
+			if !ok {
+				return fmt.Errorf("%s", msg)
+			}
+			if quote.ActualAmount == nil {
+				return fmt.Errorf("actual_amount is required")
+			}
+			if quote.EstimatedAmount != *quote.ActualAmount {
+				return fmt.Errorf("estimated_amount and actual_amount must be the same to proceed")
+			}
+			quote.EvidenceChecked = true
+		}
+	}
+
+	if req.ToStatus == models.StatusReturned && req.ReturnOpinion == "" {
+		return fmt.Errorf("return_opinion is required when returning")
+	}
+
+	if req.ToStatus == models.StatusPendingReview && quote.Status == models.StatusReturned && req.SupplementReason == "" {
+		return fmt.Errorf("supplement_reason is required when resubmitting")
+	}
+
+	var previousHandlerResult string
+	if quote.Handler != nil {
+		previousHandlerResult = fmt.Sprintf("处理人: %s, 结果: %s", quote.Handler.Name, req.Remark)
+	}
+
+	fromStatus := quote.Status
+	quote.Status = req.ToStatus
+	quote.Version++
+	quote.NeedSupplement = req.ToStatus == models.StatusReturned
+
+	record := models.ProcessingRecord{
+		QuoteID:               quote.ID,
+		OperatorID:            user.ID,
+		OperatorName:          user.Name,
+		OperatorRole:          user.Role,
+		FromStatus:            fromStatus,
+		ToStatus:              req.ToStatus,
+		Action:                "transition",
+		Remark:                req.Remark,
+		SupplementReason:      req.SupplementReason,
+		ReturnOpinion:         req.ReturnOpinion,
+		PreviousHandlerResult: previousHandlerResult,
+	}
+	if err := tx.Create(&record).Error; err != nil {
+		return err
+	}
+
+	if err := tx.Save(quote).Error; err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func TransitionQuote(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	var req TransitionRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+
+	tx := database.DB.Begin()
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+		}
+	}()
+
+	var quote models.RepairQuote
+	if err := tx.First(&quote, id).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	if err := processTransition(tx, &quote, &req, user); err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusBadRequest, err.Error())
+	}
+
+	tx.Commit()
+	return successResponse(c, quote)
+}
+
+func BatchTransitionQuotes(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	var req BatchTransitionRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+
+	if len(req.QuoteIDs) == 0 {
+		return errorResponse(c, http.StatusBadRequest, "quote_ids is required")
+	}
+
+	results := make([]BatchTransitionResult, 0, len(req.QuoteIDs))
+
+	for _, qidStr := range req.QuoteIDs {
+		result := BatchTransitionResult{QuoteID: qidStr, Success: false}
+
+		id, err := uuid.Parse(qidStr)
+		if err != nil {
+			result.Message = "invalid quote id"
+			results = append(results, result)
+			continue
+		}
+
+		func() {
+			tx := database.DB.Begin()
+			defer func() {
+				if r := recover(); r != nil {
+					tx.Rollback()
+					result.Message = "internal error"
+					results = append(results, result)
+				}
+			}()
+
+			var quote models.RepairQuote
+			if err := tx.First(&quote, id).Error; err != nil {
+				tx.Rollback()
+				result.Message = "quote not found"
+				results = append(results, result)
+				return
+			}
+
+			transReq := TransitionRequest{
+				ToStatus:         req.ToStatus,
+				Remark:           req.Remark,
+				SupplementReason: req.SupplementReason,
+				ReturnOpinion:    req.ReturnOpinion,
+				Version:          quote.Version,
+			}
+
+			if err := processTransition(tx, &quote, &transReq, user); err != nil {
+				tx.Rollback()
+				result.Message = err.Error()
+				results = append(results, result)
+				return
+			}
+
+			tx.Commit()
+			result.Success = true
+			result.Message = "success"
+			results = append(results, result)
+		}()
+	}
+
+	successCount := 0
+	for _, r := range results {
+		if r.Success {
+			successCount++
+		}
+	}
+
+	return successResponse(c, map[string]interface{}{
+		"total":         len(results),
+		"success_count": successCount,
+		"fail_count":    len(results) - successCount,
+		"results":       results,
+	})
+}
+
+func UploadAttachment(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	var quote models.RepairQuote
+	if err := database.DB.First(&quote, id).Error; err != nil {
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	var req UploadAttachmentRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+	if req.Type == "" || req.FileName == "" || req.FilePath == "" {
+		return errorResponse(c, http.StatusBadRequest, "type, file_name and file_path are required")
+	}
+
+	attachment := models.QuoteAttachment{
+		QuoteID:    id,
+		Type:       req.Type,
+		FileName:   req.FileName,
+		FilePath:   req.FilePath,
+		FileSize:   req.FileSize,
+		UploadedBy: user.ID,
+		UploadedAt: time.Now(),
+	}
+
+	if err := database.DB.Create(&attachment).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to upload attachment")
+	}
+
+	return successResponse(c, attachment)
+}
+
+func GetQuoteRecords(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	idStr := c.Param("id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid quote id")
+	}
+
+	db := database.DB.Model(&models.RepairQuote{})
+	db = applyRoleFilter(db, user)
+
+	var quote models.RepairQuote
+	if err := db.Where("id = ?", id).First(&quote).Error; err != nil {
+		return errorResponse(c, http.StatusNotFound, "quote not found")
+	}
+
+	var records []models.ProcessingRecord
+	if err := database.DB.Where("quote_id = ?", id).
+		Preload("Operator").
+		Order("created_at DESC").
+		Find(&records).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to query records")
+	}
+
+	return successResponse(c, records)
+}
+
+func GetStatistics(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	db := database.DB.Model(&models.RepairQuote{})
+	db = applyRoleFilter(db, user)
+
+	type StatItem struct {
+		Status models.QuoteStatus `json:"status"`
+		Count  int64              `json:"count"`
+	}
+
+	var stats []StatItem
+	if err := db.Select("status, COUNT(*) as count").
+		Group("status").
+		Scan(&stats).Error; err != nil {
+		return errorResponse(c, http.StatusInternalServerError, "failed to query statistics")
+	}
+
+	result := make(map[models.QuoteStatus]int64)
+	allStatuses := []models.QuoteStatus{
+		models.StatusPendingReview,
+		models.StatusReturned,
+		models.StatusAudited,
+		models.StatusCompleted,
+		models.StatusArchived,
+	}
+	for _, s := range allStatuses {
+		result[s] = 0
+	}
+	for _, stat := range stats {
+		result[stat.Status] = stat.Count
+	}
+
+	return successResponse(c, result)
+}
+
+func ImportQuotes(c echo.Context) error {
+	user, err := getCurrentUser(c)
+	if err != nil {
+		return errorResponse(c, http.StatusUnauthorized, "unauthorized")
+	}
+
+	var req ImportRequest
+	if err := c.Bind(&req); err != nil {
+		return errorResponse(c, http.StatusBadRequest, "invalid request body")
+	}
+	if req.FileName == "" {
+		return errorResponse(c, http.StatusBadRequest, "file_name is required")
+	}
+
+	batchNo := fmt.Sprintf("IMP%s%s", time.Now().Format("20060102150405"), strings.ToUpper(uuid.New().String()[:4]))
+
+	batch := models.ImportBatch{
+		BatchNo:      batchNo,
+		FileName:     req.FileName,
+		TotalCount:   req.TotalCount,
+		SuccessCount: 0,
+		FailCount:    0,
+		ImportedBy:   user.ID,
+		ImportedAt:   time.Now(),
+		Source:       req.Source,
+	}
+	if batch.Source == "" {
+		batch.Source = "manual"
+	}
+
+	tx := database.DB.Begin()
+	if err := tx.Create(&batch).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusInternalServerError, "failed to create import batch")
+	}
+
+	mockCount := 0
+	if req.TotalCount > 0 {
+		mockCount = req.TotalCount
+		if mockCount > 3 {
+			mockCount = 3
+		}
+	}
+
+	successCount := 0
+	for i := 0; i < mockCount; i++ {
+		quote := models.RepairQuote{
+			ID:              uuid.New(),
+			QuoteNo:         generateQuoteNo(),
+			CustomerName:    fmt.Sprintf("导入客户%d", i+1),
+			Phone:           fmt.Sprintf("138%08d", i+1),
+			DeviceType:      "手机",
+			DeviceModel:     fmt.Sprintf("Model-%d", i+1),
+			FaultDesc:       "导入数据",
+			EstimatedAmount: float64((i + 1) * 100),
+			Status:          models.StatusPendingReview,
+			Version:         1,
+			CreatedBy:       user.ID,
+			ImportBatchNo:   &batchNo,
+			DataSource:      "import",
+		}
+		if err := tx.Create(&quote).Error; err != nil {
+			continue
+		}
+		successCount++
+
+		record := models.ProcessingRecord{
+			QuoteID:      quote.ID,
+			OperatorID:   user.ID,
+			OperatorName: user.Name,
+			OperatorRole: user.Role,
+			FromStatus:   "",
+			ToStatus:     models.StatusPendingReview,
+			Action:       "import",
+			Remark:       "批量导入",
+		}
+		tx.Create(&record)
+	}
+
+	batch.SuccessCount = successCount
+	batch.FailCount = mockCount - successCount
+	if err := tx.Save(&batch).Error; err != nil {
+		tx.Rollback()
+		return errorResponse(c, http.StatusInternalServerError, "failed to update batch")
+	}
+
+	tx.Commit()
+
+	return successResponse(c, map[string]interface{}{
+		"batch":         batch,
+		"imported_count": successCount,
+	})
+}
