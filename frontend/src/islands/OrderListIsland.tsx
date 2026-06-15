@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type InspectionOrder, statusLabelMap } from '../lib/api';
-import { useAuthStore } from '../stores/auth';
+import { useAuthStore } from '../lib/api';
 
 const STATUS_TABS: { key: string; label: string }[] = [
   { key: 'pending', label: '待接单' },

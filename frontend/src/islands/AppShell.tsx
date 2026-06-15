@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useAuthStore } from '../stores/auth';
+import { useAuthStore } from '../lib/api';
 import { api, roleLabel, type User } from '../lib/api';
 
 interface Props {

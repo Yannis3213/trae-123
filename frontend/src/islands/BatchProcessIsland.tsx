@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, statusLabelMap } from '../lib/api';
-import { useAuthStore } from '../stores/auth';
+import { useAuthStore } from '../lib/api';
 
 export default function BatchProcessIsland() {
   const { user, isLoggedIn } = useAuthStore();
@@ -32,9 +32,17 @@ export default function BatchProcessIsland() {
     if (orderIds.length === 0) return;
     setLoading(true);
     try {
-      const all = await api.listOrders({ status: 'pending' });
+      const all = await api.listOrders();
       const list = all.list.filter((o: any) => orderIds.includes(o.id));
       setOrders(list);
+      if (list.length > 0) {
+        const firstStatus = list[0].status;
+        if (firstStatus === 'accepted' && user?.role === 'station_chief') {
+          setAction('pass');
+        } else if (firstStatus === 'pending' && user?.role === 'supervisor') {
+          setAction('accept');
+        }
+      }
     } catch (err: any) {
       setMessage(err?.message || '加载失败');
     } finally {
@@ -55,8 +63,32 @@ export default function BatchProcessIsland() {
 
   const canProcess = (order: any) => {
     if (!user) return false;
-    return order.current_handler === user.username && order.status !== 'passed';
+    if (order.status === 'passed') return false;
+    if (order.current_handler !== user.username) return false;
+    if (user.role === 'supervisor' && order.status !== 'pending') return false;
+    if (user.role === 'station_chief' && order.status !== 'accepted') return false;
+    return true;
   };
+
+  const getActionOptions = () => {
+    if (!user) return [];
+    if (user.role === 'supervisor') {
+      return [
+        { key: 'accept', label: '接单' },
+        { key: 'return_clerk', label: '退回文员' },
+      ];
+    }
+    if (user.role === 'station_chief') {
+      return [
+        { key: 'pass', label: '验收通过' },
+        { key: 'return_supervisor', label: '退回监督员' },
+        { key: 'return_clerk', label: '退回文员' },
+      ];
+    }
+    return [];
+  };
+
+  const actionOptions = getActionOptions();
 
   const processableCount = orders.filter((o) => canProcess(o)).length;
 

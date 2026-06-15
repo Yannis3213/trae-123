@@ -134,6 +134,7 @@ type BatchProcessResult struct {
 	OrderID  string           `json:"order_id"`
 	OrderNo  string           `json:"order_no"`
 	Status   InspectionStatus `json:"status"`
+	Version  int              `json:"version"`
 	Success  bool             `json:"success"`
 	Message  string           `json:"message"`
 }

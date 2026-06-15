@@ -617,7 +617,7 @@ func validateTransition(user *models.User, fromStatus models.InspectionStatus, a
 		if action == "accept" {
 			return models.StatusAccepted, nil
 		}
-		if action == "reject" {
+		if action == "reject" || action == "return_clerk" {
 			return models.StatusPending, nil
 		}
 		return "", fmt.Errorf("无效的操作类型")
@@ -628,7 +628,10 @@ func validateTransition(user *models.User, fromStatus models.InspectionStatus, a
 		if action == "pass" {
 			return models.StatusPassed, nil
 		}
-		if action == "reject" {
+		if action == "reject" || action == "return_clerk" || action == "return_supervisor" {
+			if action == "return_supervisor" {
+				return models.StatusAccepted, nil
+			}
 			return models.StatusPending, nil
 		}
 		return "", fmt.Errorf("无效的操作类型")
@@ -691,11 +694,9 @@ func ProcessOrderHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Action == "accept" || req.Action == "pass" {
-		if req.Evidence == "" {
-			utils.ErrorResponse(w, http.StatusBadRequest, "办理时必须提供证据材料")
-			return
-		}
+	if (req.Action == "accept" || req.Action == "pass" || req.Action == "reject" || req.Action == "return_clerk" || req.Action == "return_supervisor") && req.Evidence == "" {
+		utils.ErrorResponse(w, http.StatusBadRequest, "办理时必须提供证据材料")
+		return
 	}
 
 	newStatus, err := validateTransition(user, order.Status, req.Action)
@@ -726,15 +727,20 @@ func ProcessOrderHandler(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "accept" {
 		nextHandler = getStationChief(user.Station)
 	}
-	if req.Action == "reject" {
+	if req.Action == "reject" || req.Action == "return_clerk" {
 		nextHandler = getClerk(user.Station)
+	}
+	if req.Action == "return_supervisor" {
+		nextHandler = getSupervisor(user.Station)
 	}
 
 	actionName := map[string]string{
-		"accept":  "接单处理",
-		"pass":    "复核通过",
-		"reject":  "退回补正",
-		"correct": "补正资料",
+		"accept":           "接单处理",
+		"pass":             "复核通过",
+		"reject":           "退回补正",
+		"return_clerk":     "退回文员",
+		"return_supervisor":"退回监督员",
+		"correct":          "补正资料",
 	}[req.Action]
 
 	_, err = tx.Exec(
@@ -765,9 +771,17 @@ func ProcessOrderHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	utils.SuccessResponse(w, map[string]interface{}{
-		"order_id":    req.OrderID,
-		"new_status":  newStatus,
-		"new_version": order.Version + 1,
+		"order_id":         req.OrderID,
+		"order_no":         order.OrderNo,
+		"status":           newStatus,
+		"new_status":       newStatus,
+		"version":          order.Version + 1,
+		"new_version":      order.Version + 1,
+		"current_handler":  nextHandler,
+		"action":           actionName,
+		"opinion":          req.Opinion,
+		"evidence":         req.Evidence,
+		"audit_note":       fmt.Sprintf("%s: %s", actionName, req.Opinion),
 	})
 }
 
@@ -1091,14 +1105,22 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if (req.Action == "accept" || req.Action == "pass") && req.Evidence == "" {
-		utils.ErrorResponse(w, http.StatusBadRequest, "批量接单/验收必须提供证据")
+	if (req.Action == "accept" || req.Action == "pass" || req.Action == "reject" || req.Action == "return_clerk" || req.Action == "return_supervisor") && req.Evidence == "" {
+		utils.ErrorResponse(w, http.StatusBadRequest, "批量处理必须提供证据")
 		return
 	}
 
 	results := []models.BatchProcessResult{}
 	successCount := 0
 	failCount := 0
+
+	actionName := map[string]string{
+		"accept":           "接单处理",
+		"pass":             "复核通过",
+		"reject":           "退回补正",
+		"return_clerk":     "退回文员",
+		"return_supervisor":"退回监督员",
+	}[req.Action]
 
 	for _, orderID := range req.OrderIDs {
 		result := models.BatchProcessResult{OrderID: orderID}
@@ -1184,11 +1206,12 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 		if req.Action == "accept" {
 			nextHandler = getStationChief(user.Station)
 		}
-		if req.Action == "reject" {
+		if req.Action == "reject" || req.Action == "return_clerk" {
 			nextHandler = getClerk(user.Station)
 		}
-
-		actionName := map[string]string{"accept": "接单处理", "pass": "复核通过", "reject": "退回补正"}[req.Action]
+		if req.Action == "return_supervisor" {
+			nextHandler = getSupervisor(user.Station)
+		}
 
 		_, err1 := tx.Exec(
 			`UPDATE inspection_orders SET status = ?, current_handler = ?, last_handler = ?, last_opinion = ?, version = version + 1, updated_at = ? WHERE id = ?`,
@@ -1216,13 +1239,20 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 		result.Success = true
 		result.Message = "处理成功"
 		result.Status = newStatus
+		result.Version = order.Version + 1
 		successCount++
 		results = append(results, result)
 	}
 
 	batchAuditID := uuid.NewString()
 	auditContent := fmt.Sprintf("批量%s：共%d单，成功%d，失败%d",
-		map[string]string{"accept": "接单", "pass": "验收通过", "reject": "退回补正"}[req.Action],
+		map[string]string{
+			"accept":           "接单",
+			"pass":             "验收通过",
+			"reject":           "退回补正",
+			"return_clerk":     "退回文员",
+			"return_supervisor":"退回监督员",
+		}[req.Action],
 		len(results), successCount, failCount)
 
 	database.DB.Exec(
@@ -1236,6 +1266,10 @@ func BatchProcessHandler(w http.ResponseWriter, r *http.Request) {
 		"fail_count":    failCount,
 		"results":       results,
 		"audit_id":      batchAuditID,
+		"audit_note":    auditContent,
+		"action":        actionName,
+		"opinion":       req.Opinion,
+		"evidence":      req.Evidence,
 	})
 }
 

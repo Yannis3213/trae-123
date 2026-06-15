@@ -88,10 +88,32 @@ export const api = {
   getOrder: (id: string) => request<OrderDetail>(`/api/orders/${id}`),
 
   processOrder: (data: ProcessRequest) =>
-    request('/api/orders/process', { method: 'POST', body: JSON.stringify(data) }),
+    request<{
+      order_id: string;
+      order_no: string;
+      status: OrderStatus;
+      new_status: OrderStatus;
+      version: number;
+      new_version: number;
+      current_handler: string;
+      action: string;
+      opinion: string;
+      evidence: string;
+      audit_note: string;
+    }>('/api/orders/process', { method: 'POST', body: JSON.stringify(data) }),
 
   batchProcess: (data: { order_ids: string[]; action: string; opinion: string; evidence: string }) =>
-    request<{ total: number; success_count: number; fail_count: number; results: BatchResult[] }>(
+    request<{
+      total: number;
+      success_count: number;
+      fail_count: number;
+      results: BatchResult[];
+      audit_id: string;
+      audit_note: string;
+      action: string;
+      opinion: string;
+      evidence: string;
+    }>(
       '/api/orders/batch-process',
       { method: 'POST', body: JSON.stringify(data) }
     ),
@@ -189,6 +211,7 @@ export interface BatchResult {
   success: boolean;
   message: string;
   status: OrderStatus;
+  version?: number;
   is_duplicate?: boolean;
   has_conflict?: boolean;
 }
@@ -336,3 +359,5 @@ export const statusLabelMap: Record<OrderStatus, string> = {
 };
 
 export const statusLabel = statusLabelMap;
+
+export { useAuthStore } from '../stores/auth';

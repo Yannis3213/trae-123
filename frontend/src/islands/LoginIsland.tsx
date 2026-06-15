@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAuthStore } from '../stores/auth';
+import { useAuthStore } from '../lib/api';
 
 export default function LoginIsland() {
   const [username, setUsername] = useState('clerk01');

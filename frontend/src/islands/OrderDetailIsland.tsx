@@ -6,7 +6,7 @@ import {
   roleLabelMap,
   type ExceptionReason,
 } from '../lib/api';
-import { useAuthStore } from '../stores/auth';
+import { useAuthStore } from '../lib/api';
 
 interface Props {
   orderId: string;
@@ -84,6 +84,7 @@ export default function OrderDetailIsland({ orderId }: Props) {
     if (order.status === 'accepted' && user?.role === 'station_chief') {
       actions.push({ key: 'pass', label: '验收通过' });
       actions.push({ key: 'return_supervisor', label: '退回监督员' });
+      actions.push({ key: 'return_clerk', label: '退回文员' });
     }
     return actions;
   };
@@ -141,14 +142,14 @@ export default function OrderDetailIsland({ orderId }: Props) {
     if (!order || !processAction) return;
     setProcessLoading(true);
     try {
-      await api.processOrder({
+      const res = await api.processOrder({
         order_id: order.id,
         action: processAction,
         opinion: processOpinion,
         evidence: processEvidence,
         version: order.version,
       });
-      setMessage('办理成功');
+      setMessage(`${res.action}成功`);
       setProcessAction('');
       setProcessOpinion('');
       setProcessEvidence('');
