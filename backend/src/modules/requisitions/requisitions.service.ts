@@ -1,0 +1,602 @@
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, In, Like, Brackets } from 'typeorm';
+import {
+  FeedRequisition,
+  RequisitionStatus,
+  WarningLevel,
+  FeedStockIn,
+  BatchRequisition,
+  ConsumptionCheck,
+  ProcessingTrace,
+  ExceptionLog,
+  ExceptionType,
+  UserRole,
+} from '../../entities';
+import { CreateRequisitionDto } from './dto/create-requisition.dto';
+import { UpdateRequisitionDto } from './dto/update-requisition.dto';
+import { QueryRequisitionDto } from './dto/query-requisition.dto';
+import { StockInDto } from './dto/stock-in.dto';
+import { BatchRequisitionDto } from './dto/batch-requisition.dto';
+import { ConsumptionCheckDto } from './dto/consumption-check.dto';
+import { VerifyDto } from './dto/verify.dto';
+import { ArchiveDto } from './dto/archive.dto';
+import { BatchOperateDto } from './dto/batch-operate.dto';
+import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
+
+@Injectable()
+export class RequisitionsService {
+  constructor(
+    @InjectRepository(FeedRequisition)
+    private requisitionRepository: Repository<FeedRequisition>,
+    @InjectRepository(FeedStockIn)
+    private stockInRepository: Repository<FeedStockIn>,
+    @InjectRepository(BatchRequisition)
+    private batchRequisitionRepository: Repository<BatchRequisition>,
+    @InjectRepository(ConsumptionCheck)
+    private consumptionCheckRepository: Repository<ConsumptionCheck>,
+    @InjectRepository(ProcessingTrace)
+    private traceRepository: Repository<ProcessingTrace>,
+    @InjectRepository(ExceptionLog)
+    private exceptionRepository: Repository<ExceptionLog>,
+  ) {}
+
+  async findAll(query: QueryRequisitionDto) {
+    const { keyword, status, warningLevel, responsiblePerson, page, pageSize } = query;
+
+    const qb = this.requisitionRepository.createQueryBuilder('requisition');
+
+    if (keyword) {
+      qb.andWhere(
+        new Brackets((qb) => {
+          qb.where('requisition.requisitionNo LIKE :keyword', { keyword: `%${keyword}%` })
+            .orWhere('requisition.feedType LIKE :keyword', { keyword: `%${keyword}%` })
+            .orWhere('requisition.responsiblePerson LIKE :keyword', { keyword: `%${keyword}%` });
+        }),
+      );
+    }
+
+    if (status) {
+      qb.andWhere('requisition.status = :status', { status });
+    }
+
+    if (warningLevel) {
+      qb.andWhere('requisition.warningLevel = :warningLevel', { warningLevel });
+    }
+
+    if (responsiblePerson) {
+      qb.andWhere('requisition.responsiblePerson LIKE :responsiblePerson', {
+        responsiblePerson: `%${responsiblePerson}%`,
+      });
+    }
+
+    qb.orderBy('requisition.createdAt', 'DESC');
+
+    const skip = (page - 1) * pageSize;
+    qb.skip(skip).take(pageSize);
+
+    const [list, total] = await qb.getManyAndCount();
+
+    return {
+      list,
+      total,
+      page,
+      pageSize,
+    };
+  }
+
+  async findOne(id: number) {
+    const requisition = await this.requisitionRepository.findOne({
+      where: { id },
+    });
+
+    if (!requisition) {
+      throw new NotFoundException('领用单不存在');
+    }
+
+    const [stockIn, batchRequisition, consumptionCheck, traces, exceptions] = await Promise.all([
+      this.stockInRepository.findOne({ where: { requisitionId: id }, order: { createdAt: 'DESC' } }),
+      this.batchRequisitionRepository.findOne({ where: { requisitionId: id }, order: { createdAt: 'DESC' } }),
+      this.consumptionCheckRepository.findOne({ where: { requisitionId: id }, order: { createdAt: 'DESC' } }),
+      this.traceRepository.find({ where: { requisitionId: id }, order: { createdAt: 'DESC' } }),
+      this.exceptionRepository.find({ where: { requisitionId: id }, order: { createdAt: 'DESC' } }),
+    ]);
+
+    let failReason = null;
+    if (requisition.status === RequisitionStatus.VERIFY_FAILED) {
+      const verifyFailTrace = traces.find((t) => t.action === '核验不通过');
+      if (verifyFailTrace && verifyFailTrace.remark) {
+        failReason = verifyFailTrace.remark;
+      } else if (exceptions.length > 0) {
+        const verifyException = exceptions.find((e) => e.type === ExceptionType.VERIFY_ERROR);
+        if (verifyException) {
+          failReason = verifyException.message;
+        }
+      }
+    }
+
+    return {
+      ...requisition,
+      stockIn,
+      batchRequisition,
+      consumptionCheck,
+      traces,
+      exceptions,
+      failReason,
+    };
+  }
+
+  private async findOneEntity(id: number): Promise<FeedRequisition> {
+    const requisition = await this.requisitionRepository.findOne({ where: { id } });
+    if (!requisition) {
+      throw new NotFoundException('领用单不存在');
+    }
+    return requisition;
+  }
+
+  async create(createDto: CreateRequisitionDto, user: CurrentUserInfo) {
+    const existing = await this.requisitionRepository.findOne({
+      where: { requisitionNo: createDto.requisitionNo },
+    });
+
+    if (existing) {
+      throw new BadRequestException('领用单号已存在');
+    }
+
+    const requisition = this.requisitionRepository.create({
+      ...createDto,
+      status: RequisitionStatus.PENDING_VERIFY,
+    });
+
+    const saved = await this.requisitionRepository.save(requisition);
+
+    await this.addTrace(saved.id, user, '创建领用单', null, saved.status, '');
+
+    return saved;
+  }
+
+  async update(id: number, updateDto: UpdateRequisitionDto, user: CurrentUserInfo) {
+    const requisition = await this.findOneEntity(id);
+
+    if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
+      throw new BadRequestException('已归档的领用单不能修改');
+    }
+
+    const oldStatus = requisition.status;
+    Object.assign(requisition, updateDto);
+    const updated = await this.requisitionRepository.save(requisition);
+
+    await this.addTrace(id, user, '编辑领用单', oldStatus, updated.status, '');
+
+    return updated;
+  }
+
+  async getStockIn(id: number) {
+    await this.findOneEntity(id);
+    return this.stockInRepository.find({
+      where: { requisitionId: id },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async saveStockIn(id: number, dto: StockInDto, user: CurrentUserInfo) {
+    const requisition = await this.findOneEntity(id);
+
+    if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
+      throw new BadRequestException('已归档的领用单不能修改');
+    }
+
+    if (user.role !== UserRole.CARER && user.role !== UserRole.FARM_MANAGER) {
+      throw new ForbiddenException('只有批次管理员可以提交入库信息');
+    }
+
+    const existing = await this.stockInRepository.findOne({ where: { requisitionId: id } });
+
+    let saved: FeedStockIn;
+    if (existing) {
+      Object.assign(existing, dto);
+      saved = await this.stockInRepository.save(existing);
+    } else {
+      const stockIn = new FeedStockIn();
+      Object.assign(stockIn, dto);
+      stockIn.requisitionId = id;
+      saved = await this.stockInRepository.save(stockIn);
+    }
+
+    const oldStatus = requisition.status;
+    let statusChanged = false;
+
+    if (!requisition.hasFeedStockIn) {
+      requisition.hasFeedStockIn = true;
+      statusChanged = true;
+    }
+
+    if (requisition.status === RequisitionStatus.VERIFY_FAILED) {
+      requisition.status = RequisitionStatus.PENDING_VERIFY;
+      requisition.vetVerified = false;
+      statusChanged = true;
+    }
+
+    if (statusChanged) {
+      await this.requisitionRepository.save(requisition);
+    }
+
+    await this.addTrace(id, user, existing ? '更新入库记录' : '提交入库记录', oldStatus, requisition.status, dto.stockInNo);
+
+    return saved;
+  }
+
+  async getBatchRequisition(id: number) {
+    await this.findOneEntity(id);
+    return this.batchRequisitionRepository.find({
+      where: { requisitionId: id },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async saveBatchRequisition(id: number, dto: BatchRequisitionDto, user: CurrentUserInfo) {
+    const requisition = await this.findOneEntity(id);
+
+    if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
+      throw new BadRequestException('已归档的领用单不能修改');
+    }
+
+    if (user.role !== UserRole.CARER && user.role !== UserRole.FARM_MANAGER) {
+      throw new ForbiddenException('只有批次管理员可以提交批次领用信息');
+    }
+
+    const existing = await this.batchRequisitionRepository.findOne({ where: { requisitionId: id } });
+
+    let saved: BatchRequisition;
+    if (existing) {
+      Object.assign(existing, dto);
+      saved = await this.batchRequisitionRepository.save(existing);
+    } else {
+      const batch = new BatchRequisition();
+      Object.assign(batch, dto);
+      batch.requisitionId = id;
+      saved = await this.batchRequisitionRepository.save(batch);
+    }
+
+    const oldStatus = requisition.status;
+    let statusChanged = false;
+
+    if (!requisition.hasBatchRequisition) {
+      requisition.hasBatchRequisition = true;
+      statusChanged = true;
+    }
+
+    if (requisition.status === RequisitionStatus.VERIFY_FAILED) {
+      requisition.status = RequisitionStatus.PENDING_VERIFY;
+      requisition.vetVerified = false;
+      statusChanged = true;
+    }
+
+    if (statusChanged) {
+      await this.requisitionRepository.save(requisition);
+    }
+
+    await this.addTrace(id, user, existing ? '更新批次领用记录' : '提交批次领用记录', oldStatus, requisition.status, dto.batchNo);
+
+    return saved;
+  }
+
+  async getConsumptionCheck(id: number) {
+    await this.findOneEntity(id);
+    return this.consumptionCheckRepository.find({
+      where: { requisitionId: id },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async saveConsumptionCheck(id: number, dto: ConsumptionCheckDto, user: CurrentUserInfo) {
+    const requisition = await this.findOneEntity(id);
+
+    if (requisition.status === RequisitionStatus.VERIFY_COMPLETED) {
+      throw new BadRequestException('已归档的领用单不能修改');
+    }
+
+    if (
+      user.role !== UserRole.CARER &&
+      user.role !== UserRole.VET_MANAGER &&
+      user.role !== UserRole.FARM_MANAGER
+    ) {
+      throw new ForbiddenException('只有批次管理员、兽医主管和场长可以提交消耗核对信息');
+    }
+
+    const existing = await this.consumptionCheckRepository.findOne({ where: { requisitionId: id } });
+
+    let saved: ConsumptionCheck;
+    if (existing) {
+      Object.assign(existing, dto);
+      saved = await this.consumptionCheckRepository.save(existing);
+    } else {
+      const check = new ConsumptionCheck();
+      Object.assign(check, dto);
+      check.requisitionId = id;
+      saved = await this.consumptionCheckRepository.save(check);
+    }
+
+    const oldStatus = requisition.status;
+    let statusChanged = false;
+
+    if (!requisition.hasConsumptionCheck) {
+      requisition.hasConsumptionCheck = true;
+      statusChanged = true;
+    }
+
+    if (requisition.status === RequisitionStatus.VERIFY_FAILED) {
+      requisition.status = RequisitionStatus.PENDING_VERIFY;
+      requisition.vetVerified = false;
+      statusChanged = true;
+    }
+
+    if (statusChanged) {
+      await this.requisitionRepository.save(requisition);
+    }
+
+    await this.addTrace(id, user, existing ? '更新消耗核对记录' : '提交消耗核对记录', oldStatus, requisition.status, `核对结果: ${dto.checkResult}`);
+
+    return saved;
+  }
+
+  async verify(id: number, dto: VerifyDto, user: CurrentUserInfo) {
+    const requisition = await this.findOneEntity(id);
+
+    if (user.role !== UserRole.VET_MANAGER && user.role !== UserRole.FARM_MANAGER) {
+      throw new ForbiddenException('只有兽医主管可以执行核验操作');
+    }
+
+    if (
+      requisition.status !== RequisitionStatus.PENDING_VERIFY &&
+      requisition.status !== RequisitionStatus.VERIFY_FAILED
+    ) {
+      throw new BadRequestException('当前状态不支持核验操作');
+    }
+
+    const missingEvidence: string[] = [];
+    if (!requisition.hasFeedStockIn) {
+      missingEvidence.push('饲料入库证据');
+    }
+    if (!requisition.hasBatchRequisition) {
+      missingEvidence.push('批次领用证据');
+    }
+    if (!requisition.hasConsumptionCheck) {
+      missingEvidence.push('消耗核对证据');
+    }
+
+    if (missingEvidence.length > 0) {
+      const errorMsg = `核验失败，缺少以下证据：${missingEvidence.join('、')}`;
+      await this.addException(
+        id,
+        ExceptionType.EVIDENCE_MISSING,
+        errorMsg,
+        `缺少证据: ${missingEvidence.join(', ')}`,
+        user.name,
+      );
+      throw new BadRequestException(errorMsg);
+    }
+
+    const oldStatus = requisition.status;
+    let newStatus: RequisitionStatus;
+
+    if (dto.passed) {
+      newStatus = RequisitionStatus.PENDING_VERIFY;
+      requisition.vetVerified = true;
+      requisition.status = newStatus;
+      await this.requisitionRepository.save(requisition);
+      await this.addTrace(id, user, '核验通过（待归档）', oldStatus, newStatus, dto.remark || '');
+    } else {
+      newStatus = RequisitionStatus.VERIFY_FAILED;
+      requisition.vetVerified = false;
+      requisition.status = newStatus;
+      await this.requisitionRepository.save(requisition);
+      const failReason = dto.remark || '核验不通过';
+      await this.addTrace(id, user, '核验不通过', oldStatus, newStatus, failReason);
+      await this.addException(
+        id,
+        ExceptionType.VERIFY_ERROR,
+        failReason,
+        dto.remark || '核验不通过',
+        user.name,
+      );
+    }
+
+    return {
+      id,
+      requisitionNo: requisition.requisitionNo,
+      oldStatus,
+      newStatus,
+      vetVerified: requisition.vetVerified,
+    };
+  }
+
+  async archive(id: number, dto: ArchiveDto, user: CurrentUserInfo) {
+    const requisition = await this.findOneEntity(id);
+
+    if (user.role !== UserRole.FARM_MANAGER) {
+      throw new ForbiddenException('只有场长可以执行归档操作');
+    }
+
+    if (
+      requisition.status !== RequisitionStatus.PENDING_VERIFY
+    ) {
+      throw new BadRequestException('当前状态不支持归档操作');
+    }
+
+    if (!requisition.vetVerified) {
+      throw new BadRequestException('请先由兽医主管核验');
+    }
+
+    const missingEvidence: string[] = [];
+    if (!requisition.hasFeedStockIn) {
+      missingEvidence.push('饲料入库证据');
+    }
+    if (!requisition.hasBatchRequisition) {
+      missingEvidence.push('批次领用证据');
+    }
+    if (!requisition.hasConsumptionCheck) {
+      missingEvidence.push('消耗核对证据');
+    }
+
+    if (missingEvidence.length > 0) {
+      const errorMsg = `归档失败，缺少以下证据：${missingEvidence.join('、')}`;
+      await this.addException(
+        id,
+        ExceptionType.EVIDENCE_MISSING,
+        errorMsg,
+        `缺少证据: ${missingEvidence.join(', ')}`,
+        user.name,
+      );
+      throw new BadRequestException(errorMsg);
+    }
+
+    const oldStatus = requisition.status;
+    requisition.status = RequisitionStatus.VERIFY_COMPLETED;
+    await this.requisitionRepository.save(requisition);
+
+    await this.addTrace(id, user, '归档完成', oldStatus, RequisitionStatus.VERIFY_COMPLETED, dto.remark || '');
+
+    return {
+      id,
+      requisitionNo: requisition.requisitionNo,
+      oldStatus,
+      newStatus: RequisitionStatus.VERIFY_COMPLETED,
+    };
+  }
+
+  async batchVerify(dto: BatchOperateDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.VET_MANAGER && user.role !== UserRole.FARM_MANAGER) {
+      throw new ForbiddenException('只有兽医主管可以执行批量核验操作');
+    }
+
+    const results = [];
+    const errors = [];
+
+    for (const id of dto.ids) {
+      try {
+        const result = await this.verify(id, { passed: true, remark: dto.remark }, user);
+        results.push(result);
+      } catch (e) {
+        const requisition = await this.requisitionRepository.findOne({ where: { id } });
+        errors.push({
+          id,
+          requisitionNo: requisition?.requisitionNo || '',
+          message: e.message,
+        });
+      }
+    }
+
+    return {
+      successCount: results.length,
+      failCount: errors.length,
+      results,
+      errors,
+    };
+  }
+
+  async batchArchive(dto: BatchOperateDto, user: CurrentUserInfo) {
+    if (user.role !== UserRole.FARM_MANAGER) {
+      throw new ForbiddenException('只有场长可以执行批量归档操作');
+    }
+
+    const results = [];
+    const errors = [];
+
+    for (const id of dto.ids) {
+      try {
+        const result = await this.archive(id, { remark: dto.remark }, user);
+        results.push(result);
+      } catch (e) {
+        const requisition = await this.requisitionRepository.findOne({ where: { id } });
+        errors.push({
+          id,
+          requisitionNo: requisition?.requisitionNo || '',
+          message: e.message,
+        });
+      }
+    }
+
+    return {
+      successCount: results.length,
+      failCount: errors.length,
+      results,
+      errors,
+    };
+  }
+
+  async getTraces(id: number) {
+    await this.findOneEntity(id);
+    return this.traceRepository.find({
+      where: { requisitionId: id },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async getExceptions(id: number) {
+    await this.findOneEntity(id);
+    return this.exceptionRepository.find({
+      where: { requisitionId: id },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async getStatsSummary() {
+    const statuses = Object.values(RequisitionStatus) as string[];
+    const stats: Record<string, number> = {};
+
+    for (const status of statuses) {
+      const count = await this.requisitionRepository.count({ where: { status: status as any } });
+      stats[status] = count;
+    }
+
+    const total = await this.requisitionRepository.count();
+
+    return {
+      total,
+      ...stats,
+    };
+  }
+
+  private async addTrace(
+    requisitionId: number,
+    user: CurrentUserInfo,
+    action: string,
+    oldStatus: string | null,
+    newStatus: string,
+    remark: string,
+  ) {
+    const trace = this.traceRepository.create({
+      requisitionId,
+      operator: user.name,
+      operatorRole: user.role as any,
+      action,
+      oldStatus,
+      newStatus,
+      remark,
+    });
+    return this.traceRepository.save(trace);
+  }
+
+  private async addException(
+    requisitionId: number,
+    type: ExceptionType,
+    message: string,
+    detail: string,
+    operator: string,
+  ) {
+    const exception = this.exceptionRepository.create({
+      requisitionId,
+      type,
+      message,
+      detail,
+      operator,
+    });
+    return this.exceptionRepository.save(exception);
+  }
+}
