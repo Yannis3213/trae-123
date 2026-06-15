@@ -21,10 +21,7 @@ impl Db {
     pub fn create_tables(&self) -> Result<(), String> {
         let conn = self.0.lock().map_err(|e| e.to_string())?;
         conn.execute_batch(
-            "DROP TABLE IF EXISTS operation_logs;
-             DROP TABLE IF EXISTS requisitions;
-             DROP TABLE IF EXISTS users;
-             CREATE TABLE users (
+            "CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
                 username TEXT NOT NULL UNIQUE,
                 password TEXT NOT NULL,
@@ -32,7 +29,7 @@ impl Db {
                 role TEXT NOT NULL,
                 store_name TEXT
             );
-            CREATE TABLE requisitions (
+            CREATE TABLE IF NOT EXISTS requisitions (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 store_name TEXT NOT NULL,
@@ -52,7 +49,7 @@ impl Db {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
-            CREATE TABLE operation_logs (
+            CREATE TABLE IF NOT EXISTS operation_logs (
                 id TEXT PRIMARY KEY,
                 requisition_id TEXT NOT NULL,
                 action TEXT NOT NULL,

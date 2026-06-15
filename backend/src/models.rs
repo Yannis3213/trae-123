@@ -113,8 +113,14 @@ pub struct StatusChangeInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchItemInput {
+    pub id: String,
+    pub version: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchActionInput {
-    pub requisition_ids: Vec<String>,
+    pub items: Vec<BatchItemInput>,
     pub action: String,
     pub operator_id: String,
     pub operator_name: String,

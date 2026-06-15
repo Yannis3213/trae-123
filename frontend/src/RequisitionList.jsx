@@ -6,7 +6,7 @@ export default function RequisitionList(props) {
   const store = useApp();
   const [requisitions, setRequisitions] = createSignal([]);
   const [stats, setStats] = createSignal(null);
-  const [selectedIds, setSelectedIds] = createSignal([]);
+  const [selectedItems, setSelectedItems] = createSignal([]);
   const [batchResult, setBatchResult] = createSignal(null);
   const [showBatchModal, setShowBatchModal] = createSignal(false);
   const [batchAction, setBatchAction] = createSignal('');
@@ -35,7 +35,7 @@ export default function RequisitionList(props) {
     } else {
       setRequisitions(Array.isArray(result.ok) ? result.ok : []);
     }
-    setSelectedIds([]);
+    setSelectedItems([]);
     setBatchResult(null);
   };
 
@@ -75,29 +75,32 @@ export default function RequisitionList(props) {
     normal: '正常',
   };
 
-  const toggleSelect = (id) => {
-    setSelectedIds(prev =>
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+  const selectedIds = () => selectedItems().map(it => it.id);
+
+  const toggleSelect = (r) => {
+    setSelectedItems(prev =>
+      prev.some(x => x.id === r.id) ? prev.filter(x => x.id !== r.id) : [...prev, { id: r.id, version: r.version }]
     );
     setBatchResult(null);
   };
 
   const toggleAll = () => {
-    if (selectedIds().length === requisitions().length) {
-      setSelectedIds([]);
+    const ids = selectedIds();
+    if (ids.length === requisitions().length && requisitions().length > 0) {
+      setSelectedItems([]);
     } else {
-      setSelectedIds(requisitions().map(r => r.id));
+      setSelectedItems(requisitions().map(r => ({ id: r.id, version: r.version })));
     }
     setBatchResult(null);
   };
 
   const handleBatchAction = async () => {
-    if (selectedIds().length === 0) {
+    if (selectedItems().length === 0) {
       props.showToast('请先选择整改单', 'warning');
       return;
     }
     const result = await api.batchAction({
-      requisition_ids: selectedIds(),
+      items: selectedItems(),
       action: batchAction(),
       operator_id: store.user().id,
       operator_name: store.user().display_name,
@@ -205,9 +208,9 @@ export default function RequisitionList(props) {
         <button class="btn btn-primary btn-sm" onClick={loadData}>查询</button>
       </div>
 
-      <Show when={selectedIds().length > 0}>
+      <Show when={selectedItems().length > 0}>
         <div class="batch-bar">
-          <span>已选择 <span class="selected-count">{selectedIds().length}</span> 条</span>
+          <span>已选择 <span class="selected-count">{selectedItems().length}</span> 条</span>
           <Show when={store.user()?.role === 'store_manager' && store.filterStage() === 'registration'}>
             <button class="btn btn-primary btn-sm" onClick={() => { setBatchAction('submit'); setShowBatchModal(true); }}>批量提交</button>
           </Show>
@@ -226,7 +229,14 @@ export default function RequisitionList(props) {
         <Show when={batchResult().failed && batchResult().failed.length > 0}>
           <div class="failure-list">
             <For each={batchResult().failed}>
-              {(f) => <div class="failure-item">{f.requisition_id}：{f.reason}</div>}
+              {(f) => (
+                <div class="failure-item">
+                  <span class="failure-id">{f.requisition_id}</span>：{f.reason}
+                  <Show when={f.err_code}>
+                    <span class="badge badge-error" style="margin-left:6px">{f.err_code}</span>
+                  </Show>
+                </div>
+              )}
             </For>
           </div>
         </Show>
@@ -274,7 +284,7 @@ export default function RequisitionList(props) {
                           <input
                             type="checkbox"
                             checked={selectedIds().includes(r.id)}
-                            onChange={() => toggleSelect(r.id)}
+                            onChange={() => toggleSelect(r)}
                           />
                         </td>
                         <td style="font-family:monospace;font-size:12px">{r.id}</td>
@@ -320,7 +330,7 @@ export default function RequisitionList(props) {
         <div class="modal-overlay" onClick={() => setShowBatchModal(false)}>
           <div class="modal" onClick={(e) => e.stopPropagation()}>
             <h3>确认批量操作</h3>
-            <p>将对 <strong>{selectedIds().length}</strong> 条整改单执行 <strong>{batchAction() === 'submit' ? '提交' : batchAction() === 'verify' ? '核验通过' : batchAction() === 'review' ? '复核归档' : '退回'}</strong> 操作，是否继续？</p>
+            <p>将对 <strong>{selectedItems().length}</strong> 条整改单执行 <strong>{batchAction() === 'submit' ? '提交' : batchAction() === 'verify' ? '核验通过' : batchAction() === 'review' ? '复核归档' : '退回'}</strong> 操作，是否继续？</p>
             <div class="modal-actions">
               <button class="btn" onClick={() => setShowBatchModal(false)}>取消</button>
               <button class="btn btn-primary" onClick={() => { handleBatchAction(); setShowBatchModal(false); }}>确认</button>

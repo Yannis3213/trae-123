@@ -426,28 +426,35 @@ pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<ApiRe
     let mut success_ids = Vec::new();
     let mut failed = Vec::new();
 
-    for rid in &input.requisition_ids {
+    for item in &input.items {
         let conn = db.0.lock().unwrap();
         let existing: Option<Requisition> = conn.query_row(
             "SELECT id, title, store_name, responsible_person, responsible_person_id, priority, deadline, status, stage, inspection_category, inspection_items, rectification_items, review_items, evidence_urls, rejection_reason, version, created_at, updated_at FROM requisitions WHERE id = ?1",
-            rusqlite::params![rid],
+            rusqlite::params![item.id],
             |row| row_to_requisition(row),
         ).ok();
 
         let existing = match existing {
             Some(e) => e,
             None => {
-                failed.push(BatchFailure { requisition_id: rid.clone(), reason: "整改单不存在".to_string(), err_code: ERR_NOT_FOUND.to_string() });
+                failed.push(BatchFailure { requisition_id: item.id.clone(), reason: "整改单不存在".to_string(), err_code: ERR_NOT_FOUND.to_string() });
                 continue;
             }
         };
 
+        if existing.version != item.version {
+            let detail = format!("旧版本冲突：{}当前版本{}，请求版本{}", item.id, existing.version, item.version);
+            let _ = write_log(&conn, &item.id, &format!("{}_failed", input.action), &input.operator_name, &input.operator_role, &detail, Some(existing.version), Some(ERR_VERSION_CONFLICT));
+            failed.push(BatchFailure { requisition_id: item.id.clone(), reason: detail, err_code: ERR_VERSION_CONFLICT.to_string() });
+            continue;
+        }
+
         let now = Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string();
-        let check = check_batch_action(&input.action, &existing, &input.operator_role, rid);
+        let check = check_batch_action(&input.action, &existing, &input.operator_role, &item.id);
 
         if !check.can_proceed {
-            let _ = write_log(&conn, rid, &format!("{}_failed", input.action), &input.operator_name, &input.operator_role, &check.detail, Some(existing.version), Some(check.err_code.as_str()));
-            failed.push(BatchFailure { requisition_id: rid.clone(), reason: check.detail, err_code: check.err_code });
+            let _ = write_log(&conn, &item.id, &format!("{}_failed", input.action), &input.operator_name, &input.operator_role, &check.detail, Some(existing.version), Some(check.err_code.as_str()));
+            failed.push(BatchFailure { requisition_id: item.id.clone(), reason: check.detail, err_code: check.err_code });
             continue;
         }
 
@@ -455,14 +462,14 @@ pub fn batch_action(db: &State<Db>, input: Json<BatchActionInput>) -> Json<ApiRe
 
         match conn.execute(
             "UPDATE requisitions SET status=?1, stage=?2, version=?3, updated_at=?4 WHERE id=?5",
-            rusqlite::params![check.new_status, check.new_stage, new_version, now, rid],
+            rusqlite::params![check.new_status, check.new_stage, new_version, now, item.id],
         ) {
             Ok(_) => {
-                let _ = write_log(&conn, rid, &check.action_label, &input.operator_name, &input.operator_role, &check.detail, Some(new_version), None);
-                success_ids.push(rid.clone());
+                let _ = write_log(&conn, &item.id, &check.action_label, &input.operator_name, &input.operator_role, &check.detail, Some(new_version), None);
+                success_ids.push(item.id.clone());
             }
             Err(e) => {
-                failed.push(BatchFailure { requisition_id: rid.clone(), reason: e.to_string(), err_code: ERR_INVALID_INPUT.to_string() });
+                failed.push(BatchFailure { requisition_id: item.id.clone(), reason: e.to_string(), err_code: ERR_INVALID_INPUT.to_string() });
             }
         }
     }

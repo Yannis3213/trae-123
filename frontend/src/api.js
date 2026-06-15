@@ -100,8 +100,14 @@ const BASE = '/api';
  */
 
 /**
+ * @typedef {Object} BatchItemInput
+ * @property {string} id - 整改单 ID
+ * @property {number} version - 整改单当前版本号
+ */
+
+/**
  * @typedef {Object} BatchActionInput
- * @property {string[]} requisition_ids
+ * @property {BatchItemInput[]} items - 逐单携带 id + version
  * @property {string} action
  * @property {string} operator_id
  * @property {string} operator_name

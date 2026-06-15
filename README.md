@@ -118,7 +118,7 @@ npm run dev
 | POST | `/api/requisitions` | 创建整改单 |
 | PUT | `/api/requisitions/:id` | 更新整改单（需带 version） |
 | POST | `/api/requisitions/:id/action` | 状态变更（需带 version） |
-| POST | `/api/requisitions/batch` | 批量操作（逐单返回结果） |
+| POST | `/api/requisitions/batch` | 批量操作（逐单携带 id+version，逐单返回结果） |
 | GET | `/api/requisitions/:id/logs` | 操作记录（含 version 和 err_code） |
 | GET | `/api/requisitions/stats` | 统计数据 |
 | POST | `/api/seed/reset` | 重置种子数据 |
@@ -143,6 +143,35 @@ npm run dev
 - `deadline_from` / `deadline_to` — 截止时间范围
 - `store_name` — 门店名称
 - `keyword` — 关键词搜索（标题/类别）
+
+### 批量操作入参格式
+
+`POST /api/requisitions/batch` 请求体格式：
+
+```json
+{
+  "items": [
+    { "id": "r001", "version": 1 },
+    { "id": "r002", "version": 2 }
+  ],
+  "action": "submit",
+  "operator_id": "u001",
+  "operator_name": "张店长",
+  "operator_role": "store_manager"
+}
+```
+
+- `items`：逐单携带 `id` + `version`，用于乐观锁冲突检测
+- 后端逐单处理，先检查 `VERSION_CONFLICT`，再检查缺证据、越权、状态冲突
+- 每张单据的成功/失败结果独立返回，失败时附带 `reason` 和 `err_code`
+
+### 本地持久化契约
+
+- SQLite 数据库文件：`backend/data/requisitions.db`
+- 服务启动时使用 `CREATE TABLE IF NOT EXISTS` 确保表结构存在，**不删除已有数据**
+- 种子数据仅在空库（users 表为空）时自动填充，已有数据的库不会覆盖
+- 补正入口 `POST /api/seed/reset` 先清空全部数据再重新填充种子数据
+- 手动重置：删除 `backend/data/requisitions.db` 文件后重启后端
 
 ### 操作记录结构
 
