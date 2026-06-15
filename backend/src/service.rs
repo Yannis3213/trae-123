@@ -1,0 +1,969 @@
+use chrono::Utc;
+use rusqlite::params;
+use std::collections::HashMap;
+use std::sync::Arc;
+use uuid::Uuid;
+
+use crate::auth::AuthUser;
+use crate::db::Database;
+use crate::errors::{AppError, AppResult};
+use crate::models::*;
+
+pub struct VisitService {
+    db: Arc<Database>,
+}
+
+impl VisitService {
+    pub fn new(db: Arc<Database>) -> Self {
+        Self { db }
+    }
+
+    fn row_to_visit_record(&self, row: &rusqlite::Row) -> rusqlite::Result<VisitRecord> {
+        Ok(VisitRecord {
+            id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
+            batch_id: row.get::<_, Option<String>>(1)?,
+            source: row.get(2)?,
+            visit_date: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(3)?)
+                .unwrap()
+                .with_timezone(&Utc),
+            visitor_name: row.get(4)?,
+            visitor_id_card: row.get(5)?,
+            visited_person: row.get(6)?,
+            visited_address: row.get(7)?,
+            visit_purpose: row.get(8)?,
+            visit_content: row.get(9)?,
+            status: VisitStatus::from_str(&row.get::<_, String>(10)?).unwrap(),
+            risk_level: RiskLevel::from_str(&row.get::<_, String>(11)?).unwrap_or(RiskLevel::None),
+            verification_status: VerificationStatus::from_str(&row.get::<_, String>(12)?)
+                .unwrap_or(VerificationStatus::Pending),
+            current_handler_id: row
+                .get::<_, Option<String>>(13)?
+                .and_then(|s| Uuid::parse_str(&s).ok()),
+            current_handler_name: row.get(14)?,
+            dispatcher_id: row
+                .get::<_, Option<String>>(15)?
+                .and_then(|s| Uuid::parse_str(&s).ok()),
+            officer_id: row
+                .get::<_, Option<String>>(16)?
+                .and_then(|s| Uuid::parse_str(&s).ok()),
+            chief_id: row
+                .get::<_, Option<String>>(17)?
+                .and_then(|s| Uuid::parse_str(&s).ok()),
+            version: row.get(18)?,
+            is_overdue: row.get::<_, i64>(19)? != 0,
+            has_missing_materials: row.get::<_, i64>(20)? != 0,
+            created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(21)?)
+                .unwrap()
+                .with_timezone(&Utc),
+            updated_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(22)?)
+                .unwrap()
+                .with_timezone(&Utc),
+        })
+    }
+
+    pub fn create_visit_record(
+        &self,
+        user: &AuthUser,
+        req: CreateVisitRecordRequest,
+    ) -> AppResult<VisitRecord> {
+        let conn = self.db.conn.lock().unwrap();
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+        let source = req.source.unwrap_or_else(|| "manual".to_string());
+
+        let risk_level = req.risk_level.unwrap_or(RiskLevel::None);
+        let initial_handler_name = match user.role {
+            Role::Dispatcher => Some(user.display_name.clone()),
+            _ => None,
+        };
+        let initial_handler_id = match user.role {
+            Role::Dispatcher => Some(user.id),
+            _ => None,
+        };
+
+        conn.execute(
+            r#"INSERT INTO visit_records 
+               (id, batch_id, source, visit_date, visitor_name, visitor_id_card, visited_person,
+                visited_address, visit_purpose, visit_content, status, risk_level, verification_status,
+                current_handler_id, current_handler_name, dispatcher_id, officer_id, chief_id,
+                version, is_overdue, has_missing_materials, created_at, updated_at)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)"#,
+            params![
+                id.to_string(),
+                req.batch_id,
+                source,
+                req.visit_date.to_rfc3339(),
+                req.visitor_name,
+                req.visitor_id_card,
+                req.visited_person,
+                req.visited_address,
+                req.visit_purpose,
+                req.visit_content,
+                VisitStatus::PendingDispatch.as_str(),
+                risk_level.as_str(),
+                VerificationStatus::Pending.as_str(),
+                initial_handler_id.map(|u| u.to_string()),
+                initial_handler_name,
+                initial_handler_id.map(|u| u.to_string()),
+                None::<String>,
+                None::<String>,
+                1i64,
+                0i64,
+                0i64,
+                now.to_rfc3339(),
+                now.to_rfc3339(),
+            ],
+        )?;
+
+        let sequence = 1;
+        let proc_id = Uuid::new_v4();
+        conn.execute(
+            r#"INSERT INTO processing_records 
+               (id, visit_record_id, handler_id, handler_name, handler_role, action, 
+                from_status, to_status, comment, sequence, created_at)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"#,
+            params![
+                proc_id.to_string(),
+                id.to_string(),
+                user.id.to_string(),
+                user.display_name,
+                user.role.as_str(),
+                "创建走访记录",
+                VisitStatus::PendingDispatch.as_str(),
+                VisitStatus::PendingDispatch.as_str(),
+                None::<String>,
+                sequence,
+                now.to_rfc3339(),
+            ],
+        )?;
+
+        self.get_visit_record_by_id(id)
+    }
+
+    pub fn batch_import(
+        &self,
+        user: &AuthUser,
+        req: BatchImportRequest,
+    ) -> AppResult<BatchImportResult> {
+        let batch_id = req
+            .batch_id
+            .clone()
+            .unwrap_or_else(|| format!("BATCH-{}", Utc::now().timestamp()));
+
+        let mut results = Vec::with_capacity(req.items.len());
+        let mut success_count = 0;
+
+        for (index, item) in req.items.iter().enumerate() {
+            match self.create_visit_record(
+                user,
+                CreateVisitRecordRequest {
+                    batch_id: Some(batch_id.clone()),
+                    source: Some(item.source.clone().unwrap_or_else(|| req.source.clone())),
+                    visit_date: item.visit_date,
+                    visitor_name: item.visitor_name.clone(),
+                    visitor_id_card: item.visitor_id_card.clone(),
+                    visited_person: item.visited_person.clone(),
+                    visited_address: item.visited_address.clone(),
+                    visit_purpose: item.visit_purpose.clone(),
+                    visit_content: item.visit_content.clone(),
+                    risk_level: item.risk_level,
+                },
+            ) {
+                Ok(record) => {
+                    success_count += 1;
+                    results.push(BatchItemResult {
+                        index,
+                        success: true,
+                        record_id: Some(record.id),
+                        error: None,
+                        error_type: None,
+                    });
+                }
+                Err(e) => {
+                    let error_type = match e {
+                        AppError::BadRequest(_) => Some("validation".to_string()),
+                        AppError::DuplicateSubmission => Some("duplicate".to_string()),
+                        AppError::StatusConflict { .. } => Some("status_conflict".to_string()),
+                        _ => Some("unknown".to_string()),
+                    };
+                    results.push(BatchItemResult {
+                        index,
+                        success: false,
+                        record_id: None,
+                        error: Some(e.to_string()),
+                        error_type,
+                    });
+                }
+            }
+        }
+
+        Ok(BatchImportResult {
+            batch_id,
+            total: req.items.len(),
+            success: success_count,
+            failed: req.items.len() - success_count,
+            results,
+        })
+    }
+
+    pub fn get_visit_record_by_id(&self, id: Uuid) -> AppResult<VisitRecord> {
+        let conn = self.db.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            r#"SELECT id, batch_id, source, visit_date, visitor_name, visitor_id_card, visited_person,
+                      visited_address, visit_purpose, visit_content, status, risk_level, verification_status,
+                      current_handler_id, current_handler_name, dispatcher_id, officer_id, chief_id,
+                      version, is_overdue, has_missing_materials, created_at, updated_at
+               FROM visit_records WHERE id = ?1"#,
+        )?;
+
+        let mut rows = stmt.query(params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            Ok(self.row_to_visit_record(row)?)
+        } else {
+            Err(AppError::NotFound)
+        }
+    }
+
+    pub fn get_visit_record_detail(
+        &self,
+        user: &AuthUser,
+        id: Uuid,
+    ) -> AppResult<VisitRecordDetail> {
+        let record = self.get_visit_record_by_id(id)?;
+
+        self.check_view_permission(user, &record)?;
+
+        let conn = self.db.conn.lock().unwrap();
+
+        let mut att_stmt = conn.prepare(
+            r#"SELECT id, visit_record_id, file_name, file_type, file_size, evidence_type,
+                      uploaded_by, uploaded_at
+               FROM attachments WHERE visit_record_id = ?1 ORDER BY uploaded_at DESC"#,
+        )?;
+        let attachments = att_stmt
+            .query_map(params![id.to_string()], |row| {
+                Ok(Attachment {
+                    id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
+                    visit_record_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
+                    file_name: row.get(2)?,
+                    file_type: row.get(3)?,
+                    file_size: row.get(4)?,
+                    evidence_type: row.get(5)?,
+                    uploaded_by: Uuid::parse_str(&row.get::<_, String>(6)?).unwrap(),
+                    uploaded_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(7)?)
+                        .unwrap()
+                        .with_timezone(&Utc),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut proc_stmt = conn.prepare(
+            r#"SELECT id, visit_record_id, handler_id, handler_name, handler_role, action,
+                      from_status, to_status, comment, sequence, created_at
+               FROM processing_records WHERE visit_record_id = ?1 ORDER BY sequence ASC"#,
+        )?;
+        let processing_history = proc_stmt
+            .query_map(params![id.to_string()], |row| {
+                Ok(ProcessingRecord {
+                    id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
+                    visit_record_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
+                    handler_id: Uuid::parse_str(&row.get::<_, String>(2)?).unwrap(),
+                    handler_name: row.get(3)?,
+                    handler_role: Role::from_str(&row.get::<_, String>(4)?).unwrap(),
+                    action: row.get(5)?,
+                    from_status: VisitStatus::from_str(&row.get::<_, String>(6)?).unwrap(),
+                    to_status: VisitStatus::from_str(&row.get::<_, String>(7)?).unwrap(),
+                    comment: row.get(8)?,
+                    sequence: row.get(9)?,
+                    created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(10)?)
+                        .unwrap()
+                        .with_timezone(&Utc),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut audit_stmt = conn.prepare(
+            r#"SELECT id, visit_record_id, operator_id, operator_name, note, created_at
+               FROM audit_notes WHERE visit_record_id = ?1 ORDER BY created_at DESC"#,
+        )?;
+        let audit_notes = audit_stmt
+            .query_map(params![id.to_string()], |row| {
+                Ok(AuditNote {
+                    id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
+                    visit_record_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
+                    operator_id: Uuid::parse_str(&row.get::<_, String>(2)?).unwrap(),
+                    operator_name: row.get(3)?,
+                    note: row.get(4)?,
+                    created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                        .unwrap()
+                        .with_timezone(&Utc),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut exc_stmt = conn.prepare(
+            r#"SELECT id, visit_record_id, reporter_id, reporter_name, exception_type, reason,
+                      resolved, resolved_by, resolved_at, created_at
+               FROM exception_reasons WHERE visit_record_id = ?1 ORDER BY created_at DESC"#,
+        )?;
+        let exceptions = exc_stmt
+            .query_map(params![id.to_string()], |row| {
+                Ok(ExceptionReason {
+                    id: Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
+                    visit_record_id: Uuid::parse_str(&row.get::<_, String>(1)?).unwrap(),
+                    reporter_id: Uuid::parse_str(&row.get::<_, String>(2)?).unwrap(),
+                    reporter_name: row.get(3)?,
+                    exception_type: row.get(4)?,
+                    reason: row.get(5)?,
+                    resolved: row.get::<_, i64>(6)? != 0,
+                    resolved_by: row
+                        .get::<_, Option<String>>(7)?
+                        .and_then(|s| Uuid::parse_str(&s).ok()),
+                    resolved_at: row
+                        .get::<_, Option<String>>(8)?
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                        .map(|dt| dt.with_timezone(&Utc)),
+                    created_at: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(9)?)
+                        .unwrap()
+                        .with_timezone(&Utc),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(VisitRecordDetail {
+            record,
+            attachments,
+            processing_history,
+            audit_notes,
+            exceptions,
+        })
+    }
+
+    fn check_view_permission(&self, user: &AuthUser, record: &VisitRecord) -> AppResult<()> {
+        match user.role {
+            Role::Dispatcher => {
+                if record.status == VisitStatus::PendingDispatch {
+                    Ok(())
+                } else if let Some(did) = record.dispatcher_id {
+                    if did == user.id {
+                        Ok(())
+                    } else {
+                        Err(AppError::Forbidden)
+                    }
+                } else {
+                    Err(AppError::Forbidden)
+                }
+            }
+            Role::PoliceOfficer => {
+                if record.status == VisitStatus::Processing {
+                    if let Some(hid) = record.current_handler_id {
+                        if hid == user.id {
+                            Ok(())
+                        } else {
+                            Err(AppError::Forbidden)
+                        }
+                    } else {
+                        Err(AppError::Forbidden)
+                    }
+                } else if let Some(oid) = record.officer_id {
+                    if oid == user.id {
+                        Ok(())
+                    } else {
+                        Err(AppError::Forbidden)
+                    }
+                } else {
+                    Err(AppError::Forbidden)
+                }
+            }
+            Role::StationChief => Ok(()),
+        }
+    }
+
+    pub fn query_visit_records(
+        &self,
+        user: &AuthUser,
+        query: VisitRecordQuery,
+    ) -> AppResult<PaginatedResponse<VisitRecord>> {
+        let conn = self.db.conn.lock().unwrap();
+
+        let mut conditions: Vec<String> = Vec::new();
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+        match user.role {
+            Role::Dispatcher => {
+                conditions.push("(status = ?1 OR dispatcher_id = ?2)".to_string());
+                params_vec.push(Box::new(VisitStatus::PendingDispatch.as_str().to_string()));
+                params_vec.push(Box::new(user.id.to_string()));
+            }
+            Role::PoliceOfficer => {
+                conditions.push("((status = ?1 AND current_handler_id = ?2) OR officer_id = ?3)".to_string());
+                params_vec.push(Box::new(VisitStatus::Processing.as_str().to_string()));
+                params_vec.push(Box::new(user.id.to_string()));
+                params_vec.push(Box::new(user.id.to_string()));
+            }
+            Role::StationChief => {}
+        }
+
+        if let Some(status) = &query.status {
+            conditions.push(format!("status = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(status.as_str().to_string()));
+        }
+        if let Some(risk) = &query.risk_level {
+            conditions.push(format!("risk_level = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(risk.as_str().to_string()));
+        }
+        if let Some(vs) = &query.verification_status {
+            conditions.push(format!("verification_status = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(vs.as_str().to_string()));
+        }
+        if let Some(batch_id) = &query.batch_id {
+            conditions.push(format!("batch_id = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(batch_id.clone()));
+        }
+        if let Some(source) = &query.source {
+            conditions.push(format!("source = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(source.clone()));
+        }
+        if let Some(overdue) = query.is_overdue {
+            conditions.push(format!("is_overdue = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(if overdue { 1i64 } else { 0i64 }));
+        }
+        if let Some(missing) = query.has_missing_materials {
+            conditions.push(format!("has_missing_materials = ?{}", params_vec.len() + 1));
+            params_vec.push(Box::new(if missing { 1i64 } else { 0i64 }));
+        }
+        if let Some(keyword) = &query.keyword {
+            conditions.push(format!(
+                "(visitor_name LIKE ?{0} OR visited_person LIKE ?{0} OR visitor_id_card LIKE ?{0})",
+                params_vec.len() + 1
+            ));
+            params_vec.push(Box::new(format!("%{}%", keyword)));
+        }
+
+        let where_clause = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conditions.join(" AND "))
+        };
+
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM visit_records {}",
+            where_clause
+        );
+        let total: i64 = {
+            let params_refs: Vec<&dyn rusqlite::ToSql> =
+                params_vec.iter().map(|p| p.as_ref()).collect();
+            conn.query_row(&count_sql, params_refs.as_slice(), |row| row.get(0))?
+        };
+
+        let page = query.page.unwrap_or(1).max(1);
+        let page_size = query.page_size.unwrap_or(20).min(100).max(1);
+        let offset = (page - 1) * page_size;
+
+        let sql = format!(
+            r#"SELECT id, batch_id, source, visit_date, visitor_name, visitor_id_card, visited_person,
+                      visited_address, visit_purpose, visit_content, status, risk_level, verification_status,
+                      current_handler_id, current_handler_name, dispatcher_id, officer_id, chief_id,
+                      version, is_overdue, has_missing_materials, created_at, updated_at
+               FROM visit_records {}
+               ORDER BY created_at DESC
+               LIMIT ?{} OFFSET ?{}"#,
+            where_clause,
+            params_vec.len() + 1,
+            params_vec.len() + 2
+        );
+
+        params_vec.push(Box::new(page_size));
+        params_vec.push(Box::new(offset));
+
+        let params_refs: Vec<&dyn rusqlite::ToSql> =
+            params_vec.iter().map(|p| p.as_ref()).collect();
+
+        let mut stmt = conn.prepare(&sql)?;
+        let items = stmt
+            .query_map(params_refs.as_slice(), |row| self.row_to_visit_record(row))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let total_pages = (total as f64 / page_size as f64).ceil() as i64;
+
+        Ok(PaginatedResponse {
+            items,
+            total,
+            page,
+            page_size,
+            total_pages,
+        })
+    }
+
+    pub fn update_status(
+        &self,
+        user: &AuthUser,
+        record_id: Uuid,
+        req: UpdateStatusRequest,
+    ) -> AppResult<VisitRecord> {
+        let conn = self.db.conn.lock().unwrap();
+        let now = Utc::now();
+
+        let record = {
+            let mut stmt = conn.prepare(
+                r#"SELECT id, batch_id, source, visit_date, visitor_name, visitor_id_card, visited_person,
+                          visited_address, visit_purpose, visit_content, status, risk_level, verification_status,
+                          current_handler_id, current_handler_name, dispatcher_id, officer_id, chief_id,
+                          version, is_overdue, has_missing_materials, created_at, updated_at
+                   FROM visit_records WHERE id = ?1"#,
+            )?;
+            let mut rows = stmt.query(params![record_id.to_string()])?;
+            if let Some(row) = rows.next()? {
+                self.row_to_visit_record(row)?
+            } else {
+                return Err(AppError::NotFound);
+            }
+        };
+
+        if record.version != req.expected_version {
+            return Err(AppError::VersionConflict);
+        }
+
+        let allowed = record.status.allowed_next(user.role);
+        if !allowed.contains(&req.target_status) {
+            let required_role = record.status.required_role();
+            return Err(AppError::StatusConflict {
+                current: record.status.display_name().to_string(),
+                expected: req.target_status.display_name().to_string(),
+                actor: required_role.display_name().to_string(),
+            });
+        }
+
+        if user.role == Role::PoliceOfficer
+            && record.status == VisitStatus::Processing
+        {
+            if let Some(hid) = record.current_handler_id {
+                if hid != user.id {
+                    return Err(AppError::UnauthorizedAction);
+                }
+            } else {
+                return Err(AppError::UnauthorizedAction);
+            }
+        }
+
+        if req.target_status == VisitStatus::Processing
+            && record.status == VisitStatus::PendingDispatch
+        {
+            if let Some(ev_ids) = &req.evidence_ids {
+                if ev_ids.is_empty() {
+                    return Err(AppError::MissingEvidence(
+                        "派发前需上传走访通知书或登记凭证".to_string(),
+                    ));
+                }
+            } else {
+                return Err(AppError::MissingEvidence(
+                    "派发前需上传走访通知书或登记凭证".to_string(),
+                ));
+            }
+        }
+
+        if req.target_status == VisitStatus::Closed
+            && record.status == VisitStatus::Processing
+        {
+            if let Some(ev_ids) = &req.evidence_ids {
+                if ev_ids.len() < 2 {
+                    return Err(AppError::MissingEvidence(
+                        "归档需上传现场照片、签字确认单等至少2份证据".to_string(),
+                    ));
+                }
+            } else {
+                return Err(AppError::MissingEvidence(
+                    "归档需上传现场照片、签字确认单等至少2份证据".to_string(),
+                ));
+            }
+        }
+
+        let (action, new_handler_id, new_handler_name, new_verification) = match (
+            record.status,
+            req.target_status,
+            user.role,
+        ) {
+            (VisitStatus::PendingDispatch, VisitStatus::Processing, Role::Dispatcher) => {
+                (
+                    "派发给民警处理".to_string(),
+                    Some(user.id),
+                    Some(user.display_name.clone()),
+                    VerificationStatus::Pending,
+                )
+            }
+            (VisitStatus::Processing, VisitStatus::Closed, Role::PoliceOfficer) => {
+                (
+                    "民警处理完成，提交归档".to_string(),
+                    None::<Uuid>,
+                    None::<String>,
+                    VerificationStatus::Verified,
+                )
+            }
+            (VisitStatus::Processing, VisitStatus::PendingDispatch, Role::PoliceOfficer) => {
+                (
+                    "退回补正".to_string(),
+                    record.dispatcher_id,
+                    None,
+                    VerificationStatus::NeedsRecheck,
+                )
+            }
+            _ => (
+                "状态变更".to_string(),
+                None,
+                None,
+                record.verification_status,
+            ),
+        };
+
+        let has_missing = if req.target_status == VisitStatus::PendingDispatch
+            && record.status == VisitStatus::Processing
+        {
+            true
+        } else {
+            record.has_missing_materials
+        };
+
+        let new_version = record.version + 1;
+
+        conn.execute(
+            r#"UPDATE visit_records SET 
+               status = ?1,
+               verification_status = ?2,
+               current_handler_id = ?3,
+               current_handler_name = ?4,
+               officer_id = CASE WHEN ?5 IS NOT NULL THEN ?5 ELSE officer_id END,
+               chief_id = CASE WHEN ?6 IS NOT NULL THEN ?6 ELSE chief_id END,
+               version = ?7,
+               has_missing_materials = ?8,
+               updated_at = ?9
+               WHERE id = ?10 AND version = ?11"#,
+            params![
+                req.target_status.as_str(),
+                new_verification.as_str(),
+                new_handler_id.map(|u| u.to_string()),
+                new_handler_name,
+                if user.role == Role::PoliceOfficer {
+                    Some(user.id.to_string())
+                } else {
+                    None
+                },
+                if user.role == Role::StationChief {
+                    Some(user.id.to_string())
+                } else {
+                    None
+                },
+                new_version,
+                if has_missing { 1i64 } else { 0i64 },
+                now.to_rfc3339(),
+                record_id.to_string(),
+                record.version,
+            ],
+        )?;
+
+        let seq_stmt =
+            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM processing_records WHERE visit_record_id = ?1";
+        let next_seq: i32 = conn.query_row(seq_stmt, params![record_id.to_string()], |row| row.get(0))?;
+
+        let proc_id = Uuid::new_v4();
+        let final_comment = if let Some(reason) = req.exception_reason.clone() {
+            let exc_id = Uuid::new_v4();
+            conn.execute(
+                r#"INSERT INTO exception_reasons 
+                   (id, visit_record_id, reporter_id, reporter_name, exception_type, reason, 
+                    resolved, resolved_by, resolved_at, created_at)
+                   VALUES (?1,?2,?3,?4,?5,?6,0,NULL,NULL,?7)"#,
+                params![
+                    exc_id.to_string(),
+                    record_id.to_string(),
+                    user.id.to_string(),
+                    user.display_name,
+                    "退回补正",
+                    reason,
+                    now.to_rfc3339(),
+                ],
+            )?;
+            Some(format!("{} 原因: {}", req.comment.unwrap_or_default(), reason))
+        } else {
+            req.comment.clone()
+        };
+
+        conn.execute(
+            r#"INSERT INTO processing_records 
+               (id, visit_record_id, handler_id, handler_name, handler_role, action, 
+                from_status, to_status, comment, sequence, created_at)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"#,
+            params![
+                proc_id.to_string(),
+                record_id.to_string(),
+                user.id.to_string(),
+                user.display_name,
+                user.role.as_str(),
+                action,
+                record.status.as_str(),
+                req.target_status.as_str(),
+                final_comment,
+                next_seq,
+                now.to_rfc3339(),
+            ],
+        )?;
+
+        drop(conn);
+        self.get_visit_record_by_id(record_id)
+    }
+
+    pub fn batch_process(
+        &self,
+        user: &AuthUser,
+        req: BatchProcessRequest,
+    ) -> AppResult<BatchProcessResult> {
+        let mut results = Vec::with_capacity(req.record_ids.len());
+        let mut success_count = 0;
+
+        for (i, rid) in req.record_ids.iter().enumerate() {
+            let expected_version = req.expected_versions.get(i).copied().unwrap_or(1);
+            match self.update_status(
+                user,
+                *rid,
+                UpdateStatusRequest {
+                    target_status: req.target_status,
+                    expected_version,
+                    comment: req.comment.clone(),
+                    evidence_ids: None,
+                    exception_reason: None,
+                },
+            ) {
+                Ok(_) => {
+                    success_count += 1;
+                    results.push(BatchProcessItemResult {
+                        record_id: *rid,
+                        success: true,
+                        error: None,
+                        error_type: None,
+                    });
+                }
+                Err(e) => {
+                    let error_type = match &e {
+                        AppError::VersionConflict => Some("version_conflict".to_string()),
+                        AppError::StatusConflict { .. } => Some("status_conflict".to_string()),
+                        AppError::MissingEvidence(_) => Some("missing_evidence".to_string()),
+                        AppError::UnauthorizedAction => Some("unauthorized".to_string()),
+                        AppError::NotFound => Some("not_found".to_string()),
+                        _ => Some("unknown".to_string()),
+                    };
+                    results.push(BatchProcessItemResult {
+                        record_id: *rid,
+                        success: false,
+                        error: Some(e.to_string()),
+                        error_type,
+                    });
+                }
+            }
+        }
+
+        Ok(BatchProcessResult {
+            total: req.record_ids.len(),
+            success: success_count,
+            failed: req.record_ids.len() - success_count,
+            results,
+        })
+    }
+
+    pub fn create_attachment(
+        &self,
+        user: &AuthUser,
+        record_id: Uuid,
+        req: CreateAttachmentRequest,
+    ) -> AppResult<Attachment> {
+        let conn = self.db.conn.lock().unwrap();
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+
+        self.get_visit_record_by_id(record_id)?;
+
+        conn.execute(
+            r#"INSERT INTO attachments 
+               (id, visit_record_id, file_name, file_type, file_size, evidence_type, uploaded_by, uploaded_at)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8)"#,
+            params![
+                id.to_string(),
+                record_id.to_string(),
+                req.file_name,
+                req.file_type,
+                req.file_size,
+                req.evidence_type,
+                user.id.to_string(),
+                now.to_rfc3339(),
+            ],
+        )?;
+
+        Ok(Attachment {
+            id,
+            visit_record_id: record_id,
+            file_name: req.file_name,
+            file_type: req.file_type,
+            file_size: req.file_size,
+            evidence_type: req.evidence_type,
+            uploaded_by: user.id,
+            uploaded_at: now,
+        })
+    }
+
+    pub fn create_audit_note(
+        &self,
+        user: &AuthUser,
+        record_id: Uuid,
+        req: CreateAuditNoteRequest,
+    ) -> AppResult<AuditNote> {
+        let conn = self.db.conn.lock().unwrap();
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+
+        self.get_visit_record_by_id(record_id)?;
+
+        conn.execute(
+            r#"INSERT INTO audit_notes 
+               (id, visit_record_id, operator_id, operator_name, note, created_at)
+               VALUES (?1,?2,?3,?4,?5,?6)"#,
+            params![
+                id.to_string(),
+                record_id.to_string(),
+                user.id.to_string(),
+                user.display_name,
+                req.note,
+                now.to_rfc3339(),
+            ],
+        )?;
+
+        Ok(AuditNote {
+            id,
+            visit_record_id: record_id,
+            operator_id: user.id,
+            operator_name: user.display_name.clone(),
+            note: req.note,
+            created_at: now,
+        })
+    }
+
+    pub fn create_exception(
+        &self,
+        user: &AuthUser,
+        record_id: Uuid,
+        req: CreateExceptionRequest,
+    ) -> AppResult<ExceptionReason> {
+        let conn = self.db.conn.lock().unwrap();
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+
+        self.get_visit_record_by_id(record_id)?;
+
+        conn.execute(
+            r#"INSERT INTO exception_reasons 
+               (id, visit_record_id, reporter_id, reporter_name, exception_type, reason, 
+                resolved, resolved_by, resolved_at, created_at)
+               VALUES (?1,?2,?3,?4,?5,?6,0,NULL,NULL,?7)"#,
+            params![
+                id.to_string(),
+                record_id.to_string(),
+                user.id.to_string(),
+                user.display_name,
+                req.exception_type,
+                req.reason,
+                now.to_rfc3339(),
+            ],
+        )?;
+
+        Ok(ExceptionReason {
+            id,
+            visit_record_id: record_id,
+            reporter_id: user.id,
+            reporter_name: user.display_name.clone(),
+            exception_type: req.exception_type,
+            reason: req.reason,
+            resolved: false,
+            resolved_by: None,
+            resolved_at: None,
+            created_at: now,
+        })
+    }
+
+    pub fn get_statistics(&self, _user: &AuthUser) -> AppResult<StatisticsResponse> {
+        let conn = self.db.conn.lock().unwrap();
+
+        let count_by_status = |status: VisitStatus| -> AppResult<i64> {
+            let s = "SELECT COUNT(*) FROM visit_records WHERE status = ?1";
+            let mut stmt = conn.prepare(s)?;
+            Ok(stmt.query_row(params![status.as_str()], |row| row.get(0))?)
+        };
+
+        let total_records: i64 = {
+            let s = "SELECT COUNT(*) FROM visit_records";
+            let mut stmt = conn.prepare(s)?;
+            stmt.query_row([], |row| row.get(0))?
+        };
+
+        let pending_dispatch = count_by_status(VisitStatus::PendingDispatch)?;
+        let processing = count_by_status(VisitStatus::Processing)?;
+        let closed = count_by_status(VisitStatus::Closed)?;
+
+        let overdue_count: i64 = {
+            let s = "SELECT COUNT(*) FROM visit_records WHERE is_overdue = 1";
+            let mut stmt = conn.prepare(s)?;
+            stmt.query_row([], |row| row.get(0))?
+        };
+
+        let missing_materials: i64 = {
+            let s = "SELECT COUNT(*) FROM visit_records WHERE has_missing_materials = 1";
+            let mut stmt = conn.prepare(s)?;
+            stmt.query_row([], |row| row.get(0))?
+        };
+
+        let risk_high: i64 = {
+            let s = "SELECT COUNT(*) FROM visit_records WHERE risk_level = ?1";
+            let mut stmt = conn.prepare(s)?;
+            stmt.query_row(params![RiskLevel::High.as_str()], |row| row.get(0))?
+        };
+
+        let risk_critical: i64 = {
+            let s = "SELECT COUNT(*) FROM visit_records WHERE risk_level = ?1";
+            let mut stmt = conn.prepare(s)?;
+            stmt.query_row(params![RiskLevel::Critical.as_str()], |row| row.get(0))?
+        };
+
+        let mut by_risk = HashMap::new();
+        for rl in [
+            RiskLevel::None,
+            RiskLevel::Low,
+            RiskLevel::Medium,
+            RiskLevel::High,
+            RiskLevel::Critical,
+        ] {
+            let s = "SELECT COUNT(*) FROM visit_records WHERE risk_level = ?1";
+            let mut stmt = conn.prepare(s)?;
+            let c: i64 = stmt.query_row(params![rl.as_str()], |row| row.get(0))?;
+            by_risk.insert(rl.as_str().to_string(), c);
+        }
+
+        let mut by_status = HashMap::new();
+        for st in [
+            VisitStatus::PendingDispatch,
+            VisitStatus::Processing,
+            VisitStatus::Closed,
+        ] {
+            let c = count_by_status(st)?;
+            by_status.insert(st.as_str().to_string(), c);
+        }
+
+        Ok(StatisticsResponse {
+            total_records,
+            pending_dispatch,
+            processing,
+            closed,
+            overdue_count,
+            missing_materials,
+            risk_high,
+            risk_critical,
+            by_risk,
+            by_status,
+        })
+    }
+}
