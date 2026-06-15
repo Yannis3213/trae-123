@@ -747,6 +747,12 @@ func ProcessNode(c *gin.Context) {
 		return
 	}
 
+	if req.Result != "completed" {
+		saveAuditNote(order.ID, "status_conflict", username, role, "节点操作拦截：节点结果必须为 completed，实际为"+req.Result, order.Version)
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "节点操作结果必须标记为已完成(completed)"})
+		return
+	}
+
 	followupDone := order.FollowupStatus == "completed"
 	archiveDone := order.ArchiveStatus == "completed"
 
@@ -758,9 +764,24 @@ func ProcessNode(c *gin.Context) {
 			return
 		}
 
+		if order.ServiceNode != "" && order.ServiceNode != models.NodeFollowup {
+			content := fmt.Sprintf("节点顺序冲突：当前服务节点为%s，请求节点为%s", order.ServiceNode, req.Node)
+			saveAuditNote(order.ID, "status_conflict", username, role, content, order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "当前服务节点不匹配，无法进行回访确认"})
+			return
+		}
+
 		if role != models.RoleAdvisor {
 			saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非理财顾问尝试进行回访确认", order.Version)
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "只有理财顾问可以进行回访确认"})
+			return
+		}
+
+		if order.CurrentHandler != "" && order.CurrentHandler != username {
+			saveAuditNote(order.ID, "handler_conflict", username, role,
+				"当前处理人冲突：节点当前处理人应为"+order.CurrentHandler+"，实际为"+username, order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false,
+				"message": "当前节点的处理人是 " + order.CurrentHandler + "，请由该处理人进行回访确认"})
 			return
 		}
 
@@ -783,9 +804,24 @@ func ProcessNode(c *gin.Context) {
 			return
 		}
 
+		if order.ServiceNode != "" && order.ServiceNode != models.NodeArchive {
+			content := fmt.Sprintf("节点顺序冲突：当前服务节点为%s，请求节点为%s", order.ServiceNode, req.Node)
+			saveAuditNote(order.ID, "status_conflict", username, role, content, order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "当前服务节点不匹配，无法进行留痕归档"})
+			return
+		}
+
 		if role != models.RoleCompliance {
 			saveAuditNote(order.ID, "unauthorized", username, role, "越权操作：非合规专员尝试进行留痕归档", order.Version)
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "只有合规专员可以进行留痕归档"})
+			return
+		}
+
+		if order.CurrentHandler != "" && order.CurrentHandler != username {
+			saveAuditNote(order.ID, "handler_conflict", username, role,
+				"当前处理人冲突：节点当前处理人应为"+order.CurrentHandler+"，实际为"+username, order.Version)
+			c.JSON(http.StatusBadRequest, gin.H{"success": false,
+				"message": "当前节点的处理人是 " + order.CurrentHandler + "，请由该处理人进行留痕归档"})
 			return
 		}
 
@@ -810,6 +846,9 @@ func ProcessNode(c *gin.Context) {
 		order.FollowupTime = &now
 		order.FollowupOperator = username
 		order.FollowupResult = req.Remark
+		if order.Compliance != "" {
+			order.CurrentHandler = order.Compliance
+		}
 		order.Version++
 
 		processRecord := models.ProcessRecord{
@@ -819,13 +858,14 @@ func ProcessNode(c *gin.Context) {
 			Action:       "回访确认",
 			Operator:     username,
 			OperatorRole: role,
-			Remark:       req.Remark,
+			Remark:       req.Remark + "，交接给合规专员进行留痕归档",
 			IsSupplement: false,
 			IsReturn:     false,
 		}
 		tx.Create(&processRecord)
 
-		saveAuditNote(order.ID, "followup_confirm", username, role, "回访确认完成："+req.Remark, order.Version)
+		saveAuditNote(order.ID, "followup_confirm", username, role,
+			"回访确认完成："+req.Remark+"，CurrentHandler 切换为 "+order.CurrentHandler, order.Version)
 
 	case models.NodeArchive:
 		order.ServiceNode = models.NodeArchive
@@ -833,6 +873,7 @@ func ProcessNode(c *gin.Context) {
 		order.ArchiveTime = &now
 		order.ArchiveOperator = username
 		order.ArchiveRemark = req.Remark
+		order.CurrentHandler = ""
 		order.Version++
 
 		processRecord := models.ProcessRecord{
@@ -842,13 +883,14 @@ func ProcessNode(c *gin.Context) {
 			Action:       "留痕归档",
 			Operator:     username,
 			OperatorRole: role,
-			Remark:       req.Remark,
+			Remark:       req.Remark + "，全部节点办理完毕",
 			IsSupplement: false,
 			IsReturn:     false,
 		}
 		tx.Create(&processRecord)
 
-		saveAuditNote(order.ID, "archive_complete", username, role, "留痕归档完成："+req.Remark, order.Version)
+		saveAuditNote(order.ID, "archive_complete", username, role,
+			"留痕归档完成："+req.Remark+"，CurrentHandler 清空，闭环完成", order.Version)
 	}
 
 	if err := tx.Save(&order).Error; err != nil {

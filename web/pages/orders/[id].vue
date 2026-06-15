@@ -329,49 +329,41 @@
                 <div class="form-item">
                   <label class="form-label">回访结果</label>
                   <select v-model="nodeForm.followup_result" class="form-select">
-                    <option value="">请选择回访结果</option>
-                    <option value="completed">已完成</option>
-                    <option value="failed">未联系上</option>
-                    <option value="pending">待跟进</option>
+                    <option value="completed">回访完成（已确认）</option>
                   </select>
                 </div>
                 <div class="form-item">
                   <label class="form-label">回访备注</label>
-                  <textarea v-model="nodeForm.followup_remark" class="form-input" rows="3" placeholder="请输入回访详情"></textarea>
+                  <textarea v-model="nodeForm.followup_remark" class="form-input" rows="3" placeholder="请输入回访详情，如：客户对服务满意、确认了解产品风险等"></textarea>
                 </div>
                 <button 
                   class="btn btn-primary w-full mt-10" 
                   @click="handleNodeProcess('followup')"
                   :disabled="processingNode || !nodeForm.followup_result"
                 >
-                  {{ processingNode ? '提交中...' : '确认回访' }}
+                  {{ processingNode ? '提交中...' : '确认回访并交接给合规专员' }}
                 </button>
               </div>
               
               <div v-if="order.followup_status === 'completed' && (!order.archive_status || order.archive_status !== 'completed')" class="mt-20">
                 <h4 class="mb-10">留痕归档</h4>
-                <div v-if="order.followup_status !== 'completed'" class="alert alert-warning">
-                  请先完成回访确认后再进行归档。
-                </div>
-                <template v-else>
+                <template>
                   <div class="form-item">
                     <label class="form-label">归档状态</label>
                     <select v-model="nodeForm.archive_result" class="form-select">
-                      <option value="">请选择归档状态</option>
-                      <option value="completed">已归档</option>
-                      <option value="pending">待归档</option>
+                      <option value="completed">归档完成</option>
                     </select>
                   </div>
                   <div class="form-item">
                     <label class="form-label">归档备注</label>
-                    <textarea v-model="nodeForm.archive_remark" class="form-input" rows="3" placeholder="请输入归档详情"></textarea>
+                    <textarea v-model="nodeForm.archive_remark" class="form-input" rows="3" placeholder="请输入归档详情，如：档案编号、存放位置等"></textarea>
                   </div>
                   <button 
                     class="btn btn-primary w-full mt-10" 
                     @click="handleNodeProcess('archive')"
                     :disabled="processingNode || !nodeForm.archive_result"
                   >
-                    {{ processingNode ? '提交中...' : '确认归档' }}
+                    {{ processingNode ? '提交中...' : '确认归档并完成办理闭环' }}
                   </button>
                 </template>
               </div>
@@ -436,9 +428,9 @@ const errorMsg = ref('')
 const processingNode = ref(false)
 const nodeErrorMsg = ref('')
 const nodeForm = ref({
-  followup_result: '',
+  followup_result: 'completed',
   followup_remark: '',
-  archive_result: '',
+  archive_result: 'completed',
   archive_remark: ''
 })
 
@@ -497,22 +489,21 @@ const canProcessNode = computed(() => {
   const role = authStore.userRole
   const username = authStore.user?.username
   
-  const currentNode = order.value.service_node || 'advisory'
   const followupDone = order.value.followup_status === 'completed'
   const archiveDone = order.value.archive_status === 'completed'
   
   if (followupDone && archiveDone) return false
   
   if (role === 'advisor' && !followupDone) {
-    if (order.value.advisor && order.value.advisor !== username) return false
+    if (order.value.service_node && order.value.service_node !== 'followup') return false
+    if (order.value.current_handler && order.value.current_handler !== username) return false
     return true
   }
   
-  if (role === 'compliance') {
-    if (followupDone && !archiveDone) {
-      if (order.value.compliance && order.value.compliance !== username) return false
-      return true
-    }
+  if (role === 'compliance' && followupDone && !archiveDone) {
+    if (order.value.service_node && order.value.service_node !== 'archive') return false
+    if (order.value.current_handler && order.value.current_handler !== username) return false
+    return true
   }
   
   return false
@@ -531,23 +522,37 @@ function getNodeAccessHint() {
     return '全部节点已完成，服务单已办结归档。'
   }
   
-  if (role === 'advisor') {
-    if (followupDone) return '回访确认已完成，请等待合规专员进行归档操作。'
-    if (order.value.advisor && order.value.advisor !== username) {
-      return '该服务单的理财顾问是 ' + order.value.advisor + '，您无权操作回访确认。'
+  if (order.value.current_handler && order.value.current_handler !== username) {
+    if (!followupDone) {
+      return '当前节点（回访确认）的处理人是 ' + order.value.current_handler + '，请由该理财顾问进行操作。'
+    } else {
+      return '当前节点（留痕归档）的处理人是 ' + order.value.current_handler + '，请由该合规专员进行操作。'
     }
   }
   
-  if (role === 'compliance') {
-    if (!followupDone) return '请先由理财顾问完成回访确认。'
-    if (order.value.compliance && order.value.compliance !== username) {
-      return '该服务单的合规专员是 ' + order.value.compliance + '，您无权操作归档。'
+  if (order.value.service_node === 'followup' && !followupDone) {
+    if (role !== 'advisor') {
+      return '当前处于回访确认节点，请切换到理财顾问角色（' + (order.value.advisor || '对应顾问') + '）进行操作。'
     }
   }
   
-  if (role === 'manager') {
-    return '经理角色无需参与节点办理操作。'
+  if (order.value.service_node === 'archive' && followupDone && !archiveDone) {
+    if (role !== 'compliance') {
+      return '当前处于留痕归档节点，请切换到合规专员角色（' + (order.value.compliance || '对应专员') + '）进行操作。'
+    }
   }
+  
+  if (!followupDone) {
+    if (role === 'advisor') {
+      if (order.value.service_node && order.value.service_node !== 'followup') {
+        return '服务节点不匹配，当前节点不是回访确认。'
+      }
+    }
+    if (role === 'compliance') return '请先由理财顾问完成回访确认后，再进行归档操作。'
+    if (role === 'manager') return '经理角色无需参与节点办理操作。'
+  }
+  
+  if (role === 'manager') return '经理角色无需参与节点办理操作。'
   
   return '您无权操作此服务单的节点办理。'
 }
