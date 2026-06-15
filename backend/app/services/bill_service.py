@@ -399,12 +399,26 @@ class BillService:
                 ))
                 failed_count += 1
                 
+                import json
+                retry_snapshot = json.dumps({
+                    "bill_version": item.bill_version,
+                    "target_status": item.target_status,
+                    "evidence": item.evidence or {},
+                    "responsible_person": request.responsible_person,
+                    "deadline": str(request.deadline) if request.deadline else None,
+                    "processing_opinion": request.processing_opinion,
+                    "audit_remark": request.audit_remark,
+                }, ensure_ascii=False)
+                
                 self.audit_service.log_operation(
                     operation_type=OperationType.BATCH_PROCESS,
                     operator=operator,
                     operator_role=operator_role,
                     bill_id=item.bill_id,
                     batch_no=batch_no,
+                    current_status=BillStatus(item.target_status) if item.target_status else None,
+                    bill_version=item.bill_version,
+                    change_content=retry_snapshot,
                     failure_reason=str(e),
                 )
         
@@ -509,6 +523,14 @@ class BillService:
         
         for bill_id in bill_ids:
             bill_no = "UNKNOWN"
+            retry_version: Optional[int] = None
+            retry_target_status: Optional[BillStatus] = None
+            retry_evidence: Optional[Dict[str, Any]] = None
+            retry_responsible: Optional[str] = None
+            retry_deadline: Optional[Any] = None
+            retry_opinion: str = "重试处理"
+            retry_audit_remark: Optional[str] = None
+            
             try:
                 bill = self.db.query(EnergyBill).filter(EnergyBill.id == bill_id).first()
                 if not bill:
@@ -520,6 +542,14 @@ class BillService:
                         error_code="NOT_FOUND",
                     ))
                     failed_count += 1
+                    self.audit_service.log_operation(
+                        operation_type=OperationType.BATCH_PROCESS,
+                        operator=operator,
+                        operator_role=operator_role,
+                        bill_id=bill_id,
+                        batch_no=batch_no,
+                        failure_reason="账单不存在",
+                    )
                     continue
                 
                 bill_no = bill.bill_no
@@ -530,13 +560,36 @@ class BillService:
                     AuditLog.failure_reason.isnot(None),
                 ).order_by(AuditLog.created_at.desc()).first()
                 
-                retry_version = bill.version
-                retry_target_status: Optional[BillStatus] = None
-                retry_evidence: Optional[Dict[str, Any]] = None
-                
-                if last_failed_audit and last_failed_audit.bill_version:
+                if last_failed_audit:
                     retry_version = last_failed_audit.bill_version
-                    retry_target_status = BillStatus(last_failed_audit.current_status) if last_failed_audit.current_status else None
+                    if last_failed_audit.current_status:
+                        try:
+                            retry_target_status = BillStatus(last_failed_audit.current_status)
+                        except (ValueError, KeyError):
+                            retry_target_status = None
+                    
+                    if last_failed_audit.change_content and last_failed_audit.change_content.startswith("{"):
+                        try:
+                            snapshot = json.loads(last_failed_audit.change_content)
+                            if snapshot.get("bill_version") is not None:
+                                retry_version = snapshot["bill_version"]
+                            if snapshot.get("target_status"):
+                                try:
+                                    retry_target_status = BillStatus(snapshot["target_status"])
+                                except (ValueError, KeyError):
+                                    pass
+                            retry_evidence = snapshot.get("evidence") or None
+                            retry_responsible = snapshot.get("responsible_person") or None
+                            if snapshot.get("deadline"):
+                                retry_deadline = snapshot["deadline"]
+                            if snapshot.get("processing_opinion"):
+                                retry_opinion = snapshot["processing_opinion"]
+                            retry_audit_remark = snapshot.get("audit_remark") or None
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+                
+                if retry_version is None:
+                    retry_version = bill.version
                 
                 if bill.status not in [BillStatus.RETURNED.value, BillStatus.MATERIALS_MISSING.value]:
                     results.append(BatchProcessItemResult(
@@ -555,6 +608,7 @@ class BillService:
                         batch_no=batch_no,
                         previous_status=BillStatus(bill.status),
                         bill_version=retry_version,
+                        change_content=f"重放参数：版本={retry_version}, 目标状态={retry_target_status.value if retry_target_status else 'default'}",
                         failure_reason=f"当前状态 {bill.status} 不允许重试",
                     )
                     continue
@@ -566,13 +620,24 @@ class BillService:
                         else BillStatus.IN_PROCESS
                     )
                 
+                if not retry_responsible:
+                    retry_responsible = operator
+                if not retry_deadline:
+                    retry_deadline = datetime.utcnow()
+                elif isinstance(retry_deadline, str):
+                    try:
+                        retry_deadline = datetime.fromisoformat(retry_deadline.replace("Z", "+00:00"))
+                    except (ValueError, TypeError):
+                        retry_deadline = datetime.utcnow()
+                
                 process_request = EnergyBillProcessRequest(
                     bill_id=bill_id,
                     target_status=retry_target_status.value,
                     bill_version=retry_version,
-                    responsible_person=operator,
-                    deadline=datetime.utcnow(),
-                    processing_opinion="重试处理",
+                    responsible_person=retry_responsible,
+                    deadline=retry_deadline,
+                    processing_opinion=retry_opinion,
+                    audit_remark=retry_audit_remark,
                     evidence=retry_evidence,
                 )
                 
@@ -606,6 +671,9 @@ class BillService:
                     operator_role=operator_role,
                     bill_id=bill_id,
                     batch_no=batch_no,
+                    current_status=retry_target_status,
+                    bill_version=retry_version,
+                    change_content=f"重放参数：版本={retry_version}, 目标状态={retry_target_status.value if retry_target_status else 'default'}",
                     failure_reason=str(e),
                 )
         
@@ -614,7 +682,7 @@ class BillService:
             operator=operator,
             operator_role=operator_role,
             batch_no=batch_no,
-            change_content=f"批量重试：成功 {success_count} 条，失败 {failed_count} 条",
+            change_content=f"批量重放重试：成功 {success_count} 条，失败 {failed_count} 条",
         )
         
         self.db.commit()

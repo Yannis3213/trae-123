@@ -178,6 +178,11 @@ class ExportService:
         self,
         bill_id: Optional[int] = None,
         batch_no: Optional[str] = None,
+        operator: Optional[str] = None,
+        operation_type: Optional[str] = None,
+        bill_no: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
         exporter: str = "",
         exporter_role: Role = Role.PARK_MANAGER,
     ) -> Dict[str, Any]:
@@ -187,6 +192,33 @@ class ExportService:
             query = query.filter(AuditLog.bill_id == bill_id)
         if batch_no:
             query = query.filter(AuditLog.batch_no == batch_no)
+        if operator:
+            query = query.filter(AuditLog.operator == operator)
+        if operation_type:
+            query = query.filter(AuditLog.operation_type == operation_type)
+        if bill_no:
+            from app.models.energy_bill import EnergyBill
+            query = query.join(EnergyBill, AuditLog.bill_id == EnergyBill.id).filter(
+                EnergyBill.bill_no.like(f"%{bill_no}%")
+            )
+        if start_date:
+            try:
+                if isinstance(start_date, str):
+                    start_dt = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
+                else:
+                    start_dt = datetime.combine(start_date, datetime.min.time())
+                query = query.filter(AuditLog.created_at >= start_dt)
+            except (ValueError, TypeError):
+                pass
+        if end_date:
+            try:
+                if isinstance(end_date, str):
+                    end_dt = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+                else:
+                    end_dt = datetime.combine(end_date, datetime.max.time())
+                query = query.filter(AuditLog.created_at <= end_dt)
+            except (ValueError, TypeError):
+                pass
         
         logs = query.order_by(AuditLog.created_at.desc()).all()
         
@@ -220,8 +252,18 @@ class ExportService:
         
         df = pd.DataFrame(data)
         
+        filters_str = self._format_audit_filters(bill_id, batch_no, operator, operation_type, bill_no, start_date, end_date)
+        
         with pd.ExcelWriter(export_path, engine='openpyxl') as writer:
             df.to_excel(writer, sheet_name='审计日志', index=False)
+            
+            summary = pd.DataFrame([{
+                "导出时间": data_time.strftime("%Y-%m-%d %H:%M:%S"),
+                "导出人": exporter,
+                "筛选条件": filters_str,
+                "导出数量": len(logs),
+            }])
+            summary.to_excel(writer, sheet_name='导出说明', index=False)
         
         from app.services.audit_service import AuditService
         audit_service = AuditService(self.db)
@@ -229,7 +271,7 @@ class ExportService:
             operation_type=OperationType.EXPORT,
             operator=exporter,
             operator_role=exporter_role,
-            change_content=f"导出 {len(logs)} 条审计日志",
+            change_content=f"导出 {len(logs)} 条审计日志，筛选条件：{filters_str}",
         )
         
         self.db.commit()
@@ -239,6 +281,33 @@ class ExportService:
             "download_url": f"/api/export/download/{export_filename}",
             "total_count": len(logs),
             "data_time": data_time,
-            "filters": f"账单ID={bill_id or '全部'}, 批次号={batch_no or '全部'}",
+            "filters": filters_str,
             "exporter": exporter,
         }
+    
+    def _format_audit_filters(
+        self,
+        bill_id: Optional[int] = None,
+        batch_no: Optional[str] = None,
+        operator: Optional[str] = None,
+        operation_type: Optional[str] = None,
+        bill_no: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> str:
+        conditions = []
+        if bill_id:
+            conditions.append(f"账单ID={bill_id}")
+        if batch_no:
+            conditions.append(f"批次号={batch_no}")
+        if operator:
+            conditions.append(f"操作人={operator}")
+        if operation_type:
+            conditions.append(f"操作类型={OPERATION_NAMES.get(OperationType(operation_type), operation_type)}")
+        if bill_no:
+            conditions.append(f"账单编号={bill_no}")
+        if start_date:
+            conditions.append(f"开始日期={start_date}")
+        if end_date:
+            conditions.append(f"结束日期={end_date}")
+        return "; ".join(conditions) if conditions else "无筛选条件（全部）"

@@ -33,6 +33,8 @@ const AuditPage: Component = () => {
       if (filters().bill_no) params.bill_no = filters().bill_no;
       if (filters().operator_id) params.operator = filters().operator_id;
       if (filters().operation_type) params.operation_type = filters().operation_type;
+      if (filters().start_date) params.start_date = filters().start_date;
+      if (filters().end_date) params.end_date = filters().end_date;
 
       const response = await auditApi.getLogs(params);
       setLogs(response.data.items);
@@ -75,12 +77,14 @@ const AuditPage: Component = () => {
                   if (filters().bill_no) params.bill_no = filters().bill_no;
                   if (filters().operator_id) params.operator = filters().operator_id;
                   if (filters().operation_type) params.operation_type = filters().operation_type;
+                  if (filters().start_date) params.start_date = filters().start_date;
+                  if (filters().end_date) params.end_date = filters().end_date;
                   const response = await exportApi.exportAuditLogs(params);
                   const a = document.createElement("a");
                   a.href = `http://localhost:8008${response.data.download_url}`;
                   a.download = response.data.filename;
                   a.click();
-                  alert(`导出成功：${response.data.total_count} 条审计日志，时间戳 ${response.data.data_time}`);
+                  alert(`导出成功：共 ${response.data.total_count} 条审计日志\n筛选条件：${response.data.filters}\n数据时间：${response.data.data_time}\n导出人：${response.data.exporter}`);
                 } catch (err: any) {
                   alert(err.message || "导出失败");
                 }
@@ -94,7 +98,7 @@ const AuditPage: Component = () => {
       </div>
 
       <div class="bg-white rounded-lg shadow-sm p-4">
-        <div class="grid grid-cols-5 gap-4">
+        <div class="grid grid-cols-6 gap-4">
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">账单编号</label>
             <input
@@ -102,6 +106,16 @@ const AuditPage: Component = () => {
               value={filters().bill_no}
               onInput={(e) => setFilters((prev) => ({ ...prev, bill_no: e.target.value }))}
               placeholder="如：EB202406001"
+              class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+            />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">操作人</label>
+            <input
+              type="text"
+              value={filters().operator_id}
+              onInput={(e) => setFilters((prev) => ({ ...prev, operator_id: e.target.value }))}
+              placeholder="如：yuanqu"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
             />
           </div>

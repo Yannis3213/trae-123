@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, date
 from sqlalchemy.orm import Session
 
 from app.core.constants import (
@@ -96,6 +96,9 @@ class AuditService:
         batch_no: Optional[str] = None,
         operator: Optional[str] = None,
         operation_type: Optional[str] = None,
+        bill_no: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
         page: int = 1,
         page_size: int = 100,
     ) -> Dict[str, Any]:
@@ -109,6 +112,28 @@ class AuditService:
             query = query.filter(AuditLog.operator == operator)
         if operation_type:
             query = query.filter(AuditLog.operation_type == operation_type)
+        if bill_no:
+            query = query.join(EnergyBill, AuditLog.bill_id == EnergyBill.id).filter(
+                EnergyBill.bill_no.like(f"%{bill_no}%")
+            )
+        if start_date:
+            try:
+                if isinstance(start_date, str):
+                    start_dt = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
+                else:
+                    start_dt = datetime.combine(start_date, datetime.min.time())
+                query = query.filter(AuditLog.created_at >= start_dt)
+            except (ValueError, TypeError):
+                pass
+        if end_date:
+            try:
+                if isinstance(end_date, str):
+                    end_dt = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+                else:
+                    end_dt = datetime.combine(end_date, datetime.max.time())
+                query = query.filter(AuditLog.created_at <= end_dt)
+            except (ValueError, TypeError):
+                pass
         
         total = query.count()
         total_pages = (total + page_size - 1) // page_size

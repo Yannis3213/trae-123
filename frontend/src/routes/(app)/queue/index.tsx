@@ -15,18 +15,21 @@ const QueuePage: Component = () => {
     my_todo: 0, my_processing: 0, reviewed: 0, approved: 0, materials_missing: 0,
   });
   const [tabs, setTabs] = createSignal<QueueTabItem[]>([]);
-  const [activeTab, setActiveTab] = createSignal("pending_assign");
+  const [activeTab, setActiveTab] = createSignal<string>("");
 
   const loadQueue = async () => {
     setLoading(true);
     try {
-      const response = await queueApi.getMyQueue({ tab: activeTab() });
+      const currentTab = activeTab() || undefined;
+      const response = await queueApi.getMyQueue({ tab: currentTab });
       const data = response.data;
       setBills(data.items || []);
       setStats(data.statistics);
       setTabs(data.tabs || []);
-      if (data.active_tab && !activeTab()) {
-        setActiveTab(data.active_tab);
+      if (data.tabs && data.tabs.length > 0) {
+        if (!activeTab() || !data.tabs.some((t: QueueTabItem) => t.tab_key === activeTab())) {
+          setActiveTab(data.tabs[0].tab_key);
+        }
       }
     } finally {
       setLoading(false);

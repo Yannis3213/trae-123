@@ -58,6 +58,11 @@ async def download_export_file(
 async def export_audit_logs(
     bill_id: Optional[int] = Query(default=None),
     batch_no: Optional[str] = Query(default=None),
+    operator: Optional[str] = Query(default=None),
+    operation_type: Optional[str] = Query(default=None),
+    bill_no: Optional[str] = Query(default=None),
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
     user: Dict[str, Any] = Dependency(get_current_user),
     role: Role = Dependency(get_current_role),
 ) -> ApiResponse[ExportResponse]:
@@ -67,6 +72,11 @@ async def export_audit_logs(
             result = export_service.export_audit_logs_to_excel(
                 bill_id=bill_id,
                 batch_no=batch_no,
+                operator=operator,
+                operation_type=operation_type,
+                bill_no=bill_no,
+                start_date=start_date,
+                end_date=end_date,
                 exporter=user["username"],
                 exporter_role=role,
             )
