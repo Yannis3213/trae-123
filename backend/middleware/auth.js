@@ -3,8 +3,8 @@ const config = require('../config');
 const db = require('../config/db');
 
 const insertAudit = db.prepare(`
-  INSERT INTO audit_logs (order_id, action, result, reason, operator, operator_role, details, ip_address)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO audit_logs (order_id, order_no, batch_no, action, result, reason, fail_reason, operator, operator_role, details, ip_address)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 function authMiddleware(req, res, next) {
@@ -34,17 +34,18 @@ function roleMiddleware(...roles) {
     }
     if (!roles.includes(req.user.role)) {
       const ip = req.ip || req.connection.remoteAddress;
-      insertAudit.run(null, '权限拦截', 'FAIL', `角色越权: 需要${roles.join('/')}, 当前${req.user.role}`,
-        req.user.username, req.user.role, `接口: ${req.method} ${req.path}`, ip);
+      insertAudit.run(null, null, null, '权限拦截', 'FAIL', `角色越权: 需要${roles.join('/')}, 当前${req.user.role}`,
+        `角色越权: 需要${roles.join('/')}, 当前${req.user.role}`, req.user.username, req.user.role, `接口: ${req.method} ${req.path}`, ip);
       return res.status(403).json({ code: 403, message: '当前角色无权限执行此操作' });
     }
     next();
   };
 }
 
-function writeAudit(orderId, action, result, reason, operator, operatorRole, details, ip) {
+function writeAudit(orderId, action, result, reason, operator, operatorRole, details, ip, orderNo, batchNo, failReason) {
   try {
-    insertAudit.run(orderId || null, action, result, reason, operator, operatorRole, details || null, ip || null);
+    insertAudit.run(orderId || null, orderNo || null, batchNo || null, action, result, reason,
+      failReason || reason || null, operator, operatorRole, details || null, ip || null);
   } catch (e) {
     console.error('写审计日志失败:', e);
   }

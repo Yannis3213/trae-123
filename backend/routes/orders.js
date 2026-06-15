@@ -113,12 +113,13 @@ function validateActionPrerequisites(order, action, actionConfig, version, user,
   if ((order.status === STATUS.ACCEPTED || order.status === STATUS.VERIFIED)
     && order.current_handler
     && [ROLE.VET, ROLE.SUPERVISOR].includes(user.role)
-    && actionConfig.nameEn !== 'accept') {
+    && actionConfig.nameEn !== 'accept'
+    && actionConfig.nameEn !== 'verify') {
     if (order.current_handler !== user.username) {
       result.valid = false;
       result.reason = `非当前处理人，经办人是${order.current_handler}`;
       result.auditLog = buildAuditLog(order.id, `批量${actionConfig.name}拦截`, 'FAIL',
-        result.reason, user.username, user.role, `当前处理人:${order.current_handler}`, ip, order.order_no);
+        result.reason, user.username, user.role, `当前处理人:${order.current_handler}`, ip, order.order_no, order.import_batch_id);
       return result;
     }
   }
@@ -263,11 +264,11 @@ function executeActionTx(order, actionConfig, user, remark, reason, evidenceChec
   const tx = db.transaction(() => {
     db.prepare(updateSql).run(...updateParams);
     db.prepare(`
-      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role,
-        remark, version_before, version_after, evidence_checked, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
-    `).run(order.id, actionConfig.name, order.status, actionConfig.toStatus,
-      user.username, user.role, processRemark, order.version, order.version + 1, evidenceChecked || null);
+      INSERT INTO process_records (order_id, order_no, batch_no, action, from_status, to_status, operator, operator_role,
+        remark, fail_reason, version_before, version_after, evidence_checked, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+    `).run(order.id, order.order_no, order.import_batch_id || null, actionConfig.name, order.status, actionConfig.toStatus,
+      user.username, user.role, processRemark, reason || null, order.version, order.version + 1, evidenceChecked || null);
   });
   tx();
 
@@ -282,7 +283,8 @@ function writeAuditLog(log) {
   if (!log) return;
   try {
     writeAudit(log.orderId, log.action, log.result, log.reason,
-      log.operator, log.operatorRole, log.details, log.ip);
+      log.operator, log.operatorRole, log.details, log.ip,
+      log.orderNo, log.batchNo, log.reason);
   } catch (e) {
     console.error('写审计日志失败:', e);
   }

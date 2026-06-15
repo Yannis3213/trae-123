@@ -62,7 +62,8 @@
             <div class="timeline-action">
               <span :class="'role-tag role-' + p.operator_role" style="font-size:11px;">{{ p.operator_name || p.operator }}</span>
               {{ p.action }}
-              <span v-if="p.orderNo" class="text-xs text-gray" style="margin-left:6px;">{{ p.orderNo }}</span>
+              <span v-if="p.orderNo" class="text-xs text-gray" style="margin-left:6px;">📄 {{ p.orderNo }}</span>
+              <span v-if="p.batchNo" class="text-xs text-gray" style="margin-left:4px;">📦 {{ p.batchNo }}</span>
               <span v-if="p.result === 'SUCCESS'" class="tag" style="background:#d1fae5;color:#065f46;font-size:10px;margin-left:4px;">成功</span>
               <span v-else-if="p.result === 'WARN'" class="tag tag-missing" style="font-size:10px;margin-left:4px;">警告</span>
               <span v-else-if="p.result === 'PARTIAL'" class="tag tag-pending" style="font-size:10px;margin-left:4px;">部分</span>
@@ -72,6 +73,7 @@
               <span v-if="p.reason">{{ p.reason }}</span>
               <span v-else-if="p.details">{{ p.details }}</span>
               <span v-else>-</span>
+              <span v-if="p.fail_reason && p.fail_reason !== p.reason" class="text-xs" style="margin-left:6px;color:#b91c1c;">失败原因: {{ p.fail_reason }}</span>
               <button v-if="p.canRetry" class="btn btn-xs btn-warning" style="margin-left:8px;padding:2px 8px;font-size:10px;"
                 @click.stop="retryItem(p)">
                 重试
@@ -91,8 +93,13 @@
           <div v-for="a in alerts" :key="a.id" class="batch-result-item"
             :class="a.result === 'WARN' ? 'batch-fail' : (a.result === 'PARTIAL' ? 'batch-fail' : 'batch-success')"
             style="font-size:12px;">
-            <div class="font-medium">{{ a.action }} <span v-if="a.orderNo" class="text-xs text-gray">{{ a.orderNo }}</span></div>
+            <div class="font-medium">
+              {{ a.action }}
+              <span v-if="a.orderNo" class="text-xs text-gray" style="margin-left:6px;">📄 {{ a.orderNo }}</span>
+              <span v-if="a.batchNo" class="text-xs text-gray" style="margin-left:4px;">📦 {{ a.batchNo }}</span>
+            </div>
             <div v-if="a.reason" style="margin-top:2px; opacity:0.85;">{{ a.reason }}</div>
+            <div v-if="a.fail_reason && a.fail_reason !== a.reason" style="margin-top:2px;color:#b91c1c;">失败原因: {{ a.fail_reason }}</div>
             <div v-if="a.details" style="margin-top:2px; opacity:0.7;">{{ a.details }}</div>
             <div style="margin-top:2px; opacity:0.7;">{{ a.operator_name }} · {{ a.created_at }}</div>
             <button v-if="a.canRetry" class="btn btn-xs btn-warning" style="margin-top:6px;padding:2px 8px;font-size:10px;"

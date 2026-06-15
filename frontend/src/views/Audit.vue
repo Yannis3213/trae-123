@@ -154,6 +154,7 @@
             <div class="flex justify-between items-start">
               <div>
                 <span class="font-medium">{{ log.orderNo || log.order_id || '批次操作' }}</span>
+                <span v-if="log.batchNo && log.orderNo !== log.batchNo" class="text-xs text-gray" style="margin-left:6px;">📦 {{ log.batchNo }}</span>
                 <span v-if="log.result === 'SUCCESS'" class="tag" style="background:#d1fae5;color:#065f46;font-size:10px;margin-left:6px;">成功</span>
                 <span v-else-if="log.result === 'WARN'" class="tag tag-missing" style="font-size:10px;margin-left:6px;">警告</span>
                 <span v-else-if="log.result === 'PARTIAL'" class="tag tag-pending" style="font-size:10px;margin-left:6px;">部分</span>
@@ -163,6 +164,9 @@
             </div>
             <div v-if="log.reason" class="text-xs mt-1" :style="log.result === 'SUCCESS' ? 'color:#065f46;' : 'color:#b91c1c;'">
               {{ log.reason }}
+            </div>
+            <div v-if="log.fail_reason && log.fail_reason !== log.reason" class="text-xs mt-1" style="color:#b91c1c;">
+              失败原因: {{ log.fail_reason }}
             </div>
             <div v-if="log.details" class="text-xs text-gray mt-1">
               {{ log.details }}

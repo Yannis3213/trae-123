@@ -117,12 +117,15 @@ function initDatabase() {
     CREATE TABLE IF NOT EXISTS process_records (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       order_id INTEGER NOT NULL,
+      order_no TEXT,
+      batch_no TEXT,
       action TEXT NOT NULL,
       from_status TEXT,
       to_status TEXT,
       operator TEXT NOT NULL,
       operator_role TEXT NOT NULL,
       remark TEXT,
+      fail_reason TEXT,
       version_before INTEGER,
       version_after INTEGER,
       evidence_checked TEXT,
@@ -133,9 +136,12 @@ function initDatabase() {
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       order_id INTEGER,
+      order_no TEXT,
+      batch_no TEXT,
       action TEXT NOT NULL,
       result TEXT NOT NULL,
       reason TEXT,
+      fail_reason TEXT,
       operator TEXT NOT NULL,
       operator_role TEXT NOT NULL,
       details TEXT,
@@ -152,10 +158,13 @@ function initDatabase() {
       total_count INTEGER DEFAULT 0,
       success_count INTEGER DEFAULT 0,
       fail_count INTEGER DEFAULT 0,
+      fail_reason TEXT,
       imported_by TEXT NOT NULL,
       imported_at TEXT DEFAULT (datetime('now','localtime')),
       checksum TEXT,
-      status TEXT DEFAULT 'COMPLETED'
+      status TEXT DEFAULT 'COMPLETED',
+      retry_count INTEGER DEFAULT 0,
+      last_retry_at TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_care_orders_status ON care_orders(status);
@@ -217,13 +226,13 @@ function seedDemoData() {
     `);
 
     const insertProcess = db.prepare(`
-      INSERT INTO process_records (order_id, action, from_status, to_status, operator, operator_role, remark, version_before, version_after, evidence_checked)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO process_records (order_id, order_no, batch_no, action, from_status, to_status, operator, operator_role, remark, fail_reason, version_before, version_after, evidence_checked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertAudit = db.prepare(`
-      INSERT INTO audit_logs (order_id, action, result, reason, operator, operator_role, details)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO audit_logs (order_id, order_no, batch_no, action, result, reason, fail_reason, operator, operator_role, details)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const orders = [
@@ -414,54 +423,54 @@ function seedDemoData() {
     });
 
     const processData = [
-      { order: 'ZY20240601001', action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '前台登记入院', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240601001', action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet1', role: 'VET', remark: '张医师接诊', vb: 1, va: 2, ec: '入院文书' },
-      { order: 'ZY20240601001', action: '用药核对', from: 'ACCEPTED', to: 'ACCEPTED', op: 'nurse_supervisor', role: 'SUPERVISOR', remark: '用药记录核对完成', vb: 2, va: 3, ec: '用药记录' },
-      { order: 'ZY20240601001', action: '出院确认', from: 'ACCEPTED', to: 'VERIFIED', op: 'vet1', role: 'VET', remark: '出院确认，体征平稳', vb: 3, va: 4, ec: '出院文书' },
-      { order: 'ZY20240601001', action: '复核归档', from: 'VERIFIED', to: 'ARCHIVED', op: 'director1', role: 'DIRECTOR', remark: '院长复核通过，资料完整归档', vb: 4, va: 5, ec: '全部证据' },
-      { order: 'ZY20240602003', action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '骨折术后入院', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240602003', action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet1', role: 'VET', remark: '张医师接管', vb: 1, va: 2, ec: '影像资料' },
-      { order: 'ZY20240605005', action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '肾衰急诊入院', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240605005', action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet1', role: 'VET', remark: 'ICU收治', vb: 1, va: 2, ec: '入院文书,检验报告' },
-      { order: 'ZY20240605005', action: '用药核对', from: 'ACCEPTED', to: 'VERIFIED', op: 'nurse_supervisor', role: 'SUPERVISOR', remark: '主管核对用药通过', vb: 2, va: 3, ec: '用药记录' },
-      { order: 'ZY20240610007', action: '创建', from: null, to: 'PENDING', op: 'nurse2', role: 'REGISTER', remark: '髌骨脱位术前入院', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240610007', action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet2', role: 'VET', remark: '刘医师接管', vb: 1, va: 2, ec: '手术文书' },
-      { order: 'ZY20240612008', action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '糖尿病酮症急诊', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240612008', action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet2', role: 'VET', remark: 'ICU收治', vb: 1, va: 2, ec: '监护记录' },
-      { order: 'ZY20240612008', action: '用药核对', from: 'ACCEPTED', to: 'VERIFIED', op: 'nurse_supervisor', role: 'SUPERVISOR', remark: '主管核对通过', vb: 2, va: 3, ec: '用药记录' },
-      { order: 'ZY20240603004', action: '创建', from: null, to: 'PENDING', op: 'nurse2', role: 'REGISTER', remark: '术前入院登记', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240603004', action: '退回补正', from: 'PENDING', to: 'PENDING', op: 'vet1', role: 'VET', remark: '缺少术前签字单', vb: 1, va: 2, ec: null },
-      { order: 'ZY20240613009', action: '创建', from: null, to: 'PENDING', op: 'nurse2', role: 'REGISTER', remark: '肠梗阻术后', vb: 1, va: 1, ec: null },
-      { order: 'ZY20240613009', action: '退回补正', from: 'PENDING', to: 'PENDING', op: 'vet1', role: 'VET', remark: '术后护理记录不完整', vb: 1, va: 2, ec: null }
+      { order: 'ZY20240601001', order_no: 'ZY20240601001', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '前台登记入院', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240601001', order_no: 'ZY20240601001', batch_no: null, action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet1', role: 'VET', remark: '张医师接诊', fail_reason: null, vb: 1, va: 2, ec: '入院文书' },
+      { order: 'ZY20240601001', order_no: 'ZY20240601001', batch_no: null, action: '用药核对', from: 'ACCEPTED', to: 'ACCEPTED', op: 'nurse_supervisor', role: 'SUPERVISOR', remark: '用药记录核对完成', fail_reason: null, vb: 2, va: 3, ec: '用药记录' },
+      { order: 'ZY20240601001', order_no: 'ZY20240601001', batch_no: null, action: '出院确认', from: 'ACCEPTED', to: 'VERIFIED', op: 'vet1', role: 'VET', remark: '出院确认，体征平稳', fail_reason: null, vb: 3, va: 4, ec: '出院文书' },
+      { order: 'ZY20240601001', order_no: 'ZY20240601001', batch_no: null, action: '复核归档', from: 'VERIFIED', to: 'ARCHIVED', op: 'director1', role: 'DIRECTOR', remark: '院长复核通过，资料完整归档', fail_reason: null, vb: 4, va: 5, ec: '全部证据' },
+      { order: 'ZY20240602003', order_no: 'ZY20240602003', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '骨折术后入院', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240602003', order_no: 'ZY20240602003', batch_no: null, action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet1', role: 'VET', remark: '张医师接管', fail_reason: null, vb: 1, va: 2, ec: '影像资料' },
+      { order: 'ZY20240605005', order_no: 'ZY20240605005', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '肾衰急诊入院', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240605005', order_no: 'ZY20240605005', batch_no: null, action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet1', role: 'VET', remark: 'ICU收治', fail_reason: null, vb: 1, va: 2, ec: '入院文书,检验报告' },
+      { order: 'ZY20240605005', order_no: 'ZY20240605005', batch_no: null, action: '用药核对', from: 'ACCEPTED', to: 'VERIFIED', op: 'nurse_supervisor', role: 'SUPERVISOR', remark: '主管核对用药通过', fail_reason: null, vb: 2, va: 3, ec: '用药记录' },
+      { order: 'ZY20240610007', order_no: 'ZY20240610007', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse2', role: 'REGISTER', remark: '髌骨脱位术前入院', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240610007', order_no: 'ZY20240610007', batch_no: null, action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet2', role: 'VET', remark: '刘医师接管', fail_reason: null, vb: 1, va: 2, ec: '手术文书' },
+      { order: 'ZY20240612008', order_no: 'ZY20240612008', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse1', role: 'REGISTER', remark: '糖尿病酮症急诊', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240612008', order_no: 'ZY20240612008', batch_no: null, action: '接单', from: 'PENDING', to: 'ACCEPTED', op: 'vet2', role: 'VET', remark: 'ICU收治', fail_reason: null, vb: 1, va: 2, ec: '监护记录' },
+      { order: 'ZY20240612008', order_no: 'ZY20240612008', batch_no: null, action: '用药核对', from: 'ACCEPTED', to: 'VERIFIED', op: 'nurse_supervisor', role: 'SUPERVISOR', remark: '主管核对通过', fail_reason: null, vb: 2, va: 3, ec: '用药记录' },
+      { order: 'ZY20240603004', order_no: 'ZY20240603004', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse2', role: 'REGISTER', remark: '术前入院登记', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240603004', order_no: 'ZY20240603004', batch_no: null, action: '退回补正', from: 'PENDING', to: 'PENDING', op: 'vet1', role: 'VET', remark: '退回补正', fail_reason: '缺少术前签字单', vb: 1, va: 2, ec: null },
+      { order: 'ZY20240613009', order_no: 'ZY20240613009', batch_no: null, action: '创建', from: null, to: 'PENDING', op: 'nurse2', role: 'REGISTER', remark: '肠梗阻术后', fail_reason: null, vb: 1, va: 1, ec: null },
+      { order: 'ZY20240613009', order_no: 'ZY20240613009', batch_no: null, action: '退回补正', from: 'PENDING', to: 'PENDING', op: 'vet1', role: 'VET', remark: '退回补正', fail_reason: '术后护理记录不完整', vb: 1, va: 2, ec: null }
     ];
 
     processData.forEach(p => {
       const oid = orderIds[p.order];
-      if (oid) insertProcess.run(oid, p.action, p.from, p.to, p.op, p.role, p.remark, p.vb, p.va, p.ec);
+      if (oid) insertProcess.run(oid, p.order_no, p.batch_no, p.action, p.from, p.to, p.op, p.role, p.remark, p.fail_reason, p.vb, p.va, p.ec);
     });
 
     const auditData = [
-      { order: 'ZY20240601001', action: '正常流转归档', result: 'SUCCESS', reason: null, op: 'system', role: 'SYSTEM', details: '完整流程示范单' },
-      { order: 'ZY20240601002', action: '超时检测', result: 'WARN', reason: '入院超过3天未接单处理', op: 'system', role: 'SYSTEM', details: '逾期单号标记，需尽快处理' },
-      { order: 'ZY20240602003', action: '材料缺失检测', result: 'WARN', reason: '缺少术后护理影像附件', op: 'system', role: 'SYSTEM', details: '缺材料标记，办理前需补全' },
-      { order: 'ZY20240603004', action: '退回补正拦截', result: 'WARN', reason: '兽医师退回：缺少术前签字单', op: 'vet1', role: 'VET', details: '登记员需补正后重新提交' },
-      { order: 'ZY20240608006', action: '超时检测', result: 'WARN', reason: '离线台账导入后7天未处理', op: 'system', role: 'SYSTEM', details: '逾期单号，来源：离线台账导入 BATCH20240601' },
-      { order: 'ZY20240613009', action: '退回补正拦截', result: 'WARN', reason: '兽医师退回：术后护理记录不完整', op: 'vet1', role: 'VET', details: '护理记录需补充完整后再提交' },
-      { order: null, action: '批量导入BATCH20240601', result: 'PARTIAL', reason: '共导入5条，成功3条失败2条', op: 'nurse1', role: 'REGISTER', details: '失败原因：重复单号ZY20240601001、字段缺失' },
-      { order: null, action: '批量导入BATCH20240614', result: 'SUCCESS', reason: null, op: 'nurse2', role: 'REGISTER', details: 'HIS系统同步1条成功' }
+      { order: 'ZY20240601001', order_no: 'ZY20240601001', batch_no: null, action: '正常流转归档', result: 'SUCCESS', reason: null, fail_reason: null, op: 'system', role: 'SYSTEM', details: '完整流程示范单' },
+      { order: 'ZY20240601002', order_no: 'ZY20240601002', batch_no: 'BATCH20240601', action: '超时检测', result: 'WARN', reason: '入院超过3天未接单处理', fail_reason: '逾期未处理', op: 'system', role: 'SYSTEM', details: '逾期单号标记，需尽快处理，来源离线台账' },
+      { order: 'ZY20240602003', order_no: 'ZY20240602003', batch_no: null, action: '材料缺失检测', result: 'WARN', reason: '缺少术后护理影像附件', fail_reason: '缺少影像资料', op: 'system', role: 'SYSTEM', details: '缺材料标记，办理前需补全' },
+      { order: 'ZY20240603004', order_no: 'ZY20240603004', batch_no: null, action: '退回补正拦截', result: 'WARN', reason: '兽医师退回：缺少术前签字单', fail_reason: '缺少术前签字单', op: 'vet1', role: 'VET', details: '登记员需补正后重新提交' },
+      { order: 'ZY20240608006', order_no: 'ZY20240608006', batch_no: 'BATCH20240601', action: '超时检测', result: 'WARN', reason: '离线台账导入后7天未处理', fail_reason: '逾期未处理', op: 'system', role: 'SYSTEM', details: '逾期单号，来源：离线台账导入 BATCH20240601' },
+      { order: 'ZY20240613009', order_no: 'ZY20240613009', batch_no: null, action: '退回补正拦截', result: 'WARN', reason: '兽医师退回：术后护理记录不完整', fail_reason: '护理记录不完整', op: 'vet1', role: 'VET', details: '护理记录需补充完整后再提交' },
+      { order: null, order_no: null, batch_no: 'BATCH20240601', action: '批量导入BATCH20240601', result: 'PARTIAL', reason: '共导入5条，成功3条失败2条', fail_reason: '重复单号ZY20240601001、字段缺失', op: 'nurse1', role: 'REGISTER', details: '失败原因：重复单号、字段缺失，可重试' },
+      { order: null, order_no: null, batch_no: 'BATCH20240614', action: '批量导入BATCH20240614', result: 'SUCCESS', reason: null, fail_reason: null, op: 'nurse2', role: 'REGISTER', details: 'HIS系统同步1条成功' }
     ];
 
     auditData.forEach(a => {
       const oid = a.order ? orderIds[a.order] : null;
-      insertAudit.run(oid, a.action, a.result, a.reason, a.op, a.role, a.details);
+      insertAudit.run(oid, a.order_no, a.batch_no, a.action, a.result, a.reason, a.fail_reason, a.op, a.role, a.details);
     });
 
     const insertBatch = db.prepare(`
-      INSERT INTO import_batches (batch_no, source, file_name, total_count, success_count, fail_count, imported_by, checksum)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO import_batches (batch_no, source, file_name, total_count, success_count, fail_count, fail_reason, imported_by, checksum, status, retry_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insertBatch.run('BATCH20240601', '离线台账导入', '6月住院台账.xlsx', 5, 3, 2, 'nurse1', 'a8f3c2e1');
-    insertBatch.run('BATCH20240614', 'HIS系统同步', null, 1, 1, 0, 'nurse2', 'b7d4f9a2');
+    insertBatch.run('BATCH20240601', '离线台账导入', '6月住院台账.xlsx', 5, 3, 2, '重复单号1条、字段缺失1条', 'nurse1', 'a8f3c2e1', 'PARTIAL', 0);
+    insertBatch.run('BATCH20240614', 'HIS系统同步', null, 1, 1, 0, null, 'nurse2', 'b7d4f9a2', 'COMPLETED', 0);
 
     console.log('演示数据创建完成 (10条住院护理单、12条护理记录、10条用药记录、8个附件、19条处理记录、8条审计日志、2个导入批次)');
   }

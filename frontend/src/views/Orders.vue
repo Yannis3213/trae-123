@@ -206,7 +206,8 @@
               :class="log.result === 'SUCCESS' ? 'batch-success' : 'batch-fail'">
               <div class="flex justify-between items-start">
                 <div>
-                  <span class="font-medium">{{ log.orderNo || log.order_id }}</span>
+                  <span class="font-medium">📄 {{ log.orderNo || log.order_id }}</span>
+                  <span v-if="log.batchNo" class="text-xs text-gray" style="margin-left:6px;">📦 {{ log.batchNo }}</span>
                   <span v-if="log.result === 'SUCCESS'" class="tag" style="background:#d1fae5;color:#065f46;font-size:10px;margin-left:6px;">成功</span>
                   <span v-else class="tag tag-overdue" style="font-size:10px;margin-left:6px;">失败</span>
                 </div>
@@ -218,6 +219,9 @@
               </div>
               <div v-if="log.reason" class="text-xs mt-1" :style="log.result === 'SUCCESS' ? 'color:#065f46;' : 'color:#b91c1c;'">
                 {{ log.reason }}
+              </div>
+              <div v-if="log.fail_reason && log.fail_reason !== log.reason" class="text-xs mt-1" style="color:#b91c1c;">
+                失败原因: {{ log.fail_reason }}
               </div>
               <div v-if="log.details" class="text-xs text-gray mt-1">
                 {{ log.details }}
