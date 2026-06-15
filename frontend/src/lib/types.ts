@@ -151,10 +151,20 @@ export interface CreateFormRequest {
   field_notes: string;
 }
 
+export interface BatchItem {
+  section: Section;
+  advisor_name?: string;
+  treatment_advice?: string;
+  rechecker_name?: string;
+  recheck_result?: string;
+  is_passed?: boolean;
+  comment?: string;
+}
+
 export interface BatchRequest {
   form_ids: string[];
   action: string;
-  items?: AdvanceRequest[];
+  items?: BatchItem[];
 }
 
 export interface BatchResult {

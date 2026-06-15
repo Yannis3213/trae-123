@@ -11,34 +11,34 @@ type User struct {
 }
 
 type PestForm struct {
-	ID             string           `json:"id"`
-	Title          string           `json:"title"`
-	Location       string           `json:"location"`
-	PestType       string           `json:"pest_type"`
-	Description    string           `json:"description"`
-	Severity       string           `json:"severity"`
-	Status         string           `json:"status"`
-	CurrentSection string           `json:"current_section"`
-	IsOverdue      bool             `json:"is_overdue"`
-	OverdueDays    int              `json:"overdue_days"`
-	HasException   bool             `json:"has_exception"`
-	ExceptionType  *string          `json:"exception_type"`
-	CreatedBy      string           `json:"created_by"`
-	CreatedAt      string           `json:"created_at"`
-	UpdatedAt      string           `json:"updated_at"`
-	Deadline       string           `json:"deadline"`
-	Report         *ReportSection   `json:"report"`
+	ID             string            `json:"id"`
+	Title          string            `json:"title"`
+	Location       string            `json:"location"`
+	PestType       string            `json:"pest_type"`
+	Description    string            `json:"description"`
+	Severity       string            `json:"severity"`
+	Status         string            `json:"status"`
+	CurrentSection string            `json:"current_section"`
+	IsOverdue      bool              `json:"is_overdue"`
+	OverdueDays    int               `json:"overdue_days"`
+	HasException   bool              `json:"has_exception"`
+	ExceptionType  *string           `json:"exception_type"`
+	CreatedBy      string            `json:"created_by"`
+	CreatedAt      string            `json:"created_at"`
+	UpdatedAt      string            `json:"updated_at"`
+	Deadline       string            `json:"deadline"`
+	Report         *ReportSection    `json:"report"`
 	Treatment      *TreatmentSection `json:"treatment"`
-	Recheck        *RecheckSection  `json:"recheck"`
+	Recheck        *RecheckSection   `json:"recheck"`
 }
 
 type ReportSection struct {
-	ID          string       `json:"id"`
-	FormID      string       `json:"form_id"`
-	ReporterName string      `json:"reporter_name"`
-	ReportTime  string       `json:"report_time"`
-	FieldNotes  string       `json:"field_notes"`
-	Attachments []Attachment `json:"attachments"`
+	ID           string       `json:"id"`
+	FormID       string       `json:"form_id"`
+	ReporterName string       `json:"reporter_name"`
+	ReportTime   string       `json:"report_time"`
+	FieldNotes   string       `json:"field_notes"`
+	Attachments  []Attachment `json:"attachments"`
 }
 
 type TreatmentSection struct {
@@ -70,24 +70,24 @@ type Attachment struct {
 }
 
 type TimelineEvent struct {
-	ID          string `json:"id"`
-	FormID      string `json:"form_id"`
-	Action      string `json:"action"`
-	FromStatus  string `json:"from_status"`
-	ToStatus    string `json:"to_status"`
-	Operator    string `json:"operator"`
+	ID           string `json:"id"`
+	FormID       string `json:"form_id"`
+	Action       string `json:"action"`
+	FromStatus   string `json:"from_status"`
+	ToStatus     string `json:"to_status"`
+	Operator     string `json:"operator"`
 	OperatorRole string `json:"operator_role"`
-	Comment     string `json:"comment"`
-	CreatedAt   string `json:"created_at"`
+	Comment      string `json:"comment"`
+	CreatedAt    string `json:"created_at"`
 }
 
 type AuditNote struct {
-	ID        string `json:"id"`
-	FormID    string `json:"form_id"`
-	Content   string `json:"content"`
-	Author    string `json:"author"`
+	ID         string `json:"id"`
+	FormID     string `json:"form_id"`
+	Content    string `json:"content"`
+	Author     string `json:"author"`
 	AuthorRole string `json:"author_role"`
-	CreatedAt string `json:"created_at"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type SupplementRecord struct {
@@ -120,13 +120,13 @@ type LoginResponse struct {
 }
 
 type AdvanceRequest struct {
-	Action         string `json:"action"`
-	AdvisorName    string `json:"advisor_name,omitempty"`
+	Action          string `json:"action"`
+	AdvisorName     string `json:"advisor_name,omitempty"`
 	TreatmentAdvice string `json:"treatment_advice,omitempty"`
-	RecheckerName  string `json:"rechecker_name,omitempty"`
-	RecheckResult  string `json:"recheck_result,omitempty"`
-	IsPassed       *bool  `json:"is_passed,omitempty"`
-	Comment        string `json:"comment,omitempty"`
+	RecheckerName   string `json:"rechecker_name,omitempty"`
+	RecheckResult   string `json:"recheck_result,omitempty"`
+	IsPassed        *bool  `json:"is_passed,omitempty"`
+	Comment         string `json:"comment,omitempty"`
 }
 
 type SupplementRequest struct {
@@ -140,10 +140,20 @@ type ExceptionRequest struct {
 	Reason        string `json:"reason"`
 }
 
+type BatchItem struct {
+	Section         string `json:"section"`
+	AdvisorName     string `json:"advisor_name,omitempty"`
+	TreatmentAdvice string `json:"treatment_advice,omitempty"`
+	RecheckerName   string `json:"rechecker_name,omitempty"`
+	RecheckResult   string `json:"recheck_result,omitempty"`
+	IsPassed        *bool  `json:"is_passed,omitempty"`
+	Comment         string `json:"comment,omitempty"`
+}
+
 type BatchRequest struct {
-	FormIDs []string        `json:"form_ids"`
-	Action  string          `json:"action"`
-	Items   []AdvanceRequest `json:"items,omitempty"`
+	FormIDs []string    `json:"form_ids"`
+	Action  string      `json:"action"`
+	Items   []BatchItem `json:"items,omitempty"`
 }
 
 type BatchResult struct {

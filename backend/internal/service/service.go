@@ -595,6 +595,12 @@ func (s *Service) BatchAdvance(req *model.BatchRequest, userID, userName, role s
 	results := make([]model.BatchResult, 0, len(req.FormIDs))
 	now := model.NowISO()
 
+	// 按段预索引 items
+	itemBySection := make(map[string]model.BatchItem)
+	for _, item := range req.Items {
+		itemBySection[item.Section] = item
+	}
+
 	for _, formID := range req.FormIDs {
 		form, err := s.Repo.GetFormByID(formID)
 		if err != nil || form == nil {
@@ -603,60 +609,85 @@ func (s *Service) BatchAdvance(req *model.BatchRequest, userID, userName, role s
 		}
 
 		if form.IsOverdue {
+			// 逾期单据：写审计备注，返回失败并提示逐单补正
+			if tx, terr := s.Repo.BeginTx(); terr == nil {
+				defer tx.Rollback()
+				note := &model.AuditNote{
+					ID: uuid.New().String(), FormID: formID,
+					Content: fmt.Sprintf("[批量拦截] 逾期表单不可批量处理，请前往详情页逐单补正后提交"),
+					Author:  userName, AuthorRole: role, CreatedAt: now,
+				}
+				if nerr := s.Repo.CreateAuditNote(tx, note); nerr == nil {
+					_ = tx.Commit()
+				}
+			}
 			results = append(results, model.BatchResult{FormID: formID, Success: false, Reason: "逾期表单不可批量处理，请逐单补正"})
 			continue
 		}
 
-		advanceReq := &model.AdvanceRequest{Action: req.Action, Comment: "批量处理"}
+		// 按当前段精确匹配 item
+		item, ok := itemBySection[form.CurrentSection]
+		if !ok && req.Action == "approve" {
+			if tx, terr := s.Repo.BeginTx(); terr == nil {
+				defer tx.Rollback()
+				note := &model.AuditNote{
+					ID: uuid.New().String(), FormID: formID,
+					Content: fmt.Sprintf("[批量拦截] %s段未提供对应内容，请先按段填写处置建议或复查结果", sectionLabel(form.CurrentSection)),
+					Author:  userName, AuthorRole: role, CreatedAt: now,
+				}
+				if nerr := s.Repo.CreateAuditNote(tx, note); nerr == nil {
+					_ = tx.Commit()
+				}
+			}
+			results = append(results, model.BatchResult{FormID: formID, Success: false, Reason: fmt.Sprintf("%s段未提供批量内容，请补正", sectionLabel(form.CurrentSection))})
+			continue
+		}
 
-		switch form.CurrentSection {
-		case "report":
-			for _, item := range req.Items {
-				if strings.TrimSpace(item.AdvisorName) != "" && strings.TrimSpace(item.TreatmentAdvice) != "" {
-					advanceReq.AdvisorName = item.AdvisorName
-					advanceReq.TreatmentAdvice = item.TreatmentAdvice
-					break
-				}
-			}
-			if req.Action == "approve" && (strings.TrimSpace(advanceReq.AdvisorName) == "" || strings.TrimSpace(advanceReq.TreatmentAdvice) == "") {
-				// 拦截，写入审计备注
-				if tx, terr := s.Repo.BeginTx(); terr == nil {
-					defer tx.Rollback()
-					note := &model.AuditNote{
-						ID: uuid.New().String(), FormID: formID,
-						Content: fmt.Sprintf("[批量拦截] 病虫害上报段缺少处置建议内容或农技员姓名，请补正后重新提交"),
-						Author:  userName, AuthorRole: role, CreatedAt: now,
+		advanceReq := &model.AdvanceRequest{
+			Action:          req.Action,
+			Comment:         "批量处理",
+			AdvisorName:     strings.TrimSpace(item.AdvisorName),
+			TreatmentAdvice: strings.TrimSpace(item.TreatmentAdvice),
+			RecheckerName:   strings.TrimSpace(item.RecheckerName),
+			RecheckResult:   strings.TrimSpace(item.RecheckResult),
+			IsPassed:        item.IsPassed,
+		}
+
+		// 按段校验必填
+		if req.Action == "approve" {
+			switch form.CurrentSection {
+			case "report":
+				if advanceReq.AdvisorName == "" || advanceReq.TreatmentAdvice == "" {
+					if tx, terr := s.Repo.BeginTx(); terr == nil {
+						defer tx.Rollback()
+						note := &model.AuditNote{
+							ID: uuid.New().String(), FormID: formID,
+							Content: "[批量拦截] 病虫害上报段缺少处置建议内容或农技员姓名，请补正后重新提交",
+							Author:  userName, AuthorRole: role, CreatedAt: now,
+						}
+						if nerr := s.Repo.CreateAuditNote(tx, note); nerr == nil {
+							_ = tx.Commit()
+						}
 					}
-					if nerr := s.Repo.CreateAuditNote(tx, note); nerr == nil {
-						_ = tx.Commit()
-					}
+					results = append(results, model.BatchResult{FormID: formID, Success: false, Reason: "缺少处置建议，请补正后再提交"})
+					continue
 				}
-				results = append(results, model.BatchResult{FormID: formID, Success: false, Reason: "缺少处置建议，请补正后再提交"})
-				continue
-			}
-		case "treatment", "recheck":
-			for _, item := range req.Items {
-				if strings.TrimSpace(item.RecheckerName) != "" && strings.TrimSpace(item.RecheckResult) != "" {
-					advanceReq.RecheckerName = item.RecheckerName
-					advanceReq.RecheckResult = item.RecheckResult
-					advanceReq.IsPassed = item.IsPassed
-					break
-				}
-			}
-			if req.Action == "approve" && (strings.TrimSpace(advanceReq.RecheckerName) == "" || strings.TrimSpace(advanceReq.RecheckResult) == "") {
-				if tx, terr := s.Repo.BeginTx(); terr == nil {
-					defer tx.Rollback()
-					note := &model.AuditNote{
-						ID: uuid.New().String(), FormID: formID,
-						Content: fmt.Sprintf("[批量拦截] %s段缺少复查结果内容或复查人姓名，请补正后重新提交", sectionLabel(form.CurrentSection)),
-						Author:  userName, AuthorRole: role, CreatedAt: now,
+			case "treatment", "recheck":
+				if advanceReq.RecheckerName == "" || advanceReq.RecheckResult == "" {
+					if tx, terr := s.Repo.BeginTx(); terr == nil {
+						defer tx.Rollback()
+						note := &model.AuditNote{
+							ID: uuid.New().String(), FormID: formID,
+							Content: fmt.Sprintf("[批量拦截] %s段缺少复查结果内容或复查人姓名，请补正后重新提交", sectionLabel(form.CurrentSection)),
+							Author:  userName, AuthorRole: role, CreatedAt: now,
+						}
+						if nerr := s.Repo.CreateAuditNote(tx, note); nerr == nil {
+							_ = tx.Commit()
+						}
 					}
-					if nerr := s.Repo.CreateAuditNote(tx, note); nerr == nil {
-						_ = tx.Commit()
-					}
+					results = append(results, model.BatchResult{FormID: formID, Success: false, Reason: fmt.Sprintf("%s段缺少复查结果，请补正", sectionLabel(form.CurrentSection))})
+					continue
 				}
-				results = append(results, model.BatchResult{FormID: formID, Success: false, Reason: fmt.Sprintf("%s段缺少复查结果，请补正", sectionLabel(form.CurrentSection))})
-				continue
 			}
 		}
 

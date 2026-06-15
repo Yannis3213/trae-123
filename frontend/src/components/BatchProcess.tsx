@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { AlertTriangle, CheckCircle2, XCircle, Loader2, FileText, Stethoscope, ClipboardCheck, Edit3 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { PestForm, BatchResult, Section } from '../lib/types';
+import type { PestForm, BatchResult, Section, BatchItem } from '../lib/types';
 import { STATUS_LABELS, SECTION_LABELS } from '../lib/types';
 
 interface SectionFieldValues {
@@ -97,25 +97,28 @@ export default function BatchProcess() {
     try {
       const allIds = [...normalForms.filter(f => selected.has(f.id)).map(f => f.id), ...overdueSelected.map(f => f.id)];
 
-      const items: SectionFieldValues[] = [];
+      const items: BatchItem[] = [];
       if (bySection.report.length > 0) {
         items.push({
+          section: 'report',
           advisor_name: sectionFields.report.advisor_name,
           treatment_advice: sectionFields.report.treatment_advice,
         });
       }
       if (bySection.treatment.length > 0) {
         items.push({
+          section: 'treatment',
           rechecker_name: sectionFields.treatment.rechecker_name,
           recheck_result: sectionFields.treatment.recheck_result,
-          is_passed: sectionFields.treatment.is_passed,
+          is_passed: sectionFields.treatment.is_passed !== false,
         });
       }
       if (bySection.recheck.length > 0) {
         items.push({
+          section: 'recheck',
           rechecker_name: sectionFields.recheck.rechecker_name,
           recheck_result: sectionFields.recheck.recheck_result,
-          is_passed: sectionFields.recheck.is_passed,
+          is_passed: sectionFields.recheck.is_passed !== false,
         });
       }
 
