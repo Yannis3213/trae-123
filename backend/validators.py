@@ -126,13 +126,13 @@ class ApplicationValidator:
             pass
 
     @staticmethod
-    def validate_completion_requirements(application: TransferApplication) -> None:
+    def validate_completion_requirements(application: TransferApplication, is_submitting: bool = False) -> None:
         missing = []
         if not application.has_transfer_documents:
             missing.append("过户资料")
         if not application.has_material_correction:
             missing.append("材料补正")
-        if not application.has_completion_writeback:
+        if not is_submitting and not application.has_completion_writeback:
             missing.append("办结回写")
 
         if missing:

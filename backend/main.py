@@ -298,12 +298,24 @@ def submit_transfer_documents(
     )
 
     db.commit()
+    db.refresh(application)
 
     return {
         "message": "过户资料提交成功",
         "application_id": application.id,
+        "application_no": application.application_no,
         "new_version": application.version,
-        "has_transfer_documents": True
+        "has_transfer_documents": True,
+        "application": {
+            "id": application.id,
+            "application_no": application.application_no,
+            "status": application.status,
+            "version": application.version,
+            "has_transfer_documents": application.has_transfer_documents,
+            "has_material_correction": application.has_material_correction,
+            "has_completion_writeback": application.has_completion_writeback,
+            "current_handler": application.current_handler
+        }
     }
 
 
@@ -351,12 +363,24 @@ def submit_material_correction(
     )
 
     db.commit()
+    db.refresh(application)
 
     return {
         "message": "材料补正提交成功",
         "application_id": application.id,
+        "application_no": application.application_no,
         "new_version": application.version,
-        "has_material_correction": True
+        "has_material_correction": True,
+        "application": {
+            "id": application.id,
+            "application_no": application.application_no,
+            "status": application.status,
+            "version": application.version,
+            "has_transfer_documents": application.has_transfer_documents,
+            "has_material_correction": application.has_material_correction,
+            "has_completion_writeback": application.has_completion_writeback,
+            "current_handler": application.current_handler
+        }
     }
 
 
@@ -382,11 +406,12 @@ def submit_completion_writeback(
 
     ApplicationValidator.validate_transfer_flow(application, "办结回写", current_user)
 
-    ApplicationValidator.validate_completion_requirements(application)
+    ApplicationValidator.validate_completion_requirements(application, is_submitting=True)
 
     queue_check = ApplicationValidator.validate_queue_refresh(application)
-    if queue_check["has_issues"]:
-        for issue in queue_check["issues"]:
+    submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
+    if submission_issues:
+        for issue in submission_issues:
             record_exception(
                 db, application.id,
                 exception_type="办结回写校验失败",
@@ -395,7 +420,7 @@ def submit_completion_writeback(
             )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"办结回写缺记录，不能放行: {'; '.join(queue_check['issues'])}"
+            detail=f"办结回写缺记录，不能放行: {'; '.join(submission_issues)}"
         )
 
     old_status = application.status
@@ -421,13 +446,27 @@ def submit_completion_writeback(
     )
 
     db.commit()
+    db.refresh(application)
 
     return {
         "message": "办结回写成功，申请已关闭",
         "application_id": application.id,
+        "application_no": application.application_no,
         "new_version": application.version,
         "new_status": "已关闭",
-        "has_completion_writeback": True
+        "has_completion_writeback": True,
+        "has_transfer_documents": application.has_transfer_documents,
+        "has_material_correction": application.has_material_correction,
+        "application": {
+            "id": application.id,
+            "application_no": application.application_no,
+            "status": application.status,
+            "version": application.version,
+            "has_transfer_documents": application.has_transfer_documents,
+            "has_material_correction": application.has_material_correction,
+            "has_completion_writeback": application.has_completion_writeback,
+            "current_handler": application.current_handler
+        }
     }
 
 
@@ -660,19 +699,60 @@ async def batch_import(
                         db, existing.id,
                         exception_type="重复导入",
                         exception_code="ERR_DUP_001",
-                        message=f"申请编号 {app_data['application_no']} 已存在，禁止重复回填",
+                        message=f"申请编号 {app_data['application_no']} 已存在导入记录 {existing.import_batch_no}，禁止重复回填",
+                        detail=f"离线台账编号: {app_data.get('offline_ledger_no', '未提供')}, 已有批次: {existing.import_batch_no}",
                         batch_no=batch_no
                     )
+                    db.flush()
                     results.append(BatchOperationResponseItem(
                         application_id=existing.id,
                         application_no=app_data['application_no'],
                         success=False,
                         message=f"申请编号 {app_data['application_no']} 已存在，禁止重复回填",
-                        detail={"row": idx + 2, "conflict": "duplicate"}
+                        detail={"row": idx + 2, "conflict": "duplicate", "existing_batch": existing.import_batch_no}
                     ))
                     continue
+                else:
+                    try:
+                        ApplicationValidator.validate_online_offline_consistency(existing, app_data)
+                    except HTTPException as e:
+                        fail_count += 1
+                        record_exception(
+                            db, existing.id,
+                            exception_type="线上线下冲突",
+                            exception_code="ERR_CONFLICT_001",
+                            message=e.detail,
+                            detail=f"离线台账编号: {app_data.get('offline_ledger_no', '未提供')}",
+                            batch_no=batch_no
+                        )
+                        db.flush()
+                        results.append(BatchOperationResponseItem(
+                            application_id=existing.id,
+                            application_no=app_data['application_no'],
+                            success=False,
+                            message=e.detail,
+                            detail={"row": idx + 2, "conflict": "online_offline", "error_code": e.status_code}
+                        ))
+                        continue
 
-                ApplicationValidator.validate_online_offline_consistency(existing, app_data)
+                    fail_count += 1
+                    record_exception(
+                        db, existing.id,
+                        exception_type="覆盖请求拦截",
+                        exception_code="ERR_OVERWRITE_001",
+                        message=f"申请编号 {app_data['application_no']} 已由线上创建，禁止导入覆盖",
+                        detail=f"线下数据试图覆盖线上已创建的申请，已拦截",
+                        batch_no=batch_no
+                    )
+                    db.flush()
+                    results.append(BatchOperationResponseItem(
+                        application_id=existing.id,
+                        application_no=app_data['application_no'],
+                        success=False,
+                        message=f"申请编号 {app_data['application_no']} 已存在线上记录，禁止导入覆盖",
+                        detail={"row": idx + 2, "conflict": "overwrite_blocked"}
+                    ))
+                    continue
 
             application = TransferApplication(**app_data)
             application.import_batch_no = batch_no
@@ -689,8 +769,9 @@ async def batch_import(
                 to_status="待派发",
                 version_before=None,
                 version_after=1,
-                remark=f"从批次 {batch_no} 导入，行号: {idx+2}"
+                remark=f"从批次 {batch_no} 导入，行号: {idx+2}，离线台账: {app_data.get('offline_ledger_no', '未提供')}"
             )
+            db.flush()
 
             success_count += 1
             results.append(BatchOperationResponseItem(
@@ -698,11 +779,25 @@ async def batch_import(
                 application_no=app_data['application_no'],
                 success=True,
                 message="导入成功",
-                detail={"row": idx + 2}
+                detail={"row": idx + 2, "offline_ledger_no": app_data.get('offline_ledger_no')}
             ))
 
         except HTTPException as e:
             fail_count += 1
+            if app_data.get('application_no'):
+                tmp_existing = db.query(TransferApplication).filter(
+                    TransferApplication.application_no == app_data['application_no']
+                ).first()
+                if tmp_existing:
+                    record_exception(
+                        db, tmp_existing.id,
+                        exception_type="导入异常",
+                        exception_code=f"ERR_IMPORT_{e.status_code}",
+                        message=e.detail,
+                        detail=f"行号: {idx+2}",
+                        batch_no=batch_no
+                    )
+                    db.flush()
             results.append(BatchOperationResponseItem(
                 application_id=0,
                 application_no=app_data.get('application_no'),
@@ -857,12 +952,20 @@ def batch_completion_writeback(
             if not evidence:
                 raise HTTPException(status_code=400, detail="缺少证据编号")
 
-            ApplicationValidator.validate_completion_requirements(application)
+            ApplicationValidator.validate_completion_requirements(application, is_submitting=True)
             queue_check = ApplicationValidator.validate_queue_refresh(application)
-            if queue_check["has_issues"]:
+            submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
+            if submission_issues:
+                record_exception(
+                    db, application.id,
+                    exception_type="批量办结回写校验失败",
+                    exception_code="ERR_BATCH_COMP_001",
+                    message="; ".join(submission_issues),
+                    batch_no=batch_no
+                )
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"办结回写缺记录，不能放行: {'; '.join(queue_check['issues'])}"
+                    detail=f"办结回写缺记录，不能放行: {'; '.join(submission_issues)}"
                 )
 
             old_status = application.status

@@ -11,7 +11,8 @@ class CompletionModule extends LitElement {
     currentApp: { type: Object },
     formData: { type: Object },
     showBatchModal: { type: Boolean },
-    batchResult: { type: Object }
+    batchResult: { type: Object },
+    singleResult: { type: Object }
   }
 
   static styles = css`
@@ -59,6 +60,11 @@ class CompletionModule extends LitElement {
       background: #ff4d4f;
       color: white;
     }
+    .btn-link {
+      background: none;
+      color: #667eea;
+      padding: 4px 8px;
+    }
     .btn:hover { opacity: 0.9; }
     .btn:disabled { opacity: 0.6; cursor: not-allowed; }
     
@@ -93,6 +99,7 @@ class CompletionModule extends LitElement {
       font-weight: 500;
     }
     .status-processing { background: #e6f7ff; color: #1890ff; }
+    .status-closed { background: #f6ffed; color: #52c41a; }
     
     .module-status {
       display: inline-flex;
@@ -134,6 +141,9 @@ class CompletionModule extends LitElement {
       padding: 24px;
       border-radius: 10px;
       min-width: 550px;
+      max-width: 700px;
+      max-height: 85vh;
+      overflow-y: auto;
     }
     .modal-title {
       font-size: 18px;
@@ -172,6 +182,9 @@ class CompletionModule extends LitElement {
     .batch-info {
       color: #888;
       font-size: 14px;
+      margin-right: auto;
+      display: flex;
+      align-items: center;
     }
     .checklist {
       background: #fafafa;
@@ -203,6 +216,25 @@ class CompletionModule extends LitElement {
       background: #ff4d4f;
       color: white;
     }
+    .result-box {
+      padding: 12px;
+      border-radius: 6px;
+      margin-bottom: 16px;
+    }
+    .result-box.success {
+      background: #f6ffed;
+      border: 1px solid #b7eb8f;
+      color: #389e0d;
+    }
+    .result-box.fail {
+      background: #fff2f0;
+      border: 1px solid #ffccc7;
+      color: #cf1322;
+    }
+    .result-box-title {
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
     .result-item {
       padding: 10px;
       border-radius: 6px;
@@ -210,6 +242,18 @@ class CompletionModule extends LitElement {
       font-size: 13px;
       display: flex;
       justify-content: space-between;
+      align-items: center;
+    }
+    .result-item-detail {
+      flex: 1;
+    }
+    .result-item-no {
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+    .result-item-msg {
+      font-size: 12px;
+      opacity: 0.9;
     }
     .result-success { background: #f6ffed; color: #389e0d; }
     .result-fail { background: #fff2f0; color: #ff4d4f; }
@@ -229,6 +273,18 @@ class CompletionModule extends LitElement {
     .progress-dot.pending {
       background: #d9d9d9;
     }
+    .info-line {
+      font-size: 13px;
+      color: #666;
+      margin-bottom: 6px;
+    }
+    .info-line strong {
+      color: #333;
+    }
+    .view-all-link {
+      margin-top: 12px;
+      text-align: right;
+    }
   `
 
   constructor() {
@@ -243,6 +299,7 @@ class CompletionModule extends LitElement {
     this.batchEvidence = ''
     this.batchCertNo = ''
     this.batchResult = null
+    this.singleResult = null
   }
 
   firstUpdated() {
@@ -290,14 +347,16 @@ class CompletionModule extends LitElement {
       remark: ''
     }
     this.showModal = true
+    this.singleResult = null
     this.batchResult = null
   }
 
   closeModal() {
     this.showModal = false
-    this.currentApp = false
+    this.currentApp = null
     this.showBatchModal = false
     this.batchResult = null
+    this.singleResult = null
   }
 
   updateForm(key, value) {
@@ -306,28 +365,39 @@ class CompletionModule extends LitElement {
 
   async handleSubmit() {
     if (!this.formData.evidence?.trim()) {
-      alert('请输入证据编号')
+      this.singleResult = { success: false, message: '请输入证据编号' }
       return
     }
     if (!this.formData.transfer_certificate_no?.trim()) {
-      alert('请输入过户证书编号')
+      this.singleResult = { success: false, message: '请输入过户证书编号' }
       return
     }
 
     this.loading = true
+    this.singleResult = null
     try {
-      await api.submitCompletion({
+      const result = await api.submitCompletion({
         application_id: this.currentApp.id,
         version: this.currentApp.version,
         evidence: this.formData.evidence,
         transfer_certificate_no: this.formData.transfer_certificate_no,
         remark: this.formData.remark
       })
-      alert('办结回写成功，申请已关闭')
-      this.closeModal()
+      this.singleResult = {
+        success: true,
+        application_no: result.application_no,
+        message: result.message,
+        new_status: result.new_status,
+        new_version: result.new_version,
+        detail: result.application
+      }
       this.loadData()
     } catch (e) {
-      alert(e.message)
+      this.singleResult = {
+        success: false,
+        application_no: this.currentApp?.application_no,
+        message: e.message
+      }
     } finally {
       this.loading = false
     }
@@ -355,15 +425,26 @@ class CompletionModule extends LitElement {
     this.batchEvidence = ''
     this.batchCertNo = ''
     this.batchResult = null
+    this.singleResult = null
   }
 
   async handleBatchSubmit() {
     if (!this.batchEvidence.trim()) {
-      alert('请输入证据编号')
+      this.batchResult = {
+        success_count: 0,
+        fail_count: Object.keys(this.selectedItems).length,
+        results: Object.values(this.selectedItems).map(item => ({
+          application_id: item.id,
+          application_no: item.application_no,
+          success: false,
+          message: '请输入证据编号'
+        }))
+      }
       return
     }
 
     this.loading = true
+    this.batchResult = null
     try {
       const items = Object.values(this.selectedItems).map(item => ({
         application_id: item.id,
@@ -381,7 +462,16 @@ class CompletionModule extends LitElement {
         this.loadData()
       }
     } catch (e) {
-      alert(e.message)
+      this.batchResult = {
+        success_count: 0,
+        fail_count: Object.keys(this.selectedItems).length,
+        results: Object.values(this.selectedItems).map(item => ({
+          application_id: item.id,
+          application_no: item.application_no,
+          success: false,
+          message: e.message
+        }))
+      }
     } finally {
       this.loading = false
     }
@@ -415,9 +505,33 @@ class CompletionModule extends LitElement {
       </div>
       <div class="checklist-item">
         <span class="check-icon ${prereq.completion ? 'check-ok' : 'check-no'}">${prereq.completion ? '✓' : '✗'}</span>
-        <span>办结回写${prereq.completion ? '已完成' : '未完成'}</span>
+        <span>办结回写${prereq.completion ? '已完成' : '待提交（本次）'}</span>
       </div>
     </div>
+    `
+  }
+
+  renderResultDetail(item) {
+    return html`
+      <div class="result-item ${item.success ? 'result-success' : 'result-fail'}">
+        <div class="result-item-detail">
+          <div class="result-item-no">
+            ${item.application_no || ('申请ID: ' + item.application_id)}
+          </div>
+          <div class="result-item-msg">${item.message}</div>
+          ${item.detail?.error_code ? html`
+            <div class="result-item-msg" style="margin-top: 4px;">
+              错误码: ${item.detail.error_code}
+            </div>
+          ` : ''}
+          ${item.detail?.new_version && item.success ? html`
+            <div class="result-item-msg" style="margin-top: 4px;">
+              新版本: v${item.detail.new_version} | 状态: ${item.detail.new_status || '不变'}
+            </div>
+          ` : ''}
+        </div>
+        <span>${item.success ? '✓ 成功' : '✗ 失败'}</span>
+      </div>
     `
   }
 
@@ -441,7 +555,7 @@ class CompletionModule extends LitElement {
           <span class="batch-info">已选择 ${selectedCount} 项</span>
           <button class="btn btn-primary" @click="${this.openBatchModal}">批量办结回写</button>
         ` : ''}
-        <button class="btn btn-secondary" @click="${this.loadData}">刷新列表</button>
+        <button class="btn btn-secondary" @click="${this.loadData}">🔄 刷新列表</button>
       </div>
 
       <div class="table-container">
@@ -472,6 +586,11 @@ class CompletionModule extends LitElement {
             </tr>
           </thead>
           <tbody>
+            ${this.loading ? html`
+              <tr>
+                <td colspan="9" style="padding: 40px; text-align: center; color: #888;">加载中...</td>
+              </tr>
+            ` : ''}
             ${this.applications.map(app => html`
               <tr>
                 <td>
@@ -493,13 +612,13 @@ class CompletionModule extends LitElement {
                 <td>v${app.version}</td>
                 <td>
                   <span class="view-link" @click="${() => this.navigate('detail', { id: app.id })}">详情</span>
-                  <span class="view-link" @click="${() => this.openCompletionModal(app)}">办结</span>
+                  <button class="btn btn-link" @click="${() => this.openCompletionModal(app)}">办结</button>
                 </td>
               </tr>
             `)}
           </tbody>
         </table>
-        ${this.applications.length === 0 ? html`
+        ${!this.loading && this.applications.length === 0 ? html`
           <div style="padding: 40px; text-align: center; color: #888;">暂无待处理的办结回写申请</div>
         ` : ''}
       </div>
@@ -509,44 +628,73 @@ class CompletionModule extends LitElement {
           <div class="modal">
             <div class="modal-title">办结回写 - ${this.currentApp?.application_no}</div>
             
+            <div class="info-line"><strong>车牌号:</strong> ${this.currentApp?.car_plate || '-'}</div>
+            <div class="info-line"><strong>当前处理人:</strong> ${this.currentApp?.current_handler || '-'}</div>
+            <div class="info-line"><strong>当前版本:</strong> v${this.currentApp?.version}</div>
+            
             ${this.renderChecklist(this.currentApp)}
-            
-            <div class="form-group">
-              <label class="form-label">证据编号 *</label>
-              <input 
-                class="form-input" 
-                placeholder="请输入证据编号"
-                .value="${this.formData.evidence}"
-                @input="${(e) => this.updateForm('evidence', e.target.value)}">
-            </div>
-            
-            <div class="form-group">
-              <label class="form-label">过户证书编号 *</label>
-              <input 
-                class="form-input" 
-                placeholder="请输入过户证书编号"
-                .value="${this.formData.transfer_certificate_no}"
-                @input="${(e) => this.updateForm('transfer_certificate_no', e.target.value)}">
-            </div>
-            
-            <div class="form-group">
-              <label class="form-label">备注</label>
-              <textarea 
-                class="form-textarea" 
-                placeholder="可选备注信息"
-                .value="${this.formData.remark}"
-                @input="${(e) => this.updateForm('remark', e.target.value)}"></textarea>
-            </div>
-            
-            <div style="font-size: 12px; color: #888; margin-top: 8px;">
-              当前版本: v${this.currentApp?.version}
-            </div>
+
+            ${this.singleResult ? html`
+              <div class="result-box ${this.singleResult.success ? 'success' : 'fail'}">
+                <div class="result-box-title">
+                  ${this.singleResult.success ? '✓ 办结成功' : '✗ 办结失败'}
+                </div>
+                ${this.singleResult.detail ? html`
+                  <div class="info-line">
+                    新版本: v${this.singleResult.new_version} | 
+                    新状态: <strong>${this.singleResult.new_status}</strong>
+                  </div>
+                ` : ''}
+                <div>${this.singleResult.message}</div>
+                <div class="view-all-link">
+                  <button class="btn btn-link" @click="${() => this.navigate('detail', { id: this.currentApp?.id })}">
+                    查看详情 →
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            ${!this.singleResult || !this.singleResult.success ? html`
+              <div class="form-group">
+                <label class="form-label">证据编号 *</label>
+                <input 
+                  class="form-input" 
+                  placeholder="请输入证据编号（如 COMP_2025XXXX）"
+                  .value="${this.formData.evidence}"
+                  @input="${(e) => this.updateForm('evidence', e.target.value)}">
+              </div>
+              
+              <div class="form-group">
+                <label class="form-label">过户证书编号 *</label>
+                <input 
+                  class="form-input" 
+                  placeholder="请输入车管所出具的过户证书编号"
+                  .value="${this.formData.transfer_certificate_no}"
+                  @input="${(e) => this.updateForm('transfer_certificate_no', e.target.value)}">
+              </div>
+              
+              <div class="form-group">
+                <label class="form-label">备注</label>
+                <textarea 
+                  class="form-textarea" 
+                  placeholder="可选备注信息"
+                  .value="${this.formData.remark}"
+                  @input="${(e) => this.updateForm('remark', e.target.value)}"></textarea>
+              </div>
+            ` : ''}
             
             <div class="modal-actions">
-              <button class="btn btn-secondary" @click="${this.closeModal}">取消</button>
-              <button class="btn btn-primary" @click="${this.handleSubmit}" ?disabled="${this.loading}">
-                ${this.loading ? '提交中...' : '确认办结'}
-              </button>
+              ${this.singleResult?.success ? html`
+                <button class="btn btn-secondary" @click="${this.closeModal}">关闭</button>
+                <button class="btn btn-primary" @click="${() => this.navigate('detail', { id: this.currentApp?.id })}">
+                  查看详情
+                </button>
+              ` : html`
+                <button class="btn btn-secondary" @click="${this.closeModal}">取消</button>
+                <button class="btn btn-primary" @click="${this.handleSubmit}" ?disabled="${this.loading}">
+                  ${this.loading ? '提交中...' : '确认办结'}
+                </button>
+              `}
             </div>
           </div>
         </div>
@@ -560,7 +708,11 @@ class CompletionModule extends LitElement {
             ${!this.batchResult ? html`
               <div style="margin-bottom: 16px;">
                 <div style="margin-bottom: 16px; font-size: 14px; color: #666;">
-                  已选择 ${selectedCount} 项申请进行批量处理
+                  已选择 <strong>${selectedCount}</strong> 项申请进行批量处理，处理结果将逐条返回。
+                </div>
+                
+                <div class="warning-box" style="margin-bottom: 16px;">
+                  ⚠️ 提交后将逐条校验：若某项缺过户资料或材料补正，将单独标记失败，不影响其他项。
                 </div>
                 
                 <div class="form-group">
@@ -573,32 +725,44 @@ class CompletionModule extends LitElement {
                 </div>
                 
                 <div class="form-group">
-                  <label class="form-label">过户证书编号</label>
+                  <label class="form-label">过户证书编号（可选，统一填写）</label>
                   <input 
                     class="form-input" 
-                    placeholder="请输入过户证书编号（可选，统一填写"
+                    placeholder="请输入过户证书编号（可留空）"
                     .value="${this.batchCertNo}"
                     @input="${(e) => this.batchCertNo = e.target.value}">
                 </div>
               </div>
             ` : html`
               <div style="margin-bottom: 16px;">
-                <div style="margin-bottom: 12px; font-weight: 500;">
-                  处理结果: 成功 ${this.batchResult.success_count} 项，失败 ${this.batchResult.fail_count} 项
+                <div style="margin-bottom: 12px; display: flex; gap: 24px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0;">
+                  <div>
+                    <div style="font-size: 13px; color: #888;">总条数</div>
+                    <div style="font-size: 22px; font-weight: 600;">${this.batchResult.total}</div>
+                  </div>
+                  <div>
+                    <div style="font-size: 13px; color: #888;">成功</div>
+                    <div style="font-size: 22px; font-weight: 600; color: #52c41a;">${this.batchResult.success_count}</div>
+                  </div>
+                  <div>
+                    <div style="font-size: 13px; color: #888;">失败</div>
+                    <div style="font-size: 22px; font-weight: 600; color: #ff4d4f;">${this.batchResult.fail_count}</div>
+                  </div>
                 </div>
-                <div style="max-height: 200px; overflow-y: auto;">
-                  ${this.batchResult.results.map(item => html`
-                    <div class="result-item ${item.success ? 'result-success' : 'result-fail'}">
-                      <span>${item.application_no} - ${item.message}</span>
-                      <span>${item.success ? '✓' : '✗'}</span>
-                    </div>
-                  `)}
+                <div style="max-height: 350px; overflow-y: auto;">
+                  ${this.batchResult.results.map(item => this.renderResultDetail(item))}
                 </div>
+                ${this.batchResult.batch_no ? html`
+                  <div style="margin-top: 12px; font-size: 12px; color: #888;">
+                    批次号: ${this.batchResult.batch_no}
+                  </div>
+                ` : ''}
               </div>
             `}
             
             <div class="modal-actions">
               ${this.batchResult ? html`
+                <button class="btn btn-secondary" @click="${() => { this.batchResult = null; this.batchEvidence = ''; this.batchCertNo = ''; }}">重试</button>
                 <button class="btn btn-primary" @click="${this.closeModal}">关闭</button>
               ` : html`
                 <button class="btn btn-secondary" @click="${this.closeModal}">取消</button>
