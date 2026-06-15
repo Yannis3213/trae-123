@@ -417,21 +417,15 @@ class CompletionModule extends LitElement {
       }
       this.loadData()
     } catch (e) {
-      let parsedDetail = null
-      try {
-        parsedDetail = JSON.parse(e.message)
-      } catch {
-        parsedDetail = null
-      }
       this.singleResult = {
         success: false,
         application_no: this.currentApp?.application_no,
-        message: parsedDetail?.message || e.message,
-        detail: parsedDetail ? {
-          exception_code: parsedDetail.exception_code,
-          missing_items: parsedDetail.missing_items,
-          current_version: parsedDetail.current_version,
-          current_status: parsedDetail.current_status
+        message: e.message,
+        detail: e.detail ? {
+          exception_code: e.detail.exception_code,
+          missing_items: e.detail.missing_items,
+          current_version: e.detail.current_version,
+          current_status: e.detail.current_status
         } : null
       }
       this.loadData()

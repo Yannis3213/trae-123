@@ -110,6 +110,86 @@ def record_audit_note(
     return note
 
 
+def build_completion_prereq_issues(application, is_submitting: bool = False) -> dict:
+    queue_check = ApplicationValidator.validate_queue_refresh(application)
+    raw_issues = queue_check.get("issues", [])
+    if is_submitting:
+        raw_issues = [i for i in raw_issues if i not in ["缺少办结回写"]]
+
+    missing_items = []
+    if not application.has_transfer_documents:
+        missing_items.append("过户资料")
+    if not application.has_material_correction:
+        missing_items.append("材料补正")
+    if not is_submitting and not application.has_completion_writeback:
+        missing_items.append("办结回写")
+
+    return {
+        "has_issues": len(raw_issues) > 0,
+        "issues": raw_issues,
+        "missing_items": missing_items,
+        "current_status": application.status,
+        "current_version": application.version,
+        "application_id": application.id,
+        "application_no": application.application_no
+    }
+
+
+def record_completion_prereq_failure(
+    db: Session,
+    application,
+    current_user: User,
+    issues_data: dict,
+    action_type: str = "single",
+    batch_no: str = None,
+    exception_code: str = "ERR_COMPLETE_001"
+) -> dict:
+    issue_msg = "; ".join(issues_data["missing_items"])
+    old_version = issues_data["current_version"]
+    current_status = issues_data["current_status"]
+
+    application.exception_reason = f"办结回写校验失败: {issue_msg}"
+    application.updated_by = current_user.username
+
+    action_label = "办结回写校验失败" if action_type == "single" else "批量办结回写校验失败"
+    batch_info = f"，批次 {batch_no}" if batch_no else ""
+
+    record_operation(
+        db, application.id, current_user,
+        action=action_label,
+        module="办结回写",
+        from_status=current_status,
+        to_status=current_status,
+        version_before=old_version,
+        version_after=old_version,
+        remark=f"校验失败，缺少: {issue_msg}{batch_info}"
+    )
+    record_audit_note(
+        db, application.id, current_user,
+        note_type="异常",
+        content=f"{action_label}: {issue_msg}，异常码 {exception_code}{batch_info}"
+    )
+    for item in issues_data["missing_items"]:
+        record_exception(
+            db, application.id,
+            exception_type=action_label,
+            exception_code=exception_code,
+            message=f"缺少{item}",
+            detail=f"当前版本: v{old_version}, 缺少模块: {item}, 全部缺少: {issue_msg}" +
+                   (f", 批次: {batch_no}" if batch_no else "")
+        )
+
+    return {
+        "message": f"办结回写缺记录，不能放行: {issue_msg}",
+        "exception_code": exception_code,
+        "missing_items": issues_data["missing_items"],
+        "current_version": old_version,
+        "current_status": current_status,
+        "application_id": application.id,
+        "application_no": application.application_no
+    }
+
+
 @app.post("/api/auth/login", response_model=Token)
 def login(login_data: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == login_data.username).first()
@@ -433,46 +513,17 @@ def submit_completion_writeback(
 
     ApplicationValidator.validate_completion_requirements(application, is_submitting=True)
 
-    queue_check = ApplicationValidator.validate_queue_refresh(application)
-    submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
-    if submission_issues:
-        issue_msg = "; ".join(submission_issues)
-        old_version = application.version
-        application.exception_reason = f"办结回写校验失败: {issue_msg}"
-        application.updated_by = current_user.username
-        record_operation(
-            db, application.id, current_user,
-            action="办结回写校验失败",
-            module="办结回写",
-            from_status=application.status,
-            to_status=application.status,
-            version_before=old_version,
-            version_after=old_version,
-            remark=f"校验失败，缺少: {issue_msg}"
+    issues_data = build_completion_prereq_issues(application, is_submitting=True)
+    if issues_data["has_issues"]:
+        failure_detail = record_completion_prereq_failure(
+            db, application, current_user, issues_data,
+            action_type="single",
+            exception_code="ERR_COMPLETE_001"
         )
-        record_audit_note(
-            db, application.id, current_user,
-            note_type="异常",
-            content=f"办结回写校验失败: {issue_msg}，异常码 ERR_COMPLETE_001"
-        )
-        for issue in submission_issues:
-            record_exception(
-                db, application.id,
-                exception_type="办结回写校验失败",
-                exception_code="ERR_COMPLETE_001",
-                message=issue,
-                detail=f"当前版本: v{old_version}, 缺少: {issue_msg}"
-            )
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=json.dumps({
-                "message": f"办结回写缺记录，不能放行: {issue_msg}",
-                "exception_code": "ERR_COMPLETE_001",
-                "missing_items": submission_issues,
-                "current_version": old_version,
-                "current_status": application.status
-            }, ensure_ascii=False)
+            detail=failure_detail
         )
 
     old_status = application.status
@@ -1010,48 +1061,26 @@ def batch_completion_writeback(
                 raise HTTPException(status_code=400, detail="缺少证据编号")
 
             ApplicationValidator.validate_completion_requirements(application, is_submitting=True)
-            queue_check = ApplicationValidator.validate_queue_refresh(application)
-            submission_issues = [i for i in queue_check["issues"] if i not in ["缺少办结回写"]]
-            if submission_issues:
-                issue_msg = "; ".join(submission_issues)
-                old_version = application.version
-                application.exception_reason = f"批量办结回写校验失败: {issue_msg}"
-                application.updated_by = current_user.username
-                record_operation(
-                    db, application.id, current_user,
-                    action="批量办结回写校验失败",
-                    module="办结回写",
-                    from_status=application.status,
-                    to_status=application.status,
-                    version_before=old_version,
-                    version_after=old_version,
-                    remark=f"批次 {batch_no}, 校验失败，缺少: {issue_msg}"
-                )
-                record_audit_note(
-                    db, application.id, current_user,
-                    note_type="异常",
-                    content=f"批量办结回写校验失败: {issue_msg}，批次 {batch_no}，异常码 ERR_BATCH_COMP_001"
-                )
-                record_exception(
-                    db, application.id,
-                    exception_type="批量办结回写校验失败",
-                    exception_code="ERR_BATCH_COMP_001",
-                    message=issue_msg,
+            issues_data = build_completion_prereq_issues(application, is_submitting=True)
+            if issues_data["has_issues"]:
+                failure_detail = record_completion_prereq_failure(
+                    db, application, current_user, issues_data,
+                    action_type="batch",
                     batch_no=batch_no,
-                    detail=f"缺少: {issue_msg}, 当前版本: v{old_version}"
+                    exception_code="ERR_BATCH_COMP_001"
                 )
                 db.flush()
                 results.append(BatchOperationResponseItem(
                     application_id=application.id,
                     application_no=application.application_no,
                     success=False,
-                    message=f"办结回写缺记录，不能放行: {issue_msg}",
+                    message=failure_detail["message"],
                     detail={
                         "error_code": status.HTTP_409_CONFLICT,
-                        "exception_code": "ERR_BATCH_COMP_001",
-                        "missing_items": submission_issues,
-                        "current_status": application.status,
-                        "current_version": application.version
+                        "exception_code": failure_detail["exception_code"],
+                        "missing_items": failure_detail["missing_items"],
+                        "current_status": failure_detail["current_status"],
+                        "current_version": failure_detail["current_version"]
                     }
                 ))
                 fail_count += 1

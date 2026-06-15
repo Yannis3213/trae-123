@@ -29,16 +29,28 @@ async function request(url, options = {}) {
   
   if (!response.ok) {
     let detail = data.detail || data.message || `请求失败: ${response.status}`
-    try {
-      const parsed = JSON.parse(detail)
-      if (parsed && typeof parsed === 'object') {
-        detail = parsed
-      }
-    } catch {}
-    if (typeof detail === 'object') {
-      throw new Error(JSON.stringify(detail))
+    let msg = detail
+    let detailObj = null
+    
+    if (typeof detail === 'object' && detail !== null) {
+      detailObj = detail
+      msg = detail.message || detail.detail || `请求失败: ${response.status}`
+    } else {
+      try {
+        const parsed = JSON.parse(detail)
+        if (parsed && typeof parsed === 'object') {
+          detailObj = parsed
+          msg = parsed.message || parsed.detail || detail
+        }
+      } catch {}
     }
-    throw new Error(detail)
+    
+    const error = new Error(msg)
+    if (detailObj) {
+      error.detail = detailObj
+    }
+    error.status = response.status
+    throw error
   }
 
   return data

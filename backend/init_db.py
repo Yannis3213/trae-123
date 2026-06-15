@@ -1,5 +1,5 @@
 from database import engine, SessionLocal
-from models import Base, User, TransferApplication, ExceptionRecord
+from models import Base, User, TransferApplication, ExceptionRecord, ProcessingRecord, AuditNote
 from auth import get_password_hash
 from datetime import datetime, timedelta
 import uuid
@@ -167,6 +167,54 @@ try:
             "import_source": "批量导入",
             "offline_ledger_no": "TX2025060006",
             "deadline": datetime.now() + timedelta(days=4)
+        },
+        {
+            "application_no": "TF2025060007",
+            "car_vin": "LSVAM4183GC012351",
+            "car_plate": "京G55555",
+            "car_model": "别克君威 2022款",
+            "seller_name": "韩十五",
+            "seller_id_card": "110101198707072345",
+            "buyer_name": "朱十六",
+            "buyer_id_card": "110101199303033456",
+            "transaction_amount": 195000.00,
+            "status": "处理中",
+            "current_handler": "manager",
+            "current_handler_role": "门店经理",
+            "has_transfer_documents": False,
+            "has_material_correction": True,
+            "correction_evidence": "CORR_20250604_001",
+            "has_completion_writeback": False,
+            "exception_reason": "办结回写校验失败: 过户资料",
+            "import_batch_no": batch_no,
+            "import_source": "批量导入",
+            "offline_ledger_no": "TX2025060007",
+            "version": 3,
+            "deadline": datetime.now() + timedelta(days=2)
+        },
+        {
+            "application_no": "TF2025060008",
+            "car_vin": "LSVAM4183GC012352",
+            "car_plate": "京H66666",
+            "car_model": "日产天籁 2023款",
+            "seller_name": "秦十七",
+            "seller_id_card": "110101199002027890",
+            "buyer_name": "尤十八",
+            "buyer_id_card": "110101199606061234",
+            "transaction_amount": 178000.00,
+            "status": "处理中",
+            "current_handler": "manager",
+            "current_handler_role": "门店经理",
+            "has_transfer_documents": True,
+            "transfer_docs_evidence": "DOC_20250605_001",
+            "has_material_correction": False,
+            "has_completion_writeback": False,
+            "exception_reason": "办结回写校验失败: 材料补正",
+            "import_batch_no": batch_no,
+            "import_source": "批量导入",
+            "offline_ledger_no": "TX2025060008",
+            "version": 3,
+            "deadline": datetime.now() + timedelta(days=6)
         }
     ]
 
@@ -206,6 +254,128 @@ try:
             }
         ]
         for exc_data in exceptions:
+            exc = ExceptionRecord(**exc_data)
+            db.add(exc)
+
+    manager_user = db.query(User).filter(User.username == "manager").first()
+    consultant_user = db.query(User).filter(User.username == "consultant").first()
+    appraiser_user = db.query(User).filter(User.username == "appraiser").first()
+
+    completion_fail_apps = ["TF2025060007", "TF2025060008"]
+    for app_no in completion_fail_apps:
+        app = db.query(TransferApplication).filter(
+            TransferApplication.application_no == app_no
+        ).first()
+        if not app:
+            continue
+
+        if app_no == "TF2025060007":
+            missing_label = "过户资料"
+        else:
+            missing_label = "材料补正"
+
+        records = [
+            {
+                "application_id": app.id,
+                "operator_id": consultant_user.id if consultant_user else 2,
+                "operator_name": "张顾问",
+                "action": "批量导入",
+                "module": "导入",
+                "from_status": "待派发",
+                "to_status": "待派发",
+                "version_before": 1,
+                "version_after": 1,
+                "remark": f"批量导入创建，离线台账: {app.offline_ledger_no}"
+            },
+            {
+                "application_id": app.id,
+                "operator_id": manager_user.id if manager_user else 4,
+                "operator_name": "王经理",
+                "action": "派发任务",
+                "module": "派发",
+                "from_status": "待派发",
+                "to_status": "处理中",
+                "version_before": 1,
+                "version_after": 2,
+                "remark": "派发给车源顾问/评估师处理"
+            }
+        ]
+
+        if app_no == "TF2025060007":
+            records.append({
+                "application_id": app.id,
+                "operator_id": appraiser_user.id if appraiser_user else 3,
+                "operator_name": "李评估师",
+                "action": "材料补正提交",
+                "module": "材料补正",
+                "from_status": "处理中",
+                "to_status": "处理中",
+                "version_before": 2,
+                "version_after": 3,
+                "remark": f"材料补正提交，证据: {app.correction_evidence}"
+            })
+        else:
+            records.append({
+                "application_id": app.id,
+                "operator_id": consultant_user.id if consultant_user else 2,
+                "operator_name": "张顾问",
+                "action": "过户资料提交",
+                "module": "过户资料",
+                "from_status": "处理中",
+                "to_status": "处理中",
+                "version_before": 2,
+                "version_after": 3,
+                "remark": f"过户资料提交，证据: {app.transfer_docs_evidence}"
+            })
+
+        records.append({
+            "application_id": app.id,
+            "operator_id": manager_user.id if manager_user else 4,
+            "operator_name": "王经理",
+            "action": "办结回写校验失败",
+            "module": "办结回写",
+            "from_status": "处理中",
+            "to_status": "处理中",
+            "version_before": 3,
+            "version_after": 3,
+            "remark": f"校验失败，缺少: {missing_label}"
+        })
+
+        for rec_data in records:
+            rec = ProcessingRecord(**rec_data)
+            db.add(rec)
+
+        audit_notes = [
+            {
+                "application_id": app.id,
+                "operator_id": manager_user.id if manager_user else 4,
+                "operator_name": "王经理",
+                "note_type": "派发",
+                "content": f"任务派发，当前处理人: {app.current_handler}"
+            },
+            {
+                "application_id": app.id,
+                "operator_id": manager_user.id if manager_user else 4,
+                "operator_name": "王经理",
+                "note_type": "异常",
+                "content": f"办结回写校验失败: {missing_label}，异常码 ERR_COMPLETE_001"
+            }
+        ]
+
+        for note_data in audit_notes:
+            note = AuditNote(**note_data)
+            db.add(note)
+
+        exc_records = [
+            {
+                "application_id": app.id,
+                "exception_type": "办结回写校验失败",
+                "exception_code": "ERR_COMPLETE_001",
+                "message": f"缺少{missing_label}",
+                "detail": f"当前版本: v3, 缺少模块: {missing_label}"
+            }
+        ]
+        for exc_data in exc_records:
             exc = ExceptionRecord(**exc_data)
             db.add(exc)
 

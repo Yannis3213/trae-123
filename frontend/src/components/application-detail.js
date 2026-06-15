@@ -350,18 +350,12 @@ class ApplicationDetail extends LitElement {
       this.closeActionModal()
       this.loadData()
     } catch (e) {
-      let parsedDetail = null
-      try {
-        parsedDetail = JSON.parse(e.message)
-      } catch {
-        parsedDetail = null
-      }
       this.actionError = {
-        message: parsedDetail?.message || e.message,
-        exception_code: parsedDetail?.exception_code,
-        missing_items: parsedDetail?.missing_items,
-        current_version: parsedDetail?.current_version,
-        current_status: parsedDetail?.current_status
+        message: e.message,
+        exception_code: e.detail?.exception_code,
+        missing_items: e.detail?.missing_items,
+        current_version: e.detail?.current_version,
+        current_status: e.detail?.current_status
       }
       this.loadData()
     } finally {
