@@ -98,9 +98,16 @@ pub async fn list_applications(
 
     if let Some(ref role) = query.role {
         if !role.is_empty() {
-            sql.push_str(&format!(" AND current_handler_role = ?{}", param_idx));
-            params.push(Box::new(role.clone()));
-            param_idx += 1;
+            if role == "hrbp_lead" {
+                let today_str = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+                sql.push_str(&format!(" AND (current_handler_role = ?{} OR (status = 'pending_review' AND probation_end_date < '{}'))", param_idx, today_str));
+                params.push(Box::new(role.clone()));
+                param_idx += 1;
+            } else {
+                sql.push_str(&format!(" AND current_handler_role = ?{}", param_idx));
+                params.push(Box::new(role.clone()));
+                param_idx += 1;
+            }
         }
     }
 
@@ -412,6 +419,27 @@ fn process_single(
                 application: None,
             };
         }
+    } else {
+        if role != "hrbp_lead" {
+            let msg = format!("逾期推进仅HRBP负责人可执行，当前角色{}无此权限", role);
+            insert_audit_note(conn, app_id, &format!("逾期推进权限拦截：{}", msg), "系统");
+            insert_exception_reason(conn, app_id, "unauthorized_attempt", &format!("{}尝试非HRBP角色执行逾期推进", handler), "系统");
+            return ProcessResponse {
+                success: false,
+                message: msg,
+                application: None,
+            };
+        }
+        if handler != "刘负责人" {
+            let msg = format!("逾期推进处理人不匹配：HRBP负责人应为刘负责人，您为{}，属于冒名办理，已被拦截", handler);
+            insert_audit_note(conn, app_id, &format!("逾期推进冒名拦截：{}", msg), "系统");
+            insert_exception_reason(conn, app_id, "impersonation_attempt", &format!("{}冒充HRBP负责人尝试逾期推进", handler), "系统");
+            return ProcessResponse {
+                success: false,
+                message: msg,
+                application: None,
+            };
+        }
     }
 
     let overdue = is_overdue(&existing);
@@ -463,6 +491,7 @@ fn process_single(
                 Ok(missing) if !missing.is_empty() => {
                     let msg = format!("逾期推进失败：缺少必要材料{}，请先联系人事专员补充", missing.join("、"));
                     insert_audit_note(conn, app_id, &format!("逾期推进缺料拦截：{}", msg), handler);
+                    insert_exception_reason(conn, app_id, "missing_material", &msg, handler);
                     return ProcessResponse {
                         success: false,
                         message: msg,
@@ -490,16 +519,22 @@ fn process_single(
             ("approved".to_string(), "刘负责人".to_string(), "hrbp_lead".to_string())
         }
         ("pending_review", "force_advance_overdue", "hrbp_lead", false) => {
+            let msg = "逾期推进仅适用于已逾期的申请，该申请尚未逾期".to_string();
+            insert_audit_note(conn, app_id, &format!("逾期推进状态拦截：{}", msg), "系统");
+            insert_exception_reason(conn, app_id, "invalid_state", &msg, "系统");
             return ProcessResponse {
                 success: false,
-                message: "逾期推进仅适用于已逾期的申请，该申请尚未逾期".to_string(),
+                message: msg,
                 application: None,
             };
         }
         ("pending_review", "force_advance_overdue", role, _) => {
+            let msg = format!("逾期推进仅HRBP负责人可执行，当前角色{}无此权限", role);
+            insert_audit_note(conn, app_id, &format!("逾期推进权限拦截：{}", msg), "系统");
+            insert_exception_reason(conn, app_id, "unauthorized_attempt", &msg, "系统");
             return ProcessResponse {
                 success: false,
-                message: format!("逾期推进仅HRBP负责人可执行，当前角色{}无此权限", role),
+                message: msg,
                 application: None,
             };
         }
@@ -692,9 +727,16 @@ pub async fn warning_queue(db: Db, query: web::Query<WarningQuery>) -> HttpRespo
 
     if let Some(ref role) = query.role {
         if !role.is_empty() {
-            sql.push_str(&format!(" AND current_handler_role = ?{}", param_idx));
-            params.push(Box::new(role.clone()));
-            param_idx += 1;
+            if role == "hrbp_lead" {
+                let today_str = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+                sql.push_str(&format!(" AND (current_handler_role = ?{} OR (status = 'pending_review' AND probation_end_date < '{}'))", param_idx, today_str));
+                params.push(Box::new(role.clone()));
+                param_idx += 1;
+            } else {
+                sql.push_str(&format!(" AND current_handler_role = ?{}", param_idx));
+                params.push(Box::new(role.clone()));
+                param_idx += 1;
+            }
         }
     }
 
@@ -750,30 +792,52 @@ pub async fn get_stats(db: Db, query: web::Query<StatsQuery>) -> HttpResponse {
         Err(e) => return internal_error(&format!("DB lock error: {}", e)),
     };
 
+    let is_hrbp = matches!(query.role, Some(ref r) if r == "hrbp_lead");
     let role_filter = match query.role {
         Some(ref r) if !r.is_empty() => {
-            format!(" WHERE current_handler_role = '{}'", r.replace('\'', "''"))
+            if r == "hrbp_lead" {
+                let today_str = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+                format!(" WHERE (current_handler_role = '{}' OR (status = 'pending_review' AND probation_end_date < '{}'))", r.replace('\'', "''"), today_str)
+            } else {
+                format!(" WHERE current_handler_role = '{}'", r.replace('\'', "''"))
+            }
         }
         _ => String::new(),
     };
 
+    let extra_hrbp_cond = |status_cond: &str| -> String {
+        if is_hrbp {
+            let today_str = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+            format!(" AND (current_handler_role = 'hrbp_lead' OR ({} AND probation_end_date < '{}'))", status_cond, today_str)
+        } else {
+            format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''"))
+        }
+    };
+
     let sql_total = format!("SELECT COUNT(*) FROM applications{}", role_filter);
-    let sql_pending = format!("SELECT COUNT(*) FROM applications WHERE status = 'pending_review'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
-    let sql_approved = format!("SELECT COUNT(*) FROM applications WHERE status = 'approved'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
-    let sql_synced = format!("SELECT COUNT(*) FROM applications WHERE status = 'synchronized'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
-    let sql_returned = format!("SELECT COUNT(*) FROM applications WHERE status = 'returned'{}", if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) });
+    let sql_pending = format!("SELECT COUNT(*) FROM applications WHERE status = 'pending_review'{}", if role_filter.is_empty() { String::new() } else { extra_hrbp_cond("status = 'pending_review'") });
+    let sql_approved = format!("SELECT COUNT(*) FROM applications WHERE status = 'approved'{}", if role_filter.is_empty() { String::new() } else { extra_hrbp_cond("status = 'approved'") });
+    let sql_synced = format!("SELECT COUNT(*) FROM applications WHERE status = 'synchronized'{}", if role_filter.is_empty() { String::new() } else { extra_hrbp_cond("status = 'synchronized'") });
+    let sql_returned = format!("SELECT COUNT(*) FROM applications WHERE status = 'returned'{}", if role_filter.is_empty() { String::new() } else { extra_hrbp_cond("status = 'returned'") });
 
     let today = chrono::Local::now().date_naive();
     let today_str = today.format("%Y-%m-%d").to_string();
     let sql_overdue = format!(
         "SELECT COUNT(*) FROM applications WHERE probation_end_date < '{}' AND status NOT IN ('synchronized'){}",
         today_str,
-        if role_filter.is_empty() { String::new() } else { format!(" AND current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) }
+        if role_filter.is_empty() { String::new() } else { extra_hrbp_cond("status NOT IN ('synchronized')") }
     );
 
     let sql_missing = format!(
         "SELECT COUNT(*) FROM applications a WHERE a.status NOT IN ('synchronized') AND NOT EXISTS (SELECT 1 FROM attachments att WHERE att.application_id = a.id AND att.category = 'evaluation'){}",
-        if role_filter.is_empty() { String::new() } else { format!(" AND a.current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''")) }
+        if role_filter.is_empty() { String::new() } else {
+            if is_hrbp {
+                let ts = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+                format!(" AND (a.current_handler_role = 'hrbp_lead' OR (a.status = 'pending_review' AND a.probation_end_date < '{}'))", ts)
+            } else {
+                format!(" AND a.current_handler_role = '{}'", query.role.as_ref().unwrap().replace('\'', "''"))
+            }
+        }
     );
 
     let total: i64 = conn.query_row(&sql_total, [], |row| row.get(0)).unwrap_or(0);
