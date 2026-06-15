@@ -223,7 +223,7 @@ export async function resubmitInvoice(id: number, data: {
 }
 
 export async function batchReview(data: {
-  ids: number[];
+  items: { id: number; version: number }[];
   pass: boolean;
   reason?: string;
 }): Promise<{

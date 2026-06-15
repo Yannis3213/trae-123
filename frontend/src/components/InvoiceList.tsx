@@ -29,7 +29,8 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<any>({});
   const [dueWarningData, setDueWarningData] = useState<any>(null);
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedItems, setSelectedItems] = useState<{ id: number; version: number }[]>([]);
+  const selectedIds = selectedItems.map(s => s.id);
   const [activeTab, setActiveTab] = useState<'all' | 'warning'>('all');
 
   const [filters, setFilters] = useState({
@@ -104,22 +105,22 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
 
   const handleFilterChange = (key: string, value: string) => {
     setFilters(prev => ({ ...prev, [key]: value }));
-    setSelectedIds([]);
+    setSelectedItems([]);
   };
 
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
-      setSelectedIds(invoices.map(inv => inv.id));
+      setSelectedItems(invoices.map(inv => ({ id: inv.id, version: inv.version })));
     } else {
-      setSelectedIds([]);
+      setSelectedItems([]);
     }
   };
 
-  const handleSelectOne = (id: number, checked: boolean) => {
+  const handleSelectOne = (inv: Invoice, checked: boolean) => {
     if (checked) {
-      setSelectedIds(prev => [...prev, id]);
+      setSelectedItems(prev => [...prev, { id: inv.id, version: inv.version }]);
     } else {
-      setSelectedIds(prev => prev.filter(i => i !== id));
+      setSelectedItems(prev => prev.filter(i => i.id !== inv.id));
     }
   };
 
@@ -139,15 +140,28 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
     setError('');
     try {
       const result = await batchReview({
-        ids: selectedIds,
+        items: selectedItems,
         pass: batchType === 'pass',
         reason: batchReason || undefined,
       });
       setBatchResults(result.results);
       setShowBatchModal(false);
       setShowBatchResult(true);
-      setSelectedIds([]);
-      fetchInvoices();
+      setSelectedItems([]);
+
+      setInvoices(prev => prev.map(inv => {
+        const match = result.results.find(r => r.invoice_id === inv.id);
+        if (match && match.success && match.new_status) {
+          return {
+            ...inv,
+            status: match.new_status,
+            version: match.new_version ?? inv.version,
+            current_handler: match.new_handler ?? inv.current_handler,
+          } as Invoice;
+        }
+        return inv;
+      }));
+
       fetchStats();
       fetchDueWarning();
     } catch (err: any) {
@@ -383,7 +397,7 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
                         <input
                           type="checkbox"
                           checked={selectedIds.includes(inv.id)}
-                          onChange={(e) => handleSelectOne(inv.id, e.target.checked)}
+                          onChange={(e) => handleSelectOne(inv, e.target.checked)}
                         />
                       </td>
                       <td style={{ fontWeight: 500 }}>{inv.invoice_no}</td>
@@ -741,6 +755,22 @@ export default function InvoiceList({ onViewDetail }: InvoiceListProps) {
                       {result.invoice_no} - {result.success ? '成功' : '失败'}
                     </div>
                     <div className="batch-result-message">{result.message}</div>
+                    {result.success && (
+                      <div style={{ marginTop: 6, fontSize: 12, color: '#6b7280', lineHeight: 1.8 }}>
+                        {result.new_status && (
+                          <div>新状态：<span style={{ color: '#10b981', fontWeight: 500 }}>{getStatusDisplayName(result.new_status as any)}</span></div>
+                        )}
+                        {typeof result.new_version === 'number' && (
+                          <div>新版本：<span style={{ fontWeight: 500 }}>v{result.new_version}</span></div>
+                        )}
+                        {result.new_handler !== undefined && result.new_handler !== '' && (
+                          <div>新处理人：<span style={{ fontWeight: 500 }}>{result.new_handler}</span></div>
+                        )}
+                        {result.new_handler === '' && (
+                          <div>新处理人：<span style={{ color: '#9ca3af' }}>（已归档，无处理人）</span></div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
