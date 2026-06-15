@@ -29,6 +29,13 @@ import {
 import dayjs from 'dayjs'
 import { ticketApi, batchApi, userApi, attachmentApi } from '../api'
 import { useAuth } from '../context/AuthContext'
+import {
+  TICKET_STATUS,
+  TICKET_STATUS_NAME,
+  TICKET_STATUS_COLOR,
+  BATCH_ACTIONS,
+  USER_ROLES,
+} from '../constants/ticket'
 
 const { Search } = Input
 const { Option } = Select
@@ -108,16 +115,7 @@ function TicketList() {
   }, [pagination.current, pagination.pageSize, filters])
 
   const getStatusColor = (status) => {
-    const colors = {
-      pending_dispatch: 'gold',
-      processing: 'blue',
-      review: 'purple',
-      closed: 'green',
-      returned_for_correction: 'orange',
-      overdue: 'red',
-      inspection: 'purple',
-    }
-    return colors[status] || 'default'
+    return TICKET_STATUS_COLOR[status] || 'default'
   }
 
   const getPriorityColor = (priority) => {
@@ -219,7 +217,7 @@ function TicketList() {
       const values = await batchForm.validateFields()
       const result = await batchApi.process({
         ticket_ids: selectedRowKeys,
-        action: 'dispatch',
+        action: BATCH_ACTIONS.DISPATCH,
         handler_id: values.handler_id,
         remark: values.remark,
       })
@@ -262,7 +260,7 @@ function TicketList() {
         try {
           const result = await batchApi.process({
             ticket_ids: selectedRowKeys,
-            action: 'close',
+            action: BATCH_ACTIONS.CLOSE,
           })
           message.success(`批量关闭完成：成功 ${result.success} 条，失败 ${result.fail} 条`)
           setSelectedRowKeys([])
@@ -301,7 +299,7 @@ function TicketList() {
         try {
           const result = await batchApi.process({
             ticket_ids: selectedRowKeys,
-            action: 'return',
+            action: BATCH_ACTIONS.RETURN,
           })
           message.success(`批量退回完成：成功 ${result.success} 条，失败 ${result.fail} 条`)
           setSelectedRowKeys([])
@@ -336,29 +334,29 @@ function TicketList() {
   }
 
   const canCreate = hasRole([
-    'complaint_registrar',
-    'complaint_supervisor',
-    'platform_reviewer',
-    'dispatch_customer_service',
+    USER_ROLES.REGISTRAR,
+    USER_ROLES.SUPERVISOR,
+    USER_ROLES.REVIEWER,
+    USER_ROLES.DISPATCH,
   ])
 
   const canBatchAssign = hasRole([
-    'dispatch_customer_service',
-    'complaint_supervisor',
-    'complaint_registrar',
+    USER_ROLES.DISPATCH,
+    USER_ROLES.SUPERVISOR,
+    USER_ROLES.REGISTRAR,
   ])
 
   const canBatchClose = hasRole([
-    'city_manager',
-    'platform_reviewer',
-    'complaint_supervisor',
+    USER_ROLES.CITY_MANAGER,
+    USER_ROLES.REVIEWER,
+    USER_ROLES.SUPERVISOR,
   ])
 
   const canBatchReturn = hasRole([
-    'service_inspector',
-    'complaint_supervisor',
-    'platform_reviewer',
-    'city_manager',
+    USER_ROLES.INSPECTOR,
+    USER_ROLES.SUPERVISOR,
+    USER_ROLES.REVIEWER,
+    USER_ROLES.CITY_MANAGER,
   ])
 
   return (
@@ -382,11 +380,11 @@ function TicketList() {
               value={filters.status}
               onChange={(v) => setFilters({ ...filters, status: v })}
             >
-              <Option value="pending_dispatch">待派发</Option>
-              <Option value="processing">处理中</Option>
-              <Option value="review">复核中</Option>
-              <Option value="closed">已关闭</Option>
-              <Option value="returned_for_correction">退回补正</Option>
+              <Option value={TICKET_STATUS.PENDING_DISPATCH}>{TICKET_STATUS_NAME[TICKET_STATUS.PENDING_DISPATCH]}</Option>
+              <Option value={TICKET_STATUS.PROCESSING}>{TICKET_STATUS_NAME[TICKET_STATUS.PROCESSING]}</Option>
+              <Option value={TICKET_STATUS.REVIEW}>{TICKET_STATUS_NAME[TICKET_STATUS.REVIEW]}</Option>
+              <Option value={TICKET_STATUS.CLOSED}>{TICKET_STATUS_NAME[TICKET_STATUS.CLOSED]}</Option>
+              <Option value={TICKET_STATUS.RETURNED_FOR_CORRECTION}>{TICKET_STATUS_NAME[TICKET_STATUS.RETURNED_FOR_CORRECTION]}</Option>
             </Select>
           </Col>
           <Col xs={24} sm={12} md={4}>

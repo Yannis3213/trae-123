@@ -1,5 +1,5 @@
 use actix_web::{web, HttpResponse};
-use sqlx::SqlitePool;
+use sqlx::{SqlitePool, Row};
 use uuid::Uuid;
 use chrono::Utc;
 use serde::Deserialize;
@@ -89,17 +89,10 @@ pub async fn create_ticket(
     let now = Utc::now();
     let ticket_id = Uuid::new_v4();
 
-    let count_row = sqlx::query("SELECT COUNT(*) as cnt FROM complaint_tickets WHERE strftime('%Y%m', created_at) = ?")
-        .bind(now.format("%Y%m").to_string())
-        .fetch_one(pool.get_ref())
-        .await;
-
-    let seq = match count_row {
-        Ok(row) => row.get::<i64, _>("cnt") as i32 + 1,
-        Err(_) => 1,
+    let ticket_no = match db::generate_ticket_no(&pool, &now).await {
+        Ok(no) => no,
+        Err(_) => format!("TS{}0001", now.format("%Y%m")),
     };
-
-    let ticket_no = format!("TS{}{:04}", now.format("%Y%m"), seq);
 
     let priority = body.priority.clone().unwrap_or_else(|| "medium".to_string());
     let source = body.source.clone().unwrap_or_else(|| SOURCE_ONLINE.to_string());

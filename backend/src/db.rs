@@ -631,6 +631,19 @@ pub async fn get_ticket_stats(pool: &SqlitePool, user_id: &Uuid) -> Result<Ticke
     })
 }
 
+pub async fn generate_ticket_no(pool: &SqlitePool, now: &DateTime<Utc>) -> Result<String> {
+    let month_str = now.format("%Y%m").to_string();
+    let row = sqlx::query(
+        "SELECT COUNT(*) as cnt FROM complaint_tickets WHERE strftime('%Y%m', created_at) = ?"
+    )
+    .bind(&month_str)
+    .fetch_one(pool)
+    .await?;
+
+    let count: i64 = row.get("cnt");
+    Ok(format!("TS{}{:04}", month_str, count + 1))
+}
+
 pub async fn create_ticket(pool: &SqlitePool, ticket: &ComplaintTicket) -> Result<()> {
     sqlx::query(
         r#"

@@ -38,6 +38,15 @@ import {
 import dayjs from 'dayjs'
 import { ticketApi, attachmentApi, userApi } from '../api'
 import { useAuth } from '../context/AuthContext'
+import {
+  TICKET_STATUS,
+  TICKET_STATUS_NAME,
+  TICKET_STATUS_COLOR,
+  PROCESSING_STAGE,
+  TICKET_ACTIONS,
+  TICKET_ACTION_NAME,
+  USER_ROLES,
+} from '../constants/ticket'
 
 const { TextArea } = Input
 const { Option } = Select
@@ -113,16 +122,7 @@ function TicketDetail() {
   }
 
   const getStatusColor = (status) => {
-    const colors = {
-      pending_dispatch: 'gold',
-      processing: 'blue',
-      review: 'purple',
-      closed: 'green',
-      returned_for_correction: 'orange',
-      overdue: 'red',
-      inspection: 'purple',
-    }
-    return colors[status] || 'default'
+    return TICKET_STATUS_COLOR[status] || 'default'
   }
 
   const getPriorityColor = (priority) => {
@@ -280,27 +280,27 @@ function TicketDetail() {
     return false
   }
 
-  const canAssign = hasRole(['dispatch_customer_service', 'complaint_supervisor']) &&
-    (ticket?.status === 'pending_dispatch' || ticket?.status === 'returned_for_correction')
+  const canAssign = hasRole([USER_ROLES.DISPATCH, USER_ROLES.SUPERVISOR]) &&
+    (ticket?.status === TICKET_STATUS.PENDING_DISPATCH || ticket?.status === TICKET_STATUS.RETURNED_FOR_CORRECTION)
 
-  const isInspector = hasRole(['service_inspector']) && ticket?.current_handler === user?.id
-  const isCityManager = hasRole(['city_manager']) && ticket?.current_handler === user?.id
-  const isReviewer = hasRole(['platform_reviewer'])
-  const isSupervisor = hasRole(['complaint_supervisor'])
+  const isInspector = hasRole([USER_ROLES.INSPECTOR]) && ticket?.current_handler === user?.id
+  const isCityManager = hasRole([USER_ROLES.CITY_MANAGER]) && ticket?.current_handler === user?.id
+  const isReviewer = hasRole([USER_ROLES.REVIEWER])
+  const isSupervisor = hasRole([USER_ROLES.SUPERVISOR])
 
-  const canInspect = isInspector && ticket?.status === 'processing' &&
-    ticket?.processing_stage === 'inspection'
+  const canInspect = isInspector && ticket?.status === TICKET_STATUS.PROCESSING &&
+    ticket?.processing_stage === PROCESSING_STAGE.INSPECTION
 
   const canSubmitToCityManager = (isInspector || isSupervisor) &&
-    ticket?.status === 'processing' &&
-    ticket?.processing_stage === 'inspection'
+    ticket?.status === TICKET_STATUS.PROCESSING &&
+    ticket?.processing_stage === PROCESSING_STAGE.INSPECTION
 
   const canCityManagerConfirm = (isCityManager || isSupervisor) &&
-    ticket?.status === 'processing' &&
-    ticket?.processing_stage === 'city_manager_confirm'
+    ticket?.status === TICKET_STATUS.PROCESSING &&
+    ticket?.processing_stage === PROCESSING_STAGE.CITY_MANAGER_CONFIRM
 
-  const canReviewArchive = isReviewer && ticket?.status === 'review'
-  const canReviewReject = isReviewer && ticket?.status === 'review'
+  const canReviewArchive = isReviewer && ticket?.status === TICKET_STATUS.REVIEW
+  const canReviewReject = isReviewer && ticket?.status === TICKET_STATUS.REVIEW
 
   const canReturn = (
     isInspector ||
@@ -308,40 +308,40 @@ function TicketDetail() {
     isReviewer ||
     isSupervisor
   ) && (
-    ticket?.status === 'processing' ||
-    ticket?.status === 'review'
+    ticket?.status === TICKET_STATUS.PROCESSING ||
+    ticket?.status === TICKET_STATUS.REVIEW
   )
 
-  const canClose = hasRole(['city_manager', 'complaint_supervisor', 'platform_reviewer']) &&
-    (ticket?.status === 'processing' || ticket?.status === 'returned_for_correction' || ticket?.status === 'review')
+  const canClose = hasRole([USER_ROLES.CITY_MANAGER, USER_ROLES.SUPERVISOR, USER_ROLES.REVIEWER]) &&
+    (ticket?.status === TICKET_STATUS.PROCESSING || ticket?.status === TICKET_STATUS.RETURNED_FOR_CORRECTION || ticket?.status === TICKET_STATUS.REVIEW)
 
-  const canReopen = hasRole(['platform_reviewer', 'complaint_supervisor']) &&
-    ticket?.status === 'closed'
+  const canReopen = hasRole([USER_ROLES.REVIEWER, USER_ROLES.SUPERVISOR]) &&
+    ticket?.status === TICKET_STATUS.CLOSED
 
-  const canUpload = ticket?.status !== 'closed' && (
-    hasRole(['complaint_registrar', 'complaint_supervisor', 'platform_reviewer', 'service_inspector', 'city_manager']) ||
+  const canUpload = ticket?.status !== TICKET_STATUS.CLOSED && (
+    hasRole([USER_ROLES.REGISTRAR, USER_ROLES.SUPERVISOR, USER_ROLES.REVIEWER, USER_ROLES.INSPECTOR, USER_ROLES.CITY_MANAGER]) ||
     ticket?.current_handler === user?.id
   )
 
-  const canEdit = ticket?.status !== 'closed' && (
-    hasRole(['complaint_registrar', 'complaint_supervisor']) ||
+  const canEdit = ticket?.status !== TICKET_STATUS.CLOSED && (
+    hasRole([USER_ROLES.REGISTRAR, USER_ROLES.SUPERVISOR]) ||
     ticket?.current_handler === user?.id
   )
 
   const processingSteps = [
-    { key: 'registration', name: '投诉登记', role: '投诉登记员' },
-    { key: 'dispatched', name: '派单', role: '派单客服' },
-    { key: 'inspection', name: '督导核查', role: '服务督导' },
-    { key: 'city_manager_confirm', name: '城市经理确认', role: '城市经理' },
-    { key: 'review', name: '复核归档', role: '平台复核负责人' },
-    { key: 'archived', name: '已归档', role: '-' },
+    { key: PROCESSING_STAGE.REGISTRATION, name: '投诉登记', role: '投诉登记员' },
+    { key: PROCESSING_STAGE.DISPATCHED, name: '派单', role: '派单客服' },
+    { key: PROCESSING_STAGE.INSPECTION, name: '督导核查', role: '服务督导' },
+    { key: PROCESSING_STAGE.CITY_MANAGER_CONFIRM, name: '城市经理确认', role: '城市经理' },
+    { key: PROCESSING_STAGE.REVIEW, name: '复核归档', role: '平台复核负责人' },
+    { key: PROCESSING_STAGE.ARCHIVED, name: '已归档', role: '-' },
   ]
 
   const getCurrentStepIndex = () => {
     if (!ticket?.processing_stage) return 0
     const stage = ticket.processing_stage
     const idx = processingSteps.findIndex(s => s.key === stage)
-    if (ticket.status === 'closed') return processingSteps.length - 1
+    if (ticket.status === TICKET_STATUS.CLOSED) return processingSteps.length - 1
     return idx >= 0 ? idx : 0
   }
 
@@ -362,7 +362,7 @@ function TicketDetail() {
         <div style={{ padding: '8px 0' }}>
           <Timeline
             items={records.map((r, idx) => ({
-              color: r.action === 'close' ? 'green' : r.action === 'return' ? 'orange' : 'blue',
+              color: r.action === TICKET_ACTIONS.CLOSE ? 'green' : r.action === TICKET_ACTIONS.RETURN ? 'orange' : 'blue',
               children: (
                 <div>
                   <div style={{ fontWeight: 500 }}>
@@ -539,27 +539,27 @@ function TicketDetail() {
             </Button>
           )}
           {canInspect && (
-            <Button type="primary" onClick={() => openProcessModal('inspect', '证据核查')}>
+            <Button type="primary" onClick={() => openProcessModal(TICKET_ACTIONS.INSPECT, TICKET_ACTION_NAME[TICKET_ACTIONS.INSPECT])}>
               证据核查
             </Button>
           )}
           {canSubmitToCityManager && (
-            <Button type="primary" onClick={() => openProcessModal('submit_to_city_manager', '提交城市经理确认')}>
+            <Button type="primary" onClick={() => openProcessModal(TICKET_ACTIONS.SUBMIT_TO_CITY_MANAGER, TICKET_ACTION_NAME[TICKET_ACTIONS.SUBMIT_TO_CITY_MANAGER])}>
               提交城市经理确认
             </Button>
           )}
           {canCityManagerConfirm && (
-            <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => openProcessModal('city_manager_confirm', '确认关闭')}>
+            <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => openProcessModal(TICKET_ACTIONS.CITY_MANAGER_CONFIRM, TICKET_ACTION_NAME[TICKET_ACTIONS.CITY_MANAGER_CONFIRM])}>
               确认关闭
             </Button>
           )}
           {canReviewArchive && (
-            <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => openProcessModal('review_archive', '复核归档')}>
+            <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => openProcessModal(TICKET_ACTIONS.REVIEW_ARCHIVE, TICKET_ACTION_NAME[TICKET_ACTIONS.REVIEW_ARCHIVE])}>
               复核归档
             </Button>
           )}
           {canReviewReject && (
-            <Button danger onClick={() => openProcessModal('review_reject', '复核驳回')}>
+            <Button danger onClick={() => openProcessModal(TICKET_ACTIONS.REVIEW_REJECT, TICKET_ACTION_NAME[TICKET_ACTIONS.REVIEW_REJECT])}>
               复核驳回
             </Button>
           )}
@@ -581,7 +581,7 @@ function TicketDetail() {
         </Space>
       </div>
 
-      {ticket.status === 'returned_for_correction' && (
+      {ticket.status === TICKET_STATUS.RETURNED_FOR_CORRECTION && (
         <Alert
           message="工单已退回补正"
           description="请补充完整的投诉材料和证据后，由派单客服重新派发。"
@@ -598,7 +598,7 @@ function TicketDetail() {
         />
       )}
 
-      {ticket.is_overdue && ticket.status !== 'closed' && (
+      {ticket.is_overdue && ticket.status !== TICKET_STATUS.CLOSED && (
         <Alert
           message="工单已逾期"
           description="请尽快处理，避免影响服务质量评分。"
@@ -737,15 +737,15 @@ function TicketDetail() {
             name="action"
             label="处理操作"
             rules={[{ required: true, message: '请选择操作' }]}
-            initialValue="accept"
+            initialValue={TICKET_ACTIONS.ACCEPT}
           >
             <Select>
-              <Option value="accept">接单处理</Option>
-              <Option value="inspect">证据核查</Option>
-              <Option value="submit_to_city_manager">提交城市经理确认</Option>
-              <Option value="city_manager_confirm">城市经理确认</Option>
-              <Option value="review_archive">复核归档</Option>
-              <Option value="review_reject">复核驳回</Option>
+              <Option value={TICKET_ACTIONS.ACCEPT}>{TICKET_ACTION_NAME[TICKET_ACTIONS.ACCEPT]}</Option>
+              <Option value={TICKET_ACTIONS.INSPECT}>{TICKET_ACTION_NAME[TICKET_ACTIONS.INSPECT]}</Option>
+              <Option value={TICKET_ACTIONS.SUBMIT_TO_CITY_MANAGER}>{TICKET_ACTION_NAME[TICKET_ACTIONS.SUBMIT_TO_CITY_MANAGER]}</Option>
+              <Option value={TICKET_ACTIONS.CITY_MANAGER_CONFIRM}>{TICKET_ACTION_NAME[TICKET_ACTIONS.CITY_MANAGER_CONFIRM]}</Option>
+              <Option value={TICKET_ACTIONS.REVIEW_ARCHIVE}>{TICKET_ACTION_NAME[TICKET_ACTIONS.REVIEW_ARCHIVE]}</Option>
+              <Option value={TICKET_ACTIONS.REVIEW_REJECT}>{TICKET_ACTION_NAME[TICKET_ACTIONS.REVIEW_REJECT]}</Option>
             </Select>
           </Form.Item>
           <Form.Item name="remark" label="处理说明">
