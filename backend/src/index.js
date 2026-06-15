@@ -84,6 +84,59 @@ function optionalAuth() {
   };
 }
 
+// 记录越权访问日志
+function logUnauthorizedAccess(user, orderId, operation, reason) {
+  const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
+  db.prepare(`
+    INSERT INTO operation_logs (
+      order_id, operation_type, operator_role, operator_id, operator_name,
+      content, abnormal_reason, create_time
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    orderId || 0,
+    'unauthorized_access',
+    user.role,
+    user.id,
+    user.name,
+    `越权访问被拒绝：${operation}`,
+    reason || '无数据访问权限',
+    now
+  );
+}
+
+// 检查订单数据权限：当前用户是否有权限访问该订单
+function checkOrderDataPermission(user, order) {
+  if (!order) return { allowed: false, reason: '订单不存在' };
+
+  // director 可以访问所有订单
+  if (user.role === 'director') {
+    return { allowed: true };
+  }
+
+  // 护士：可以访问待提交、已退回状态的所有订单（护士公共队列）
+  if (user.role === 'nurse') {
+    const nurseStatuses = ['pending_submit', 'returned', 'resubmitted'];
+    if (nurseStatuses.includes(order.status)) {
+      return { allowed: true };
+    }
+    // 已完成的也可以查看（历史记录）
+    if (order.status === 'completed') {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: '该订单不在您的处理队列中' };
+  }
+
+  // 医生：只能访问分配给自己的订单
+  if (user.role === 'doctor') {
+    if (order.doctor_id === user.id) {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: '该订单不属于您的负责范围' };
+  }
+
+  return { allowed: false, reason: '无数据访问权限' };
+}
+
 app.get('/api/health', (c) => c.json({ status: 'ok', time: new Date().toISOString(), session_count: sessions.size }));
 
 // ==================== 认证接口 ====================
@@ -301,6 +354,16 @@ app.get('/api/orders/:id', auth(), (c) => {
   `).get(id);
   if (!order) return c.json({ success: false, message: '未找到签约服务单' }, 404);
 
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, id, '查看详情', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
+
   order.status_label = STATUS_LABEL[order.status] || order.status;
   order.evidences = db.prepare('SELECT * FROM evidences WHERE order_id = ? ORDER BY id').all(id).map(e => ({
     ...e,
@@ -442,6 +505,17 @@ app.post('/api/orders/:id/submit', auth(['nurse']), async (c) => {
   const id = c.req.param('id');
   const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(id);
   if (!order) return c.json({ success: false, message: '未找到签约服务单' }, 404);
+
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, id, '提交订单', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
+
   if (!['pending_submit', 'returned'].includes(order.status)) {
     return c.json({ success: false, message: `状态[${order.status}]不可提交` }, 400);
   }
@@ -483,6 +557,16 @@ app.post('/api/orders/:id/return', auth(['doctor', 'director']), async (c) => {
 
   const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(id);
   if (!order) return c.json({ success: false, message: '未找到签约服务单' }, 404);
+
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, id, '退回订单', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
 
   const validFrom = {
     doctor: ['doctor_processing', 'resubmitted', 'doctor_approved'],
@@ -535,6 +619,17 @@ app.post('/api/orders/:id/correct', auth(['nurse']), async (c) => {
   const body = await c.req.json();
   const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(id);
   if (!order) return c.json({ success: false, message: '未找到签约服务单' }, 404);
+
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, id, '补正订单', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
+
   if (order.status !== 'returned') return c.json({ success: false, message: '仅【已退回】状态可补正' }, 400);
 
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -614,6 +709,17 @@ app.post('/api/orders/:id/doctor-process', auth(['doctor']), async (c) => {
   const body = await c.req.json();
   const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(id);
   if (!order) return c.json({ success: false, message: '未找到签约服务单' }, 404);
+
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, id, '医生办理', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
+
   if (!['doctor_processing', 'resubmitted'].includes(order.status)) {
     return c.json({ success: false, message: `状态[${order.status}]不可办理` }, 400);
   }
@@ -767,6 +873,14 @@ app.post('/api/orders/batch', auth(), async (c) => {
         const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(id);
         if (!order) { fail++; errors.push({ id, msg: '未找到签约服务单' }); continue; }
 
+        const permCheck = checkOrderDataPermission(user, order);
+        if (!permCheck.allowed) {
+          logUnauthorizedAccess(user, id, `批量操作[${action}]`, permCheck.reason);
+          fail++;
+          errors.push({ id, msg: `无数据访问权限：${permCheck.reason}` });
+          continue;
+        }
+
         if (action === 'submit' && user.role === 'nurse') {
           if (['pending_submit', 'returned'].includes(order.status)) {
             const ns = order.status === 'returned' ? 'resubmitted' : 'doctor_processing';
@@ -835,6 +949,17 @@ app.post('/api/evidences/:id', auth(), async (c) => {
   const ev = db.prepare('SELECT * FROM evidences WHERE id = ?').get(id);
   if (!ev) return c.json({ success: false, message: '未找到证据' }, 404);
 
+  const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(ev.order_id);
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, ev.order_id, '更新证据', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
+
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
   const newStatus = body.status || ev.status;
   const oldStatus = ev.status;
@@ -864,9 +989,25 @@ app.post('/api/exceptions/:id/resolve', auth(), async (c) => {
   const exc = db.prepare('SELECT * FROM exceptions WHERE id = ?').get(id);
   if (!exc) return c.json({ success: false, message: '未找到异常记录' }, 404);
 
+  const order = db.prepare('SELECT * FROM sign_orders WHERE id = ?').get(exc.order_id);
+  const permCheck = checkOrderDataPermission(user, order);
+  if (!permCheck.allowed) {
+    logUnauthorizedAccess(user, exc.order_id, '处理异常', permCheck.reason);
+    return c.json({
+      success: false,
+      message: `无数据访问权限：${permCheck.reason}`,
+      code: 40302
+    }, 403);
+  }
+
   // 权限：处理人角色匹配 或 主任
   if (exc.handler_role && exc.handler_role !== user.role && user.role !== 'director') {
-    return c.json({ success: false, message: '您不是该异常的处理人，无权操作' }, 403);
+    logUnauthorizedAccess(user, exc.order_id, '处理异常', '不是该异常的处理人');
+    return c.json({
+      success: false,
+      message: '您不是该异常的处理人，无权操作',
+      code: 40303
+    }, 403);
   }
 
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss');

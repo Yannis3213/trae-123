@@ -2,7 +2,7 @@ import { useSignal, useComputed, effect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import {
   api, STATUS_STYLE, EVIDENCE_STATUS_LABEL, EVIDENCE_STATUS_STYLE,
-  cls, formatDate, ROLE_LABEL, getCurrentUser
+  cls, formatDate, ROLE_LABEL, getCurrentUser, addApiErrorHandler
 } from "../utils/api.ts";
 import { User } from "./LayoutIsland.tsx";
 
@@ -95,7 +95,16 @@ export default function OrdersListIsland({ user: initialUser }: Props) {
 
   useEffect(() => {
     loadList(); loadStats(); loadBatches();
-  }, [page.value, filterType.value, selectedBatch.value]);
+  }, [page.value, filterType.value, selectedBatch.value, activeTab.value]);
+
+  useEffect(() => {
+    const unsub = addApiErrorHandler((status, code, message) => {
+      if (status === 403) {
+        showToast(`⚠️ ${message || '无操作权限'}`);
+      }
+    });
+    return () => unsub();
+  }, []);
 
   // 防抖搜索
   let _t: number | null = null;
@@ -195,7 +204,7 @@ export default function OrdersListIsland({ user: initialUser }: Props) {
           <div class="flex items-center gap-1 border-b border-gray-200 -mx-5 px-5">
             {tabs.map(t => (
               <div key={t.key} class={cls("tab", activeTab.value === t.key && "active")}
-                onClick={() => (activeTab.value = t.key)}>
+                onClick={() => { activeTab.value = t.key; page.value = 1; filterType.value = ""; }}>
                 {t.label}
               </div>
             ))}

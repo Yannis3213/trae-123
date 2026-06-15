@@ -2,7 +2,7 @@ import { useSignal, useComputed } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import {
   api, STATUS_STYLE, EVIDENCE_STATUS_LABEL, EVIDENCE_STATUS_STYLE,
-  cls, formatDate, ROLE_LABEL
+  cls, formatDate, ROLE_LABEL, addApiErrorHandler
 } from "../utils/api.ts";
 import { DialogShell } from "./OrdersListIsland.tsx";
 import { User } from "./LayoutIsland.tsx";
@@ -27,10 +27,24 @@ export default function DetailIsland({ user, orderId }: Props) {
       if (act) {
         setTimeout(() => (preAction.value = act), 300);
       }
+    } else if (res.code === 40302 || res.message?.includes('无数据访问权限')) {
+      showToast(res.message || '无权限查看该签约服务单', false);
+      setTimeout(() => {
+        if (globalThis.location) globalThis.location.href = '/';
+      }, 1500);
     }
   };
 
   useEffect(() => { load(); }, [orderId]);
+
+  useEffect(() => {
+    const unsub = addApiErrorHandler((status, code, message) => {
+      if (status === 403) {
+        showToast(message || '无操作权限', false);
+      }
+    });
+    return () => unsub();
+  }, []);
 
   const showToast = (msg: string, ok = true) => {
     toast.value = (ok ? "✅ " : "❌ ") + msg;

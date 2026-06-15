@@ -1,5 +1,23 @@
 export const API_BASE = 'http://localhost:8010/api';
 
+export type ApiErrorHandler = (status: number, code?: number | string, message?: string) => void;
+
+const errorHandlers: ApiErrorHandler[] = [];
+
+export function addApiErrorHandler(handler: ApiErrorHandler) {
+  errorHandlers.push(handler);
+  return () => {
+    const idx = errorHandlers.indexOf(handler);
+    if (idx >= 0) errorHandlers.splice(idx, 1);
+  };
+}
+
+function triggerErrorHandlers(status: number, code?: number | string, message?: string) {
+  for (const h of errorHandlers) {
+    try { h(status, code, message); } catch (e) { console.error(e); }
+  }
+}
+
 export async function api<T = any>(
   path: string,
   options: RequestInit = {}
@@ -19,12 +37,19 @@ export async function api<T = any>(
     try {
       const result = JSON.parse(text);
       if (resp.status === 401 && result.code === 40101) {
+        triggerErrorHandlers(401, result.code, result.message);
         if (typeof globalThis !== 'undefined' && globalThis.location) {
           globalThis.location.href = '/login';
         }
       }
+      if (resp.status === 403) {
+        triggerErrorHandlers(403, result.code, result.message);
+      }
       return result;
     } catch {
+      if (resp.status === 403) {
+        triggerErrorHandlers(403, undefined, text);
+      }
       return { success: resp.ok, message: text };
     }
   } catch (e: any) {

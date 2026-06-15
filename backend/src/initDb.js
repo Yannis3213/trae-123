@@ -93,7 +93,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS operation_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id INTEGER NOT NULL,
-    operation_type TEXT NOT NULL CHECK (operation_type IN ('create', 'submit', 'return', 'resubmit', 'doctor_process', 'doctor_approve', 'doctor_reject', 'director_review', 'director_approve', 'director_reject', 'evidence_upload', 'evidence_verify', 'correct', 'abnormal', 'complete')),
+    operation_type TEXT NOT NULL CHECK (operation_type IN ('create', 'submit', 'return', 'resubmit', 'doctor_process', 'doctor_approve', 'doctor_reject', 'director_review', 'director_approve', 'director_reject', 'evidence_upload', 'evidence_verify', 'correct', 'abnormal', 'complete', 'unauthorized_access')),
     operator_role TEXT NOT NULL,
     operator_id INTEGER,
     operator_name TEXT,
