@@ -19,6 +19,10 @@ pub struct Application {
     pub updated_at: String,
     #[serde(default)]
     pub exception_tags: Vec<String>,
+    #[serde(default)]
+    pub is_overdue: bool,
+    #[serde(default)]
+    pub days_to_end: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -41,6 +45,12 @@ pub struct ProcessingRecord {
     pub handler_role: String,
     pub comment: String,
     pub created_at: String,
+    #[serde(default)]
+    pub failure_type: String,
+    #[serde(default)]
+    pub requested_version: i32,
+    #[serde(default)]
+    pub current_version: i32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -122,6 +132,11 @@ pub struct ProcessResponse {
     pub success: bool,
     pub message: String,
     pub application: Option<Application>,
+    #[serde(default)]
+    pub failure_type: String,
+    pub requested_version: i32,
+    #[serde(default)]
+    pub current_version: i32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -145,6 +160,11 @@ pub struct BatchProcessItemResult {
     pub employee_name: String,
     pub success: bool,
     pub message: String,
+    #[serde(default)]
+    pub failure_type: String,
+    pub requested_version: i32,
+    #[serde(default)]
+    pub current_version: i32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -161,6 +181,10 @@ pub struct StatsResponse {
     pub returned: i64,
     pub overdue: i64,
     pub missing_materials: i64,
+    pub failed_overdue_advances: i64,
+    pub unauthorized_attempts: i64,
+    pub impersonation_attempts: i64,
+    pub version_conflicts: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -24,6 +24,10 @@ fn internal_error(e: &str) -> HttpResponse {
 }
 
 fn row_to_application(row: &rusqlite::Row) -> rusqlite::Result<Application> {
+    let end_str: String = row.get(6)?;
+    let today = chrono::Local::now().date_naive();
+    let end_date = chrono::NaiveDate::parse_from_str(&end_str, "%Y-%m-%d").unwrap_or(today);
+    let days = (end_date - today).num_days();
     Ok(Application {
         id: row.get(0)?,
         employee_name: row.get(1)?,
@@ -31,7 +35,7 @@ fn row_to_application(row: &rusqlite::Row) -> rusqlite::Result<Application> {
         department: row.get(3)?,
         position: row.get(4)?,
         hire_date: row.get(5)?,
-        probation_end_date: row.get(6)?,
+        probation_end_date: end_str,
         status: row.get(7)?,
         priority: row.get(8)?,
         current_handler: row.get(9)?,
@@ -41,6 +45,8 @@ fn row_to_application(row: &rusqlite::Row) -> rusqlite::Result<Application> {
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
         exception_tags: Vec::new(),
+        is_overdue: days < 0,
+        days_to_end: days,
     })
 }
 
@@ -353,6 +359,30 @@ fn insert_exception_reason(conn: &rusqlite::Connection, app_id: &str, reason_typ
     );
 }
 
+fn insert_failed_record(
+    conn: &rusqlite::Connection,
+    app_id: &str,
+    action: &str,
+    handler: &str,
+    handler_role: &str,
+    msg: &str,
+    failure_type: &str,
+    req_ver: i32,
+    cur_ver: i32,
+) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let comment = if msg.is_empty() {
+        format!("{}失败", action)
+    } else {
+        format!("{}失败：{}", action, msg)
+    };
+    let _ = conn.execute(
+        "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at, failure_type, requested_version, current_version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        rusqlite::params![id, app_id, action, handler, handler_role, comment, now, failure_type, req_ver, cur_ver],
+    );
+}
+
 fn validate_handler_match(app: &Application, handler: &str, role: &str) -> Option<String> {
     if app.current_handler_role != role {
         return Some(format!(
@@ -385,6 +415,9 @@ fn process_single(
                 success: false,
                 message: "申请记录不存在".to_string(),
                 application: None,
+                failure_type: String::new(),
+                requested_version: version,
+                current_version: 0,
             }
         }
         Err(e) => {
@@ -392,6 +425,9 @@ fn process_single(
                 success: false,
                 message: e,
                 application: None,
+                failure_type: String::new(),
+                requested_version: version,
+                current_version: 0,
             }
         }
     };
@@ -401,22 +437,32 @@ fn process_single(
             "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
             existing.current_handler, existing.current_handler_role
         );
-        insert_audit_note(conn, app_id, &format!("版本冲突拦截：{} 尝试操作但版本不匹配", handler), "系统");
+        insert_audit_note(conn, app_id, &format!("版本冲突拦截：{} 尝试操作但版本不匹配（请求v{}，实际v{}）", handler, version, existing.version), "系统");
+        insert_exception_reason(conn, app_id, "version_conflict", &format!("{}尝试操作版本不匹配，请求v{}实际v{}", handler, version, existing.version), "系统");
+        insert_failed_record(conn, app_id, action, handler, role, &msg, "version_conflict", version, existing.version);
         return ProcessResponse {
             success: false,
             message: msg,
             application: None,
+            failure_type: "version_conflict".to_string(),
+            requested_version: version,
+            current_version: existing.version,
         };
     }
 
     if action != "force_advance_overdue" {
         if let Some(msg) = validate_handler_match(&existing, handler, role) {
             insert_audit_note(conn, app_id, &format!("权限拦截：{}", msg), "系统");
-            insert_exception_reason(conn, app_id, "unauthorized_attempt", &format!("{}尝试越权办理：{}", handler, msg), "系统");
+            let ftype = if msg.contains("处理人不匹配") { "impersonation_attempt" } else { "unauthorized_attempt" };
+            insert_exception_reason(conn, app_id, ftype, &format!("{}尝试越权办理：{}", handler, msg), "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, ftype, version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: ftype.to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
     } else {
@@ -424,20 +470,28 @@ fn process_single(
             let msg = format!("逾期推进仅HRBP负责人可执行，当前角色{}无此权限", role);
             insert_audit_note(conn, app_id, &format!("逾期推进权限拦截：{}", msg), "系统");
             insert_exception_reason(conn, app_id, "unauthorized_attempt", &format!("{}尝试非HRBP角色执行逾期推进", handler), "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, "unauthorized_attempt", version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: "unauthorized_attempt".to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
         if handler != "刘负责人" {
             let msg = format!("逾期推进处理人不匹配：HRBP负责人应为刘负责人，您为{}，属于冒名办理，已被拦截", handler);
             insert_audit_note(conn, app_id, &format!("逾期推进冒名拦截：{}", msg), "系统");
             insert_exception_reason(conn, app_id, "impersonation_attempt", &format!("{}冒充HRBP负责人尝试逾期推进", handler), "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, "impersonation_attempt", version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: "impersonation_attempt".to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
     }
@@ -448,10 +502,15 @@ fn process_single(
         ("pending_review", "approve", "compensation_supervisor", true) => {
             let msg = "该申请已逾期，普通审批已被拦截。请联系HRBP负责人使用「逾期推进」功能办理。".to_string();
             insert_audit_note(conn, app_id, &format!("逾期拦截：{}尝试普通审批已被拦截，提示使用逾期推进", handler), "系统");
+            insert_exception_reason(conn, app_id, "overdue_approval_blocked", &msg, "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, "overdue_approval_blocked", version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: "overdue_approval_blocked".to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
         ("pending_review", "approve", "compensation_supervisor", false) => {
@@ -460,10 +519,14 @@ fn process_single(
                     let msg = format!("缺少必要材料：{}，请联系人事专员补充", missing.join("、"));
                     insert_audit_note(conn, app_id, &format!("缺料拦截：{}", msg), handler);
                     insert_exception_reason(conn, app_id, "missing_material", &msg, handler);
+                    insert_failed_record(conn, app_id, action, handler, role, &msg, "missing_material", version, existing.version);
                     return ProcessResponse {
                         success: false,
                         message: msg,
                         application: None,
+                        failure_type: "missing_material".to_string(),
+                        requested_version: version,
+                        current_version: existing.version,
                     };
                 }
                 Err(e) => {
@@ -471,6 +534,9 @@ fn process_single(
                         success: false,
                         message: e,
                         application: None,
+                        failure_type: String::new(),
+                        requested_version: version,
+                        current_version: existing.version,
                     };
                 }
                 _ => {}
@@ -492,10 +558,14 @@ fn process_single(
                     let msg = format!("逾期推进失败：缺少必要材料{}，请先联系人事专员补充", missing.join("、"));
                     insert_audit_note(conn, app_id, &format!("逾期推进缺料拦截：{}", msg), handler);
                     insert_exception_reason(conn, app_id, "missing_material", &msg, handler);
+                    insert_failed_record(conn, app_id, action, handler, role, &msg, "missing_material", version, existing.version);
                     return ProcessResponse {
                         success: false,
                         message: msg,
                         application: None,
+                        failure_type: "missing_material".to_string(),
+                        requested_version: version,
+                        current_version: existing.version,
                     };
                 }
                 Err(e) => {
@@ -503,6 +573,9 @@ fn process_single(
                         success: false,
                         message: e,
                         application: None,
+                        failure_type: String::new(),
+                        requested_version: version,
+                        current_version: existing.version,
                     };
                 }
                 _ => {}
@@ -522,20 +595,28 @@ fn process_single(
             let msg = "逾期推进仅适用于已逾期的申请，该申请尚未逾期".to_string();
             insert_audit_note(conn, app_id, &format!("逾期推进状态拦截：{}", msg), "系统");
             insert_exception_reason(conn, app_id, "invalid_state", &msg, "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, "invalid_state", version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: "invalid_state".to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
         ("pending_review", "force_advance_overdue", role, _) => {
             let msg = format!("逾期推进仅HRBP负责人可执行，当前角色{}无此权限", role);
             insert_audit_note(conn, app_id, &format!("逾期推进权限拦截：{}", msg), "系统");
             insert_exception_reason(conn, app_id, "unauthorized_attempt", &msg, "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, "unauthorized_attempt", version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: "unauthorized_attempt".to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
         _ => {
@@ -544,10 +625,15 @@ fn process_single(
                 existing.status, role, action
             );
             insert_audit_note(conn, app_id, &format!("状态/角色不匹配拦截：{}", msg), "系统");
+            insert_exception_reason(conn, app_id, "invalid_state", &msg, "系统");
+            insert_failed_record(conn, app_id, action, handler, role, &msg, "invalid_state", version, existing.version);
             return ProcessResponse {
                 success: false,
                 message: msg,
                 application: None,
+                failure_type: "invalid_state".to_string(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
     };
@@ -572,13 +658,16 @@ fn process_single(
     };
 
     if let Err(e) = conn.execute(
-        "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        rusqlite::params![record_id, app_id, action, handler, role, record_comment, now],
+        "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at, failure_type, requested_version, current_version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        rusqlite::params![record_id, app_id, action, handler, role, record_comment, now, "", version, new_version],
     ) {
         return ProcessResponse {
             success: false,
             message: format!("记录处理日志失败: {}", e),
             application: None,
+            failure_type: String::new(),
+            requested_version: version,
+            current_version: existing.version,
         };
     }
 
@@ -588,13 +677,18 @@ fn process_single(
     ) {
         Ok(rows) => {
             if rows == 0 {
+                let msg = format!(
+                    "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
+                    existing.current_handler, existing.current_handler_role
+                );
+                insert_failed_record(conn, app_id, action, handler, role, &msg, "version_conflict", version, existing.version);
                 return ProcessResponse {
                     success: false,
-                    message: format!(
-                        "状态冲突：数据已被其他人修改，当前处理人为{}({})，请刷新后重试",
-                        existing.current_handler, existing.current_handler_role
-                    ),
+                    message: msg,
                     application: None,
+                    failure_type: "version_conflict".to_string(),
+                    requested_version: version,
+                    current_version: existing.version,
                 };
             }
         }
@@ -603,6 +697,9 @@ fn process_single(
                 success: false,
                 message: format!("更新状态失败: {}", e),
                 application: None,
+                failure_type: String::new(),
+                requested_version: version,
+                current_version: existing.version,
             };
         }
     }
@@ -614,6 +711,9 @@ fn process_single(
                 success: false,
                 message: "更新成功但读取失败".to_string(),
                 application: None,
+                failure_type: String::new(),
+                requested_version: version,
+                current_version: existing.version,
             }
         }
     };
@@ -621,7 +721,10 @@ fn process_single(
     ProcessResponse {
         success: true,
         message: action_label.to_string(),
-        application: Some(updated),
+        application: Some(updated.clone()),
+        failure_type: String::new(),
+        requested_version: version,
+        current_version: updated.version,
     }
 }
 
@@ -649,12 +752,12 @@ pub async fn process_application(
     if result.success {
         HttpResponse::Ok().json(result)
     } else {
-        let code = if result.message.contains("状态冲突") {
-            "CONFLICT"
+        let status = if result.message.contains("状态冲突") {
+            actix_web::http::StatusCode::CONFLICT
         } else {
-            "BAD_REQUEST"
+            actix_web::http::StatusCode::BAD_REQUEST
         };
-        json_error(code, &result.message)
+        HttpResponse::build(status).json(result)
     }
 }
 
@@ -681,6 +784,9 @@ pub async fn batch_process(
                     employee_name: String::new(),
                     success: false,
                     message: e,
+                    failure_type: String::new(),
+                    requested_version: req_version,
+                    current_version: 0,
                 });
                 continue;
             }
@@ -697,23 +803,15 @@ pub async fn batch_process(
                     );
                     insert_audit_note(&conn, app_id, &format!("批量版本冲突拦截：{}", msg), "系统");
                     insert_exception_reason(&conn, app_id, "version_conflict", &format!("{}尝试批量操作版本不匹配，请求v{}实际v{}", &body.handler, req_version, actual_version), "系统");
-                    let _ = conn.execute(
-                        "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                        rusqlite::params![
-                            uuid::Uuid::new_v4().to_string(),
-                            app_id,
-                            "batch_version_conflict",
-                            &body.handler,
-                            &body.role,
-                            &format!("批量操作版本冲突拦截：{}", msg),
-                            Utc::now().to_rfc3339(),
-                        ],
-                    );
+                    insert_failed_record(&conn, app_id, &body.action, &body.handler, &body.role, &msg, "version_conflict", req_version, actual_version);
                     results.push(BatchProcessItemResult {
                         application_id: app_id.clone(),
                         employee_name: emp_name,
                         success: false,
                         message: msg,
+                        failure_type: "version_conflict".to_string(),
+                        requested_version: req_version,
+                        current_version: actual_version,
                     });
                     continue;
                 }
@@ -725,6 +823,9 @@ pub async fn batch_process(
                     employee_name: String::new(),
                     success: false,
                     message: "申请记录不存在".to_string(),
+                    failure_type: String::new(),
+                    requested_version: req_version,
+                    current_version: 0,
                 });
                 continue;
             }
@@ -740,26 +841,14 @@ pub async fn batch_process(
             req_version,
         );
 
-        if !result.success {
-            let _ = conn.execute(
-                "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                rusqlite::params![
-                    uuid::Uuid::new_v4().to_string(),
-                    app_id,
-                    &format!("batch_{}_failed", body.action),
-                    &body.handler,
-                    &body.role,
-                    &format!("批量{}失败：{}", body.action, result.message),
-                    Utc::now().to_rfc3339(),
-                ],
-            );
-        }
-
         results.push(BatchProcessItemResult {
             application_id: app_id.clone(),
             employee_name: emp_name,
             success: result.success,
             message: result.message,
+            failure_type: result.failure_type,
+            requested_version: result.requested_version,
+            current_version: result.current_version,
         });
     }
 
@@ -901,6 +990,17 @@ pub async fn get_stats(db: Db, query: web::Query<StatsQuery>) -> HttpResponse {
     let overdue: i64 = conn.query_row(&sql_overdue, [], |row| row.get(0)).unwrap_or(0);
     let missing_materials: i64 = conn.query_row(&sql_missing, [], |row| row.get(0)).unwrap_or(0);
 
+    let id_filter_sql = format!("SELECT id FROM applications{}", role_filter);
+    let sql_failed_advances = format!("SELECT COUNT(*) FROM processing_records WHERE failure_type <> '' AND action = 'force_advance_overdue' AND application_id IN ({})", id_filter_sql);
+    let sql_unauthorized = format!("SELECT COUNT(*) FROM exception_reasons WHERE reason_type = 'unauthorized_attempt' AND application_id IN ({})", id_filter_sql);
+    let sql_impersonation = format!("SELECT COUNT(*) FROM exception_reasons WHERE reason_type = 'impersonation_attempt' AND application_id IN ({})", id_filter_sql);
+    let sql_versions = format!("SELECT COUNT(*) FROM exception_reasons WHERE reason_type = 'version_conflict' AND application_id IN ({})", id_filter_sql);
+
+    let failed_overdue_advances: i64 = conn.query_row(&sql_failed_advances, [], |row| row.get(0)).unwrap_or(0);
+    let unauthorized_attempts: i64 = conn.query_row(&sql_unauthorized, [], |row| row.get(0)).unwrap_or(0);
+    let impersonation_attempts: i64 = conn.query_row(&sql_impersonation, [], |row| row.get(0)).unwrap_or(0);
+    let version_conflicts: i64 = conn.query_row(&sql_versions, [], |row| row.get(0)).unwrap_or(0);
+
     HttpResponse::Ok().json(StatsResponse {
         total,
         pending_review,
@@ -909,6 +1009,10 @@ pub async fn get_stats(db: Db, query: web::Query<StatsQuery>) -> HttpResponse {
         returned,
         overdue,
         missing_materials,
+        failed_overdue_advances,
+        unauthorized_attempts,
+        impersonation_attempts,
+        version_conflicts,
     })
 }
 

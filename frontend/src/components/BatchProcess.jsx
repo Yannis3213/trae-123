@@ -247,10 +247,32 @@ export default function BatchProcess({ onRefresh }) {
                     {r.employee_name || '未知'}
                     {r.application_id && ` (${r.application_id})`}
                   </span>
+                  {r.failure_type && (
+                    <span className="result-failure-type">{r.failure_type}</span>
+                  )}
+                  {r.requested_version > 0 && (
+                    <span className="result-version">
+                      v{r.requested_version}
+                      {!r.success && r.current_version > 0 && ` → 当前v${r.current_version}`}
+                      {r.success && r.current_version > 0 && `→v${r.current_version}`}
+                    </span>
+                  )}
                 </div>
                 <div className="result-item-message">
                   {r.success ? '操作成功' : r.message}
                 </div>
+                {r.failure_type && (
+                  <div className="result-item-detail">
+                    <span className="result-detail-label">失败类型:</span>
+                    <span className="result-detail-value">{r.failure_type}</span>
+                    {r.requested_version > 0 && (
+                      <>
+                        <span className="result-detail-label">版本:</span>
+                        <span className="result-detail-value">请求 v{r.requested_version} / 当前 v{r.current_version}</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </div>

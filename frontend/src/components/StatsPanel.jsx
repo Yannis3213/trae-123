@@ -47,10 +47,34 @@ export default function StatsPanel() {
       icon: 'S',
     },
     {
-      label: '异常',
-      count: (stats?.overdue ?? 0) + (stats?.missing_materials ?? 0),
+      label: '逾期',
+      count: stats?.overdue ?? 0,
       color: '#d93025',
-      icon: '!',
+      icon: '⏰',
+    },
+    {
+      label: '缺料',
+      count: stats?.missing_materials ?? 0,
+      color: '#f9ab00',
+      icon: '📋',
+    },
+    {
+      label: '逾期推进失败',
+      count: stats?.failed_overdue_advances ?? 0,
+      color: '#c5221f',
+      icon: '✗',
+    },
+    {
+      label: '越权尝试',
+      count: stats?.unauthorized_attempts ?? 0,
+      color: '#8430ce',
+      icon: '⛔',
+    },
+    {
+      label: '版本冲突',
+      count: stats?.version_conflicts ?? 0,
+      color: '#e37400',
+      icon: '⟲',
     },
   ];
 

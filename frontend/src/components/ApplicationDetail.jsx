@@ -272,16 +272,35 @@ export default function ApplicationDetail({ applicationId, onClose, onRefresh })
                   <div className="empty-text">暂无处理记录</div>
                 ) : (
                   (detail.processing_records || []).map((rec, i) => (
-                    <div key={i} className="timeline-item">
-                      <div className="timeline-dot"></div>
+                    <div key={i} className={`timeline-item ${rec.failure_type ? 'timeline-failed' : 'timeline-success'}`}>
+                      <div className={`timeline-dot ${rec.failure_type ? 'dot-failed' : 'dot-success'}`}></div>
                       <div className="timeline-content">
                         <div className="timeline-header">
                           <span className="timeline-handler">{rec.handler}</span>
                           <span className="timeline-role">{rec.handler_role}</span>
                           <span className="timeline-action">{rec.action}</span>
+                          {rec.failure_type && (
+                            <span className="timeline-badge-fail">{rec.failure_type}</span>
+                          )}
+                          {!rec.failure_type && rec.action && rec.requested_version > 0 && (
+                            <span className="timeline-badge-ok">v{rec.requested_version}→v{rec.current_version}</span>
+                          )}
+                          {rec.failure_type && (
+                            <span className="timeline-badge-ver">
+                              请求v{rec.requested_version} / 当前v{rec.current_version}
+                            </span>
+                          )}
                           <span className="timeline-time">{rec.created_at}</span>
                         </div>
                         {rec.comment && <div className="timeline-comment">{rec.comment}</div>}
+                        {rec.failure_type && (
+                          <div className="timeline-fail-reason">
+                            拦截类型：{rec.failure_type}
+                            {rec.requested_version > 0 && (
+                              <> | 版本：请求 v{rec.requested_version} / 当前 v{rec.current_version}</>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))

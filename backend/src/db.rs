@@ -61,6 +61,9 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
             handler_role TEXT NOT NULL,
             comment TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
+            failure_type TEXT NOT NULL DEFAULT '',
+            requested_version INTEGER NOT NULL DEFAULT 0,
+            current_version INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (application_id) REFERENCES applications(id)
         );
 
@@ -143,7 +146,7 @@ fn seed_applications(conn: &Connection, now: &str) -> Result<(), String> {
         (
             "missing_lisi",
             "李四", "EMP002", "市场部", "市场专员",
-            date_str(approaching_end - hire_offset), date_str(approaching_end),
+            date_str(overdue_end - hire_offset), date_str(overdue_end),
             "pending_review", "urgent", "李主管", "compensation_supervisor", "王专员",
         ),
         (
@@ -176,6 +179,12 @@ fn seed_applications(conn: &Connection, now: &str) -> Result<(), String> {
             date_str(synced_end - hire_offset), date_str(synced_end),
             "synchronized", "normal", "", "", "王专员",
         ),
+        (
+            "approved_block_zhaoshi",
+            "赵十", "EMP011", "财务部", "会计",
+            date_str(overdue_end - hire_offset), date_str(overdue_end),
+            "approved", "urgent", "刘负责人", "hrbp_lead", "王专员",
+        ),
     ];
 
     for (id, name, emp_id, dept, pos, hire, prob_end, status, priority, handler, handler_role, resp) in apps {
@@ -204,6 +213,8 @@ fn seed_attachments(conn: &Connection, now: &str) -> Result<(), String> {
         ("att_sj_2", "approved_sunjiu", "劳动合同", "pdf", "王专员", "contract"),
         ("att_ws_1", "synced_wushi", "试用期评价表", "pdf", "王专员", "evaluation"),
         ("att_ws_2", "synced_wushi", "劳动合同", "pdf", "王专员", "contract"),
+        ("att_zs_zb_1", "approved_block_zhaoshi", "试用期评价表", "pdf", "王专员", "evaluation"),
+        ("att_zs_zb_2", "approved_block_zhaoshi", "劳动合同", "pdf", "王专员", "contract"),
     ];
 
     for (id, app_id, file_name, file_type, uploaded_by, category) in attachments {
@@ -217,33 +228,53 @@ fn seed_attachments(conn: &Connection, now: &str) -> Result<(), String> {
 }
 
 fn seed_processing_records(conn: &Connection, now: &str) -> Result<(), String> {
-    let records = vec![
+    let records: Vec<(&str, &str, &str, &str, &str, &str, &str, i32, i32)> = vec![
         (
             "pr_cq_1", "returned_chenqi", "return", "李主管",
             "compensation_supervisor", "试用期评价表缺失，请人事专员补充后重新提交",
+            "", 1, 1,
         ),
         (
             "pr_ww_intercept_1", "overdue_wangwu", "intercept_note", "系统",
             "system", "试用期已逾期10天，薪酬主管未完成审批，已标记为逾期预警",
+            "", 1, 1,
         ),
         (
             "pr_zb_1", "approved_zhouba", "approve", "李主管",
             "compensation_supervisor", "材料齐全，审批通过",
+            "", 1, 1,
         ),
         (
             "pr_ws_1", "synced_wushi", "approve", "李主管",
             "compensation_supervisor", "审批通过",
+            "", 1, 1,
         ),
         (
             "pr_ws_2", "synced_wushi", "sync", "刘负责人",
             "hrbp_lead", "已同步至人事系统，流程办结",
+            "", 1, 1,
+        ),
+        (
+            "pr_sj_1", "approved_sunjiu", "approve", "李主管",
+            "compensation_supervisor", "材料齐全，审批通过",
+            "", 1, 1,
+        ),
+        (
+            "pr_zs_zb_1", "approved_block_zhaoshi", "approve", "李主管",
+            "compensation_supervisor", "材料齐全，审批通过",
+            "", 1, 1,
+        ),
+        (
+            "pr_zs_zb_intercept_1", "approved_block_zhaoshi", "force_advance_overdue", "刘负责人",
+            "hrbp_lead", "误操作尝试逾期推进被拦截：当前状态为'审核通过'，该操作仅对'待审核'状态的逾期单据有效。请使用「同步归档」功能办理。",
+            "invalid_state", 1, 1,
         ),
     ];
 
-    for (id, app_id, action, handler, handler_role, comment) in records {
+    for (id, app_id, action, handler, handler_role, comment, failure_type, req_ver, cur_ver) in records {
         conn.execute(
-            "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            rusqlite::params![id, app_id, action, handler, handler_role, comment, now],
+            "INSERT INTO processing_records (id, application_id, action, handler, handler_role, comment, created_at, failure_type, requested_version, current_version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            rusqlite::params![id, app_id, action, handler, handler_role, comment, now, failure_type, req_ver, cur_ver],
         ).map_err(|e| format!("Failed to seed processing record: {}", e))?;
     }
 
@@ -264,8 +295,13 @@ fn seed_audit_notes(conn: &Connection, now: &str) -> Result<(), String> {
         ),
         (
             "an_ls_1", "missing_lisi",
-            "临期预警：试用期截止5天内，目前缺少试用期评价表，需人事专员尽快补充，否则将影响审批进度。",
+            "逾期预警：试用期已超时，目前缺少试用期评价表（缺材料），需人事专员补齐后再由HRBP负责人执行逾期推进。",
             "系统",
+        ),
+        (
+            "an_zs_zb_1", "approved_block_zhaoshi",
+            "审核通过后误操作尝试逾期推进被拦截：当前状态为'审核通过'，逾期推进仅适用于'待审核'状态的逾期单据。请使用「同步归档」功能将该申请同步至人事系统。",
+            "刘负责人",
         ),
     ];
 
@@ -282,8 +318,12 @@ fn seed_audit_notes(conn: &Connection, now: &str) -> Result<(), String> {
 fn seed_exception_reasons(conn: &Connection, now: &str) -> Result<(), String> {
     let reasons = vec![
         ("er_ww_1", "overdue_wangwu", "overdue", "试用期已超时", "系统", 0),
+        ("er_ls_1", "missing_lisi", "overdue", "试用期已超时（缺附件，HRBP无法推进）", "系统", 0),
+        ("er_ls_2", "missing_lisi", "missing_material", "缺少试用期评价表（evaluation）", "李主管", 0),
         ("er_cq_1", "returned_chenqi", "return", "材料退回", "李主管", 0),
         ("er_cq_2", "returned_chenqi", "missing_material", "试用期评价表缺失", "李主管", 0),
+        ("er_zs_zb_1", "approved_block_zhaoshi", "overdue", "试用期已超时（状态已审核通过，需同步归档）", "系统", 0),
+        ("er_zs_zb_2", "approved_block_zhaoshi", "invalid_state", "误操作：审核通过状态下尝试执行逾期推进，正确操作应为「同步归档」", "刘负责人", 0),
     ];
 
     for (id, app_id, reason_type, description, created_by, resolved) in reasons {
@@ -303,8 +343,12 @@ pub fn query_application(conn: &Connection, id: &str) -> Result<Option<Applicati
         )
         .map_err(|e| format!("Prepare error: {}", e))?;
 
+    let today = chrono::Local::now().date_naive();
     let result = stmt
         .query_row(rusqlite::params![id], |row| {
+            let end_str: String = row.get(6)?;
+            let end_date = chrono::NaiveDate::parse_from_str(&end_str, "%Y-%m-%d").unwrap_or(today);
+            let days = (end_date - today).num_days();
             Ok(Application {
                 id: row.get(0)?,
                 employee_name: row.get(1)?,
@@ -312,7 +356,7 @@ pub fn query_application(conn: &Connection, id: &str) -> Result<Option<Applicati
                 department: row.get(3)?,
                 position: row.get(4)?,
                 hire_date: row.get(5)?,
-                probation_end_date: row.get(6)?,
+                probation_end_date: end_str,
                 status: row.get(7)?,
                 priority: row.get(8)?,
                 current_handler: row.get(9)?,
@@ -322,6 +366,8 @@ pub fn query_application(conn: &Connection, id: &str) -> Result<Option<Applicati
                 created_at: row.get(13)?,
                 updated_at: row.get(14)?,
                 exception_tags: Vec::new(),
+                is_overdue: days < 0,
+                days_to_end: days,
             })
         })
         .optional()
@@ -361,7 +407,7 @@ pub fn query_attachments(conn: &Connection, app_id: &str) -> Result<Vec<Attachme
 pub fn query_processing_records(conn: &Connection, app_id: &str) -> Result<Vec<ProcessingRecord>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, application_id, action, handler, handler_role, comment, created_at FROM processing_records WHERE application_id = ?1 ORDER BY created_at",
+            "SELECT id, application_id, action, handler, handler_role, comment, created_at, failure_type, requested_version, current_version FROM processing_records WHERE application_id = ?1 ORDER BY created_at",
         )
         .map_err(|e| format!("Prepare error: {}", e))?;
 
@@ -375,6 +421,9 @@ pub fn query_processing_records(conn: &Connection, app_id: &str) -> Result<Vec<P
                 handler_role: row.get(4)?,
                 comment: row.get(5)?,
                 created_at: row.get(6)?,
+                failure_type: row.get(7)?,
+                requested_version: row.get(8)?,
+                current_version: row.get(9)?,
             })
         })
         .map_err(|e| format!("Query error: {}", e))?;
