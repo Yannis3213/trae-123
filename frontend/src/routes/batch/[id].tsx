@@ -95,7 +95,6 @@ const BatchDetail: Component = () => {
   const failedCount = () => records().filter(r => r.status === 'FAILED').length;
   const pendingWriteBackCount = () => records().filter(r => r.status === 'FAILED' && !r.is_exception_written).length;
   const writtenBackCount = () => records().filter(r => r.status === 'FAILED' && r.is_exception_written).length;
-  const warnCount = () => records().filter(r => r.validation_summary_parsed && r.validation_summary_parsed.some(c => c.level === 'WARN')).length;
 
   const canWriteBack = () => {
     const role = auth.user()?.role;
@@ -110,9 +109,7 @@ const BatchDetail: Component = () => {
   };
 
   function categoryBadgeClass(level: 'FATAL' | 'WARN') {
-    return level === 'FATAL'
-      ? 'bg-red-100 text-red-700 border border-red-200'
-      : 'bg-yellow-100 text-yellow-700 border border-yellow-200';
+    return 'bg-red-100 text-red-700 border border-red-200';
   }
 
   function CheckChips({ checks }: { checks: ValidationCheckItem[] }) {
@@ -127,8 +124,7 @@ const BatchDetail: Component = () => {
               class={`text-xs px-2 py-0.5 rounded-full ${categoryBadgeClass(c.level)}`}
               title={c.message}
             >
-              {c.level === 'FATAL' ? '❌ ' : '⚠️ '}
-              {getCheckLabel(c.code)}
+              ❌ {getCheckLabel(c.code)}
             </span>
           )}
         </For>
@@ -240,13 +236,13 @@ const BatchDetail: Component = () => {
         </div>
       </div>
 
-      <Show when={warnCount() > 0}>
-        <div class="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-700 flex items-start gap-2">
-          <span class="text-lg">⚠️</span>
+      <Show when={failedCount() > 0}>
+        <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-start gap-2">
+          <span class="text-lg">❌</span>
           <div>
-            <div class="font-medium">存在 {warnCount()} 条警告校验</div>
-            <div class="text-xs mt-0.5 text-yellow-600">
-              警告不会阻断导入，但提示账期材料、额度时限或生效证据存在问题。点击行号展开查看详情。
+            <div class="font-medium">存在 {failedCount()} 条阻断失败</div>
+            <div class="text-xs mt-0.5 text-red-600">
+              失败原因可能为：商家名称缺失、重复回填、线上线下冲突、覆盖请求、账期材料缺失、额度审核超时、生效证据缺失。点击行号展开查看详情，可点击顶部「重试失败项」按钮重新校验。
             </div>
           </div>
         </div>
@@ -379,21 +375,19 @@ const BatchDetail: Component = () => {
                             <div class="bg-white rounded-lg border border-gray-200 p-3">
                               <div class="text-sm font-medium text-gray-900 mb-2">🛡️ 逐行校验明细</div>
                               <Show when={!record.validation_summary_parsed || record.validation_summary_parsed.length === 0}>
-                                <div class="text-xs text-green-600">所有 7 项校验全部通过：商家校验 / 重复回填 / 来源冲突 / 覆盖请求 / 账期材料 / 额度时限 / 生效证据</div>
+                                <div class="text-xs text-green-600">所有 7 项阻断校验全部通过：商家校验 / 重复回填 / 来源冲突 / 覆盖请求 / 账期材料 / 额度时限 / 生效证据</div>
                               </Show>
                               <Show when={record.validation_summary_parsed && record.validation_summary_parsed.length > 0}>
                                 <div class="space-y-1.5">
                                   <For each={record.validation_summary_parsed}>
                                     {(check) => (
                                       <div class="flex items-start gap-2 text-sm">
-                                        <span class={check.level === 'FATAL' ? 'text-red-500' : 'text-yellow-500'}>
-                                          {check.level === 'FATAL' ? '❌' : '⚠️'}
-                                        </span>
+                                        <span class="text-red-500">❌</span>
                                         <div class="flex-1">
                                           <div class="font-medium text-gray-800">
                                             {getCheckLabel(check.code)}
-                                            <span class={`ml-2 text-xs px-1.5 py-0.5 rounded ${categoryBadgeClass(check.level)}`}>
-                                              {check.level === 'FATAL' ? '阻断' : '警告'}
+                                            <span class="ml-2 text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-200">
+                                              阻断失败
                                             </span>
                                           </div>
                                           <div class="text-xs text-gray-500">{check.message}</div>
@@ -436,24 +430,24 @@ const BatchDetail: Component = () => {
         </div>
       </div>
       
-      <div class="bg-yellow-50 border border-yellow-200 rounded-xl p-4">
-        <h4 class="font-medium text-yellow-800 mb-2">📋 批量验单说明（7项校验）</h4>
-        <div class="grid grid-cols-2 gap-2 text-sm text-yellow-700">
+      <div class="bg-red-50 border border-red-200 rounded-xl p-4">
+        <h4 class="font-medium text-red-800 mb-2">📋 批量验单说明（7项阻断校验）</h4>
+        <div class="grid grid-cols-2 gap-2 text-sm text-red-700">
           <div class="flex items-start gap-2">
             <span class="text-red-500">❌</span>
             <div>
-              <span class="font-medium">阻断级：</span>商家名称 / 重复回填 / 来源冲突 / 覆盖请求
+              <span class="font-medium">阻断级 1-4：</span>商家名称 / 重复回填 / 来源冲突 / 覆盖请求
             </div>
           </div>
           <div class="flex items-start gap-2">
-            <span class="text-yellow-600">⚠️</span>
+            <span class="text-red-500">❌</span>
             <div>
-              <span class="font-medium">警告级：</span>账期授信材料 / 额度审核时限 / 生效确认证据
+              <span class="font-medium">阻断级 5-7：</span>账期授信材料 / 额度审核时限 / 生效确认证据
             </div>
           </div>
           <div class="flex items-start gap-2 col-span-2">
             <span>🔄</span>
-            <div>失败记录支持重试，同样执行全部 7 项校验；并可一键将异常回写到申请队列，转交商家运营处理。</div>
+            <div>任一项不通过均直接阻断导入；失败记录支持重试（补齐材料后可再次提交）；并可一键将异常回写到申请队列，转交商家运营处理。</div>
           </div>
         </div>
       </div>

@@ -172,6 +172,10 @@ function initDatabase() {
   addColumnIfMissing('exception_reasons', 'resolution_note', 'TEXT');
   addColumnIfMissing('exception_reasons', 'resolved_by', 'TEXT');
 
+  addColumnIfMissing('processing_records', 'import_record_id', 'INTEGER');
+  addColumnIfMissing('processing_records', 'batch_id', 'INTEGER');
+  addColumnIfMissing('audit_notes', 'import_record_id', 'INTEGER');
+
   const insertUser = db.prepare('INSERT OR IGNORE INTO users (username, name, role) VALUES (?, ?, ?)');
   const insertTx = db.transaction((userList) => {
     for (const user of userList) {

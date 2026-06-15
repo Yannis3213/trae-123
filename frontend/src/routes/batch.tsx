@@ -22,6 +22,22 @@ interface ImportResultItem {
   source?: string;
   exception_written?: boolean;
   diff_result_parsed?: DiffItem[] | null;
+  validation_summary_parsed?: Array<{ code: string; message: string; level: 'FATAL' | 'WARN' }> | null;
+}
+
+const CHECK_CATEGORY_LABEL: Record<string, string> = {
+  MISSING_MERCHANT_NAME: '商家校验',
+  DUPLICATE_BACKFILL: '重复回填',
+  ONLINE_OFFLINE_CONFLICT: '来源冲突',
+  OVERWRITE_REQUEST: '覆盖请求',
+  MISSING_MATERIAL: '账期材料',
+  OVERTIME: '额度时限',
+  EVIDENCE_MISSING: '生效证据',
+  UNKNOWN_ERROR: '系统异常'
+};
+
+function getCheckLabel(code: string): string {
+  return CHECK_CATEGORY_LABEL[code] || code;
 }
 
 const Batch: Component = () => {
@@ -360,7 +376,7 @@ const Batch: Component = () => {
                   <div>
                     <h4 class="font-medium text-gray-900 mb-2">详细结果</h4>
                     <div class="max-h-80 overflow-y-auto border border-gray-200 rounded-lg">
-                      <table class="w-full text-sm min-w-[900px]">
+                      <table class="w-full text-sm min-w-[1100px]">
                         <thead class="bg-gray-50 sticky top-0">
                           <tr>
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">行号</th>
@@ -368,6 +384,7 @@ const Batch: Component = () => {
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">离线台账号</th>
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">商家</th>
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">状态</th>
+                            <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">校验结果</th>
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">差异</th>
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">异常回写</th>
                             <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">说明</th>
@@ -385,6 +402,25 @@ const Batch: Component = () => {
                                   <span class={`font-medium ${r.status === 'SUCCESS' ? 'text-green-600' : 'text-red-600'}`}>
                                     {r.status === 'SUCCESS' ? '成功' : '失败'}
                                   </span>
+                                </td>
+                                <td class="px-3 py-2">
+                                  <Show when={!r.validation_summary_parsed || r.validation_summary_parsed.length === 0}>
+                                    <span class="text-xs text-green-600 font-medium">✅ 通过</span>
+                                  </Show>
+                                  <Show when={r.validation_summary_parsed && r.validation_summary_parsed.length > 0}>
+                                    <div class="flex flex-wrap gap-1 max-w-[200px]">
+                                      <For each={r.validation_summary_parsed}>
+                                        {(c) => (
+                                          <span
+                                            class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200"
+                                            title={c.message}
+                                          >
+                                            ❌ {getCheckLabel(c.code)}
+                                          </span>
+                                        )}
+                                      </For>
+                                    </div>
+                                  </Show>
                                 </td>
                                 <td class="px-3 py-2">
                                   <Show when={r.diff_result_parsed && r.diff_result_parsed.length > 0}>

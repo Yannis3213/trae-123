@@ -93,11 +93,12 @@ function writeExceptionBackToQueue(application, errorCode, errorMessage, importR
 
   db.prepare(`
     INSERT INTO audit_notes (
-      application_id, batch_id, action, operator, operator_role, detail
-    ) VALUES (?, ?, 'BATCH_EXCEPTION_WRITEBACK', ?, ?, ?)
+      application_id, batch_id, import_record_id, action, operator, operator_role, detail
+    ) VALUES (?, ?, ?, 'BATCH_EXCEPTION_WRITEBACK', ?, ?, ?)
   `).run(
     application.id,
     batchId,
+    importRecordId,
     operator,
     operatorRole,
     `异常回写申请队列: [${errorCode}] ${errorMessage}`
@@ -105,12 +106,14 @@ function writeExceptionBackToQueue(application, errorCode, errorMessage, importR
 
   db.prepare(`
     INSERT INTO processing_records (
-      application_id, module_type, action, action_text,
+      application_id, module_type, batch_id, import_record_id, action, action_text,
       from_status, to_status, handler, handler_role, remark, version
-    ) VALUES (?, ?, 'BATCH_ABNORMAL', '批量导入异常标记', ?, 'ABNORMAL', ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, 'BATCH_ABNORMAL', '批量导入异常标记', ?, 'ABNORMAL', ?, ?, ?, ?)
   `).run(
     application.id,
     moduleType,
+    batchId,
+    importRecordId,
     application.status,
     operator,
     operatorRole,
@@ -170,19 +173,19 @@ function validateBatchItem(item, batchSource, batchId, operator, operatorRole) {
         try {
           validateAccountPeriodMaterials(existing.id);
         } catch (e) {
-          errors.push({ code: e.code || 'MISSING_MATERIAL', message: e.message, level: 'WARN', relatedApp: existing });
+          errors.push({ code: e.code || 'MISSING_MATERIAL', message: e.message, level: 'FATAL', relatedApp: existing });
         }
 
         try {
           validateLimitReviewTimeline(existing);
         } catch (e) {
-          errors.push({ code: e.code || 'OVERTIME', message: e.message, level: 'WARN', relatedApp: existing });
+          errors.push({ code: e.code || 'OVERTIME', message: e.message, level: 'FATAL', relatedApp: existing });
         }
 
         try {
           validateEffectiveConfirmationEvidence(existing.id);
         } catch (e) {
-          errors.push({ code: e.code || 'EVIDENCE_MISSING', message: e.message, level: 'WARN', relatedApp: existing });
+          errors.push({ code: e.code || 'EVIDENCE_MISSING', message: e.message, level: 'FATAL', relatedApp: existing });
         }
       }
     }
@@ -354,8 +357,7 @@ router.post('/import', authMiddleware, (req, res) => {
               relatedApp: fatal.relatedApp || null,
               _skipExceptionWrite: fatal.code === 'MISSING_MERCHANT_NAME',
               _validationSummary: validationSummary,
-              _applicationNo: applicationNo,
-              _warnErrors: preCheck.warnErrors
+              _applicationNo: applicationNo
             }
           );
         }
@@ -366,6 +368,8 @@ router.post('/import', authMiddleware, (req, res) => {
 
         let appId = null;
         let diffResult = null;
+        let currentModule = 'account_period';
+        let newVersion = 1;
 
         if (existingApp) {
           const diffs = computeDiff(existingApp, { ...item, offline_ledger_no: offlineLedgerNo });
@@ -385,27 +389,44 @@ router.post('/import', authMiddleware, (req, res) => {
             existingApp.id
           );
           appId = existingApp.id;
+          currentModule = existingApp.current_module || 'account_period';
+          newVersion = existingApp.version + 1;
+
+          const irResult = db.prepare(`
+            INSERT INTO import_records (
+              batch_id, row_index, application_no, merchant_name, application_id,
+              status, error_message, error_code, raw_data, source, offline_ledger_no,
+              diff_result, is_exception_written, validation_summary
+            ) VALUES (?, ?, ?, ?, ?, 'SUCCESS', NULL, NULL, ?, ?, ?, ?, 0, ?)
+          `).run(
+            batchId, rowIndex, applicationNo, item.merchant_name || null, appId,
+            rawData, source, offlineLedgerNo, diffResult, validationSummary
+          );
+          const recordId = irResult.lastInsertRowid;
 
           db.prepare(`
             INSERT INTO processing_records (
-              application_id, module_type, action, action_text,
+              application_id, module_type, batch_id, import_record_id, action, action_text,
               handler, handler_role, remark, version
-            ) VALUES (?, ?, 'BATCH_UPDATE', '批量更新', ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, 'BATCH_UPDATE', '批量更新', ?, ?, ?, ?)
           `).run(
             appId,
-            existingApp.current_module,
+            currentModule,
+            batchId,
+            recordId,
             user.username,
             user.role,
             `批次${batchNo}更新${diffs.length > 0 ? '（差异字段:' + diffs.map(d => d.label).join('/') + '）' : ''}`,
-            existingApp.version + 1
+            newVersion
           );
 
           db.prepare(`
-            INSERT INTO audit_notes (application_id, batch_id, action, operator, operator_role, detail)
-            VALUES (?, ?, 'BATCH_UPDATE', ?, ?, ?)
+            INSERT INTO audit_notes (application_id, batch_id, import_record_id, action, operator, operator_role, detail)
+            VALUES (?, ?, ?, 'BATCH_UPDATE', ?, ?, ?)
           `).run(
             appId,
             batchId,
+            recordId,
             user.username,
             user.role,
             `批次${batchNo}更新申请${diffs.length > 0 ? '，差异:' + diffs.map(d => `${d.label}(${d.old_value}→${d.new_value})`).join(';') : ''}`
@@ -430,14 +451,28 @@ router.post('/import', authMiddleware, (req, res) => {
           );
           appId = appResult.lastInsertRowid;
 
+          const irResult = db.prepare(`
+            INSERT INTO import_records (
+              batch_id, row_index, application_no, merchant_name, application_id,
+              status, error_message, error_code, raw_data, source, offline_ledger_no,
+              diff_result, is_exception_written, validation_summary
+            ) VALUES (?, ?, ?, ?, ?, 'SUCCESS', NULL, NULL, ?, ?, ?, NULL, 0, ?)
+          `).run(
+            batchId, rowIndex, applicationNo, item.merchant_name || null, appId,
+            rawData, source, offlineLedgerNo, validationSummary
+          );
+          const recordId = irResult.lastInsertRowid;
+
           db.prepare(`
             INSERT INTO processing_records (
-              application_id, module_type, action, action_text,
+              application_id, module_type, batch_id, import_record_id, action, action_text,
               from_status, to_status, handler, handler_role, remark, version
-            ) VALUES (?, ?, 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', ?, ?, ?, 1)
+            ) VALUES (?, ?, ?, ?, 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', ?, ?, ?, 1)
           `).run(
             appId,
             'account_period',
+            batchId,
+            recordId,
             user.username,
             user.role,
             `批次${batchNo}导入`,
@@ -445,27 +480,17 @@ router.post('/import', authMiddleware, (req, res) => {
           );
 
           db.prepare(`
-            INSERT INTO audit_notes (application_id, batch_id, action, operator, operator_role, detail)
-            VALUES (?, ?, 'BATCH_IMPORT', ?, ?, ?)
+            INSERT INTO audit_notes (application_id, batch_id, import_record_id, action, operator, operator_role, detail)
+            VALUES (?, ?, ?, 'BATCH_IMPORT', ?, ?, ?)
           `).run(
             appId,
             batchId,
+            recordId,
             user.username,
             user.role,
             `批次${batchNo}导入申请，来源:${source}`
           );
         }
-
-        db.prepare(`
-          INSERT INTO import_records (
-            batch_id, row_index, application_no, merchant_name, application_id,
-            status, error_message, error_code, raw_data, source, offline_ledger_no,
-            diff_result, is_exception_written, validation_summary
-          ) VALUES (?, ?, ?, ?, ?, 'SUCCESS', NULL, NULL, ?, ?, ?, ?, 0, ?)
-        `).run(
-          batchId, rowIndex, applicationNo, item.merchant_name || null, appId,
-          rawData, source, offlineLedgerNo, diffResult, validationSummary
-        );
 
         successCount++;
         return {
@@ -490,42 +515,45 @@ router.post('/import', authMiddleware, (req, res) => {
       const finalAppNo = e._applicationNo || item.application_no || applicationNo;
 
       const failTx = db.transaction(() => {
+        const irResult = db.prepare(`
+          INSERT INTO import_records (
+            batch_id, row_index, application_no, merchant_name, application_id,
+            status, error_message, error_code, raw_data, source, offline_ledger_no,
+            diff_result, is_exception_written, validation_summary
+          ) VALUES (?, ?, ?, ?, ?, 'FAILED', ?, ?, ?, ?, ?, NULL, 0, ?)
+        `).run(
+          batchId, rowIndex, finalAppNo, item.merchant_name || null, appId,
+          errorMessage, errorCode, rawData, source, offlineLedgerNo, valSummary
+        );
+        const recordId = irResult.lastInsertRowid;
         let written = 0;
+
         if (write_back_exceptions && e.relatedApp && e.relatedApp.status !== 'ABNORMAL' && e.relatedApp.status !== 'EFFECTIVE' && !e._skipExceptionWrite) {
           writeExceptionBackToQueue(
             e.relatedApp,
             errorCode,
             errorMessage,
-            null,
+            recordId,
             batchId,
             user.username,
             user.role
           );
           written = 1;
+          db.prepare('UPDATE import_records SET is_exception_written = 1 WHERE id = ?').run(recordId);
         }
 
         db.prepare(`
-          INSERT INTO audit_notes (batch_id, action, operator, operator_role, detail)
-          VALUES (?, 'IMPORT_EXCEPTION', ?, ?, ?)
+          INSERT INTO audit_notes (batch_id, import_record_id, action, operator, operator_role, detail)
+          VALUES (?, ?, 'IMPORT_EXCEPTION', ?, ?, ?)
         `).run(
           batchId,
+          recordId,
           user.username,
           user.role,
           `第${rowIndex}行[${errorCode}]: ${errorMessage}${written ? '（已回写申请队列）' : ''}`
         );
 
-        db.prepare(`
-          INSERT INTO import_records (
-            batch_id, row_index, application_no, merchant_name, application_id,
-            status, error_message, error_code, raw_data, source, offline_ledger_no,
-            diff_result, is_exception_written, validation_summary
-          ) VALUES (?, ?, ?, ?, ?, 'FAILED', ?, ?, ?, ?, ?, NULL, ?, ?)
-        `).run(
-          batchId, rowIndex, finalAppNo, item.merchant_name || null, appId,
-          errorMessage, errorCode, rawData, source, offlineLedgerNo, written, valSummary
-        );
-
-        return { written, recordId: null };
+        return { written, recordId };
       });
 
       try {
@@ -734,8 +762,12 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
         }
 
         const existingApp = db.prepare(
-          'SELECT id, import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no, status, status_text, current_module, version, source FROM credit_applications WHERE application_no = ?'
+          'SELECT id, import_batch_id, merchant_name, credit_limit, account_period_days, offline_ledger_no, status, status_text, current_module, version, source, previous_status, previous_module, current_handler_role FROM credit_applications WHERE application_no = ?'
         ).get(applicationNo);
+
+        let currentModule = 'account_period';
+        let newVersion = 1;
+        let fromStatus = 'DRAFT';
 
         if (existingApp) {
           db.prepare(`
@@ -750,6 +782,33 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
             existingApp.id
           );
           appId = existingApp.id;
+          currentModule = existingApp.current_module || 'account_period';
+          newVersion = existingApp.version + 1;
+          fromStatus = existingApp.status;
+
+          if (existingApp.status === 'ABNORMAL' && existingApp.previous_status) {
+            const restoreStatus = existingApp.previous_status;
+            const restoreModule = existingApp.previous_module || 'account_period';
+            db.prepare(`
+              UPDATE credit_applications
+              SET status = ?,
+                  status_text = ?,
+                  current_module = ?,
+                  previous_status = NULL,
+                  previous_module = NULL,
+                  current_handler_role = ?,
+                  version = version + 1,
+                  updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?
+            `).run(
+              restoreStatus,
+              getStatusText(restoreStatus),
+              restoreModule,
+              existingApp.current_handler_role || 'credit_supervisor',
+              existingApp.id
+            );
+            newVersion = existingApp.version + 2;
+          }
         } else {
           const appResult = db.prepare(`
             INSERT INTO credit_applications (
@@ -768,15 +827,6 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
             batch.source
           );
           appId = appResult.lastInsertRowid;
-
-          db.prepare(`
-            INSERT INTO processing_records (
-              application_id, module_type, action, action_text,
-              from_status, to_status, handler, handler_role, remark, version
-            ) VALUES (?, ?, 'BATCH_IMPORT', '批量导入', 'DRAFT', 'PENDING_CONFIRMATION', ?, ?, ?, 1)
-          `).run(
-            appId, 'account_period', user.username, user.role, `批次${batch.batch_no}重试导入`, 1
-          );
         }
 
         db.prepare(`
@@ -785,6 +835,52 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
               application_id = ?, is_exception_written = 0, validation_summary = ?
           WHERE id = ?
         `).run(appId, validationSummary, record.id);
+
+        if (existingApp) {
+          db.prepare(`
+            UPDATE exception_reasons
+            SET status = 'RESOLVED',
+                resolved_at = CURRENT_TIMESTAMP,
+                resolution_note = ?,
+                resolved_by = ?
+            WHERE application_id = ? AND batch_id = ? AND status = 'OPEN'
+          `).run(
+            `批次${batch.batch_no}重试成功，异常自动关闭`,
+            user.username,
+            existingApp.id,
+            batchId
+          );
+        }
+
+        db.prepare(`
+          INSERT INTO processing_records (
+            application_id, module_type, batch_id, import_record_id, action, action_text,
+            from_status, to_status, handler, handler_role, remark, version
+          ) VALUES (?, ?, ?, ?, 'BATCH_RETRY', '批量重试', ?, ?, ?, ?, ?, ?)
+        `).run(
+          appId,
+          currentModule,
+          batchId,
+          record.id,
+          fromStatus,
+          existingApp && existingApp.status === 'ABNORMAL' && existingApp.previous_status ? existingApp.previous_status : 'PENDING_CONFIRMATION',
+          user.username,
+          user.role,
+          `批次${batch.batch_no}重试成功`,
+          newVersion
+        );
+
+        db.prepare(`
+          INSERT INTO audit_notes (application_id, batch_id, import_record_id, action, operator, operator_role, detail)
+          VALUES (?, ?, ?, 'BATCH_RETRY_SUCCESS', ?, ?, ?)
+        `).run(
+          appId,
+          batchId,
+          record.id,
+          user.username,
+          user.role,
+          `批次${batch.batch_no}重试第${record.row_index}行成功`
+        );
 
         return { retryOk: true, errorMsg: null, errCode: null, appId, exceptionWritten: 0 };
       });
@@ -810,6 +906,18 @@ router.post('/:batchId/retry', authMiddleware, (req, res) => {
           written = 1;
           db.prepare('UPDATE import_records SET is_exception_written = 1 WHERE id = ?').run(record.id);
         }
+
+        db.prepare(`
+          INSERT INTO audit_notes (batch_id, import_record_id, action, operator, operator_role, detail)
+          VALUES (?, ?, 'RETRY_EXCEPTION', ?, ?, ?)
+        `).run(
+          batchId,
+          record.id,
+          user.username,
+          user.role,
+          `批次${batch.batch_no}重试第${record.row_index}行失败: [${errCode}] ${errorMsg}${written ? '（已回写申请队列）' : ''}`
+        );
+
         return written;
       });
 
