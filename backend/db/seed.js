@@ -62,7 +62,7 @@ function seed() {
             evidence_credit: { credit_report: '', credit_score: 0, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交贷款申请' }
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交贷款申请' }
             ]
         },
         {
@@ -80,7 +80,7 @@ function seed() {
             evidence_credit: { credit_report: '征信良好', credit_score: 85, check_result: '通过', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify(['签署借款合同', '办理抵押登记']), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交贷款申请' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交贷款申请' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '初审通过', from_status: 'pending_review', to_status: 'credit_checking', remark: '材料齐全，进入征信核查' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '征信核查完成', from_status: 'credit_checking', to_status: 'pending_confirm', remark: '征信良好，提交确认' }
             ]
@@ -100,7 +100,7 @@ function seed() {
             evidence_credit: { credit_report: '核查中', credit_score: 78, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交大额贷款申请' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交大额贷款申请' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '初审通过', from_status: 'pending_review', to_status: 'credit_checking', remark: '材料齐全，进入征信核查' }
             ]
         }
@@ -122,7 +122,7 @@ function seed() {
             evidence_credit: { credit_report: '', credit_score: 0, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交贷款申请，部分材料待补' }
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交贷款申请，部分材料待补' }
             ]
         },
         {
@@ -140,7 +140,7 @@ function seed() {
             evidence_credit: { credit_report: '', credit_score: 0, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户申请门店扩张贷款' }
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户申请门店扩张贷款' }
             ]
         },
         {
@@ -158,7 +158,7 @@ function seed() {
             evidence_credit: { credit_report: '', credit_score: 0, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交教育培训贷款' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交教育培训贷款' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '初审通过', from_status: 'pending_review', to_status: 'credit_checking', remark: '材料基本齐全，进入征信核查' }
             ]
         }
@@ -180,7 +180,7 @@ function seed() {
             evidence_credit: { credit_report: '', credit_score: 0, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交房地产开发贷款' }
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交房地产开发贷款' }
             ]
         },
         {
@@ -198,7 +198,7 @@ function seed() {
             evidence_credit: { credit_report: '核查中', credit_score: 72, check_result: '', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交汽车贷款申请' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交汽车贷款申请' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '初审通过', from_status: 'pending_review', to_status: 'credit_checking', remark: '材料齐全，进入征信核查' }
             ]
         },
@@ -217,7 +217,7 @@ function seed() {
             evidence_credit: { credit_report: '征信良好', credit_score: 88, check_result: '通过', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify(['签署借款合同']), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交设备采购贷款' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交设备采购贷款' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '初审通过', from_status: 'pending_review', to_status: 'credit_checking', remark: '材料齐全' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '征信核查完成', from_status: 'credit_checking', to_status: 'pending_confirm', remark: '征信良好' }
             ]
@@ -240,7 +240,7 @@ function seed() {
             evidence_credit: { credit_report: '存在逾期', credit_score: 55, check_result: '', abnormal_mark: 1, abnormal_reason: '征信报告中存在2次逾期记录' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交项目投资贷款' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交项目投资贷款' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '标记异常', from_status: 'credit_checking', to_status: 'abnormal', remark: '客户征信报告中存在逾期记录，需进一步核实' }
             ]
         },
@@ -259,7 +259,7 @@ function seed() {
             evidence_credit: { credit_report: '征信正常', credit_score: 82, check_result: '通过', abnormal_mark: 0, abnormal_reason: '' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交工厂扩建贷款' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交工厂扩建贷款' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '标记异常', from_status: 'pending_confirm', to_status: 'abnormal', remark: '贷款用途材料不充分' },
                 { operator: presidentUser.display_name, operator_role: 'president', action: '退回修改', from_status: 'abnormal', to_status: 'returned', remark: '需要补充项目可行性报告' }
             ]
@@ -279,7 +279,7 @@ function seed() {
             evidence_credit: { credit_report: '核查中', credit_score: 65, check_result: '', abnormal_mark: 1, abnormal_reason: '企业经营状况与申请贷款金额不符' },
             evidence_disbursement: { disbursement_conditions: JSON.stringify([]), approval_opinion: '', confirmed: 0 },
             records: [
-                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '', to_status: 'pending_review', remark: '客户提交技术研发贷款' },
+                { operator: managerUser.display_name, operator_role: 'manager', action: '提交申请', from_status: '创建', to_status: 'pending_review', remark: '客户提交技术研发贷款' },
                 { operator: supervisorUser.display_name, operator_role: 'supervisor', action: '标记异常', from_status: 'credit_checking', to_status: 'abnormal', remark: '企业经营状况与贷款申请不符，需核实财务数据真实性' }
             ]
         }

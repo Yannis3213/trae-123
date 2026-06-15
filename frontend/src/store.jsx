@@ -62,14 +62,15 @@ const useStore = create((set, get) => ({
   },
 
   updateStatus: async (id, statusData) => {
-    const data = await api.updateStatus(id, statusData);
+    await api.updateStatus(id, statusData);
+    const detail = await api.getApplication(id);
     set((state) => ({
-      applications: state.applications.map((a) => (a.id === id ? data : a)),
-      selectedApp: state.selectedApp && state.selectedApp.id === id ? data : state.selectedApp,
+      applications: state.applications.map((a) => (a.id === id ? { ...a, status: detail.status, version: detail.version, current_role: detail.current_role, current_handler: detail.current_handler, abnormal_reason: detail.abnormal_reason, updated_at: detail.updated_at, alert_type: detail.alert_type } : a)),
+      selectedApp: state.selectedApp && state.selectedApp.id === id ? detail : state.selectedApp,
     }));
     get().fetchAlerts();
     get().fetchStats();
-    return data;
+    return detail;
   },
 
   batchUpdate: async (ids, targetStatus) => {
@@ -83,6 +84,10 @@ const useStore = create((set, get) => ({
     const results = Array.isArray(data) ? data : data.results || [];
     set({ batchResults: results });
     await get().fetchApplications();
+    const selectedApp = get().selectedApp;
+    if (selectedApp && ids.includes(selectedApp.id)) {
+      await get().fetchApplication(selectedApp.id);
+    }
     get().fetchAlerts();
     get().fetchStats();
     return results;
@@ -121,14 +126,13 @@ const useStore = create((set, get) => ({
   },
 
   uploadAttachment: async (appId, attData) => {
-    const data = await api.uploadAttachment(appId, attData);
+    await api.uploadAttachment(appId, attData);
+    const detail = await api.getApplication(appId);
     const selectedApp = get().selectedApp;
     if (selectedApp && selectedApp.id === appId) {
-      const newAttachments = [data, ...(selectedApp.attachments || [])];
-      set({ selectedApp: { ...selectedApp, attachments: newAttachments } });
+      set({ selectedApp: detail });
     }
-    get().fetchApplication(appId);
-    return data;
+    return detail;
   },
 
   setShowCreateModal: (show) => set({ showCreateModal: show }),

@@ -139,7 +139,7 @@ router.post('/', requireRole('manager'), (ctx) => {
 
         db.prepare(`
             INSERT INTO process_records (id, application_id, operator, operator_role, action, from_status, to_status, remark, created_at)
-            VALUES (?, ?, ?, 'manager', '提交申请', '', 'pending_review', ?, ?)
+            VALUES (?, ?, ?, 'manager', '提交申请', '创建', 'pending_review', ?, ?)
         `).run(uuidv4(), id, user.display_name, '客户提交贷款申请', now);
     });
 
@@ -312,13 +312,22 @@ router.put('/:id/status', (ctx) => {
             abnormal_reason = ?, updated_at = ? WHERE id = ?
         `).run(targetStatus, newRole, newHandler, newAbnormalReason, now, appId);
 
+        let processRemark = '';
+        if (abnormal_reason) {
+            processRemark = abnormal_reason;
+        } else if (remark) {
+            processRemark = remark;
+        } else {
+            processRemark = `${app.status}→${targetStatus}`;
+        }
+
         db.prepare(`
             INSERT INTO process_records (id, application_id, operator, operator_role, action, from_status, to_status, remark, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
             uuidv4(), appId, user.display_name, user.role,
             actionMap[targetStatus] || '状态变更', app.status, targetStatus,
-            remark || abnormal_reason || '', now
+            processRemark, now
         );
     });
 
@@ -352,7 +361,20 @@ router.post('/batch', (ctx) => {
                     continue;
                 }
 
+                const actionMap = {
+                    credit_checking: '初审通过',
+                    pending_confirm: '征信核查完成',
+                    disbursed: '审批通过，已放款',
+                    abnormal: '标记异常',
+                    returned: '退回修改',
+                    reviewed: '审核通过，恢复流程',
+                    pending_review: '修改后重新提交'
+                };
+
                 const addAudit = (success, reason) => {
+                    const actionLabel = success
+                        ? `${actionMap[targetStatus] || '状态变更'}(批量)`
+                        : '批量推进失败';
                     db.prepare(`
                         INSERT INTO process_records (id, application_id, operator, operator_role, action, from_status, to_status, remark, created_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -361,10 +383,10 @@ router.post('/batch', (ctx) => {
                         application_id,
                         user.display_name,
                         user.role,
-                        success ? '批量推进成功' : '批量推进失败',
+                        actionLabel,
                         app.status,
-                        targetStatus,
-                        `${targetStatus}${success ? '已通过' : '被拦截'} - ${reason || ''}`,
+                        success ? targetStatus : app.status,
+                        success ? `批量操作：${app.status}→${targetStatus}${reason ? ' - ' + reason : ''}` : `拦截原因：${reason}`,
                         now
                     );
                 };
@@ -507,16 +529,6 @@ router.post('/batch', (ctx) => {
                     }
                 }
 
-                const actionMap = {
-                    credit_checking: '初审通过',
-                    pending_confirm: '征信核查完成',
-                    disbursed: '审批通过，已放款',
-                    abnormal: '标记异常',
-                    returned: '退回修改',
-                    reviewed: '审核通过，恢复流程',
-                    pending_review: '修改后重新提交'
-                };
-
                 const newAbnormalReason = targetStatus === 'abnormal' || targetStatus === 'returned' ? abnormal_reason : null;
 
                 db.prepare(`
@@ -562,8 +574,49 @@ router.post('/:id/attachments', (ctx) => {
         return;
     }
 
+    if (app.status === 'returned') {
+        if (user.role !== 'manager') {
+            ctx.status = 403;
+            ctx.body = { error: '退回补正状态仅客户经理可上传补正材料' };
+            return;
+        }
+        if (user.display_name !== app.current_handler) {
+            ctx.status = 403;
+            ctx.body = { error: '当前用户不是该申请的补正处理人' };
+            return;
+        }
+    } else if (app.status === 'pending_review') {
+        if (user.role === 'manager') {
+            const isCreator = db.prepare(
+                "SELECT id FROM process_records WHERE application_id = ? AND operator_role = 'manager' AND action = '提交申请' LIMIT 1"
+            ).get(appId);
+            if (!isCreator) {
+                ctx.status = 403;
+                ctx.body = { error: '仅进件提交人可在此阶段上传附件' };
+                return;
+            }
+        } else if (user.role !== app.current_role || user.display_name !== app.current_handler) {
+            ctx.status = 403;
+            ctx.body = { error: '当前用户无权在此申请上传附件' };
+            return;
+        }
+    } else {
+        if (user.role !== app.current_role || user.display_name !== app.current_handler) {
+            ctx.status = 403;
+            ctx.body = { error: '当前用户无权在此申请上传附件' };
+            return;
+        }
+    }
+
+    if (app.status === 'disbursed' || app.status === 'reviewed') {
+        ctx.status = 400;
+        ctx.body = { error: '当前状态不允许上传附件' };
+        return;
+    }
+
     const id = uuidv4();
     const now = new Date().toISOString();
+    const actionLabel = app.status === 'returned' ? '上传补正材料' : '上传附件';
 
     const transaction = db.transaction(() => {
         db.prepare(`
@@ -574,7 +627,7 @@ router.post('/:id/attachments', (ctx) => {
         db.prepare(`
             INSERT INTO process_records (id, application_id, operator, operator_role, action, from_status, to_status, remark, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(uuidv4(), appId, user.display_name, user.role, `上传附件：${name}`, app.status, app.status, `附件类型：${type}`, now);
+        `).run(uuidv4(), appId, user.display_name, user.role, `${actionLabel}：${name}`, app.status, app.status, `附件类型：${type}${content ? '；内容：' + content : ''}`, now);
     });
 
     transaction();
