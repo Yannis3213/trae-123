@@ -3,7 +3,7 @@ const db = require('../database/db');
 const dayjs = require('dayjs');
 const { v4: uuidv4 } = require('uuid');
 const { authMiddleware, roleMiddleware } = require('../middleware/auth');
-const { validateStateTransition, getStatusName, getNextStatus, getRoleName } = require('../utils/stateMachine');
+const { validateStateTransition, getStatusName, getNextStatus, getRoleName, getAuditRemark, getActionLabel } = require('../utils/stateMachine');
 const config = require('../config');
 
 const router = new Router({ prefix: '/api/orders' });
@@ -396,7 +396,8 @@ router.post('/:id/action', authMiddleware, async (ctx) => {
 
   const validation = validateStateTransition(
     id, action, user.id, user.role, user.realName, 
-    version, opinion, evidence
+    version, opinion, evidence,
+    { return_status, acceptance_result, loss_confirmation, has_loss, loss_amount, items }
   );
   
   if (!validation.valid) {

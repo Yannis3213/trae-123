@@ -132,7 +132,7 @@ function getNextStatus(fromStatus, action) {
   return flow.nextStatuses[actionIndex];
 }
 
-function validateStateTransition(orderId, action, userId, userRole, userName, requestVersion, opinion, evidence) {
+function validateStateTransition(orderId, action, userId, userRole, userName, requestVersion, opinion, evidence, extra) {
   const order = db.prepare('SELECT * FROM equipment_orders WHERE id = ?').get(orderId);
   if (!order) {
     return { valid: false, message: '单据不存在', code: 'NOT_FOUND' };
@@ -178,8 +178,10 @@ function validateStateTransition(orderId, action, userId, userRole, userName, re
       };
     }
 
-    if (actionConfig.requireEvidence && (!evidence || evidence.length === 0)) {
-      if (!opinion || opinion.trim() === '') {
+    if (actionConfig.requireEvidence) {
+      const hasEvidence = evidence && evidence.length > 0;
+      const hasOpinion = opinion && opinion.trim() !== '';
+      if (!hasEvidence && !hasOpinion) {
         return {
           valid: false,
           message: `操作「${getActionLabel(action)}」必须上传证据材料或填写处理意见`,
@@ -189,22 +191,28 @@ function validateStateTransition(orderId, action, userId, userRole, userName, re
     }
 
     if (actionConfig.requireReturnStatus) {
-      if (!order.return_status || order.return_status === '') {
+      const returnStatus = extra?.return_status || order.return_status;
+      const acceptanceResult = extra?.acceptance_result || order.acceptance_result;
+      if (!returnStatus || returnStatus === '') {
         return {
           valid: false,
-          message: '请先填写归还验收信息（归还状态、验收结果）',
+          message: '请填写归还验收信息（归还状态为必填项）',
           code: 'RETURN_STATUS_REQUIRED'
         };
       }
     }
 
-    if (actionConfig.requireLossConfirmation && order.has_loss) {
-      if (!order.loss_confirmation || order.loss_confirmation !== 'confirmed') {
-        return {
-          valid: false,
-          message: '存在器材损耗，请先确认损耗信息',
-          code: 'LOSS_CONFIRMATION_REQUIRED'
-        };
+    if (actionConfig.requireLossConfirmation) {
+      const hasLoss = extra?.has_loss !== undefined ? extra.has_loss : order.has_loss;
+      const lossConfirmation = extra?.loss_confirmation || order.loss_confirmation;
+      if (hasLoss && hasLoss > 0) {
+        if (!lossConfirmation || lossConfirmation !== 'confirmed') {
+          return {
+            valid: false,
+            message: '存在器材损耗，请先确认损耗信息（选择"已确认"）',
+            code: 'LOSS_CONFIRMATION_REQUIRED'
+          };
+        }
       }
     }
   }

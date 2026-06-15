@@ -114,6 +114,20 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
       (order_id, order_no, exception_type, exception_code, exception_message, operator, operator_role, evidence_type, evidence_content, batch_no)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(orderId || null, orderNo || '', type, code, message, user.realName, user.role, evidence, null, batchNo);
+
+    if (orderId && orderNo) {
+      db.prepare(`
+        INSERT INTO processing_records 
+        (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version)
+        VALUES (?, ?, '导入失败', NULL, NULL, ?, 'registrar', ?, 1)
+      `).run(orderId, orderNo, user.realName, `${code}: ${message}`);
+
+      db.prepare(`
+        INSERT INTO audit_logs 
+        (order_id, order_no, action, operator, operator_role, audit_remark, batch_no)
+        VALUES (?, ?, '导入异常', ?, 'registrar', ?, ?)
+      `).run(orderId, orderNo, user.realName, message, batchNo);
+    }
   };
 
   for (let i = 0; i < orders.length; i++) {
@@ -314,9 +328,12 @@ router.post('/equipment-orders', authMiddleware, roleMiddleware('registrar'), as
 
       db.prepare(`
         INSERT INTO processing_records 
-        (order_id, order_no, action, from_status, to_status, operator, operator_role, opinion, version)
-        VALUES (?, ?, '创建单据', NULL, 'draft', ?, 'registrar', '批量导入', 1)
+        (order_id, order_no, action, from_status, to_status, processor, processor_role, processing_opinion, version)
+        VALUES (?, ?, '创建单据', NULL, 'draft', ?, 'registrar', '批量导入创建', 1)
       `).run(orderId, orderNo, user.realName);
+
+      db.prepare('UPDATE equipment_orders SET audit_remark = ? WHERE id = ?')
+        .run('草稿', orderId);
 
       results.push({
         index: i,

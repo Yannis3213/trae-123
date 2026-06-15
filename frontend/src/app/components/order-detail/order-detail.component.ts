@@ -478,28 +478,96 @@ import { EquipmentOrder, EquipmentItem } from '../../models';
       </div>
 
       <div class="modal-overlay" *ngIf="showModal" (click)="closeModal()">
-        <div class="modal" (click)="$event.stopPropagation()">
+        <div class="modal modal-large" (click)="$event.stopPropagation()">
           <div class="modal-header">
             <h3>{{ currentAction?.label }}</h3>
             <button class="close-btn" (click)="closeModal()">×</button>
           </div>
           <div class="modal-body">
-            <p>确定要执行「{{ currentAction?.label }}」操作吗？</p>
+            <p class="action-tip">确定要执行「{{ currentAction?.label }}」操作吗？</p>
             
-            <div *ngIf="needOpinion" class="opinion-section">
-              <label>处理意见 <span class="required">*</span></label>
-              <textarea 
-                [(ngModel)]="actionOpinion" 
-                rows="4" 
-                placeholder="请输入处理意见..."
-              ></textarea>
+            <div *ngIf="showReturnForm" class="form-section">
+              <h4 class="section-title">🔄 归还验收信息</h4>
+              <div class="info-grid form-grid">
+                <div class="info-item">
+                  <label>归还状态 <span class="required">*</span></label>
+                  <select 
+                    [(ngModel)]="actionForm.return_status"
+                    class="form-select"
+                  >
+                    <option value="">请选择</option>
+                    <option value="returned">已归还</option>
+                    <option value="partial_returned">部分归还</option>
+                    <option value="not_returned">未归还</option>
+                  </select>
+                </div>
+                <div class="info-item">
+                  <label>验收结果</label>
+                  <select 
+                    [(ngModel)]="actionForm.acceptance_result"
+                    class="form-select"
+                  >
+                    <option value="">请选择</option>
+                    <option value="accepted">验收合格</option>
+                    <option value="accepted_with_loss">验收合格(有损耗)</option>
+                    <option value="rejected">验收不合格</option>
+                  </select>
+                </div>
+              </div>
             </div>
 
-            <div *ngIf="showEvidenceUpload" class="evidence-section">
-              <label>上传证据</label>
-              <div class="evidence-note">
-                提示：请确保已上传相关证明材料
+            <div *ngIf="showLossForm" class="form-section">
+              <h4 class="section-title">📉 损耗确认信息</h4>
+              <div class="info-grid form-grid">
+                <div class="info-item">
+                  <label>是否有损耗</label>
+                  <span class="loss-summary">{{ hasLossInItems ? '是' : '否' }}</span>
+                </div>
+                <div class="info-item" *ngIf="hasLossInItems">
+                  <label>损耗金额(元)</label>
+                  <span class="loss-amount">{{ totalLossAmount | number:'1.2-2' }}</span>
+                </div>
+                <div class="info-item full-width" *ngIf="hasLossInItems">
+                  <label>损耗确认 <span class="required">*</span></label>
+                  <select 
+                    [(ngModel)]="actionForm.loss_confirmation"
+                    class="form-select"
+                  >
+                    <option value="">请选择</option>
+                    <option value="confirmed">已确认</option>
+                    <option value="pending">待确认</option>
+                    <option value="disputed">有争议</option>
+                  </select>
+                </div>
               </div>
+              <div class="loss-items-hint" *ngIf="hasLossInItems">
+                提示：共 {{ lossItemCount }} 项器材存在损耗，操作后将更新器材明细
+              </div>
+            </div>
+
+            <div *ngIf="showEvidenceUpload" class="form-section">
+              <h4 class="section-title">📎 证据材料</h4>
+              <div class="evidence-form">
+                <label>证据说明 <span *ngIf="evidenceRequired" class="required">*</span></label>
+                <textarea 
+                  [(ngModel)]="actionForm.evidence_desc" 
+                  rows="3" 
+                  placeholder="请填写证据材料说明，如附件编号、证明材料位置等..."
+                ></textarea>
+                <div class="evidence-note">
+                  提示：关键操作需提供证据材料，可在此填写相关说明
+                </div>
+              </div>
+            </div>
+
+            <div *ngIf="needOpinion" class="form-section">
+              <h4 class="section-title">📝 处理意见</h4>
+              <label>意见内容 <span class="required">*</span></label>
+              <textarea 
+                [(ngModel)]="actionOpinion" 
+                rows="3" 
+                placeholder="请输入处理意见..."
+              ></textarea>
             </div>
           </div>
           <div class="modal-footer">
@@ -509,7 +577,7 @@ import { EquipmentOrder, EquipmentItem } from '../../models';
               (click)="executeAction()"
               [disabled]="actionLoading"
             >
-              {{ actionLoading ? '处理中...' : '确认' }}
+              {{ actionLoading ? '处理中...' : '确认提交' }}
             </button>
           </div>
         </div>
@@ -1002,6 +1070,9 @@ import { EquipmentOrder, EquipmentItem } from '../../models';
       width: 480px;
       max-width: 90vw;
     }
+    .modal.modal-large {
+      width: 560px;
+    }
     .modal-header {
       padding: 16px 20px;
       border-bottom: 1px solid #f0f0f0;
@@ -1028,13 +1099,55 @@ import { EquipmentOrder, EquipmentItem } from '../../models';
       margin: 0 0 16px 0;
       font-size: 14px;
     }
-    .opinion-section label {
-      display: block;
-      font-size: 13px;
-      color: #666;
-      margin-bottom: 6px;
+    .action-tip {
+      padding: 10px 12px;
+      background: #e6f7ff;
+      border-radius: 4px;
+      color: #1890ff;
+      margin-bottom: 16px;
     }
-    .opinion-section textarea {
+    .form-section {
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px dashed #e8e8e8;
+    }
+    .form-section:last-of-type {
+      border-bottom: none;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+    .section-title {
+      margin: 0 0 12px 0;
+      font-size: 14px;
+      color: #1a1a1a;
+      font-weight: 500;
+    }
+    .form-grid {
+      margin-bottom: 0;
+    }
+    .loss-summary {
+      font-weight: 500;
+      color: #ff4d4f;
+    }
+    .loss-amount {
+      font-weight: 500;
+      color: #ff4d4f;
+      font-family: monospace;
+    }
+    .loss-items-hint {
+      margin-top: 8px;
+      padding: 8px 12px;
+      background: #fffbe6;
+      border-radius: 4px;
+      font-size: 12px;
+      color: #d48806;
+    }
+    .evidence-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .evidence-form textarea {
       width: 100%;
       padding: 10px;
       border: 1px solid #d9d9d9;
@@ -1043,19 +1156,9 @@ import { EquipmentOrder, EquipmentItem } from '../../models';
       resize: vertical;
       box-sizing: border-box;
     }
-    .required {
-      color: #ff4d4f;
-    }
-    .evidence-section {
-      margin-top: 16px;
-    }
     .evidence-note {
-      padding: 10px;
-      background: #fff7e6;
-      border-radius: 4px;
       font-size: 12px;
-      color: #d46b08;
-      margin-top: 6px;
+      color: #999;
     }
     .modal-footer {
       padding: 16px 20px;
@@ -1083,6 +1186,15 @@ export class OrderDetailComponent implements OnInit {
   actionLoading = false;
   needOpinion = false;
   showEvidenceUpload = false;
+  showReturnForm = false;
+  showLossForm = false;
+  evidenceRequired = false;
+  actionForm: any = {
+    return_status: '',
+    acceptance_result: '',
+    loss_confirmation: '',
+    evidence_desc: ''
+  };
 
   constructor(
     private route: ActivatedRoute,
@@ -1148,6 +1260,30 @@ export class OrderDetailComponent implements OnInit {
 
   get totalValue(): number {
     return this.editItems.reduce((sum, item) => sum + (item.unit_price || 0) * (item.quantity || 0), 0);
+  }
+
+  get hasLossInItems(): boolean {
+    if (!this.editItems || this.editItems.length === 0) return !!this.order?.has_loss;
+    return this.editItems.some(item => 
+      item.is_damaged || item.return_condition === '损坏' || item.return_condition === '丢失'
+    );
+  }
+
+  get totalLossAmount(): number {
+    if (!this.editItems || this.editItems.length === 0) return Number(this.order?.loss_amount) || 0;
+    return this.editItems.reduce((sum, item) => {
+      if (item.is_damaged || item.return_condition === '损坏' || item.return_condition === '丢失') {
+        return sum + (Number(item.loss_amount) || 0);
+      }
+      return sum;
+    }, 0);
+  }
+
+  get lossItemCount(): number {
+    if (!this.editItems || this.editItems.length === 0) return 0;
+    return this.editItems.filter(item => 
+      item.is_damaged || item.return_condition === '损坏' || item.return_condition === '丢失'
+    ).length;
   }
 
   get auditTags(): { label: string; type: string }[] {
@@ -1274,8 +1410,22 @@ export class OrderDetailComponent implements OnInit {
   showActionModal(action: any) {
     this.currentAction = action;
     this.actionOpinion = '';
-    this.needOpinion = ['return_supplement', 'reject', 'return_to_draft'].includes(action.action);
-    this.showEvidenceUpload = ['return_supplement', 'reject'].includes(action.action);
+    
+    const actionName = action.action;
+    
+    this.needOpinion = ['return_supplement', 'reject', 'return_to_draft', 'reopen'].includes(actionName);
+    this.showEvidenceUpload = ['return_supplement', 'reject'].includes(actionName);
+    this.evidenceRequired = ['return_supplement', 'reject'].includes(actionName);
+    this.showReturnForm = ['submit_review', 'close'].includes(actionName);
+    this.showLossForm = ['approve', 'close'].includes(actionName);
+    
+    this.actionForm = {
+      return_status: this.editForm?.return_status || this.order?.return_status || '',
+      acceptance_result: this.editForm?.acceptance_result || this.order?.acceptance_result || '',
+      loss_confirmation: this.editForm?.loss_confirmation || this.order?.loss_confirmation || '',
+      evidence_desc: ''
+    };
+    
     this.showModal = true;
   }
 
@@ -1295,35 +1445,42 @@ export class OrderDetailComponent implements OnInit {
     const needReturnData = ['submit_review', 'close'].includes(action);
     const needLossData = ['approve', 'close'].includes(action);
 
-    let hasLoss = 0;
-    let lossAmount = 0;
-    
-    if (this.editItems && this.editItems.length > 0) {
-      this.editItems.forEach(item => {
-        if (item.is_damaged || item.return_condition === '损坏' || item.return_condition === '丢失') {
-          hasLoss = 1;
-          lossAmount += Number(item.loss_amount) || 0;
-        }
-      });
+    if (needReturnData && !this.actionForm.return_status) {
+      alert('请选择归还状态');
+      return;
+    }
+
+    const hasLoss = this.hasLossInItems ? 1 : 0;
+    const lossAmount = this.totalLossAmount;
+
+    if (needLossData && hasLoss) {
+      if (this.actionForm.loss_confirmation !== 'confirmed') {
+        alert('存在器材损耗，请将损耗确认状态设为"已确认"');
+        return;
+      }
     }
 
     const extra: any = {};
     
     if (needReturnData) {
-      extra.return_status = this.editForm.return_status || this.order.return_status;
-      extra.acceptance_result = this.editForm.acceptance_result || this.order.acceptance_result;
+      extra.return_status = this.actionForm.return_status || this.order.return_status;
+      extra.acceptance_result = this.actionForm.acceptance_result || this.order.acceptance_result;
       extra.items = this.editItems;
     }
     
     if (needLossData) {
-      extra.loss_confirmation = this.editForm.loss_confirmation || this.order.loss_confirmation;
-      extra.has_loss = hasLoss || this.order.has_loss;
-      extra.loss_amount = lossAmount || this.order.loss_amount;
+      extra.loss_confirmation = this.actionForm.loss_confirmation || this.order.loss_confirmation;
+      extra.has_loss = hasLoss;
+      extra.loss_amount = lossAmount;
       extra.items = this.editItems;
     }
 
     if (['dispatch', 'submit_review'].includes(action)) {
       extra.items = this.editItems;
+    }
+
+    if (this.actionForm.evidence_desc) {
+      extra.evidence = [this.actionForm.evidence_desc];
     }
 
     this.actionLoading = true;
