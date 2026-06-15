@@ -106,6 +106,7 @@ export async function addRisk(id: string, body: {
   risk_level: string;
   risk_description: string;
   mitigation_plan: string;
+  version: number;
 }): Promise<ApiResponse<string>> {
   return request<string>("POST", `/api/tasks/${id}/risk`, body);
 }
@@ -114,6 +115,7 @@ export async function addFollowUp(id: string, body: {
   content: string;
   customer_feedback: string;
   next_step: string;
+  version: number;
 }): Promise<ApiResponse<string>> {
   return request<string>("POST", `/api/tasks/${id}/followup`, body);
 }
@@ -123,12 +125,14 @@ export async function saveConfirmation(id: string, body: {
   renewal_terms: string;
   discount_rate: number;
   remarks: string;
+  version: number;
 }): Promise<ApiResponse<string>> {
   return request<string>("POST", `/api/tasks/${id}/confirmation`, body);
 }
 
 export async function addAuditNote(id: string, body: {
   content: string;
+  version?: number;
 }): Promise<ApiResponse<string>> {
   return request<string>("POST", `/api/tasks/${id}/audit-note`, body);
 }

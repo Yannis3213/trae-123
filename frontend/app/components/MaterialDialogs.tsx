@@ -7,6 +7,7 @@ type MatType = "risk" | "followup" | "confirmation" | "audit";
 interface Props {
   type: MatType;
   taskId: string;
+  taskVersion: number;
   existingBC: BusinessConfirmation | null;
   onClose: (r: { success: boolean; msg?: string }) => void;
 }
@@ -18,7 +19,7 @@ const TITLES: Record<MatType, string> = {
   audit: "添加审计备注",
 };
 
-export default function MaterialFormDialogs({ type, taskId, existingBC, onClose }: Props) {
+export default function MaterialFormDialogs({ type, taskId, taskVersion, existingBC, onClose }: Props) {
   const [loading, setLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -48,6 +49,7 @@ export default function MaterialFormDialogs({ type, taskId, existingBC, onClose 
           risk_level: riskLevel,
           risk_description: riskDesc.trim(),
           mitigation_plan: riskPlan.trim(),
+          version: taskVersion,
         });
       } else if (type === "followup") {
         if (!fuContent.trim() || !fuFeedback.trim() || !fuNext.trim()) throw new Error("跟进内容、客户反馈、下一步必填");
@@ -55,6 +57,7 @@ export default function MaterialFormDialogs({ type, taskId, existingBC, onClose 
           content: fuContent.trim(),
           customer_feedback: fuFeedback.trim(),
           next_step: fuNext.trim(),
+          version: taskVersion,
         });
       } else if (type === "confirmation") {
         if (!bcTerms.trim()) throw new Error("续费条款必填");
@@ -64,10 +67,11 @@ export default function MaterialFormDialogs({ type, taskId, existingBC, onClose 
           renewal_terms: bcTerms.trim(),
           discount_rate: isNaN(dr) ? 0 : dr,
           remarks: bcRemarks.trim(),
+          version: taskVersion,
         });
       } else {
         if (!auditContent.trim()) throw new Error("备注内容必填");
-        r = await addAuditNote(taskId, { content: auditContent.trim() });
+        r = await addAuditNote(taskId, { content: auditContent.trim(), version: taskVersion });
       }
       if (!r.success) {
         onClose({ success: false, msg: r.error || "提交失败" });

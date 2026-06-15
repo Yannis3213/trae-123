@@ -66,6 +66,14 @@ function TaskDetailPage() {
 
   const myActions = detail ? allowedActions(detail.task.status) : [];
 
+  const isArchived = detail && detail.task.status === "archived";
+  const isCurrentHandler = detail && detail.task.current_handler === currentUser?.username;
+
+  const canPatchRisk = !!(detail && !isArchived && isCurrentHandler && canEditRisk());
+  const canPatchFollowUp = !!(detail && !isArchived && isCurrentHandler && canEditFollowUp());
+  const canPatchConfirmation = !!(detail && !isArchived && isCurrentHandler && canEditConfirmation());
+  const canAddAuditNote = !!(detail && !isArchived);
+
   if (loading) return <div style={{ padding: 40, textAlign: "center" }}>加载中...</div>;
   if (!detail) return <div style={{ padding: 40 }}>加载失败：{error}</div>;
 
@@ -153,7 +161,7 @@ function TaskDetailPage() {
                   <span style={{ fontSize: 11, color: "#dc2626", fontWeight: 400 }}>（缺项，请补正）</span>
                 ) : null}
               </div>
-              {canEditRisk() && (
+              {canPatchRisk && (
                 <button className="btn btn-primary btn-sm" onClick={() => setMaterialOpen("risk")}>
                   + 补正
                 </button>
@@ -199,7 +207,7 @@ function TaskDetailPage() {
                   <span style={{ fontSize: 11, color: "#dc2626", fontWeight: 400 }}>（缺项，请补正）</span>
                 ) : null}
               </div>
-              {canEditFollowUp() && (
+              {canPatchFollowUp && (
                 <button className="btn btn-primary btn-sm" onClick={() => setMaterialOpen("followup")}>
                   + 补正
                 </button>
@@ -238,7 +246,7 @@ function TaskDetailPage() {
                   <span style={{ fontSize: 11, color: "#059669", fontWeight: 400 }}>（已确认）</span>
                 )}
               </div>
-              {canEditConfirmation() && (
+              {canPatchConfirmation && (
                 <button className="btn btn-primary btn-sm" onClick={() => setMaterialOpen("confirmation")}>
                   {detail.business_confirmation ? "补正/修改" : "+ 补正"}
                 </button>
@@ -371,12 +379,14 @@ function TaskDetailPage() {
           <div className="panel">
             <div className="panel-header">
               <div className="panel-title">📜 审计备注</div>
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => setMaterialOpen("audit")}
-              >
-                + 添加
-              </button>
+              {canAddAuditNote && (
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setMaterialOpen("audit")}
+                >
+                  + 添加
+                </button>
+              )}
             </div>
             <div className="panel-body">
               {detail.audit_notes.length === 0 ? (
@@ -421,6 +431,7 @@ function TaskDetailPage() {
         <MaterialFormDialogs
           type={materialOpen}
           taskId={id}
+          taskVersion={detail.task.version}
           existingBC={detail.business_confirmation}
           onClose={(result) => {
             setMaterialOpen(null);

@@ -1,21 +1,24 @@
 use rocket::serde::json::Json;
 use rocket::State;
 use rocket::http::Status;
-use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use serde::Deserialize;
+use sqlx::{SqlitePool, Row};
 use uuid::Uuid;
 use chrono::Utc;
 
 use crate::models::*;
 use crate::middleware::CurrentUser;
+use crate::services::validator::check_version;
 use super::auth_routes::ApiResponse;
-use super::task_routes::{row_to_task, can_view_task};
+use super::task_routes::{row_to_task, can_view_task, can_handle_task};
 
 async fn validate_task_access(
     pool: &SqlitePool,
     task_id: &str,
     role: &Role,
     user: &str,
+    request_version: Option<i64>,
+    require_handler: bool,
 ) -> Result<RenewalTask, (AnomalyCategory, String)> {
     let task_uuid = Uuid::parse_str(task_id)
         .map_err(|_| (AnomalyCategory::Material, "任务ID格式错误".to_string()))?;
@@ -30,11 +33,27 @@ async fn validate_task_access(
         .map_err(|_| (AnomalyCategory::Status, "任务数据解析失败".to_string()))?;
 
     if !can_view_task(&task, role, user) {
-        return Err((AnomalyCategory::Permission, "当前角色无权操作此任务的材料".to_string()));
+        return Err((AnomalyCategory::Permission, "当前角色无权查看此任务".to_string()));
     }
 
     if matches!(task.status, TaskStatus::Archived) {
-        return Err((AnomalyCategory::Status, "任务已归档，不能再修改材料".to_string()));
+        return Err((AnomalyCategory::Status, "任务已归档，不能再修改".to_string()));
+    }
+
+    if let Some(rv) = request_version {
+        if let Some((cat, msg)) = check_version(rv, task.version) {
+            return Err((cat, msg));
+        }
+    }
+
+    if require_handler && !can_handle_task(&task, role, user) {
+        return Err((
+            AnomalyCategory::Permission,
+            format!(
+                "当前处理人是 {:?}，您（{}）无权补正此任务的材料",
+                task.current_handler, user
+            ),
+        ));
     }
 
     Ok(task)
@@ -62,11 +81,35 @@ async fn record_material_anomaly(
     .await.ok();
 }
 
+async fn bump_task_version(pool: &SqlitePool, task_id: &str) -> Option<i64> {
+    let row: Result<sqlx::sqlite::SqliteRow, _> = sqlx::query(
+        "SELECT version FROM renewal_tasks WHERE id = ?"
+    )
+    .bind(task_id)
+    .fetch_one(pool)
+    .await;
+    let cur: i64 = match row {
+        Ok(r) => r.try_get("version").unwrap_or(0),
+        Err(_) => return None,
+    };
+    let new_ver = cur + 1;
+    let _ = sqlx::query(
+        "UPDATE renewal_tasks SET version = ?, updated_at = ? WHERE id = ?"
+    )
+    .bind(new_ver)
+    .bind(Utc::now().to_rfc3339())
+    .bind(task_id)
+    .execute(pool)
+    .await;
+    Some(new_ver)
+}
+
 #[derive(Deserialize)]
 pub struct RiskInput {
     pub risk_level: String,
     pub risk_description: String,
     pub mitigation_plan: String,
+    pub version: i64,
 }
 
 #[post("/api/tasks/<id>/risk", data = "<body>")]
@@ -87,8 +130,8 @@ pub async fn add_risk(
         }));
     }
 
-    match validate_task_access(&**pool, id, &role, &user).await {
-        Ok(_) => {}
+    let task = match validate_task_access(&**pool, id, &role, &user, Some(body.version), true).await {
+        Ok(t) => t,
         Err((cat, msg)) => {
             record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
             return Ok(Json(ApiResponse {
@@ -97,9 +140,9 @@ pub async fn add_risk(
                 error: Some(format!("{}: {}", cat.display_name(), msg)),
             }));
         }
-    }
+    };
 
-    let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();
+    let task_id = task.id.to_string();
     let now = Utc::now();
 
     sqlx::query(
@@ -116,6 +159,8 @@ pub async fn add_risk(
     .execute(&**pool)
     .await
     .map_err(|_| Status::InternalServerError)?;
+
+    let _ = bump_task_version(&**pool, &task_id).await;
 
     let audit_id = Uuid::new_v4();
     sqlx::query(
@@ -143,6 +188,7 @@ pub struct FollowUpInput {
     pub content: String,
     pub customer_feedback: String,
     pub next_step: String,
+    pub version: i64,
 }
 
 #[post("/api/tasks/<id>/followup", data = "<body>")]
@@ -163,8 +209,8 @@ pub async fn add_followup(
         }));
     }
 
-    match validate_task_access(&**pool, id, &role, &user).await {
-        Ok(_) => {}
+    let task = match validate_task_access(&**pool, id, &role, &user, Some(body.version), true).await {
+        Ok(t) => t,
         Err((cat, msg)) => {
             record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
             return Ok(Json(ApiResponse {
@@ -173,9 +219,9 @@ pub async fn add_followup(
                 error: Some(format!("{}: {}", cat.display_name(), msg)),
             }));
         }
-    }
+    };
 
-    let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();
+    let task_id = task.id.to_string();
     let now = Utc::now();
 
     sqlx::query(
@@ -193,6 +239,8 @@ pub async fn add_followup(
     .execute(&**pool)
     .await
     .map_err(|_| Status::InternalServerError)?;
+
+    let _ = bump_task_version(&**pool, &task_id).await;
 
     let audit_id = Uuid::new_v4();
     sqlx::query(
@@ -220,6 +268,7 @@ pub struct ConfirmationInput {
     pub renewal_terms: String,
     pub discount_rate: f64,
     pub remarks: String,
+    pub version: i64,
 }
 
 #[post("/api/tasks/<id>/confirmation", data = "<body>")]
@@ -240,8 +289,8 @@ pub async fn save_confirmation(
         }));
     }
 
-    match validate_task_access(&**pool, id, &role, &user).await {
-        Ok(_) => {}
+    let task = match validate_task_access(&**pool, id, &role, &user, Some(body.version), true).await {
+        Ok(t) => t,
         Err((cat, msg)) => {
             record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
             return Ok(Json(ApiResponse {
@@ -250,9 +299,9 @@ pub async fn save_confirmation(
                 error: Some(format!("{}: {}", cat.display_name(), msg)),
             }));
         }
-    }
+    };
 
-    let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();
+    let task_id = task.id.to_string();
     let now = Utc::now();
 
     let existing: Option<i64> = sqlx::query_scalar("SELECT COUNT(*) FROM business_confirmations WHERE task_id = ?")
@@ -298,6 +347,8 @@ pub async fn save_confirmation(
         .map_err(|_| Status::InternalServerError)?;
     }
 
+    let _ = bump_task_version(&**pool, &task_id).await;
+
     let audit_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO audit_notes (id, task_id, content, author, author_role, created_at, record_type)
@@ -321,6 +372,7 @@ pub async fn save_confirmation(
 #[derive(Deserialize)]
 pub struct AuditNoteInput {
     pub content: String,
+    pub version: Option<i64>,
 }
 
 #[post("/api/tasks/<id>/audit-note", data = "<body>")]
@@ -333,7 +385,19 @@ pub async fn add_audit_note(
     let user = current_user.username.ok_or(Status::Unauthorized)?;
     let role = current_user.role.clone().ok_or(Status::Unauthorized)?;
 
-    let task_id = Uuid::parse_str(id).map_err(|_| Status::BadRequest)?.to_string();
+    let task = match validate_task_access(&**pool, id, &role, &user, body.version, false).await {
+        Ok(t) => t,
+        Err((cat, msg)) => {
+            record_material_anomaly(&**pool, id, &cat, &msg, &user).await;
+            return Ok(Json(ApiResponse {
+                success: false,
+                data: None,
+                error: Some(format!("{}: {}", cat.display_name(), msg)),
+            }));
+        }
+    };
+
+    let task_id = task.id.to_string();
     let now = Utc::now();
 
     let audit_id = Uuid::new_v4();

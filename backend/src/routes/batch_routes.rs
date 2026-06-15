@@ -1,7 +1,7 @@
 use rocket::serde::json::Json;
 use rocket::State;
 use rocket::http::Status;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use tokio::sync::Mutex;
