@@ -206,6 +206,7 @@ export interface BatchProcessRequest {
   record_ids: string[];
   target_status: VisitStatus;
   expected_versions: number[];
+  evidence_ids_per_record: string[][];
   comment?: string;
 }
 

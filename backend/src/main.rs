@@ -46,11 +46,13 @@ async fn main() {
     let app = create_router(app_state).layer(cors);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], BACKEND_PORT));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("Failed to bind TCP listener");
     tracing::info!("走访记录后端服务启动于 http://{}", addr);
     tracing::info!("前端地址: http://localhost:{}", FRONTEND_PORT);
 
-    axum::Server::bind(&addr)
-        .serve(app.into_make_service())
+    axum::serve(listener, app)
         .await
         .expect("Failed to start server");
 }

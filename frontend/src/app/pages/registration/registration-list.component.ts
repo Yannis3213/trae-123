@@ -16,7 +16,10 @@ import {
   BatchItemResult,
   BatchProcessRequest,
   BatchProcessResult,
+  Attachment,
+  VisitRecordDetail,
 } from '../../models/types';
+import { forkJoin } from 'rxjs';
 
 @Component({
   selector: 'app-registration-list',
@@ -40,8 +43,8 @@ import {
         <button class="btn btn-success" (click)="showImportModal = true">批量导入</button>
       </div>
       <div batch-actions>
-        <button class="btn btn-primary" (click)="batchDispatch()" [disabled]="batchLoading">
-          {{ batchLoading ? '处理中...' : '批量派发' }}
+        <button class="btn btn-primary" (click)="openBatchDispatchModal()" [disabled]="batchLoading || selectedIds.length === 0">
+          {{ batchLoading ? '处理中...' : '批量派发 (' + selectedIds.length + ')' }}
         </button>
       </div>
     </visit-list>
@@ -168,6 +171,52 @@ import {
       </div>
     </div>
 
+    <div class="modal-overlay" *ngIf="showBatchDispatchModal" (click.self)="closeBatchDispatch()">
+      <div class="modal modal-lg">
+        <h3>批量派发 - 选择关联证据</h3>
+        <p style="font-size:13px;color:#6b7280;margin-top:-8px">
+          派发要求：每条记录至少关联 <strong>1 份</strong>证据（走访现场照片、笔录等）
+        </p>
+
+        <div *ngIf="batchDispatchLoading" style="text-align:center;padding:30px;color:#6b7280">
+          正在加载记录详情和附件...
+        </div>
+
+        <div *ngIf="!batchDispatchLoading" class="dispatch-evidence-list">
+          <div *ngFor="let item of batchDispatchItems" class="dispatch-evidence-item">
+            <div class="dispatch-evidence-header">
+              <strong>{{ item.record.visitor_name }}</strong>
+              <span style="color:#6b7280;font-size:12px">
+                - {{ item.record.visited_person }} · {{ item.record.visited_address }}
+              </span>
+              <span class="badge" [class.badge-warn]="item.selectedEvidenceIds.length < 1">
+                已选 {{ item.selectedEvidenceIds.length }} / {{ item.attachments.length }}
+              </span>
+            </div>
+            <div *ngIf="item.attachments.length === 0" class="no-evidence">
+              ⚠️ 该记录暂未上传任何证据，请先在详情页上传后再派发
+            </div>
+            <div *ngIf="item.attachments.length > 0" class="evidence-checkboxes">
+              <label *ngFor="let att of item.attachments" class="evidence-checkbox">
+                <input type="checkbox" [value]="att.id"
+                  [(ngModel)]="item.selectedEvidenceIds" />
+                <span class="evidence-name">{{ att.file_name }}</span>
+                <span class="evidence-type">{{ att.evidence_type }}</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group full form-actions">
+          <button type="button" class="btn btn-ghost" (click)="closeBatchDispatch()">取消</button>
+          <button type="button" class="btn btn-primary" (click)="submitBatchDispatch()"
+            [disabled]="batchLoading || !canSubmitDispatch">
+            {{ batchLoading ? '派发中...' : '确认批量派发' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal-overlay" *ngIf="batchResult" (click.self)="batchResult = null">
       <div class="modal modal-lg">
         <h3>批量处理结果</h3>
@@ -176,17 +225,22 @@ import {
           <span class="summary-item success">成功: <strong>{{ batchResult.success }}</strong></span>
           <span class="summary-item error">失败: <strong>{{ batchResult.failed }}</strong></span>
         </div>
-        <div class="result-list" *ngIf="batchResult.results.some(r => !r.success)">
-          <h5>失败明细（部分成功，可单独重试）</h5>
+        <div class="result-list">
+          <h5>逐条结果</h5>
           <table class="result-table">
             <thead>
-              <tr><th>记录ID</th><th>错误类型</th><th>错误信息</th></tr>
+              <tr><th>记录</th><th>状态</th><th>错误类型</th><th>错误信息</th></tr>
             </thead>
             <tbody>
-              <tr *ngFor="let r of batchResult.results.filter(x => !x.success)">
-                <td><code>{{ r.record_id }}</code></td>
-                <td>{{ r.error_type }}</td>
-                <td class="error-text">{{ r.error }}</td>
+              <tr *ngFor="let r of batchResult.results">
+                <td><code>{{ r.record_id.slice(0,8) }}...</code></td>
+                <td>
+                  <span [class.success-tag]="r.success" [class.error-tag]="!r.success">
+                    {{ r.success ? '✅ 成功' : '❌ 失败' }}
+                  </span>
+                </td>
+                <td>{{ r.error_type || '-' }}</td>
+                <td class="error-text">{{ r.error || '-' }}</td>
               </tr>
             </tbody>
           </table>
@@ -204,6 +258,7 @@ import {
     .btn-success { background: #10b981; color: #fff; }
     .btn-success:hover { background: #059669; }
     .btn-ghost { background: transparent; color: #6b7280; border: 1px solid #d1d5db; }
+    .btn-primary:disabled, .btn-success:disabled { opacity: 0.6; cursor: not-allowed; }
     .modal-overlay {
       position: fixed; inset: 0; background: rgba(0,0,0,0.5);
       display: flex; align-items: center; justify-content: center; z-index: 100;
@@ -211,7 +266,7 @@ import {
     .modal {
       background: #fff; border-radius: 10px; padding: 28px; width: 560px; max-height: 90vh; overflow-y: auto;
     }
-    .modal-lg { width: 720px; }
+    .modal-lg { width: 820px; }
     .modal h3 { margin: 0 0 20px; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     .form-group { display: flex; flex-direction: column; gap: 6px; }
@@ -220,7 +275,7 @@ import {
     .form-group input, .form-group select, .form-group textarea {
       padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px;
     }
-    .form-actions { display: flex; justify-content: flex-end; gap: 10px; }
+    .form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
     .import-result {
       margin-top: 20px; padding: 16px; background: #f9fafb; border-radius: 8px;
     }
@@ -237,6 +292,31 @@ import {
     .result-table th { background: #f3f4f6; }
     .error-text { color: #dc2626; }
     code { background: #f3f4f6; padding: 2px 6px; border-radius: 3px; font-size: 12px; }
+    .dispatch-evidence-list { display: flex; flex-direction: column; gap: 14px; max-height: 50vh; overflow-y: auto; }
+    .dispatch-evidence-item {
+      padding: 14px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fafafa;
+    }
+    .dispatch-evidence-header {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 14px;
+    }
+    .badge {
+      margin-left: auto; padding: 2px 10px; border-radius: 10px; font-size: 12px;
+      background: #dcfce7; color: #166534;
+    }
+    .badge-warn { background: #fee2e2; color: #991b1b; }
+    .no-evidence { color: #92400e; font-size: 13px; padding: 8px; background: #fef3c7; border-radius: 6px; }
+    .evidence-checkboxes { display: flex; flex-direction: column; gap: 6px; }
+    .evidence-checkbox {
+      display: flex; align-items: center; gap: 10px; padding: 6px 10px;
+      background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; cursor: pointer; font-size: 13px;
+    }
+    .evidence-checkbox:hover { background: #eff6ff; }
+    .evidence-name { flex: 1; color: #1f2937; }
+    .evidence-type {
+      padding: 2px 8px; border-radius: 4px; background: #e0e7ff; color: #3730a3; font-size: 11px;
+    }
+    .success-tag { color: #059669; font-weight: 600; }
+    .error-tag { color: #dc2626; font-weight: 600; }
   `],
 })
 export class RegistrationListComponent {
@@ -244,9 +324,11 @@ export class RegistrationListComponent {
   selectedIds: string[] = [];
   showCreateModal = false;
   showImportModal = false;
+  showBatchDispatchModal = false;
   createLoading = false;
   importLoading = false;
   batchLoading = false;
+  batchDispatchLoading = false;
   createError = '';
 
   createForm: Partial<CreateVisitRecordRequest> = {
@@ -259,6 +341,12 @@ export class RegistrationListComponent {
   importJsonText = '';
   importResult: BatchImportResult | null = null;
   batchResult: BatchProcessResult | null = null;
+
+  batchDispatchItems: {
+    record: VisitRecord;
+    attachments: Attachment[];
+    selectedEvidenceIds: string[];
+  }[] = [];
 
   constructor(private visitService: VisitService, public auth: AuthService) {}
 
@@ -342,20 +430,64 @@ export class RegistrationListComponent {
     });
   }
 
-  batchDispatch() {
+  openBatchDispatchModal() {
     if (this.selectedIds.length === 0 || !this.records) return;
+    this.showBatchDispatchModal = true;
+    this.batchDispatchLoading = true;
+    this.batchDispatchItems = [];
+
+    const selectedRecords = this.records.items.filter((r) => this.selectedIds.includes(r.id));
+    forkJoin(
+      selectedRecords.map((r) => this.visitService.getDetail(r.id))
+    ).subscribe({
+      next: (details) => {
+        this.batchDispatchItems = details.map((d: VisitRecordDetail) => ({
+          record: d.record,
+          attachments: d.attachments,
+          selectedEvidenceIds: [],
+        }));
+        this.batchDispatchLoading = false;
+      },
+      error: (e) => {
+        this.batchDispatchLoading = false;
+        alert('加载详情失败: ' + (e.error?.message || e.message));
+        this.closeBatchDispatch();
+      },
+    });
+  }
+
+  closeBatchDispatch() {
+    this.showBatchDispatchModal = false;
+    this.batchDispatchItems = [];
+  }
+
+  get canSubmitDispatch(): boolean {
+    return this.batchDispatchItems.every((it) => it.selectedEvidenceIds.length >= 1);
+  }
+
+  submitBatchDispatch() {
+    if (this.batchDispatchItems.length === 0 || !this.records) return;
     this.batchLoading = true;
-    const versions = this.selectedIds
-      .map((id) => this.records!.items.find((r) => r.id === id)?.version ?? 1);
+
+    const recordIds = this.batchDispatchItems.map((it) => it.record.id);
+    const versions = recordIds.map(
+      (id) => this.records!.items.find((r) => r.id === id)?.version ?? 1
+    );
+    const evidenceIdsPerRecord = this.batchDispatchItems.map(
+      (it) => it.selectedEvidenceIds
+    );
+
     const req: BatchProcessRequest = {
-      record_ids: this.selectedIds,
+      record_ids: recordIds,
       target_status: 'processing',
       expected_versions: versions,
+      evidence_ids_per_record: evidenceIdsPerRecord,
       comment: '批量派发',
     };
     this.visitService.batchProcess(req).subscribe({
       next: (r) => {
         this.batchLoading = false;
+        this.closeBatchDispatch();
         this.batchResult = r;
       },
       error: (e) => {

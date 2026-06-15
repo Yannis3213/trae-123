@@ -180,43 +180,40 @@ impl VisitService {
             .clone()
             .unwrap_or_else(|| format!("BATCH-{}", Utc::now().timestamp()));
 
-        let mut results = Vec::with_capacity(req.items.len());
+        let total_items = req.items.len();
+        let source_global = req.source.clone();
+        let mut results = Vec::with_capacity(total_items);
         let mut success_count = 0;
 
-        let batch_id_for_items = batch_id.clone();
-        let source = req.source.clone();
-        let user_clone = user.clone();
-        let items_clone = req.items.clone();
+        let batch_id_for_init = batch_id.clone();
+        let source_for_init = source_global.clone();
+        let user_for_init = user.clone();
 
-        let db = self.db.clone();
-
-        let (success, failed) = self
-            .db
-            .with_connection_mut(move |conn| -> anyhow::Result<(usize, usize)> {
+        self.db
+            .with_connection_mut(move |conn| -> anyhow::Result<()> {
                 conn.execute(
                     r#"INSERT INTO import_batches
                        (batch_id, source, imported_by, imported_by_name, total_items, success_count, failed_count, created_at)
                        VALUES (?1,?2,?3,?4,?5,0,0,?6)"#,
                     params![
-                        batch_id_for_items.clone(),
-                        source.clone(),
-                        user_clone.id.to_string(),
-                        user_clone.display_name.clone(),
-                        items_clone.len() as i64,
+                        batch_id_for_init,
+                        source_for_init,
+                        user_for_init.id.to_string(),
+                        user_for_init.display_name,
+                        total_items as i64,
                         Utc::now().to_rfc3339(),
                     ],
                 )?;
-                Ok((0, 0))
+                Ok(())
             })
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
 
+        let db = self.db.clone();
+
         for (index, item) in req.items.iter().enumerate() {
             let source_hash = Self::compute_source_hash(item);
-            let user_id = user.id;
-            let user_name = user.display_name.clone();
             let batch_id_clone = batch_id.clone();
-            let item_for_hash = item.clone();
             let index_clone = index;
 
             let duplicate_check = db
@@ -232,6 +229,29 @@ impl VisitService {
                 .unwrap_or(false);
 
             if duplicate_check {
+                let source_hash_failed = Self::compute_source_hash(item);
+                let batch_id_failed = batch_id.clone();
+                let db_failed = db.clone();
+                let _ = db_failed
+                    .with_connection_mut(move |conn| -> anyhow::Result<()> {
+                        let item_id = Uuid::new_v4();
+                        conn.execute(
+                            r#"INSERT INTO import_batch_items
+                               (id, batch_id, visit_record_id, item_index, success, error_type, error_message, source_hash)
+                               VALUES (?1,?2,NULL,?3,0,?4,?5,?6)"#,
+                            params![
+                                item_id.to_string(),
+                                batch_id_failed,
+                                index_clone as i64,
+                                "duplicate",
+                                "重复回填：该走访记录已从其他批次导入成功",
+                                source_hash_failed,
+                            ],
+                        )?;
+                        Ok(())
+                    })
+                    .await;
+
                 results.push(BatchItemResult {
                     index,
                     success: false,
@@ -242,12 +262,17 @@ impl VisitService {
                 continue;
             }
 
+            let item_source = item
+                .source
+                .clone()
+                .unwrap_or_else(|| source_global.clone());
+
             let create_result = self
                 .create_visit_record(
                     user,
                     CreateVisitRecordRequest {
                         batch_id: Some(batch_id.clone()),
-                        source: Some(item.source.clone().unwrap_or_else(|| req.source.clone())),
+                        source: Some(item_source),
                         visit_date: item.visit_date,
                         visitor_name: item.visitor_name.clone(),
                         visitor_id_card: item.visitor_id_card.clone(),
@@ -277,10 +302,10 @@ impl VisitService {
                 }
             };
 
-            let source_hash = Self::compute_source_hash(&item_for_hash);
-            let batch_id_clone2 = batch_id_clone.clone();
-            let db2 = db.clone();
-            let _ = db2
+            let source_hash_save = Self::compute_source_hash(item);
+            let batch_id_save = batch_id_clone.clone();
+            let db_save = db.clone();
+            let _ = db_save
                 .with_connection_mut(move |conn| -> anyhow::Result<()> {
                     let item_id = Uuid::new_v4();
                     conn.execute(
@@ -289,13 +314,13 @@ impl VisitService {
                            VALUES (?1,?2,?3,?4,?5,?6,?7,?8)"#,
                         params![
                             item_id.to_string(),
-                            batch_id_clone2,
+                            batch_id_save,
                             record_id.map(|u| u.to_string()),
-                            index_clone as i64,
+                            index as i64,
                             if success { 1i64 } else { 0i64 },
                             error_type.clone(),
                             error.clone(),
-                            source_hash,
+                            source_hash_save,
                         ],
                     )?;
                     Ok(())
@@ -311,14 +336,16 @@ impl VisitService {
             });
         }
 
+        let batch_id_final = batch_id.clone();
+        let failed_count = total_items - success_count;
         let _ = db
             .with_connection_mut(move |conn| -> anyhow::Result<()> {
                 conn.execute(
                     "UPDATE import_batches SET success_count = ?1, failed_count = ?2 WHERE batch_id = ?3",
                     params![
                         success_count as i64,
-                        (req.items.len() - success_count) as i64,
-                        batch_id.clone(),
+                        failed_count as i64,
+                        batch_id_final,
                     ],
                 )?;
                 Ok(())
@@ -327,9 +354,9 @@ impl VisitService {
 
         Ok(BatchImportResult {
             batch_id,
-            total: req.items.len(),
+            total: total_items,
             success: success_count,
-            failed: req.items.len() - success_count,
+            failed: failed_count,
             results,
         })
     }
@@ -929,11 +956,17 @@ impl VisitService {
         user: &AuthUser,
         req: BatchProcessRequest,
     ) -> AppResult<BatchProcessResult> {
-        let mut results = Vec::with_capacity(req.record_ids.len());
+        let total = req.record_ids.len();
+        let mut results = Vec::with_capacity(total);
         let mut success_count = 0;
 
         for (i, rid) in req.record_ids.iter().enumerate() {
             let expected_version = req.expected_versions.get(i).copied().unwrap_or(1);
+            let evidence_ids = req
+                .evidence_ids_per_record
+                .get(i)
+                .cloned()
+                .filter(|v| !v.is_empty());
             match self
                 .update_status(
                     user,
@@ -942,7 +975,7 @@ impl VisitService {
                         target_status: req.target_status,
                         expected_version,
                         comment: req.comment.clone(),
-                        evidence_ids: None,
+                        evidence_ids,
                         exception_reason: None,
                     },
                 )
@@ -978,9 +1011,9 @@ impl VisitService {
         }
 
         Ok(BatchProcessResult {
-            total: req.record_ids.len(),
+            total,
             success: success_count,
-            failed: req.record_ids.len() - success_count,
+            failed: total - success_count,
             results,
         })
     }

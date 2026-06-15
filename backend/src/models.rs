@@ -349,6 +349,7 @@ pub struct BatchProcessRequest {
     pub record_ids: Vec<Uuid>,
     pub target_status: VisitStatus,
     pub expected_versions: Vec<i64>,
+    pub evidence_ids_per_record: Vec<Vec<Uuid>>,
     pub comment: Option<String>,
 }
 
