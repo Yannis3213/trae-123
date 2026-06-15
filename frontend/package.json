@@ -1,0 +1,28 @@
+{
+  "name": "aquaculture-feeding-frontend",
+  "description": "水产养殖基地-月底集中处理投喂记录系统",
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "qwik build",
+    "build.client": "vite build",
+    "build.preview": "vite build --ssr src/entry.preview.tsx",
+    "dev": "vite --mode ssr --port 3006",
+    "dev.debug": "node --inspect-brk ./node_modules/vite/bin/vite.js --mode ssr --port 3006",
+    "preview": "qwik build preview && vite preview --port 3006",
+    "start": "vite --port 3006 --open"
+  },
+  "devDependencies": {
+    "@builder.io/qwik": "^1.9.0",
+    "@builder.io/qwik-city": "^1.9.0",
+    "typescript": "^5.4.0",
+    "undici": "^6.0.0",
+    "vite": "^5.0.0",
+    "vite-tsconfig-paths": "^4.0.0"
+  },
+  "dependencies": {
+    "ignore": "^7.0.5"
+  }
+}
