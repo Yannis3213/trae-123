@@ -22,12 +22,28 @@ export default function ListPage({ user, onOpenDetail }) {
 
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [showBatchModal, setShowBatchModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [batchAction, setBatchAction] = useState('approve');
   const [batchOpinion, setBatchOpinion] = useState('');
   const [batchAuditNote, setBatchAuditNote] = useState('');
   const [batchException, setBatchException] = useState('');
   const [batchResults, setBatchResults] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [createForm, setCreateForm] = useState({
+    customer_name: '',
+    loan_no: '',
+    loan_amount: '',
+    followup_type: 'return_visit',
+    urgency: 'normal',
+    title: '',
+    description: '',
+    responsible_person: '',
+    deadline: '',
+    opinion: '',
+    audit_note: '',
+  });
+  const [users, setUsers] = useState([]);
 
   const loadList = async () => {
     setLoading(true);
@@ -38,9 +54,13 @@ export default function ListPage({ user, onOpenDetail }) {
       if (typeFilter) params.set('followup_type', typeFilter);
       if (urgencyFilter) params.set('urgency', urgencyFilter);
       if (keyword) params.set('keyword', keyword);
-      const data = await apiFetch(`/api/followup?${params.toString()}`);
+      const [data, us] = await Promise.all([
+        apiFetch(`/api/followup?${params.toString()}`),
+        apiFetch('/api/users'),
+      ]);
       setOrders(data.list);
       setCounts(data.counts);
+      setUsers(us);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -49,6 +69,51 @@ export default function ListPage({ user, onOpenDetail }) {
   };
 
   useEffect(() => { loadList(); }, [statusFilter, typeFilter, urgencyFilter, keyword]);
+
+  const canCreate = user.role === 'registrar' || user.role === 'credit_officer';
+
+  const handleCreateSubmit = async () => {
+    const f = createForm;
+    if (!f.customer_name.trim()) { alert('客户姓名不能为空'); return; }
+    if (!f.loan_no.trim()) { alert('借据号不能为空'); return; }
+    if (!f.title.trim()) { alert('标题不能为空'); return; }
+    if (!f.responsible_person) { alert('请选择责任人'); return; }
+    if (!f.deadline) { alert('请选择截止时间'); return; }
+    if (!f.opinion.trim()) { alert('处理意见不能为空'); return; }
+    if (!f.audit_note.trim()) { alert('审计备注不能为空'); return; }
+    setSubmitting(true);
+    try {
+      const res = await apiFetch('/api/followup', {
+        method: 'POST',
+        body: JSON.stringify({
+          customer_name: f.customer_name,
+          loan_no: f.loan_no,
+          loan_amount: Number(f.loan_amount) || 0,
+          followup_type: f.followup_type,
+          urgency: f.urgency,
+          title: f.title,
+          description: f.description,
+          responsible_person: f.responsible_person,
+          deadline: f.deadline + ':00',
+          opinion: f.opinion,
+          audit_note: f.audit_note,
+        }),
+      });
+      alert('发起成功：' + res.id);
+      setShowCreateModal(false);
+      setCreateForm({
+        customer_name: '', loan_no: '', loan_amount: '',
+        followup_type: 'return_visit', urgency: 'normal',
+        title: '', description: '', responsible_person: '',
+        deadline: '', opinion: '', audit_note: '',
+      });
+      loadList();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const filteredOrders = useMemo(() => orders, [orders]);
 
@@ -112,6 +177,14 @@ export default function ListPage({ user, onOpenDetail }) {
         >
           刷新
         </button>
+        {canCreate && (
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="px-4 py-2 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 font-medium transition"
+          >
+            + 发起跟进单
+          </button>
+        )}
         {selectedIds.size > 0 && (
           <button
             onClick={() => setShowBatchModal(true)}
@@ -274,9 +347,6 @@ export default function ListPage({ user, onOpenDetail }) {
                           <span className="font-mono font-medium">{r.id}</span>
                           <span className="text-xs">{r.success ? '✓ ' + (r.message || '成功') : '✗ ' + (r.error || '失败')}</span>
                         </div>
-                        {r.errorType && (
-                          <div className="text-xs text-red-500 mt-1">错误类型：{r.errorType}</div>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -352,6 +422,144 @@ export default function ListPage({ user, onOpenDetail }) {
                   </div>
                 </div>
               )}
+          </div>
+        </div>
+      )}
+
+      {showCreateModal && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+            <h3 className="text-lg font-bold text-gray-800 mb-4">发起贷后跟进单</h3>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">客户姓名 *</label>
+                <input
+                  value={createForm.customer_name}
+                  onChange={(e) => setCreateForm({ ...createForm, customer_name: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="如：张伟"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">借据号 *</label>
+                <input
+                  value={createForm.loan_no}
+                  onChange={(e) => setCreateForm({ ...createForm, loan_no: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="如：JK2026060001"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">贷款金额（元）</label>
+                <input
+                  type="number"
+                  value={createForm.loan_amount}
+                  onChange={(e) => setCreateForm({ ...createForm, loan_amount: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="如：500000"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">跟进类型 *</label>
+                <select
+                  value={createForm.followup_type}
+                  onChange={(e) => setCreateForm({ ...createForm, followup_type: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                >
+                  <option value="return_visit">贷后回访</option>
+                  <option value="risk_warning">风险预警</option>
+                  <option value="collection">催收跟进</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">紧急度</label>
+                <select
+                  value={createForm.urgency}
+                  onChange={(e) => setCreateForm({ ...createForm, urgency: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                >
+                  <option value="normal">正常</option>
+                  <option value="approaching">临期</option>
+                  <option value="overdue">逾期</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">责任人 *</label>
+                <select
+                  value={createForm.responsible_person}
+                  onChange={(e) => setCreateForm({ ...createForm, responsible_person: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                >
+                  <option value="">请选择责任人</option>
+                  {users.map(u => (
+                    <option key={u.id} value={u.id}>{u.name} ({u.roleName})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">标题 *</label>
+                <input
+                  value={createForm.title}
+                  onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="请输入跟进单标题"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">截止时间 *</label>
+                <input
+                  type="datetime-local"
+                  value={createForm.deadline}
+                  onChange={(e) => setCreateForm({ ...createForm, deadline: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">跟进详情描述</label>
+                <textarea
+                  rows={3}
+                  value={createForm.description}
+                  onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="请描述贷后跟进具体事项"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">处理意见 *</label>
+                <textarea
+                  rows={2}
+                  value={createForm.opinion}
+                  onChange={(e) => setCreateForm({ ...createForm, opinion: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="请输入发起处理意见"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">审计备注 *</label>
+                <textarea
+                  rows={2}
+                  value={createForm.audit_note}
+                  onChange={(e) => setCreateForm({ ...createForm, audit_note: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  placeholder="请输入审计备注（留痕）"
+                />
+              </div>
+            </div>
+            <div className="flex gap-3 justify-end pt-5">
+              <button
+                onClick={() => setShowCreateModal(false)}
+                className="px-5 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleCreateSubmit}
+                disabled={submitting}
+                className="px-5 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {submitting ? '提交中...' : '确认发起'}
+              </button>
+            </div>
           </div>
         </div>
       )}

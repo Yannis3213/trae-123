@@ -33,6 +33,21 @@ function buildListQuery(user) {
   return { sql, params };
 }
 
+function canUserView(order, user) {
+  if (user.role === ROLES.REVIEWER) return { allowed: true };
+  if (user.role === ROLES.SUPERVISOR || user.role === ROLES.RISK_AUDITOR) {
+    if ([STATUS.PENDING_AUDIT, STATUS.UNDER_REVIEW, STATUS.PENDING_CORRECTION].includes(order.status)) {
+      return { allowed: true };
+    }
+  }
+  if (user.role === ROLES.CREDIT_OFFICER || user.role === ROLES.REGISTRAR) {
+    if (order.responsible_person === user.id || order.current_handler === user.id) {
+      return { allowed: true };
+    }
+  }
+  return { allowed: false, reason: '您无权查看此跟进单' };
+}
+
 function canUserHandle(order, user, action) {
   if (order.status === STATUS.COMPLETED) {
     return { allowed: false, reason: '该跟进单已办结，无法继续处理' };
@@ -56,6 +71,10 @@ function canUserHandle(order, user, action) {
     if (order.status !== STATUS.DRAFT && order.status !== STATUS.PENDING_CORRECTION) {
       return { allowed: false, reason: `当前状态"${STATUS_NAMES[order.status]}"不支持提交动作` };
     }
+    if (order.current_handler !== user.id) {
+      return { allowed: false, reason: `当前处理人不是您，无权提交此跟进单` };
+    }
+    return { allowed: true };
   }
 
   if (action === 'archive') {
@@ -76,41 +95,120 @@ function canUserHandle(order, user, action) {
 
 function validateOrderPayload(order, user, payload, action) {
   const errors = [];
+  const errorTypes = [];
 
   if (payload.version !== undefined && payload.version !== order.version) {
     errors.push(`版本冲突：当前版本为 v${order.version}，您提交的版本为 v${payload.version}，请刷新后重试`);
+    errorTypes.push('version_conflict');
   }
 
   if (action === 'reject' && !payload.exception_reason) {
     errors.push('退回必须填写异常原因');
+    errorTypes.push('missing_exception_reason');
   }
 
   if (!payload.opinion || !String(payload.opinion).trim()) {
     errors.push('处理意见不能为空');
+    errorTypes.push('missing_opinion');
   }
 
   if (!payload.audit_note || !String(payload.audit_note).trim()) {
     errors.push('审计备注不能为空');
+    errorTypes.push('missing_audit_note');
   }
 
   if (action === 'resubmit' || action === 'submit') {
     if (!payload.responsible_person || !String(payload.responsible_person).trim()) {
       errors.push('责任人不能为空');
+      errorTypes.push('missing_responsible');
     }
     if (!payload.deadline || !String(payload.deadline).trim()) {
       errors.push('截止时间不能为空');
+      errorTypes.push('missing_deadline');
     }
   }
 
   const urgency = computeUrgency(order.deadline);
   if (action === 'approve' && urgency === URGENCY.OVERDUE) {
     errors.push('该单据已逾期，需先处理逾期说明再审核');
+    errorTypes.push('overdue_blocked');
   }
 
-  return errors;
+  return { errors, errorTypes };
+}
+
+function buildErrorPayload(errors, errorTypes) {
+  return {
+    error: errors.join('；'),
+    errors,
+    errorType: errorTypes[0] || 'validation_error',
+  };
+}
+
+function getActionForStatus(status) {
+  switch (status) {
+    case STATUS.DRAFT:
+    case STATUS.PENDING_CORRECTION:
+      return 'submit';
+    case STATUS.PENDING_AUDIT:
+    case STATUS.UNDER_REVIEW:
+      return 'approve';
+    default:
+      return 'none';
+  }
 }
 
 export default async function (fastify) {
+  fastify.post('/', async (request, reply) => {
+    const user = request.user;
+    if (user.role !== ROLES.REGISTRAR && user.role !== ROLES.CREDIT_OFFICER) {
+      reply.code(403).send({ error: '只有登记员或信贷员可以发起跟进单', errorType: 'permission_denied' });
+      return;
+    }
+
+    const { customer_name, loan_no, loan_amount, followup_type, description, deadline, responsible_person } = request.body;
+
+    const required = [];
+    if (!customer_name) required.push('客户姓名');
+    if (!loan_no) required.push('借据号');
+    if (!loan_amount) required.push('贷款金额');
+    if (!followup_type) required.push('跟进类型');
+    if (!deadline) required.push('截止时间');
+    if (!responsible_person) required.push('责任人');
+    if (required.length) {
+      reply.code(400).send({ error: `以下字段必填：${required.join('、')}`, errorType: 'missing_fields' });
+      return;
+    }
+
+    const db = getDb();
+    const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
+    const id = genId('F202606');
+
+    const tx = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO followup_orders
+        (id, customer_name, loan_no, loan_amount, followup_type, status, current_handler, current_role, deadline, responsible_person, description, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, customer_name, loan_no, loan_amount, followup_type, STATUS.DRAFT, user.id, user.role, deadline, responsible_person, description || '', 1, now, now);
+
+      db.prepare(`INSERT INTO processing_records (id, order_id, from_status, to_status, action, handler, handler_role, opinion, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(genId('R'), id, STATUS.DRAFT, STATUS.DRAFT, 'create', user.id, user.role, '发起跟进单', now);
+
+      db.prepare(`INSERT INTO audit_notes (id, order_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run(genId('N'), id, `单据由 ${user.name || user.id} 发起创建`, user.id, now);
+    });
+
+    try {
+      tx();
+    } catch (err) {
+      db.close();
+      reply.code(500).send({ error: '创建失败：' + err.message, errorType: 'db_error' });
+      return;
+    }
+    db.close();
+    return { id, status: STATUS.DRAFT, statusName: STATUS_NAMES[STATUS.DRAFT] };
+  });
+
   fastify.get('/', async (request, reply) => {
     const { status, followup_type, urgency, keyword } = request.query;
     const db = getDb();
@@ -175,35 +273,47 @@ export default async function (fastify) {
   fastify.get('/:id', async (request, reply) => {
     const { id } = request.params;
     const db = getDb();
-    const order = getOrderDetail(db, id, request.user);
-    db.close();
+    const order = db.prepare('SELECT * FROM followup_orders WHERE id = ?').get(id);
     if (!order) {
-      reply.code(404).send({ error: '跟进单不存在' });
+      db.close();
+      reply.code(404).send({ error: '跟进单不存在', errorType: 'not_found' });
       return;
     }
-    order.statusName = STATUS_NAMES[order.status] || order.status;
-    order.followupTypeName = FOLLOWUP_TYPE_NAMES[order.followup_type] || order.followup_type;
-    order.current_role_name = ROLE_NAMES[order.current_role] || order.current_role;
-    order.urgency = computeUrgency(order.deadline);
-    return order;
+
+    const viewAuth = canUserView(order, request.user);
+    if (!viewAuth.allowed) {
+      db.close();
+      reply.code(403).send({ error: viewAuth.reason, errorType: 'permission_denied' });
+      return;
+    }
+
+    const detail = getOrderDetail(db, id, request.user);
+    db.close();
+    detail.statusName = STATUS_NAMES[detail.status] || detail.status;
+    detail.followupTypeName = FOLLOWUP_TYPE_NAMES[detail.followup_type] || detail.followup_type;
+    detail.current_role_name = ROLE_NAMES[detail.current_role] || detail.current_role;
+    detail.urgency = computeUrgency(detail.deadline);
+    detail.canHandle = canUserHandle(detail, request.user, getActionForStatus(detail.status)).allowed;
+    return detail;
   });
 
   fastify.post('/:id/submit', async (request, reply) => {
     const { id } = request.params;
     const db = getDb();
     const order = db.prepare('SELECT * FROM followup_orders WHERE id = ?').get(id);
-    if (!order) { reply.code(404).send({ error: '跟进单不存在' }); db.close(); return; }
+    if (!order) { reply.code(404).send({ error: '跟进单不存在', errorType: 'not_found' }); db.close(); return; }
 
     const user = request.user;
-    const authCheck = canUserHandle(order, user, 'resubmit');
+    const action = order.status === STATUS.DRAFT ? 'submit' : 'resubmit';
+    const authCheck = canUserHandle(order, user, action);
     if (!authCheck.allowed) {
-      reply.code(403).send({ error: authCheck.reason });
+      reply.code(403).send({ error: authCheck.reason, errorType: 'permission_denied' });
       db.close();
       return;
     }
 
-    const errors = validateOrderPayload(order, user, request.body, 'resubmit');
-    if (errors.length) { reply.code(400).send({ error: errors.join('；'), errors }); db.close(); return; }
+    const { errors, errorTypes } = validateOrderPayload(order, user, request.body, action);
+    if (errors.length) { reply.code(400).send(buildErrorPayload(errors, errorTypes)); db.close(); return; }
 
     const { opinion, audit_note, attachments, deadline, responsible_person } = request.body;
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -232,7 +342,7 @@ export default async function (fastify) {
       tx();
     } catch (err) {
       db.close();
-      reply.code(500).send({ error: '提交失败：' + err.message });
+      reply.code(500).send({ error: '提交失败：' + err.message, errorType: 'db_error' });
       return;
     }
     db.close();
@@ -243,18 +353,18 @@ export default async function (fastify) {
     const { id } = request.params;
     const db = getDb();
     const order = db.prepare('SELECT * FROM followup_orders WHERE id = ?').get(id);
-    if (!order) { reply.code(404).send({ error: '跟进单不存在' }); db.close(); return; }
+    if (!order) { reply.code(404).send({ error: '跟进单不存在', errorType: 'not_found' }); db.close(); return; }
 
     const user = request.user;
     const authCheck = canUserHandle(order, user, 'approve');
     if (!authCheck.allowed) {
-      reply.code(403).send({ error: authCheck.reason });
+      reply.code(403).send({ error: authCheck.reason, errorType: 'permission_denied' });
       db.close();
       return;
     }
 
-    const errors = validateOrderPayload(order, user, request.body, 'approve');
-    if (errors.length) { reply.code(400).send({ error: errors.join('；'), errors }); db.close(); return; }
+    const { errors, errorTypes } = validateOrderPayload(order, user, request.body, 'approve');
+    if (errors.length) { reply.code(400).send(buildErrorPayload(errors, errorTypes)); db.close(); return; }
 
     const { opinion, audit_note, responsible_person, deadline } = request.body;
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -279,7 +389,7 @@ export default async function (fastify) {
       tx();
     } catch (err) {
       db.close();
-      reply.code(500).send({ error: '审核失败：' + err.message });
+      reply.code(500).send({ error: '审核失败：' + err.message, errorType: 'db_error' });
       return;
     }
     db.close();
@@ -290,18 +400,18 @@ export default async function (fastify) {
     const { id } = request.params;
     const db = getDb();
     const order = db.prepare('SELECT * FROM followup_orders WHERE id = ?').get(id);
-    if (!order) { reply.code(404).send({ error: '跟进单不存在' }); db.close(); return; }
+    if (!order) { reply.code(404).send({ error: '跟进单不存在', errorType: 'not_found' }); db.close(); return; }
 
     const user = request.user;
     const authCheck = canUserHandle(order, user, 'reject');
     if (!authCheck.allowed) {
-      reply.code(403).send({ error: authCheck.reason });
+      reply.code(403).send({ error: authCheck.reason, errorType: 'permission_denied' });
       db.close();
       return;
     }
 
-    const errors = validateOrderPayload(order, user, request.body, 'reject');
-    if (errors.length) { reply.code(400).send({ error: errors.join('；'), errors }); db.close(); return; }
+    const { errors, errorTypes } = validateOrderPayload(order, user, request.body, 'reject');
+    if (errors.length) { reply.code(400).send(buildErrorPayload(errors, errorTypes)); db.close(); return; }
 
     const { opinion, audit_note, exception_reason, exception_type, deadline } = request.body;
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -327,7 +437,7 @@ export default async function (fastify) {
       tx();
     } catch (err) {
       db.close();
-      reply.code(500).send({ error: '退回失败：' + err.message });
+      reply.code(500).send({ error: '退回失败：' + err.message, errorType: 'db_error' });
       return;
     }
     db.close();
@@ -338,21 +448,21 @@ export default async function (fastify) {
     const { id } = request.params;
     const db = getDb();
     const order = db.prepare('SELECT * FROM followup_orders WHERE id = ?').get(id);
-    if (!order) { reply.code(404).send({ error: '跟进单不存在' }); db.close(); return; }
+    if (!order) { reply.code(404).send({ error: '跟进单不存在', errorType: 'not_found' }); db.close(); return; }
 
     const user = request.user;
     if (user.role !== ROLES.REVIEWER) {
-      reply.code(403).send({ error: '只有复核负责人可以归档' }); db.close(); return;
+      reply.code(403).send({ error: '只有复核负责人可以归档', errorType: 'permission_denied' }); db.close(); return;
     }
     if (order.status !== STATUS.UNDER_REVIEW) {
-      reply.code(400).send({ error: '只有复核中状态可以归档' }); db.close(); return;
+      reply.code(400).send({ error: '只有复核中状态可以归档', errorType: 'status_conflict' }); db.close(); return;
     }
     if (order.current_handler !== user.id) {
-      reply.code(403).send({ error: '当前处理人不是您，无权归档' }); db.close(); return;
+      reply.code(403).send({ error: '当前处理人不是您，无权归档', errorType: 'permission_denied' }); db.close(); return;
     }
 
-    const errors = validateOrderPayload(order, user, request.body, 'archive');
-    if (errors.length) { reply.code(400).send({ error: errors.join('；'), errors }); db.close(); return; }
+    const { errors, errorTypes } = validateOrderPayload(order, user, request.body, 'archive');
+    if (errors.length) { reply.code(400).send(buildErrorPayload(errors, errorTypes)); db.close(); return; }
 
     const { opinion, audit_note } = request.body;
     const now = dayjs().format('YYYY-MM-DD HH:mm:ss');
@@ -371,7 +481,7 @@ export default async function (fastify) {
       tx();
     } catch (err) {
       db.close();
-      reply.code(500).send({ error: '归档失败：' + err.message });
+      reply.code(500).send({ error: '归档失败：' + err.message, errorType: 'db_error' });
       return;
     }
     db.close();

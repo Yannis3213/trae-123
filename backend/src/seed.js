@@ -196,6 +196,8 @@ const records = [
   { id: 'R023', order_id: 'F202606011', from_status: 'pending_correction', to_status: 'under_review', action: 'resubmit', handler: 'U005', handler_role: 'risk_auditor', opinion: '已补充公证书，重新提交复核' },
   { id: 'R024', order_id: 'F202606011', from_status: 'under_review', to_status: 'completed', action: 'archive', handler: 'U003', handler_role: 'reviewer', opinion: '风险缓释措施到位，归档办结' },
   { id: 'R025', order_id: 'F202606012', from_status: 'draft', to_status: 'pending_audit', action: 'submit', handler: 'U001', handler_role: 'registrar', opinion: '回访材料已提交' },
+  { id: 'R026', order_id: 'F202606009', from_status: 'draft', to_status: 'draft', action: 'create', handler: 'U001', handler_role: 'registrar', opinion: '草稿创建，材料收集整理中，待完善后提交' },
+  { id: 'R027', order_id: 'F202606007', from_status: 'under_review', to_status: 'under_review', action: 'review', handler: 'U003', handler_role: 'reviewer', opinion: '复核中：已审核回访材料，情况属实，待归档确认' },
 ];
 
 const insertRecord = db.prepare('INSERT INTO processing_records (id, order_id, from_status, to_status, action, handler, handler_role, opinion, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -213,6 +215,10 @@ const auditNotes = [
   { id: 'N009', order_id: 'F202606010', note: '证据链完整性是重点，需确保催收流程合规可追溯', created_by: 'U005' },
   { id: 'N010', order_id: 'F202606011', note: '追加担保后风险缓释效果明显，可正常归档', created_by: 'U003' },
   { id: 'N011', order_id: 'F202606012', note: '临期单据，请优先处理，避免逾期', created_by: 'U002' },
+  { id: 'N012', order_id: 'F202606009', note: '草稿状态，需补充客户身份证复印件和贷后回访表后再提交', created_by: 'U001' },
+  { id: 'N013', order_id: 'F202606009', note: '首次贷后回访客户配合度高，但材料尚未齐全，建议尽快补全', created_by: 'U004' },
+  { id: 'N014', order_id: 'F202606007', note: '复核中：客户经营状况稳定，抵押物足值，整体风险可控，建议正常办结', created_by: 'U003' },
+  { id: 'N015', order_id: 'F202606007', note: '已核查所有附件材料，现场照片显示经营情况良好', created_by: 'U002' },
 ];
 
 const insertNote = db.prepare('INSERT INTO audit_notes (id, order_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)');
@@ -226,6 +232,7 @@ const exceptions = [
   { id: 'E005', order_id: 'F202606002', reason: '第一次提交缺少最新经营数据', type: 'missing_material', created_by: 'U002' },
   { id: 'E006', order_id: 'F202606010', reason: '证据链不完整，缺少第三方佐证材料', type: 'insufficient_evidence', created_by: 'U005' },
   { id: 'E007', order_id: 'F202606011', reason: '担保合同缺少公证文件，不符合归档要求', type: 'missing_material', created_by: 'U003' },
+  { id: 'E008', order_id: 'F202606007', reason: '客户经营场所已搬迁，新地址工商变更正在办理中，已说明情况', type: 'other', created_by: 'U003' },
 ];
 
 const insertException = db.prepare('INSERT INTO exception_reasons (id, order_id, reason, type, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)');

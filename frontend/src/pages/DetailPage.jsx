@@ -86,6 +86,7 @@ export default function DetailPage({ user, orderId, onBack }) {
   if (!order) return <div className="p-12 text-center text-gray-500">单据不存在</div>;
 
   const canHandle = order.canHandle;
+  const isDraft = order.status === 'draft';
   const isPendingAudit = order.status === 'pending_audit';
   const isPendingCorrection = order.status === 'pending_correction';
   const isUnderReview = order.status === 'under_review';
@@ -264,10 +265,23 @@ export default function DetailPage({ user, orderId, onBack }) {
                 </div>
               )}
 
-              {isPendingCorrection && canHandle && (
+              {(isDraft || isPendingCorrection) && canHandle && (
                 <div className="space-y-3 mb-4">
                   <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">新截止时间</label>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">责任人 *</label>
+                    <select
+                      value={responsible}
+                      onChange={(e) => setResponsible(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                    >
+                      <option value="">请选择责任人</option>
+                      {users.map(u => (
+                        <option key={u.id} value={u.id}>{u.name} ({u.roleName})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">截止时间 *</label>
                     <input
                       type="datetime-local"
                       value={deadline}
@@ -364,13 +378,13 @@ export default function DetailPage({ user, orderId, onBack }) {
 
               {canHandle && (
                 <div className="mt-5 space-y-2">
-                  {isPendingCorrection && (
+                  {(isDraft || isPendingCorrection) && (
                     <button
                       onClick={() => doAction('submit')}
                       disabled={submitting}
                       className="w-full px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
                     >
-                      {submitting ? '提交中...' : '重新提交审核'}
+                      {submitting ? '提交中...' : (isDraft ? '提交审核' : '重新提交审核')}
                     </button>
                   )}
                   {(isPendingAudit || isUnderReview) && (

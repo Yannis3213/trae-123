@@ -70,7 +70,7 @@ export default function DetailPage({ user, orderId, onBack }) {
       setOpinion(''); setAuditNote(''); setExceptionReason('');
       loadDetail();
     } catch (err) {
-      setActionError(err.details?.message || err.message);
+      setActionError(err.message);
     } finally {
       setSubmitting(false);
     }
@@ -86,6 +86,7 @@ export default function DetailPage({ user, orderId, onBack }) {
   if (!order) return <div className="p-12 text-center text-gray-500">单据不存在</div>;
 
   const canHandle = order.canHandle;
+  const isDraft = order.status === 'draft';
   const isPendingAudit = order.status === 'pending_audit';
   const isPendingCorrection = order.status === 'pending_correction';
   const isUnderReview = order.status === 'under_review';
@@ -118,10 +119,6 @@ export default function DetailPage({ user, orderId, onBack }) {
           刷新
         </button>
       </div>
-
-      {actionError && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{actionError}</div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2 space-y-5">
@@ -258,14 +255,33 @@ export default function DetailPage({ user, orderId, onBack }) {
               </h3>
               {!canHandle && (
                 <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 text-xs rounded-lg px-3 py-2 mb-4">
-                  当前处理人不是您，或单据不在您的职责范围内，您只能查看
+                  当前处理人不是您，或单据已办结，您只能查看
                 </div>
               )}
 
-              {isPendingCorrection && canHandle && (
+              {actionError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-3 py-2 mb-4">
+                  {actionError}
+                </div>
+              )}
+
+              {(isDraft || isPendingCorrection) && canHandle && (
                 <div className="space-y-3 mb-4">
                   <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">新截止时间</label>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">责任人 *</label>
+                    <select
+                      value={responsible}
+                      onChange={(e) => setResponsible(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                    >
+                      <option value="">请选择责任人</option>
+                      {users.map(u => (
+                        <option key={u.id} value={u.id}>{u.name} ({u.roleName})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 mb-1">截止时间 *</label>
                     <input
                       type="datetime-local"
                       value={deadline}
@@ -362,13 +378,13 @@ export default function DetailPage({ user, orderId, onBack }) {
 
               {canHandle && (
                 <div className="mt-5 space-y-2">
-                  {isPendingCorrection && (
+                  {(isDraft || isPendingCorrection) && (
                     <button
                       onClick={() => doAction('submit')}
                       disabled={submitting}
                       className="w-full px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
                     >
-                      {submitting ? '提交中...' : '重新提交审核'}
+                      {submitting ? '提交中...' : (isDraft ? '提交审核' : '重新提交审核')}
                     </button>
                   )}
                   {(isPendingAudit || isUnderReview) && (
