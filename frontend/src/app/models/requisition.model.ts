@@ -87,6 +87,10 @@ export interface Requisition {
   deadline: string;
   warningLevel: WarningLevel;
   status: RequisitionStatus;
+  vetVerified: boolean;
+  hasFeedStockIn: boolean;
+  hasBatchRequisition: boolean;
+  hasConsumptionCheck: boolean;
   feedStockIn?: FeedStockInEvidence;
   batchRequisition?: BatchRequisitionEvidence;
   consumptionCheck?: ConsumptionCheckEvidence;
@@ -135,6 +139,13 @@ export const statusLabels: Record<RequisitionStatus, string> = {
   VERIFY_FAILED: '核验失败',
   VERIFY_COMPLETED: '核验完成'
 };
+
+export function getStatusLabel(status: RequisitionStatus, vetVerified?: boolean): string {
+  if (status === 'PENDING_VERIFY' && vetVerified) {
+    return '待归档';
+  }
+  return statusLabels[status] || status;
+}
 
 export const warningLevelLabels: Record<WarningLevel, string> = {
   LOW: '低',

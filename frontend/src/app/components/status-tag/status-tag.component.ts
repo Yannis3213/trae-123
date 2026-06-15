@@ -1,14 +1,14 @@
 import { Component, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RequisitionStatus, statusLabels } from '../../models/requisition.model';
+import { RequisitionStatus, statusLabels, getStatusLabel } from '../../models/requisition.model';
 
 @Component({
   selector: 'app-status-tag',
   standalone: true,
   imports: [CommonModule],
   template: `
-    <span class="status-tag" [ngClass]="'status-' + status">
-      {{ statusLabels[status] }}
+    <span class="status-tag" [ngClass]="tagClass">
+      {{ displayText }}
     </span>
   `,
   styles: [`
@@ -25,6 +25,11 @@ import { RequisitionStatus, statusLabels } from '../../models/requisition.model'
       color: #1890ff;
       border: 1px solid #91d5ff;
     }
+    .status-PENDING_ARCHIVE {
+      background-color: #fff7e6;
+      color: #fa8c16;
+      border: 1px solid #ffd591;
+    }
     .status-VERIFY_FAILED {
       background-color: #fff1f0;
       color: #f5222d;
@@ -39,5 +44,17 @@ import { RequisitionStatus, statusLabels } from '../../models/requisition.model'
 })
 export class StatusTagComponent {
   @Input() status!: RequisitionStatus;
+  @Input() vetVerified?: boolean;
   statusLabels = statusLabels;
+
+  get displayText(): string {
+    return getStatusLabel(this.status, this.vetVerified);
+  }
+
+  get tagClass(): string {
+    if (this.status === 'PENDING_VERIFY' && this.vetVerified) {
+      return 'status-PENDING_ARCHIVE';
+    }
+    return 'status-' + this.status;
+  }
 }

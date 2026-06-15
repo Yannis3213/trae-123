@@ -33,7 +33,8 @@ export class AuthService {
   }
 
   login(request: LoginRequest): Observable<LoginResponse> {
-    return this.http.post<LoginResponse>(`${this.apiBase}/login`, request).pipe(
+    return this.http.post<{ code: number; message: string; data: LoginResponse }>(`${this.apiBase}/login`, request).pipe(
+      map(res => res.data),
       tap(response => {
         localStorage.setItem(this.tokenKey, response.token);
         localStorage.setItem(this.userKey, JSON.stringify(response.user));

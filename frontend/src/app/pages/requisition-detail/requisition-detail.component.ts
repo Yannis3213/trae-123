@@ -19,7 +19,8 @@ import {
   ConsumptionCheckEvidence,
   OperationTrace,
   ExceptionLog,
-  FailureReason
+  FailureReason,
+  getStatusLabel
 } from '../../models/requisition.model';
 import { UserRole } from '../../models/user.model';
 
@@ -54,7 +55,7 @@ type EvidenceModalType = 'feedStockIn' | 'batchRequisition' | 'consumptionCheck'
         <div class="info-header">
           <div class="info-title">
             <span class="no">{{ requisition.requisitionNo }}</span>
-            <app-status-tag [status]="requisition.status"></app-status-tag>
+            <app-status-tag [status]="requisition.status" [vetVerified]="requisition.vetVerified"></app-status-tag>
             <app-warning-badge [level]="requisition.warningLevel"></app-warning-badge>
           </div>
         </div>
@@ -779,19 +780,20 @@ export class RequisitionDetailComponent implements OnInit {
   ) {}
 
   get canEditEvidence(): boolean {
-    return this.authService.hasRole('CARER') &&
-           this.requisition?.status !== 'VERIFY_COMPLETED' &&
-           this.requisition?.status !== 'VERIFY_FAILED';
+    return this.authService.hasRole(['CARER', 'VET_MANAGER', 'FARM_MANAGER']) &&
+           (this.requisition?.status === 'PENDING_VERIFY' || this.requisition?.status === 'VERIFY_FAILED');
   }
 
   get canVerify(): boolean {
-    return this.authService.hasRole('VET_MANAGER') &&
-           this.requisition?.status === 'PENDING_VERIFY';
+    return this.authService.hasRole(['VET_MANAGER', 'FARM_MANAGER']) &&
+           this.requisition?.status === 'PENDING_VERIFY' &&
+           this.requisition?.vetVerified === false;
   }
 
   get canArchive(): boolean {
     return this.authService.hasRole('FARM_MANAGER') &&
-           this.requisition?.status === 'VERIFY_COMPLETED';
+           this.requisition?.status === 'PENDING_VERIFY' &&
+           this.requisition?.vetVerified === true;
   }
 
   get canShowActions(): boolean {
@@ -823,22 +825,13 @@ export class RequisitionDetailComponent implements OnInit {
       this.requisition = data;
       this.traces = data.traces || [];
       this.exceptions = data.exceptions || [];
-      this.failureReason = data.failureReason || this.extractFailureReason(data.traces || []);
+      this.failureReason = data.failureReason || null;
       this.loading = false;
     });
   }
 
-  extractFailureReason(traces: OperationTrace[]): FailureReason | null {
-    const failedTrace = traces.find(t => t.action.includes('不通过') || t.action.includes('失败'));
-    if (failedTrace) {
-      return {
-        reason: '核验不通过',
-        detail: failedTrace.remark || '未提供具体原因',
-        time: failedTrace.time,
-        operator: failedTrace.operator
-      };
-    }
-    return null;
+  extractFailureReason(): FailureReason | null {
+    return this.requisition?.failureReason || null;
   }
 
   goBack(): void {

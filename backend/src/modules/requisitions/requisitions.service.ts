@@ -82,8 +82,18 @@ export class RequisitionsService {
 
     const [list, total] = await qb.getManyAndCount();
 
+    const formattedList = list.map((item) => ({
+      ...item,
+      createdAt: item.createdAt instanceof Date ? item.createdAt.toISOString() : item.createdAt,
+      updatedAt: item.updatedAt instanceof Date ? item.updatedAt.toISOString() : item.updatedAt,
+      vetVerified: item.vetVerified,
+      hasFeedStockIn: item.hasFeedStockIn,
+      hasBatchRequisition: item.hasBatchRequisition,
+      hasConsumptionCheck: item.hasConsumptionCheck,
+    }));
+
     return {
-      list,
+      list: formattedList,
       total,
       page,
       pageSize,
@@ -107,27 +117,105 @@ export class RequisitionsService {
       this.exceptionRepository.find({ where: { requisitionId: id }, order: { createdAt: 'DESC' } }),
     ]);
 
-    let failReason = null;
+    const feedStockIn = stockIn ? { ...stockIn, hasEvidence: requisition.hasFeedStockIn } : null;
+    const batchRequisitionWithEvidence = batchRequisition ? { ...batchRequisition, hasEvidence: requisition.hasBatchRequisition } : null;
+    const consumptionCheckWithEvidence = consumptionCheck ? { ...consumptionCheck, hasEvidence: requisition.hasConsumptionCheck } : null;
+
+    const mappedTraces = traces.map((trace) => ({
+      ...trace,
+      role: trace.operatorRole,
+      time: trace.createdAt instanceof Date ? trace.createdAt.toISOString() : trace.createdAt,
+    }));
+
+    const mappedExceptions = exceptions.map((exception) => {
+      let level: string;
+      switch (exception.type) {
+        case ExceptionType.EVIDENCE_MISSING:
+          level = 'warning';
+          break;
+        case ExceptionType.VERIFY_ERROR:
+        case ExceptionType.PERMISSION_DENIED:
+        case ExceptionType.OPERATION_ERROR:
+          level = 'error';
+          break;
+        default:
+          level = 'error';
+      }
+      return {
+        ...exception,
+        time: exception.createdAt instanceof Date ? exception.createdAt.toISOString() : exception.createdAt,
+        level,
+      };
+    });
+
+    let failureReason = null;
     if (requisition.status === RequisitionStatus.VERIFY_FAILED) {
       const verifyFailTrace = traces.find((t) => t.action === '核验不通过');
-      if (verifyFailTrace && verifyFailTrace.remark) {
-        failReason = verifyFailTrace.remark;
+      if (verifyFailTrace) {
+        failureReason = {
+          reason: verifyFailTrace.remark || '核验不通过',
+          detail: verifyFailTrace.remark || '核验不通过，请补充证据',
+          time: verifyFailTrace.createdAt instanceof Date ? verifyFailTrace.createdAt.toISOString() : verifyFailTrace.createdAt,
+          operator: verifyFailTrace.operator,
+        };
       } else if (exceptions.length > 0) {
         const verifyException = exceptions.find((e) => e.type === ExceptionType.VERIFY_ERROR);
         if (verifyException) {
-          failReason = verifyException.message;
+          failureReason = {
+            reason: verifyException.message || '核验不通过',
+            detail: verifyException.detail || '核验不通过，请补充证据',
+            time: verifyException.createdAt instanceof Date ? verifyException.createdAt.toISOString() : verifyException.createdAt,
+            operator: verifyException.operator,
+          };
         }
       }
     }
 
+    const attachments: Array<{ id: string; name: string; url: string; size: number; uploadTime: string }> = [];
+    const timestamp = Date.now();
+
+    if (stockIn?.attachmentUrl) {
+      attachments.push({
+        id: `att-stock-${timestamp}`,
+        name: '入库单附件.pdf',
+        url: stockIn.attachmentUrl,
+        size: 1024 * 1024 + Math.floor(Math.random() * 1024 * 1024),
+        uploadTime: stockIn.createdAt instanceof Date ? stockIn.createdAt.toISOString() : new Date().toISOString(),
+      });
+    }
+
+    if (batchRequisition?.attachmentUrl) {
+      attachments.push({
+        id: `att-batch-${timestamp}`,
+        name: '领用单附件.pdf',
+        url: batchRequisition.attachmentUrl,
+        size: 1024 * 1024 + Math.floor(Math.random() * 1024 * 1024),
+        uploadTime: batchRequisition.createdAt instanceof Date ? batchRequisition.createdAt.toISOString() : new Date().toISOString(),
+      });
+    }
+
+    if (consumptionCheck?.attachmentUrl) {
+      attachments.push({
+        id: `att-check-${timestamp}`,
+        name: '核对单附件.pdf',
+        url: consumptionCheck.attachmentUrl,
+        size: 1024 * 1024 + Math.floor(Math.random() * 1024 * 1024),
+        uploadTime: consumptionCheck.createdAt instanceof Date ? consumptionCheck.createdAt.toISOString() : new Date().toISOString(),
+      });
+    }
+
     return {
       ...requisition,
-      stockIn,
-      batchRequisition,
-      consumptionCheck,
-      traces,
-      exceptions,
-      failReason,
+      createdAt: requisition.createdAt instanceof Date ? requisition.createdAt.toISOString() : requisition.createdAt,
+      updatedAt: requisition.updatedAt instanceof Date ? requisition.updatedAt.toISOString() : requisition.updatedAt,
+      feedStockIn,
+      batchRequisition: batchRequisitionWithEvidence,
+      consumptionCheck: consumptionCheckWithEvidence,
+      traces: mappedTraces,
+      exceptions: mappedExceptions,
+      failureReason,
+      attachments,
+      vetVerified: requisition.vetVerified,
     };
   }
 
@@ -390,13 +478,13 @@ export class RequisitionsService {
       requisition.vetVerified = true;
       requisition.status = newStatus;
       await this.requisitionRepository.save(requisition);
-      await this.addTrace(id, user, '核验通过（待归档）', oldStatus, newStatus, dto.remark || '');
+      await this.addTrace(id, user, '核验通过', oldStatus, newStatus, dto.remark || '核验通过，待场长归档');
     } else {
       newStatus = RequisitionStatus.VERIFY_FAILED;
       requisition.vetVerified = false;
       requisition.status = newStatus;
       await this.requisitionRepository.save(requisition);
-      const failReason = dto.remark || '核验不通过';
+      const failReason = dto.remark || '核验不通过，请补充证据';
       await this.addTrace(id, user, '核验不通过', oldStatus, newStatus, failReason);
       await this.addException(
         id,
@@ -423,14 +511,12 @@ export class RequisitionsService {
       throw new ForbiddenException('只有场长可以执行归档操作');
     }
 
-    if (
-      requisition.status !== RequisitionStatus.PENDING_VERIFY
-    ) {
+    if (requisition.status !== RequisitionStatus.PENDING_VERIFY) {
       throw new BadRequestException('当前状态不支持归档操作');
     }
 
     if (!requisition.vetVerified) {
-      throw new BadRequestException('请先由兽医主管核验');
+      throw new BadRequestException('请先由兽医主管核验通过');
     }
 
     const missingEvidence: string[] = [];
@@ -532,34 +618,62 @@ export class RequisitionsService {
 
   async getTraces(id: number) {
     await this.findOneEntity(id);
-    return this.traceRepository.find({
+    const traces = await this.traceRepository.find({
       where: { requisitionId: id },
       order: { createdAt: 'DESC' },
     });
+    return traces.map((trace) => ({
+      ...trace,
+      role: trace.operatorRole,
+      time: trace.createdAt instanceof Date ? trace.createdAt.toISOString() : trace.createdAt,
+    }));
   }
 
   async getExceptions(id: number) {
     await this.findOneEntity(id);
-    return this.exceptionRepository.find({
+    const exceptions = await this.exceptionRepository.find({
       where: { requisitionId: id },
       order: { createdAt: 'DESC' },
+    });
+    return exceptions.map((exception) => {
+      let level: string;
+      switch (exception.type) {
+        case ExceptionType.EVIDENCE_MISSING:
+          level = 'warning';
+          break;
+        case ExceptionType.VERIFY_ERROR:
+        case ExceptionType.PERMISSION_DENIED:
+        case ExceptionType.OPERATION_ERROR:
+          level = 'error';
+          break;
+        default:
+          level = 'error';
+      }
+      return {
+        ...exception,
+        time: exception.createdAt instanceof Date ? exception.createdAt.toISOString() : exception.createdAt,
+        level,
+      };
     });
   }
 
   async getStatsSummary() {
-    const statuses = Object.values(RequisitionStatus) as string[];
-    const stats: Record<string, number> = {};
-
-    for (const status of statuses) {
-      const count = await this.requisitionRepository.count({ where: { status: status as any } });
-      stats[status] = count;
-    }
-
+    const pendingVerify = await this.requisitionRepository.count({
+      where: { status: RequisitionStatus.PENDING_VERIFY },
+    });
+    const verifyFailed = await this.requisitionRepository.count({
+      where: { status: RequisitionStatus.VERIFY_FAILED },
+    });
+    const verifyCompleted = await this.requisitionRepository.count({
+      where: { status: RequisitionStatus.VERIFY_COMPLETED },
+    });
     const total = await this.requisitionRepository.count();
 
     return {
       total,
-      ...stats,
+      pendingVerify,
+      verifyFailed,
+      verifyCompleted,
     };
   }
 

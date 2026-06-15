@@ -21,7 +21,9 @@ export class RequisitionService {
   constructor(private http: HttpClient) {}
 
   getStatistics(): Observable<Statistics> {
-    return this.http.get<Statistics>(`${this.apiBase}/stats/summary`);
+    return this.http.get<{ code: number; message: string; data: Statistics }>(`${this.apiBase}/stats/summary`).pipe(
+      map(res => res.data)
+    );
   }
 
   getList(query: RequisitionQuery): Observable<RequisitionListResponse> {
@@ -42,47 +44,69 @@ export class RequisitionService {
       params = params.set('keyword', query.keyword);
     }
 
-    return this.http.get<RequisitionListResponse>(this.apiBase, { params });
+    return this.http.get<{ code: number; message: string; data: RequisitionListResponse }>(this.apiBase, { params }).pipe(
+      map(res => res.data)
+    );
   }
 
   getById(id: number): Observable<Requisition> {
-    return this.http.get<Requisition>(`${this.apiBase}/${id}`);
+    return this.http.get<{ code: number; message: string; data: Requisition }>(`${this.apiBase}/${id}`).pipe(
+      map(res => res.data)
+    );
   }
 
   getTraces(id: number): Observable<OperationTrace[]> {
-    return this.http.get<OperationTrace[]>(`${this.apiBase}/${id}/traces`);
+    return this.http.get<{ code: number; message: string; data: OperationTrace[] }>(`${this.apiBase}/${id}/traces`).pipe(
+      map(res => res.data)
+    );
   }
 
   getExceptions(id: number): Observable<ExceptionLog[]> {
-    return this.http.get<ExceptionLog[]>(`${this.apiBase}/${id}/exceptions`);
+    return this.http.get<{ code: number; message: string; data: ExceptionLog[] }>(`${this.apiBase}/${id}/exceptions`).pipe(
+      map(res => res.data)
+    );
   }
 
   saveStockIn(id: number, data: Partial<FeedStockInEvidence>): Observable<FeedStockInEvidence> {
-    return this.http.post<FeedStockInEvidence>(`${this.apiBase}/${id}/stock-in`, data);
+    return this.http.post<{ code: number; message: string; data: FeedStockInEvidence }>(`${this.apiBase}/${id}/stock-in`, data).pipe(
+      map(res => res.data)
+    );
   }
 
   saveBatchRequisition(id: number, data: Partial<BatchRequisitionEvidence>): Observable<BatchRequisitionEvidence> {
-    return this.http.post<BatchRequisitionEvidence>(`${this.apiBase}/${id}/batch-requisition`, data);
+    return this.http.post<{ code: number; message: string; data: BatchRequisitionEvidence }>(`${this.apiBase}/${id}/batch-requisition`, data).pipe(
+      map(res => res.data)
+    );
   }
 
   saveConsumptionCheck(id: number, data: Partial<ConsumptionCheckEvidence>): Observable<ConsumptionCheckEvidence> {
-    return this.http.post<ConsumptionCheckEvidence>(`${this.apiBase}/${id}/consumption-check`, data);
+    return this.http.post<{ code: number; message: string; data: ConsumptionCheckEvidence }>(`${this.apiBase}/${id}/consumption-check`, data).pipe(
+      map(res => res.data)
+    );
   }
 
   verify(id: number, passed: boolean, remark?: string): Observable<Requisition> {
-    return this.http.post<Requisition>(`${this.apiBase}/${id}/verify`, { passed, remark });
+    return this.http.post<{ code: number; message: string; data: Requisition }>(`${this.apiBase}/${id}/verify`, { passed, remark }).pipe(
+      map(res => res.data)
+    );
   }
 
   archive(id: number, remark?: string): Observable<Requisition> {
-    return this.http.post<Requisition>(`${this.apiBase}/${id}/archive`, { remark });
+    return this.http.post<{ code: number; message: string; data: Requisition }>(`${this.apiBase}/${id}/archive`, { remark }).pipe(
+      map(res => res.data)
+    );
   }
 
   batchVerify(ids: number[], remark?: string): Observable<BatchOperationResult> {
-    return this.http.post<BatchOperationResult>(`${this.apiBase}/batch-verify`, { ids, remark });
+    return this.http.post<{ code: number; message: string; data: BatchOperationResult }>(`${this.apiBase}/batch-verify`, { ids, remark }).pipe(
+      map(res => res.data)
+    );
   }
 
   batchArchive(ids: number[], remark?: string): Observable<BatchOperationResult> {
-    return this.http.post<BatchOperationResult>(`${this.apiBase}/batch-archive`, { ids, remark });
+    return this.http.post<{ code: number; message: string; data: BatchOperationResult }>(`${this.apiBase}/batch-archive`, { ids, remark }).pipe(
+      map(res => res.data)
+    );
   }
 
   updateWarehouseEvidence(requisitionId: number, data: Partial<FeedStockInEvidence>): Observable<FeedStockInEvidence> {

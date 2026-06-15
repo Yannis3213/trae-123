@@ -14,6 +14,7 @@ import {
   WarningLevel,
   Statistics,
   statusLabels,
+  getStatusLabel,
   warningLevelLabels,
   BatchOperationResult
 } from '../../models/requisition.model';
@@ -164,7 +165,7 @@ import { UserRole } from '../../models/user.model';
                 <td>{{ item.responsiblePerson }}</td>
                 <td>{{ item.deadline }}</td>
                 <td><app-warning-badge [level]="item.warningLevel"></app-warning-badge></td>
-                <td><app-status-tag [status]="item.status"></app-status-tag></td>
+                <td><app-status-tag [status]="item.status" [vetVerified]="item.vetVerified"></app-status-tag></td>
                 <td class="col-actions">
                   <button class="btn-link" (click)="viewDetail(item.id)">查看详情</button>
                 </td>

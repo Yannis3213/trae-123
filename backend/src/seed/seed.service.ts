@@ -12,6 +12,8 @@ import {
   ConsumptionCheck,
   CheckResult,
   ProcessingTrace,
+  ExceptionLog,
+  ExceptionType,
 } from '../entities';
 
 @Injectable()
@@ -29,6 +31,8 @@ export class SeedService implements OnModuleInit {
     private consumptionCheckRepository: Repository<ConsumptionCheck>,
     @InjectRepository(ProcessingTrace)
     private traceRepository: Repository<ProcessingTrace>,
+    @InjectRepository(ExceptionLog)
+    private exceptionRepository: Repository<ExceptionLog>,
   ) {}
 
   async onModuleInit() {}
@@ -228,7 +232,7 @@ export class SeedService implements OnModuleInit {
           unit: data.unit,
           stockInDate: '2024-01-05',
           operator: '李四',
-          attachmentUrl: `/uploads/stock-in-${i + 1}.jpg`,
+          attachmentUrl: i < 5 ? `/attachments/stock-in-00${i + 1}.pdf` : null,
         });
         await this.stockInRepository.save(stockIn);
       }
@@ -242,7 +246,7 @@ export class SeedService implements OnModuleInit {
           unit: data.unit,
           operator: '李四',
           requisitionDate: '2024-01-06',
-          attachmentUrl: `/uploads/batch-${i + 1}.jpg`,
+          attachmentUrl: i < 6 ? `/attachments/batch-00${i + 1}.pdf` : null,
         });
         await this.batchRequisitionRepository.save(batch);
       }
@@ -257,7 +261,7 @@ export class SeedService implements OnModuleInit {
           checkOperator: '王五',
           checkResult: i % 3 === 0 ? CheckResult.FAIL : CheckResult.PASS,
           remark: i % 3 === 0 ? '消耗差异超过5%' : '消耗正常',
-          attachmentUrl: `/uploads/check-${i + 1}.jpg`,
+          attachmentUrl: i < 7 ? `/attachments/check-00${i + 1}.pdf` : null,
         });
         await this.consumptionCheckRepository.save(check);
       }
@@ -314,7 +318,14 @@ export class SeedService implements OnModuleInit {
         });
       }
 
+      const failReasons = [
+        '饲料入库数量与领用单不符',
+        '批次领用记录缺少栏舍签字',
+        '消耗核对差异超过5%，需重新核实',
+      ];
+
       if (data.status === RequisitionStatus.VERIFY_FAILED) {
+        const failRemark = failReasons[i % failReasons.length];
         traces.push({
           requisitionId: saved.id,
           operator: '王五',
@@ -322,9 +333,19 @@ export class SeedService implements OnModuleInit {
           action: '核验不通过',
           oldStatus: RequisitionStatus.PENDING_VERIFY,
           newStatus: RequisitionStatus.VERIFY_FAILED,
-          remark: '证据不完整，请补充后重新提交',
+          remark: failRemark,
           createdAt: new Date(Date.now() - (i + 2) * 24 * 60 * 60 * 1000),
         });
+
+        const exception = this.exceptionRepository.create({
+          requisitionId: saved.id,
+          type: ExceptionType.VERIFY_ERROR,
+          message: failRemark,
+          detail: failRemark,
+          operator: '王五',
+          createdAt: new Date(Date.now() - (i + 2) * 24 * 60 * 60 * 1000),
+        });
+        await this.exceptionRepository.save(exception);
       }
 
       if (data.status === RequisitionStatus.VERIFY_COMPLETED) {
@@ -332,10 +353,10 @@ export class SeedService implements OnModuleInit {
           requisitionId: saved.id,
           operator: '王五',
           operatorRole: UserRole.VET_MANAGER,
-          action: '核验通过（待归档）',
+          action: '核验通过',
           oldStatus: RequisitionStatus.PENDING_VERIFY,
           newStatus: RequisitionStatus.PENDING_VERIFY,
-          remark: '核验通过，可以归档',
+          remark: '核验通过，待场长归档',
           createdAt: new Date(Date.now() - (i + 3) * 24 * 60 * 60 * 1000),
         });
         traces.push({
@@ -353,6 +374,24 @@ export class SeedService implements OnModuleInit {
       for (const traceData of traces) {
         const trace = this.traceRepository.create(traceData);
         await this.traceRepository.save(trace);
+      }
+
+      const missingTypes = [];
+      if (!data.hasFeedStockIn) missingTypes.push('饲料入库证据');
+      if (!data.hasBatchRequisition) missingTypes.push('批次领用证据');
+      if (!data.hasConsumptionCheck) missingTypes.push('消耗核对证据');
+
+      if (missingTypes.length > 0 && data.status !== RequisitionStatus.VERIFY_COMPLETED) {
+        const missingMsg = `缺少证据: ${missingTypes.join('、')}`;
+        const exception = this.exceptionRepository.create({
+          requisitionId: saved.id,
+          type: ExceptionType.EVIDENCE_MISSING,
+          message: missingMsg,
+          detail: missingMsg,
+          operator: '系统',
+          createdAt: new Date(Date.now() - (i + 5) * 24 * 60 * 60 * 1000),
+        });
+        await this.exceptionRepository.save(exception);
       }
     }
 
