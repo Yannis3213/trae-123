@@ -4,6 +4,7 @@ import { batchApi } from '../services/api';
 import type { BatchResultsResponse, ImportResult, BatchRetryResponse } from '../types/batch';
 import EmptyState from '../components/EmptyState';
 import Button from '../components/Button';
+import ExceptionTag from '../components/ExceptionTag';
 import { formatDate } from '../utils/format';
 
 const BatchResult: Component = () => {
@@ -192,68 +193,93 @@ const BatchResult: Component = () => {
             </div>
           </div>
 
-          <div class="divide-y divide-gray-200">
+          <div class="overflow-x-auto">
             <Show when={filteredResults().length > 0} fallback={
               <EmptyState icon="search" title="暂无数据" description="没有符合筛选条件的记录" />
             }>
-              <For each={filteredResults()}>
-                {(result) => (
-                  <div class={`p-4 hover:bg-gray-50 transition-colors ${!result.success ? 'bg-red-50' : ''}`}>
-                    <div class="flex items-start justify-between">
-                      <div class="flex items-start space-x-3 flex-1">
-                        <div class={`flex-shrink-0 h-8 w-8 rounded-full flex items-center justify-center
-                          ${result.success ? 'bg-green-100' : 'bg-red-100'}
-                        `}>
-                          {result.success ? (
-                            <svg class="h-5 w-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                            </svg>
-                          ) : (
-                            <svg class="h-5 w-5 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                          )}
-                        </div>
-                        <div class="flex-1">
-                          <div class="flex items-center space-x-2">
-                            <span class="text-sm font-medium text-gray-900">第 {result.row_index} 行</span>
-                            <span class={`text-xs px-2 py-0.5 rounded-full
-                              ${result.success
-                                ? 'bg-green-100 text-green-700'
-                                : 'bg-red-100 text-red-700'
-                              }
-                            `}>
-                              {result.success ? '成功' : '失败'}
-                            </span>
-                          </div>
-                          <Show when={result.order_no}>
-                            <p class="text-sm text-blue-600 mt-1">
-                              <A href={`/orders/${result.order_id || result.id}`}>{result.order_no}</A>
-                            </p>
+              <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                  <tr>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">行号</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">单据编号</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">关联单据ID</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">标题</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SKU</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">数量</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">消息</th>
+                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+                  <For each={filteredResults()}>
+                    {(result) => (
+                      <tr class={!result.success ? 'bg-red-50' : 'hover:bg-gray-50'}>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
+                          第 {result.row_index} 行
+                        </td>
+                        <td class="px-4 py-4 whitespace-nowrap">
+                          <span class={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium
+                            ${result.success
+                              ? 'bg-green-100 text-green-700'
+                              : 'bg-red-100 text-red-700'
+                            }
+                          `}>
+                            {result.success ? '成功' : '失败'}
+                          </span>
+                        </td>
+                        <td class="px-4 py-4 whitespace-nowrap">
+                          <Show when={result.order_no} fallback={<span class="text-gray-400 text-sm">-</span>}>
+                            <A
+                              href={`/orders/${result.order_id > 0 ? result.order_id : result.id}`}
+                              class="text-blue-600 hover:text-blue-700 text-sm font-medium"
+                            >
+                              {result.order_no}
+                            </A>
                           </Show>
+                        </td>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm">
+                          <Show when={result.order_id > 0} fallback={<span class="text-gray-400">-</span>}>
+                            <span class="text-gray-900 font-medium">{result.order_id}</span>
+                          </Show>
+                        </td>
+                        <td class="px-4 py-4">
+                          <p class="text-sm text-gray-900 max-w-xs truncate">{result.title}</p>
+                        </td>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-600">
+                          {result.sku}
+                        </td>
+                        <td class="px-4 py-4 whitespace-nowrap text-sm">
+                          <span class={result.quantity > 0 ? 'text-green-600' : result.quantity < 0 ? 'text-red-600' : 'text-gray-900'}>
+                            {result.quantity > 0 ? '+' : ''}{result.quantity}
+                          </span>
+                        </td>
+                        <td class="px-4 py-4">
                           <Show when={!result.success && result.message}>
-                            <div class="mt-2 p-2 bg-red-100 rounded border border-red-200">
-                              <p class="text-sm text-red-700 font-medium">失败原因：</p>
-                              <p class="text-sm text-red-600 mt-1">{result.message}</p>
+                            <div class="flex items-start flex-wrap">
+                              <ExceptionTag message={result.message} />
+                              <p class="text-sm text-red-600">{result.message}</p>
                             </div>
                           </Show>
                           <Show when={result.success && result.message}>
-                            <p class="text-sm text-green-600 mt-1">{result.message}</p>
+                            <p class="text-sm text-green-600">{result.message}</p>
                           </Show>
-                        </div>
-                      </div>
-                      <Show when={result.order_id && result.order_id > 0}>
-                        <A
-                          href={`/orders/${result.order_id}`}
-                          class="ml-4 inline-flex items-center px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors"
-                        >
-                          查看单据
-                        </A>
-                      </Show>
-                    </div>
-                  </div>
-                )}
-              </For>
+                        </td>
+                        <td class="px-4 py-4 whitespace-nowrap text-right text-sm">
+                          <Show when={result.order_id > 0}>
+                            <A
+                              href={`/orders/${result.order_id}`}
+                              class="inline-flex items-center px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-md hover:bg-blue-100 transition-colors"
+                            >
+                              查看单据
+                            </A>
+                          </Show>
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
             </Show>
           </div>
         </div>

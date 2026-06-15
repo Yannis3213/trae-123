@@ -15,9 +15,12 @@ export interface ImportResult {
   batch_no: string;
   row_index: number;
   order_no: string;
-  order_id?: number;
+  order_id: number;
   success: boolean;
   message: string;
+  title: string;
+  sku: string;
+  quantity: number;
 }
 
 export interface BatchImportItem {

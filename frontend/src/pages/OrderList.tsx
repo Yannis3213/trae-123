@@ -10,6 +10,7 @@ import Pagination from '../components/Pagination';
 import EmptyState from '../components/EmptyState';
 import Button from '../components/Button';
 import Modal from '../components/Modal';
+import ExceptionTag from '../components/ExceptionTag';
 import { formatDate } from '../utils/format';
 import { canCreate } from '../utils/permissions';
 import type { UserRole } from '../types/auth';
@@ -578,30 +579,54 @@ const OrderList: Component<OrderListProps> = (props) => {
           <Show when={failedResults().length > 0}>
             <div>
               <h4 class="text-sm font-medium text-gray-900 mb-2">失败详情：</h4>
-              <div class="max-h-64 overflow-y-auto space-y-2">
-                <For each={failedResults()}>
-                  {(result) => {
-                    const order = orders().find(o => o.id === result.id);
-                    return (
-                      <div class="p-3 bg-red-50 border border-red-200 rounded-md">
-                        <div class="flex items-center justify-between">
-                          <span class="text-sm font-medium text-red-800">
-                            {order?.order_no || `ID: ${result.id}`}
-                          </span>
-                          <Show when={(result.order_id && result.order_id > 0) || order?.id}>
-                            <button
-                              onClick={() => navigate(`/orders/${result.order_id || order?.id}`)}
-                              class="text-xs text-blue-600 hover:text-blue-700 font-medium"
-                            >
-                              查看单据
-                            </button>
-                          </Show>
-                        </div>
-                        <p class="text-sm text-red-600 mt-1">{result.message}</p>
-                      </div>
-                    );
-                  }}
-                </For>
+              <div class="max-h-80 overflow-y-auto">
+                <table class="min-w-full divide-y divide-gray-200">
+                  <thead class="bg-gray-50 sticky top-0">
+                    <tr>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">单据ID</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">单据编号</th>
+                      <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">失败原因</th>
+                      <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody class="bg-white divide-y divide-gray-200">
+                    <For each={failedResults()}>
+                      {(result) => {
+                        const order = orders().find(o => o.id === result.id);
+                        const displayOrderId = result.order_id && result.order_id > 0 ? result.order_id : result.id;
+                        return (
+                          <tr class="bg-red-50">
+                            <td class="px-3 py-3 whitespace-nowrap text-sm text-gray-900 font-medium">
+                              {displayOrderId}
+                            </td>
+                            <td class="px-3 py-3 whitespace-nowrap">
+                              <A
+                                href={`/orders/${displayOrderId}`}
+                                class="text-blue-600 hover:text-blue-700 text-sm font-medium"
+                              >
+                                {order?.order_no || `#${displayOrderId}`}
+                              </A>
+                            </td>
+                            <td class="px-3 py-3">
+                              <div class="flex items-start flex-wrap gap-y-1">
+                                <ExceptionTag message={result.message} />
+                                <span class="text-sm text-red-600">{result.message}</span>
+                              </div>
+                            </td>
+                            <td class="px-3 py-3 whitespace-nowrap text-right text-sm">
+                              <A
+                                href={`/orders/${displayOrderId}`}
+                                class="inline-flex items-center px-2.5 py-1 text-xs font-medium text-blue-600 bg-blue-50 rounded hover:bg-blue-100 transition-colors"
+                              >
+                                查看单据
+                              </A>
+                            </td>
+                          </tr>
+                        );
+                      }}
+                    </For>
+                  </tbody>
+                </table>
               </div>
             </div>
           </Show>

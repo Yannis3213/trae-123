@@ -205,6 +205,21 @@ func seedOrders() {
 			DeadlineAt:     &futureDeadline,
 			SubmittedAt:    &now,
 		},
+		{
+			OrderNo:        "AO2024011500009",
+			Title:          "草稿-线下台账调整单",
+			Description:    "线下台账草稿，用于演示重复回填拦截",
+			SKU:            "SKU-009",
+			Quantity:       15,
+			Reason:         "台账调整",
+			SourceType:     "ledger",
+			BatchNo:        "BATCH-2024-009",
+			OfflineLedger:  "台账-2024-01-003",
+			Status:         config.StatusDraft,
+			CurrentHandler: "keeper",
+			CreatedBy:      "keeper",
+			Version:        1,
+		},
 	}
 
 	for i := range orders {
@@ -385,6 +400,16 @@ func seedProcessingRecords() {
 			OperatorRole: config.RoleWarehouseKeeper,
 			Remark:       "已补充材料，重新提交",
 			CreatedAt:    now,
+		},
+		{
+			OrderID:      9,
+			Action:       "create",
+			FromStatus:   "",
+			ToStatus:     config.StatusDraft,
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Remark:       "创建线下台账草稿单据",
+			CreatedAt:    past,
 		},
 	}
 
@@ -657,6 +682,51 @@ func seedAuditLogs() {
 			IP:           "192.168.1.100",
 			CreatedAt:    now,
 		},
+		{
+			OrderID:      9,
+			Action:       "创建单据",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "创建线下台账草稿单据（台账-2024-01-003）",
+			IP:           "192.168.1.100",
+			CreatedAt:    past,
+		},
+		{
+			OrderID:      3,
+			Action:       "重复导入被拦截",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "单据号: AO2024011500003，拦截原因: 材料异常：草稿单据号已存在，不允许重复回填，请使用原有草稿",
+			IP:           "192.168.1.100",
+			CreatedAt:    now,
+		},
+		{
+			OrderID:      1,
+			Action:       "重复导入被拦截",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "单据号: AO2024011500001，拦截原因: 状态异常：单据已进入审批流程，不允许覆盖，请联系管理员",
+			IP:           "192.168.1.100",
+			CreatedAt:    now,
+		},
+		{
+			OrderID:      9,
+			Action:       "重复导入被拦截",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "单据号: AO2024011500013，离线台账: 台账-2024-01-003，拦截原因: 材料异常：线下台账已存在草稿单据，不允许重复回填",
+			IP:           "192.168.1.100",
+			CreatedAt:    now,
+		},
+		{
+			OrderID:      1,
+			Action:       "重复导入被拦截",
+			Operator:     "keeper",
+			OperatorRole: config.RoleWarehouseKeeper,
+			Detail:       "单据号: AO2024011500014，离线台账: 台账-2024-01-001，拦截原因: 状态异常：线下台账已进入审批流程，覆盖请求已拦截",
+			IP:           "192.168.1.100",
+			CreatedAt:    now,
+		},
 	}
 
 	for _, auditLog := range logs {
@@ -860,6 +930,116 @@ func seedImportData() {
 	}
 
 	for _, importResult := range importResults {
+		result := database.DB.Create(&importResult)
+		if result.Error != nil {
+			log.Printf("Failed to create import result: %v", result.Error)
+		}
+	}
+
+	batches2 := []models.ImportBatch{
+		{
+			BatchNo:      "IMP20240115002",
+			FileName:     "导入失败示例批次_20240115.xlsx",
+			TotalCount:   5,
+			SuccessCount: 1,
+			FailCount:    4,
+			ImportedBy:   "keeper",
+			ImportedAt:   now,
+			Source:       "file_upload",
+		},
+	}
+
+	for _, batch := range batches2 {
+		result := database.DB.Create(&batch)
+		if result.Error != nil {
+			log.Printf("Failed to create import batch: %v", result.Error)
+		}
+	}
+
+	importResults2 := []models.ImportResult{
+		{
+			BatchNo:       "IMP20240115002",
+			RowIndex:      1,
+			OrderID:       9,
+			OrderNo:       "AO2024011500011",
+			Title:         "新单据-成功导入示例",
+			SKU:           "SKU-011",
+			Quantity:      25,
+			Reason:        "库存调整",
+			SourceType:    "inventory_check",
+			ItemBatchNo:   "BATCH-2024-011",
+			OfflineLedger: "台账-2024-01-011",
+			Description:   "这是一个成功导入的示例单据",
+			Success:       true,
+			Message:       "导入成功",
+		},
+		{
+			BatchNo:       "IMP20240115002",
+			RowIndex:      2,
+			OrderID:       3,
+			OrderNo:       "AO2024011500003",
+			Title:         "草稿重复-材料异常示例",
+			SKU:           "SKU-003",
+			Quantity:      30,
+			Reason:        "正常损耗",
+			SourceType:    "loss",
+			ItemBatchNo:   "BATCH-2024-003",
+			OfflineLedger: "",
+			Description:   "尝试重复导入已存在的草稿单据",
+			Success:       false,
+			Message:       "材料异常：草稿单据号已存在，不允许重复回填，请使用原有草稿",
+		},
+		{
+			BatchNo:       "IMP20240115002",
+			RowIndex:      3,
+			OrderID:       1,
+			OrderNo:       "AO2024011500001",
+			Title:         "非草稿重复-状态异常示例",
+			SKU:           "SKU-001",
+			Quantity:      60,
+			Reason:        "盘点差异",
+			SourceType:    "inventory_check",
+			ItemBatchNo:   "BATCH-2024-001",
+			OfflineLedger: "台账-2024-01-001",
+			Description:   "尝试覆盖已进入审批流程的单据",
+			Success:       false,
+			Message:       "状态异常：单据已进入审批流程，不允许覆盖，请联系管理员",
+		},
+		{
+			BatchNo:       "IMP20240115002",
+			RowIndex:      4,
+			OrderID:       9,
+			OrderNo:       "AO2024011500013",
+			Title:         "重复回填-材料异常示例",
+			SKU:           "SKU-013",
+			Quantity:      20,
+			Reason:        "台账调整",
+			SourceType:    "ledger",
+			ItemBatchNo:   "BATCH-2024-013",
+			OfflineLedger: "台账-2024-01-003",
+			Description:   "尝试使用已存在草稿的线下台账",
+			Success:       false,
+			Message:       "材料异常：线下台账已存在草稿单据，不允许重复回填",
+		},
+		{
+			BatchNo:       "IMP20240115002",
+			RowIndex:      5,
+			OrderID:       1,
+			OrderNo:       "AO2024011500014",
+			Title:         "覆盖请求-状态异常示例",
+			SKU:           "SKU-014",
+			Quantity:      35,
+			Reason:        "台账调整",
+			SourceType:    "ledger",
+			ItemBatchNo:   "BATCH-2024-014",
+			OfflineLedger: "台账-2024-01-001",
+			Description:   "尝试覆盖已进入审批的线下台账对应的单据",
+			Success:       false,
+			Message:       "状态异常：线下台账已进入审批流程，覆盖请求已拦截",
+		},
+	}
+
+	for _, importResult := range importResults2 {
 		result := database.DB.Create(&importResult)
 		if result.Error != nil {
 			log.Printf("Failed to create import result: %v", result.Error)

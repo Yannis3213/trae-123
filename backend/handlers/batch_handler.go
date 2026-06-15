@@ -213,10 +213,10 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 			results[i] = models.BatchProcessResult{
 				ID:      0,
 				Success: false,
-				Message: "状态异常：批次内存在重复单据号",
+				Message: "状态异常：批次内存在重复单据号，请修改后重试",
 			}
 
-			importResult := createImportResult(batchNo, i+1, item, 0, orderNo, false, "状态异常：批次内存在重复单据号")
+			importResult := createImportResult(batchNo, i+1, item, 0, orderNo, false, "状态异常：批次内存在重复单据号，请修改后重试")
 			tx.Create(&importResult)
 
 			auditLog := models.AuditLog{
@@ -224,7 +224,7 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 				Action:       "批量导入失败",
 				Operator:     username,
 				OperatorRole: role,
-				Detail:       "单据号: " + orderNo + "，失败原因: 批次内存在重复单据号",
+				Detail:       "单据号: " + orderNo + "，失败原因: 状态异常：批次内存在重复单据号，请修改后重试",
 				IP:           c.ClientIP(),
 				CreatedAt:    time.Now(),
 			}
@@ -234,63 +234,71 @@ func processBatchImport(c *gin.Context, fileName string, source string, items []
 		orderNoMap[orderNo] = true
 
 		var existingOrder models.AdjustmentOrder
-		existingResult := tx.Where("order_no = ?", orderNo).First(&existingOrder)
-		if existingResult.Error == nil {
-			if existingOrder.Status != config.StatusDraft {
-				batch.FailCount++
-				results[i] = models.BatchProcessResult{
-					ID:      existingOrder.ID,
-					Success: false,
-					Message: "状态异常：单据号已存在，状态冲突，不允许覆盖",
-				}
+		orderExists := tx.Where("order_no = ?", orderNo).First(&existingOrder).Error == nil
 
-				importResult := createImportResult(batchNo, i+1, item, existingOrder.ID, orderNo, false, "状态异常：单据号已存在，状态冲突，不允许覆盖")
-				tx.Create(&importResult)
-
-				auditLog := models.AuditLog{
-					OrderID:      existingOrder.ID,
-					Action:       "批量导入失败",
-					Operator:     username,
-					OperatorRole: role,
-					Detail:       "单据号: " + orderNo + "，失败原因: 单据号已存在，状态冲突，不允许覆盖",
-					IP:           c.ClientIP(),
-					CreatedAt:    time.Now(),
-				}
-				tx.Create(&auditLog)
-				continue
+		if orderExists {
+			var message string
+			var existingOrderID uint
+			if existingOrder.Status == config.StatusDraft {
+				message = "材料异常：草稿单据号已存在，不允许重复回填，请使用原有草稿"
+				existingOrderID = existingOrder.ID
+			} else {
+				message = "状态异常：单据已进入审批流程，不允许覆盖，请联系管理员"
+				existingOrderID = existingOrder.ID
 			}
+			batch.FailCount++
+			results[i] = models.BatchProcessResult{
+				ID:      existingOrderID,
+				Success: false,
+				Message: message,
+			}
+
+			importResult := createImportResult(batchNo, i+1, item, existingOrderID, orderNo, false, message)
+			tx.Create(&importResult)
+
+			auditLog := models.AuditLog{
+				OrderID:      existingOrderID,
+				Action:       "重复导入被拦截",
+				Operator:     username,
+				OperatorRole: role,
+				Detail:       "单据号: " + orderNo + "，拦截原因: " + message,
+				IP:           c.ClientIP(),
+				CreatedAt:    time.Now(),
+			}
+			tx.Create(&auditLog)
+			continue
 		}
 
 		if item.OfflineLedger != "" {
-			var ledgerCount int64
-			var existingOrderID uint
-			var existingOrder models.AdjustmentOrder
-			ledgerResult := tx.Model(&models.AdjustmentOrder{}).
-				Where("offline_ledger = ? AND status != ?", item.OfflineLedger, config.StatusArchived).
-				First(&existingOrder)
-			if ledgerResult.Error == nil {
-				existingOrderID = existingOrder.ID
-			}
-			tx.Model(&models.AdjustmentOrder{}).
-				Where("offline_ledger = ? AND status != ?", item.OfflineLedger, config.StatusArchived).
-				Count(&ledgerCount)
-			if ledgerCount > 0 {
+			var existingLedger models.AdjustmentOrder
+			ledgerExists := tx.Where("offline_ledger = ? AND status != ?", item.OfflineLedger, config.StatusArchived).First(&existingLedger).Error == nil
+
+			if ledgerExists && existingLedger.OrderNo != orderNo {
+				var message string
+				var existingOrderID uint
+				if existingLedger.Status == config.StatusDraft {
+					message = "材料异常：线下台账已存在草稿单据，不允许重复回填"
+					existingOrderID = existingLedger.ID
+				} else {
+					message = "状态异常：线下台账已进入审批流程，覆盖请求已拦截"
+					existingOrderID = existingLedger.ID
+				}
 				batch.FailCount++
 				results[i] = models.BatchProcessResult{
 					ID:      existingOrderID,
 					Success: false,
-					Message: "状态异常：线下台账已存在，线上线下冲突",
+					Message: message,
 				}
 
-				importResult := createImportResult(batchNo, i+1, item, existingOrderID, orderNo, false, "状态异常：线下台账已存在，线上线下冲突")
+				importResult := createImportResult(batchNo, i+1, item, existingOrderID, orderNo, false, message)
 				tx.Create(&importResult)
 
 				auditLog := models.AuditLog{
 					OrderID:      existingOrderID,
-					Action:       "批量导入失败",
+					Action:       "重复导入被拦截",
 					Operator:     username,
 					OperatorRole: role,
-					Detail:       "单据号: " + orderNo + "，失败原因: 线下台账已存在，线上线下冲突，离线台账 " + item.OfflineLedger,
+					Detail:       "单据号: " + orderNo + "，离线台账: " + item.OfflineLedger + "，拦截原因: " + message,
 					IP:           c.ClientIP(),
 					CreatedAt:    time.Now(),
 				}
@@ -522,10 +530,10 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 	if err := tx.First(&order, item.ID).Error; err != nil {
 		auditLog := models.AuditLog{
 			OrderID:      item.ID,
-			Action:       "批量" + action + "失败",
+			Action:       "批量操作失败：" + action,
 			Operator:     username,
 			OperatorRole: role,
-			Detail:       "失败原因: 订单不存在",
+			Detail:       "批量操作失败：资源不存在，订单不存在",
 			IP:           clientIP,
 			CreatedAt:    time.Now(),
 		}
@@ -536,15 +544,15 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 	if order.Version != item.Version {
 		auditLog := models.AuditLog{
 			OrderID:      order.ID,
-			Action:       "批量" + action + "失败",
+			Action:       "批量操作失败：" + action,
 			Operator:     username,
 			OperatorRole: role,
-			Detail:       "单据号: " + order.OrderNo + "，失败原因: 版本冲突",
+			Detail:       "批量操作失败：单据号 " + order.OrderNo + "，状态异常：版本冲突，单据已被他人修改",
 			IP:           clientIP,
 			CreatedAt:    time.Now(),
 		}
 		tx.Create(&auditLog)
-		return false, "版本冲突：版本不匹配，请刷新后重试"
+		return false, "状态异常：版本冲突，单据已被他人修改"
 	}
 
 	success := false
@@ -556,7 +564,7 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 		if order.Status != config.StatusDraft {
 			message = "状态异常：当前状态不允许提交"
 		} else if order.CreatedBy != username {
-			message = "权限异常：无权提交此订单"
+			message = "权限异常：当前角色无权执行该操作"
 		} else if order.Title == "" || order.SKU == "" || order.Reason == "" || order.SourceType == "" {
 			message = "材料异常：必填字段不完整（标题、SKU、原因、来源类型）"
 		} else {
@@ -603,7 +611,7 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 		if order.Status != config.StatusSubmitted && order.Status != config.StatusResubmitted && order.Status != config.StatusReviewing {
 			message = "状态异常：当前状态不允许核验"
 		} else if order.CurrentHandler != username {
-			message = "权限异常：您不是当前处理人，无权核验此订单"
+			message = "权限异常：您不是当前处理人，无权操作此单据"
 		} else {
 			var attachmentCount int64
 			tx.Model(&models.Attachment{}).Where("order_id = ?", order.ID).Count(&attachmentCount)
@@ -652,7 +660,7 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 		if order.Status != config.StatusRechecking {
 			message = "状态异常：当前状态不是复核中，无法复核"
 		} else if order.CurrentHandler != username {
-			message = "权限异常：您不是当前处理人，无权复核此订单"
+			message = "权限异常：您不是当前处理人，无权操作此单据"
 		} else {
 			var attachmentCount int64
 			tx.Model(&models.Attachment{}).Where("order_id = ?", order.ID).Count(&attachmentCount)
@@ -711,7 +719,7 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 		if !valid {
 			message = "状态异常：当前状态不允许退回"
 		} else if order.CurrentHandler != username {
-			message = "权限异常：您不是当前处理人，无权退回此订单"
+			message = "权限异常：您不是当前处理人，无权操作此单据"
 		} else if item.ReasonType == "" || item.Reason == "" {
 			message = "材料异常：退回原因类型和原因不能为空"
 		} else {
@@ -780,10 +788,10 @@ func processSingleBatchItem(tx *gorm.DB, item models.BatchProcessItem, action st
 	if !success && message != "" {
 		auditLog := models.AuditLog{
 			OrderID:      order.ID,
-			Action:       "批量" + action + "失败",
+			Action:       "批量操作失败：" + action,
 			Operator:     username,
 			OperatorRole: role,
-			Detail:       "单据号: " + order.OrderNo + "，失败原因: " + message,
+			Detail:       "批量操作失败：单据号 " + order.OrderNo + "，" + message,
 			IP:           clientIP,
 			CreatedAt:    now,
 		}

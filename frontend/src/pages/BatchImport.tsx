@@ -303,26 +303,102 @@ const BatchImport: Component = () => {
               </div>
 
               <Show when={file()}>
-                <div class="mt-4 p-4 bg-gray-50 rounded-lg flex items-center justify-between">
-                  <div class="flex items-center">
-                    <div class="h-10 w-10 bg-green-100 rounded-lg flex items-center justify-center">
-                      <svg class="h-5 w-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                <div class="mt-4 p-4 bg-gray-50 rounded-lg">
+                  <div class="flex items-center justify-between mb-4">
+                    <div class="flex items-center">
+                      <div class="h-10 w-10 bg-green-100 rounded-lg flex items-center justify-center">
+                        <svg class="h-5 w-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                      </div>
+                      <div class="ml-3">
+                        <p class="text-sm font-medium text-gray-900">{file()!.name}</p>
+                        <p class="text-xs text-gray-500">
+                          {(file()!.size / 1024).toFixed(2)} KB · 
+                          <span class="text-green-600 font-medium"> 共解析 {parsedCount()} 条数据</span>
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={resetForm}
+                      class="text-gray-400 hover:text-gray-600"
+                    >
+                      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                       </svg>
-                    </div>
-                    <div class="ml-3">
-                      <p class="text-sm font-medium text-gray-900">{file()!.name}</p>
-                      <p class="text-xs text-gray-500">{(file()!.size / 1024).toFixed(2)} KB · 解析到 {parsedCount()} 条数据</p>
-                    </div>
+                    </button>
                   </div>
-                  <button
-                    onClick={resetForm}
-                    class="text-gray-400 hover:text-gray-600"
-                  >
-                    <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
+
+                  <Show when={parsedItems().length > 0}>
+                    <div class="bg-white rounded-lg border border-gray-200 overflow-hidden">
+                      <div class="px-4 py-2 bg-gray-100 border-b border-gray-200">
+                        <h4 class="text-sm font-medium text-gray-700">数据预览</h4>
+                      </div>
+                      <div class="max-h-80 overflow-x-auto overflow-y-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                          <thead class="bg-gray-50 sticky top-0">
+                            <tr>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-12">序号</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">单据编号</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">标题</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">SKU</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">数量</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">来源类型</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">批次号</th>
+                              <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">线下台账</th>
+                            </tr>
+                          </thead>
+                          <tbody class="bg-white divide-y divide-gray-200">
+                            <For each={parsedItems()}>
+                              {(item, index) => (
+                                <tr class="hover:bg-gray-50">
+                                  <td class="px-3 py-2 whitespace-nowrap text-xs text-gray-500">
+                                    {index() + 1}
+                                  </td>
+                                  <td class="px-3 py-2 whitespace-nowrap text-sm">
+                                    <Show when={item.order_no} fallback={<span class="text-gray-400">-</span>}>
+                                      <span class="text-gray-900">{item.order_no}</span>
+                                    </Show>
+                                  </td>
+                                  <td class="px-3 py-2">
+                                    <p class="text-sm text-gray-900 max-w-xs truncate">{item.title}</p>
+                                  </td>
+                                  <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-600">
+                                    {item.sku}
+                                  </td>
+                                  <td class="px-3 py-2 whitespace-nowrap text-sm">
+                                    <span class={item.quantity > 0 ? 'text-green-600 font-medium' : item.quantity < 0 ? 'text-red-600 font-medium' : 'text-gray-900'}>
+                                      {item.quantity > 0 ? '+' : ''}{item.quantity}
+                                    </span>
+                                  </td>
+                                  <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-600">
+                                    {item.source_type || '-'}
+                                  </td>
+                                  <td class="px-3 py-2 whitespace-nowrap text-sm">
+                                    <Show when={item.batch_no} fallback={<span class="text-gray-400">-</span>}>
+                                      <span class="text-blue-600">{item.batch_no}</span>
+                                    </Show>
+                                  </td>
+                                  <td class="px-3 py-2 whitespace-nowrap text-sm">
+                                    <Show when={item.offline_ledger} fallback={<span class="text-gray-400">-</span>}>
+                                      <span class="text-gray-700">{item.offline_ledger}</span>
+                                    </Show>
+                                  </td>
+                                </tr>
+                              )}
+                            </For>
+                          </tbody>
+                        </table>
+                      </div>
+                      <Show when={parsedItems().length > 100}>
+                        <div class="px-4 py-2 bg-yellow-50 border-t border-yellow-200">
+                          <p class="text-xs text-yellow-700">
+                            ⚠️ 单次导入最多支持 100 条记录，当前有 {parsedItems().length} 条，超出部分将被忽略
+                          </p>
+                        </div>
+                      </Show>
+                    </div>
+                  </Show>
                 </div>
               </Show>
             </Show>
