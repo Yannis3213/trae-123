@@ -352,14 +352,19 @@ const auditStmt = db.prepare(`INSERT OR IGNORE INTO operation_logs (
 
 const auditLogs = [
   [3, 'unauthorized_access', 'nurse', 1, '导诊护士-王芳',
-    '越权访问被拒绝：尝试提交已流转至医生队列的签约服务单', '该订单不在您的处理队列中（重新提交状态已流转至医生队列）',
+    '越权访问被拒绝：尝试查看已流转至医生队列的签约服务单详情', '该订单不在您的处理队列中（重新提交状态已流转至医生队列）',
     null, null,
-    'queue_mismatch', '/api/orders/3/submit', '提交环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(2, 'hour').format('YYYY-MM-DD HH:mm:ss')],
+    'queue_mismatch', '/api/orders/3', '详情查看环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(1, 'hour').format('YYYY-MM-DD HH:mm:ss')],
 
   [3, 'unauthorized_access', 'nurse', 1, '导诊护士-王芳',
     '越权访问被拒绝：尝试更新医生已签收的服务计划证据', '该订单不在您的处理队列中（重新提交状态已流转至医生队列）',
     null, null,
-    'queue_mismatch', '/api/evidences/9', '证据更新环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(2, 'hour').add(5, 'minute').format('YYYY-MM-DD HH:mm:ss')],
+    'queue_mismatch', '/api/evidences/9', '证据更新环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(2, 'hour').format('YYYY-MM-DD HH:mm:ss')],
+
+  [3, 'unauthorized_access', 'nurse', 1, '导诊护士-王芳',
+    '越权访问被拒绝：尝试重新提交已流转至医生队列的签约服务单', '该订单不在您的处理队列中（重新提交状态已流转至医生队列）',
+    null, null,
+    'queue_mismatch', '/api/orders/3/submit', '提交环节', 'doctor', '全科医生-张伟', now.subtract(1, 'day').add(2, 'hour').add(5, 'minute').format('YYYY-MM-DD HH:mm:ss')],
 
   [7, 'unauthorized_access', 'doctor', 3, '全科医生-张伟',
     '越权访问被拒绝：尝试查看非本人负责的签约服务单详情', '该订单不属于您的负责范围（责任医生为刘敏）',

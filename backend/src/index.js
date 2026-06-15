@@ -160,20 +160,16 @@ function checkOrderDataPermission(user, order) {
     return { allowed: true };
   }
 
-  // 护士：可以访问待提交、已退回状态的所有订单（护士公共队列）
+  // 护士：仅可访问待提交、已退回状态（严格收敛到护士自有队列）
   if (user.role === 'nurse') {
-    const nurseStatuses = ['pending_submit', 'returned', 'resubmitted'];
+    const nurseStatuses = ['pending_submit', 'returned'];
     if (nurseStatuses.includes(order.status)) {
       return { allowed: true };
     }
-    // 已完成的也可以查看（历史记录）
-    if (order.status === 'completed') {
-      return { allowed: true };
-    }
-    return { allowed: false, reason: '该订单不在您的处理队列中' };
+    return { allowed: false, reason: '该订单不在您的处理队列中（已流转至医生/其他环节）' };
   }
 
-  // 医生：只能访问分配给自己的订单
+  // 医生：仅可访问分配给自己的订单（重新提交/医生处理中等由责任医生专属）
   if (user.role === 'doctor') {
     if (order.doctor_id === user.id) {
       return { allowed: true };
@@ -278,25 +274,31 @@ app.get('/api/orders', auth(), (c) => {
   const conditions = [];
   const params = [];
 
-  // 默认按角色队列过滤（scope=queue 时）
-  if (scope === 'queue' && QUEUE_MAP[user.role]) {
+  // 按角色数据权限统一过滤（无论 scope=queue 还是 all，都不能看到无权限的订单）
+  if (user.role === 'nurse') {
+    // 护士严格受限：仅待提交 + 已退回
+    const nurseStatuses = ['pending_submit', 'returned'];
+    conditions.push(`status IN (${nurseStatuses.map(() => '?').join(',')})`);
+    params.push(...nurseStatuses);
+  } else if (scope === 'queue' && QUEUE_MAP[user.role]) {
+    // 其他角色 queue 模式按队列映射过滤
     conditions.push(`status IN (${QUEUE_MAP[user.role].map(() => '?').join(',')})`);
     params.push(...QUEUE_MAP[user.role]);
   }
 
-  // 快捷筛选：待提交/已退回/重新提交
-  if (filter_type && ['pending_submit', 'returned', 'resubmitted'].includes(filter_type)) {
+  // 医生始终只看自己负责的签约单
+  if (user.role === 'doctor') {
+    conditions.push('doctor_id = ?');
+    params.push(user.id);
+  }
+
+  // 快捷筛选：待提交/已退回/重新提交（在角色权限范围内二次过滤）
+  if (filter_type) {
     conditions.push('status = ?');
     params.push(filter_type);
   } else if (status && scope === 'all') {
     conditions.push('status = ?');
     params.push(status);
-  }
-
-  // 医生额外过滤自己的签约单
-  if (user.role === 'doctor') {
-    conditions.push('doctor_id = ?');
-    params.push(user.id);
   }
 
   if (keyword) {
@@ -368,10 +370,20 @@ app.get('/api/orders/stats', auth(), (c) => {
   };
 
   let sql = 'SELECT status, is_overdue, has_evidence_conflict FROM sign_orders';
-  if (user.role === 'doctor') sql += ' WHERE doctor_id = ?';
-  const rows = user.role === 'doctor'
-    ? db.prepare(sql).all(user.id)
-    : db.prepare(sql).all();
+  const conds = [];
+  const params = [];
+
+  // 按角色数据权限过滤
+  if (user.role === 'nurse') {
+    conds.push("status IN ('pending_submit', 'returned')");
+  }
+  if (user.role === 'doctor') {
+    conds.push('doctor_id = ?');
+    params.push(user.id);
+  }
+  if (conds.length) sql += ' WHERE ' + conds.join(' AND ');
+
+  const rows = db.prepare(sql).all(...params);
 
   rows.forEach(r => {
     if (stats[r.status] !== undefined) stats[r.status]++;
