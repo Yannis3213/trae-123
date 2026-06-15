@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -237,11 +238,17 @@ func (h *DocHandler) Get(w http.ResponseWriter, r *http.Request) {
 		fieldDiffs = []*models.FieldDiff{}
 	}
 
+	receipts, _ := h.getReceipts(id)
+	if receipts == nil {
+		receipts = []*models.ActionReceipt{}
+	}
+
 	result := map[string]interface{}{
 		"document":    doc,
 		"evidences":   evidences,
 		"audit_logs":  auditLogs,
 		"field_diffs": fieldDiffs,
+		"receipts":    receipts,
 		"stats":       h.getCurrentStats(),
 	}
 
@@ -416,7 +423,7 @@ func (h *DocHandler) getDocByID(id int64) (*models.OfficialDocument, error) {
 	return doc, nil
 }
 
-func (h *DocHandler) buildActionResponse(docID int64, message string, oldStatus string) *models.ActionResponse {
+func (h *DocHandler) buildActionResponse(docID int64, message string, oldStatus string, receipt *models.ActionReceipt) *models.ActionResponse {
 	doc, _ := h.getDocByID(docID)
 	evidences, _ := h.getEvidences(docID)
 	auditLogs, _ := h.getAuditLogs(docID)
@@ -443,6 +450,7 @@ func (h *DocHandler) buildActionResponse(docID int64, message string, oldStatus 
 		Message:    message,
 		OldStatus:  oldStatus,
 		NewStatus:  newStatus,
+		Receipt:    receipt,
 		Document:   doc,
 		Evidences:  evidences,
 		AuditLogs:  auditLogs,
@@ -487,9 +495,10 @@ func (h *DocHandler) Accept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addAuditLog(id, "accept", currentStatus, "accepted", claims.UserID, claims.Name, claims.Role, "接单办理")
+	auditID := h.addAuditLog(id, "accept", currentStatus, "accepted", claims.UserID, claims.Name, claims.Role, "接单办理")
+	receipt := h.generateReceipt(id, "accept", currentStatus, "accepted", claims.UserID, claims.Name, claims.Role, "官文处理审核主管接单办理，状态由待接单变更为已接单", auditID)
 
-	resp := h.buildActionResponse(id, "接单成功", currentStatus)
+	resp := h.buildActionResponse(id, "接单成功", currentStatus, receipt)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -531,9 +540,10 @@ func (h *DocHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addAuditLog(id, "verify", currentStatus, "verified", claims.UserID, claims.Name, claims.Role, "复核通过，完成归档")
+	auditID := h.addAuditLog(id, "verify", currentStatus, "verified", claims.UserID, claims.Name, claims.Role, "复核通过，完成归档")
+	receipt := h.generateReceipt(id, "verify", currentStatus, "verified", claims.UserID, claims.Name, claims.Role, "知识产权代理所复核负责人验收通过，状态由已接单变更为验收通过", auditID)
 
-	resp := h.buildActionResponse(id, "验收通过", currentStatus)
+	resp := h.buildActionResponse(id, "验收通过", currentStatus, receipt)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -584,9 +594,10 @@ func (h *DocHandler) RequestCorrection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addAuditLog(id, "correction_request", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "发起补正："+req.Reason)
+	auditID := h.addAuditLog(id, "correction_request", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "发起补正："+req.Reason)
+	receipt := h.generateReceipt(id, "correction_request", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "官文处理登记员发起补正："+req.Reason, auditID)
 
-	resp := h.buildActionResponse(id, "补正已发起", currentStatus)
+	resp := h.buildActionResponse(id, "补正已发起", currentStatus, receipt)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -636,9 +647,10 @@ func (h *DocHandler) ReturnCorrection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addAuditLog(id, "return_correction", currentStatus, "pending", claims.UserID, claims.Name, claims.Role, "退回补正："+req.Reason)
+	auditID := h.addAuditLog(id, "return_correction", currentStatus, "pending", claims.UserID, claims.Name, claims.Role, "退回补正："+req.Reason)
+	receipt := h.generateReceipt(id, "return_correction", currentStatus, "pending", claims.UserID, claims.Name, claims.Role, "官文处理审核主管退回补正："+req.Reason, auditID)
 
-	resp := h.buildActionResponse(id, "已退回补正", currentStatus)
+	resp := h.buildActionResponse(id, "已退回补正", currentStatus, receipt)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -680,19 +692,98 @@ func (h *DocHandler) SubmitCorrection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addAuditLog(id, "correction_submit", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "提交补正材料")
+	auditID := h.addAuditLog(id, "correction_submit", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "提交补正材料")
+	receipt := h.generateReceipt(id, "correction_submit", currentStatus, currentStatus, claims.UserID, claims.Name, claims.Role, "官文处理登记员提交补正材料", auditID)
 
-	resp := h.buildActionResponse(id, "补正材料已提交", currentStatus)
+	resp := h.buildActionResponse(id, "补正材料已提交", currentStatus, receipt)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
 }
 
-func (h *DocHandler) addAuditLog(docID int64, action, oldStatus, newStatus string, userID int64, userName, userRole, remark string) {
-	database.DB.Exec(
+func (h *DocHandler) addAuditLog(docID int64, action, oldStatus, newStatus string, userID int64, userName, userRole, remark string) int64 {
+	result, err := database.DB.Exec(
 		"INSERT INTO audit_logs (doc_id, action, old_status, new_status, user_id, user_name, user_role, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 		docID, action, oldStatus, newStatus, userID, userName, userRole, remark,
 	)
+	if err != nil {
+		return 0
+	}
+	id, _ := result.LastInsertId()
+	return id
+}
+
+func (h *DocHandler) generateReceipt(docID int64, action, oldStatus, newStatus string, userID int64, userName, userRole, summary string, auditLogID int64) *models.ActionReceipt {
+	var docNo string
+	database.DB.QueryRow("SELECT doc_no FROM official_documents WHERE id = ?", docID).Scan(&docNo)
+
+	var count int
+	database.DB.QueryRow("SELECT COUNT(*) FROM action_receipts").Scan(&count)
+
+	actionCode := "ACT"
+	switch action {
+	case "accept":
+		actionCode = "JSD"
+	case "verify":
+		actionCode = "YSD"
+	case "correction_request":
+		actionCode = "BZD"
+	case "return_correction":
+		actionCode = "THD"
+	case "correction_submit":
+		actionCode = "TJD"
+	}
+
+	receiptNo := fmt.Sprintf("HZ-%s-%s-%04d", docNo, actionCode, count+1)
+
+	result, err := database.DB.Exec(
+		"INSERT INTO action_receipts (receipt_no, doc_id, action, old_status, new_status, handler_id, handler_name, handler_role, summary, audit_log_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		receiptNo, docID, action, oldStatus, newStatus, userID, userName, userRole, summary, auditLogID,
+	)
+	if err != nil {
+		return nil
+	}
+
+	id, _ := result.LastInsertId()
+
+	var createdAt time.Time
+	database.DB.QueryRow("SELECT created_at FROM action_receipts WHERE id = ?", id).Scan(&createdAt)
+
+	return &models.ActionReceipt{
+		ID:          id,
+		ReceiptNo:   receiptNo,
+		DocID:       docID,
+		Action:      action,
+		OldStatus:   oldStatus,
+		NewStatus:   newStatus,
+		HandlerID:   userID,
+		HandlerName: userName,
+		HandlerRole: userRole,
+		Summary:     summary,
+		AuditLogID:  auditLogID,
+		CreatedAt:   createdAt,
+	}
+}
+
+func (h *DocHandler) getReceipts(docID int64) ([]*models.ActionReceipt, error) {
+	rows, err := database.DB.Query(
+		"SELECT id, receipt_no, doc_id, action, old_status, new_status, handler_id, handler_name, handler_role, summary, audit_log_id, created_at FROM action_receipts WHERE doc_id = ? ORDER BY created_at DESC",
+		docID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var receipts []*models.ActionReceipt
+	for rows.Next() {
+		r := &models.ActionReceipt{}
+		if err := rows.Scan(&r.ID, &r.ReceiptNo, &r.DocID, &r.Action, &r.OldStatus, &r.NewStatus, &r.HandlerID, &r.HandlerName, &r.HandlerRole, &r.Summary, &r.AuditLogID, &r.CreatedAt); err != nil {
+			continue
+		}
+		receipts = append(receipts, r)
+	}
+	return receipts, nil
 }
 
 func (h *DocHandler) Stats(w http.ResponseWriter, r *http.Request) {

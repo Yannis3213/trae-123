@@ -124,11 +124,27 @@ type FieldDiff struct {
 	DetectedAt time.Time `json:"detected_at"`
 }
 
+type ActionReceipt struct {
+	ID          int64     `json:"id"`
+	ReceiptNo   string    `json:"receipt_no"`
+	DocID       int64     `json:"doc_id"`
+	Action      string    `json:"action"`
+	OldStatus   string    `json:"old_status"`
+	NewStatus   string    `json:"new_status"`
+	HandlerID   int64     `json:"handler_id"`
+	HandlerName string    `json:"handler_name"`
+	HandlerRole string    `json:"handler_role"`
+	Summary     string    `json:"summary"`
+	AuditLogID  int64     `json:"audit_log_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type ActionResponse struct {
 	Status     string              `json:"status"`
 	Message    string              `json:"message"`
 	OldStatus  string              `json:"old_status"`
 	NewStatus  string              `json:"new_status"`
+	Receipt    *ActionReceipt      `json:"receipt"`
 	Document   *OfficialDocument   `json:"document"`
 	Evidences  []*DocEvidence      `json:"evidences"`
 	AuditLogs  []*AuditLog         `json:"audit_logs"`

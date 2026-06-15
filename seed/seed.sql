@@ -137,3 +137,28 @@ INSERT OR IGNORE INTO field_diffs (id, doc_id, field, field_cn, old_value, new_v
 (8, 6, 'status', '状态', 'accepted', 'pending', 'return_correction', datetime('now', '-6 days')),
 (9, 6, 'correction_count', '补正次数', '1', '2', 'return_correction', datetime('now', '-6 days')),
 (10, 6, 'exception_reason', '异常原因', '第一次补正不完整', '权利要求书格式错误、说明书附图不清晰', 'return_correction', datetime('now', '-6 days'));
+
+-- 流转回执（与审计日志关联）
+INSERT OR IGNORE INTO action_receipts (id, receipt_no, doc_id, action, old_status, new_status, handler_id, handler_name, handler_role, summary, audit_log_id) VALUES
+-- GW-2024-0002 接单办理回执
+(1, 'HZ-GW-2024-0002-JSD-0001', 2, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '官文处理审核主管接单办理，状态由待接单变更为已接单', 3),
+-- GW-2024-0003 接单办理回执
+(2, 'HZ-GW-2024-0003-JSD-0002', 3, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '官文处理审核主管接单办理，状态由待接单变更为已接单', 5),
+-- GW-2024-0003 验收通过回执
+(3, 'HZ-GW-2024-0003-YSD-0003', 3, 'verify', 'accepted', 'verified', 3, '王复核', 'reviewer', '知识产权代理所复核负责人验收通过，状态由已接单变更为验收通过', 6),
+-- GW-2024-0004 发起补正回执
+(4, 'HZ-GW-2024-0004-BZD-0004', 4, 'correction_request', 'pending', 'pending', 1, '张登记', 'clerk', '官文处理登记员发起补正：缺少申请人身份证明文件', 8),
+-- GW-2024-0005 接单办理回执
+(5, 'HZ-GW-2024-0005-JSD-0005', 5, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '官文处理审核主管接单办理，状态由待接单变更为已接单', 10),
+-- GW-2024-0006 接单办理回执
+(6, 'HZ-GW-2024-0006-JSD-0006', 6, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '官文处理审核主管接单办理，状态由待接单变更为已接单', 12),
+-- GW-2024-0006 退回补正回执
+(7, 'HZ-GW-2024-0006-THD-0007', 6, 'return_correction', 'accepted', 'pending', 2, '李主管', 'supervisor', '官文处理审核主管退回补正：权利要求书格式错误', 13),
+-- GW-2024-0006 提交补正回执
+(8, 'HZ-GW-2024-0006-TJD-0008', 6, 'correction_submit', 'pending', 'pending', 1, '张登记', 'clerk', '官文处理登记员提交补正材料', 14),
+-- GW-2024-0007 接单办理回执
+(9, 'HZ-GW-2024-0007-JSD-0009', 7, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '官文处理审核主管接单办理，状态由待接单变更为已接单', 16),
+-- GW-2024-0008 接单办理回执
+(10, 'HZ-GW-2024-0008-JSD-0010', 8, 'accept', 'pending', 'accepted', 2, '李主管', 'supervisor', '官文处理审核主管接单办理，状态由待接单变更为已接单', 18),
+-- GW-2024-0008 验收通过回执
+(11, 'HZ-GW-2024-0008-YSD-0011', 8, 'verify', 'accepted', 'verified', 3, '王复核', 'reviewer', '知识产权代理所复核负责人验收通过，状态由已接单变更为验收通过', 19);

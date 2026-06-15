@@ -126,11 +126,29 @@ func createTables() error {
 			detected_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (doc_id) REFERENCES official_documents(id) ON DELETE CASCADE
 		)`,
+		`CREATE TABLE IF NOT EXISTS action_receipts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			receipt_no TEXT UNIQUE NOT NULL,
+			doc_id INTEGER NOT NULL,
+			action TEXT NOT NULL,
+			old_status TEXT NOT NULL,
+			new_status TEXT NOT NULL,
+			handler_id INTEGER NOT NULL,
+			handler_name TEXT NOT NULL,
+			handler_role TEXT NOT NULL,
+			summary TEXT NOT NULL,
+			audit_log_id INTEGER,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (doc_id) REFERENCES official_documents(id) ON DELETE CASCADE,
+			FOREIGN KEY (audit_log_id) REFERENCES audit_logs(id) ON DELETE SET NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_status ON official_documents(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_due_date ON official_documents(due_date)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_doc_id ON audit_logs(doc_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_evidence_doc_id ON doc_evidences(doc_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_field_diffs_doc_id ON field_diffs(doc_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_receipts_doc_id ON action_receipts(doc_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_receipts_receipt_no ON action_receipts(receipt_no)`,
 	}
 
 	for _, stmt := range statements {

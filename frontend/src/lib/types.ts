@@ -94,11 +94,27 @@ export interface FieldDiff {
   detected_at: string;
 }
 
+export interface ActionReceipt {
+  id: number;
+  receipt_no: string;
+  doc_id: number;
+  action: string;
+  old_status: string;
+  new_status: string;
+  handler_id: number;
+  handler_name: string;
+  handler_role: string;
+  summary: string;
+  audit_log_id: number;
+  created_at: string;
+}
+
 export interface ActionResponse {
   status: string;
   message: string;
   old_status: DocStatus;
   new_status: DocStatus;
+  receipt: ActionReceipt | null;
   document: OfficialDocument;
   evidences: DocEvidence[];
   audit_logs: AuditLog[];
@@ -114,9 +130,11 @@ export interface DocStateChangedDetail {
   evidences: DocEvidence[];
   audit_logs: AuditLog[];
   field_diffs: FieldDiff[];
+  receipts: ActionReceipt[];
   stats: DocStats;
   old_status: DocStatus;
   new_status: DocStatus;
+  receipt: ActionReceipt | null;
 }
 
 export interface DocStats {
@@ -137,6 +155,7 @@ export interface DocDetailResponse {
   evidences: DocEvidence[];
   audit_logs: AuditLog[];
   field_diffs: FieldDiff[];
+  receipts: ActionReceipt[];
   stats: DocStats;
 }
 

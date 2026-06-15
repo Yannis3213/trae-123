@@ -6,6 +6,7 @@ import type {
   DocEvidence,
   AuditLog,
   FieldDiff,
+  ActionReceipt,
   DocStatus,
   UserRole,
   ActionType,
@@ -24,6 +25,7 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
   const [evidences, setEvidences] = useState<DocEvidence[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [fieldDiffs, setFieldDiffs] = useState<FieldDiff[]>([]);
+  const [receipts, setReceipts] = useState<ActionReceipt[]>([]);
   const [loading, setLoading] = useState(false);
   const [correctionReason, setCorrectionReason] = useState('');
   const [showCorrectionModal, setShowCorrectionModal] = useState(false);
@@ -37,6 +39,7 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
       setEvidences(result.evidences || []);
       setAuditLogs(result.audit_logs || []);
       setFieldDiffs(result.field_diffs || []);
+      setReceipts(result.receipts || []);
     } catch (err) {
       console.error('Failed to load doc:', err);
     } finally {
@@ -61,22 +64,31 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
         evidences: result.evidences || [],
         audit_logs: result.audit_logs || [],
         field_diffs: result.field_diffs || [],
+        receipts: result.receipts || [],
         stats: result.stats,
         old_status: result.old_status,
         new_status: result.new_status,
+        receipt: result.receipt,
       },
     });
     window.dispatchEvent(updateEvent);
+  };
+
+  const applyActionResult = (result: ActionResponse) => {
+    setDoc(result.document);
+    setEvidences(result.evidences || []);
+    setAuditLogs(result.audit_logs || []);
+    setFieldDiffs(result.field_diffs || []);
+    if (result.receipt) {
+      setReceipts((prev) => [result.receipt!, ...prev]);
+    }
   };
 
   const handleAccept = async () => {
     if (!doc) return;
     try {
       const result = await api.acceptDoc(doc.id);
-      setDoc(result.document);
-      setEvidences(result.evidences || []);
-      setAuditLogs(result.audit_logs || []);
-      setFieldDiffs(result.field_diffs || []);
+      applyActionResult(result);
       dispatchStateChange('accept', result);
     } catch (err: any) {
       alert(err.message || '操作失败');
@@ -87,10 +99,7 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
     if (!doc) return;
     try {
       const result = await api.verifyDoc(doc.id);
-      setDoc(result.document);
-      setEvidences(result.evidences || []);
-      setAuditLogs(result.audit_logs || []);
-      setFieldDiffs(result.field_diffs || []);
+      applyActionResult(result);
       dispatchStateChange('verify', result);
     } catch (err: any) {
       alert(err.message || '操作失败');
@@ -122,10 +131,7 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
         actionType = 'return_correction';
       }
       setShowCorrectionModal(false);
-      setDoc(result.document);
-      setEvidences(result.evidences || []);
-      setAuditLogs(result.audit_logs || []);
-      setFieldDiffs(result.field_diffs || []);
+      applyActionResult(result);
       dispatchStateChange(actionType, result);
     } catch (err: any) {
       alert(err.message || '操作失败');
@@ -136,10 +142,7 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
     if (!doc) return;
     try {
       const result = await api.submitCorrection(doc.id);
-      setDoc(result.document);
-      setEvidences(result.evidences || []);
-      setAuditLogs(result.audit_logs || []);
-      setFieldDiffs(result.field_diffs || []);
+      applyActionResult(result);
       dispatchStateChange('correction_submit', result);
     } catch (err: any) {
       alert(err.message || '操作失败');
@@ -459,12 +462,41 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
           </div>
 
           <div className="mt-4 pt-3 border-t border-gray-100">
+            <p className="text-xs text-gray-400 mb-2">流转回执</p>
+            {receipts.length === 0 ? (
+              <p className="text-sm text-gray-400">暂无回执记录</p>
+            ) : (
+              <div className="space-y-2 max-h-40 overflow-y-auto">
+                {receipts.map((r) => (
+                  <div key={r.id} className="bg-blue-50 border border-blue-100 rounded-lg p-2.5">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-mono text-blue-700 font-medium">{r.receipt_no}</span>
+                      <span className="text-xs text-gray-400">{formatDate(r.created_at)}</span>
+                    </div>
+                    <p className="text-xs text-gray-700">{r.summary}</p>
+                    <div className="flex items-center gap-2 mt-1 text-xs text-gray-500">
+                      <span>{r.handler_name} ({getRoleText(r.handler_role)})</span>
+                      {(STATUS_MAP[r.old_status as DocStatus] || r.old_status) && (STATUS_MAP[r.new_status as DocStatus] || r.new_status) && (
+                        <span className="text-gray-400">
+                          {STATUS_MAP[r.old_status as DocStatus] || r.old_status} → {STATUS_MAP[r.new_status as DocStatus] || r.new_status}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-gray-100">
             <p className="text-xs text-gray-400 mb-2">操作审计轨迹</p>
             {auditLogs.length === 0 ? (
               <p className="text-sm text-gray-400">暂无操作记录</p>
             ) : (
               <div className="space-y-2 max-h-80 overflow-y-auto">
-                {auditLogs.map((log) => (
+                {auditLogs.map((log) => {
+                  const linkedReceipt = receipts.find((r) => r.audit_log_id === log.id);
+                  return (
                   <div key={log.id} className="relative pl-4 pb-2 border-l-2 border-gray-200 last:pb-0">
                     <div className="absolute -left-1.5 top-0 w-3 h-3 rounded-full bg-blue-500 border-2 border-white"></div>
                     <div className="text-xs">
@@ -485,9 +517,15 @@ export default function DocDetail({ docId, userRole, userId }: DocDetailProps) {
                           {log.remark}
                         </p>
                       )}
+                      {linkedReceipt && (
+                        <p className="text-blue-600 mt-1 text-xs font-mono">
+                          📋 回执: {linkedReceipt.receipt_no}
+                        </p>
+                      )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
