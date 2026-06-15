@@ -1,0 +1,971 @@
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from datetime import datetime, timedelta
+from typing import List, Optional
+import uuid
+import pandas as pd
+import io
+
+from database import get_db, engine
+from models import Base, User, TransferApplication, ProcessingRecord, AuditNote, ExceptionRecord, ImportBatch
+from auth import create_access_token, verify_password, get_current_user, RoleRequired
+from schemas import (
+    UserLogin, Token, UserInfo,
+    TransferApplicationCreate, TransferApplicationUpdate, TransferApplicationResponse,
+    TransferApplicationListResponse,
+    TransferDocSubmit, MaterialCorrectionSubmit, CompletionWritebackSubmit,
+    AssignmentRequest, BatchOperationItem, BatchOperationResponse, BatchOperationResponseItem,
+    ImportItem, ProcessingRecordResponse, AuditNoteCreate, AuditNoteResponse,
+    ExceptionRecordResponse, StatisticsResponse
+)
+from validators import ApplicationValidator
+
+Base.metadata.create_all(bind=engine)
+
+FRONTEND_PORT = 3010
+BACKEND_PORT = 8010
+
+app = FastAPI(title="二手车交易平台-批量导入后校验过户申请系统", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[f"http://localhost:{FRONTEND_PORT}", f"http://127.0.0.1:{FRONTEND_PORT}"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def record_operation(
+    db: Session,
+    application_id: int,
+    current_user: User,
+    action: str,
+    module: str = None,
+    from_status: str = None,
+    to_status: str = None,
+    old_handler: str = None,
+    new_handler: str = None,
+    version_before: int = None,
+    version_after: int = None,
+    remark: str = None
+) -> ProcessingRecord:
+    record = ProcessingRecord(
+        application_id=application_id,
+        operator_id=current_user.id,
+        operator_name=current_user.full_name or current_user.username,
+        operator_role=current_user.role,
+        action=action,
+        module=module,
+        from_status=from_status,
+        to_status=to_status,
+        old_handler=old_handler,
+        new_handler=new_handler,
+        version_before=version_before,
+        version_after=version_after,
+        remark=remark
+    )
+    db.add(record)
+    return record
+
+
+def record_exception(
+    db: Session,
+    application_id: int,
+    exception_type: str,
+    message: str,
+    exception_code: str = None,
+    detail: str = None,
+    batch_no: str = None
+) -> ExceptionRecord:
+    exc = ExceptionRecord(
+        application_id=application_id,
+        exception_type=exception_type,
+        exception_code=exception_code,
+        message=message,
+        detail=detail,
+        batch_no=batch_no
+    )
+    db.add(exc)
+    return exc
+
+
+@app.post("/api/auth/login", response_model=Token)
+def login(login_data: UserLogin, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.username == login_data.username).first()
+    if not user or not verify_password(login_data.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户名或密码错误"
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户已被禁用"
+        )
+    access_token = create_access_token(data={"sub": user.username, "role": user.role})
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
+@app.get("/api/auth/me", response_model=UserInfo)
+def get_me(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
+@app.get("/api/applications", response_model=TransferApplicationListResponse)
+def list_applications(
+    status: Optional[str] = None,
+    handler: Optional[str] = None,
+    overdue: Optional[bool] = None,
+    missing_docs: Optional[bool] = None,
+    search: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(TransferApplication)
+
+    if status:
+        query = query.filter(TransferApplication.status == status)
+    if handler:
+        query = query.filter(TransferApplication.current_handler == handler)
+    if overdue is not None:
+        query = query.filter(TransferApplication.is_overdue == overdue)
+    if missing_docs:
+        query = query.filter(
+            (TransferApplication.has_transfer_documents == False) |
+            (TransferApplication.has_material_correction == False) |
+            (TransferApplication.has_completion_writeback == False)
+        )
+    if search:
+        query = query.filter(
+            (TransferApplication.application_no.contains(search)) |
+            (TransferApplication.car_plate.contains(search)) |
+            (TransferApplication.car_vin.contains(search)) |
+            (TransferApplication.seller_name.contains(search)) |
+            (TransferApplication.buyer_name.contains(search))
+        )
+
+    total = query.count()
+    items = query.order_by(TransferApplication.created_at.desc()).offset(skip).limit(limit).all()
+
+    for item in items:
+        if ApplicationValidator.check_overdue(item) and not item.is_overdue:
+            item.is_overdue = True
+    db.commit()
+
+    return {"total": total, "items": items}
+
+
+@app.get("/api/applications/{application_id}", response_model=TransferApplicationResponse)
+def get_application(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    application = db.query(TransferApplication).filter(TransferApplication.id == application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    if ApplicationValidator.check_overdue(application) and not application.is_overdue:
+        application.is_overdue = True
+        db.commit()
+        db.refresh(application)
+
+    return application
+
+
+@app.post("/api/applications", response_model=TransferApplicationResponse)
+def create_application(
+    data: TransferApplicationCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "车源顾问"]))
+):
+    existing = db.query(TransferApplication).filter(
+        TransferApplication.application_no == data.application_no
+    ).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"过户申请编号 {data.application_no} 已存在，禁止重复回填"
+        )
+
+    application = TransferApplication(**data.model_dump())
+    application.status = "待派发"
+    application.version = 1
+    db.add(application)
+    db.flush()
+
+    record_operation(
+        db, application.id, current_user,
+        action="创建申请",
+        from_status=None,
+        to_status="待派发",
+        version_before=None,
+        version_after=1,
+        remark="创建过户申请"
+    )
+    db.commit()
+    db.refresh(application)
+    return application
+
+
+@app.post("/api/applications/{application_id}/assign")
+def assign_application(
+    application_id: int,
+    data: AssignmentRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "门店经理"]))
+):
+    application = db.query(TransferApplication).filter(TransferApplication.id == application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    ApplicationValidator.validate_version(application, data.version)
+    ApplicationValidator.validate_status(application, ["待派发", "处理中"], "派发任务")
+
+    handler = db.query(User).filter(User.username == data.handler_username).first()
+    if not handler:
+        raise HTTPException(status_code=404, detail="处理人不存在")
+
+    old_handler = application.current_handler
+    old_status = application.status
+
+    application.current_handler = handler.username
+    application.current_handler_role = handler.role
+    application.status = "处理中"
+    application.version += 1
+    application.updated_by = current_user.username
+
+    record_operation(
+        db, application.id, current_user,
+        action="派发任务",
+        from_status=old_status,
+        to_status="处理中",
+        old_handler=old_handler,
+        new_handler=handler.username,
+        version_before=data.version,
+        version_after=application.version,
+        remark=f"派发给 {handler.full_name or handler.username} ({handler.role})"
+    )
+    db.commit()
+
+    return {"message": "派发成功", "application_id": application.id, "new_version": application.version}
+
+
+@app.post("/api/modules/transfer-documents")
+def submit_transfer_documents(
+    data: TransferDocSubmit,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "车源顾问"]))
+):
+    application = db.query(TransferApplication).filter(
+        TransferApplication.id == data.application_id
+    ).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    ApplicationValidator.validate_version(application, data.version)
+    ApplicationValidator.validate_status(application, ["处理中"], "提交过户资料")
+    ApplicationValidator.validate_handler(application, current_user)
+    ApplicationValidator.validate_evidence(data.evidence, "过户资料")
+    ApplicationValidator.validate_duplicate_operation(
+        db, application.id, current_user.id, "提交过户资料", "过户资料"
+    )
+
+    ApplicationValidator.validate_transfer_flow(application, "过户资料", current_user)
+
+    old_status = application.status
+    old_version = application.version
+
+    application.has_transfer_documents = True
+    application.transfer_docs_evidence = data.evidence
+    application.version += 1
+    application.updated_by = current_user.username
+    application.exception_reason = None
+
+    record_operation(
+        db, application.id, current_user,
+        action="提交过户资料",
+        module="过户资料",
+        from_status=old_status,
+        to_status=old_status,
+        version_before=old_version,
+        version_after=application.version,
+        remark=f"证据编号: {data.evidence}" + (f", 备注: {data.remark}" if data.remark else "")
+    )
+
+    db.commit()
+
+    return {
+        "message": "过户资料提交成功",
+        "application_id": application.id,
+        "new_version": application.version,
+        "has_transfer_documents": True
+    }
+
+
+@app.post("/api/modules/material-correction")
+def submit_material_correction(
+    data: MaterialCorrectionSubmit,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "评估师"]))
+):
+    application = db.query(TransferApplication).filter(
+        TransferApplication.id == data.application_id
+    ).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    ApplicationValidator.validate_version(application, data.version)
+    ApplicationValidator.validate_status(application, ["处理中"], "提交材料补正")
+    ApplicationValidator.validate_handler(application, current_user)
+    ApplicationValidator.validate_evidence(data.evidence, "材料补正")
+    ApplicationValidator.validate_duplicate_operation(
+        db, application.id, current_user.id, "提交材料补正", "材料补正"
+    )
+
+    ApplicationValidator.validate_transfer_flow(application, "材料补正", current_user)
+
+    old_status = application.status
+    old_version = application.version
+
+    application.has_material_correction = True
+    application.correction_evidence = data.evidence
+    application.version += 1
+    application.updated_by = current_user.username
+    application.exception_reason = None
+
+    record_operation(
+        db, application.id, current_user,
+        action="提交材料补正",
+        module="材料补正",
+        from_status=old_status,
+        to_status=old_status,
+        version_before=old_version,
+        version_after=application.version,
+        remark=f"补正内容: {data.correction_content}, 证据: {data.evidence}" +
+               (f", 备注: {data.remark}" if data.remark else "")
+    )
+
+    db.commit()
+
+    return {
+        "message": "材料补正提交成功",
+        "application_id": application.id,
+        "new_version": application.version,
+        "has_material_correction": True
+    }
+
+
+@app.post("/api/modules/completion-writeback")
+def submit_completion_writeback(
+    data: CompletionWritebackSubmit,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "门店经理"]))
+):
+    application = db.query(TransferApplication).filter(
+        TransferApplication.id == data.application_id
+    ).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    ApplicationValidator.validate_version(application, data.version)
+    ApplicationValidator.validate_status(application, ["处理中"], "办结回写")
+    ApplicationValidator.validate_handler(application, current_user)
+    ApplicationValidator.validate_evidence(data.evidence, "办结回写")
+    ApplicationValidator.validate_duplicate_operation(
+        db, application.id, current_user.id, "办结回写", "办结回写"
+    )
+
+    ApplicationValidator.validate_transfer_flow(application, "办结回写", current_user)
+
+    ApplicationValidator.validate_completion_requirements(application)
+
+    queue_check = ApplicationValidator.validate_queue_refresh(application)
+    if queue_check["has_issues"]:
+        for issue in queue_check["issues"]:
+            record_exception(
+                db, application.id,
+                exception_type="办结回写校验失败",
+                exception_code="ERR_COMPLETE_001",
+                message=issue
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"办结回写缺记录，不能放行: {'; '.join(queue_check['issues'])}"
+        )
+
+    old_status = application.status
+    old_version = application.version
+
+    application.has_completion_writeback = True
+    application.completion_evidence = data.evidence
+    application.status = "已关闭"
+    application.version += 1
+    application.updated_by = current_user.username
+    application.exception_reason = None
+
+    record_operation(
+        db, application.id, current_user,
+        action="办结回写",
+        module="办结回写",
+        from_status=old_status,
+        to_status="已关闭",
+        version_before=old_version,
+        version_after=application.version,
+        remark=f"过户证书编号: {data.transfer_certificate_no}, 证据: {data.evidence}" +
+               (f", 备注: {data.remark}" if data.remark else "")
+    )
+
+    db.commit()
+
+    return {
+        "message": "办结回写成功，申请已关闭",
+        "application_id": application.id,
+        "new_version": application.version,
+        "new_status": "已关闭",
+        "has_completion_writeback": True
+    }
+
+
+@app.post("/api/applications/{application_id}/return")
+def return_application(
+    application_id: int,
+    data: TransferApplicationUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "评估师", "门店经理"]))
+):
+    application = db.query(TransferApplication).filter(TransferApplication.id == application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    if not data.version:
+        raise HTTPException(status_code=400, detail="必须提供当前版本号")
+
+    ApplicationValidator.validate_version(application, data.version)
+    ApplicationValidator.validate_status(application, ["处理中"], "退回补正")
+
+    old_status = application.status
+    old_version = application.version
+
+    application.exception_reason = data.exception_reason or "退回补正"
+    application.version += 1
+    application.updated_by = current_user.username
+
+    if data.has_transfer_documents == False:
+        application.has_transfer_documents = False
+    if data.has_material_correction == False:
+        application.has_material_correction = False
+
+    record_operation(
+        db, application.id, current_user,
+        action="退回补正",
+        from_status=old_status,
+        to_status=old_status,
+        version_before=old_version,
+        version_after=application.version,
+        remark=f"退回原因: {data.exception_reason or '状态冲突，需重新处理'}"
+    )
+
+    record_exception(
+        db, application.id,
+        exception_type="退回补正",
+        exception_code="ERR_RETURN_001",
+        message=data.exception_reason or "状态冲突，需重新处理"
+    )
+
+    db.commit()
+
+    return {
+        "message": "已退回补正",
+        "application_id": application.id,
+        "new_version": application.version
+    }
+
+
+@app.get("/api/applications/{application_id}/records", response_model=List[ProcessingRecordResponse])
+def get_processing_records(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    application = db.query(TransferApplication).filter(TransferApplication.id == application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    records = db.query(ProcessingRecord).filter(
+        ProcessingRecord.application_id == application_id
+    ).order_by(ProcessingRecord.created_at.desc()).all()
+
+    return records
+
+
+@app.post("/api/audit-notes", response_model=AuditNoteResponse)
+def create_audit_note(
+    data: AuditNoteCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    application = db.query(TransferApplication).filter(
+        TransferApplication.id == data.application_id
+    ).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="过户申请不存在")
+
+    note = AuditNote(
+        application_id=data.application_id,
+        operator_id=current_user.id,
+        operator_name=current_user.full_name or current_user.username,
+        note_type=data.note_type,
+        content=data.content
+    )
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    return note
+
+
+@app.get("/api/applications/{application_id}/audit-notes", response_model=List[AuditNoteResponse])
+def get_audit_notes(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    notes = db.query(AuditNote).filter(
+        AuditNote.application_id == application_id
+    ).order_by(AuditNote.created_at.desc()).all()
+    return notes
+
+
+@app.get("/api/applications/{application_id}/exceptions", response_model=List[ExceptionRecordResponse])
+def get_exception_records(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    exceptions = db.query(ExceptionRecord).filter(
+        ExceptionRecord.application_id == application_id
+    ).order_by(ExceptionRecord.created_at.desc()).all()
+    return exceptions
+
+
+@app.get("/api/statistics", response_model=StatisticsResponse)
+def get_statistics(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    total = db.query(TransferApplication).count()
+    pending = db.query(TransferApplication).filter(TransferApplication.status == "待派发").count()
+    processing = db.query(TransferApplication).filter(TransferApplication.status == "处理中").count()
+    closed = db.query(TransferApplication).filter(TransferApplication.status == "已关闭").count()
+    overdue = db.query(TransferApplication).filter(TransferApplication.is_overdue == True).count()
+    missing_docs = db.query(TransferApplication).filter(TransferApplication.has_transfer_documents == False).count()
+    missing_correction = db.query(TransferApplication).filter(TransferApplication.has_material_correction == False).count()
+    missing_completion = db.query(TransferApplication).filter(TransferApplication.has_completion_writeback == False).count()
+
+    return {
+        "total": total,
+        "pending": pending,
+        "processing": processing,
+        "closed": closed,
+        "overdue": overdue,
+        "missing_docs": missing_docs,
+        "missing_correction": missing_correction,
+        "missing_completion": missing_completion
+    }
+
+
+@app.post("/api/batch/import", response_model=BatchOperationResponse)
+async def batch_import(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "车源顾问"]))
+):
+    if not file.filename.endswith(('.xlsx', '.xls', '.csv')):
+        raise HTTPException(status_code=400, detail="仅支持 Excel 或 CSV 文件")
+
+    batch_no = f"BATCH{datetime.now().strftime('%Y%m%d%H%M%S')}"
+
+    content = await file.read()
+
+    try:
+        if file.filename.endswith('.csv'):
+            df = pd.read_csv(io.BytesIO(content))
+        else:
+            df = pd.read_excel(io.BytesIO(content))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"文件解析失败: {str(e)}")
+
+    required_columns = ['申请编号']
+    for col in required_columns:
+        if col not in df.columns:
+            raise HTTPException(status_code=400, detail=f"缺少必填列: {col}")
+
+    batch = ImportBatch(
+        batch_no=batch_no,
+        file_name=file.filename,
+        import_source="批量导入",
+        total_count=len(df),
+        imported_by=current_user.username
+    )
+    db.add(batch)
+    db.flush()
+
+    results = []
+    success_count = 0
+    fail_count = 0
+
+    column_mapping = {
+        '申请编号': 'application_no',
+        '车架号': 'car_vin',
+        '车牌号': 'car_plate',
+        '车辆型号': 'car_model',
+        '卖方姓名': 'seller_name',
+        '卖方身份证': 'seller_id_card',
+        '买方姓名': 'buyer_name',
+        '买方身份证': 'buyer_id_card',
+        '交易金额': 'transaction_amount',
+        '离线台账编号': 'offline_ledger_no'
+    }
+
+    for idx, row in df.iterrows():
+        try:
+            app_data = {}
+            for excel_col, model_col in column_mapping.items():
+                if excel_col in df.columns and pd.notna(row[excel_col]):
+                    app_data[model_col] = str(row[excel_col]) if not isinstance(row[excel_col], (int, float)) else row[excel_col]
+
+            if 'application_no' not in app_data or not app_data['application_no']:
+                fail_count += 1
+                results.append(BatchOperationResponseItem(
+                    application_id=0,
+                    application_no=None,
+                    success=False,
+                    message=f"第{idx+2}行: 缺少申请编号",
+                    detail={"row": idx + 2}
+                ))
+                continue
+
+            existing = db.query(TransferApplication).filter(
+                TransferApplication.application_no == app_data['application_no']
+            ).first()
+
+            if existing:
+                if existing.import_batch_no:
+                    fail_count += 1
+                    record_exception(
+                        db, existing.id,
+                        exception_type="重复导入",
+                        exception_code="ERR_DUP_001",
+                        message=f"申请编号 {app_data['application_no']} 已存在，禁止重复回填",
+                        batch_no=batch_no
+                    )
+                    results.append(BatchOperationResponseItem(
+                        application_id=existing.id,
+                        application_no=app_data['application_no'],
+                        success=False,
+                        message=f"申请编号 {app_data['application_no']} 已存在，禁止重复回填",
+                        detail={"row": idx + 2, "conflict": "duplicate"}
+                    ))
+                    continue
+
+                ApplicationValidator.validate_online_offline_consistency(existing, app_data)
+
+            application = TransferApplication(**app_data)
+            application.import_batch_no = batch_no
+            application.import_source = "批量导入"
+            application.status = "待派发"
+            application.version = 1
+            db.add(application)
+            db.flush()
+
+            record_operation(
+                db, application.id, current_user,
+                action="批量导入",
+                from_status=None,
+                to_status="待派发",
+                version_before=None,
+                version_after=1,
+                remark=f"从批次 {batch_no} 导入，行号: {idx+2}"
+            )
+
+            success_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=application.id,
+                application_no=app_data['application_no'],
+                success=True,
+                message="导入成功",
+                detail={"row": idx + 2}
+            ))
+
+        except HTTPException as e:
+            fail_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=0,
+                application_no=app_data.get('application_no'),
+                success=False,
+                message=e.detail,
+                detail={"row": idx + 2, "error_code": e.status_code}
+            ))
+        except Exception as e:
+            fail_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=0,
+                application_no=app_data.get('application_no'),
+                success=False,
+                message=f"第{idx+2}行: 导入失败 - {str(e)}",
+                detail={"row": idx + 2}
+            ))
+
+    batch.success_count = success_count
+    batch.fail_count = fail_count
+    db.commit()
+
+    return BatchOperationResponse(
+        batch_no=batch_no,
+        total=len(results),
+        success_count=success_count,
+        fail_count=fail_count,
+        results=results
+    )
+
+
+@app.post("/api/batch/transfer-documents", response_model=BatchOperationResponse)
+def batch_submit_transfer_documents(
+    items: List[BatchOperationItem],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "车源顾问"]))
+):
+    batch_no = f"BATCH_DOC{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    results = []
+    success_count = 0
+    fail_count = 0
+
+    for item in items:
+        try:
+            application = db.query(TransferApplication).filter(
+                TransferApplication.id == item.application_id
+            ).first()
+
+            if not application:
+                fail_count += 1
+                results.append(BatchOperationResponseItem(
+                    application_id=item.application_id,
+                    success=False,
+                    message="过户申请不存在"
+                ))
+                continue
+
+            ApplicationValidator.validate_version(application, item.version)
+            ApplicationValidator.validate_status(application, ["处理中"], "批量提交过户资料")
+            ApplicationValidator.validate_handler(application, current_user)
+
+            evidence = item.data.get('evidence') if item.data else None
+            if not evidence:
+                raise HTTPException(status_code=400, detail="缺少证据编号")
+            ApplicationValidator.validate_evidence(evidence, "过户资料")
+
+            old_version = application.version
+            application.has_transfer_documents = True
+            application.transfer_docs_evidence = evidence
+            application.version += 1
+            application.updated_by = current_user.username
+            application.exception_reason = None
+
+            record_operation(
+                db, application.id, current_user,
+                action="批量提交过户资料",
+                module="过户资料",
+                from_status=application.status,
+                to_status=application.status,
+                version_before=old_version,
+                version_after=application.version,
+                remark=f"批次 {batch_no}, 证据: {evidence}"
+            )
+
+            success_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=application.id,
+                application_no=application.application_no,
+                success=True,
+                message="过户资料提交成功",
+                detail={"new_version": application.version}
+            ))
+
+        except HTTPException as e:
+            fail_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=item.application_id,
+                success=False,
+                message=e.detail,
+                detail={"error_code": e.status_code}
+            ))
+        except Exception as e:
+            fail_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=item.application_id,
+                success=False,
+                message=f"处理失败: {str(e)}"
+            ))
+
+    db.commit()
+
+    return BatchOperationResponse(
+        batch_no=batch_no,
+        total=len(results),
+        success_count=success_count,
+        fail_count=fail_count,
+        results=results
+    )
+
+
+@app.post("/api/batch/completion-writeback", response_model=BatchOperationResponse)
+def batch_completion_writeback(
+    items: List[BatchOperationItem],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(RoleRequired(["admin", "门店经理"]))
+):
+    batch_no = f"BATCH_COMP{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    results = []
+    success_count = 0
+    fail_count = 0
+
+    for item in items:
+        try:
+            application = db.query(TransferApplication).filter(
+                TransferApplication.id == item.application_id
+            ).first()
+
+            if not application:
+                fail_count += 1
+                results.append(BatchOperationResponseItem(
+                    application_id=item.application_id,
+                    success=False,
+                    message="过户申请不存在"
+                ))
+                continue
+
+            ApplicationValidator.validate_version(application, item.version)
+            ApplicationValidator.validate_status(application, ["处理中"], "批量办结回写")
+            ApplicationValidator.validate_handler(application, current_user)
+
+            evidence = item.data.get('evidence') if item.data else None
+            transfer_cert = item.data.get('transfer_certificate_no') if item.data else None
+            if not evidence:
+                raise HTTPException(status_code=400, detail="缺少证据编号")
+
+            ApplicationValidator.validate_completion_requirements(application)
+            queue_check = ApplicationValidator.validate_queue_refresh(application)
+            if queue_check["has_issues"]:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"办结回写缺记录，不能放行: {'; '.join(queue_check['issues'])}"
+                )
+
+            old_status = application.status
+            old_version = application.version
+            application.has_completion_writeback = True
+            application.completion_evidence = evidence
+            application.status = "已关闭"
+            application.version += 1
+            application.updated_by = current_user.username
+            application.exception_reason = None
+
+            record_operation(
+                db, application.id, current_user,
+                action="批量办结回写",
+                module="办结回写",
+                from_status=old_status,
+                to_status="已关闭",
+                version_before=old_version,
+                version_after=application.version,
+                remark=f"批次 {batch_no}, 过户证书: {transfer_cert}, 证据: {evidence}"
+            )
+
+            success_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=application.id,
+                application_no=application.application_no,
+                success=True,
+                message="办结回写成功",
+                detail={"new_version": application.version, "new_status": "已关闭"}
+            ))
+
+        except HTTPException as e:
+            fail_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=item.application_id,
+                success=False,
+                message=e.detail,
+                detail={"error_code": e.status_code}
+            ))
+        except Exception as e:
+            fail_count += 1
+            results.append(BatchOperationResponseItem(
+                application_id=item.application_id,
+                success=False,
+                message=f"处理失败: {str(e)}"
+            ))
+
+    db.commit()
+
+    return BatchOperationResponse(
+        batch_no=batch_no,
+        total=len(results),
+        success_count=success_count,
+        fail_count=fail_count,
+        results=results
+    )
+
+
+@app.get("/api/queue/refresh")
+def refresh_queue(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    applications = db.query(TransferApplication).filter(
+        TransferApplication.status == "处理中"
+    ).all()
+
+    refresh_results = []
+    for app in applications:
+        check = ApplicationValidator.validate_queue_refresh(app)
+
+        if ApplicationValidator.check_overdue(app) and not app.is_overdue:
+            app.is_overdue = True
+            record_exception(
+                db, app.id,
+                exception_type="超时预警",
+                exception_code="ERR_OVERDUE_001",
+                message="过户申请已逾期",
+                detail=f"办理期限已过，需尽快处理"
+            )
+
+        refresh_results.append({
+            "application_id": app.id,
+            "application_no": app.application_no,
+            "status": app.status,
+            "current_handler": app.current_handler,
+            "has_issues": check["has_issues"],
+            "issues": check["issues"],
+            "is_overdue": app.is_overdue,
+            "can_proceed": check["can_proceed"]
+        })
+
+    db.commit()
+
+    return {
+        "message": "队列刷新完成",
+        "checked_count": len(applications),
+        "has_issues_count": sum(1 for r in refresh_results if r["has_issues"]),
+        "overdue_count": sum(1 for r in refresh_results if r["is_overdue"]),
+        "results": refresh_results
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=BACKEND_PORT)
