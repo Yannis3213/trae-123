@@ -1,0 +1,23 @@
+{
+  "name": "grid-event-api",
+  "version": "1.0.0",
+  "description": "街道办事处-月底集中处理网格事件单系统 - 后端服务",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "init-db": "tsx src/scripts/init-db.ts"
+  },
+  "dependencies": {
+    "fastify": "^4.26.0",
+    "@fastify/cors": "^9.0.1",
+    "better-sqlite3": "^11.1.2",
+    "dayjs": "^1.11.10"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.9",
+    "@types/node": "^20.11.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3"
+  }
+}
