@@ -143,7 +143,12 @@ export default function AppointmentFormDetailPage() {
 
       if (config.requiredRole !== user.role) {
         disabled = true;
-        disabledReason = `无权限：仅${ROLE_LABELS[config.requiredRole]}可${config.label}`;
+        const inPool = form.current_handler.includes('办理池');
+        if (inPool) {
+          disabledReason = `该单在${ROLE_LABELS[form.current_handler_role as keyof typeof ROLE_LABELS]}办理池中，仅${ROLE_LABELS[config.requiredRole]}可${config.label}`;
+        } else {
+          disabledReason = `当前处理人为${form.current_handler}（${ROLE_LABELS[form.current_handler_role as keyof typeof ROLE_LABELS]}），仅${ROLE_LABELS[config.requiredRole]}可${config.label}`;
+        }
       } else if (form.status !== config.fromStatus) {
         disabled = true;
         disabledReason = `状态不允许：当前为${STATUS_LABELS[form.status]}，${config.label}需要${STATUS_LABELS[config.fromStatus as keyof typeof STATUS_LABELS]}`;

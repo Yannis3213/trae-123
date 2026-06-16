@@ -47,7 +47,6 @@ export default function NewAppointmentFormPage() {
         ticket_number: ticketNumber,
         priority,
         responsible_person: responsiblePerson,
-        current_handler_role: user?.role || 'window_clerk',
         window_number: windowNumber,
         deadline: deadlineISO,
         attachments: JSON.stringify(attachmentNames),

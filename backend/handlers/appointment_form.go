@@ -95,15 +95,8 @@ func CreateForm(c *gin.Context) {
 		return
 	}
 
-	currentHandler := req.CurrentHandler
-	if currentHandler == "" {
-		currentHandler = "审批科员办理池"
-	}
-
-	currentHandlerRole := req.CurrentHandlerRole
-	if currentHandlerRole == "" {
-		currentHandlerRole = RoleApprovalOfficer
-	}
+	currentHandler := "审批科员办理池"
+	currentHandlerRole := RoleApprovalOfficer
 
 	exceptionTags := req.ExceptionTags
 	if exceptionTags == "" {
@@ -116,7 +109,7 @@ func CreateForm(c *gin.Context) {
 
 	processingResult := req.ProcessingResult
 	if processingResult == "" {
-		processingResult = "待签收"
+		processingResult = "已提交，进入审批科员办理池"
 	}
 
 	tx, err := database.DB.Begin()
@@ -145,11 +138,16 @@ func CreateForm(c *gin.Context) {
 		return
 	}
 
+	trailRemarks := req.AuditRemarks
+	if trailRemarks == "" {
+		trailRemarks = "已提交，进入审批科员办理池"
+	}
+
 	_, err = tx.Exec(`
 		INSERT INTO audit_trails (id, form_id, action, from_status, to_status, operator, operator_role, remarks, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		uuid.New().String(), id, "创建", "", StatusPendingSign,
-		username, role, req.AuditRemarks, now,
+		username, role, trailRemarks, now,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "审计轨迹写入失败: " + err.Error()})

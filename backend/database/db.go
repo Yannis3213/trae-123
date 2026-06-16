@@ -183,7 +183,7 @@ func seedForms() error {
 			windowNumber:       "W1",
 			deadlineOffset:     6 * day24h,
 			exceptionTags:      "[]",
-			processingResult:   "待签收",
+			processingResult:   "已提交，进入审批科员办理池",
 			auditRemarks:       "月底集中办理件，优先级高",
 			missingEvidence:    "",
 			version:            1,
@@ -200,7 +200,7 @@ func seedForms() error {
 			windowNumber:       "W2",
 			deadlineOffset:     12 * time.Hour,
 			exceptionTags:      "[]",
-			processingResult:   "待签收",
+			processingResult:   "已提交，进入审批科员办理池",
 			auditRemarks:       "普通件，临期提醒",
 			missingEvidence:    "",
 			version:            1,
@@ -314,14 +314,14 @@ func seedForms() error {
 		remarks      string
 		offsetHours  int
 	}{
-		{"form-demo-001", "创建", "", "pending_sign", "clerk01", "window_clerk", "窗口受理员提交预约办理单", -24},
-		{"form-demo-002", "创建", "", "pending_sign", "clerk01", "window_clerk", "窗口受理员提交预约办理单", -20},
-		{"form-demo-003", "创建", "", "pending_sign", "clerk01", "window_clerk", "窗口受理员提交预约办理单", -72},
-		{"form-demo-004", "创建", "", "pending_sign", "clerk01", "window_clerk", "窗口受理员提交预约办理单", -48},
+		{"form-demo-001", "创建", "", "pending_sign", "clerk01", "window_clerk", "已提交，进入审批科员办理池", -24},
+		{"form-demo-002", "创建", "", "pending_sign", "clerk01", "window_clerk", "已提交，进入审批科员办理池", -20},
+		{"form-demo-003", "创建", "", "pending_sign", "clerk01", "window_clerk", "已提交，进入审批科员办理池", -72},
+		{"form-demo-004", "创建", "", "pending_sign", "clerk01", "window_clerk", "已提交，进入审批科员办理池", -48},
 		{"form-demo-004", "签收", "pending_sign", "signed", "officer01", "approval_officer", "材料齐全，已签收", -6},
-		{"form-demo-005", "创建", "", "pending_sign", "clerk01", "window_clerk", "窗口受理员提交预约办理单", -36},
+		{"form-demo-005", "创建", "", "pending_sign", "clerk01", "window_clerk", "已提交，进入审批科员办理池", -36},
 		{"form-demo-005", "退回", "pending_sign", "exception_return", "officer01", "approval_officer", "缺少身份证复印件和申请表", -12},
-		{"form-demo-006", "创建", "", "pending_sign", "clerk01", "window_clerk", "窗口受理员提交预约办理单", -96},
+		{"form-demo-006", "创建", "", "pending_sign", "clerk01", "window_clerk", "已提交，进入审批科员办理池", -96},
 		{"form-demo-006", "签收", "pending_sign", "signed", "officer01", "approval_officer", "材料齐全，同意签收", -72},
 		{"form-demo-006", "确认", "signed", "confirmed", "manager01", "hall_manager", "已完成审核，确认办结", -6},
 	}
