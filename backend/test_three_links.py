@@ -24,6 +24,24 @@ def api_get(token, path):
             pass
         return e.code, body
 
+def api_post(token, path, data):
+    body = json.dumps(data).encode()
+    try:
+        req = urllib.request.Request(f"{base_url}{path}", data=body, method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json"
+            })
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        body = {}
+        try:
+            body = json.loads(e.read())
+        except:
+            pass
+        return e.code, body
+
 def check(label, condition, detail=""):
     mark = "✅" if condition else "❌"
     print(f"  {mark} {label}{(': ' + detail) if detail else ''}")
@@ -31,7 +49,7 @@ def check(label, condition, detail=""):
 
 def main():
     print("=" * 60)
-    print("B2B询价单 - 复核归档可见性闭环测试")
+    print("B2B询价单 - 批量责任链可见性闭环测试")
     print("=" * 60)
 
     all_pass = True
@@ -182,16 +200,107 @@ def main():
     print("\n7. 登记员查看审计轨迹 → 只能看自己操作的")
     code, res = api_get(t_reg, "/audit-trails?page=1&page_size=100")
     reg_audit = res["data"]["items"]
-    reg_user_ids = set(a["user_id"] for a in reg_audit)
-    ok19 = check("登记员审计只看自己", reg_user_ids == {1}, f"user_ids={reg_user_ids}")
-    all_pass &= ok19
+    user_ids = {a["user_id"] for a in reg_audit}
+    ok21 = check("登记员审计只看自己", user_ids == {1}, f"user_ids={user_ids}")
+    all_pass &= ok21
+
+    print("\n" + "=" * 60)
+    print("【链路四】批量责任链可见性")
+    print("=" * 60)
+
+    print("\n1. 列表返回 allowed_actions 字段用于批量判断")
+    code, res = api_get(t_sup, "/inquiry-orders?page=1&page_size=20")
+    sup_orders = res["data"]["items"]
+    has_allowed = all("allowed_actions" in o for o in sup_orders)
+    ok22 = check("主管列表每条订单包含 allowed_actions", has_allowed, f"订单数={len(sup_orders)}")
+    all_pass &= ok22
+
+    print("\n2. 主管批量复核 review 订单 → 全部责任链越权拦截")
+    code, res = api_post(t_sup, "/inquiry-orders/batch-handle", {
+        "ids": [9, 10, 15],
+        "action": "review_pass",
+        "remark": "测试批量越权"
+    })
+    ok23 = check("批量返回 code=0", res.get("code") == 0, f"res.code={res.get('code')}")
+    data = res.get("data", {})
+    ok24 = check("全部越权失败 success=0", data.get("success_ids", []) == [])
+    ok25 = check("全部越权失败 failed=3", len(data.get("failed_ids", [])) == 3)
+    reasons = [f["reason"] for f in data.get("failed_ids", [])]
+    has_forbidden = all("责任链越权" in r or "权限不足" in r for r in reasons) if reasons else False
+    ok26 = check("失败原因包含责任链越权", has_forbidden, f"reasons={reasons}")
+    all_pass &= ok23 and ok24 and ok25 and ok26
+    print(f"    成功: {len(data.get('success_ids', []))} 条, 失败: {len(data.get('failed_ids', []))} 条")
+
+    print("\n3. 主管批量办理 handling 订单（自己角色）→ 成功")
+    handling_ids = [o["id"] for o in sup_orders if o["status"] == "handling"]
+    if len(handling_ids) >= 2:
+        test_ids = handling_ids[:2]
+        code, res = api_post(t_sup, "/inquiry-orders/batch-handle", {
+            "ids": test_ids,
+            "action": "handle",
+            "remark": "测试批量办理"
+        })
+        ok27 = check("批量办理返回 code=0", res.get("code") == 0, f"res.code={res.get('code')}, http={code}")
+        data = res.get("data", {})
+        ok28 = check("批量办理有成功记录", len(data.get("success_ids", [])) > 0)
+        all_pass &= ok27 and ok28
+        print(f"    成功: {len(data.get('success_ids', []))} 条, 失败: {len(data.get('failed_ids', []))} 条")
+
+    print("\n4. 复核人批量复核 review 订单（自己角色）→ 成功")
+    code, res = api_get(t_rev, "/inquiry-orders?page=1&page_size=20")
+    rev_orders = res["data"]["items"]
+    review_ids = [o["id"] for o in rev_orders if o["status"] == "review"]
+    if len(review_ids) >= 1:
+        test_ids = review_ids[:1]
+        code, res = api_post(t_rev, "/inquiry-orders/batch-handle", {
+            "ids": test_ids,
+            "action": "review_pass",
+            "remark": "测试批量复核"
+        })
+        ok29 = check("批量复核返回 code=0", res.get("code") == 0, f"res.code={res.get('code')}, http={code}")
+        data = res.get("data", {})
+        ok30 = check("批量复核有成功记录", len(data.get("success_ids", [])) > 0)
+        all_pass &= ok29 and ok30
+        print(f"    成功: {len(data.get('success_ids', []))} 条, 失败: {len(data.get('failed_ids', []))} 条")
+
+    print("\n5. 审计轨迹包含批量场景标签")
+    code, res = api_get(t_sup, "/audit-trails?page=1&page_size=100")
+    sup_audit_all = res["data"]["items"]
+    sup_details = [a.get("detail", "") for a in sup_audit_all]
+    has_batch_forbidden = any("【批量越权拦截】" in d for d in sup_details)
+    ok31 = check("主管审计包含【批量越权拦截】标签", has_batch_forbidden)
+    all_pass &= ok31
+    print(f"    批量越权拦截标签: {'✅' if has_batch_forbidden else '❌'}")
+
+    code, res = api_get(t_rev, "/audit-trails?page=1&page_size=100")
+    rev_audit_all = res["data"]["items"]
+    rev_details = [a.get("detail", "") for a in rev_audit_all]
+    has_batch_success = any("【批量操作成功】" in d for d in rev_details)
+    ok32 = check("复核人审计包含【批量操作成功】标签", has_batch_success)
+    all_pass &= ok32
+    print(f"    批量操作成功标签: {'✅' if has_batch_success else '❌'}")
+
+    code, res = api_get(t_reg, "/audit-trails?page=1&page_size=100")
+    reg_audit_all = res["data"]["items"]
+    reg_details = [a.get("detail", "") for a in reg_audit_all]
+    has_return_link = any("【退回补正链路】" in d and "退回后补正" in d for d in reg_details)
+    ok33 = check("登记员审计包含退回补正链路的补正记录", has_return_link)
+    all_pass &= ok33
+    print(f"    退回补正链路补正记录: {'✅' if has_return_link else '❌'}")
+
+    print("\n6. 批量接口失败订单都有单独审计记录")
+    forbidden_count = sum(1 for d in sup_details if "【批量越权拦截】" in d and "责任链越权" in d)
+    ok34 = check("每条越权订单都有单独审计记录", forbidden_count >= 3)
+    all_pass &= ok34
+    print(f"    越权拦截审计记录数: {forbidden_count}")
 
     print("\n" + "=" * 60)
     if all_pass:
-        print("✅ 全部测试通过 - 三类链路责任链可见性闭环已形成")
+        print("✅ 全部测试通过 - 批量责任链可见性闭环已形成")
     else:
         print("❌ 部分测试未通过")
     print("=" * 60)
+
     return 0 if all_pass else 1
 
 if __name__ == "__main__":

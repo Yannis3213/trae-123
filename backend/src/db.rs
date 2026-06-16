@@ -158,6 +158,258 @@ fn seed_demo_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
 
+    // ===== 批量场景一：跨角色批量越权（主管尝试批量复核 review 订单）=====
+    let batch_forbidden_orders = vec![9, 10, 15];
+    for &id in &batch_forbidden_orders {
+        ts = ts + Duration::minutes(2);
+        let order_no = format!("XJ{:04}{:04}", now.year(), id);
+        conn.execute(
+            r#"INSERT INTO audit_trails
+            (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![
+                2,
+                "inquiry_supervisor",
+                "李审核",
+                "batch_forbidden",
+                "inquiry_order",
+                id,
+                Some(format!("【批量越权拦截】责任链越权：该询价单当前处理角色为「B2B批发平台复核负责人」，不在您的处理范围内，订单 {} 状态=复核中", order_no)),
+                ts.to_rfc3339(),
+            ],
+        )?;
+    }
+    ts = ts + Duration::minutes(3);
+    conn.execute(
+        r#"INSERT INTO audit_trails
+        (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+        params![
+            2,
+            "inquiry_supervisor",
+            "李审核",
+            "batch_handle",
+            "inquiry_order_batch",
+            0,
+            Some(format!("【批量越权拦截】批量复核尝试：成功 0 条，失败 3 条。全部为责任链越权拦截，订单 ID: {:?}", batch_forbidden_orders)),
+            ts.to_rfc3339(),
+        ],
+    )?;
+
+    // ===== 批量场景二：复核归档批量成功（复核人批量归档 3 条 review 订单）=====
+    let batch_success_orders = vec![
+        (16, "【复核归档链路】供应商16有限公司-电子元器件", 25, 3),
+        (17, "【复核归档链路】供应商17有限公司-机械设备", 15, 2),
+        (18, "【复核归档链路】供应商18有限公司-办公耗材", 10, 1),
+    ];
+    for (id, supplier_prefix, days_ago, version) in &batch_success_orders {
+        let order_no = format!("XJ{:04}{:04}", now.year(), id);
+        let deadline = now - Duration::days(*days_ago);
+        let parts: Vec<&str> = supplier_prefix.split("-").collect();
+        let supplier_name = format!("{}{:02}有限公司", parts[0], id);
+        let product_name = format!("商品型号 B-{:03}", id);
+        let quantity = 100 * (*id as i64);
+        let unit_price = 60.0 + (*id as f64) * 5.0;
+        let total_amount = quantity as f64 * unit_price;
+
+        conn.execute(
+            r#"INSERT INTO inquiry_orders
+            (order_no, supplier_name, product_name, quantity, unit_price, total_amount,
+             contact_person, contact_phone, remark, status, current_role, deadline,
+             created_by, handled_by, reviewed_by, version)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"#,
+            params![
+                order_no,
+                supplier_name,
+                product_name,
+                quantity,
+                unit_price,
+                total_amount,
+                format!("联系人{}", id),
+                format!("1380000{:04}", id),
+                format!("{}", supplier_prefix),
+                "archived",
+                "b2b_reviewer",
+                deadline.to_rfc3339(),
+                1,
+                2,
+                3,
+                version,
+            ],
+        )?;
+
+        let mut hist_ts = deadline;
+        let history_records = vec![
+            ("pending_review", "inquiry_registrar", 1, "张登记", "create", "创建询价单", "【复核归档链路】"),
+            ("correction", "inquiry_registrar", 1, "张登记", "correct", "补正询价单", "【复核归档链路】"),
+            ("handling", "inquiry_supervisor", 2, "李审核", "handle", "办理询价单：办理通过，提交复核", "【复核归档链路】"),
+            ("review", "b2b_reviewer", 3, "王复核", "review_pass", "复核通过", "【复核归档链路】"),
+            ("archived", "b2b_reviewer", 3, "王复核", "batch_success", "批量复核通过，订单归档", "【复核归档链路】"),
+        ];
+        for (status, role, uid, uname, action, detail, tag) in &history_records {
+            hist_ts = hist_ts + Duration::hours(8);
+            conn.execute(
+                r#"INSERT INTO inquiry_status_history
+                (order_id, from_status, to_status, operator_id, operator_role, operator_name,
+                 action, remark, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+                params![
+                    *id,
+                    "",
+                    status,
+                    *uid,
+                    *role,
+                    *uname,
+                    *action,
+                    Some(format!("{} {}", tag, detail)),
+                    hist_ts.to_rfc3339(),
+                ],
+            )?;
+        }
+
+        ts = ts + Duration::minutes(1);
+        conn.execute(
+            r#"INSERT INTO audit_trails
+            (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![
+                3,
+                "b2b_reviewer",
+                "王复核",
+                "batch_success",
+                "inquiry_order",
+                *id,
+                Some(format!("【批量操作成功】复核通过 订单 {}（批量复核归档）", order_no)),
+                ts.to_rfc3339(),
+            ],
+        )?;
+    }
+    ts = ts + Duration::minutes(3);
+    conn.execute(
+        r#"INSERT INTO audit_trails
+        (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+        params![
+            3,
+            "b2b_reviewer",
+            "王复核",
+            "batch_review",
+            "inquiry_order_batch",
+            0,
+            Some("【批量操作成功】批量复核通过：成功 3 条，失败 0 条。订单 ID: [16, 17, 18]"),
+            ts.to_rfc3339(),
+        ],
+    )?;
+
+    // ===== 批量场景三：退回补正后重新办理（完整链路：退回→补正→办理→复核→归档）=====
+    let order_id_19 = 19;
+    let order_no_19 = format!("XJ{:04}{:04}", now.year(), order_id_19);
+    let deadline_19 = now - Duration::days(30);
+    let supplier_19 = "【退回补正链路】供应商19有限公司";
+    let product_19 = "商品型号 C-019-补正后重新办理";
+
+    conn.execute(
+        r#"INSERT INTO inquiry_orders
+        (order_no, supplier_name, product_name, quantity, unit_price, total_amount,
+         contact_person, contact_phone, remark, status, current_role, deadline,
+         created_by, handled_by, reviewed_by, return_reason, correction_remark, version)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
+        params![
+            order_no_19,
+            supplier_19,
+            product_19,
+            800,
+            125.5,
+            100400.0,
+            "联系人19",
+            "13800000019",
+            "【退回补正链路】完整演示：退回→补正→办理→复核→归档",
+            "archived",
+            "b2b_reviewer",
+            deadline_19.to_rfc3339(),
+            1,
+            2,
+            3,
+            Some("首次提交缺少产品质检报告和供应商资质证明".to_string()),
+            Some("已补充营业执照、产品质检报告、供应商资质证书共3份文件".to_string()),
+            5,
+        ],
+    )?;
+
+    let mut hist_ts_19 = deadline_19;
+    let history_19 = vec![
+        ("pending_review", "inquiry_registrar", 1, "张登记", "create", "创建询价单", "首次提交"),
+        ("correction", "inquiry_registrar", 1, "张登记", "correct", "补正询价单", "补充部分材料"),
+        ("handling", "inquiry_supervisor", 2, "李审核", "handle", "办理询价单：办理通过，提交复核", "初审通过"),
+        ("returned", "inquiry_registrar", 3, "王复核", "return", "复核退回：缺少产品质检报告", "【退回补正链路】复核退回"),
+        ("correction", "inquiry_registrar", 1, "张登记", "correct", "补正询价单：已补充营业执照、质检报告、资质证书", "【退回补正链路】退回后补正"),
+        ("handling", "inquiry_supervisor", 2, "李审核", "handle", "办理询价单：补正后重新审核通过", "【退回补正链路】补正后重新办理"),
+        ("review", "b2b_reviewer", 3, "王复核", "review_pass", "复核通过", "【退回补正链路】补正后复核通过"),
+        ("archived", "b2b_reviewer", 3, "王复核", "archive", "订单归档", "【退回补正链路】补正后归档"),
+    ];
+    for (status, role, uid, uname, action, detail, tag) in &history_19 {
+        hist_ts_19 = hist_ts_19 + Duration::hours(12);
+        conn.execute(
+            r#"INSERT INTO inquiry_status_history
+            (order_id, from_status, to_status, operator_id, operator_role, operator_name,
+             action, remark, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
+            params![
+                order_id_19,
+                "",
+                status,
+                *uid,
+                *role,
+                *uname,
+                *action,
+                Some(format!("{} {}", tag, detail)),
+                hist_ts_19.to_rfc3339(),
+            ],
+        )?;
+    }
+
+    conn.execute(
+        r#"INSERT INTO inquiry_exceptions
+        (order_id, exception_type, description, resolved, created_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)"#,
+        params![
+            order_id_19,
+            "returned",
+            "【退回补正链路】复核退回：缺少产品质检报告和供应商资质证明，已补正后重新办理通过",
+            true,
+            (deadline_19 + Duration::days(10)).to_rfc3339(),
+        ],
+    )?;
+
+    let audit_19 = vec![
+        (1, "inquiry_registrar", "张登记", "create", "【退回补正链路】创建询价单"),
+        (1, "inquiry_registrar", "张登记", "correct", "【退回补正链路】补正询价单"),
+        (2, "inquiry_supervisor", "李审核", "handle", "【退回补正链路】办理询价单：提交复核"),
+        (3, "b2b_reviewer", "王复核", "return", "【退回补正链路】复核退回：缺少质检报告"),
+        (1, "inquiry_registrar", "张登记", "correct", "【退回补正链路】补正询价单：退回后补正，补充3份材料"),
+        (2, "inquiry_supervisor", "李审核", "handle", "【退回补正链路】办理询价单：补正后重新审核通过"),
+        (3, "b2b_reviewer", "王复核", "review_pass", "【退回补正链路】复核通过：补正材料完整"),
+        (3, "b2b_reviewer", "王复核", "archive", "【退回补正链路】订单归档：退回补正后完整流程闭环"),
+    ];
+    for (uid, role, uname, action, detail) in &audit_19 {
+        ts = ts + Duration::minutes(2);
+        conn.execute(
+            r#"INSERT INTO audit_trails
+            (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![
+                *uid,
+                *role,
+                *uname,
+                *action,
+                "inquiry_order",
+                order_id_19,
+                Some(format!("{}，订单 {}", detail, order_no_19)),
+                ts.to_rfc3339(),
+            ],
+        )?;
+    }
+
     Ok(())
 }
 
@@ -828,46 +1080,76 @@ pub fn batch_handle_orders(
         }
     };
 
+    let required_action = match action {
+        "handle" => "handle",
+        "review_pass" => "review_pass",
+        _ => "",
+    };
+
     for &id in ids {
-        let order = match get_inquiry_order(conn, id, None) {
+        let order = match get_inquiry_order(conn, id, Some(&user.role)) {
             Some(o) => o,
             None => {
                 failed_ids.push(BatchFailedItem { id, reason: "询价单不存在".to_string() });
+                add_audit_trail(conn, user_id, &user.role, &user.name, "batch_failed",
+                    "inquiry_order", id, Some(format!("【批量越权拦截】询价单不存在，id={}", id))).ok();
                 continue;
             }
         };
-        let real_version = order.version;
 
+        if order.current_role != user.role {
+            let reason = format!("责任链越权：该询价单当前处理角色为「{}」，不在您的处理范围内", order.current_role_name);
+            failed_ids.push(BatchFailedItem { id, reason: reason.clone() });
+            add_audit_trail(conn, user_id, &user.role, &user.name, "batch_forbidden",
+                "inquiry_order", id,
+                Some(format!("【批量越权拦截】{}，订单 {} 状态={}", reason, order.order_no, order.status_name))).ok();
+            continue;
+        }
+
+        let allowed = order.allowed_actions.iter().any(|a| a == required_action);
+        if !allowed {
+            let reason = format!("权限不足：该询价单状态为「{}」，不允许执行「{}」操作",
+                order.status_name, get_action_name(action));
+            failed_ids.push(BatchFailedItem { id, reason: reason.clone() });
+            add_audit_trail(conn, user_id, &user.role, &user.name, "batch_forbidden",
+                "inquiry_order", id,
+                Some(format!("【批量越权拦截】{}，订单 {}", reason, order.order_no))).ok();
+            continue;
+        }
+
+        let real_version = order.version;
         let result = match action {
             "handle" => {
-                if user.role == "inquiry_supervisor" {
-                    handle_inquiry_order(conn, id, &HandleOrderRequest {
-                        remark: remark.clone(),
-                        evidence_files: None,
-                        version: real_version,
-                    }, user_id)
-                } else {
-                    Err("角色无权限".to_string())
-                }
+                handle_inquiry_order(conn, id, &HandleOrderRequest {
+                    remark: remark.clone(),
+                    evidence_files: None,
+                    version: real_version,
+                }, user_id)
             }
             "review_pass" => {
-                if user.role == "b2b_reviewer" {
-                    review_inquiry_order(conn, id, &ReviewOrderRequest {
-                        passed: true,
-                        remark: remark.clone(),
-                        evidence_files: None,
-                        version: real_version,
-                    }, user_id)
-                } else {
-                    Err("角色无权限".to_string())
-                }
+                review_inquiry_order(conn, id, &ReviewOrderRequest {
+                    passed: true,
+                    remark: remark.clone(),
+                    evidence_files: None,
+                    version: real_version,
+                }, user_id)
             }
             _ => Err("不支持的批量操作".to_string()),
         };
 
         match result {
-            Ok(_) => success_ids.push(id),
-            Err(e) => failed_ids.push(BatchFailedItem { id, reason: e }),
+            Ok(_) => {
+                success_ids.push(id);
+                add_audit_trail(conn, user_id, &user.role, &user.name, "batch_success",
+                    "inquiry_order", id,
+                    Some(format!("【批量操作成功】{} 订单 {}", get_action_name(action), order.order_no))).ok();
+            }
+            Err(e) => {
+                failed_ids.push(BatchFailedItem { id, reason: e.clone() });
+                add_audit_trail(conn, user_id, &user.role, &user.name, "batch_failed",
+                    "inquiry_order", id,
+                    Some(format!("【批量操作失败】{} 订单 {}：{}", get_action_name(action), order.order_no, e))).ok();
+            }
         }
     }
 

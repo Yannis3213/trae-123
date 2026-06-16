@@ -5,22 +5,9 @@ export default function BatchActions({ selectedIds, selectedOrders = [], onCompl
   const [loading, setLoading] = useState(false)
   const [remark, setRemark] = useState('')
 
-  const getActionRequirement = (action) => {
-    switch (action) {
-      case 'handle':
-        return { requiredStatus: 'handling', label: '办理中' }
-      case 'review_pass':
-        return { requiredStatus: 'review', label: '复核中' }
-      default:
-        return null
-    }
-  }
-
   const getActionStats = (action) => {
-    const req = getActionRequirement(action)
-    if (!req) return { valid: 0, invalid: 0, validIds: [] }
     const validIds = selectedOrders
-      .filter(o => o.status === req.requiredStatus)
+      .filter(o => o.allowed_actions && Array.isArray(o.allowed_actions) && o.allowed_actions.includes(action))
       .map(o => o.id)
     const invalid = selectedIds.length - validIds.length
     return { valid: validIds.length, invalid, validIds }
@@ -30,14 +17,15 @@ export default function BatchActions({ selectedIds, selectedOrders = [], onCompl
     if (selectedIds.length === 0) return
 
     const stats = getActionStats(action)
+    const actionLabel = action === 'handle' ? '批量办理' : '批量复核通过'
+
     if (stats.valid === 0) {
-      const req = getActionRequirement(action)
-      alert(`当前所选订单中没有状态为「${req.label}」的订单，无法执行此操作`)
+      alert(`当前所选订单中没有可执行「${actionLabel}」操作的订单\n\n请选择包含「${actionLabel.replace('批量', '')}」权限的询价单`)
       return
     }
 
     if (stats.invalid > 0) {
-      const ok = confirm(`所选 ${selectedIds.length} 条订单中，${stats.valid} 条可执行此操作，${stats.invalid} 条不符合条件将被跳过。是否继续？`)
+      const ok = confirm(`所选 ${selectedIds.length} 条订单中，${stats.valid} 条包含「${actionLabel.replace('批量', '')}」权限可执行，${stats.invalid} 条无权限将被跳过。是否继续？`)
       if (!ok) return
     }
 
@@ -51,17 +39,40 @@ export default function BatchActions({ selectedIds, selectedOrders = [], onCompl
 
     if (res.code === 0) {
       const { success_ids, failed_ids } = res.data
+      const forbiddenCount = failed_ids.filter(f =>
+        f.reason.includes('责任链越权') || f.reason.includes('权限不足')
+      ).length
+
       if (failed_ids.length > 0) {
-        const failedMsgs = failed_ids.map(f => `ID${f.id}: ${f.reason}`).join('\n')
-        alert(`批量操作完成\n成功: ${success_ids.length} 条\n失败: ${failed_ids.length} 条\n\n失败详情:\n${failedMsgs}`)
+        const forbiddenMsgs = failed_ids
+          .filter(f => f.reason.includes('责任链越权') || f.reason.includes('权限不足'))
+          .map(f => `ID${f.id}: ${f.reason}`)
+          .join('\n')
+        const otherMsgs = failed_ids
+          .filter(f => !f.reason.includes('责任链越权') && !f.reason.includes('权限不足'))
+          .map(f => `ID${f.id}: ${f.reason}`)
+          .join('\n')
+
+        let msg = `批量操作完成\n成功: ${success_ids.length} 条\n失败: ${failed_ids.length} 条`
+        if (forbiddenCount > 0) {
+          msg += `（其中越权拦截 ${forbiddenCount} 条）`
+        }
+        if (forbiddenMsgs) msg += `\n\n越权拦截详情:\n${forbiddenMsgs}`
+        if (otherMsgs) msg += `\n\n其他失败详情:\n${otherMsgs}`
+
+        alert(msg)
       } else {
-        alert(`批量操作成功，共 ${success_ids.length} 条`)
+        alert(`✅ 批量操作成功，共 ${success_ids.length} 条`)
       }
       onClear()
       onComplete()
+    } else if (res.http_status === 403) {
+      alert(`🔒 批量操作被权限拦截：${res.message}\n\n已自动刷新列表，请确认您的操作范围`)
+      onClear()
+      onComplete()
     } else {
-      if (!res.http_status || (res.http_status !== 403 && res.http_status !== 409)) {
-        alert(`操作失败: ${res.message}`)
+      if (!res.http_status || (res.http_status !== 409)) {
+        alert(`❌ 操作失败: ${res.message}`)
       }
     }
   }
@@ -102,7 +113,7 @@ export default function BatchActions({ selectedIds, selectedOrders = [], onCompl
             className={`batch-btn batch-${action.type}`}
             onClick={() => handleBatch(action.key)}
             disabled={loading || action.valid === 0}
-            title={action.valid === 0 ? `当前无可${action.label.replace('批量', '')}的订单` : ''}
+            title={action.valid === 0 ? `当前无可${action.label.replace('批量', '')}的订单（需包含对应 allowed_actions 权限）` : ''}
           >
             {loading ? '处理中...' : `${action.label} (${action.valid})`}
           </button>
