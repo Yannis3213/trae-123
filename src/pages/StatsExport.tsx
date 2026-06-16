@@ -1,6 +1,7 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { apiGet } from '../hooks/useApi';
+import { getToken } from '../hooks/useAuth';
 import type { StatsSummary } from '@shared/types';
 
 const STATUS_BAR_COLORS: Record<string, string> = {
@@ -26,7 +27,7 @@ export function StatsExport() {
       const params = new URLSearchParams();
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
-      const data = await apiGet<StatsSummary>(`/api/stats?${params}`);
+      const data = await apiGet<StatsSummary>(`/api/stats/summary?${params}`);
       setStats(data);
     } catch {
       setStats(null);
@@ -42,7 +43,7 @@ export function StatsExport() {
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
 
-      const token = localStorage.getItem('calibration_token') || '';
+      const token = getToken();
       const res = await fetch(`/api/stats/export?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
       });

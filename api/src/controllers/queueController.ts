@@ -8,8 +8,29 @@ queue.use('/*', authMiddleware);
 
 queue.get('/', (c) => {
   const db = getDb();
+  const responsiblePerson = c.req.query('responsiblePerson');
+  const month = c.req.query('month');
+  const alertLevel = c.req.query('alertLevel');
 
-  const forms = db.prepare('SELECT * FROM calibration_forms ORDER BY deadline ASC').all() as any[];
+  let whereClause = 'WHERE 1=1';
+  const params: any[] = [];
+
+  if (responsiblePerson) {
+    whereClause += ' AND responsiblePersonName LIKE ?';
+    params.push(`%${responsiblePerson}%`);
+  }
+  if (month) {
+    whereClause += ' AND (deadline LIKE ? OR createdAt LIKE ?)';
+    params.push(`${month}%`, `${month}%`);
+  }
+  if (alertLevel) {
+    whereClause += ' AND alertLevel = ?';
+    params.push(alertLevel);
+  }
+
+  const forms = db.prepare(
+    `SELECT * FROM calibration_forms ${whereClause} ORDER BY deadline ASC`
+  ).all(...params) as any[];
 
   const items = forms.map((form) => {
     const deadlineDate = new Date(form.deadline);
@@ -30,20 +51,19 @@ queue.get('/', (c) => {
   });
 
   const statusCounts: Record<string, number> = {};
-  const alertLevelCounts: Record<string, number> = {};
   let overdueCount = 0;
 
   for (const item of items) {
     statusCounts[item.status] = (statusCounts[item.status] || 0) + 1;
-    alertLevelCounts[item.alertLevel] = (alertLevelCounts[item.alertLevel] || 0) + 1;
     if (item.daysOverdue > 0) overdueCount++;
   }
 
   return c.json({
     items,
     summary: {
-      statusCounts,
-      alertLevelCounts,
+      pending: statusCounts['待确认'] || 0,
+      exception: statusCounts['异常'] || 0,
+      reviewed: statusCounts['已复查'] || 0,
       overdueCount,
       total: items.length,
     },

@@ -3,8 +3,10 @@ import { cors } from 'hono/cors';
 import { serve } from '@hono/node-server';
 import { getDb, closeDb } from './database/db.js';
 import auth from './controllers/authController.js';
+import users from './controllers/userController.js';
 import calibration from './controllers/calibrationController.js';
 import attachments from './controllers/attachmentController.js';
+import usageRecords from './controllers/usageRecordController.js';
 import processRecords from './controllers/processRecordController.js';
 import auditNotes from './controllers/auditNoteController.js';
 import exceptions from './controllers/exceptionController.js';
@@ -24,7 +26,9 @@ app.get('/api/health', (c) => {
 });
 
 app.route('/api/auth', auth);
+app.route('/api/users', users);
 app.route('/api/calibrations', calibration);
+app.route('/api/calibrations', usageRecords);
 app.route('/api/calibrations', attachments);
 app.route('/api/calibrations', processRecords);
 app.route('/api/calibrations', auditNotes);

@@ -4,6 +4,17 @@ import { apiGet } from '../hooks/useApi';
 import { StatusBadge } from '../components/StatusBadge';
 import type { QueueItem, CalibrationStatus } from '@shared/types';
 
+interface QueueResponse {
+  items: QueueItem[];
+  summary: {
+    pending: number;
+    exception: number;
+    reviewed: number;
+    overdueCount: number;
+    total: number;
+  };
+}
+
 const COLUMNS: Array<{ status: CalibrationStatus; label: string; bgColor: string }> = [
   { status: '待确认', label: '待确认', bgColor: 'bg-warning-50 border-warning-200' },
   { status: '异常', label: '异常', bgColor: 'bg-red-50 border-red-200' },
@@ -12,6 +23,7 @@ const COLUMNS: Array<{ status: CalibrationStatus; label: string; bgColor: string
 
 export function MonthlyQueue() {
   const [items, setItems] = useState<QueueItem[]>([]);
+  const [summary, setSummary] = useState<QueueResponse['summary'] | null>(null);
   const [loading, setLoading] = useState(true);
   const [personFilter, setPersonFilter] = useState('');
 
@@ -24,10 +36,12 @@ export function MonthlyQueue() {
     try {
       const params = new URLSearchParams();
       if (personFilter) params.set('responsiblePerson', personFilter);
-      const data = await apiGet<QueueItem[]>(`/api/queue?${params}`);
-      setItems(data);
+      const data = await apiGet<QueueResponse>(`/api/queue?${params}`);
+      setItems(data.items);
+      setSummary(data.summary);
     } catch {
       setItems([]);
+      setSummary(null);
     } finally {
       setLoading(false);
     }
@@ -37,10 +51,6 @@ export function MonthlyQueue() {
     return items.filter((item) => item.status === status);
   }
 
-  function countByStatus(status: CalibrationStatus): number {
-    return items.filter((item) => item.status === status).length;
-  }
-
   return (
     <div>
       <h2 class="text-xl font-bold text-slate-800 mb-6">月底队列</h2>
@@ -48,12 +58,28 @@ export function MonthlyQueue() {
       <div class="card-base p-4 mb-6">
         <div class="flex items-center gap-4 flex-wrap">
           <div class="flex items-center gap-6">
-            {COLUMNS.map((col) => (
-              <div key={col.status} class="text-sm">
-                <span class="text-slate-500">{col.label}:</span>
-                <span class="font-bold text-slate-800 ml-1">{countByStatus(col.status)}</span>
-              </div>
-            ))}
+            {summary && (
+              <>
+                <div class="text-sm">
+                  <span class="text-slate-500">待确认:</span>
+                  <span class="font-bold text-warning-600 ml-1">{summary.pending}</span>
+                </div>
+                <div class="text-sm">
+                  <span class="text-slate-500">异常:</span>
+                  <span class="font-bold text-red-600 ml-1">{summary.exception}</span>
+                </div>
+                <div class="text-sm">
+                  <span class="text-slate-500">已复查:</span>
+                  <span class="font-bold text-primary-600 ml-1">{summary.reviewed}</span>
+                </div>
+                {summary.overdueCount > 0 && (
+                  <div class="text-sm">
+                    <span class="text-slate-500">逾期:</span>
+                    <span class="font-bold text-red-700 ml-1">{summary.overdueCount}</span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
           <div class="ml-auto">
             <input

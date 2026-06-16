@@ -9,17 +9,36 @@ stats.use('/*', authMiddleware);
 
 stats.get('/summary', (c) => {
   const db = getDb();
+  const startDate = c.req.query('startDate');
+  const endDate = c.req.query('endDate');
 
-  const byStatusRows = db.prepare('SELECT status, COUNT(*) as count FROM calibration_forms GROUP BY status').all() as Array<{ status: string; count: number }>;
+  let dateFilter = '';
+  const params: any[] = [];
+
+  if (startDate) {
+    dateFilter += ' AND createdAt >= ?';
+    params.push(startDate);
+  }
+  if (endDate) {
+    dateFilter += ' AND createdAt <= ?';
+    params.push(endDate + 'T23:59:59');
+  }
+
+  const byStatusRows = db.prepare(
+    `SELECT status, COUNT(*) as count FROM calibration_forms WHERE 1=1 ${dateFilter} GROUP BY status`
+  ).all(...params) as Array<{ status: string; count: number }>;
   const byStatus: Record<string, number> = {};
   for (const row of byStatusRows) {
     byStatus[row.status] = row.count;
   }
 
-  const byResponsibleRows = db.prepare('SELECT responsiblePersonName as name, COUNT(*) as count FROM calibration_forms GROUP BY responsiblePersonName').all() as Array<{ name: string; count: number }>;
+  const byResponsibleRows = db.prepare(
+    `SELECT responsiblePersonName as name, COUNT(*) as count FROM calibration_forms WHERE 1=1 ${dateFilter} GROUP BY responsiblePersonName`
+  ).all(...params) as Array<{ name: string; count: number }>;
 
-  const now = new Date();
-  const overdueCount = (db.prepare('SELECT COUNT(*) as count FROM calibration_forms WHERE deadline < ? AND status != ?').get(now.toISOString(), '已复查') as any).count;
+  const overdueCount = (db.prepare(
+    `SELECT COUNT(*) as count FROM calibration_forms WHERE deadline < ? AND status != ? ${dateFilter}`
+  ).get(new Date().toISOString(), '已复查', ...params) as any).count;
 
   return c.json({
     byStatus,
@@ -30,9 +49,31 @@ stats.get('/summary', (c) => {
 
 stats.get('/export', (c: Context) => {
   const db = getDb();
-  const forms = db.prepare('SELECT * FROM calibration_forms ORDER BY createdAt DESC').all() as any[];
+  const startDate = c.req.query('startDate');
+  const endDate = c.req.query('endDate');
+  const statusFilter = c.req.query('status');
 
-  const headers = ['编号', '校准单号', '设备名称', '设备型号', '校准日期', '校准结果', '状态', '预警等级', '责任人', '截止时间', '创建时间', '更新时间'];
+  let whereClause = 'WHERE 1=1';
+  const params: any[] = [];
+
+  if (startDate) {
+    whereClause += ' AND cf.createdAt >= ?';
+    params.push(startDate);
+  }
+  if (endDate) {
+    whereClause += ' AND cf.createdAt <= ?';
+    params.push(endDate + 'T23:59:59');
+  }
+  if (statusFilter) {
+    whereClause += ' AND cf.status = ?';
+    params.push(statusFilter);
+  }
+
+  const forms = db.prepare(
+    `SELECT cf.*, (SELECT COUNT(*) FROM process_records WHERE formId = cf.id) as processCount, (SELECT COUNT(*) FROM audit_notes WHERE formId = cf.id) as auditCount FROM calibration_forms cf ${whereClause} ORDER BY cf.createdAt DESC`
+  ).all(...params) as any[];
+
+  const headers = ['编号', '校准单号', '设备名称', '设备型号', '校准日期', '校准结果', '状态', '预警等级', '责任人', '截止时间', '创建时间', '更新时间', '处理记录数', '审计备注数'];
   const rows = forms.map((f) => [
     f.id,
     f.formNo,
@@ -46,6 +87,8 @@ stats.get('/export', (c: Context) => {
     f.deadline,
     f.createdAt,
     f.updatedAt,
+    f.processCount || 0,
+    f.auditCount || 0,
   ]);
 
   const csvLines = [headers.join(','), ...rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))];

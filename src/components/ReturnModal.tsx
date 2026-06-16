@@ -29,7 +29,7 @@ export function ReturnModal({ formId, onClose, onDone }: ReturnModalProps) {
     setSubmitting(true);
     try {
       await apiPut(`/api/calibrations/${formId}/return`, {
-        returnTarget: target,
+        returnTo: target,
         reason,
       });
       onDone();

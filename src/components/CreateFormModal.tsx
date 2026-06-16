@@ -1,7 +1,11 @@
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { apiGet, apiPost } from '../hooks/useApi';
-import type { User } from '@shared/types';
+
+interface Engineer {
+  id: number;
+  name: string;
+}
 
 interface CreateFormModalProps {
   onClose: () => void;
@@ -15,12 +19,12 @@ export function CreateFormModal({ onClose, onCreated }: CreateFormModalProps) {
   const [calibrationResult, setCalibrationResult] = useState('');
   const [deadline, setDeadline] = useState('');
   const [responsiblePersonId, setResponsiblePersonId] = useState('');
-  const [engineers, setEngineers] = useState<User[]>([]);
+  const [engineers, setEngineers] = useState<Engineer[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    apiGet<User[]>('/api/users?role=engineer')
+    apiGet<Engineer[]>('/api/users?role=engineer')
       .then(setEngineers)
       .catch(() => setEngineers([]));
   }, []);
@@ -30,6 +34,7 @@ export function CreateFormModal({ onClose, onCreated }: CreateFormModalProps) {
     setError('');
     setSubmitting(true);
     try {
+      const selectedEngineer = engineers.find(eng => eng.id === Number(responsiblePersonId));
       await apiPost('/api/calibrations', {
         equipmentName,
         equipmentModel,
@@ -37,6 +42,7 @@ export function CreateFormModal({ onClose, onCreated }: CreateFormModalProps) {
         calibrationResult,
         deadline,
         responsiblePersonId: Number(responsiblePersonId),
+        responsiblePersonName: selectedEngineer?.name || '',
       });
       onCreated();
     } catch (err) {
@@ -81,7 +87,13 @@ export function CreateFormModal({ onClose, onCreated }: CreateFormModalProps) {
 
           <div>
             <label class="block text-sm font-medium text-slate-700 mb-1">校准结果</label>
-            <input type="text" value={calibrationResult} onInput={(e) => setCalibrationResult((e.target as HTMLInputElement).value)} class="input-base" required />
+            <select value={calibrationResult} onChange={(e) => setCalibrationResult((e.target as HTMLSelectElement).value)} class="select-base w-full" required>
+              <option value="">请选择</option>
+              <option value="合格">合格</option>
+              <option value="偏差">偏差</option>
+              <option value="不合格">不合格</option>
+              <option value="待校准">待校准</option>
+            </select>
           </div>
 
           <div>

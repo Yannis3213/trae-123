@@ -1,6 +1,7 @@
 import { h } from 'preact';
 import { useState } from 'preact/hooks';
 import { apiPost } from '../hooks/useApi';
+import { useAuth } from '../hooks/useAuth';
 
 interface AddUsageRecordModalProps {
   formId: number;
@@ -9,8 +10,9 @@ interface AddUsageRecordModalProps {
 }
 
 export function AddUsageRecordModal({ formId, onClose, onDone }: AddUsageRecordModalProps) {
-  const [usageDate, setUsageDate] = useState('');
-  const [usagePerson, setUsagePerson] = useState('');
+  const { currentUser } = useAuth();
+  const [usageDate, setUsageDate] = useState(new Date().toISOString().slice(0, 10));
+  const [usagePerson, setUsagePerson] = useState(currentUser?.name || '');
   const [usageDescription, setUsageDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -20,7 +22,7 @@ export function AddUsageRecordModal({ formId, onClose, onDone }: AddUsageRecordM
     setError('');
     setSubmitting(true);
     try {
-      await apiPost(`/api/calibrations/${formId}/process-records`, {
+      await apiPost(`/api/calibrations/${formId}/usage-records`, {
         usageDate,
         usagePerson,
         usageDescription,

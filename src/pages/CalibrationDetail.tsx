@@ -38,22 +38,77 @@ export function CalibrationDetail({ id }: { id: string }) {
     }
   }
 
-  async function handleAction(action: string, body?: Record<string, unknown>) {
+  async function handleStatusChange(status: '待确认' | '异常' | '已复查', reason?: string) {
     if (!detail) return;
     setActionLoading(true);
     try {
-      if (action === 'return') {
-        setShowReturnModal(true);
-        setActionLoading(false);
-        return;
-      }
-      await apiPut(`/api/calibrations/${detail.id}/${action}`, body);
+      await apiPut(`/api/calibrations/${detail.id}/status`, { status, reason });
       await fetchDetail();
     } catch (err) {
       alert(err instanceof Error ? err.message : '操作失败');
     } finally {
       setActionLoading(false);
     }
+  }
+
+  async function handleCollectorSupplement() {
+    if (!detail) return;
+    setActionLoading(true);
+    try {
+      await apiPut(`/api/calibrations/${detail.id}`, {
+        alertLevel: '正常',
+      });
+      await fetchDetail();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleCollectorResubmit() {
+    if (!detail) return;
+    setActionLoading(true);
+    try {
+      const engineerUser = await apiGet<Array<{id: number; name: string}>>('/api/users?role=engineer');
+      if (engineerUser.length > 0) {
+        await apiPut(`/api/calibrations/${detail.id}`, {
+          responsiblePersonId: engineerUser[0].id,
+          responsiblePersonName: engineerUser[0].name,
+          alertLevel: '正常',
+        });
+      }
+      await fetchDetail();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleEngineerProcess() {
+    if (!detail) return;
+    setActionLoading(true);
+    try {
+      await apiPost(`/api/calibrations/${detail.id}/process-records`, {
+        action: '开始办理',
+        content: '检测工程师开始办理校准单',
+        status: detail.status,
+      });
+      await fetchDetail();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleDirectorConfirm() {
+    await handleStatusChange('已复查');
+  }
+
+  async function handleDirectorMarkReviewed() {
+    await handleStatusChange('已复查');
   }
 
   async function handleAddException() {
@@ -105,6 +160,11 @@ export function CalibrationDetail({ id }: { id: string }) {
     { key: 'exception', label: '异常维护' },
   ];
 
+  const canMarkException = role === 'engineer' && ROLE_TRANSITIONS.engineer?.[detail.status]?.includes('异常');
+  const canSubmitReview = role === 'engineer' && ROLE_TRANSITIONS.engineer?.[detail.status]?.includes('已复查');
+  const canConfirmClose = role === 'director' && ROLE_TRANSITIONS.director?.[detail.status]?.includes('已复查');
+  const canReturn = role === 'director' && detail.status !== '已复查';
+
   return (
     <div>
       <div class="flex items-center gap-3 mb-6">
@@ -112,6 +172,8 @@ export function CalibrationDetail({ id }: { id: string }) {
           ← 返回列表
         </button>
         <h2 class="text-xl font-bold text-slate-800">{detail.formNo}</h2>
+        <StatusBadge status={detail.status} />
+        <AlertBadge level={detail.alertLevel} />
       </div>
 
       <div class="card-base p-6 mb-6">
@@ -131,7 +193,7 @@ export function CalibrationDetail({ id }: { id: string }) {
           </div>
           <InfoItem label="负责人" value={detail.responsiblePersonName} />
           <InfoItem label="截止日期" value={detail.deadline} />
-          <InfoItem label="创建时间" value={detail.createdAt} />
+          <InfoItem label="创建时间" value={new Date(detail.createdAt).toLocaleString('zh-CN')} />
         </div>
       </div>
 
@@ -172,7 +234,7 @@ export function CalibrationDetail({ id }: { id: string }) {
                     {detail.attachments.map((att) => (
                       <li key={att.id} class="flex items-center justify-between text-sm p-2 bg-slate-50 rounded">
                         <span class="text-slate-700">{att.filename}</span>
-                        <span class="text-xs text-slate-400">{att.uploadedBy} · {att.uploadedAt}</span>
+                        <span class="text-xs text-slate-400">{att.uploadedBy} · {new Date(att.uploadedAt).toLocaleString('zh-CN')}</span>
                       </li>
                     ))}
                   </ul>
@@ -229,7 +291,7 @@ export function CalibrationDetail({ id }: { id: string }) {
                     <li key={r.id} class="p-3 bg-red-50 border border-red-100 rounded text-sm">
                       <div class="flex items-center justify-between">
                         <span class="text-red-700 font-medium">{r.category}</span>
-                        <span class="text-xs text-slate-400">{r.createdBy} · {r.createdAt}</span>
+                        <span class="text-xs text-slate-400">{r.createdBy} · {new Date(r.createdAt).toLocaleString('zh-CN')}</span>
                       </div>
                       <p class="text-red-600 mt-1">{r.reason}</p>
                     </li>
@@ -280,6 +342,24 @@ export function CalibrationDetail({ id }: { id: string }) {
               </div>
             )}
           </div>
+
+          {detail.processRecords.length > 0 && (
+            <div class="card-base p-5 mt-4">
+              <h4 class="text-sm font-medium text-slate-700 mb-4">处理记录</h4>
+              <div class="space-y-3">
+                {detail.processRecords.map((record) => (
+                  <div key={record.id} class="text-sm border-b border-slate-100 pb-2 last:border-0">
+                    <div class="flex items-center justify-between">
+                      <span class="font-medium text-slate-700">{record.action}</span>
+                      <span class="text-xs text-slate-400">{ROLE_LABELS[record.operatorRole as UserRole]}</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">{record.content}</p>
+                    <p class="text-xs text-slate-400 mt-0.5">{record.operatorName} · {new Date(record.createdAt).toLocaleString('zh-CN')}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -288,38 +368,51 @@ export function CalibrationDetail({ id }: { id: string }) {
           <span class="text-sm text-slate-500 mr-2">操作:</span>
           {role === 'collector' && (
             <>
-              <button class="btn-secondary text-sm" disabled={actionLoading} onClick={() => handleAction('supplement')}>
+              <button class="btn-secondary text-sm" disabled={actionLoading} onClick={handleCollectorSupplement}>
                 补齐材料
               </button>
-              <button class="btn-primary text-sm" disabled={actionLoading} onClick={() => handleAction('resubmit')}>
+              <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleCollectorResubmit}>
                 重新提交
               </button>
             </>
           )}
           {role === 'engineer' && (
             <>
-              <button class="btn-primary text-sm" disabled={actionLoading} onClick={() => handleAction('process')}>
+              <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleEngineerProcess}>
                 办理
               </button>
-              <button class="btn-danger text-sm" disabled={actionLoading} onClick={() => handleAction('mark-exception')}>
-                标记异常
-              </button>
-              <button class="btn-warning text-sm" disabled={actionLoading} onClick={() => handleAction('submit-review')}>
-                提交复核
+              {canMarkException && (
+                <button class="btn-danger text-sm" disabled={actionLoading} onClick={() => handleStatusChange('异常', '检测工程师标记异常')}>
+                  标记异常
+                </button>
+              )}
+              {canSubmitReview && (
+                <button class="btn-warning text-sm" disabled={actionLoading} onClick={() => handleStatusChange('已复查')}>
+                  提交复核
+                </button>
+              )}
+              <button class="btn-secondary text-sm" disabled={actionLoading} onClick={() => setShowUsageModal(true)}>
+                添加使用记录
               </button>
             </>
           )}
           {role === 'director' && (
             <>
-              <button class="btn-primary text-sm" disabled={actionLoading} onClick={() => handleAction('confirm-close')}>
-                确认收口
-              </button>
-              <button class="btn-secondary text-sm" disabled={actionLoading} onClick={() => handleAction('return')}>
-                退回补正
-              </button>
-              <button class="btn-primary text-sm" disabled={actionLoading} onClick={() => handleAction('mark-reviewed')}>
-                标记已复查
-              </button>
+              {canConfirmClose && (
+                <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleDirectorConfirm}>
+                  确认收口
+                </button>
+              )}
+              {canReturn && (
+                <button class="btn-secondary text-sm" disabled={actionLoading} onClick={() => setShowReturnModal(true)}>
+                  退回补正
+                </button>
+              )}
+              {detail.status === '异常' && (
+                <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleDirectorMarkReviewed}>
+                  标记已复查
+                </button>
+              )}
             </>
           )}
         </div>
@@ -344,6 +437,24 @@ export function CalibrationDetail({ id }: { id: string }) {
   );
 }
 
+const ROLE_TRANSITIONS: Record<string, Record<string, string[]>> = {
+  collector: {
+    '待确认': ['异常'],
+    '异常': [],
+    '已复查': [],
+  },
+  engineer: {
+    '待确认': ['异常', '已复查'],
+    '异常': ['已复查'],
+    '已复查': [],
+  },
+  director: {
+    '待确认': ['异常', '已复查'],
+    '异常': ['待确认', '已复查'],
+    '已复查': [],
+  },
+};
+
 function InfoItem({ label, value }: { label: string; value: string }) {
   return (
     <div>
@@ -356,7 +467,7 @@ function InfoItem({ label, value }: { label: string; value: string }) {
 function AuditNoteItem({ note }: { note: AuditNote }) {
   return (
     <div class={`timeline-item timeline-item-status-${note.status}`}>
-      <div class="text-xs text-slate-400 mb-0.5">{note.createdAt}</div>
+      <div class="text-xs text-slate-400 mb-0.5">{new Date(note.createdAt).toLocaleString('zh-CN')}</div>
       <div class="text-sm text-slate-700">{note.note}</div>
       <div class="flex items-center gap-2 mt-1">
         <StatusBadge status={note.status} />
