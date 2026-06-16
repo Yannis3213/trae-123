@@ -208,6 +208,11 @@ export default function Workbench() {
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
   }
+  function isMyHandler(ev: GridEvent): boolean {
+    return currentUser?.id === ev.current_handler_id &&
+      currentUser?.role === ev.current_handler_role;
+  }
+
   function toggleSelectAll() {
     if (
       selectedIds.length === eventList.length && eventList.length > 0
@@ -497,19 +502,31 @@ export default function Workbench() {
                   </span>
                 )}
                 <div style="flex:1;"></div>
-                <button class="btn btn-sm btn-success" onClick={() => openBatch("sign")}>
-                  批量签收
-                </button>
-                <button class="btn btn-sm btn-danger" onClick={() => openBatch("return")}>
-                  批量退回
-                </button>
-                {currentUser.role !== "leader" && (
+                {(currentUser.role === "leader" || currentUser.role === "street_clerk") && (
                   <button
-                    class="btn btn-sm btn-primary"
-                    onClick={() => openBatch("complete")}
+                    class="btn btn-sm btn-success"
+                    onClick={() => openBatch("sign")}
                   >
-                    批量补正提交
+                    {currentUser.role === "leader" ? "批量复核签收" : "批量签收"}
                   </button>
+                )}
+                {(currentUser.role === "leader" || currentUser.role === "street_clerk") && (
+                  <button class="btn btn-sm btn-danger" onClick={() => openBatch("return")}>
+                    批量异常回传
+                  </button>
+                )}
+                {currentUser.role === "community_worker" && (
+                  <>
+                    <button
+                      class="btn btn-sm btn-primary"
+                      onClick={() => openBatch("complete")}
+                    >
+                      批量补正提交
+                    </button>
+                    <button class="btn btn-sm btn-danger" onClick={() => openBatch("return")}>
+                      批量发起退回
+                    </button>
+                  </>
                 )}
                 <button class="btn btn-sm btn-default" onClick={() => setSelectedIds([])}>
                   清空
@@ -785,8 +802,18 @@ export default function Workbench() {
                   </div>
 
                   <div class="detail-actions">
-                    <div style="font-size:12px; color:#64748b;">
-                      操作区：处置派单 / 复核关闭 / 异常回传
+                    <div style="font-size:12px; color:#64748b; display:flex; align-items:center; gap:12px;">
+                      <span>操作区：处置派单 / 复核关闭 / 异常回传</span>
+                      {!isMyHandler(selectedEvent) && (
+                        <span style="color:#dc2626; font-weight:600;">
+                          ⚠ 此单据当前处理人是【{selectedEvent.current_handler_name}（{ROLE_LABEL[selectedEvent.current_handler_role]}）】，您无操作权限
+                        </span>
+                      )}
+                      {isMyHandler(selectedEvent) && (
+                        <span style="color:#166534; font-weight:600;">
+                          ✓ 此单据在您的待办队列中
+                        </span>
+                      )}
                     </div>
                     <div class="action-row">
                       {currentUser.role === "leader"
@@ -794,14 +821,14 @@ export default function Workbench() {
                           <>
                             <button
                               class="btn btn-success"
-                              disabled={selectedEvent.status !== "pending_receipt"}
+                              disabled={selectedEvent.status !== "pending_receipt" || !isMyHandler(selectedEvent)}
                               onClick={() => openProcess("sign")}
                             >
                               ✓ 复核签收
                             </button>
                             <button
                               class="btn btn-danger"
-                              disabled={selectedEvent.status === "receipt_completed"}
+                              disabled={selectedEvent.status === "receipt_completed" || !isMyHandler(selectedEvent)}
                               onClick={() => openProcess("return")}
                             >
                               ✕ 异常退回
@@ -811,19 +838,23 @@ export default function Workbench() {
                         : currentUser.role === "street_clerk"
                         ? (
                           <>
-                            <button class="btn btn-primary" onClick={() => openProcess("dispatch")}>
+                            <button
+                              class="btn btn-primary"
+                              disabled={!isMyHandler(selectedEvent)}
+                              onClick={() => openProcess("dispatch")}
+                            >
                               📤 处置派单
                             </button>
                             <button
                               class="btn btn-success"
-                              disabled={selectedEvent.status !== "pending_receipt"}
+                              disabled={selectedEvent.status !== "pending_receipt" || !isMyHandler(selectedEvent)}
                               onClick={() => openProcess("sign")}
                             >
                               ✓ 签收
                             </button>
                             <button
                               class="btn btn-danger"
-                              disabled={selectedEvent.status === "receipt_completed"}
+                              disabled={selectedEvent.status === "receipt_completed" || !isMyHandler(selectedEvent)}
                               onClick={() => openProcess("return")}
                             >
                               ✕ 异常回传
@@ -832,13 +863,19 @@ export default function Workbench() {
                         )
                         : (
                           <>
-                            <button class="btn btn-primary" onClick={() => openProcess("complete")}>
+                            <button
+                              class="btn btn-primary"
+                              disabled={!isMyHandler(selectedEvent) || currentUser.id !== selectedEvent.submitter_id}
+                              onClick={() => openProcess("complete")}
+                              title={currentUser.id !== selectedEvent.submitter_id ? "仅发起人可补正提交" : ""}
+                            >
                               ✎ 补正提交
                             </button>
                             <button
                               class="btn btn-danger"
-                              disabled={selectedEvent.status === "receipt_completed"}
+                              disabled={selectedEvent.status === "receipt_completed" || !isMyHandler(selectedEvent) || currentUser.id !== selectedEvent.submitter_id}
                               onClick={() => openProcess("return")}
+                              title={currentUser.id !== selectedEvent.submitter_id ? "仅发起人可发起退回" : ""}
                             >
                               ✕ 发起退回
                             </button>

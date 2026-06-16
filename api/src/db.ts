@@ -67,10 +67,43 @@ export function initTables() {
       FOREIGN KEY (event_id) REFERENCES grid_events(id)
     );
 
+    CREATE TABLE IF NOT EXISTS batch_operations (
+      id TEXT PRIMARY KEY,
+      operator_id TEXT NOT NULL,
+      operator_name TEXT NOT NULL,
+      operator_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      total_count INTEGER NOT NULL,
+      success_count INTEGER NOT NULL DEFAULT 0,
+      fail_count INTEGER NOT NULL DEFAULT 0,
+      result_summary TEXT DEFAULT '',
+      result_json TEXT DEFAULT '',
+      remark TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS batch_fail_details (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      event_no TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      operator_id TEXT NOT NULL,
+      operator_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      current_handler_id TEXT DEFAULT '',
+      current_handler_role TEXT DEFAULT '',
+      event_status TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (batch_id) REFERENCES batch_operations(id)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_grid_events_status ON grid_events(status);
     CREATE INDEX IF NOT EXISTS idx_grid_events_handler ON grid_events(current_handler_id);
     CREATE INDEX IF NOT EXISTS idx_grid_events_role ON grid_events(current_handler_role);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_event ON audit_logs(event_id);
+    CREATE INDEX IF NOT EXISTS idx_batch_fail_event ON batch_fail_details(event_id);
+    CREATE INDEX IF NOT EXISTS idx_batch_fail_batch ON batch_fail_details(batch_id);
   `)
 }
 

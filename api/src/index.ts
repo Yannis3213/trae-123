@@ -1,6 +1,6 @@
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
-import { ensureDbReady, getAllUsers, getUserByUsername, getEventList, getEventDetail, getAuditLogs, processEvent, batchProcess } from './services'
+import { ensureDbReady, getAllUsers, getUserByUsername, getEventList, getEventDetail, getAuditLogs, processEvent, batchProcess, getBatchFailsByEvent, getRecentBatches } from './services'
 import type { Role, EventStatus } from './types'
 
 const PORT = 8009
@@ -99,6 +99,15 @@ fastify.post<{
 
   const r = batchProcess({ eventIds, operator, action, ...rest })
   return { code: 0, data: r }
+})
+
+fastify.get<{ Params: { eventId: string } }>('/api/events/:eventId/batch-fails', async (req) => {
+  return { code: 0, data: getBatchFailsByEvent(req.params.eventId) }
+})
+
+fastify.get('/api/batches/recent', async (req) => {
+  const limit = parseInt((req.query as any)?.limit || '10', 10)
+  return { code: 0, data: getRecentBatches(limit) }
 })
 
 const start = async () => {

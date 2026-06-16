@@ -77,6 +77,12 @@ export const api = {
         body: JSON.stringify(params),
       },
     ),
+
+  getEventBatchFails: (eventId: string) =>
+    request<any[]>(`/events/${eventId}/batch-fails`),
+
+  getRecentBatches: (limit = 10) =>
+    request<any[]>(`/batches/recent?limit=${limit}`),
 };
 
 export function parseJsonField<T>(raw: string, fallback: T): T {
