@@ -444,6 +444,93 @@ const initDb = async () => {
     insertAuditNote(req8, req8ConfirmTrace, 'attachment', '退回附件: 签收复核记录.doc', 6, '陈校长');
     insertAuditNote(req8, req8HandleTrace, 'attachment', '补发证据: 补货确认单_数学.pdf', 4, '赵班主任');
 
+    // REQ9: 权限与异常拦截样例 - 越权尝试、状态冲突、缺少原因的审计记录
+    const req9 = insertReq(
+      'REQ2024009', '六年级1班秋季教材领用', '朝阳校区', '六年级', '1班', 46,
+      'abnormal', 'manual', null, 1, '张老师',
+      3, '王班主任', now, now, null, dueDate,
+      92, 60, 32, '包含越权尝试/状态冲突/缺原因拦截审计',
+      '补正签收数量和证据', '签收数量不符且缺少证据，请重新核对',
+      '校长退回后已补正重新提交',
+      null
+    );
+    insertItem(req9, 4, '小学语文二年级上册', '9787107123459', '语文', '六年级', 46, 30, 16, 'backorder', '部分签收，缺16本', null, null, null);
+    insertItem(req9, 5, '小学数学二年级上册', '9787107123460', '数学', '六年级', 46, 30, 16, 'backorder', '部分签收，缺16本', null, null, null);
+    const req9SubmitT = insertTrace(req9, 'submit', null, 'pending', 1, '张老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    const req9HandleT = insertTrace(req9, 'handle', 'pending', 'abnormal', 3, '王班主任', 'headteacher', '班主任处理，部分签收缺32本，未附证据', null, null, null);
+    // 海淀校区班主任赵班主任越权尝试处理朝阳校区REQ9
+    const req9Block1T = insertTrace(req9, 'handle_blocked', 'abnormal', 'abnormal', 4, '赵班主任', 'headteacher',
+      '[拦截-campus_mismatch] 校区不一致：操作人校区=海淀校区，领用单校区=朝阳校区',
+      null, null, '校区不一致：操作人校区=海淀校区，领用单校区=朝阳校区');
+    insertAuditNote(req9, req9Block1T, 'campus_mismatch', '校区不一致拦截：海淀校区赵班主任尝试处理朝阳校区领用单', 4, '赵班主任');
+    // 非指派班主任(如其他朝阳班主任)越权尝试处理
+    const req9Block2T = insertTrace(req9, 'handle_blocked', 'abnormal', 'abnormal', 999, '未指派班主任', 'headteacher',
+      '[拦截-permission_denied] 越权操作：指派班主任是 ID=3(王班主任)，当前操作人无处理权限',
+      null, null, '越权操作：指派班主任是 ID=3(王班主任)，当前操作人无处理权限');
+    insertAuditNote(req9, req9Block2T, 'permission_denied', '越权拦截：非指派班主任尝试处理该领用单', 999, '未指派班主任');
+    // 朝阳校区校长尝试退回时未填退回意见和补正原因被拦截
+    const req9Block3T = insertTrace(req9, 'confirm_blocked', 'abnormal', 'abnormal', 5, '刘校长', 'principal',
+      '[拦截-missing_reason] 缺少退回意见：校长退回班主任必须填写退回意见',
+      null, null, '缺少退回意见：校长退回班主任必须填写退回意见');
+    insertAuditNote(req9, req9Block3T, 'missing_reason', '缺少原因拦截：校长退回时未填写退回意见和补正原因', 5, '刘校长');
+    // 班主任尝试在已完成状态重新处理(状态冲突)
+    const req9Block4T = insertTrace(req9, 'handle_blocked', 'completed', 'completed', 3, '王班主任', 'headteacher',
+      '[拦截-status_conflict] 状态冲突：当前状态=completed，不允许班主任处理，仅允许 pending/abnormal',
+      null, null, '状态冲突：当前状态=completed，不允许班主任处理');
+    insertAuditNote(req9, req9Block4T, 'status_conflict', '状态冲突拦截：已完成状态下班主任试图重复处理', 3, '王班主任');
+    // 校长正常退回
+    const req9ReturnT = insertTrace(req9, 'return', 'abnormal', 'abnormal', 5, '刘校长', 'principal',
+      '校长退回：签收数量不符且缺少证据，请重新核对',
+      '补正签收数量和证据', '签收数量不符且缺少证据，请重新核对',
+      '校长退回后已补正重新提交');
+    insertAuditNote(req9, req9ReturnT, 'return_principal', '校长退回：签收数量不符且缺少证据，请重新核对', 5, '刘校长');
+    // 班主任重新处理但未填补正说明，被拦截
+    const req9Block5T = insertTrace(req9, 'handle_blocked', 'abnormal', 'abnormal', 3, '王班主任', 'headteacher',
+      '[拦截-missing_reason] 缺少补正原因：校长退回后重新处理必须填写补正说明（针对校长退回意见的回应）',
+      null, null, '缺少补正原因：校长退回后重新处理必须填写补正说明');
+    insertAuditNote(req9, req9Block5T, 'missing_reason', '缺少补正原因拦截：校长退回后班主任重新处理未填补正说明', 3, '王班主任');
+    // 班主任补正后重新处理
+    const req9ReHandleT = insertTrace(req9, 'handle', 'abnormal', 'abnormal', 3, '王班主任', 'headteacher',
+      '存在异常，待校长确认（校长退回后重新处理）',
+      '按校长要求补正了签收说明和学生签字页证据', null,
+      '校长退回后已补正重新提交');
+    insertAuditNote(req9, req9ReHandleT, 'correction_note', '补正说明（回应校长退回）: 按校长要求补正了签收说明和学生签字页证据', 3, '王班主任');
+    insertAttachment(req9, null, 'evidence', '学生签字补正扫描件.pdf', '学生签字补正扫描件.pdf', 204800, 3);
+    insertAuditNote(req9, req9ReHandleT, 'attachment', '处理时提交附件: 学生签字补正扫描件.pdf', 3, '王班主任');
+    insertAttachment(req9, null, 'evidence', '签收数量核对表.xlsx', '签收数量核对表.xlsx', 86016, 3);
+    insertAuditNote(req9, req9ReHandleT, 'attachment', '处理时提交附件: 签收数量核对表.xlsx', 3, '王班主任');
+
+    // REQ10: 校长流转顺序/越权确认拦截样例
+    const req10 = insertReq(
+      'REQ2024010', '五年级2班秋季教材领用', '海淀校区', '五年级', '2班', 41,
+      'pending', 'manual', null, 2, '李老师',
+      null, null, now, null, null, dueDate,
+      82, 0, 0, '校长试图跳过班主任直接确认，被拦截',
+      null, null, null, null
+    );
+    insertItem(req10, 7, '小学语文三年级上册', '9787107123462', '语文', '五年级', 41, 0, 0, 'pending', '', null, null, null);
+    insertItem(req10, 8, '小学数学三年级上册', '9787107123463', '数学', '五年级', 41, 0, 0, 'pending', '', null, null, null);
+    const req10SubmitT = insertTrace(req10, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请（暂未指派班主任）', null, null, null);
+    // 朝阳校区校长越权尝试确认海淀校区REQ10
+    const req10Block1T = insertTrace(req10, 'confirm_blocked', 'pending', 'pending', 5, '刘校长', 'principal',
+      '[拦截-campus_mismatch] 校区不一致：校长校区=朝阳校区，领用单校区=海淀校区',
+      null, null, '校区不一致：校长校区=朝阳校区，领用单校区=海淀校区');
+    insertAuditNote(req10, req10Block1T, 'campus_mismatch', '校区不一致拦截：朝阳校区刘校长尝试确认海淀校区领用单', 5, '刘校长');
+    // 海淀校区陈校长尝试确认，但该单尚未指派班主任处理，被流转顺序拦截
+    const req10Block2T = insertTrace(req10, 'confirm_blocked', 'pending', 'pending', 6, '陈校长', 'principal',
+      '[拦截-flow_conflict] 流转冲突：该领用单还没有指派班主任处理，校长无法越权确认',
+      null, null, '流转冲突：该领用单还没有指派班主任处理，校长无法越权确认');
+    insertAuditNote(req10, req10Block2T, 'flow_conflict', '流转顺序拦截：校长试图在班主任处理前直接确认', 6, '陈校长');
+    // 班主任退回教务老师时只填退回意见不填补正原因，被拦截（先更新指派）
+    db.execute(`
+      UPDATE requisitions SET handler_id = 4, handler_name = '赵班主任' WHERE id = ?
+    `, [req10]);
+    const req10Reassign = insertTrace(req10, 'update', 'pending', 'pending', 2, '李老师', 'teacher', '已指派赵班主任处理', null, null, null);
+    const req10Block3T = insertTrace(req10, 'return_blocked', 'pending', 'pending', 4, '赵班主任', 'headteacher',
+      '[拦截-missing_reason] 缺少补正原因：班主任退回时必须告诉教务老师具体需要补正什么',
+      null, null, '缺少补正原因：班主任退回时必须告诉教务老师具体需要补正什么');
+    insertAuditNote(req10, req10Block3T, 'missing_reason', '缺少补正原因拦截：班主任退回只填退回意见不填补正原因', 4, '赵班主任');
+
     // 导入批次记录
     db.execute(`
       INSERT INTO import_batches (batch_no, filename, total_count, success_count, fail_count, imported_by, remark)
@@ -468,6 +555,8 @@ const initDb = async () => {
   console.log('  REQ2024006: 逾期异常-超过到期日期（1个逾期催办附件）');
   console.log('  REQ2024007: 退回补正-班主任退回教务老师（1个退回附件）');
   console.log('  REQ2024008: 状态冲突-校长退回重处理（1个退回+1个补发证据）');
+  console.log('  REQ2024009: 权限拦截审计-越权/校区/状态冲突/缺补正原因 共5条拦截审计');
+  console.log('  REQ2024010: 流转顺序拦截-校长越权确认/跨校区确认/退回缺原因 共3条拦截审计');
   process.exit(0);
 };
 

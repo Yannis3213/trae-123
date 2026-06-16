@@ -727,35 +727,83 @@ export default function RequisitionDetail({ id }: Props) {
           <div className="card">
             <h3 className="card-title">处理轨迹</h3>
             <div className="timeline">
-              {traces.map((trace) => (
-                <div key={trace.id} className="timeline-item">
-                  <div className="time">{formatDate(trace.created_at)}</div>
-                  <div className="title">
-                    {trace.operator_name}
-                    <span className="text-sm text-muted" style={{ marginLeft: "8px" }}>
-                      ({ROLE_MAP[trace.operator_role] || trace.operator_role})
-                    </span>
+              {traces.map((trace) => {
+                const isBlockedAction = trace.action && (
+                  trace.action.endsWith("_blocked")
+                  || trace.comment?.startsWith("[拦截-")
+                );
+                const actionLabel = (() => {
+                  switch (trace.action) {
+                    case "submit": return "提交申请";
+                    case "import": return "批量导入";
+                    case "handle": return "班主任处理";
+                    case "confirm": return "校长确认";
+                    case "return": return "退回补正";
+                    case "backorder_complete": return "缺货补发处理";
+                    case "update": return "修改领用单";
+                    case "handle_blocked": return "处理被拦截";
+                    case "confirm_blocked": return "确认被拦截";
+                    case "return_blocked": return "退回被拦截";
+                    case "backorder_blocked": return "补发被拦截";
+                    default: return trace.action || "-";
+                  }
+                })();
+                return (
+                  <div
+                    key={trace.id}
+                    className="timeline-item"
+                    style={{
+                      background: isBlockedAction ? "#fff8f8" : "transparent",
+                      border: isBlockedAction ? "1px dashed #ffccc7" : "none",
+                      borderRadius: "6px",
+                      padding: isBlockedAction ? "8px" : "0",
+                    }}
+                  >
+                    <div className="flex-between">
+                      <div className="time">{formatDate(trace.created_at)}</div>
+                      <span className="text-sm" style={{
+                        color: isBlockedAction ? "#f5222d" : "#8c8c8c",
+                        fontWeight: isBlockedAction ? "600" : "400",
+                      }}>
+                        {isBlockedAction && "⛔ "}
+                        {actionLabel}
+                      </span>
+                    </div>
+                    <div className="title" style={{ marginTop: "4px" }}>
+                      {trace.operator_name}
+                      <span className="text-sm text-muted" style={{ marginLeft: "8px" }}>
+                        ({ROLE_MAP[trace.operator_role] || trace.operator_role})
+                      </span>
+                    </div>
+                    <div className="content" style={{
+                      color: isBlockedAction ? "#cf1322" : undefined,
+                      fontWeight: isBlockedAction ? "500" : "400",
+                    }}>
+                      {trace.comment || trace.action}
+                      {trace.from_status && trace.to_status && trace.from_status !== trace.to_status && (
+                        <div className="text-sm" style={{ marginTop: "4px" }}>
+                          {getStatusLabel(trace.from_status)} → {getStatusLabel(trace.to_status)}
+                        </div>
+                      )}
+                      {trace.from_status && trace.to_status && trace.from_status === trace.to_status && isBlockedAction && (
+                        <div className="text-sm" style={{ marginTop: "4px" }}>
+                          状态未变更: {getStatusLabel(trace.from_status)}
+                        </div>
+                      )}
+                      {trace.correction_reason && (
+                        <div className="text-sm" style={{ marginTop: "4px", color: "#2c5282" }}>
+                          补正原因: {trace.correction_reason}
+                        </div>
+                      )}
+                      {trace.return_opinion && (
+                        <div className="text-sm text-danger" style={{ marginTop: "4px" }}>
+                          退回意见: {trace.return_opinion}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="content">
-                    {trace.comment || trace.action}
-                    {trace.from_status && trace.to_status && (
-                      <div className="text-sm" style={{ marginTop: "4px" }}>
-                        {getStatusLabel(trace.from_status)} → {getStatusLabel(trace.to_status)}
-                      </div>
-                    )}
-                    {trace.correction_reason && (
-                      <div className="text-sm" style={{ marginTop: "4px", color: "#2c5282" }}>
-                        补正原因: {trace.correction_reason}
-                      </div>
-                    )}
-                    {trace.return_opinion && (
-                      <div className="text-sm text-danger" style={{ marginTop: "4px" }}>
-                        退回意见: {trace.return_opinion}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -768,15 +816,68 @@ export default function RequisitionDetail({ id }: Props) {
                 暂无审计备注
               </div>
             ) : (
-              auditNotes.map((note) => (
-                <div key={note.id} className="audit-note">
-                  <div className="audit-type">{note.type}</div>
-                  <div className="audit-content">{note.content}</div>
-                  <div className="audit-meta">
-                    {note.operator_name} · {formatDate(note.created_at)}
+              auditNotes.map((note) => {
+                const isBlocked = note.type === "permission_denied"
+                  || note.type === "status_conflict"
+                  || note.type === "missing_reason"
+                  || note.type === "campus_mismatch"
+                  || note.type === "flow_conflict";
+                return (
+                  <div
+                    key={note.id}
+                    className="audit-note"
+                    style={{
+                      border: isBlocked ? "1px solid #ffe0e0" : "1px solid #f0f0f0",
+                      background: isBlocked ? "#fff8f8" : "transparent",
+                      borderLeft: isBlocked ? "4px solid #f5222d" : "4px solid #1890ff",
+                    }}
+                  >
+                    <div className="flex-between" style={{ marginBottom: "4px" }}>
+                      <div className="audit-type" style={{
+                        color: isBlocked ? "#f5222d" : undefined,
+                        fontWeight: "600",
+                      }}>
+                        {isBlocked && "⛔ "}
+                        {note.type === "permission_denied" && "越权拦截"}
+                        {note.type === "status_conflict" && "状态冲突拦截"}
+                        {note.type === "missing_reason" && "缺少必填原因"}
+                        {note.type === "campus_mismatch" && "校区不一致拦截"}
+                        {note.type === "flow_conflict" && "流转顺序拦截"}
+                        {note.type === "attachment" && "附件"}
+                        {note.type === "abnormal" && "异常回传"}
+                        {note.type === "return" && "退回补正"}
+                        {note.type === "return_principal" && "校长退回"}
+                        {note.type === "diff" && "导入差异"}
+                        {note.type === "import_diff" && "导入差异"}
+                        {note.type === "missing_evidence" && "缺证据"}
+                        {note.type === "overdue" && "逾期"}
+                        {note.type === "submit_note" && "提交备注"}
+                        {note.type === "correction_note" && "补正说明"}
+                        {note.type !== "permission_denied"
+                          && note.type !== "status_conflict"
+                          && note.type !== "missing_reason"
+                          && note.type !== "campus_mismatch"
+                          && note.type !== "flow_conflict"
+                          && note.type !== "attachment"
+                          && note.type !== "abnormal"
+                          && note.type !== "return"
+                          && note.type !== "return_principal"
+                          && note.type !== "diff"
+                          && note.type !== "import_diff"
+                          && note.type !== "missing_evidence"
+                          && note.type !== "overdue"
+                          && note.type !== "submit_note"
+                          && note.type !== "correction_note"
+                          && note.type}
+                      </div>
+                    </div>
+                    <div className="audit-content">{note.content}</div>
+                    <div className="audit-meta">
+                      {note.operator_name} · {formatDate(note.created_at)}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}

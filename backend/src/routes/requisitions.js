@@ -33,6 +33,17 @@ const addAuditNote = async (db, requisitionId, traceId, type, content, operatorI
   `, [requisitionId, traceId, type, content, operatorId, operatorName]);
 };
 
+const addBlockedAudit = async (db, requisitionId, action, fromStatus, toStatus,
+  operatorId, operatorName, operatorRole, blockType, blockReason, extra = {}) => {
+  const traceId = await addProcessTrace(
+    db, requisitionId, action, fromStatus, toStatus,
+    operatorId, operatorName, operatorRole,
+    { ...extra, comment: `[拦截-${blockType}] ${blockReason}`, audit_remark: blockReason }
+  );
+  await addAuditNote(db, requisitionId, traceId, blockType, blockReason, operatorId, operatorName);
+  return traceId;
+};
+
 router.get('/', async (ctx) => {
   const db = ctx.state.db;
   const {
@@ -347,19 +358,63 @@ router.post('/:id/handle', async (ctx) => {
     return;
   }
 
-  if (requisition.status !== 'pending' && requisition.status !== 'abnormal') {
-    ctx.status = 400;
-    ctx.body = { success: false, message: '当前状态不允许处理' };
+  const user = await db.queryOne('SELECT name, campus FROM users WHERE id = ?', [userId]);
+
+  if (requisition.handler_id && requisition.handler_id !== userId) {
+    await addBlockedAudit(
+      db, id, 'handle_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'permission_denied',
+      `越权操作：指派班主任是 ID=${requisition.handler_id}(${requisition.handler_name || ''})，当前操作人无处理权限`
+    );
+    ctx.status = 403;
+    ctx.body = { success: false, message: `该领用单已指派给${requisition.handler_name}处理，您无操作权限` };
     return;
   }
 
-  const user = await db.queryOne('SELECT name FROM users WHERE id = ?', [userId]);
+  if (user.campus && requisition.campus && user.campus !== requisition.campus) {
+    await addBlockedAudit(
+      db, id, 'handle_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'campus_mismatch',
+      `校区不一致：操作人校区=${user.campus}，领用单校区=${requisition.campus}`
+    );
+    ctx.status = 403;
+    ctx.body = { success: false, message: `您是${user.campus}班主任，无法处理${requisition.campus}的领用单` };
+    return;
+  }
+
+  if (requisition.status !== 'pending' && requisition.status !== 'abnormal') {
+    await addBlockedAudit(
+      db, id, 'handle_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'status_conflict',
+      `状态冲突：当前状态=${requisition.status}，班主任仅允许处理 pending/abnormal`
+    );
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前状态不允许处理，仅待签收或异常回传状态可处理' };
+    return;
+  }
+
   const fromStatus = requisition.status;
+  const isRehandleFromPrincipal = (requisition.status === 'abnormal' && requisition.return_opinion);
 
   if (action === 'return' && requisition.status === 'pending') {
-    if (!return_opinion) {
+    if (!return_opinion || return_opinion.trim() === '') {
+      await addBlockedAudit(
+        db, id, 'return_blocked', requisition.status, requisition.status,
+        userId, user.name, 'headteacher', 'missing_reason',
+        '缺少退回意见：班主任退回教务老师必须填写退回意见'
+      );
       ctx.status = 400;
       ctx.body = { success: false, message: '退回必须填写退回意见' };
+      return;
+    }
+    if (!correction_reason || correction_reason.trim() === '') {
+      await addBlockedAudit(
+        db, id, 'return_blocked', requisition.status, requisition.status,
+        userId, user.name, 'headteacher', 'missing_reason',
+        '缺少补正原因：班主任退回时必须告诉教务老师具体需要补正什么'
+      );
+      ctx.status = 400;
+      ctx.body = { success: false, message: '退回必须填写补正原因（告诉教务老师改什么）' };
       return;
     }
 
@@ -388,7 +443,6 @@ router.post('/:id/handle', async (ctx) => {
     }
 
     await addAuditNote(db, id, traceId, 'return', '退回补正：' + return_opinion, userId, user.name);
-
     if (attachments && Array.isArray(attachments) && attachments.length > 0) {
       await addAuditNote(db, id, traceId, 'attachment',
         '处理时提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
@@ -400,7 +454,23 @@ router.post('/:id/handle', async (ctx) => {
   }
 
   if (action === 'complete' || action === 'abnormal') {
+    if (isRehandleFromPrincipal && (!correction_reason || correction_reason.trim() === '')) {
+      await addBlockedAudit(
+        db, id, 'handle_blocked', requisition.status, requisition.status,
+        userId, user.name, 'headteacher', 'missing_reason',
+        '缺少补正原因：校长退回后重新处理必须填写补正说明（针对校长退回意见的回应）'
+      );
+      ctx.status = 400;
+      ctx.body = { success: false, message: '校长退回后重新处理，必须填写补正原因（回应校长退回意见）' };
+      return;
+    }
+
     if (!items || items.length === 0) {
+      await addBlockedAudit(
+        db, id, 'handle_blocked', requisition.status, requisition.status,
+        userId, user.name, 'headteacher', 'missing_reason',
+        '缺少处理明细：班主任处理时必须提交签收明细'
+      );
       ctx.status = 400;
       ctx.body = { success: false, message: '请提交处理明细' };
       return;
@@ -424,11 +494,8 @@ router.post('/:id/handle', async (ctx) => {
       const backorder = dbItem.quantity - qty - abnormal;
 
       let itemStatus = 'pending';
-      if (qty >= dbItem.quantity) {
-        itemStatus = 'completed';
-      } else if (backorder > 0) {
-        itemStatus = 'backorder';
-      }
+      if (qty >= dbItem.quantity) itemStatus = 'completed';
+      else if (backorder > 0) itemStatus = 'backorder';
 
       if (textbook) {
         await db.execute('UPDATE textbooks SET stock = stock - ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [qty, textbook.id]);
@@ -438,13 +505,8 @@ router.post('/:id/handle', async (ctx) => {
 
       await db.execute(`
         UPDATE requisition_items SET
-          received_quantity = ?,
-          abnormal_quantity = ?,
-          backorder_quantity = ?,
-          stock_before = ?,
-          stock_after = ?,
-          status = ?,
-          fail_reason = ?,
+          received_quantity = ?, abnormal_quantity = ?, backorder_quantity = ?,
+          stock_before = ?, stock_after = ?, status = ?, fail_reason = ?,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `, [qty, abnormal, backorder, stockBefore, stockAfter, itemStatus, item.fail_reason || null, item.id]);
@@ -468,28 +530,29 @@ router.post('/:id/handle', async (ctx) => {
 
     await db.execute(`
       UPDATE requisitions SET
-        status = ?,
-        handler_id = ?,
-        handler_name = ?,
-        handle_time = ?,
-        received_quantity = ?,
-        abnormal_quantity = ?,
-        backorder_quantity = ?,
+        status = ?, handler_id = ?, handler_name = ?, handle_time = ?,
+        received_quantity = ?, abnormal_quantity = ?, backorder_quantity = ?,
         evidence = ?,
+        correction_reason = ?,
+        return_opinion = CASE WHEN ? = 'completed' THEN NULL ELSE return_opinion END,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `, [
       toStatus, userId, user.name, new Date().toISOString(),
       receivedQty, abnormalQty, backorderQty,
-      evidence || requisition.evidence, id
+      evidence || requisition.evidence,
+      isRehandleFromPrincipal ? correction_reason : requisition.correction_reason,
+      toStatus,
+      id
     ]);
 
     const traceId = await addProcessTrace(
       db, id, 'handle', fromStatus, toStatus,
       userId, user.name, 'headteacher',
       {
-        comment: comment || (toStatus === 'completed' ? '签收完成' : '存在异常，待校长确认'),
-        correction_reason,
+        comment: comment || (toStatus === 'completed' ? '签收完成' : '存在异常，待校长确认') +
+          (isRehandleFromPrincipal ? '（校长退回后重新处理）' : ''),
+        correction_reason: isRehandleFromPrincipal ? correction_reason : null,
         return_opinion
       }
     );
@@ -508,7 +571,11 @@ router.post('/:id/handle', async (ctx) => {
         '异常回传：异常' + abnormalQty + '本，缺货' + backorderQty + '本',
         userId, user.name);
     }
-
+    if (isRehandleFromPrincipal) {
+      await addAuditNote(db, id, traceId, 'correction_note',
+        '补正说明（回应校长退回）: ' + (correction_reason || '已按要求补正'),
+        userId, user.name);
+    }
     if (attachments && Array.isArray(attachments) && attachments.length > 0) {
       await addAuditNote(db, id, traceId, 'attachment',
         '处理时提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
@@ -544,22 +611,49 @@ router.post('/:id/confirm', async (ctx) => {
     return;
   }
 
-  if (requisition.status !== 'abnormal' && requisition.status !== 'completed') {
-    ctx.status = 400;
-    ctx.body = { success: false, message: '当前状态不允许确认' };
+  const user = await db.queryOne('SELECT name, campus FROM users WHERE id = ?', [userId]);
+
+  if (user.campus && requisition.campus && user.campus !== requisition.campus) {
+    await addBlockedAudit(
+      db, id, 'confirm_blocked', requisition.status, requisition.status,
+      userId, user.name, 'principal', 'campus_mismatch',
+      `校区不一致：校长校区=${user.campus}，领用单校区=${requisition.campus}`
+    );
+    ctx.status = 403;
+    ctx.body = { success: false, message: `您是${user.campus}校长，无法确认${requisition.campus}的领用单` };
     return;
   }
 
-  const user = await db.queryOne('SELECT name FROM users WHERE id = ?', [userId]);
+  if (!requisition.handler_id) {
+    await addBlockedAudit(
+      db, id, 'confirm_blocked', requisition.status, requisition.status,
+      userId, user.name, 'principal', 'flow_conflict',
+      '流转冲突：该领用单还没有指派班主任处理，校长无法越权确认'
+    );
+    ctx.status = 400;
+    ctx.body = { success: false, message: '该领用单尚未指派班主任处理，校长无法直接确认' };
+    return;
+  }
+
+  if (requisition.status !== 'abnormal' && requisition.status !== 'completed') {
+    await addBlockedAudit(
+      db, id, 'confirm_blocked', requisition.status, requisition.status,
+      userId, user.name, 'principal', 'status_conflict',
+      `状态冲突：当前状态=${requisition.status}，校长仅允许确认 abnormal/completed`
+    );
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前状态不允许确认，需班主任处理后（异常回传/签收完成）校长才可确认' };
+    return;
+  }
+
   const fromStatus = requisition.status;
 
   if (action === 'confirm') {
     await db.execute(`
       UPDATE requisitions SET
         status = 'completed',
-        confirmer_id = ?,
-        confirmer_name = ?,
-        confirm_time = ?,
+        confirmer_id = ?, confirmer_name = ?, confirm_time = ?,
+        return_opinion = NULL, correction_reason = NULL,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `, [userId, user.name, new Date().toISOString(), id]);
@@ -587,17 +681,31 @@ router.post('/:id/confirm', async (ctx) => {
 
     ctx.body = { success: true, message: '确认完成，已归档' };
   } else if (action === 'return') {
-    if (!return_opinion) {
+    if (!return_opinion || return_opinion.trim() === '') {
+      await addBlockedAudit(
+        db, id, 'confirm_blocked', requisition.status, requisition.status,
+        userId, user.name, 'principal', 'missing_reason',
+        '缺少退回意见：校长退回班主任必须填写退回意见'
+      );
       ctx.status = 400;
-      ctx.body = { success: false, message: '退回必须填写退回意见' };
+      ctx.body = { success: false, message: '退回必须填写退回意见（告诉班主任哪里有问题）' };
+      return;
+    }
+    if (!correction_reason || correction_reason.trim() === '') {
+      await addBlockedAudit(
+        db, id, 'confirm_blocked', requisition.status, requisition.status,
+        userId, user.name, 'principal', 'missing_reason',
+        '缺少补正原因：校长退回时必须告诉班主任具体需要补正什么'
+      );
+      ctx.status = 400;
+      ctx.body = { success: false, message: '退回必须填写补正原因（告诉班主任具体改什么）' };
       return;
     }
 
     await db.execute(`
       UPDATE requisitions SET
         status = 'abnormal',
-        correction_reason = ?,
-        return_opinion = ?,
+        correction_reason = ?, return_opinion = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `, [correction_reason || null, return_opinion, id]);
@@ -646,6 +754,48 @@ router.post('/:id/backorder/handle', async (ctx) => {
   const { id } = ctx.params;
   const { backorder_id, evidence, remark, quantity, attachments } = ctx.request.body;
 
+  const requisition = await db.queryOne('SELECT * FROM requisitions WHERE id = ?', [id]);
+  if (!requisition) {
+    ctx.status = 404;
+    ctx.body = { success: false, message: '领用单不存在' };
+    return;
+  }
+
+  const user = await db.queryOne('SELECT name, campus FROM users WHERE id = ?', [userId]);
+
+  if (requisition.handler_id && requisition.handler_id !== userId) {
+    await addBlockedAudit(
+      db, id, 'backorder_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'permission_denied',
+      `越权操作：指派班主任是 ID=${requisition.handler_id}(${requisition.handler_name || ''})，无权处理补发`
+    );
+    ctx.status = 403;
+    ctx.body = { success: false, message: `该领用单指派给${requisition.handler_name}，您无权处理补发` };
+    return;
+  }
+
+  if (user.campus && requisition.campus && user.campus !== requisition.campus) {
+    await addBlockedAudit(
+      db, id, 'backorder_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'campus_mismatch',
+      `校区不一致：操作人=${user.campus}，领用单=${requisition.campus}`
+    );
+    ctx.status = 403;
+    ctx.body = { success: false, message: `您是${user.campus}班主任，无法处理${requisition.campus}的补发` };
+    return;
+  }
+
+  if (requisition.status !== 'abnormal') {
+    await addBlockedAudit(
+      db, id, 'backorder_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'status_conflict',
+      `状态冲突：当前状态=${requisition.status}，仅 abnormal 可处理补发`
+    );
+    ctx.status = 400;
+    ctx.body = { success: false, message: '当前状态不允许处理补发，仅异常回传状态存在缺货补发需求' };
+    return;
+  }
+
   const backorder = await db.queryOne('SELECT * FROM backorders WHERE id = ? AND requisition_id = ?', [backorder_id, id]);
   if (!backorder) {
     ctx.status = 404;
@@ -653,15 +803,22 @@ router.post('/:id/backorder/handle', async (ctx) => {
     return;
   }
 
-  const user = await db.queryOne('SELECT name FROM users WHERE id = ?', [userId]);
+  if (backorder.status === 'completed') {
+    await addBlockedAudit(
+      db, id, 'backorder_blocked', requisition.status, requisition.status,
+      userId, user.name, 'headteacher', 'status_conflict',
+      `补发记录 id=${backorder_id} 已完成，重复提交`
+    );
+    ctx.status = 400;
+    ctx.body = { success: false, message: '该补发记录已处理完成，请勿重复提交' };
+    return;
+  }
 
   await db.execute(`
     UPDATE backorders SET
       status = 'completed',
       evidence = ?,
-      handler_id = ?,
-      handler_name = ?,
-      handle_time = ?,
+      handler_id = ?, handler_name = ?, handle_time = ?,
       remark = ?,
       updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
@@ -675,9 +832,7 @@ router.post('/:id/backorder/handle', async (ctx) => {
 
     await db.execute(`
       UPDATE requisition_items SET
-        received_quantity = ?,
-        backorder_quantity = ?,
-        status = ?,
+        received_quantity = ?, backorder_quantity = ?, status = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `, [newReceived, newBackorder, itemStatus, backorder.item_id]);
@@ -690,8 +845,7 @@ router.post('/:id/backorder/handle', async (ctx) => {
   if (allCompleted) {
     await db.execute(`
       UPDATE requisitions SET
-        status = 'completed',
-        backorder_quantity = 0,
+        status = 'completed', backorder_quantity = 0,
         received_quantity = total_quantity,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
@@ -703,8 +857,7 @@ router.post('/:id/backorder/handle', async (ctx) => {
     );
     await db.execute(`
       UPDATE requisitions SET
-        status = 'abnormal',
-        backorder_quantity = ?,
+        status = 'abnormal', backorder_quantity = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `, [sumResult.total || 0, id]);
@@ -713,7 +866,7 @@ router.post('/:id/backorder/handle', async (ctx) => {
   const traceId = await addProcessTrace(
     db, id, 'backorder_complete', 'abnormal', allCompleted ? 'completed' : 'abnormal',
     userId, user.name, 'headteacher',
-    { comment: '缺货补发处理：' + backorder.textbook_name + ' ' + (quantity || backorder.quantity) + '本' }
+    { comment: '缺货补发处理：' + backorder.textbook_name + ' ' + (quantity || backorder.quantity) + '本' + (remark ? '，备注：' + remark : '') }
   );
 
   if (attachments && Array.isArray(attachments)) {
