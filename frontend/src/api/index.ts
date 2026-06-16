@@ -7,6 +7,9 @@ export {
   transitionStatus,
   batchTransition,
   returnForCorrection,
+  supplementMaterials,
+  reviewConflict,
+  releaseOverdue,
   getStatistics,
   exportCsv,
 } from './visitor-application';
@@ -17,6 +20,10 @@ export type {
   TransitionStatusData,
   BatchTransitionData,
   ReturnForCorrectionData,
+  MaterialItem,
+  SupplementMaterialsData,
+  ReviewConflictData,
+  ReleaseOverdueData,
 } from './visitor-application';
 
 export {

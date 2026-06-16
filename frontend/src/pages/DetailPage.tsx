@@ -6,8 +6,8 @@ import {
   supplementMaterials,
   reviewConflict,
   releaseOverdue,
-  MaterialItem,
 } from '../api';
+import type { MaterialItem } from '../api';
 import { useToast } from '../components/Toast';
 
 interface DetailPageProps {
@@ -337,13 +337,31 @@ export default function DetailPage({ id, currentRole }: DetailPageProps) {
     return status === '待分派';
   }
 
+  function canSupplementMaterials() {
+    return currentRole === '企业客服' && status !== '已回访';
+  }
+
+  function canReviewConflict() {
+    return (currentRole === '工程主管' || currentRole === '园区经理')
+      && detail?.exception_reason
+      && detail?.conflict_resolved !== 1
+      && status !== '已回访';
+  }
+
+  function canReleaseOverdue() {
+    return currentRole === '园区经理'
+      && detail?.is_overdue === 1
+      && status === '已转办';
+  }
+
   function transitionButtonLabel(): string {
     if (status === '待分派') return '转办（待分派→已转办）';
     if (status === '已转办') return '回访确认（已转办→已回访）';
     return '状态流转';
   }
 
-  const hasAnyAction = canTransition() || canReturn() || canSupplement();
+  const hasAnyAction = canTransition() || canReturn() || canSupplement()
+    || canSupplementMaterials() || canReviewConflict() || canReleaseOverdue();
 
   return (
     <div>
@@ -543,7 +561,7 @@ export default function DetailPage({ id, currentRole }: DetailPageProps) {
                 补正（版本号递增，异常原因必填）
               </button>
             )}
-            {currentRole === '企业客服' && status !== '已回访' && (
+            {canSupplementMaterials() && (
               <button
                 class="btn btn-primary"
                 onClick={openMatModal}
@@ -552,7 +570,7 @@ export default function DetailPage({ id, currentRole }: DetailPageProps) {
                 📋 材料补齐（企业客服）
               </button>
             )}
-            {(currentRole === '工程主管' || currentRole === '园区经理') && detail.exception_reason && detail.conflict_resolved !== 1 && status !== '已回访' && (
+            {canReviewConflict() && (
               <button
                 class="btn btn-warning"
                 onClick={openRevModal}
@@ -561,10 +579,9 @@ export default function DetailPage({ id, currentRole }: DetailPageProps) {
                 🔍 异常复核（冲突解除）
               </button>
             )}
-            {currentRole === '园区经理' && detail.is_overdue === 1 && status === '已转办' && (
+            {canReleaseOverdue() && (
               <button
-                class="btn"
-                style="background:var(--danger);color:#fff;border-color:var(--danger)"
+                class="btn btn-danger"
                 onClick={openOvModal}
                 title="园区经理对逾期单据进行单独放行，放行备注必填"
               >
@@ -666,7 +683,11 @@ export default function DetailPage({ id, currentRole }: DetailPageProps) {
                   value={modalExceptionReason}
                   onInput={(e: any) => setModalExceptionReason(e.target.value)}
                   placeholder="请输入异常原因"
-                  style="border-color: (modalAction === '补正' || modalAction === '退回补正') ? 'var(--warning)' : 'var(--border)'"
+                  style={{
+                    borderColor: (modalAction === '补正' || modalAction === '退回补正')
+                      ? 'var(--warning)'
+                      : 'var(--border)'
+                  }}
                 />
               </div>
               {modalValidationError && (
