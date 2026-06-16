@@ -25,6 +25,37 @@ interface AttachmentItem {
   url: string;
 }
 
+const actionConfig: Record<string, { label: string; btnClass: string; fromStatus: string; toStatus: string; requiredRole: string }> = {
+  sign: {
+    label: '签收',
+    btnClass: 'bg-blue-600 hover:bg-blue-700',
+    fromStatus: 'pending_sign',
+    toStatus: 'signed',
+    requiredRole: 'approval_officer',
+  },
+  return: {
+    label: '退回',
+    btnClass: 'bg-yellow-500 hover:bg-yellow-600',
+    fromStatus: 'pending_sign',
+    toStatus: 'exception_return',
+    requiredRole: 'approval_officer',
+  },
+  confirm: {
+    label: '确认',
+    btnClass: 'bg-green-600 hover:bg-green-700',
+    fromStatus: 'signed',
+    toStatus: 'confirmed',
+    requiredRole: 'hall_manager',
+  },
+  resubmit: {
+    label: '重新提交',
+    btnClass: 'bg-[#1a365d] hover:bg-[#2b6cb0]',
+    fromStatus: 'exception_return',
+    toStatus: 'pending_sign',
+    requiredRole: 'window_clerk',
+  },
+};
+
 export default function AppointmentFormDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -55,8 +86,8 @@ export default function AppointmentFormDetailPage() {
       const res = await api.get<FormDetailResponse>(`/api/appointment-forms/${id}`);
       setForm(res.form);
       setLogs(res.audit_trails || []);
-    } catch {
-      setError('加载失败');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载失败');
     } finally {
       setLoading(false);
     }
@@ -94,10 +125,35 @@ export default function AppointmentFormDetailPage() {
     }
   };
 
-  const canSign = user?.role === 'approval_officer' && form?.status === 'pending_sign';
-  const canReturn = user?.role === 'approval_officer' && form?.status === 'pending_sign';
-  const canConfirm = user?.role === 'hall_manager' && form?.status === 'signed';
-  const canResubmit = user?.role === 'window_clerk' && form?.status === 'exception_return';
+  function getAvailableActions(): { type: 'sign' | 'return' | 'confirm' | 'resubmit'; disabled: boolean; disabledReason?: string }[] {
+    if (!form || !user) return [];
+    const actions: { type: 'sign' | 'return' | 'confirm' | 'resubmit'; disabled: boolean; disabledReason?: string }[] = [];
+
+    for (const key of Object.keys(actionConfig) as ('sign' | 'return' | 'confirm' | 'resubmit')[]) {
+      const config = actionConfig[key];
+      let disabled = false;
+      let disabledReason: string | undefined;
+
+      if (config.requiredRole !== user.role) {
+        disabled = true;
+        disabledReason = `无权限：仅${ROLE_LABELS[config.requiredRole]}可${config.label}`;
+      } else if (form.status !== config.fromStatus) {
+        disabled = true;
+        disabledReason = `状态不允许：当前为${STATUS_LABELS[form.status]}，${config.label}需要${STATUS_LABELS[config.fromStatus as keyof typeof STATUS_LABELS]}`;
+      } else if (key === 'sign' && computeExpiryStatus(form.deadline) === 'overdue') {
+        disabled = true;
+        disabledReason = '已逾期，无法签收';
+      } else if (key === 'return' && !returnReason.trim()) {
+        disabled = false;
+      }
+
+      actions.push({ type: key, disabled, disabledReason });
+    }
+
+    return actions;
+  }
+
+  const availableActions = getAvailableActions();
 
   if (loading) {
     return (
@@ -134,6 +190,7 @@ export default function AppointmentFormDetailPage() {
           <h2 className="text-xl font-semibold text-gray-900">
             办理单详情 - {form.ticket_number}
           </h2>
+          <span className="text-xs text-gray-400">版本 v{form.version}</span>
         </div>
 
         {error && (
@@ -165,11 +222,21 @@ export default function AppointmentFormDetailPage() {
                 </div>
                 <div>
                   <span className="text-gray-500">当前处理人：</span>
-                  <span>{form.current_handler}</span>
+                  <span className="font-medium text-[#1a365d]">{form.current_handler}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500">处理角色：</span>
+                  <span className="inline-block px-2 py-0.5 text-xs bg-gray-100 text-gray-700 rounded">
+                    {ROLE_LABELS[form.current_handler_role as keyof typeof ROLE_LABELS] || form.current_handler_role}
+                  </span>
                 </div>
                 <div>
                   <span className="text-gray-500">窗口号：</span>
                   <span>{form.window_number}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500">创建人：</span>
+                  <span>{form.created_by}</span>
                 </div>
                 <div>
                   <span className="text-gray-500">截止时间：</span>
@@ -223,86 +290,126 @@ export default function AppointmentFormDetailPage() {
             {form.processing_result && (
               <div className="bg-white rounded-lg border border-gray-200 p-6">
                 <h3 className="text-base font-semibold text-gray-900 mb-4">处理结果</h3>
-                <p className="text-sm text-gray-700">{form.processing_result}</p>
+                <p className="text-sm text-gray-700 whitespace-pre-wrap">{form.processing_result}</p>
               </div>
             )}
 
             {form.return_reason && (
               <div className="bg-white rounded-lg border border-red-200 p-6">
                 <h3 className="text-base font-semibold text-red-700 mb-4">退回原因</h3>
-                <p className="text-sm text-red-600">{form.return_reason}</p>
+                <p className="text-sm text-red-600 whitespace-pre-wrap">{form.return_reason}</p>
               </div>
             )}
 
             {form.missing_evidence_reason && (
               <div className="bg-white rounded-lg border border-yellow-200 p-6">
                 <h3 className="text-base font-semibold text-yellow-700 mb-4">缺超时提醒证据原因说明</h3>
-                <p className="text-sm text-yellow-700">{form.missing_evidence_reason}</p>
+                <div className="p-3 bg-yellow-50 rounded-lg">
+                  <p className="text-sm text-yellow-700 whitespace-pre-wrap">{form.missing_evidence_reason}</p>
+                </div>
               </div>
             )}
 
             {form.audit_remarks && (
               <div className="bg-white rounded-lg border border-gray-200 p-6">
                 <h3 className="text-base font-semibold text-gray-900 mb-4">审计备注</h3>
-                <p className="text-sm text-gray-700">{form.audit_remarks}</p>
+                <p className="text-sm text-gray-700 whitespace-pre-wrap">{form.audit_remarks}</p>
               </div>
             )}
           </div>
 
           <div className="space-y-6">
             <div className="bg-white rounded-lg border border-gray-200 p-6">
-              <h3 className="text-base font-semibold text-gray-900 mb-4">操作</h3>
+              <h3 className="text-base font-semibold text-gray-900 mb-4">可用操作</h3>
               <div className="space-y-3">
-                {canSign && (
-                  <button
-                    onClick={() => { setActionType('sign'); setConfirmOpen(true); }}
-                    className="w-full py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-                  >
-                    签收
-                  </button>
-                )}
-                {canReturn && (
-                  <div className="space-y-2">
-                    <textarea
-                      placeholder="请输入退回原因（必填）"
-                      value={returnReason}
-                      onChange={(e) => setReturnReason(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
-                      rows={3}
-                    />
-                    <button
-                      onClick={() => { setActionType('return'); setConfirmOpen(true); }}
-                      disabled={!returnReason.trim()}
-                      className="w-full py-2 text-sm bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition-colors disabled:opacity-50"
-                    >
-                      退回
-                    </button>
+                {user && (
+                  <div className="p-2 bg-blue-50 rounded-lg mb-4">
+                    <p className="text-xs text-blue-600">
+                      当前用户：<span className="font-medium">{user.display_name}</span>
+                    </p>
+                    <p className="text-xs text-blue-600">
+                      角色：<span className="font-medium">{ROLE_LABELS[user.role]}</span>
+                    </p>
                   </div>
                 )}
-                {canConfirm && (
-                  <button
-                    onClick={() => { setActionType('confirm'); setConfirmOpen(true); }}
-                    className="w-full py-2 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
-                  >
-                    确认
-                  </button>
-                )}
-                {canResubmit && (
-                  <div className="space-y-2">
-                    <textarea
-                      placeholder="缺超时提醒证据原因说明（必填）"
-                      value={missingReason}
-                      onChange={(e) => setMissingReason(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
-                      rows={3}
-                    />
-                    <button
-                      onClick={() => { setActionType('resubmit'); setConfirmOpen(true); }}
-                      disabled={!missingReason.trim()}
-                      className="w-full py-2 text-sm bg-[#1a365d] text-white rounded-lg hover:bg-[#2b6cb0] transition-colors disabled:opacity-50"
-                    >
-                      重新提交
-                    </button>
+
+                {availableActions.map((action) => {
+                  const config = actionConfig[action.type];
+                  const isReturnAction = action.type === 'return';
+                  const isResubmitAction = action.type === 'resubmit';
+
+                  if (isReturnAction) {
+                    return (
+                      <div key={action.type} className="space-y-2">
+                        <textarea
+                          placeholder="请输入退回原因（必填）"
+                          value={returnReason}
+                          onChange={(e) => setReturnReason(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
+                          rows={3}
+                          disabled={action.disabled}
+                        />
+                        <button
+                          onClick={() => { setActionType('return'); setConfirmOpen(true); }}
+                          disabled={action.disabled || !returnReason.trim()}
+                          className={`w-full py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${config.btnClass}`}
+                          title={action.disabledReason}
+                        >
+                          {config.label}
+                        </button>
+                        {action.disabledReason && (
+                          <p className="text-xs text-gray-500">{action.disabledReason}</p>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (isResubmitAction) {
+                    return (
+                      <div key={action.type} className="space-y-2">
+                        <textarea
+                          placeholder="缺超时提醒证据原因说明（必填）"
+                          value={missingReason}
+                          onChange={(e) => setMissingReason(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
+                          rows={3}
+                          disabled={action.disabled}
+                        />
+                        <button
+                          onClick={() => { setActionType('resubmit'); setConfirmOpen(true); }}
+                          disabled={action.disabled || !missingReason.trim()}
+                          className={`w-full py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${config.btnClass}`}
+                          title={action.disabledReason}
+                        >
+                          {config.label}
+                        </button>
+                        {action.disabledReason && (
+                          <p className="text-xs text-gray-500">{action.disabledReason}</p>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={action.type} className="space-y-1">
+                      <button
+                        onClick={() => { setActionType(action.type); setConfirmOpen(true); }}
+                        disabled={action.disabled}
+                        className={`w-full py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${config.btnClass}`}
+                        title={action.disabledReason}
+                      >
+                        {config.label}
+                      </button>
+                      {action.disabledReason && (
+                        <p className="text-xs text-gray-500">{action.disabledReason}</p>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {availableActions.every(a => a.disabled) && (
+                  <div className="p-3 bg-gray-50 rounded-lg text-center">
+                    <p className="text-sm text-gray-500">当前状态下暂无可用操作</p>
                   </div>
                 )}
               </div>
@@ -325,7 +432,9 @@ export default function AppointmentFormDetailPage() {
                         </p>
                       )}
                       {log.remarks && (
-                        <p className="text-xs text-gray-500 mt-1">{log.remarks}</p>
+                        <p className="text-xs text-gray-500 mt-1 bg-gray-50 p-2 rounded">
+                          {log.remarks}
+                        </p>
                       )}
                     </div>
                   </div>
@@ -341,8 +450,8 @@ export default function AppointmentFormDetailPage() {
 
       <ConfirmDialog
         open={confirmOpen}
-        title="操作确认"
-        message="确认执行此操作？"
+        title={actionType ? actionConfig[actionType].label : '操作确认'}
+        message={actionType ? `确认执行「${actionConfig[actionType].label}」操作？` : '确认执行此操作？'}
         onConfirm={handleAction}
         onCancel={() => {
           setConfirmOpen(false);

@@ -11,9 +11,11 @@ import {
   AppointmentStatus,
   Priority,
   ExpiryStatus,
+  User,
   STATUS_LABELS,
   PRIORITY_LABELS,
   EXPIRY_STATUS_LABELS,
+  ROLE_LABELS,
   computeExpiryStatus,
   parseJSONField,
 } from '@/lib/types';
@@ -28,6 +30,24 @@ const priorityColors: Record<Priority, string> = {
   low: 'bg-green-100 text-green-800',
 };
 
+const batchActionConfig: Record<string, { label: string; btnClass: string; requiredRole: string }> = {
+  batch_sign: {
+    label: '批量签收',
+    btnClass: 'bg-blue-600 hover:bg-blue-700',
+    requiredRole: 'approval_officer',
+  },
+  batch_return: {
+    label: '批量退回',
+    btnClass: 'bg-yellow-500 hover:bg-yellow-600',
+    requiredRole: 'approval_officer',
+  },
+  batch_confirm: {
+    label: '批量确认',
+    btnClass: 'bg-green-600 hover:bg-green-700',
+    requiredRole: 'hall_manager',
+  },
+};
+
 function AppointmentFormsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -35,6 +55,9 @@ function AppointmentFormsContent() {
   const [forms, setForms] = useState<AppointmentForm[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [user, setUser] = useState<User | null>(null);
+  const [batchReturnRemarks, setBatchReturnRemarks] = useState('');
+  const [batchError, setBatchError] = useState('');
 
   const [filterStatus, setFilterStatus] = useState<AppointmentStatus | ''>(
     (searchParams.get('status') as AppointmentStatus) || ''
@@ -49,6 +72,11 @@ function AppointmentFormsContent() {
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'batch_sign' | 'batch_return' | 'batch_confirm' | null>(null);
+
+  useEffect(() => {
+    const userStr = localStorage.getItem('user');
+    if (userStr) setUser(JSON.parse(userStr));
+  }, []);
 
   const loadForms = useCallback(async () => {
     setLoading(true);
@@ -90,28 +118,42 @@ function AppointmentFormsContent() {
     }
   };
 
+  const canUseBatchAction = (action: string) => {
+    if (!user) return false;
+    const config = batchActionConfig[action];
+    return config && config.requiredRole === user.role;
+  };
+
   const handleBatchAction = async () => {
     if (!confirmAction || selected.size === 0) return;
+    setBatchError('');
+
+    if (confirmAction === 'batch_return' && !batchReturnRemarks.trim()) {
+      setBatchError('批量退回必须填写退回原因');
+      return;
+    }
+
     try {
       const ids = Array.from(selected);
       const res = await api.post<BatchResponse>('/api/appointment-forms/batch', {
         action: confirmAction,
         ids,
-        remarks: '',
+        remarks: batchReturnRemarks,
       });
       sessionStorage.setItem('batchResult', JSON.stringify(res));
-      router.push('/appointment-forms/batch-result');
-    } catch {
-      // handle error
-    } finally {
       setConfirmOpen(false);
       setConfirmAction(null);
+      setBatchReturnRemarks('');
+      router.push('/appointment-forms/batch-result');
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : '操作失败');
     }
   };
 
   const openConfirm = (action: 'batch_sign' | 'batch_return' | 'batch_confirm') => {
     setConfirmAction(action);
     setConfirmOpen(true);
+    setBatchError('');
   };
 
   const actionLabels: Record<string, string> = {
@@ -124,13 +166,22 @@ function AppointmentFormsContent() {
     <>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold text-gray-900">预约办理单</h2>
-          <Link
-            href="/appointment-forms/new"
-            className="px-4 py-2 text-sm bg-[#1a365d] text-white rounded-lg hover:bg-[#2b6cb0] transition-colors"
-          >
-            新建办理单
-          </Link>
+          <div className="flex items-center gap-4">
+            <h2 className="text-xl font-semibold text-gray-900">预约办理单</h2>
+            {user && (
+              <span className="text-xs text-gray-500">
+                当前角色：<span className="text-[#1a365d] font-medium">{ROLE_LABELS[user.role]}</span>
+              </span>
+            )}
+          </div>
+          {user?.role === 'window_clerk' && (
+            <Link
+              href="/appointment-forms/new"
+              className="px-4 py-2 text-sm bg-[#1a365d] text-white rounded-lg hover:bg-[#2b6cb0] transition-colors"
+            >
+              新建办理单
+            </Link>
+          )}
         </div>
 
         <div className="bg-white rounded-lg border border-gray-200 p-4">
@@ -198,34 +249,29 @@ function AppointmentFormsContent() {
         </div>
 
         {selected.size > 0 && (
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 flex items-center gap-4">
-            <span className="text-sm text-blue-700">
-              已选择 <strong>{selected.size}</strong> 条
-            </span>
-            <button
-              onClick={() => openConfirm('batch_sign')}
-              className="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
-            >
-              批量签收
-            </button>
-            <button
-              onClick={() => openConfirm('batch_return')}
-              className="px-3 py-1.5 text-xs bg-yellow-500 text-white rounded hover:bg-yellow-600 transition-colors"
-            >
-              批量退回
-            </button>
-            <button
-              onClick={() => openConfirm('batch_confirm')}
-              className="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700 transition-colors"
-            >
-              批量确认
-            </button>
-            <button
-              onClick={() => setSelected(new Set())}
-              className="px-3 py-1.5 text-xs text-gray-600 hover:text-gray-800 transition-colors"
-            >
-              取消选择
-            </button>
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm text-blue-700">
+                已选择 <strong>{selected.size}</strong> 条
+              </span>
+              {(Object.keys(batchActionConfig) as ('batch_sign' | 'batch_return' | 'batch_confirm')[]).map((action) => (
+                canUseBatchAction(action) && (
+                  <button
+                    key={action}
+                    onClick={() => openConfirm(action)}
+                    className={`px-3 py-1.5 text-xs text-white rounded transition-colors ${batchActionConfig[action].btnClass}`}
+                  >
+                    {batchActionConfig[action].label}
+                  </button>
+                )
+              ))}
+              <button
+                onClick={() => setSelected(new Set())}
+                className="px-3 py-1.5 text-xs text-gray-600 hover:text-gray-800 transition-colors"
+              >
+                取消选择
+              </button>
+            </div>
           </div>
         )}
 
@@ -252,6 +298,7 @@ function AppointmentFormsContent() {
                     <th className="px-4 py-3 text-left font-medium text-gray-700">优先级</th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700">截止时间</th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700">当前处理人</th>
+                    <th className="px-4 py-3 text-left font-medium text-gray-700">处理角色</th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700">状态</th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700">异常标签</th>
                     <th className="px-4 py-3 text-left font-medium text-gray-700">到期状态</th>
@@ -287,6 +334,11 @@ function AppointmentFormsContent() {
                         </td>
                         <td className="px-4 py-3">{form.current_handler}</td>
                         <td className="px-4 py-3">
+                          <span className="inline-block px-2 py-0.5 text-xs bg-gray-100 text-gray-700 rounded">
+                            {ROLE_LABELS[form.current_handler_role as keyof typeof ROLE_LABELS] || form.current_handler_role}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
                           <StatusBadge status={form.status} />
                         </td>
                         <td className="px-4 py-3">
@@ -317,11 +369,29 @@ function AppointmentFormsContent() {
       <ConfirmDialog
         open={confirmOpen}
         title={confirmAction ? actionLabels[confirmAction] : ''}
-        message={confirmAction ? `确认${actionLabels[confirmAction]} ${selected.size} 条办理单？` : ''}
+        message={
+          confirmAction === 'batch_return' ? (
+            <div className="space-y-3">
+              <p className="text-sm text-gray-700">确认{actionLabels[confirmAction]} {selected.size} 条办理单？</p>
+              <textarea
+                placeholder="请输入退回原因（必填）"
+                value={batchReturnRemarks}
+                onChange={(e) => setBatchReturnRemarks(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
+                rows={3}
+              />
+              {batchError && <p className="text-xs text-red-600">{batchError}</p>}
+            </div>
+          ) : (
+            confirmAction ? `确认${actionLabels[confirmAction]} ${selected.size} 条办理单？` : ''
+          )
+        }
         onConfirm={handleBatchAction}
         onCancel={() => {
           setConfirmOpen(false);
           setConfirmAction(null);
+          setBatchReturnRemarks('');
+          setBatchError('');
         }}
       />
     </>

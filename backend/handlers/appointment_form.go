@@ -15,14 +15,77 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	RoleWindowClerk    = "window_clerk"
+	RoleApprovalOfficer   = "approval_officer"
+	RoleHallManager      = "hall_manager"
+
+	StatusPendingSign     = "pending_sign"
+	StatusSigned         = "signed"
+	StatusConfirmed      = "confirmed"
+	StatusExceptionReturn = "exception_return"
+
+	ErrCodeMissingMaterial = "缺材料"
+	ErrCodeOverdue      = "逾期"
+	ErrCodeReturned      = "退回"
+	ErrCodeConcurrency   = "并发冲突"
+	ErrCodePermission    = "无权限"
+	ErrCodeInvalidStatus = "状态不允许"
+)
+
+var roleTransitionMap = map[string][]string{
+	RoleWindowClerk:    {StatusExceptionReturn + "->" + StatusPendingSign},
+	RoleApprovalOfficer: {StatusPendingSign + "->" + StatusSigned, StatusPendingSign + "->" + StatusExceptionReturn},
+	RoleHallManager:    {StatusSigned + "->" + StatusConfirmed},
+}
+
+func getCurrentUser(c *gin.Context) (userID string, username string, role string) {
+	uid, _ := c.Get("userID")
+	uname, _ := c.Get("username")
+	r, _ := c.Get("role")
+	userID, _ = uid.(string)
+	username, _ = uname.(string)
+	role, _ = r.(string)
+	return userID, username, role
+}
+
+func canTransition(role, fromStatus, toStatus string) bool {
+	allowed, ok := roleTransitionMap[role]
+	if !ok {
+		return false
+	}
+	transition := fromStatus + "->" + toStatus
+	for _, t := range allowed {
+		if t == transition {
+			return true
+		}
+	}
+	return false
+}
+
+func isOverdue(deadline time.Time) bool {
+	return deadline.Before(time.Now())
+}
+
 func CreateForm(c *gin.Context) {
+	_, username, role := getCurrentUser(c)
+
+	if role != RoleWindowClerk {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCodePermission + ": 仅窗口受理员可创建预约办理单"})
+		return
+	}
+
 	var req models.CreateFormRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误: " + err.Error()})
 		return
 	}
 
-	username, _ := c.Get("username")
+	if req.ResponsiblePerson == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": ErrCodeMissingMaterial + ": 责任人为必填项"})
+		return
+	}
+
 	id := uuid.New().String()
 	now := time.Now()
 
@@ -30,6 +93,15 @@ func CreateForm(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "截止时间格式错误，请使用 RFC3339 格式"})
 		return
+	}
+
+	if req.CurrentHandlerRole == "" {
+		req.CurrentHandlerRole = RoleWindowClerk
+	}
+
+	currentHandler := req.CurrentHandler
+	if currentHandler == "" {
+		currentHandler = username
 	}
 
 	exceptionTags := req.ExceptionTags
@@ -41,12 +113,19 @@ func CreateForm(c *gin.Context) {
 		attachments = "[]"
 	}
 
-	currentHandler := req.CurrentHandler
-	if currentHandler == "" {
-		currentHandler = username.(string)
+	processingResult := req.ProcessingResult
+	if processingResult == "" {
+		processingResult = "待签收"
 	}
 
-	_, err = database.DB.Exec(`
+	tx, err := database.DB.Begin()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "事务启动失败"})
+		return
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`
 		INSERT INTO appointment_forms (
 			id, ticket_number, status, priority, responsible_person,
 			current_handler, current_handler_role, window_number,
@@ -54,14 +133,30 @@ func CreateForm(c *gin.Context) {
 			return_reason, audit_remarks, missing_evidence_reason,
 			version, created_by, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, req.TicketNumber, "pending_sign", req.Priority, req.ResponsiblePerson,
+		id, req.TicketNumber, StatusPendingSign, req.Priority, req.ResponsiblePerson,
 		currentHandler, req.CurrentHandlerRole, req.WindowNumber,
-		deadline, exceptionTags, attachments, req.ProcessingResult,
+		deadline, exceptionTags, attachments, processingResult,
 		req.ReturnReason, req.AuditRemarks, req.MissingEvidenceReason,
 		1, username, now, now,
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建失败: " + err.Error()})
+		return
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO audit_trails (id, form_id, action, from_status, to_status, operator, operator_role, remarks, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		uuid.New().String(), id, "创建", "", StatusPendingSign,
+		username, role, req.AuditRemarks, now,
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "审计轨迹写入失败: " + err.Error()})
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "事务提交失败"})
 		return
 	}
 
@@ -243,6 +338,13 @@ func GetForm(c *gin.Context) {
 }
 
 func UpdateForm(c *gin.Context) {
+	_, _, role := getCurrentUser(c)
+
+	if role != RoleWindowClerk {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCodePermission + ": 仅窗口受理员可修改预约办理单"})
+		return
+	}
+
 	id := c.Param("id")
 
 	var req models.UpdateFormRequest
@@ -263,7 +365,7 @@ func UpdateForm(c *gin.Context) {
 	}
 
 	if req.Version != currentVersion {
-		c.JSON(http.StatusConflict, gin.H{"error": "数据已被其他人修改，请刷新后重试", "current_version": currentVersion})
+		c.JSON(http.StatusConflict, gin.H{"error": ErrCodeConcurrency + ": 数据已被其他人修改，请刷新后重试", "current_version": currentVersion})
 		return
 	}
 
@@ -342,7 +444,7 @@ func UpdateForm(c *gin.Context) {
 
 	rowsAffected, _ := result.RowsAffected()
 	if rowsAffected == 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "数据已被其他人修改，请刷新后重试"})
+		c.JSON(http.StatusConflict, gin.H{"error": ErrCodeConcurrency + ": 数据已被其他人修改，请刷新后重试"})
 		return
 	}
 
@@ -350,6 +452,13 @@ func UpdateForm(c *gin.Context) {
 }
 
 func DeleteForm(c *gin.Context) {
+	_, _, role := getCurrentUser(c)
+
+	if role != RoleWindowClerk && role != RoleHallManager {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCodePermission + ": 仅窗口受理员或大厅负责人可删除预约办理单"})
+		return
+	}
+
 	id := c.Param("id")
 
 	result, err := database.DB.Exec("DELETE FROM appointment_forms WHERE id = ?", id)
@@ -370,6 +479,8 @@ func DeleteForm(c *gin.Context) {
 }
 
 func UpdateStatus(c *gin.Context) {
+	_, username, role := getCurrentUser(c)
+
 	id := c.Param("id")
 
 	var req models.StatusTransitionRequest
@@ -380,8 +491,9 @@ func UpdateStatus(c *gin.Context) {
 
 	var f models.AppointmentForm
 	err := database.DB.QueryRow(`
-		SELECT id, status, version FROM appointment_forms WHERE id = ?`, id,
-	).Scan(&f.ID, &f.Status, &f.Version)
+		SELECT id, status, version, deadline, current_handler, current_handler_role, responsible_person
+		FROM appointment_forms WHERE id = ?`, id,
+	).Scan(&f.ID, &f.Status, &f.Version, &f.Deadline, &f.CurrentHandler, &f.CurrentHandlerRole, &f.ResponsiblePerson)
 	if err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "预约办理单不存在"})
 		return
@@ -392,7 +504,24 @@ func UpdateStatus(c *gin.Context) {
 	}
 
 	if req.Version != f.Version {
-		c.JSON(http.StatusConflict, gin.H{"error": "数据已被其他人修改，请刷新后重试", "current_version": f.Version})
+		c.JSON(http.StatusConflict, gin.H{"error": ErrCodeConcurrency + ": 数据已被其他人修改，请刷新后重试", "current_version": f.Version})
+		return
+	}
+
+	if !canTransition(role, f.Status, req.ToStatus) {
+		c.JSON(http.StatusForbidden, gin.H{"error": ErrCodePermission + ": 当前角色不允许此操作"})
+		return
+	}
+
+	if f.Status == StatusPendingSign && req.ToStatus == StatusExceptionReturn {
+		if req.ReturnReason == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": ErrCodeMissingMaterial + ": 退回时必须填写退回原因"})
+			return
+		}
+	}
+
+	if isOverdue(f.Deadline) && req.ToStatus == StatusSigned {
+		c.JSON(http.StatusBadRequest, gin.H{"error": ErrCodeOverdue + ": 已逾期，无法签收"})
 		return
 	}
 
@@ -400,27 +529,46 @@ func UpdateStatus(c *gin.Context) {
 	var action string
 
 	switch {
-	case f.Status == "pending_sign" && req.ToStatus == "signed":
+	case f.Status == StatusPendingSign && req.ToStatus == StatusSigned:
 		validTransition = true
 		action = "签收"
-	case f.Status == "pending_sign" && req.ToStatus == "exception_return":
+	case f.Status == StatusPendingSign && req.ToStatus == StatusExceptionReturn:
 		validTransition = true
 		action = "退回"
-		if req.ReturnReason == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "退回时必须填写退回原因"})
-			return
-		}
-	case f.Status == "exception_return" && req.ToStatus == "pending_sign":
+	case f.Status == StatusExceptionReturn && req.ToStatus == StatusPendingSign:
 		validTransition = true
 		action = "重新提交"
-	case f.Status == "signed" && req.ToStatus == "confirmed":
+	case f.Status == StatusSigned && req.ToStatus == StatusConfirmed:
 		validTransition = true
 		action = "确认"
 	}
 
 	if !validTransition {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不允许从 %s 转换到 %s", f.Status, req.ToStatus)})
+		c.JSON(http.StatusBadRequest, gin.H{"error": ErrCodeInvalidStatus + fmt.Sprintf(": 不允许从 %s 转换到 %s", f.Status, req.ToStatus)})
 		return
+	}
+
+	nextHandler := f.CurrentHandler
+	nextHandlerRole := f.CurrentHandlerRole
+	processingResult := f.ProcessingResult
+
+	switch req.ToStatus {
+	case StatusSigned:
+		nextHandler = username
+		nextHandlerRole = role
+		processingResult = "已签收，待确认"
+	case StatusExceptionReturn:
+		nextHandler = f.CreatedBy
+		nextHandlerRole = RoleWindowClerk
+		processingResult = "已退回: " + req.ReturnReason
+	case StatusPendingSign:
+		nextHandler = username
+		nextHandlerRole = role
+		processingResult = "重新提交待签收"
+	case StatusConfirmed:
+		nextHandler = username
+		nextHandlerRole = role
+		processingResult = "已确认完成"
 	}
 
 	tx, err := database.DB.Begin()
@@ -432,23 +580,24 @@ func UpdateStatus(c *gin.Context) {
 
 	result, err := tx.Exec(`
 		UPDATE appointment_forms
-		SET status = ?, return_reason = ?, version = version + 1, updated_at = ?
+		SET status = ?, current_handler = ?, current_handler_role = ?,
+			return_reason = ?, processing_result = ?, audit_remarks = ?,
+			version = version + 1, updated_at = ?
 		WHERE id = ? AND version = ?`,
-		req.ToStatus, req.ReturnReason, time.Now(), id, req.Version,
+		req.ToStatus, nextHandler, nextHandlerRole,
+		req.ReturnReason, processingResult, req.AuditRemarks,
+		time.Now(), id, req.Version,
 	)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "状态更新失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "状态更新失败: " + err.Error()})
 		return
 	}
 
 	rowsAffected, _ := result.RowsAffected()
 	if rowsAffected == 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "数据已被其他人修改，请刷新后重试"})
+		c.JSON(http.StatusConflict, gin.H{"error": ErrCodeConcurrency + ": 数据已被其他人修改，请刷新后重试"})
 		return
 	}
-
-	username, _ := c.Get("username")
-	role, _ := c.Get("role")
 
 	_, err = tx.Exec(`
 		INSERT INTO audit_trails (id, form_id, action, from_status, to_status, operator, operator_role, remarks, created_at)
@@ -466,5 +615,5 @@ func UpdateStatus(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "状态更新成功"})
+	c.JSON(http.StatusOK, gin.H{"message": action + "成功"})
 }
