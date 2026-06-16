@@ -164,6 +164,14 @@ pub async fn get_inquiry_order(
     };
 
     let state = state.lock().await;
+
+    if !db::can_view_order(&state.conn, id, claims.user_id, &claims.role) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::error("无权限查看此询价单")),
+        ).into_response();
+    }
+
     match db::get_inquiry_order(&state.conn, id, Some(&claims.role)) {
         Some(order) => (StatusCode::OK, Json(ApiResponse::success(order))).into_response(),
         None => (
@@ -351,14 +359,25 @@ pub async fn get_order_history(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    if get_user_from_headers(&headers).is_none() {
+    let claims = match get_user_from_headers(&headers) {
+        Some(c) => c,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ApiResponse::<()>::error("无效的token")),
+            ).into_response();
+        }
+    };
+
+    let state = state.lock().await;
+
+    if !db::can_view_order(&state.conn, id, claims.user_id, &claims.role) {
         return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::<()>::error("无效的token")),
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::error("无权限查看此询价单的状态历史")),
         ).into_response();
     }
 
-    let state = state.lock().await;
     let history = db::get_status_history(&state.conn, id);
     (StatusCode::OK, Json(ApiResponse::success(history))).into_response()
 }
@@ -368,14 +387,25 @@ pub async fn get_order_exceptions(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    if get_user_from_headers(&headers).is_none() {
+    let claims = match get_user_from_headers(&headers) {
+        Some(c) => c,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ApiResponse::<()>::error("无效的token")),
+            ).into_response();
+        }
+    };
+
+    let state = state.lock().await;
+
+    if !db::can_view_order(&state.conn, id, claims.user_id, &claims.role) {
         return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::<()>::error("无效的token")),
+            StatusCode::FORBIDDEN,
+            Json(ApiResponse::<()>::error("无权限查看此询价单的异常记录")),
         ).into_response();
     }
 
-    let state = state.lock().await;
     let exceptions = db::get_exceptions(&state.conn, id);
     (StatusCode::OK, Json(ApiResponse::success(exceptions))).into_response()
 }

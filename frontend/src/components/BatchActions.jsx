@@ -1,16 +1,49 @@
-import { useState } from 'preact/hooks'
+import { useState, useMemo } from 'preact/hooks'
 import { api } from '../services/api.js'
 
-export default function BatchActions({ selectedIds, onComplete, onClear, userRole }) {
+export default function BatchActions({ selectedIds, selectedOrders = [], onComplete, onClear, userRole }) {
   const [loading, setLoading] = useState(false)
   const [remark, setRemark] = useState('')
+
+  const getActionRequirement = (action) => {
+    switch (action) {
+      case 'handle':
+        return { requiredStatus: 'handling', label: '办理中' }
+      case 'review_pass':
+        return { requiredStatus: 'review', label: '复核中' }
+      default:
+        return null
+    }
+  }
+
+  const getActionStats = (action) => {
+    const req = getActionRequirement(action)
+    if (!req) return { valid: 0, invalid: 0, validIds: [] }
+    const validIds = selectedOrders
+      .filter(o => o.status === req.requiredStatus)
+      .map(o => o.id)
+    const invalid = selectedIds.length - validIds.length
+    return { valid: validIds.length, invalid, validIds }
+  }
 
   const handleBatch = async (action) => {
     if (selectedIds.length === 0) return
 
+    const stats = getActionStats(action)
+    if (stats.valid === 0) {
+      const req = getActionRequirement(action)
+      alert(`当前所选订单中没有状态为「${req.label}」的订单，无法执行此操作`)
+      return
+    }
+
+    if (stats.invalid > 0) {
+      const ok = confirm(`所选 ${selectedIds.length} 条订单中，${stats.valid} 条可执行此操作，${stats.invalid} 条不符合条件将被跳过。是否继续？`)
+      if (!ok) return
+    }
+
     setLoading(true)
     const res = await api.batchHandle({
-      ids: selectedIds,
+      ids: stats.validIds,
       action,
       remark: remark || undefined,
     })
@@ -27,7 +60,9 @@ export default function BatchActions({ selectedIds, onComplete, onClear, userRol
       onClear()
       onComplete()
     } else {
-      alert(`操作失败: ${res.message}`)
+      if (!res.http_status || (res.http_status !== 403 && res.http_status !== 409)) {
+        alert(`操作失败: ${res.message}`)
+      }
     }
   }
 
@@ -46,7 +81,12 @@ export default function BatchActions({ selectedIds, onComplete, onClear, userRol
     }
   }
 
-  const actions = getAvailableActions()
+  const actions = useMemo(() => {
+    return getAvailableActions().map(a => {
+      const stats = getActionStats(a.key)
+      return { ...a, ...stats }
+    })
+  }, [selectedIds, selectedOrders, userRole])
 
   if (actions.length === 0) return null
 
@@ -61,9 +101,10 @@ export default function BatchActions({ selectedIds, onComplete, onClear, userRol
             key={action.key}
             className={`batch-btn batch-${action.type}`}
             onClick={() => handleBatch(action.key)}
-            disabled={loading}
+            disabled={loading || action.valid === 0}
+            title={action.valid === 0 ? `当前无可${action.label.replace('批量', '')}的订单` : ''}
           >
-            {loading ? '处理中...' : action.label}
+            {loading ? '处理中...' : `${action.label} (${action.valid})`}
           </button>
         ))}
         <button className="batch-btn batch-cancel" onClick={onClear}>

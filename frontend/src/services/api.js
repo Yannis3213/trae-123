@@ -21,6 +21,28 @@ async function request(path, options = {}) {
     headers,
   })
 
+  if (res.status === 401) {
+    localStorage.removeItem('token')
+    localStorage.removeItem('user')
+    if (typeof window !== 'undefined' && !path.includes('/auth/login')) {
+      alert('登录已过期，请重新登录')
+      window.location.href = '/login'
+    }
+    return { code: -1, message: '登录已过期', data: null }
+  }
+
+  if (res.status === 403) {
+    const data = await res.json().catch(() => ({ message: '无权限操作' }))
+    alert(`⚠️ 权限不足：${data.message || '您无权限执行此操作'}`)
+    return { code: -1, message: data.message || '无权限操作', data: null, http_status: 403 }
+  }
+
+  if (res.status === 409) {
+    const data = await res.json().catch(() => ({ message: '数据已被修改' }))
+    alert(`🔄 并发冲突：${data.message || '数据已被他人修改，请刷新后重试'}`)
+    return { code: -1, message: data.message || '并发冲突', data: null, http_status: 409 }
+  }
+
   const data = await res.json()
   return data
 }

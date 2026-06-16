@@ -514,6 +514,11 @@ pub fn create_inquiry_order(
     req: &CreateOrderRequest,
     user_id: i64,
 ) -> Result<InquiryOrder, String> {
+    let user = get_user_by_id(conn, user_id).ok_or_else(|| "用户不存在".to_string())?;
+    if user.role != "inquiry_registrar" {
+        return Err("只有询价登记员可以创建询价单".to_string());
+    }
+
     let now = Utc::now();
     let deadline = now + Duration::days(req.deadline_days.unwrap_or(7));
     let order_no = format!("XJ{}{}", now.format("%Y%m%d"), rand_id());
@@ -788,13 +793,22 @@ pub fn batch_handle_orders(
     };
 
     for &id in ids {
+        let order = match get_inquiry_order(conn, id, None) {
+            Some(o) => o,
+            None => {
+                failed_ids.push(BatchFailedItem { id, reason: "询价单不存在".to_string() });
+                continue;
+            }
+        };
+        let real_version = order.version;
+
         let result = match action {
             "handle" => {
                 if user.role == "inquiry_supervisor" {
                     handle_inquiry_order(conn, id, &HandleOrderRequest {
                         remark: remark.clone(),
                         evidence_files: None,
-                        version: 1,
+                        version: real_version,
                     }, user_id)
                 } else {
                     Err("角色无权限".to_string())
@@ -806,7 +820,7 @@ pub fn batch_handle_orders(
                         passed: true,
                         remark: remark.clone(),
                         evidence_files: None,
-                        version: 1,
+                        version: real_version,
                     }, user_id)
                 } else {
                     Err("角色无权限".to_string())
@@ -842,6 +856,26 @@ pub fn add_batch_audit_trail(
     );
     add_audit_trail(conn, user_id, user_role, user_name, action, "inquiry_order_batch", 0, Some(batch_detail))?;
     Ok(())
+}
+
+pub fn can_view_order(conn: &Connection, order_id: i64, _user_id: i64, user_role: &str) -> bool {
+    if user_role == "b2b_reviewer" {
+        return true;
+    }
+    let result: Result<bool, _> = conn.query_row(
+        "SELECT current_role FROM inquiry_orders WHERE id = ?1",
+        params![order_id],
+        |row| {
+            let curr_role: String = row.get(0)?;
+            Ok(curr_role == user_role)
+        },
+    );
+    result.unwrap_or(false)
+}
+
+pub fn get_user_role_by_id(conn: &Connection, user_id: i64) -> Option<String> {
+    conn.query_row("SELECT role FROM users WHERE id = ?1", params![user_id], |row| row.get(0))
+        .ok()
 }
 
 pub fn get_status_history(conn: &Connection, order_id: i64) -> Vec<StatusHistory> {

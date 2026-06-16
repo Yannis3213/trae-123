@@ -251,6 +251,7 @@ export default function InquiryList(props) {
       {selectedIds.length > 0 && (
         <BatchActions
           selectedIds={selectedIds}
+          selectedOrders={filteredOrders.filter(o => selectedIds.includes(o.id))}
           onComplete={refreshList}
           onClear={() => setSelectedIds([])}
           userRole={user?.role}

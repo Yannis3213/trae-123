@@ -63,16 +63,12 @@ export default function InquiryDetail({ id }) {
     setLoading(false)
   }
 
-  const canCorrect = user?.role === 'inquiry_registrar' &&
-    (order?.status === 'correction' || order?.status === 'pending_review' || order?.status === 'returned')
-
-  const canHandle = user?.role === 'inquiry_supervisor' && order?.status === 'handling'
-
-  const canReview = user?.role === 'b2b_reviewer' && order?.status === 'review'
-
-  const canReturn = (user?.role === 'inquiry_supervisor' && order?.status === 'handling') ||
-    (user?.role === 'b2b_reviewer' && order?.status === 'review')
-
+  const actions = order?.allowed_actions || []
+  const canCorrect = actions.includes('correct')
+  const canHandle = actions.includes('handle')
+  const canReviewPass = actions.includes('review_pass')
+  const canReviewReject = actions.includes('review_reject')
+  const canReturn = actions.includes('return')
   const isReturned = order?.status === 'returned'
 
   const getStatusBadgeClass = (status) => {
@@ -226,15 +222,15 @@ export default function InquiryDetail({ id }) {
               办理通过
             </button>
           )}
-          {canReview && (
-            <>
-              <button className="btn btn-primary" onClick={() => handleAction('review_pass')}>
-                复核通过
-              </button>
-              <button className="btn btn-warning" onClick={() => handleAction('review_reject')}>
-                复核退回
-              </button>
-            </>
+          {canReviewPass && (
+            <button className="btn btn-primary" onClick={() => handleAction('review_pass')}>
+              复核通过
+            </button>
+          )}
+          {canReviewReject && (
+            <button className="btn btn-warning" onClick={() => handleAction('review_reject')}>
+              复核退回
+            </button>
           )}
           {canReturn && (
             <button className="btn btn-danger" onClick={() => handleAction('return')}>
