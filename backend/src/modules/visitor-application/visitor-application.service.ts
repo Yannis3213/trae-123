@@ -570,6 +570,10 @@ export class VisitorApplicationService {
 
     const { operator, operator_role, exception_reason, notes } = dto;
 
+    if (!exception_reason || !exception_reason.trim()) {
+      throw new BadRequestException('退回补正必须填写异常原因');
+    }
+
     const newCorrectionCount = app.correction_count + 1;
     const newMaterialsStatus =
       app.materials_status === 'incomplete'

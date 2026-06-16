@@ -9,6 +9,7 @@ import type {
   QueryVisitorApplicationParams,
   BatchTransitionData,
 } from '../api';
+import { useToast } from '../components/Toast';
 
 interface ListPageProps {
   currentRole: string;
@@ -54,6 +55,7 @@ interface BatchResult {
 }
 
 export default function ListPage({ currentRole }: ListPageProps) {
+  const { showSuccess, showError } = useToast();
   const [applications, setApplications] = useState<Application[]>([]);
   const [statistics, setStatistics] = useState<Statistics>({
     待分派: 0,
@@ -76,9 +78,11 @@ export default function ListPage({ currentRole }: ListPageProps) {
   const [batchExceptionReason, setBatchExceptionReason] = useState('');
   const [pendingBatchStatus, setPendingBatchStatus] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchData = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const params: QueryVisitorApplicationParams = {
         page,
@@ -91,7 +95,7 @@ export default function ListPage({ currentRole }: ListPageProps) {
       if (dateFrom) params.dateFrom = dateFrom;
       if (dateTo) params.dateTo = dateTo;
 
-      const res = await getApplications(params) as any;
+      const res = (await getApplications(params)) as any;
       setApplications(res.data || []);
       setTotal(res.total || 0);
       if (res.statistics) {
@@ -102,8 +106,9 @@ export default function ListPage({ currentRole }: ListPageProps) {
           overdue_count: res.statistics.overdue_count || 0,
         });
       }
-    } catch (e) {
-      console.error('Failed to fetch applications', e);
+    } catch (e: any) {
+      setError(e.message || '加载数据失败');
+      showError(e.message || '加载数据失败');
     } finally {
       setLoading(false);
     }
@@ -111,15 +116,15 @@ export default function ListPage({ currentRole }: ListPageProps) {
 
   const fetchStats = useCallback(async () => {
     try {
-      const stats = await getStatistics() as any;
+      const stats = (await getStatistics()) as any;
       setStatistics({
         待分派: stats.待分派 || 0,
         已转办: stats.已转办 || 0,
         已回访: stats.已回访 || 0,
         overdue_count: stats.overdue_count || 0,
       });
-    } catch (e) {
-      console.error('Failed to fetch statistics', e);
+    } catch (e: any) {
+      showError(e.message || '加载统计数据失败');
     }
   }, []);
 
@@ -151,8 +156,13 @@ export default function ListPage({ currentRole }: ListPageProps) {
 
   const handleKeywordChange = (e: any) => {
     setKeyword(e.target.value);
-    setPage(1);
-    setSelectedIds(new Set());
+  };
+
+  const handleKeywordKeydown = (e: any) => {
+    if (e.key === 'Enter') {
+      setPage(1);
+      setSelectedIds(new Set());
+    }
   };
 
   const handleDateFromChange = (e: any) => {
@@ -167,6 +177,11 @@ export default function ListPage({ currentRole }: ListPageProps) {
     setSelectedIds(new Set());
   };
 
+  const handleSearch = () => {
+    setPage(1);
+    setSelectedIds(new Set());
+  };
+
   const handleExport = async () => {
     try {
       const params: QueryVisitorApplicationParams = {};
@@ -177,8 +192,9 @@ export default function ListPage({ currentRole }: ListPageProps) {
       if (dateFrom) params.dateFrom = dateFrom;
       if (dateTo) params.dateTo = dateTo;
       await exportCsv(params);
-    } catch (e) {
-      console.error('Export failed', e);
+      showSuccess('CSV 导出成功');
+    } catch (e: any) {
+      showError(e.message || '导出失败');
     }
   };
 
@@ -201,6 +217,10 @@ export default function ListPage({ currentRole }: ListPageProps) {
   };
 
   const handleBatchAction = (newStatus: string) => {
+    if (selectedIds.size === 0) {
+      showError('请先选择要操作的项');
+      return;
+    }
     if (newStatus === '待分派') {
       setShowBatchModal(true);
       setPendingBatchStatus(newStatus);
@@ -220,19 +240,29 @@ export default function ListPage({ currentRole }: ListPageProps) {
       exception_reason: exceptionReason || undefined,
     };
     try {
-      const result = await batchTransition(data) as BatchResult;
+      const result = (await batchTransition(data)) as BatchResult;
       setBatchResult(result);
       setShowBatchResultModal(true);
       setSelectedIds(new Set());
       setShowBatchModal(false);
       fetchData();
       fetchStats();
-    } catch (e) {
-      console.error('Batch operation failed', e);
+      if (result.success.length > 0) {
+        showSuccess(`成功处理 ${result.success.length} 项`);
+      }
+      if (result.failed.length > 0) {
+        showError(`${result.failed.length} 项处理失败，请查看详情`);
+      }
+    } catch (e: any) {
+      showError(e.message || '批量操作失败');
     }
   };
 
   const handleBatchModalConfirm = () => {
+    if (!batchExceptionReason.trim()) {
+      showError('补正操作必须填写异常原因');
+      return;
+    }
     executeBatch(pendingBatchStatus, batchExceptionReason);
   };
 
@@ -246,20 +276,20 @@ export default function ListPage({ currentRole }: ListPageProps) {
       <div class="stats-grid">
         <div class="stat-card">
           <span class="stat-value" style="color: var(--primary)">{statistics.待分派}</span>
-          <span class="stat-label">待分派</span>
+          <span class="stat-label">待分派 - 企业客服补齐材料</span>
         </div>
         <div class="stat-card stat-warning">
           <span class="stat-value">{statistics.已转办}</span>
-          <span class="stat-label">已转办</span>
+          <span class="stat-label">已转办 - 工程主管办理</span>
         </div>
         <div class="stat-card stat-success">
           <span class="stat-value">{statistics.已回访}</span>
-          <span class="stat-label">已回访</span>
+          <span class="stat-label">已回访 - 园区经理收口</span>
         </div>
         {statistics.overdue_count > 0 && (
           <div class="stat-card stat-danger">
             <span class="stat-value">{statistics.overdue_count}</span>
-            <span class="stat-label">逾期预警</span>
+            <span class="stat-label">逾期预警 - 不能批量放行</span>
           </div>
         )}
       </div>
@@ -298,6 +328,7 @@ export default function ListPage({ currentRole }: ListPageProps) {
             placeholder="搜索编号/姓名/企业"
             value={keyword}
             onInput={handleKeywordChange}
+            onKeydown={handleKeywordKeydown}
             style="width: 200px"
           />
 
@@ -313,34 +344,44 @@ export default function ListPage({ currentRole }: ListPageProps) {
             onChange={handleDateToChange}
           />
 
+          <button class="btn btn-sm" onClick={handleSearch}>查询</button>
           <button class="btn btn-sm" onClick={handleExport}>导出CSV</button>
         </div>
 
         {selectedIds.size > 0 && (
           <div class="flex items-center gap mb" style="background:var(--primary-light);padding:12px 16px;border-radius:6px">
-            <span style="font-size:14px;font-weight:500">已选择 {selectedIds.size} 项</span>
+            <span style="font-size:14px;font-weight:500">已选择 {selectedIds.size} 项（当前角色：{currentRole}）</span>
             {canBatchTransfer && (
               <button
                 class="btn btn-warning btn-sm"
                 onClick={() => handleBatchAction('已转办')}
+                title="由企业客服/工程主管执行，将待分派申请转至工程主管办理"
               >
-                批量转办
+                批量转办（待分派→已转办）
               </button>
             )}
             {canBatchConfirm && (
               <button
                 class="btn btn-success btn-sm"
                 onClick={() => handleBatchAction('已回访')}
+                title="由园区经理执行，逾期单据不能批量放行"
               >
-                批量回访确认
+                批量回访确认（已转办→已回访）
               </button>
             )}
             <button
               class="btn btn-danger btn-sm"
               onClick={() => handleBatchAction('待分派')}
+              title="批量补正/退回，异常原因必填"
             >
-              批量补正
+              批量补正（异常原因必填）
             </button>
+          </div>
+        )}
+
+        {error && (
+          <div style="color:var(--danger);background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:13px">
+            {error}
           </div>
         )}
 
@@ -355,7 +396,7 @@ export default function ListPage({ currentRole }: ListPageProps) {
           <table>
             <thead>
               <tr>
-                <th>
+                <th style="width:40px">
                   <input
                     type="checkbox"
                     checked={allSelected}
@@ -367,6 +408,7 @@ export default function ListPage({ currentRole }: ListPageProps) {
                 <th>来访企业</th>
                 <th>接待人</th>
                 <th>来访日期</th>
+                <th>处理模块</th>
                 <th>状态</th>
                 <th>当前处理人</th>
                 <th>异常标记</th>
@@ -376,7 +418,7 @@ export default function ListPage({ currentRole }: ListPageProps) {
             </thead>
             <tbody>
               {applications.map((app) => (
-                <tr key={app.id}>
+                <tr key={app.id} style={app.is_overdue === 1 ? 'background:#fef2f2' : ''}>
                   <td>
                     <input
                       type="checkbox"
@@ -393,16 +435,24 @@ export default function ListPage({ currentRole }: ListPageProps) {
                   <td>{app.company_name}</td>
                   <td>{app.host_name || '-'}</td>
                   <td>{app.visit_date}</td>
+                  <td>{app.module || '-'}</td>
                   <td>
                     <span class={`badge badge-${app.status}`}>{app.status}</span>
                   </td>
                   <td>{app.current_handler_name || app.current_handler}</td>
                   <td>
-                    {(app.is_overdue === 1 || app.exception_reason) && (
-                      <span style="color:var(--danger);font-size:16px" title={app.exception_reason || '逾期'}>⚠</span>
+                    {app.is_overdue === 1 && (
+                      <span style="color:var(--danger);font-size:14px;margin-right:4px" title={`逾期${app.overdue_days || 0}天`}>⏰</span>
+                    )}
+                    {app.exception_reason && (
+                      <span style="color:var(--warning);font-size:16px" title={app.exception_reason}>⚠</span>
                     )}
                   </td>
-                  <td>{app.correction_count > 0 ? app.correction_count : ''}</td>
+                  <td>
+                    {app.correction_count > 0
+                      ? <span style="color:var(--warning);font-weight:600">{app.correction_count}次</span>
+                      : ''}
+                  </td>
                   <td>v{app.version}</td>
                 </tr>
               ))}
@@ -442,13 +492,22 @@ export default function ListPage({ currentRole }: ListPageProps) {
               <button class="modal-close" onClick={() => setShowBatchModal(false)}>×</button>
             </div>
             <div class="modal-body">
+              <div style="background:#fffbeb;border:1px solid #fde68a;padding:12px;border-radius:6px;margin-bottom:16px;font-size:13px;color:#92400e">
+                批量补正将选中项状态重置为"待分派"，递增版本号，并写入审计日志。
+                异常原因用于说明补正事项，属于必填项，将永久留痕。
+              </div>
               <div class="form-group">
-                <label>异常原因</label>
+                <label>
+                  异常原因<span style="color:var(--danger)">（必填）</span>
+                </label>
                 <textarea
                   value={batchExceptionReason}
                   onInput={(e: any) => setBatchExceptionReason(e.target.value)}
-                  placeholder="请输入补正原因"
+                  placeholder="例如：材料不完整，需补充身份证复印件和健康承诺书"
                 />
+                {!batchExceptionReason.trim() && batchExceptionReason !== '' && (
+                  <div style="color:var(--danger);font-size:12px;margin-top:4px">请填写异常原因</div>
+                )}
               </div>
             </div>
             <div class="modal-footer">
@@ -458,7 +517,7 @@ export default function ListPage({ currentRole }: ListPageProps) {
                 disabled={!batchExceptionReason.trim()}
                 onClick={handleBatchModalConfirm}
               >
-                确认补正
+                确认批量补正
               </button>
             </div>
           </div>
@@ -473,21 +532,39 @@ export default function ListPage({ currentRole }: ListPageProps) {
               <button class="modal-close" onClick={() => setShowBatchResultModal(false)}>×</button>
             </div>
             <div class="modal-body">
-              <p style="font-size:14px;margin-bottom:12px">
-                成功处理 <strong style="color:var(--success)">{batchResult.success.length}</strong> 项
-              </p>
+              <div style="display:flex;gap:16px;margin-bottom:16px">
+                <div style="flex:1;text-align:center;padding:16px;background:#d1fae5;border-radius:8px">
+                  <div style="font-size:24px;font-weight:700;color:var(--success)">{batchResult.success.length}</div>
+                  <div style="font-size:13px;color:#065f46;margin-top:4px">成功</div>
+                </div>
+                <div style="flex:1;text-align:center;padding:16px;background:#fee2e2;border-radius:8px">
+                  <div style="font-size:24px;font-weight:700;color:var(--danger)">{batchResult.failed.length}</div>
+                  <div style="font-size:13px;color:#991b1b;margin-top:4px">失败</div>
+                </div>
+              </div>
               {batchResult.failed.length > 0 && (
                 <div>
-                  <p style="font-size:14px;margin-bottom:8px;color:var(--danger)">
-                    失败 {batchResult.failed.length} 项：
+                  <p style="font-size:14px;margin-bottom:8px;color:var(--danger);font-weight:500">
+                    失败明细：
                   </p>
-                  <ul style="padding-left:20px;font-size:13px;color:#6b7280">
-                    {batchResult.failed.map((item, idx) => (
-                      <li key={idx} style="margin-bottom:4px">
-                        ID {item.id}：{item.reason}
-                      </li>
-                    ))}
-                  </ul>
+                  <div style="max-height:240px;overflow-y:auto;border:1px solid #fecaca;border-radius:6px">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th style="padding:8px;font-size:12px;background:#fef2f2">申请ID</th>
+                          <th style="padding:8px;font-size:12px;background:#fef2f2">失败原因</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {batchResult.failed.map((item, idx) => (
+                          <tr key={idx}>
+                            <td style="padding:8px;font-size:13px">{item.id}</td>
+                            <td style="padding:8px;font-size:13px;color:var(--danger)">{item.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
