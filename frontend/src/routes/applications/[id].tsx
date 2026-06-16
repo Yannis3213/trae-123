@@ -7,16 +7,23 @@ import {
   subStatusLabels,
   nodeLabels,
   warningLabels,
-  warningColors,
   formatDate,
   getDaysRemaining,
 } from "../../lib/utils";
-import ConfirmDialog from "../../components/ConfirmDialog";
+
+function getDocStatusTag(value: string | null | undefined, label: string) {
+  if (!value || value === "待提交") {
+    return <span class="tag tag-default">{label}: 待提交</span>;
+  }
+  if (value === "已核验" || value === "已提交") {
+    return <span class="tag tag-green">{label}: {value}</span>;
+  }
+  return <span class="tag tag-blue">{label}: {value}</span>;
+}
 
 export default function ApplicationDetail() {
   const params = useParams();
   const [application, setApplication] = createSignal<any>(null);
-  const [auditTrails, setAuditTrails] = createSignal<any[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [commissioners, setCommissioners] = createSignal<any[]>([]);
   const [confirmDialog, setConfirmDialog] = createSignal({
@@ -24,19 +31,16 @@ export default function ApplicationDetail() {
     title: "",
     content: "",
     action: "",
-    onConfirm: () => {},
+    onConfirm: (_inputValue?: string) => {},
     showInput: false,
     inputLabel: "",
-    inputValue: "",
     inputRequired: false,
   });
+  const [dialogInput, setDialogInput] = createSignal("");
   const [selectedCommissioner, setSelectedCommissioner] = createSignal("");
-  const [transferRemark, setTransferRemark] = createSignal("");
-  const [reviewOpinion, setReviewOpinion] = createSignal("");
   const [rejectReason, setRejectReason] = createSignal("");
   const [parkLocation, setParkLocation] = createSignal("");
   const [registerInfo, setRegisterInfo] = createSignal("");
-  const [evidence, setEvidence] = createSignal("");
 
   createEffect(() => {
     loadData();
@@ -46,14 +50,10 @@ export default function ApplicationDetail() {
   async function loadData() {
     try {
       setLoading(true);
-      const [app, trails] = await Promise.all([
-        api.getApplication(params.id),
-        api.getAuditTrails(params.id),
-      ]);
+      const app = await api.getApplication(params.id);
       setApplication(app);
-      setAuditTrails(trails);
-      setParkLocation(app.parkLocation || "");
-      setRegisterInfo(app.registerInfo || "");
+      setParkLocation(app.registration?.parkArea || "");
+      setRegisterInfo(app.registration?.registrationNo || "");
     } catch (error) {
       console.error("加载数据失败:", error);
     } finally {
@@ -70,26 +70,26 @@ export default function ApplicationDetail() {
     }
   }
 
-  function getWarningStatus() {
-    const app = application();
-    if (!app?.deadline) return null;
-    const diff = Math.ceil(
-      (new Date(app.deadline).getTime() - new Date().getTime()) /
-        (1000 * 60 * 60 * 24)
-    );
-    if (diff < 0) return "overdue";
-    if (diff <= 3) return "nearing";
-    return "normal";
+  function getCommissionerName(id: string): string {
+    const c = commissioners().find((c) => c.id === id);
+    return c?.name || "";
   }
 
-  function getWarningClass() {
-    const status = getWarningStatus();
-    if (status === "overdue") return "alert-danger";
-    if (status === "nearing") return "alert-warning";
-    return "alert-info";
+  async function handleStateChange(promise: Promise<any>) {
+    try {
+      const result = await promise;
+      if (result && result.id) {
+        setApplication(result);
+      } else {
+        await loadData();
+      }
+    } catch (error) {
+      console.error("操作失败:", error);
+    }
   }
 
   function handleMarkVisited() {
+    setDialogInput("");
     setConfirmDialog({
       open: true,
       title: "确认完成回访",
@@ -97,18 +97,15 @@ export default function ApplicationDetail() {
       action: "完成回访",
       showInput: true,
       inputLabel: "回访记录（证据）",
-      inputValue: "",
       inputRequired: true,
-      onConfirm: async (inputValue: string) => {
-        try {
-          await api.markVisited({
+      onConfirm: (inputValue?: string) => {
+        handleStateChange(
+          api.markVisited({
             applicationId: params.id,
-            evidence: inputValue,
-          });
-          await loadData();
-        } catch (error) {
-          console.error("标记回访失败:", error);
-        }
+            remark: "",
+            evidence: inputValue || "",
+          })
+        );
       },
     });
   }
@@ -120,15 +117,21 @@ export default function ApplicationDetail() {
       content: "确认提交该企业入驻单进行资质审核？",
       action: "提交审核",
       showInput: false,
-      onConfirm: async () => {
-        try {
-          await api.submitForReview({
+      inputLabel: "",
+      inputRequired: false,
+      onConfirm: () => {
+        handleStateChange(
+          api.submitForReview({
             applicationId: params.id,
-          });
-          await loadData();
-        } catch (error) {
-          console.error("提交审核失败:", error);
-        }
+            businessLicense: "已提交",
+            idCard: "已提交",
+            proofOfCapital: "已提交",
+            leaseContract: "已提交",
+            otherMaterials: "",
+            remark: "",
+            evidence: "",
+          })
+        );
       },
     });
   }
@@ -138,22 +141,24 @@ export default function ApplicationDetail() {
       alert("请选择招商专员");
       return;
     }
+    const commissionerName = getCommissionerName(selectedCommissioner());
     setConfirmDialog({
       open: true,
       title: "分派入驻单",
-      content: `确认将该入驻单分派给指定的招商专员？`,
+      content: `确认将该入驻单分派给${commissionerName}？`,
       action: "确认分派",
       showInput: false,
-      onConfirm: async () => {
-        try {
-          await api.assignApplications({
+      inputLabel: "",
+      inputRequired: false,
+      onConfirm: () => {
+        handleStateChange(
+          api.assignApplications({
             applicationIds: [params.id],
-            commissionerId: selectedCommissioner(),
-          });
-          await loadData();
-        } catch (error) {
-          console.error("分派失败:", error);
-        }
+            assignedTo: selectedCommissioner(),
+            assignedToName: commissionerName,
+            remark: "",
+          })
+        );
       },
     });
   }
@@ -163,31 +168,32 @@ export default function ApplicationDetail() {
       alert("请选择转办的招商专员");
       return;
     }
+    const commissionerName = getCommissionerName(selectedCommissioner());
+    setDialogInput("");
     setConfirmDialog({
       open: true,
       title: "转办入驻单",
-      content: "确认将该入驻单转办给指定的招商专员？请填写转办原因。",
+      content: `确认将该入驻单转办给${commissionerName}？请填写转办原因。`,
       action: "确认转办",
       showInput: true,
       inputLabel: "转办原因",
-      inputValue: transferRemark(),
       inputRequired: true,
-      onConfirm: async (inputValue: string) => {
-        try {
-          await api.transferApplication({
+      onConfirm: (inputValue?: string) => {
+        handleStateChange(
+          api.transferApplication({
             applicationId: params.id,
-            targetCommissionerId: selectedCommissioner(),
-            remark: inputValue,
-          });
-          await loadData();
-        } catch (error) {
-          console.error("转办失败:", error);
-        }
+            assignedTo: selectedCommissioner(),
+            assignedToName: commissionerName,
+            remark: inputValue || "",
+            evidence: "",
+          })
+        );
       },
     });
   }
 
   function handleReviewPass() {
+    setDialogInput("");
     setConfirmDialog({
       open: true,
       title: "审核通过",
@@ -195,19 +201,17 @@ export default function ApplicationDetail() {
       action: "审核通过",
       showInput: true,
       inputLabel: "审核意见",
-      inputValue: reviewOpinion(),
       inputRequired: true,
-      onConfirm: async (inputValue: string) => {
-        try {
-          await api.reviewApplication({
+      onConfirm: (inputValue?: string) => {
+        handleStateChange(
+          api.reviewApplication({
             applicationId: params.id,
-            passed: true,
-            opinion: inputValue,
-          });
-          await loadData();
-        } catch (error) {
-          console.error("审核失败:", error);
-        }
+            reviewOpinion: inputValue || "",
+            reviewResult: "approved",
+            rejectReason: "",
+            evidence: "",
+          })
+        );
       },
     });
   }
@@ -220,27 +224,27 @@ export default function ApplicationDetail() {
     setConfirmDialog({
       open: true,
       title: "审核退回",
-      content: "确认将该入驻单退回？请填写退回原因。",
+      content: "确认将该入驻单退回？",
       action: "确认退回",
-      showInput: true,
-      inputLabel: "退回原因",
-      inputValue: rejectReason(),
-      inputRequired: true,
-      onConfirm: async (inputValue: string) => {
-        try {
-          await api.rejectApplication({
+      showInput: false,
+      inputLabel: "",
+      inputRequired: false,
+      onConfirm: () => {
+        handleStateChange(
+          api.reviewApplication({
             applicationId: params.id,
-            reason: inputValue,
-          });
-          await loadData();
-        } catch (error) {
-          console.error("退回失败:", error);
-        }
+            reviewOpinion: "",
+            reviewResult: "rejected",
+            rejectReason: rejectReason(),
+            evidence: "",
+          })
+        );
       },
     });
   }
 
   function handleReapply() {
+    setDialogInput("");
     setConfirmDialog({
       open: true,
       title: "补正重新提交",
@@ -248,18 +252,15 @@ export default function ApplicationDetail() {
       action: "重新提交",
       showInput: true,
       inputLabel: "补正说明",
-      inputValue: "",
       inputRequired: true,
-      onConfirm: async (inputValue: string) => {
-        try {
-          await api.reapplyApplication({
+      onConfirm: (inputValue?: string) => {
+        handleStateChange(
+          api.reapplyApplication({
             applicationId: params.id,
-            remark: inputValue,
-          });
-          await loadData();
-        } catch (error) {
-          console.error("重新提交失败:", error);
-        }
+            remark: inputValue || "",
+            evidence: "",
+          })
+        );
       },
     });
   }
@@ -275,17 +276,21 @@ export default function ApplicationDetail() {
       content: "确认完成该企业的入驻登记？",
       action: "确认登记",
       showInput: false,
-      onConfirm: async () => {
-        try {
-          await api.confirmRegistration({
+      inputLabel: "",
+      inputRequired: false,
+      onConfirm: () => {
+        handleStateChange(
+          api.confirmRegistration({
             applicationId: params.id,
-            parkLocation: parkLocation(),
-            registerInfo: registerInfo(),
-          });
-          await loadData();
-        } catch (error) {
-          console.error("确认登记失败:", error);
-        }
+            registrationNo: registerInfo(),
+            parkArea: parkLocation(),
+            floor: "",
+            roomNumber: "",
+            confirmOpinion: "",
+            remarks: "",
+            evidence: "",
+          })
+        );
       },
     });
   }
@@ -384,7 +389,7 @@ export default function ApplicationDetail() {
             />
             <input
               type="text"
-              placeholder="登记信息"
+              placeholder="登记编号"
               value={registerInfo()}
               onChange={(e) => setRegisterInfo(e.target.value)}
             />
@@ -399,6 +404,20 @@ export default function ApplicationDetail() {
         </button>
       </div>
     );
+  }
+
+  function closeDialog() {
+    setConfirmDialog({ ...confirmDialog(), open: false });
+  }
+
+  function confirmDialogAction() {
+    const dlg = confirmDialog();
+    if (dlg.showInput) {
+      dlg.onConfirm(dialogInput());
+    } else {
+      dlg.onConfirm();
+    }
+    closeDialog();
   }
 
   return (
@@ -430,14 +449,14 @@ export default function ApplicationDetail() {
                   <h2 class="section-title">入驻单详情 - {app().applicationNo}</h2>
                 </div>
 
-                <Show when={getWarningStatus()}>
-                  <div class={`alert ${getWarningClass()}`}>
+                <Show when={app().warningStatus && app().warningStatus !== "normal"}>
+                  <div class={`alert ${app().warningStatus === "overdue" ? "alert-danger" : app().warningStatus === "nearing" ? "alert-warning" : "alert-info"}`}>
                     <span class="badge">
-                      <span class={`badge-dot ${getWarningStatus() === "overdue" ? "danger" : getWarningStatus() === "nearing" ? "warning" : ""}`}></span>
-                      {warningLabels[getWarningStatus()!]} - {getDaysRemaining(app().deadline)}
+                      <span class={`badge-dot ${app().warningStatus === "overdue" ? "danger" : app().warningStatus === "nearing" ? "warning" : ""}`}></span>
+                      {warningLabels[app().warningStatus]}
                     </span>
                     <span style={{ marginLeft: "12px" }}>
-                      截止日期: {formatDate(app().deadline)}
+                      节点截止日期: {formatDate(app().nodeDeadline)} - {getDaysRemaining(app().nodeDeadline)}
                     </span>
                   </div>
                 </Show>
@@ -451,35 +470,43 @@ export default function ApplicationDetail() {
                     </div>
                     <div class="detail-item">
                       <span class="label">企业名称</span>
-                      <span class="value">{app().companyName}</span>
+                      <span class="value">{app().enterpriseName}</span>
                     </div>
                     <div class="detail-item">
                       <span class="label">统一社会信用代码</span>
-                      <span class="value">{app().creditCode}</span>
+                      <span class="value">{app().unifiedCreditCode}</span>
                     </div>
                     <div class="detail-item">
                       <span class="label">法定代表人</span>
                       <span class="value">{app().legalPerson}</span>
                     </div>
                     <div class="detail-item">
+                      <span class="label">联系人</span>
+                      <span class="value">{app().contactPerson}</span>
+                    </div>
+                    <div class="detail-item">
                       <span class="label">联系电话</span>
                       <span class="value">{app().contactPhone}</span>
                     </div>
                     <div class="detail-item">
-                      <span class="label">企业类型</span>
-                      <span class="value">{app().companyType}</span>
-                    </div>
-                    <div class="detail-item">
                       <span class="label">所属行业</span>
-                      <span class="value">{app().industry}</span>
+                      <span class="value">{app().industryCategory}</span>
                     </div>
                     <div class="detail-item">
                       <span class="label">注册资本</span>
                       <span class="value">{app().registeredCapital}</span>
                     </div>
                     <div class="detail-item">
-                      <span class="label">注册地址</span>
-                      <span class="value">{app().registeredAddress}</span>
+                      <span class="label">意向园区区域</span>
+                      <span class="value">{app().intendedParkArea}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">租赁面积</span>
+                      <span class="value">{app().leaseArea}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">经营范围</span>
+                      <span class="value">{app().businessScope}</span>
                     </div>
                     <div class="detail-item">
                       <span class="label">当前节点</span>
@@ -501,7 +528,19 @@ export default function ApplicationDetail() {
                     </div>
                     <div class="detail-item">
                       <span class="label">招商专员</span>
-                      <span class="value">{app().commissionerName || "-"}</span>
+                      <span class="value">{app().assignedToName || "-"}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">提交人</span>
+                      <span class="value">{app().submittedByName || "-"}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">提交时间</span>
+                      <span class="value">{formatDate(app().submittedAt)}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">预计完成日期</span>
+                      <span class="value">{formatDate(app().expectedFinishDate)}</span>
                     </div>
                     <div class="detail-item">
                       <span class="label">创建时间</span>
@@ -521,29 +560,44 @@ export default function ApplicationDetail() {
                       <span class="label">资料核验情况</span>
                       <span class="value">
                         <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
-                          <span class={`tag ${app().businessLicenseVerified ? "tag-green" : "tag-red"}`}>
-                            营业执照: {app().businessLicenseVerified ? "已核验" : "未核验"}
-                          </span>
-                          <span class={`tag ${app().idCardVerified ? "tag-green" : "tag-red"}`}>
-                            法人身份证: {app().idCardVerified ? "已核验" : "未核验"}
-                          </span>
-                          <span class={`tag ${app().taxCertificateVerified ? "tag-green" : "tag-red"}`}>
-                            税务登记证: {app().taxCertificateVerified ? "已核验" : "未核验"}
-                          </span>
-                          <span class={`tag ${app().orgCodeVerified ? "tag-green" : "tag-red"}`}>
-                            组织机构代码证: {app().orgCodeVerified ? "已核验" : "未核验"}
-                          </span>
+                          {getDocStatusTag(app().qualificationReview?.businessLicense, "营业执照")}
+                          {getDocStatusTag(app().qualificationReview?.idCard, "法人身份证")}
+                          {getDocStatusTag(app().qualificationReview?.proofOfCapital, "资金证明")}
+                          {getDocStatusTag(app().qualificationReview?.leaseContract, "租赁合同")}
+                          {getDocStatusTag(app().qualificationReview?.otherMaterials, "其他材料")}
                         </div>
                       </span>
                     </div>
                     <div class="detail-item full">
                       <span class="label">审核意见</span>
-                      <span class="value">{app().reviewOpinion || "-"}</span>
+                      <span class="value">{app().qualificationReview?.reviewOpinion || "-"}</span>
                     </div>
-                    <Show when={app().rejectReason}>
+                    <Show when={app().qualificationReview?.reviewResult}>
+                      <div class="detail-item">
+                        <span class="label">审核结果</span>
+                        <span class="value">
+                          <span class={`tag ${app().qualificationReview?.reviewResult === "approved" ? "tag-green" : "tag-red"}`}>
+                            {app().qualificationReview?.reviewResult === "approved" ? "通过" : "退回"}
+                          </span>
+                        </span>
+                      </div>
+                    </Show>
+                    <Show when={app().qualificationReview?.rejectReason}>
                       <div class="detail-item full">
                         <span class="label">退回原因</span>
-                        <span class="value" style={{ color: "#f5222d" }}>{app().rejectReason}</span>
+                        <span class="value" style={{ color: "#f5222d" }}>{app().qualificationReview?.rejectReason}</span>
+                      </div>
+                    </Show>
+                    <Show when={app().qualificationReview?.reviewedByName}>
+                      <div class="detail-item">
+                        <span class="label">审核人</span>
+                        <span class="value">{app().qualificationReview?.reviewedByName}</span>
+                      </div>
+                    </Show>
+                    <Show when={app().qualificationReview?.reviewedAt}>
+                      <div class="detail-item">
+                        <span class="label">审核时间</span>
+                        <span class="value">{formatDate(app().qualificationReview?.reviewedAt)}</span>
                       </div>
                     </Show>
                   </div>
@@ -553,16 +607,36 @@ export default function ApplicationDetail() {
                   <h3>企业入驻单登记</h3>
                   <div class="detail-grid">
                     <div class="detail-item">
-                      <span class="label">园区位置</span>
-                      <span class="value">{app().parkLocation || "-"}</span>
+                      <span class="label">登记编号</span>
+                      <span class="value">{app().registration?.registrationNo || "-"}</span>
                     </div>
                     <div class="detail-item">
-                      <span class="label">登记信息</span>
-                      <span class="value">{app().registerInfo || "-"}</span>
+                      <span class="label">园区区域</span>
+                      <span class="value">{app().registration?.parkArea || "-"}</span>
                     </div>
                     <div class="detail-item">
-                      <span class="label">登记时间</span>
-                      <span class="value">{formatDate(app().registeredAt)}</span>
+                      <span class="label">楼层</span>
+                      <span class="value">{app().registration?.floor || "-"}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">房间号</span>
+                      <span class="value">{app().registration?.roomNumber || "-"}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">确认意见</span>
+                      <span class="value">{app().registration?.confirmOpinion || "-"}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">确认人</span>
+                      <span class="value">{app().registration?.confirmedByName || "-"}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">确认时间</span>
+                      <span class="value">{formatDate(app().registration?.confirmedAt)}</span>
+                    </div>
+                    <div class="detail-item">
+                      <span class="label">备注</span>
+                      <span class="value">{app().registration?.remarks || "-"}</span>
                     </div>
                   </div>
                 </div>
@@ -570,15 +644,24 @@ export default function ApplicationDetail() {
                 <div class="detail-section">
                   <h3>审计轨迹</h3>
                   <div class="timeline">
-                    <For each={auditTrails()}>
-                      {(trail) => (
+                    <For each={app().auditTrails || []}>
+                      {(trail: any) => (
                         <div class="timeline-item">
                           <div class="time">{formatDate(trail.createdAt)}</div>
                           <div class="title">
                             <span class="tag tag-blue">{trail.action}</span>
-                            <span style={{ marginLeft: "8px" }}>{trail.title}</span>
+                            <Show when={trail.node}>
+                              <span style={{ marginLeft: "8px" }}>{nodeLabels[trail.node] || trail.node}</span>
+                            </Show>
                           </div>
-                          <div class="content">{trail.content}</div>
+                          <Show when={trail.fromStatus || trail.toStatus}>
+                            <div class="content">
+                              {statusLabels[trail.fromStatus] || trail.fromStatus} → {statusLabels[trail.toStatus] || trail.toStatus}
+                            </div>
+                          </Show>
+                          <Show when={trail.remark}>
+                            <div class="content">{trail.remark}</div>
+                          </Show>
                           <Show when={trail.evidence}>
                             <div class="evidence-section">
                               <div class="label">证据</div>
@@ -600,6 +683,27 @@ export default function ApplicationDetail() {
                   </div>
                 </div>
 
+                <Show when={app().attachments && app().attachments.length > 0}>
+                  <div class="detail-section">
+                    <h3>附件</h3>
+                    <div class="detail-grid">
+                      <For each={app().attachments}>
+                        {(att: any) => (
+                          <div class="detail-item">
+                            <span class="label">{att.fileName}</span>
+                            <span class="value">
+                              {att.fileType} · {(att.fileSize / 1024).toFixed(1)}KB
+                              <span style={{ marginLeft: "8px", color: "#999" }}>
+                                上传人: {att.uploadedByName} · {formatDate(att.uploadedAt)}
+                              </span>
+                            </span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+
                 <div class="detail-section">
                   <h3>操作</h3>
                   {renderActionButtons()}
@@ -610,17 +714,44 @@ export default function ApplicationDetail() {
         </div>
       </div>
 
-      <ConfirmDialog
-        open={confirmDialog().open}
-        title={confirmDialog().title}
-        content={confirmDialog().content}
-        action={confirmDialog().action}
-        showInput={confirmDialog().showInput}
-        inputLabel={confirmDialog().inputLabel}
-        inputRequired={confirmDialog().inputRequired}
-        onConfirm={confirmDialog().onConfirm}
-        onCancel={() => setConfirmDialog({ ...confirmDialog(), open: false })}
-      />
+      <Show when={confirmDialog().open}>
+        <div class="modal-overlay" onClick={(e) => e.target === e.currentTarget && closeDialog()}>
+          <div class="modal">
+            <div class="modal-header">
+              <div class="modal-title">{confirmDialog().title}</div>
+              <button class="modal-close" onClick={closeDialog}>
+                ×
+              </button>
+            </div>
+            <div class="modal-body">
+              <p>{confirmDialog().content}</p>
+              <Show when={confirmDialog().showInput}>
+                <div class="form-group">
+                  <label>
+                    {confirmDialog().inputLabel}
+                    <Show when={confirmDialog().inputRequired}>
+                      <span class="required">*</span>
+                    </Show>
+                  </label>
+                  <textarea
+                    class="textarea"
+                    value={dialogInput()}
+                    onInput={(e) => setDialogInput(e.target.value)}
+                  />
+                </div>
+              </Show>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-default" onClick={closeDialog}>
+                取消
+              </button>
+              <button class="btn btn-primary" onClick={confirmDialogAction}>
+                {confirmDialog().action}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

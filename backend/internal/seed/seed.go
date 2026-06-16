@@ -18,12 +18,18 @@ func SeedData() error {
 
 	count := 0
 	database.DB.QueryRow("SELECT COUNT(*) FROM enterprise_applications").Scan(&count)
-	if count > 0 {
+	attachmentCount := 0
+	database.DB.QueryRow("SELECT COUNT(*) FROM attachments").Scan(&attachmentCount)
+	if count > 0 && attachmentCount > 0 {
 		log.Println("Data already seeded, skipping...")
 		return nil
 	}
 
 	if err := seedApplications(); err != nil {
+		return err
+	}
+
+	if err := seedAttachments(); err != nil {
 		return err
 	}
 
@@ -99,15 +105,15 @@ func seedApplications() error {
 		review    *models.QualificationReview
 		reg       *models.EnterpriseRegistration
 		auditTrail []struct {
-			action    string
-			fromStatus string
-			toStatus  string
-			node      string
-			operator  string
-			opName    string
-			opRole    string
-			remark    string
-			evidence  string
+			action       string
+			fromStatus   string
+			toStatus     string
+			node         string
+			operator     string
+			opName       string
+			opRole       string
+			remark       string
+			evidence     string
 			rejectReason string
 		}
 	}{
@@ -134,6 +140,20 @@ func seedApplications() error {
 				SubmittedAt:        now.AddDate(0, 0, -1),
 				ExpectedFinishDate: now.AddDate(0, 0, 15),
 				NodeDeadline:       now.AddDate(0, 0, 7),
+			},
+			review: &models.QualificationReview{
+				ID:             "review-001",
+				ApplicationID:  "app-001",
+				BusinessLicense: "待提交",
+				IdCard:         "待提交",
+				ProofOfCapital: "待提交",
+				LeaseContract:  "待提交",
+				OtherMaterials: "待提交",
+				ReviewOpinion:  "尚未提交资质材料，等待企业补齐",
+			},
+			reg: &models.EnterpriseRegistration{
+				ID:            "reg-001",
+				ApplicationID: "app-001",
 			},
 			auditTrail: []struct {
 				action       string
@@ -185,6 +205,20 @@ func seedApplications() error {
 				SubmittedAt:        now.AddDate(0, 0, -5),
 				ExpectedFinishDate: now.AddDate(0, 0, 10),
 				NodeDeadline:       now.AddDate(0, 0, 2),
+			},
+			review: &models.QualificationReview{
+				ID:             "review-002",
+				ApplicationID:  "app-002",
+				BusinessLicense: "已提交",
+				IdCard:         "已提交",
+				ProofOfCapital: "待提交",
+				LeaseContract:  "待提交",
+				OtherMaterials: "待提交",
+				ReviewOpinion:  "部分材料已提交，资本证明及租赁合同待补",
+			},
+			reg: &models.EnterpriseRegistration{
+				ID:            "reg-002",
+				ApplicationID: "app-002",
 			},
 			auditTrail: []struct {
 				action       string
@@ -247,6 +281,20 @@ func seedApplications() error {
 				SubmittedAt:        now.AddDate(0, 0, -3),
 				ExpectedFinishDate: now.AddDate(0, 0, 12),
 				NodeDeadline:       now.AddDate(0, 0, 5),
+			},
+			review: &models.QualificationReview{
+				ID:             "review-003",
+				ApplicationID:  "app-003",
+				BusinessLicense: "已提交",
+				IdCard:         "已提交",
+				ProofOfCapital: "已提交",
+				LeaseContract:  "待补充",
+				OtherMaterials: "待提交",
+				ReviewOpinion:  "基本材料已提交，租赁合同及其他材料待补",
+			},
+			reg: &models.EnterpriseRegistration{
+				ID:            "reg-003",
+				ApplicationID: "app-003",
 			},
 			auditTrail: []struct {
 				action       string
@@ -313,13 +361,17 @@ func seedApplications() error {
 				OverdueDays:        2,
 			},
 			review: &models.QualificationReview{
-				ID:            "review-004",
-				ApplicationID: "app-004",
+				ID:             "review-004",
+				ApplicationID:  "app-004",
 				BusinessLicense: "已核验",
-				IdCard:        "已核验",
+				IdCard:         "已核验",
 				ProofOfCapital: "已核验",
-				LeaseContract: "待补充",
-				ReviewOpinion: "基本符合入驻条件，但租赁合同时效需补正",
+				LeaseContract:  "待补充",
+				ReviewOpinion:  "基本符合入驻条件，但租赁合同时效需补正",
+			},
+			reg: &models.EnterpriseRegistration{
+				ID:            "reg-004",
+				ApplicationID: "app-004",
 			},
 			auditTrail: []struct {
 				action       string
@@ -393,16 +445,20 @@ func seedApplications() error {
 				NodeDeadline:       now.AddDate(0, 0, 3),
 			},
 			review: &models.QualificationReview{
-				ID:            "review-005",
-				ApplicationID: "app-005",
+				ID:             "review-005",
+				ApplicationID:  "app-005",
 				BusinessLicense: "已核验",
-				IdCard:        "已核验",
+				IdCard:         "已核验",
 				ProofOfCapital: "未达标",
-				ReviewResult:  "rejected",
-				RejectReason:  "注册资本未达到园区最低要求（2000万元），且行业不属于园区重点扶持产业",
-				ReviewedBy:    "user-002",
+				ReviewResult:   "rejected",
+				RejectReason:   "注册资本未达到园区最低要求（2000万元），且行业不属于园区重点扶持产业",
+				ReviewedBy:     "user-002",
 				ReviewedByName: "招商主管-李四",
-				ReviewedAt:    &[]time.Time{now.AddDate(0, 0, -3)}[0],
+				ReviewedAt:     &[]time.Time{now.AddDate(0, 0, -3)}[0],
+			},
+			reg: &models.EnterpriseRegistration{
+				ID:            "reg-005",
+				ApplicationID: "app-005",
 			},
 			auditTrail: []struct {
 				action       string
@@ -428,15 +484,15 @@ func seedApplications() error {
 					evidence:   "资料已提交",
 				},
 				{
-					action:     "退回",
-					fromStatus: models.StatusReviewing,
-					toStatus:   models.StatusRejected,
-					node:       models.NodeReview,
-					operator:   "user-002",
-					opName:     "招商主管-李四",
-					opRole:     models.RoleSupervisor,
-					remark:     "审核不通过，已通知企业补正",
-					evidence:   "审核报告",
+					action:       "退回",
+					fromStatus:   models.StatusReviewing,
+					toStatus:     models.StatusRejected,
+					node:         models.NodeReview,
+					operator:     "user-002",
+					opName:       "招商主管-李四",
+					opRole:       models.RoleSupervisor,
+					remark:       "审核不通过，已通知企业补正",
+					evidence:     "审核报告",
 					rejectReason: "注册资本未达到园区最低要求（2000万元），且行业不属于园区重点扶持产业",
 				},
 			},
@@ -468,18 +524,18 @@ func seedApplications() error {
 				NodeDeadline:       now.AddDate(0, 0, 3),
 			},
 			review: &models.QualificationReview{
-				ID:            "review-006",
-				ApplicationID: "app-006",
+				ID:             "review-006",
+				ApplicationID:  "app-006",
 				BusinessLicense: "已核验",
-				IdCard:        "已核验",
+				IdCard:         "已核验",
 				ProofOfCapital: "已核验",
-				LeaseContract: "已核验",
+				LeaseContract:  "已核验",
 				OtherMaterials: "环评报告已通过",
-				ReviewOpinion: "符合园区产业导向，资质齐全，同意入驻",
-				ReviewResult:  "approved",
-				ReviewedBy:    "user-002",
+				ReviewOpinion:  "符合园区产业导向，资质齐全，同意入驻",
+				ReviewResult:   "approved",
+				ReviewedBy:     "user-002",
 				ReviewedByName: "招商主管-李四",
-				ReviewedAt:    &[]time.Time{now.AddDate(0, 0, -5)}[0],
+				ReviewedAt:     &[]time.Time{now.AddDate(0, 0, -5)}[0],
 			},
 			reg: &models.EnterpriseRegistration{
 				ID:            "reg-006",
@@ -584,18 +640,18 @@ func seedApplications() error {
 				NodeDeadline:       now.AddDate(0, 0, -5),
 			},
 			review: &models.QualificationReview{
-				ID:            "review-007",
-				ApplicationID: "app-007",
+				ID:             "review-007",
+				ApplicationID:  "app-007",
 				BusinessLicense: "已核验",
-				IdCard:        "已核验",
+				IdCard:         "已核验",
 				ProofOfCapital: "已核验",
-				LeaseContract: "已核验",
+				LeaseContract:  "已核验",
 				OtherMaterials: "专利证明12项",
-				ReviewOpinion: "国家高新技术企业，拥有多项核心专利，属于园区重点招商对象",
-				ReviewResult:  "approved",
-				ReviewedBy:    "user-002",
+				ReviewOpinion:  "国家高新技术企业，拥有多项核心专利，属于园区重点招商对象",
+				ReviewResult:   "approved",
+				ReviewedBy:     "user-002",
 				ReviewedByName: "招商主管-李四",
-				ReviewedAt:    &[]time.Time{now.AddDate(0, 0, -15)}[0],
+				ReviewedAt:     &[]time.Time{now.AddDate(0, 0, -15)}[0],
 			},
 			reg: &models.EnterpriseRegistration{
 				ID:              "reg-007",
@@ -717,6 +773,20 @@ func seedApplications() error {
 				SubmittedAt:        now.AddDate(0, 0, -4),
 				ExpectedFinishDate: now.AddDate(0, 0, 11),
 				NodeDeadline:       now.AddDate(0, 0, 4),
+			},
+			review: &models.QualificationReview{
+				ID:             "review-008",
+				ApplicationID:  "app-008",
+				BusinessLicense: "已核验",
+				IdCard:         "已核验",
+				ProofOfCapital: "已核验",
+				LeaseContract:  "已核验",
+				OtherMaterials: "待提交",
+				ReviewOpinion:  "主要资质材料已核验通过，其他材料待补",
+			},
+			reg: &models.EnterpriseRegistration{
+				ID:            "reg-008",
+				ApplicationID: "app-008",
 			},
 			auditTrail: []struct {
 				action       string
@@ -859,6 +929,199 @@ func seedApplications() error {
 		}
 
 		log.Printf("Created application: %s - %s", item.app.ApplicationNo, item.app.EnterpriseName)
+	}
+
+	return nil
+}
+
+func seedAttachments() error {
+	now := time.Now()
+
+	attachments := []models.Attachment{
+		{
+			ID:             "att-001",
+			ApplicationID:  "app-001",
+			FileName:       "营业执照扫描件.pdf",
+			FileType:       "application/pdf",
+			FileSize:       2048000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -1),
+		},
+		{
+			ID:             "att-004-1",
+			ApplicationID:  "app-004",
+			FileName:       "营业执照.pdf",
+			FileType:       "application/pdf",
+			FileSize:       1536000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -9),
+		},
+		{
+			ID:             "att-004-2",
+			ApplicationID:  "app-004",
+			FileName:       "法人身份证.jpg",
+			FileType:       "image/jpeg",
+			FileSize:       512000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -9),
+		},
+		{
+			ID:             "att-004-3",
+			ApplicationID:  "app-004",
+			FileName:       "资质证明.pdf",
+			FileType:       "application/pdf",
+			FileSize:       3072000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -8),
+		},
+		{
+			ID:             "att-005-1",
+			ApplicationID:  "app-005",
+			FileName:       "营业执照.pdf",
+			FileType:       "application/pdf",
+			FileSize:       1280000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -7),
+		},
+		{
+			ID:             "att-005-2",
+			ApplicationID:  "app-005",
+			FileName:       "财务报表.xlsx",
+			FileType:       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			FileSize:       2560000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -7),
+		},
+		{
+			ID:             "att-006-1",
+			ApplicationID:  "app-006",
+			FileName:       "营业执照.pdf",
+			FileType:       "application/pdf",
+			FileSize:       1792000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -11),
+		},
+		{
+			ID:             "att-006-2",
+			ApplicationID:  "app-006",
+			FileName:       "法人身份证.jpg",
+			FileType:       "image/jpeg",
+			FileSize:       480000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -11),
+		},
+		{
+			ID:             "att-006-3",
+			ApplicationID:  "app-006",
+			FileName:       "资本证明.pdf",
+			FileType:       "application/pdf",
+			FileSize:       1024000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -10),
+		},
+		{
+			ID:             "att-006-4",
+			ApplicationID:  "app-006",
+			FileName:       "租赁合同.pdf",
+			FileType:       "application/pdf",
+			FileSize:       3584000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -10),
+		},
+		{
+			ID:             "att-007-1",
+			ApplicationID:  "app-007",
+			FileName:       "营业执照.pdf",
+			FileType:       "application/pdf",
+			FileSize:       2048000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -19),
+		},
+		{
+			ID:             "att-007-2",
+			ApplicationID:  "app-007",
+			FileName:       "法人身份证.jpg",
+			FileType:       "image/jpeg",
+			FileSize:       500000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -19),
+		},
+		{
+			ID:             "att-007-3",
+			ApplicationID:  "app-007",
+			FileName:       "资本证明.pdf",
+			FileType:       "application/pdf",
+			FileSize:       1536000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -18),
+		},
+		{
+			ID:             "att-007-4",
+			ApplicationID:  "app-007",
+			FileName:       "租赁合同.pdf",
+			FileType:       "application/pdf",
+			FileSize:       4096000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -18),
+		},
+		{
+			ID:             "att-007-5",
+			ApplicationID:  "app-007",
+			FileName:       "专利证书.pdf",
+			FileType:       "application/pdf",
+			FileSize:       5120000,
+			UploadedBy:     "user-001",
+			UploadedByName: "招商专员-张三",
+			UploadedAt:     now.AddDate(0, 0, -17),
+		},
+		{
+			ID:             "att-008-1",
+			ApplicationID:  "app-008",
+			FileName:       "营业执照.pdf",
+			FileType:       "application/pdf",
+			FileSize:       1600000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -3),
+		},
+		{
+			ID:             "att-008-2",
+			ApplicationID:  "app-008",
+			FileName:       "环保证明.pdf",
+			FileType:       "application/pdf",
+			FileSize:       2560000,
+			UploadedBy:     "user-004",
+			UploadedByName: "招商专员-赵六",
+			UploadedAt:     now.AddDate(0, 0, -3),
+		},
+	}
+
+	for _, att := range attachments {
+		_, err := database.DB.Exec(`
+			INSERT INTO attachments (id, application_id, file_name, file_type, file_size, uploaded_by, uploaded_by_name, uploaded_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`,
+			att.ID, att.ApplicationID, att.FileName, att.FileType,
+			att.FileSize, att.UploadedBy, att.UploadedByName, att.UploadedAt,
+		)
+		if err != nil {
+			return err
+		}
+		log.Printf("Created attachment: %s for application %s", att.FileName, att.ApplicationID)
 	}
 
 	return nil

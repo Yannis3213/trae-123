@@ -1,8 +1,10 @@
 import { createSignal, createEffect, onMount, For } from "solid-js";
+import { useNavigate } from "@solidjs/router";
 import { api } from "../lib/api";
 import { authStore } from "../store/auth";
 import {
   statusLabels,
+  subStatusLabels,
   warningLabels,
   statusColors,
   warningColors,
@@ -12,14 +14,19 @@ import {
 
 interface Application {
   id: string;
-  application_no: string;
-  enterprise_name: string;
+  applicationNo: string;
+  enterpriseName: string;
   status: string;
-  warning_status: string;
-  deadline: string;
-  created_at: string;
-  commissioner_name: string;
-  node: string;
+  subStatus: string;
+  warningStatus: string;
+  nodeDeadline: string;
+  createdAt: string;
+  assignedToName: string;
+  currentNode: string;
+  contactPerson: string;
+  contactPhone: string;
+  industryCategory: string;
+  intendedParkArea: string;
 }
 
 interface Props {
@@ -27,6 +34,7 @@ interface Props {
 }
 
 export default function ApplicationList(props: Props) {
+  const navigate = useNavigate();
   const [applications, setApplications] = createSignal<Application[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
@@ -46,20 +54,20 @@ export default function ApplicationList(props: Props) {
     try {
       const params: Record<string, any> = {
         page: page(),
-        page_size: pageSize(),
+        pageSize: pageSize(),
       };
       if (searchText()) {
-        params.search = searchText();
+        params.keyword = searchText();
       }
       if (statusFilter()) {
         params.status = statusFilter();
       }
       if (warningFilter()) {
-        params.warning_status = warningFilter();
+        params.warningStatus = warningFilter();
       }
       const data = await api.getApplications(params);
-      setApplications(data.items || data);
-      setTotal(data.total || data.length || 0);
+      setApplications(data.data || data);
+      setTotal(data.total || 0);
     } catch (e) {
       console.error("Failed to load applications:", e);
     } finally {
@@ -113,7 +121,7 @@ export default function ApplicationList(props: Props) {
     setBatchLoading(true);
     setMessage(null);
     try {
-      await api.batchSubmitForReview({ ids: selectedIds() });
+      await api.batchSubmitForReview({ applicationIds: selectedIds() });
       setMessage({ type: "success", text: `成功提交 ${selectedIds().length} 条记录审核` });
       setSelectedIds([]);
       loadApplications();
@@ -236,6 +244,7 @@ export default function ApplicationList(props: Props) {
                 <th>编号</th>
                 <th>企业名称</th>
                 <th>状态</th>
+                <th>子状态</th>
                 <th>预警状态</th>
                 <th>招商专员</th>
                 <th>创建时间</th>
@@ -246,45 +255,55 @@ export default function ApplicationList(props: Props) {
             <tbody>
               <For each={applications()}>
                 {(app) => (
-                  <tr class={selectedIds().includes(app.id) ? "selected" : ""}>
+                  <tr
+                    class={selectedIds().includes(app.id) ? "selected" : ""}
+                    onClick={() => navigate(`/applications/${app.id}`)}
+                    style="cursor: pointer;"
+                  >
                     <td>
                       <input
                         type="checkbox"
                         class="checkbox"
                         checked={selectedIds().includes(app.id)}
                         onChange={() => toggleSelect(app.id)}
+                        onClick={(e) => e.stopPropagation()}
                       />
                     </td>
-                    <td>{app.application_no}</td>
-                    <td>{app.enterprise_name}</td>
+                    <td>{app.applicationNo}</td>
+                    <td>{app.enterpriseName}</td>
                     <td>
                       <span class={`tag ${getStatusTagClass(app.status)}`}>
                         {statusLabels[app.status] || app.status}
                       </span>
                     </td>
                     <td>
-                      <span class={`tag ${getWarningTagClass(app.warning_status)}`}>
-                        {warningLabels[app.warning_status] || app.warning_status}
+                      <span class="tag tag-blue">
+                        {subStatusLabels[app.subStatus] || app.subStatus}
                       </span>
                     </td>
-                    <td>{app.commissioner_name || "-"}</td>
-                    <td>{formatDate(app.created_at)}</td>
-                    <td>{formatDate(app.deadline)}</td>
+                    <td>
+                      <span class={`tag ${getWarningTagClass(app.warningStatus)}`}>
+                        {warningLabels[app.warningStatus] || app.warningStatus}
+                      </span>
+                    </td>
+                    <td>{app.assignedToName || "-"}</td>
+                    <td>{formatDate(app.createdAt)}</td>
+                    <td>{formatDate(app.nodeDeadline)}</td>
                     <td>
                       <span
                         class="badge"
-                        style={{ color: warningColors[app.warning_status] }}
+                        style={{ color: warningColors[app.warningStatus] }}
                       >
                         <span
                           class={`badge-dot ${
-                            app.warning_status === "overdue"
+                            app.warningStatus === "overdue"
                               ? "danger"
-                              : app.warning_status === "nearing"
+                              : app.warningStatus === "nearing"
                               ? "warning"
                               : ""
                           }`}
                         />
-                        {getDaysRemaining(app.deadline)}
+                        {getDaysRemaining(app.nodeDeadline)}
                       </span>
                     </td>
                   </tr>

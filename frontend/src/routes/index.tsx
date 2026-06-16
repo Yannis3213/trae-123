@@ -2,20 +2,28 @@ import { createSignal, createEffect, onMount, For, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { authStore } from "../store/auth";
 import { api } from "../lib/api";
-import { statusLabels, warningLabels, formatDateShort, getDaysRemaining, statusColors, warningColors, roleLabels } from "../lib/utils";
+import { statusLabels, subStatusLabels, warningLabels, formatDateShort, getDaysRemaining, statusColors, warningColors, roleLabels } from "../lib/utils";
 import StatisticsCards from "../components/StatisticsCards";
 
 interface Application {
   id: string;
-  application_no: string;
-  enterprise_name: string;
-  current_node: string;
+  applicationNo: string;
+  enterpriseName: string;
+  currentNode: string;
   status: string;
-  sub_status: string;
-  warning_status: string;
-  deadline: string;
-  commissioner_id: string | null;
-  commissioner_name: string | null;
+  subStatus: string;
+  warningStatus: string;
+  nodeDeadline: string;
+  assignedTo: string | null;
+  assignedToName: string | null;
+  contactPerson: string;
+  contactPhone: string;
+  industryCategory: string;
+  intendedParkArea: string;
+  submittedByName: string;
+  submittedAt: string;
+  isOverdue: boolean;
+  overdueDays: number;
 }
 
 export default function Home() {
@@ -34,14 +42,14 @@ export default function Home() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [apply, review, register] = await Promise.all([
+      const [applyRes, reviewRes, registerRes] = await Promise.all([
         api.getApplicationsByNode("apply"),
         api.getApplicationsByNode("review"),
         api.getApplicationsByNode("register"),
       ]);
-      setApplyList(apply);
-      setReviewList(review);
-      setRegisterList(register);
+      setApplyList((applyRes as any).data || applyRes);
+      setReviewList((reviewRes as any).data || reviewRes);
+      setRegisterList((registerRes as any).data || registerRes);
     } catch (e) {
       console.error("Failed to load applications:", e);
     } finally {
@@ -66,9 +74,9 @@ export default function Home() {
 
   const getCardClass = (item: Application) => {
     let cls = "workspace-card";
-    if (item.warning_status === "overdue") {
+    if (item.warningStatus === "overdue") {
       cls += " overdue";
-    } else if (item.warning_status === "nearing") {
+    } else if (item.warningStatus === "nearing") {
       cls += " nearing";
     }
     return cls;
@@ -79,6 +87,31 @@ export default function Home() {
     if (status === "nearing") return "tag tag-orange";
     return "tag tag-green";
   };
+
+  const renderCard = (item: Application) => (
+    <div
+      class={getCardClass(item)}
+      onClick={() => handleCardClick(item)}
+    >
+      <div class="title">{item.enterpriseName}</div>
+      <div class="meta">
+        <span>{item.applicationNo}</span>
+        <span style={`color: ${statusColors[item.status] || '#333'}`}>
+          {statusLabels[item.status]}{subStatusLabels[item.subStatus] ? ` · ${subStatusLabels[item.subStatus]}` : ""}
+        </span>
+      </div>
+      <div class="meta" style="margin-top: 4px;">
+        <span class={getWarningTagClass(item.warningStatus)}>
+          {warningLabels[item.warningStatus]}
+        </span>
+        <span>{getDaysRemaining(item.nodeDeadline)}</span>
+      </div>
+      <div class="meta" style="margin-top: 4px;">
+        <span style="color: #888;">责任人：{item.assignedToName || "-"}</span>
+        <span style="color: #888;">{formatDateShort(item.nodeDeadline)}</span>
+      </div>
+    </div>
+  );
 
   return (
     <Show when={authStore.user()}>
@@ -116,30 +149,7 @@ export default function Home() {
                 <Show when={!loading() && applyList().length > 0}>
                   <div class="workspace-list">
                     <For each={applyList()}>
-                      {(item) => (
-                        <div
-                          class={getCardClass(item)}
-                          onClick={() => handleCardClick(item)}
-                        >
-                          <div class="title">{item.enterprise_name}</div>
-                          <div class="meta">
-                            <span>{item.application_no}</span>
-                            <span style={`color: ${statusColors[item.status] || '#333'}`}>
-                              {statusLabels[item.status]}
-                            </span>
-                          </div>
-                          <div class="meta" style="margin-top: 4px;">
-                            <span class={getWarningTagClass(item.warning_status)}>
-                              {warningLabels[item.warning_status]}
-                            </span>
-                            <span>{getDaysRemaining(item.deadline)}</span>
-                          </div>
-                          <div class="meta" style="margin-top: 4px;">
-                            <span style="color: #888;">责任人：{item.commissioner_name || "-"}</span>
-                            <span style="color: #888;">{formatDateShort(item.deadline)}</span>
-                          </div>
-                        </div>
-                      )}
+                      {(item) => renderCard(item)}
                     </For>
                   </div>
                 </Show>
@@ -159,30 +169,7 @@ export default function Home() {
                 <Show when={!loading() && reviewList().length > 0}>
                   <div class="workspace-list">
                     <For each={reviewList()}>
-                      {(item) => (
-                        <div
-                          class={getCardClass(item)}
-                          onClick={() => handleCardClick(item)}
-                        >
-                          <div class="title">{item.enterprise_name}</div>
-                          <div class="meta">
-                            <span>{item.application_no}</span>
-                            <span style={`color: ${statusColors[item.status] || '#333'}`}>
-                              {statusLabels[item.status]}
-                            </span>
-                          </div>
-                          <div class="meta" style="margin-top: 4px;">
-                            <span class={getWarningTagClass(item.warning_status)}>
-                              {warningLabels[item.warning_status]}
-                            </span>
-                            <span>{getDaysRemaining(item.deadline)}</span>
-                          </div>
-                          <div class="meta" style="margin-top: 4px;">
-                            <span style="color: #888;">责任人：{item.commissioner_name || "-"}</span>
-                            <span style="color: #888;">{formatDateShort(item.deadline)}</span>
-                          </div>
-                        </div>
-                      )}
+                      {(item) => renderCard(item)}
                     </For>
                   </div>
                 </Show>
@@ -202,30 +189,7 @@ export default function Home() {
                 <Show when={!loading() && registerList().length > 0}>
                   <div class="workspace-list">
                     <For each={registerList()}>
-                      {(item) => (
-                        <div
-                          class={getCardClass(item)}
-                          onClick={() => handleCardClick(item)}
-                        >
-                          <div class="title">{item.enterprise_name}</div>
-                          <div class="meta">
-                            <span>{item.application_no}</span>
-                            <span style={`color: ${statusColors[item.status] || '#333'}`}>
-                              {statusLabels[item.status]}
-                            </span>
-                          </div>
-                          <div class="meta" style="margin-top: 4px;">
-                            <span class={getWarningTagClass(item.warning_status)}>
-                              {warningLabels[item.warning_status]}
-                            </span>
-                            <span>{getDaysRemaining(item.deadline)}</span>
-                          </div>
-                          <div class="meta" style="margin-top: 4px;">
-                            <span style="color: #888;">责任人：{item.commissioner_name || "-"}</span>
-                            <span style="color: #888;">{formatDateShort(item.deadline)}</span>
-                          </div>
-                        </div>
-                      )}
+                      {(item) => renderCard(item)}
                     </For>
                   </div>
                 </Show>

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"park-investment-system/internal/database"
 	"park-investment-system/internal/models"
@@ -45,6 +46,51 @@ func scanApplication(rows *sql.Rows) (*models.EnterpriseApplication, error) {
 		app.ActualFinishDate = &actualFinishDate.Time
 	}
 	return &app, err
+}
+
+func getFullApplication(appID string) (*models.EnterpriseApplication, error) {
+	var app models.EnterpriseApplication
+	var actualFinishDate sql.NullTime
+	err := database.DB.QueryRow(`
+		SELECT id, application_no, enterprise_name, unified_credit_code, legal_person,
+			contact_person, contact_phone, industry_category, registered_capital,
+			intended_park_area, lease_area, business_scope, status, sub_status,
+			current_node, warning_status, assigned_to, assigned_to_name,
+			submitted_by, submitted_by_name, submitted_at, expected_finish_date,
+			actual_finish_date, node_deadline, is_overdue, overdue_days,
+			created_at, updated_at
+		FROM enterprise_applications
+		WHERE id = ?
+	`, appID).Scan(
+		&app.ID, &app.ApplicationNo, &app.EnterpriseName, &app.UnifiedCreditCode,
+		&app.LegalPerson, &app.ContactPerson, &app.ContactPhone,
+		&app.IndustryCategory, &app.RegisteredCapital, &app.IntendedParkArea,
+		&app.LeaseArea, &app.BusinessScope, &app.Status, &app.SubStatus,
+		&app.CurrentNode, &app.WarningStatus, &app.AssignedTo, &app.AssignedToName,
+		&app.SubmittedBy, &app.SubmittedByName, &app.SubmittedAt,
+		&app.ExpectedFinishDate, &actualFinishDate, &app.NodeDeadline,
+		&app.IsOverdue, &app.OverdueDays, &app.CreatedAt, &app.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if actualFinishDate.Valid {
+		app.ActualFinishDate = &actualFinishDate.Time
+	}
+
+	review, _ := getQualificationReview(appID)
+	app.QualificationReview = review
+
+	reg, _ := getEnterpriseRegistration(appID)
+	app.Registration = reg
+
+	trails, _ := getAuditTrails(appID)
+	app.AuditTrails = trails
+
+	attachments, _ := getAttachments(appID)
+	app.Attachments = attachments
+
+	return &app, nil
 }
 
 func GetApplications(c echo.Context) error {
@@ -145,49 +191,13 @@ func GetApplication(c echo.Context) error {
 
 	database.UpdateWarningStatusForApp(id)
 
-	var app models.EnterpriseApplication
-	var actualFinishDate sql.NullTime
-	err := database.DB.QueryRow(`
-		SELECT id, application_no, enterprise_name, unified_credit_code, legal_person,
-			contact_person, contact_phone, industry_category, registered_capital,
-			intended_park_area, lease_area, business_scope, status, sub_status,
-			current_node, warning_status, assigned_to, assigned_to_name,
-			submitted_by, submitted_by_name, submitted_at, expected_finish_date,
-			actual_finish_date, node_deadline, is_overdue, overdue_days,
-			created_at, updated_at
-		FROM enterprise_applications
-		WHERE id = ?
-	`, id).Scan(
-		&app.ID, &app.ApplicationNo, &app.EnterpriseName, &app.UnifiedCreditCode,
-		&app.LegalPerson, &app.ContactPerson, &app.ContactPhone,
-		&app.IndustryCategory, &app.RegisteredCapital, &app.IntendedParkArea,
-		&app.LeaseArea, &app.BusinessScope, &app.Status, &app.SubStatus,
-		&app.CurrentNode, &app.WarningStatus, &app.AssignedTo, &app.AssignedToName,
-		&app.SubmittedBy, &app.SubmittedByName, &app.SubmittedAt,
-		&app.ExpectedFinishDate, &actualFinishDate, &app.NodeDeadline,
-		&app.IsOverdue, &app.OverdueDays, &app.CreatedAt, &app.UpdatedAt,
-	)
+	app, err := getFullApplication(id)
 	if err == sql.ErrNoRows {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
 	}
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询失败"})
 	}
-	if actualFinishDate.Valid {
-		app.ActualFinishDate = &actualFinishDate.Time
-	}
-
-	review, _ := getQualificationReview(id)
-	app.QualificationReview = review
-
-	reg, _ := getEnterpriseRegistration(id)
-	app.Registration = reg
-
-	trails, _ := getAuditTrails(id)
-	app.AuditTrails = trails
-
-	attachments, _ := getAttachments(id)
-	app.Attachments = attachments
 
 	return c.JSON(http.StatusOK, app)
 }
@@ -408,11 +418,11 @@ func AssignApplications(c echo.Context) error {
 			Success:       false,
 		}
 
-		var appNo, entName, oldStatus string
+		var appNo, entName, oldStatus, oldSubStatus string
 		err = tx.QueryRow(`
-			SELECT application_no, enterprise_name, status
+			SELECT application_no, enterprise_name, status, sub_status
 			FROM enterprise_applications WHERE id = ?
-		`, appID).Scan(&appNo, &entName, &oldStatus)
+		`, appID).Scan(&appNo, &entName, &oldStatus, &oldSubStatus)
 		if err != nil {
 			result.Message = "记录不存在"
 			results = append(results, result)
@@ -422,6 +432,13 @@ func AssignApplications(c echo.Context) error {
 
 		result.ApplicationNo = appNo
 		result.EnterpriseName = entName
+
+		if oldStatus != models.StatusPending || oldSubStatus != models.SubStatusToAssign {
+			result.Message = fmt.Sprintf("状态不允许分派，当前状态: %s/%s", oldStatus, oldSubStatus)
+			results = append(results, result)
+			tx.Rollback()
+			continue
+		}
 
 		_, err = tx.Exec(`
 			UPDATE enterprise_applications
@@ -457,11 +474,11 @@ func AssignApplications(c echo.Context) error {
 }
 
 type TransferRequest struct {
-	ApplicationID string `json:"applicationId"`
-	AssignedTo    string `json:"assignedTo"`
+	ApplicationID  string `json:"applicationId"`
+	AssignedTo     string `json:"assignedTo"`
 	AssignedToName string `json:"assignedToName"`
-	Remark        string `json:"remark"`
-	Evidence      string `json:"evidence"`
+	Remark         string `json:"remark"`
+	Evidence       string `json:"evidence"`
 }
 
 func TransferApplication(c echo.Context) error {
@@ -479,11 +496,19 @@ func TransferApplication(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务开始失败"})
 	}
 
-	var oldStatus string
-	err = tx.QueryRow("SELECT status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus)
+	var oldStatus, oldSubStatus string
+	err = tx.QueryRow("SELECT status, sub_status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus, &oldSubStatus)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if !((oldStatus == models.StatusAssigned && oldSubStatus == models.SubStatusAssigned) ||
+		(oldStatus == models.StatusProcessing && oldSubStatus == models.SubStatusTransferred)) {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许转办，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	_, err = tx.Exec(`
@@ -506,7 +531,12 @@ func TransferApplication(c echo.Context) error {
 	tx.Commit()
 	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "转办成功"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 type VisitRequest struct {
@@ -530,11 +560,19 @@ func MarkVisited(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务开始失败"})
 	}
 
-	var oldStatus string
-	err = tx.QueryRow("SELECT status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus)
+	var oldStatus, oldSubStatus string
+	err = tx.QueryRow("SELECT status, sub_status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus, &oldSubStatus)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if !((oldStatus == models.StatusAssigned && oldSubStatus == models.SubStatusAssigned) ||
+		(oldStatus == models.StatusProcessing && oldSubStatus == models.SubStatusTransferred)) {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许回访，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	_, err = tx.Exec(`
@@ -555,12 +593,18 @@ func MarkVisited(c echo.Context) error {
 	}
 
 	tx.Commit()
+	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "回访完成"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 type SubmitReviewRequest struct {
-	ApplicationID    string `json:"applicationId"`
+	ApplicationID  string `json:"applicationId"`
 	BusinessLicense  string `json:"businessLicense"`
 	IdCard           string `json:"idCard"`
 	ProofOfCapital   string `json:"proofOfCapital"`
@@ -585,11 +629,18 @@ func SubmitForReview(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务开始失败"})
 	}
 
-	var oldStatus string
-	err = tx.QueryRow("SELECT status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus)
+	var oldStatus, oldSubStatus string
+	err = tx.QueryRow("SELECT status, sub_status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus, &oldSubStatus)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if oldStatus != models.StatusProcessing || oldSubStatus != models.SubStatusVisited {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许提交审核，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	_, err = tx.Exec(`
@@ -626,7 +677,12 @@ func SubmitForReview(c echo.Context) error {
 	tx.Commit()
 	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "已提交审核"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 type ReviewRequest struct {
@@ -652,11 +708,18 @@ func ReviewApplication(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务开始失败"})
 	}
 
-	var oldStatus string
-	err = tx.QueryRow("SELECT status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus)
+	var oldStatus, oldSubStatus string
+	err = tx.QueryRow("SELECT status, sub_status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus, &oldSubStatus)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if oldStatus != models.StatusReviewing || oldSubStatus != models.SubStatusReviewing {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许审核，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	now := time.Now()
@@ -709,18 +772,23 @@ func ReviewApplication(c echo.Context) error {
 	tx.Commit()
 	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "审核完成"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 type ConfirmRequest struct {
-	ApplicationID string `json:"applicationId"`
+	ApplicationID  string `json:"applicationId"`
 	RegistrationNo string `json:"registrationNo"`
-	ParkArea      string `json:"parkArea"`
-	Floor         string `json:"floor"`
-	RoomNumber    string `json:"roomNumber"`
+	ParkArea       string `json:"parkArea"`
+	Floor          string `json:"floor"`
+	RoomNumber     string `json:"roomNumber"`
 	ConfirmOpinion string `json:"confirmOpinion"`
-	Remarks       string `json:"remarks"`
-	Evidence      string `json:"evidence"`
+	Remarks        string `json:"remarks"`
+	Evidence       string `json:"evidence"`
 }
 
 func ConfirmRegistration(c echo.Context) error {
@@ -738,11 +806,18 @@ func ConfirmRegistration(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务开始失败"})
 	}
 
-	var oldStatus string
-	err = tx.QueryRow("SELECT status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus)
+	var oldStatus, oldSubStatus string
+	err = tx.QueryRow("SELECT status, sub_status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus, &oldSubStatus)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if oldStatus != models.StatusRegistering || oldSubStatus != models.SubStatusToConfirm {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许确认登记，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	now := time.Now()
@@ -781,8 +856,14 @@ func ConfirmRegistration(c echo.Context) error {
 	}
 
 	tx.Commit()
+	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "入驻确认完成"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 type RejectRequest struct {
@@ -808,11 +889,19 @@ func RejectApplication(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "事务开始失败"})
 	}
 
-	var oldStatus string
-	err = tx.QueryRow("SELECT status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus)
+	var oldStatus, oldSubStatus string
+	err = tx.QueryRow("SELECT status, sub_status FROM enterprise_applications WHERE id = ?", req.ApplicationID).Scan(&oldStatus, &oldSubStatus)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if !((oldStatus == models.StatusReviewing && oldSubStatus == models.SubStatusReviewing) ||
+		(oldStatus == models.StatusRegistering && oldSubStatus == models.SubStatusToConfirm)) {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许退回，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	node := req.Node
@@ -849,8 +938,14 @@ func RejectApplication(c echo.Context) error {
 	}
 
 	tx.Commit()
+	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "已退回"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 type ReapplyRequest struct {
@@ -879,6 +974,13 @@ func ReapplyApplication(c echo.Context) error {
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "记录不存在"})
+	}
+
+	if oldStatus != models.StatusRejected || oldSubStatus != models.SubStatusRejected {
+		tx.Rollback()
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("状态不允许重新提交，当前状态: %s/%s", oldStatus, oldSubStatus),
+		})
 	}
 
 	_, err = tx.Exec(`
@@ -915,7 +1017,12 @@ func ReapplyApplication(c echo.Context) error {
 	tx.Commit()
 	database.UpdateWarningStatusForApp(req.ApplicationID)
 
-	return c.JSON(http.StatusOK, map[string]string{"message": "已重新提交"})
+	fullApp, err := getFullApplication(req.ApplicationID)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "查询更新后数据失败"})
+	}
+
+	return c.JSON(http.StatusOK, fullApp)
 }
 
 func GetStatistics(c echo.Context) error {
@@ -1075,11 +1182,11 @@ func BatchSubmitForReview(c echo.Context) error {
 			Success:       false,
 		}
 
-		var appNo, entName, oldStatus string
+		var appNo, entName, oldStatus, oldSubStatus string
 		err = tx.QueryRow(`
-			SELECT application_no, enterprise_name, status
+			SELECT application_no, enterprise_name, status, sub_status
 			FROM enterprise_applications WHERE id = ?
-		`, appID).Scan(&appNo, &entName, &oldStatus)
+		`, appID).Scan(&appNo, &entName, &oldStatus, &oldSubStatus)
 		if err != nil {
 			result.Message = "记录不存在"
 			results = append(results, result)
@@ -1090,8 +1197,8 @@ func BatchSubmitForReview(c echo.Context) error {
 		result.ApplicationNo = appNo
 		result.EnterpriseName = entName
 
-		if oldStatus != models.StatusProcessing {
-			result.Message = "状态不正确，当前状态: " + oldStatus
+		if oldStatus != models.StatusProcessing || oldSubStatus != models.SubStatusVisited {
+			result.Message = fmt.Sprintf("状态不允许提交审核，当前状态: %s/%s", oldStatus, oldSubStatus)
 			results = append(results, result)
 			tx.Rollback()
 			continue

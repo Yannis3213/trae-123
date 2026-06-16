@@ -3,8 +3,8 @@ import { api } from "../lib/api";
 
 interface Application {
   id: string;
-  application_no: string;
-  enterprise_name: string;
+  applicationNo: string;
+  enterpriseName: string;
 }
 
 interface Props {
@@ -32,9 +32,14 @@ export default function ConfirmDialog(props: Props) {
 
     try {
       await api.confirmRegistration({
-        id: props.application.id,
-        registration_no: registrationNo(),
-        comment: comment(),
+        applicationId: props.application.id,
+        registrationNo: registrationNo(),
+        parkArea: "",
+        floor: "",
+        roomNumber: "",
+        confirmOpinion: comment(),
+        remarks: comment(),
+        evidence: "",
       });
 
       setMessage({ type: "success", text: "登记确认成功" });
@@ -78,14 +83,14 @@ export default function ConfirmDialog(props: Props) {
           <div class="form-group">
             <label>申请编号</label>
             <div style="padding: 8px 12px; background: #f5f5f5; border-radius: 4px; font-size: 14px;">
-              {props.application.application_no}
+              {props.application.applicationNo}
             </div>
           </div>
 
           <div class="form-group">
             <label>企业名称</label>
             <div style="padding: 8px 12px; background: #f5f5f5; border-radius: 4px; font-size: 14px;">
-              {props.application.enterprise_name}
+              {props.application.enterpriseName}
             </div>
           </div>
 
