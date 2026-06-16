@@ -1,0 +1,26 @@
+{
+  "name": "frontend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite --port 3010",
+    "build": "vite build",
+    "preview": "vite preview --port 3010"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "htm": "^3.1.1",
+    "preact": "^10.29.2",
+    "preact-router": "^4.1.2"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.7",
+    "@babel/plugin-transform-react-jsx": "^7.29.7",
+    "babel-plugin-htm": "^3.0.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.16"
+  }
+}
