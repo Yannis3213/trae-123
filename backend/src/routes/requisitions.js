@@ -41,46 +41,44 @@ router.get('/', async (ctx) => {
   } = ctx.query;
 
   const offset = (page - 1) * pageSize;
-  let sql = 'SELECT * FROM requisitions WHERE 1=1';
+  let whereSql = 'WHERE 1=1';
   const params = [];
 
   if (status) {
-    sql += ' AND status = ?';
+    whereSql += ' AND status = ?';
     params.push(status);
   }
   if (keyword) {
-    sql += ' AND (requisition_no LIKE ? OR title LIKE ?)';
+    whereSql += ' AND (requisition_no LIKE ? OR title LIKE ?)';
     params.push(`%${keyword}%`, `%${keyword}%`);
   }
   if (campus) {
-    sql += ' AND campus = ?';
+    whereSql += ' AND campus = ?';
     params.push(campus);
   }
   if (grade) {
-    sql += ' AND grade = ?';
+    whereSql += ' AND grade = ?';
     params.push(grade);
   }
   if (source) {
-    sql += ' AND source = ?';
+    whereSql += ' AND source = ?';
     params.push(source);
   }
   if (submitter) {
-    sql += ' AND submitter_name LIKE ?';
+    whereSql += ' AND submitter_name LIKE ?';
     params.push(`%${submitter}%`);
   }
   if (handler) {
-    sql += ' AND handler_name LIKE ?';
+    whereSql += ' AND handler_name LIKE ?';
     params.push(`%${handler}%`);
   }
 
-  sql += ' ORDER BY id DESC LIMIT ? OFFSET ?';
-  params.push(parseInt(pageSize), parseInt(offset));
+  const countSql = `SELECT COUNT(*) as total FROM requisitions ${whereSql}`;
+  const { total } = await db.queryOne(countSql, params);
 
-  const list = await db.query(sql, params);
-
-  let countSql = 'SELECT COUNT(*) as total FROM requisitions WHERE 1=1';
-  const countParams = params.slice(0, -2);
-  const { total } = await db.queryOne(countSql, countParams);
+  const listSql = `SELECT * FROM requisitions ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`;
+  const listParams = [...params, parseInt(pageSize), parseInt(offset)];
+  const list = await db.query(listSql, listParams);
 
   const listWithStatusLabel = list.map(item => ({
     ...item,

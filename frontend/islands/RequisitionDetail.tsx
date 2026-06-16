@@ -66,6 +66,14 @@ interface Backorder {
   remark: string;
 }
 
+interface AttachmentItem {
+  id: string;
+  type: string;
+  filename: string;
+  original_name: string;
+  remark?: string;
+}
+
 interface Attachment {
   id: number;
   requisition_id: number;
@@ -141,6 +149,12 @@ export default function RequisitionDetail({ id }: Props) {
   const [boEvidence, setBoEvidence] = useState("");
   const [boRemark, setBoRemark] = useState("");
   const [boQuantity, setBoQuantity] = useState(0);
+  const [boAttachments, setBoAttachments] = useState<AttachmentItem[]>([]);
+  const [newBoAttachmentName, setNewBoAttachmentName] = useState("");
+
+  const [handleAttachments, setHandleAttachments] = useState<AttachmentItem[]>([]);
+  const [newHandleAttachmentName, setNewHandleAttachmentName] = useState("");
+  const [newHandleAttachmentType, setNewHandleAttachmentType] = useState("evidence");
 
   useEffect(() => {
     const u = getUser();
@@ -181,6 +195,9 @@ export default function RequisitionDetail({ id }: Props) {
     setCorrectionReason("");
     setReturnOpinion("");
     setEvidence(requisition?.evidence || "");
+    setHandleAttachments([]);
+    setNewHandleAttachmentName("");
+    setNewHandleAttachmentType("evidence");
 
     if (action === "complete" || action === "abnormal") {
       setHandleItems(
@@ -233,6 +250,11 @@ export default function RequisitionDetail({ id }: Props) {
         correction_reason: correctionReason,
         return_opinion: returnOpinion,
         evidence: evidence,
+        attachments: handleAttachments.map((a) => ({
+          type: a.type,
+          filename: a.filename,
+          original_name: a.original_name,
+        })),
       };
 
       if (handleAction === "complete" || handleAction === "abnormal") {
@@ -262,7 +284,41 @@ export default function RequisitionDetail({ id }: Props) {
     setBoEvidence(bo.evidence || "");
     setBoRemark(bo.remark || "");
     setBoQuantity(bo.quantity);
+    setBoAttachments([]);
+    setNewBoAttachmentName("");
     setShowBackorderModal(true);
+  };
+
+  const addHandleAttachment = () => {
+    if (!newHandleAttachmentName.trim()) return;
+    const att: AttachmentItem = {
+      id: Date.now().toString() + Math.random(),
+      type: newHandleAttachmentType,
+      filename: newHandleAttachmentName.trim(),
+      original_name: newHandleAttachmentName.trim(),
+    };
+    setHandleAttachments((prev) => [...prev, att]);
+    setNewHandleAttachmentName("");
+  };
+
+  const removeHandleAttachment = (id: string) => {
+    setHandleAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const addBoAttachment = () => {
+    if (!newBoAttachmentName.trim()) return;
+    const att: AttachmentItem = {
+      id: Date.now().toString() + Math.random(),
+      type: "backorder_evidence",
+      filename: newBoAttachmentName.trim(),
+      original_name: newBoAttachmentName.trim(),
+    };
+    setBoAttachments((prev) => [...prev, att]);
+    setNewBoAttachmentName("");
+  };
+
+  const removeBoAttachment = (id: string) => {
+    setBoAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
   const handleBackorderSubmit = async () => {
@@ -277,6 +333,11 @@ export default function RequisitionDetail({ id }: Props) {
           evidence: boEvidence,
           remark: boRemark,
           quantity: boQuantity,
+          attachments: boAttachments.map((a) => ({
+            type: a.type,
+            filename: a.filename,
+            original_name: a.original_name,
+          })),
         }),
       });
 
@@ -915,19 +976,173 @@ export default function RequisitionDetail({ id }: Props) {
                     />
                   </div>
                 )}
+
+                <div className="form-group" style={{ marginTop: "16px" }}>
+                  <label className="form-label">
+                    附件/证据明细 ({handleAttachments.length} 项)
+                  </label>
+                  <div className="flex gap-2" style={{ marginBottom: "8px" }}>
+                    <select
+                      className="form-select"
+                      style={{ width: "120px" }}
+                      value={newHandleAttachmentType}
+                      onInput={(e) =>
+                        setNewHandleAttachmentType(
+                          (e.target as HTMLSelectElement).value
+                        )
+                      }
+                    >
+                      <option value="evidence">证据材料</option>
+                      <option value="import">导入文件</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="form-input"
+                      style={{ flex: 1 }}
+                      value={newHandleAttachmentName}
+                      onInput={(e) =>
+                        setNewHandleAttachmentName(
+                          (e.target as HTMLInputElement).value
+                        )
+                      }
+                      placeholder="输入文件名称，如：签收凭证.pdf"
+                      onKeyDown={(e) => {
+                        if ((e as KeyboardEvent).key === "Enter") {
+                          (e as KeyboardEvent).preventDefault();
+                          addHandleAttachment();
+                        }
+                      }}
+                    />
+                    <button
+                      className="btn btn-primary"
+                      onClick={addHandleAttachment}
+                      disabled={!newHandleAttachmentName.trim()}
+                    >
+                      + 添加
+                    </button>
+                  </div>
+                  {handleAttachments.length > 0 && (
+                    <div style={{ maxHeight: "120px", overflowY: "auto" }}>
+                      {handleAttachments.map((att) => (
+                        <div
+                          key={att.id}
+                          className="flex-between"
+                          style={{
+                            padding: "6px 8px",
+                            borderBottom: "1px solid #e2e8f0",
+                          }}
+                        >
+                          <span className="text-sm">
+                            📄 {att.filename}
+                            <span
+                              className="text-xs text-muted"
+                              style={{ marginLeft: "8px" }}
+                            >
+                              {att.type === "evidence" ? "证据材料" : "导入文件"}
+                            </span>
+                          </span>
+                          <button
+                            className="btn btn-sm btn-danger"
+                            onClick={() => removeHandleAttachment(att.id)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
 
             {handleAction === "confirm" && (
-              <div className="form-group">
-                <label className="form-label">确认意见</label>
-                <textarea
-                  className="form-textarea"
-                  value={handleComment}
-                  onInput={(e) => setHandleComment((e.target as HTMLTextAreaElement).value)}
-                  placeholder="请输入确认意见..."
-                />
-              </div>
+              <>
+                <div className="form-group">
+                  <label className="form-label">确认意见</label>
+                  <textarea
+                    className="form-textarea"
+                    value={handleComment}
+                    onInput={(e) => setHandleComment((e.target as HTMLTextAreaElement).value)}
+                    placeholder="请输入确认意见..."
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginTop: "8px" }}>
+                  <label className="form-label">
+                    附件/证据明细 ({handleAttachments.length} 项)
+                  </label>
+                  <div className="flex gap-2" style={{ marginBottom: "8px" }}>
+                    <select
+                      className="form-select"
+                      style={{ width: "120px" }}
+                      value={newHandleAttachmentType}
+                      onInput={(e) =>
+                        setNewHandleAttachmentType(
+                          (e.target as HTMLSelectElement).value
+                        )
+                      }
+                    >
+                      <option value="evidence">证据材料</option>
+                      <option value="import">导入文件</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="form-input"
+                      style={{ flex: 1 }}
+                      value={newHandleAttachmentName}
+                      onInput={(e) =>
+                        setNewHandleAttachmentName(
+                          (e.target as HTMLInputElement).value
+                        )
+                      }
+                      placeholder="输入文件名称，如：审核意见.pdf"
+                      onKeyDown={(e) => {
+                        if ((e as KeyboardEvent).key === "Enter") {
+                          (e as KeyboardEvent).preventDefault();
+                          addHandleAttachment();
+                        }
+                      }}
+                    />
+                    <button
+                      className="btn btn-primary"
+                      onClick={addHandleAttachment}
+                      disabled={!newHandleAttachmentName.trim()}
+                    >
+                      + 添加
+                    </button>
+                  </div>
+                  {handleAttachments.length > 0 && (
+                    <div style={{ maxHeight: "120px", overflowY: "auto" }}>
+                      {handleAttachments.map((att) => (
+                        <div
+                          key={att.id}
+                          className="flex-between"
+                          style={{
+                            padding: "6px 8px",
+                            borderBottom: "1px solid #e2e8f0",
+                          }}
+                        >
+                          <span className="text-sm">
+                            📄 {att.filename}
+                            <span
+                              className="text-xs text-muted"
+                              style={{ marginLeft: "8px" }}
+                            >
+                              {att.type === "evidence" ? "证据材料" : "导入文件"}
+                            </span>
+                          </span>
+                          <button
+                            className="btn btn-sm btn-danger"
+                            onClick={() => removeHandleAttachment(att.id)}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
 
             <div className="modal-footer">
@@ -986,6 +1201,69 @@ export default function RequisitionDetail({ id }: Props) {
                 onInput={(e) => setBoEvidence((e.target as HTMLInputElement).value)}
                 placeholder="请输入补发凭证链接或描述"
               />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">
+                补发证据附件 ({boAttachments.length} 项)
+              </label>
+              <div className="flex gap-2" style={{ marginBottom: "8px" }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ flex: 1 }}
+                  value={newBoAttachmentName}
+                  onInput={(e) =>
+                    setNewBoAttachmentName(
+                      (e.target as HTMLInputElement).value
+                    )
+                  }
+                  placeholder="输入文件名称，如：补货通知单.pdf"
+                  onKeyDown={(e) => {
+                    if ((e as KeyboardEvent).key === "Enter") {
+                      (e as KeyboardEvent).preventDefault();
+                      addBoAttachment();
+                    }
+                  }}
+                />
+                <button
+                  className="btn btn-primary"
+                  onClick={addBoAttachment}
+                  disabled={!newBoAttachmentName.trim()}
+                >
+                  + 添加
+                </button>
+              </div>
+              {boAttachments.length > 0 && (
+                <div style={{ maxHeight: "120px", overflowY: "auto" }}>
+                  {boAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="flex-between"
+                      style={{
+                        padding: "6px 8px",
+                        borderBottom: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <span className="text-sm">
+                        📄 {att.filename}
+                        <span
+                          className="text-xs text-muted"
+                          style={{ marginLeft: "8px" }}
+                        >
+                          补发证据
+                        </span>
+                      </span>
+                      <button
+                        className="btn btn-sm btn-danger"
+                        onClick={() => removeBoAttachment(att.id)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="form-group">

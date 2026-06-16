@@ -258,7 +258,7 @@ const initDb = async () => {
       operator_id, operator_name, operator_role, comment,
       correction_reason, return_opinion, audit_remark
     ) => {
-      db.execute(`
+      const result = db.execute(`
         INSERT INTO process_traces (
           requisition_id, action, from_status, to_status,
           operator_id, operator_name, operator_role, comment,
@@ -269,6 +269,7 @@ const initDb = async () => {
         operator_id, operator_name, operator_role, comment,
         correction_reason || null, return_opinion || null, audit_remark || null
       ]);
+      return result.lastInsertRowid;
     };
 
     const insertAuditNote = (requisition_id, trace_id, type, content, operator_id, operator_name) => {
