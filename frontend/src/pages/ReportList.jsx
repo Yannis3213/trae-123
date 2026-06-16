@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useState, useEffect, useCallback } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Layout, Button, Tag, Form, Select, Input, DatePicker, Checkbox,
   Space, Card, Empty, message, Modal, Statistic, Row, Col, Popconfirm
@@ -27,6 +27,7 @@ const statusColors = {
 
 export default function ReportList({ refreshKey }) {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(false)
   const [reportData, setReportData] = useState({
@@ -41,13 +42,49 @@ export default function ReportList({ refreshKey }) {
   const [createForm] = Form.useForm()
   const [filterForm] = Form.useForm()
   const [showPermissionInfo, setShowPermissionInfo] = useState(true)
-  const [currentFilters, setCurrentFilters] = useState({})
+
+  const filtersFromUrl = useCallback(() => {
+    const filters = {}
+    const status = searchParams.get('status')
+    const testType = searchParams.get('test_type')
+    const priority = searchParams.get('priority')
+    const isOverdue = searchParams.get('is_overdue')
+    const evidenceMissing = searchParams.get('evidence_missing')
+    const hasCorrection = searchParams.get('has_correction')
+    const keyword = searchParams.get('keyword')
+    if (status) filters.status = status
+    if (testType) filters.test_type = testType
+    if (priority) filters.priority = priority
+    if (isOverdue === 'true') filters.is_overdue = true
+    if (evidenceMissing === 'true') filters.evidence_missing = true
+    if (hasCorrection === 'true') filters.has_correction = true
+    if (keyword) filters.keyword = keyword
+    return filters
+  }, [searchParams])
+
+  const currentFilters = filtersFromUrl()
+
+  const syncFiltersToUrl = (filters) => {
+    const params = {}
+    if (filters.status) params.status = filters.status
+    if (filters.test_type) params.test_type = filters.test_type
+    if (filters.priority) params.priority = filters.priority
+    if (filters.is_overdue) params.is_overdue = 'true'
+    if (filters.evidence_missing) params.evidence_missing = 'true'
+    if (filters.has_correction) params.has_correction = 'true'
+    if (filters.keyword) params.keyword = filters.keyword
+    setSearchParams(params, { replace: true })
+  }
 
   useEffect(() => {
     const currentUser = getUser()
     setUser(currentUser)
     loadPermissionExplanation()
-    loadReports()
+    const filters = filtersFromUrl()
+    if (Object.keys(filters).length > 0) {
+      filterForm.setFieldsValue(filters)
+    }
+    loadReports(filters)
   }, [])
 
   useEffect(() => {
@@ -69,7 +106,7 @@ export default function ReportList({ refreshKey }) {
 
   const loadReports = async (filters = {}) => {
     setLoading(true)
-    setCurrentFilters(filters)
+    syncFiltersToUrl(filters)
     try {
       const params = {}
       if (filters.status) params.status = filters.status

@@ -413,7 +413,7 @@ export default function ReportDetail() {
       <Content className="content">
         <Button
           icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/')}
+          onClick={() => navigate(-1)}
           style={{ marginBottom: 16 }}
         >
           返回列表

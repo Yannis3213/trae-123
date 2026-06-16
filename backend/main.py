@@ -563,17 +563,6 @@ async def delete_attachment(
         )
 
     file_full_path = os.path.join(UPLOAD_DIR, os.path.basename(attachment.file_path))
-    file_removed = False
-    if os.path.exists(file_full_path):
-        try:
-            os.remove(file_full_path)
-            file_removed = True
-        except Exception as e:
-            return ApiResponse(
-                success=False,
-                message=f"文件删除失败: {str(e)}",
-                error_code="FILE_DELETE_ERROR"
-            )
 
     try:
         trace = ProcessTrace(
@@ -591,6 +580,12 @@ async def delete_attachment(
         db.delete(attachment)
         report.updated_at = datetime.utcnow()
         db.commit()
+
+        if os.path.exists(file_full_path):
+            try:
+                os.remove(file_full_path)
+            except Exception:
+                pass
 
         return ApiResponse(
             success=True,

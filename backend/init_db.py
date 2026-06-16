@@ -21,6 +21,13 @@ try:
             department="采样部"
         ),
         User(
+            username="sampler2",
+            password_hash=get_password_hash("123456"),
+            real_name="孙丽",
+            role="sampler",
+            department="采样部"
+        ),
+        User(
             username="supervisor1",
             password_hash=get_password_hash("123456"),
             real_name="李主管",
@@ -38,6 +45,13 @@ try:
             username="tester1",
             password_hash=get_password_hash("123456"),
             real_name="陈实验员",
+            role="tester",
+            department="实验室"
+        ),
+        User(
+            username="tester2",
+            password_hash=get_password_hash("123456"),
+            real_name="周实验员",
             role="tester",
             department="实验室"
         ),
@@ -273,6 +287,75 @@ try:
             current_handler_id=user_map["tester1"].id,
             created_at=now - timedelta(days=2),
             updated_at=now - timedelta(minutes=10)
+        ),
+        TestReport(
+            report_no="HJ202606010",
+            project_name="XX河流地表水检测",
+            sample_no="DB-2026-0610",
+            test_type="废水检测",
+            test_items="pH、COD、氨氮、总磷、溶解氧",
+            status="待派发",
+            priority="normal",
+            deadline=now + timedelta(days=5),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data=None,
+            review_data=None,
+            final_evidence=None,
+            remarks="【跨采样员权限】sampler2创建，sampler1尝试上传应被拒",
+            creator_id=user_map["sampler2"].id,
+            current_handler_id=None,
+            created_at=now - timedelta(hours=1),
+            updated_at=now - timedelta(hours=1)
+        ),
+        TestReport(
+            report_no="HJ202606011",
+            project_name="XX化工厂废水检测",
+            sample_no="FS-2026-0611",
+            test_type="废水检测",
+            test_items="COD、BOD5、挥发酚、氰化物",
+            status="处理中",
+            priority="high",
+            deadline=now + timedelta(days=3),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data='{"COD": "120mg/L", "BOD5": "35mg/L", "挥发酚": "0.5mg/L"}',
+            review_data=None,
+            final_evidence=None,
+            remarks="【非当前处理人权限】tester2非处理人，上传应被拒",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=user_map["tester1"].id,
+            created_at=now - timedelta(days=1),
+            updated_at=now - timedelta(hours=2)
+        ),
+        TestReport(
+            report_no="HJ202606012",
+            project_name="XX养殖场废水检测",
+            sample_no="FS-2026-0612",
+            test_type="废水检测",
+            test_items="COD、氨氮、总磷、粪大肠菌群",
+            status="已关闭",
+            priority="normal",
+            deadline=now - timedelta(days=2),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data='{"COD": "85mg/L", "氨氮": "12mg/L", "总磷": "1.5mg/L"}',
+            review_data='{"数据完整性": "完整", "准确性": "符合要求"}',
+            final_evidence='{"检测结论": "符合GB18596-2001标准", "检测人": "陈实验员", "复核人": "刘复核员"}',
+            remarks="【已关闭只读】任何角色上传/删除附件应被拒",
+            creator_id=user_map["sampler2"].id,
+            current_handler_id=None,
+            created_at=now - timedelta(days=8),
+            updated_at=now - timedelta(days=1)
         ),
     ]
     db.add_all(reports)
@@ -622,6 +705,106 @@ try:
             remarks="【状态冲突演示】检测员正在补正数据",
             created_at=now - timedelta(minutes=30)
         ),
+        ProcessTrace(
+            report_id=report_map["HJ202606010"].id,
+            operator_id=user_map["sampler2"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="地表水采样完成，仅创建人sampler2可上传附件",
+            created_at=now - timedelta(hours=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606011"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="化工厂废水采样完成",
+            created_at=now - timedelta(days=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606011"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="派发给陈实验员，tester2非处理人无权上传",
+            created_at=now - timedelta(hours=20)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606011"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="废水检测数据已录入",
+            created_at=now - timedelta(hours=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606011"].id,
+            operator_id=user_map["tester1"].id,
+            action="上传附件",
+            from_status="处理中",
+            to_status="处理中",
+            stage=None,
+            remarks="上传附件: 化工厂废水检测原始数据.xlsx",
+            created_at=now - timedelta(hours=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606012"].id,
+            operator_id=user_map["sampler2"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="养殖场废水采样完成",
+            created_at=now - timedelta(days=8)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606012"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="安排实验室检测",
+            created_at=now - timedelta(days=7)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606012"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="养殖场废水检测数据已录入",
+            created_at=now - timedelta(days=5)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606012"].id,
+            operator_id=user_map["checker1"].id,
+            action="复核通过",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            remarks="数据完整准确",
+            created_at=now - timedelta(days=3)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606012"].id,
+            operator_id=user_map["issuer1"].id,
+            action="出具报告",
+            from_status="处理中",
+            to_status="已关闭",
+            stage="报告出具",
+            remarks="报告已出具并归档，已关闭只读不可操作附件",
+            created_at=now - timedelta(days=1)
+        ),
     ]
     db.add_all(traces)
 
@@ -752,32 +935,60 @@ try:
             uploaded_by=user_map["sampler1"].id,
             description="废气采样点位示意图"
         ),
+        Attachment(
+            report_id=report_map["HJ202606010"].id,
+            file_name="地表水采样记录.pdf",
+            file_path="/uploads/HJ202606010_surface_water.pdf",
+            file_type="application/pdf",
+            file_size=640000,
+            uploaded_by=user_map["sampler2"].id,
+            description="地表水采样现场记录（sampler2上传，sampler1无权操作）"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606011"].id,
+            file_name="化工厂废水检测原始数据.xlsx",
+            file_path="/uploads/HJ202606011_chemical_raw.xlsx",
+            file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_size=768000,
+            uploaded_by=user_map["tester1"].id,
+            description="化工厂废水检测原始数据（仅tester1当前处理人可上传，tester2被拒）"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606012"].id,
+            file_name="养殖场废水检测报告.pdf",
+            file_path="/uploads/HJ202606012_farm_report.pdf",
+            file_type="application/pdf",
+            file_size=2048000,
+            uploaded_by=user_map["issuer1"].id,
+            description="已关闭报告附件，任何角色上传/删除应被拒"
+        ),
     ]
     db.add_all(attachments)
 
     db.commit()
     print("数据库初始化完成！")
     print("\n=== 演示账号 ===")
-    print("采样员: sampler1 / 123456 (张伟)")
+    print("采样员1: sampler1 / 123456 (张伟)")
+    print("采样员2: sampler2 / 123456 (孙丽)")
     print("检测主管: supervisor1 / 123456 (李主管)")
     print("项目负责人: reviewer1 / 123456 (王负责人)")
-    print("实验检测员: tester1 / 123456 (陈实验员)")
+    print("实验检测员1: tester1 / 123456 (陈实验员)")
+    print("实验检测员2: tester2 / 123456 (周实验员)")
     print("数据复核员: checker1 / 123456 (刘复核员)")
     print("报告出具员: issuer1 / 123456 (赵出具员)")
-    print("\n=== 四类演示数据 ===")
-    print("1. 缺证据: HJ202606009 (工业废气，待补正检测方法验证记录)")
-    print("2. 逾期: HJ202606003 (医院污水，已逾期1天)、HJ202606007 (饮用水，已逾期2小时)")
-    print("3. 退回补正: HJ202606003 (1次补正)、HJ202606007 (2次补正)")
-    print("4. 状态冲突: HJ202606009 (检测员补正中，复核员同时操作演示)")
+    print("\n=== 附件权限场景演示 ===")
+    print("1. 跨采样员越权: HJ202606010 (sampler2创建，sampler1上传应被拒)")
+    print("2. 非当前处理人越权: HJ202606011 (tester1处理，tester2上传应被拒)")
+    print("3. 已关闭只读: HJ202606012 (任何角色上传/删除附件应被拒)")
     print("\n=== 其他演示数据 ===")
-    print("正常流程: HJ202606002 (大气检测，实验检测阶段)")
-    print("临期待出具: HJ202606005 (土壤检测，待出具报告)")
-    print("已完成归档: HJ202606004 (噪声检测)、HJ202606008 (室内空气)")
-    print("待派发: HJ202606001 (废水检测)、HJ202606006 (油气回收检测)")
-    print("\n=== 补正入口 ===")
-    print("1. 报告单详情页 - 处理轨迹中点击退回记录的【补正】按钮")
-    print("2. 列表页筛选【需补正】的报告单，进入详情后告警条点击【立即补正】")
-    print("3. 详情页侧边栏【可执行操作】中点击【补正后重新提交】")
+    print("缺证据: HJ202606009 (工业废气，待补正)")
+    print("逾期: HJ202606003 (医院污水)、HJ202606007 (饮用水)")
+    print("退回补正: HJ202606003 (1次)、HJ202606007 (2次)")
+    print("状态冲突: HJ202606009")
+    print("正常流程: HJ202606002 (大气检测)")
+    print("临期待出具: HJ202606005 (土壤检测)")
+    print("已完成归档: HJ202606004 (噪声)、HJ202606008 (室内空气)、HJ202606012 (养殖场废水)")
+    print("待派发: HJ202606001 (废水)、HJ202606006 (油气)、HJ202606010 (地表水)")
 
 except Exception as e:
     db.rollback()
