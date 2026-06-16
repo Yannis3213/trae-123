@@ -94,6 +94,12 @@ async function complaintRoutes(fastify, options) {
     if (request.user.role === 'registrar') {
       whereClause = 'WHERE registrar_id = ? OR registrar_id IS NULL';
       params.push(request.user.id);
+    } else if (request.user.role === 'supervisor') {
+      whereClause = 'WHERE status IN (?, ?)';
+      params.push('待分派', '已转办');
+    } else if (request.user.role === 'reviewer') {
+      whereClause = 'WHERE status IN (?, ?)';
+      params.push('已转办', '已回访');
     }
 
     const byStatus = db.prepare(`${baseSQL} ${whereClause} GROUP BY status`).all(...params);
