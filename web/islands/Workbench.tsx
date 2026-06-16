@@ -72,6 +72,7 @@ export default function Workbench() {
     returnReason: "",
     auditRemark: "",
     targetUserId: "",
+    dispatchType: "to_leader",
   });
 
   const tabs: { key: EventStatus; label: string }[] = [
@@ -278,11 +279,13 @@ export default function Workbench() {
   function openProcess(action: "sign" | "return" | "complete" | "dispatch") {
     if (!selectedEvent) return;
     setProcessAction(action);
+    const hasResult = !!selectedEvent.result && selectedEvent.result.trim().length > 0;
     setProcessForm({
       result: selectedEvent.result || "",
       returnReason: "",
       auditRemark: "",
       targetUserId: "",
+      dispatchType: hasResult ? "to_leader" : "to_community",
     });
     setProcessModal(true);
   }
@@ -1060,43 +1063,108 @@ export default function Workbench() {
             </div>
             <div class="modal-body">
               {processAction === "dispatch" && (
-                <div class="form-group">
-                  <label>
-                    派单至 <span class="required">*</span>
-                  </label>
-                  <select
-                    class="form-input"
-                    value={processForm.targetUserId}
-                    onInput={(e) =>
-                      setProcessForm({
-                        ...processForm,
-                        targetUserId: (e.target as HTMLSelectElement).value,
-                      })}
-                  >
-                    <option value="">请选择目标处理人...</option>
-                    <optgroup label="社区专干">
-                      {roleUsersByRole("community_worker").map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}（{u.department}）
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="街道科员">
-                      {roleUsersByRole("street_clerk").map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}（{u.department}）
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="分管领导">
-                      {roleUsersByRole("leader").map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}（{u.department}）
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                </div>
+                <>
+                  <div class="form-group">
+                    <label>派单类型 <span class="required">*</span></label>
+                    <div
+                      class="radio-group"
+                      style="display:flex; gap:16px; padding:8px 0;"
+                    >
+                      <label
+                        class={processForm.dispatchType === "to_community"
+                          ? "radio-checked"
+                          : ""}
+                        style="cursor:pointer; padding:10px 14px; border:1px solid #cbd5e1; border-radius:6px; flex:1;"
+                      >
+                        <input
+                          type="radio"
+                          name="dispatchType"
+                          value="to_community"
+                          checked={processForm.dispatchType === "to_community"}
+                          onChange={() =>
+                            setProcessForm({
+                              ...processForm,
+                              dispatchType: "to_community",
+                              targetUserId: "",
+                            })}
+                          style="margin-right:6px;"
+                        />
+                        <b>🔄 退回社区补正</b>
+                        <div style="font-size:11px; color:#64748b; margin-top:4px;">
+                          附件缺失/结果不详实，退回社区专干补正材料
+                        </div>
+                      </label>
+                      <label
+                        class={processForm.dispatchType === "to_leader"
+                          ? "radio-checked"
+                          : ""}
+                        style="cursor:pointer; padding:10px 14px; border:1px solid #cbd5e1; border-radius:6px; flex:1; background: processForm.dispatchType==='to_leader' ? '#eff6ff' : 'transparent';"
+                      >
+                        <input
+                          type="radio"
+                          name="dispatchType"
+                          value="to_leader"
+                          checked={processForm.dispatchType === "to_leader"}
+                          onChange={() =>
+                            setProcessForm({
+                              ...processForm,
+                              dispatchType: "to_leader",
+                              targetUserId: "",
+                            })}
+                          style="margin-right:6px;"
+                        />
+                        <b>✅ 报送领导复核</b>
+                        <div style="font-size:11px; color:#64748b; margin-top:4px;">
+                          处置已完成，报送分管领导复核后关闭单据
+                        </div>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label>
+                      派单至 <span class="required">*</span>
+                      {processForm.dispatchType === "to_leader" && (
+                        <span style="color:#166534; margin-left:8px; font-size:12px;">
+                          （已处置完成，仅可选分管领导）
+                        </span>
+                      )}
+                      {processForm.dispatchType === "to_community" && (
+                        <span style="color:#92400e; margin-left:8px; font-size:12px;">
+                          （异常退回，仅可选社区专干）
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      class="form-input"
+                      value={processForm.targetUserId}
+                      onInput={(e) =>
+                        setProcessForm({
+                          ...processForm,
+                          targetUserId: (e.target as HTMLSelectElement).value,
+                        })}
+                    >
+                      <option value="">请选择目标处理人...</option>
+                      {processForm.dispatchType === "to_community" && (
+                        <optgroup label="社区专干">
+                          {roleUsersByRole("community_worker").map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}（{u.department}）
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {processForm.dispatchType === "to_leader" && (
+                        <optgroup label="分管领导">
+                          {roleUsersByRole("leader").map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}（{u.department}）
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                </>
               )}
               {processAction === "return" && (
                 <div class="form-group">

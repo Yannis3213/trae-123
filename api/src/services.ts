@@ -140,14 +140,17 @@ export function createAudit(
   operator: User,
   oldStatus: string,
   newStatus: string,
-  remark: string
+  remark: string,
+  target?: User
 ) {
   db.prepare(`
-    INSERT INTO audit_logs (id, event_id, action, operator_id, operator_name, operator_role, old_status, new_status, remark, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO audit_logs (id, event_id, action, operator_id, operator_name, operator_role, old_status, new_status, remark, target_handler_id, target_handler_name, target_handler_role, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     uid(), eventId, action, operator.id, operator.name, operator.role,
-    oldStatus, newStatus, remark, dayjs().format('YYYY-MM-DD HH:mm:ss')
+    oldStatus, newStatus, remark,
+    target?.id || '', target?.name || '', target?.role || '',
+    dayjs().format('YYYY-MM-DD HH:mm:ss')
   )
 }
 
@@ -186,6 +189,21 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
       }
       if (!params.targetUserId) {
         return { success: false, message: '目标处理人必填' }
+      }
+      const target = getUserById(params.targetUserId)
+      if (!target) return { success: false, message: '目标处理人不存在' }
+      if (target.role === 'street_clerk') {
+        return { success: false, message: '【流转限制】禁止派给其他街道科员，请选择社区专干补正或分管领导复核' }
+      }
+      const hasResult = !!ev.result && ev.result.trim().length > 0
+      if (hasResult) {
+        if (target.role !== 'leader') {
+          return { success: false, message: `【流转限制】此单据已有处置结果(${ev.result.slice(0,12)}...)，禁止派给${target.role === 'community_worker' ? '社区专干绕开复核' : '同角色内部流转'}，仅可报送分管领导复核关闭` }
+        }
+      } else {
+        if (target.role !== 'community_worker') {
+          return { success: false, message: '【流转限制】尚未填写处置结果时，请先派给社区专干补正材料，不可直接报送领导' }
+        }
       }
       break
     }
@@ -246,8 +264,7 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
 
   switch (action) {
     case 'dispatch': {
-      const target = getUserById(params.targetUserId!)
-      if (!target) return { success: false, message: '目标处理人不存在' }
+      const target = getUserById(params.targetUserId!)!
       newStatus = 'pending_receipt'
       updates.push('current_handler_id = ?'); vals.push(target.id)
       updates.push('current_handler_name = ?'); vals.push(target.name)
@@ -312,7 +329,13 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
   }[action]
 
   const combinedRemark = [params.returnReason, params.result, params.auditRemark].filter(Boolean).join(' | ') || actionName
-  createAudit(params.eventId, actionName, operator, oldStatus, newStatus, combinedRemark)
+  let targetUser: User | undefined
+  if (action === 'dispatch' && params.targetUserId) {
+    targetUser = getUserById(params.targetUserId) || undefined
+  } else if (action === 'complete') {
+    targetUser = getAllUsers().find(u => u.role === 'leader')
+  }
+  createAudit(params.eventId, actionName, operator, oldStatus, newStatus, combinedRemark, targetUser)
 
   const updated = getEventDetail(params.eventId)!
   return { success: true, message: `${actionName}成功，状态已持久化`, data: updated }
@@ -367,6 +390,9 @@ export function batchProcess(params: BatchParams): { results: BatchResult[]; all
         current_handler_id: ev?.current_handler_id || '',
         current_handler_role: ev?.current_handler_role || '',
         event_status: ev?.status || '',
+        target_handler_id: params.action === 'dispatch' && (params as any).targetUserId ? (params as any).targetUserId : '',
+        target_handler_name: params.action === 'dispatch' && (params as any).targetUserId ? getUserById((params as any).targetUserId)?.name || '' : '',
+        target_handler_role: params.action === 'dispatch' && (params as any).targetUserId ? getUserById((params as any).targetUserId)?.role || '' : '',
         created_at: now
       })
     }
@@ -395,14 +421,16 @@ export function batchProcess(params: BatchParams): { results: BatchResult[]; all
 
   if (failDetails.length > 0) {
     const insertFail = db.prepare(`
-      INSERT INTO batch_fail_details (id, batch_id, event_id, event_no, reason, operator_id, operator_role, action, current_handler_id, current_handler_role, event_status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO batch_fail_details (id, batch_id, event_id, event_no, reason, operator_id, operator_role, action, current_handler_id, current_handler_role, event_status, target_handler_id, target_handler_name, target_handler_role, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const tx = db.transaction(() => {
       for (const fd of failDetails) {
         insertFail.run(fd.id, fd.batch_id, fd.event_id, fd.event_no, fd.reason,
           fd.operator_id, fd.operator_role, fd.action,
-          fd.current_handler_id, fd.current_handler_role, fd.event_status, fd.created_at)
+          fd.current_handler_id, fd.current_handler_role, fd.event_status,
+          fd.target_handler_id, fd.target_handler_name, fd.target_handler_role,
+          fd.created_at)
       }
     })
     tx()

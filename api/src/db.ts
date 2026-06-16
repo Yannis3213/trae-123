@@ -63,6 +63,9 @@ export function initTables() {
       old_status TEXT DEFAULT '',
       new_status TEXT DEFAULT '',
       remark TEXT DEFAULT '',
+      target_handler_id TEXT DEFAULT '',
+      target_handler_name TEXT DEFAULT '',
+      target_handler_role TEXT DEFAULT '',
       created_at TEXT NOT NULL,
       FOREIGN KEY (event_id) REFERENCES grid_events(id)
     );
@@ -94,6 +97,9 @@ export function initTables() {
       current_handler_id TEXT DEFAULT '',
       current_handler_role TEXT DEFAULT '',
       event_status TEXT DEFAULT '',
+      target_handler_id TEXT DEFAULT '',
+      target_handler_name TEXT DEFAULT '',
+      target_handler_role TEXT DEFAULT '',
       created_at TEXT NOT NULL,
       FOREIGN KEY (batch_id) REFERENCES batch_operations(id)
     );
