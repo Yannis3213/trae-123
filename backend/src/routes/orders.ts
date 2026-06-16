@@ -2,102 +2,129 @@ import { Hono } from 'hono';
 import { db } from '../db/index.js';
 import { authMiddleware, roleMiddleware } from '../middleware/auth.js';
 import { logOperation, updateOrderTimestamp, generateOrderNo } from '../utils/order.js';
+import { buildOrderPermissionFilter, canAccessOrder, roleQueueNames } from '../utils/permission.js';
 import type { Role, OrderStatus, OrderCategory, ExceptionType } from '../types.js';
 
 export const ordersRouter = new Hono();
 
 ordersRouter.use('*', authMiddleware());
 
+function getUserFromContext(c: any): { userId: number; role: Role; city?: string; name: string; username: string } {
+  return (c as any).get('user');
+}
+
+ordersRouter.get('/queue-info', (c) => {
+  const user = getUserFromContext(c);
+  return c.json({
+    success: true,
+    data: {
+      queueName: roleQueueNames[user.role as Role],
+      role: user.role,
+    },
+  });
+});
+
 ordersRouter.get('/', (c) => {
-  const user = (c as any).get('user');
-  const { 
-    status, 
-    category, 
-    exceptionType, 
+  const user = getUserFromContext(c);
+  const {
+    status,
+    category,
+    exceptionType,
     isOverdue,
     keyword,
     page = '1',
-    pageSize = '10'
+    pageSize = '10',
   } = c.req.query();
 
-  let sql = 'SELECT * FROM orders WHERE 1=1';
-  const params: any[] = [];
+  const permFilter = buildOrderPermissionFilter(user);
+  const whereClauses: string[] = [permFilter.sql];
+  const params: any[] = [...permFilter.params];
 
   if (status) {
-    sql += ' AND status = ?';
+    whereClauses.push('status = ?');
     params.push(status);
   }
 
   if (category) {
-    sql += ' AND category = ?';
+    whereClauses.push('category = ?');
     params.push(category);
   }
 
   if (exceptionType) {
-    sql += ' AND exception_type = ?';
+    whereClauses.push('exception_type = ?');
     params.push(exceptionType);
   }
 
   if (isOverdue !== undefined) {
-    sql += ' AND is_overdue = ?';
+    whereClauses.push('is_overdue = ?');
     params.push(isOverdue === 'true' ? 1 : 0);
   }
 
   if (keyword) {
-    sql += ' AND (order_no LIKE ? OR title LIKE ? OR customer_name LIKE ?)';
+    whereClauses.push('(order_no LIKE ? OR title LIKE ? OR customer_name LIKE ?)');
     params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`);
   }
 
-  if (user.role === 'dispatch_customer_service') {
-    sql += ' AND (status = ? OR status = ? OR status = ?)';
-    params.push('pending_dispatch', 'processing', 'returned_for_correction');
-  } else if (user.role === 'service_supervisor') {
-    sql += ' AND status = ?';
-    params.push('processing');
-  } else if (user.role === 'city_manager') {
-    sql += ' AND city = ?';
-    params.push(user.city);
-  }
+  const whereSql = `WHERE ${whereClauses.join(' AND ')}`;
+  const orderBy = 'ORDER BY is_overdue DESC, created_at DESC';
 
-  sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
   const limit = parseInt(pageSize as string);
   const offset = (parseInt(page as string) - 1) * limit;
-  params.push(limit, offset);
 
-  const orders = db.prepare(sql).all(...params) as any[];
+  const listSql = `SELECT * FROM orders ${whereSql} ${orderBy} LIMIT ? OFFSET ?`;
+  const listParams = [...params, limit, offset];
+  const orders = db.prepare(listSql).all(...listParams) as any[];
 
-  let countSql = 'SELECT COUNT(*) as total FROM orders WHERE 1=1';
-  const countParams = params.slice(0, -2);
-  const countResult = db.prepare(countSql).get(...countParams) as { total: number };
+  const countSql = `SELECT COUNT(*) as total FROM orders ${whereSql}`;
+  const countResult = db.prepare(countSql).get(...params) as { total: number };
+
+  const registrarNames: Record<number, string> = {};
+  const auditNames: Record<number, string> = {};
+  const reviewNames: Record<number, string> = {};
+  const dispatchNames: Record<number, string> = {};
+  const supervisorNames: Record<number, string> = {};
+  const managerNames: Record<number, string> = {};
+
+  const getUserName = (id: number | undefined, cache: Record<number, string>) => {
+    if (!id) return undefined;
+    if (cache[id]) return cache[id];
+    const row = db.prepare('SELECT name FROM users WHERE id = ?').get(id) as { name: string } | undefined;
+    if (row) cache[id] = row.name;
+    return row?.name;
+  };
+
+  const enrichedOrders = orders.map((o: any) => ({
+    ...o,
+    registrar_name: getUserName(o.registrar_id, registrarNames),
+    audit_supervisor_name: getUserName(o.audit_supervisor_id, auditNames),
+    review_leader_name: getUserName(o.review_leader_id, reviewNames),
+    dispatch_customer_service_name: getUserName(o.dispatch_customer_service_id, dispatchNames),
+    service_supervisor_name: getUserName(o.service_supervisor_id, supervisorNames),
+    city_manager_name: getUserName(o.city_manager_id, managerNames),
+  }));
 
   return c.json({
     success: true,
-    data: orders,
+    data: enrichedOrders,
     total: countResult.total,
     page: parseInt(page as string),
     pageSize: limit,
+    queueName: roleQueueNames[user.role as Role],
   });
 });
 
 ordersRouter.get('/summary', (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
+  const permFilter = buildOrderPermissionFilter(user);
+  const permParams = permFilter.params;
 
   const categories: OrderCategory[] = ['customer_appointment', 'service_dispatch', 'completion_followup'];
   const result: Record<string, { total: number; pending: number; processing: number; closed: number }> = {};
 
   for (const cat of categories) {
-    let sql = 'SELECT status, COUNT(*) as count FROM orders WHERE category = ?';
-    const params: any[] = [cat];
+    const sql = `SELECT status, COUNT(*) as count FROM orders WHERE category = ? AND ${permFilter.sql} GROUP BY status`;
+    const rows = db.prepare(sql).all(cat, ...permParams) as { status: string; count: number }[];
 
-    if (user.role === 'city_manager') {
-      sql += ' AND city = ?';
-      params.push(user.city);
-    }
-
-    sql += ' GROUP BY status';
-    
-    const rows = db.prepare(sql).all(...params) as { status: string; count: number }[];
-    
     const summary = { total: 0, pending: 0, processing: 0, closed: 0 };
     for (const row of rows) {
       summary.total += row.count;
@@ -109,12 +136,64 @@ ordersRouter.get('/summary', (c) => {
   }
 
   const overdueCount = db.prepare(
-    'SELECT COUNT(*) as count FROM orders WHERE is_overdue = 1 AND status != ?'
-  ).get('closed') as { count: number };
+    `SELECT COUNT(*) as count FROM orders WHERE is_overdue = 1 AND status != ? AND ${permFilter.sql}`
+  ).get('closed', ...permParams) as { count: number };
 
   const exceptionCount = db.prepare(
-    'SELECT COUNT(*) as count FROM orders WHERE exception_type != ? AND status != ?'
-  ).get('none', 'closed') as { count: number };
+    `SELECT COUNT(*) as count FROM orders WHERE exception_type != ? AND status != ? AND ${permFilter.sql}`
+  ).get('none', 'closed', ...permParams) as { count: number };
+
+  const totalCount = (db.prepare(
+    `SELECT COUNT(*) as count FROM orders WHERE ${permFilter.sql}`
+  ).get(...permParams) as { count: number }).count;
+
+  const pendingCount = (db.prepare(
+    `SELECT COUNT(*) as count FROM orders WHERE status = ? AND ${permFilter.sql}`
+  ).get('pending_dispatch', ...permParams) as { count: number }).count;
+
+  const processingCount = (db.prepare(
+    `SELECT COUNT(*) as count FROM orders WHERE status = ? AND ${permFilter.sql}`
+  ).get('processing', ...permParams) as { count: number }).count;
+
+  const reviewingCount = (db.prepare(
+    `SELECT COUNT(*) as count FROM orders WHERE status = ? AND ${permFilter.sql}`
+  ).get('reviewing', ...permParams) as { count: number }).count;
+
+  const closedCount = (db.prepare(
+    `SELECT COUNT(*) as count FROM orders WHERE status = ? AND ${permFilter.sql}`
+  ).get('closed', ...permParams) as { count: number }).count;
+
+  const myCorrectionCount = user.role === 'registrar'
+    ? (db.prepare(
+        `SELECT COUNT(*) as count FROM orders WHERE status = ? AND ${permFilter.sql}`
+      ).get('returned_for_correction', ...permParams) as { count: number }).count
+    : 0;
+
+  const myAuditCount = user.role === 'audit_supervisor'
+    ? (db.prepare(
+        `SELECT COUNT(*) as count FROM orders WHERE status = ? AND ${permFilter.sql}`
+      ).get('pending_dispatch', ...permParams) as { count: number }).count
+    : 0;
+
+  const myReviewCount = user.role === 'review_leader'
+    ? (db.prepare(
+        `SELECT COUNT(*) as count FROM orders WHERE (status = ? OR status = ?) AND ${permFilter.sql}`
+      ).get('processing', 'reviewing', ...permParams) as { count: number }).count
+    : 0;
+
+  const myDispatchCount = user.role === 'dispatch_customer_service'
+    ? pendingCount
+    : 0;
+
+  const mySuperviseCount = user.role === 'service_supervisor'
+    ? processingCount + reviewingCount
+    : 0;
+
+  const myManagerCount = user.role === 'city_manager'
+    ? processingCount + reviewingCount
+    : 0;
+
+  const myPendingCount = myCorrectionCount + myAuditCount + myReviewCount + myDispatchCount + mySuperviseCount + myManagerCount;
 
   return c.json({
     success: true,
@@ -122,48 +201,94 @@ ordersRouter.get('/summary', (c) => {
       categories: result,
       overdue: overdueCount.count,
       exceptions: exceptionCount.count,
+      myPendingCount,
+      queueName: roleQueueNames[user.role as Role],
+      total: totalCount,
+      processing: processingCount,
+      reviewing: reviewingCount,
+      pending: pendingCount,
+      closed: closedCount,
     },
   });
 });
 
 ordersRouter.get('/:id', (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
 
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as any;
-  
+
   if (!order) {
     return c.json({ success: false, message: '订单不存在' }, 404);
   }
 
+  if (!canAccessOrder(user, order)) {
+    return c.json({
+      success: false,
+      message: `权限不足：当前角色(${roleQueueNames[user.role as Role]})无权查看此订单`,
+    }, 403);
+  }
+
+  const userMap: Record<number, string> = {};
+  const userIds = [
+    order.registrar_id,
+    order.audit_supervisor_id,
+    order.review_leader_id,
+    order.dispatch_customer_service_id,
+    order.service_supervisor_id,
+    order.city_manager_id,
+  ].filter(Boolean);
+
+  if (userIds.length > 0) {
+    const users = db.prepare(
+      `SELECT id, name, role FROM users WHERE id IN (${userIds.map(() => '?').join(',')})`
+    ).all(...userIds) as { id: number; name: string; role: string }[];
+    for (const u of users) {
+      userMap[u.id] = u.name;
+    }
+  }
+
+  const enrichedOrder = {
+    ...order,
+    registrar_name: order.registrar_id ? userMap[order.registrar_id] : undefined,
+    audit_supervisor_name: order.audit_supervisor_id ? userMap[order.audit_supervisor_id] : undefined,
+    review_leader_name: order.review_leader_id ? userMap[order.review_leader_id] : undefined,
+    dispatch_customer_service_name: order.dispatch_customer_service_id ? userMap[order.dispatch_customer_service_id] : undefined,
+    service_supervisor_name: order.service_supervisor_id ? userMap[order.service_supervisor_id] : undefined,
+    city_manager_name: order.city_manager_id ? userMap[order.city_manager_id] : undefined,
+  };
+
   const logs = db.prepare(`
-    SELECT * FROM operation_logs 
-    WHERE order_id = ? 
+    SELECT * FROM operation_logs
+    WHERE order_id = ?
     ORDER BY created_at DESC
   `).all(id) as any[];
 
   const attachments = db.prepare(`
-    SELECT * FROM attachments 
-    WHERE order_id = ? 
-    ORDER BY created_at DESC
+    SELECT a.*, u.name as uploaded_by_name
+    FROM attachments a
+    LEFT JOIN users u ON a.uploaded_by = u.id
+    WHERE a.order_id = ?
+    ORDER BY a.created_at DESC
   `).all(id) as any[];
 
   return c.json({
     success: true,
     data: {
-      order,
+      order: enrichedOrder,
       logs,
       attachments,
+      queueName: roleQueueNames[user.role as Role],
     },
   });
 });
 
 ordersRouter.post('/', roleMiddleware(['registrar']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const body = await c.req.json();
 
   const orderNo = generateOrderNo();
-  
+
   const stmt = db.prepare(`
     INSERT INTO orders (
       order_no, title, category, customer_name, customer_phone,
@@ -202,13 +327,17 @@ ordersRouter.post('/', roleMiddleware(['registrar']), async (c) => {
 });
 
 ordersRouter.post('/:id/audit', roleMiddleware(['audit_supervisor']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
   const body = await c.req.json();
 
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as any;
   if (!order) {
     return c.json({ success: false, message: '订单不存在' }, 404);
+  }
+
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足，无法审核此订单' }, 403);
   }
 
   if (order.status !== 'pending_dispatch') {
@@ -218,20 +347,23 @@ ordersRouter.post('/:id/audit', roleMiddleware(['audit_supervisor']), async (c) 
   const newStatus: OrderStatus = body.pass ? 'processing' : 'returned_for_correction';
 
   db.prepare(`
-    UPDATE orders 
+    UPDATE orders
     SET status = ?, audit_supervisor_id = ?, review_opinion = ?
     WHERE id = ?
   `).run(newStatus, user.userId, body.opinion || null, id);
 
   updateOrderTimestamp(id);
 
+  const opinionText = body.opinion ? `，意见：${body.opinion}` : '';
   logOperation({
     orderId: id,
     userId: user.userId,
     userName: user.name,
     userRole: user.role,
     action: body.pass ? 'audit_pass' : 'audit_reject',
-    description: body.pass ? '审核通过' : `审核退回：${body.opinion || '资料不完整'}`,
+    description: body.pass
+      ? `审核主管[${user.name}]审核通过${opinionText}`
+      : `审核主管[${user.name}]审核退回${opinionText}`,
     fromStatus: order.status,
     toStatus: newStatus,
   });
@@ -240,7 +372,7 @@ ordersRouter.post('/:id/audit', roleMiddleware(['audit_supervisor']), async (c) 
 });
 
 ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
   const body = await c.req.json();
 
@@ -249,13 +381,19 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
     return c.json({ success: false, message: '订单不存在' }, 404);
   }
 
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足，无法复核此订单' }, 403);
+  }
+
   if (order.status !== 'processing' && order.status !== 'reviewing') {
     return c.json({ success: false, message: '订单状态不允许复核' }, 400);
   }
 
+  const opinionText = body.opinion ? `，意见：${body.opinion}` : '';
+
   if (body.pass) {
     db.prepare(`
-      UPDATE orders 
+      UPDATE orders
       SET status = 'closed', review_leader_id = ?, review_opinion = ?, closed_at = datetime('now', 'localtime')
       WHERE id = ?
     `).run(user.userId, body.opinion || null, id);
@@ -266,13 +404,13 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
       userName: user.name,
       userRole: user.role,
       action: 'review_pass',
-      description: `复核通过，订单归档。${body.opinion || ''}`,
+      description: `复核负责人[${user.name}]复核通过，订单归档${opinionText}`,
       fromStatus: order.status,
       toStatus: 'closed',
     });
   } else {
     db.prepare(`
-      UPDATE orders 
+      UPDATE orders
       SET status = 'returned_for_correction', review_leader_id = ?, review_opinion = ?
       WHERE id = ?
     `).run(user.userId, body.opinion || null, id);
@@ -283,7 +421,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
       userName: user.name,
       userRole: user.role,
       action: 'review_return',
-      description: `复核退回补正：${body.opinion || '请补正资料'}`,
+      description: `复核负责人[${user.name}]退回补正${opinionText}`,
       fromStatus: order.status,
       toStatus: 'returned_for_correction',
     });
@@ -295,7 +433,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
 });
 
 ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
   const body = await c.req.json();
 
@@ -304,46 +442,56 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
     return c.json({ success: false, message: '订单不存在' }, 404);
   }
 
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足，只能补正自己登记的订单' }, 403);
+  }
+
   if (order.status !== 'returned_for_correction') {
     return c.json({ success: false, message: '订单状态不允许补正' }, 400);
   }
 
   const updateFields: string[] = [];
   const updateParams: any[] = [];
+  const changedFields: string[] = [];
 
-  if (body.title !== undefined) {
+  if (body.title !== undefined && body.title !== order.title) {
     updateFields.push('title = ?');
     updateParams.push(body.title);
+    changedFields.push(`标题: "${order.title}" → "${body.title}"`);
   }
-  if (body.customer_name !== undefined) {
+  if (body.customer_name !== undefined && body.customer_name !== order.customer_name) {
     updateFields.push('customer_name = ?');
     updateParams.push(body.customer_name);
+    changedFields.push(`客户姓名: "${order.customer_name}" → "${body.customer_name}"`);
   }
-  if (body.customer_phone !== undefined) {
+  if (body.customer_phone !== undefined && body.customer_phone !== order.customer_phone) {
     updateFields.push('customer_phone = ?');
     updateParams.push(body.customer_phone);
+    changedFields.push(`联系电话变更`);
   }
-  if (body.customer_address !== undefined) {
+  if (body.customer_address !== undefined && body.customer_address !== order.customer_address) {
     updateFields.push('customer_address = ?');
     updateParams.push(body.customer_address);
+    changedFields.push(`服务地址变更`);
   }
-  if (body.service_type !== undefined) {
+  if (body.service_type !== undefined && body.service_type !== order.service_type) {
     updateFields.push('service_type = ?');
     updateParams.push(body.service_type);
+    changedFields.push(`服务类型: "${order.service_type}" → "${body.service_type}"`);
   }
-  if (body.appointment_time !== undefined) {
+  if (body.appointment_time !== undefined && body.appointment_time !== order.appointment_time) {
     updateFields.push('appointment_time = ?');
     updateParams.push(body.appointment_time);
+    changedFields.push(`预约时间: "${order.appointment_time}" → "${body.appointment_time}"`);
   }
-  if (body.amount !== undefined) {
+  if (body.amount !== undefined && body.amount !== order.amount) {
     updateFields.push('amount = ?');
     updateParams.push(body.amount);
-  }
-  if (body.correction_note !== undefined) {
-    updateFields.push('correction_note = ?');
-    updateParams.push(body.correction_note);
+    changedFields.push(`金额: ¥${order.amount} → ¥${body.amount}`);
   }
 
+  updateFields.push('correction_note = ?');
+  updateParams.push(body.correction_note || '');
   updateFields.push('status = ?');
   updateParams.push('pending_dispatch');
 
@@ -353,13 +501,16 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
 
   updateOrderTimestamp(id);
 
+  const changeText = changedFields.length > 0 ? `，修改项：${changedFields.join('；')}` : '';
+  const noteText = body.correction_note ? `，补正说明：${body.correction_note}` : '';
+
   logOperation({
     orderId: id,
     userId: user.userId,
     userName: user.name,
     userRole: user.role,
     action: 'correction_submit',
-    description: `补正提交：${body.correction_note || '已补正资料，重新提交审核'}`,
+    description: `登记员[${user.name}]提交补正${changeText}${noteText}`,
     fromStatus: 'returned_for_correction',
     toStatus: 'pending_dispatch',
   });
@@ -368,7 +519,7 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
 });
 
 ordersRouter.post('/:id/report-exception', roleMiddleware(['service_supervisor', 'dispatch_customer_service']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
   const body = await c.req.json();
 
@@ -377,13 +528,24 @@ ordersRouter.post('/:id/report-exception', roleMiddleware(['service_supervisor',
     return c.json({ success: false, message: '订单不存在' }, 404);
   }
 
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足' }, 403);
+  }
+
+  const previousException = order.exception_type;
+  const previousReason = order.exception_reason;
+
   db.prepare(`
-    UPDATE orders 
+    UPDATE orders
     SET exception_type = ?, exception_reason = ?
     WHERE id = ?
   `).run(body.exception_type, body.exception_reason, id);
 
   updateOrderTimestamp(id);
+
+  const previousText = previousException && previousException !== 'none'
+    ? `（原异常：${previousException} - ${previousReason || '无'}）`
+    : '';
 
   logOperation({
     orderId: id,
@@ -391,14 +553,14 @@ ordersRouter.post('/:id/report-exception', roleMiddleware(['service_supervisor',
     userName: user.name,
     userRole: user.role,
     action: 'report_exception',
-    description: `上报异常 [${body.exception_type}]：${body.exception_reason}`,
+    description: `[${user.name}]上报异常 [${body.exception_type}]：${body.exception_reason}${previousText}`,
   });
 
   return c.json({ success: true, message: '异常已上报' });
 });
 
 ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
 
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as any;
@@ -406,12 +568,16 @@ ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service'])
     return c.json({ success: false, message: '订单不存在' }, 404);
   }
 
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足' }, 403);
+  }
+
   if (order.status !== 'pending_dispatch') {
     return c.json({ success: false, message: '订单状态不允许派单' }, 400);
   }
 
   db.prepare(`
-    UPDATE orders 
+    UPDATE orders
     SET status = 'processing', dispatch_customer_service_id = ?
     WHERE id = ?
   `).run(user.userId, id);
@@ -424,7 +590,7 @@ ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service'])
     userName: user.name,
     userRole: user.role,
     action: 'dispatch',
-    description: '已派发服务人员，订单进入处理中',
+    description: `派单客服[${user.name}]已派发服务人员，订单进入处理中`,
     fromStatus: 'pending_dispatch',
     toStatus: 'processing',
   });
@@ -433,7 +599,7 @@ ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service'])
 });
 
 ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_manager']), async (c) => {
-  const user = (c as any).get('user');
+  const user = getUserFromContext(c);
   const body = await c.req.json();
   const { orderIds, action, reason } = body;
 
@@ -441,35 +607,62 @@ ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_man
     return c.json({ success: false, message: '请选择要处理的订单' }, 400);
   }
 
+  const permFilter = buildOrderPermissionFilter(user);
+  const placeholders = orderIds.map(() => '?').join(',');
   const orders = db.prepare(
-    `SELECT * FROM orders WHERE id IN (${orderIds.map(() => '?').join(',')})`
-  ).all(...orderIds) as any[];
+    `SELECT * FROM orders WHERE id IN (${placeholders}) AND ${permFilter.sql}`
+  ).all(...orderIds, ...permFilter.params) as any[];
 
-  const overdueOrders = orders.filter(o => o.is_overdue === 1 && o.status !== 'closed');
-  
+  const accessibleIds = orders.map((o) => o.id);
+  const forbiddenIds = orderIds.filter((id: number) => !accessibleIds.includes(id));
+
+  if (forbiddenIds.length > 0) {
+    return c.json({
+      success: false,
+      message: `有 ${forbiddenIds.length} 个订单无权限操作`,
+      data: { forbiddenIds },
+    }, 403);
+  }
+
+  const overdueOrders = orders.filter((o) => o.is_overdue === 1 && o.status !== 'closed');
+
   if (action === 'batch_close' && overdueOrders.length > 0) {
     return c.json({
       success: false,
       message: `存在 ${overdueOrders.length} 个逾期订单，不能整批放行，请逐个处理`,
-      data: { overdueCount: overdueOrders.length, overdueOrderIds: overdueOrders.map(o => o.id) },
+      data: { overdueCount: overdueOrders.length, overdueOrderIds: overdueOrders.map((o) => o.id) },
     }, 400);
   }
 
   let successCount = 0;
   let failCount = 0;
+  const failedOrders: { id: number; order_no: string; reason: string }[] = [];
 
   for (const order of orders) {
     try {
       if (action === 'batch_close') {
         if (order.is_overdue === 1) {
           failCount++;
+          failedOrders.push({ id: order.id, order_no: order.order_no, reason: '逾期订单不能批量关闭' });
           continue;
         }
+        if (order.status === 'closed') {
+          failCount++;
+          failedOrders.push({ id: order.id, order_no: order.order_no, reason: '订单已关闭' });
+          continue;
+        }
+
         db.prepare(`
-          UPDATE orders 
-          SET status = 'closed', review_leader_id = ?, closed_at = datetime('now', 'localtime')
+          UPDATE orders
+          SET status = 'closed', review_leader_id = ?, city_manager_id = ?,
+              review_opinion = ?, closed_at = datetime('now', 'localtime')
           WHERE id = ?
-        `).run(user.userId, order.id);
+        `).run(
+          user.role === 'review_leader' ? user.userId : order.review_leader_id,
+          user.role === 'city_manager' ? user.userId : order.city_manager_id,
+          reason || '月底集中处理结案',
+          order.id
+        );
 
         logOperation({
           orderId: order.id,
@@ -477,7 +670,7 @@ ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_man
           userName: user.name,
           userRole: user.role,
           action: 'month_end_batch_close',
-          description: `月底批量关闭：${reason || '正常结案'}`,
+          description: `月底批量处理 - [${user.name}]关闭归档：${reason || '正常结案'}`,
           fromStatus: order.status,
           toStatus: 'closed',
         });
@@ -491,27 +684,39 @@ ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_man
           userName: user.name,
           userRole: user.role,
           action: 'mark_overdue',
-          description: `标记逾期：${reason || '月底检查标记逾期'}`,
+          description: `月底批量处理 - [${user.name}]标记逾期：${reason || '月底检查标记逾期'}`,
         });
         successCount++;
       }
-    } catch (e) {
+    } catch (e: any) {
       failCount++;
+      failedOrders.push({ id: order.id, order_no: order.order_no, reason: e.message || '未知错误' });
     }
   }
 
   return c.json({
     success: true,
     message: `处理完成：成功 ${successCount} 个，失败 ${failCount} 个`,
-    data: { successCount, failCount },
+    data: { successCount, failCount, failedOrders },
   });
 });
 
 ordersRouter.get('/:id/logs', (c) => {
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
+
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as any;
+  if (!order) {
+    return c.json({ success: false, message: '订单不存在' }, 404);
+  }
+
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足' }, 403);
+  }
+
   const logs = db.prepare(`
-    SELECT * FROM operation_logs 
-    WHERE order_id = ? 
+    SELECT * FROM operation_logs
+    WHERE order_id = ?
     ORDER BY created_at DESC
   `).all(id);
 
@@ -519,11 +724,24 @@ ordersRouter.get('/:id/logs', (c) => {
 });
 
 ordersRouter.get('/:id/attachments', (c) => {
+  const user = getUserFromContext(c);
   const id = parseInt(c.req.param('id'));
+
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as any;
+  if (!order) {
+    return c.json({ success: false, message: '订单不存在' }, 404);
+  }
+
+  if (!canAccessOrder(user, order)) {
+    return c.json({ success: false, message: '权限不足' }, 403);
+  }
+
   const attachments = db.prepare(`
-    SELECT * FROM attachments 
-    WHERE order_id = ? 
-    ORDER BY created_at DESC
+    SELECT a.*, u.name as uploaded_by_name
+    FROM attachments a
+    LEFT JOIN users u ON a.uploaded_by = u.id
+    WHERE a.order_id = ?
+    ORDER BY a.created_at DESC
   `).all(id);
 
   return c.json({ success: true, data: attachments });

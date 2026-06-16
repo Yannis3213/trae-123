@@ -46,6 +46,13 @@ export interface Order {
   created_at: string;
   updated_at: string;
   closed_at?: string;
+  registrar_name?: string;
+  audit_supervisor_name?: string;
+  review_leader_name?: string;
+  dispatch_customer_service_name?: string;
+  service_supervisor_name?: string;
+  city_manager_name?: string;
+  queueName?: string;
 }
 
 export interface OperationLog {
@@ -68,6 +75,7 @@ export interface Attachment {
   file_type: string;
   file_size: number;
   uploaded_by: number;
+  uploaded_by_name?: string;
   created_at: string;
 }
 
@@ -75,6 +83,13 @@ export interface OrderSummary {
   categories: Record<string, { total: number; pending: number; processing: number; closed: number }>;
   overdue: number;
   exceptions: number;
+  myPendingCount: number;
+  queueName: string;
+  total: number;
+  processing: number;
+  reviewing: number;
+  pending: number;
+  closed: number;
 }
 
 function getToken(): string | null {
@@ -136,6 +151,7 @@ export async function getOrders(params: {
   keyword?: string;
   page?: number;
   pageSize?: number;
+  month_end?: number;
 } = {}) {
   const searchParams = new URLSearchParams();
   if (params.status) searchParams.set("status", params.status);
@@ -145,6 +161,7 @@ export async function getOrders(params: {
   if (params.keyword) searchParams.set("keyword", params.keyword);
   if (params.page) searchParams.set("page", String(params.page));
   if (params.pageSize) searchParams.set("pageSize", String(params.pageSize));
+  if (params.month_end !== undefined) searchParams.set("month_end", String(params.month_end));
 
   return apiRequest<Order[]>(`/orders?${searchParams.toString()}`);
 }
@@ -207,6 +224,18 @@ export async function monthEndBatch(orderIds: number[], action: string, reason?:
   });
 }
 
+export async function monthEndBatchClose(orderIds: number[]) {
+  return monthEndBatch(orderIds, "batch_close", "月底集中处理批量关闭");
+}
+
+export async function markOverdue(id: number) {
+  return monthEndBatch([id], "batch_mark_overdue", "手动标记逾期");
+}
+
+export function getQueueName(role: Role): string {
+  return roleQueueNames[role] || "订单队列";
+}
+
 export const roleLabels: Record<Role, string> = {
   registrar: "家政登记员",
   audit_supervisor: "家政审核主管",
@@ -254,4 +283,22 @@ export const exceptionColors: Record<ExceptionType, string> = {
   timeout: "#ff4d4f",
   returned_correction: "#eb2f96",
   status_conflict: "#722ed1",
+};
+
+export const roleQueueNames: Record<Role, string> = {
+  registrar: "我的登记队列",
+  audit_supervisor: "审核办理队列",
+  review_leader: "复核归档队列",
+  dispatch_customer_service: "派单客服队列",
+  service_supervisor: "服务督导队列",
+  city_manager: "城市经理队列",
+};
+
+export const roleDescriptions: Record<Role, string> = {
+  registrar: "负责发起订单、补正被退回的订单资料",
+  audit_supervisor: "负责审核登记员提交的订单，办理通过或退回",
+  review_leader: "负责复核已办理的订单，归档或退回补正",
+  dispatch_customer_service: "负责派发订单、跟进待派发和处理中的订单",
+  service_supervisor: "负责监督服务执行中的订单，上报异常",
+  city_manager: "负责统筹城市内所有订单，月底集中处理",
 };

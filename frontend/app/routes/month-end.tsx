@@ -1,55 +1,42 @@
 import { useEffect, useState } from "react";
-import { useOutletContext, useNavigate } from "@remix-run/react";
+import { useNavigate, useOutletContext } from "@remix-run/react";
 import {
   getOrders,
-  monthEndBatch,
+  getOrderSummary,
+  monthEndBatchClose,
+  markOverdue,
   statusLabels,
   categoryLabels,
   exceptionLabels,
   roleLabels,
+  getQueueName,
 } from "~/api";
-import type { Order, UserInfo } from "~/api";
-import type { OrderStatus, OrderCategory, ExceptionType } from "~/types";
+import type { Order, OrderSummary, UserInfo } from "~/api";
 
 export default function MonthEnd() {
   const navigate = useNavigate();
   const { user } = useOutletContext<{ user: UserInfo; setUser: (u: UserInfo) => void }>();
   const [orders, setOrders] = useState<Order[]>([]);
+  const [summary, setSummary] = useState<OrderSummary | null>(null);
+  const [loading, setLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [pageSize] = useState(20);
   const [message, setMessage] = useState<{ type: "success" | "error" | "warning"; text: string } | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  const [statusFilter, setStatusFilter] = useState<string>("processing");
-  const [isOverdueFilter, setIsOverdueFilter] = useState<string>("");
-  const [exceptionFilter, setExceptionFilter] = useState<string>("");
-  const [batchReason, setBatchReason] = useState("月底集中清理");
-  const [showBatchModal, setShowBatchModal] = useState(false);
-  const [batchAction, setBatchAction] = useState<string>("batch_close");
-  const [batchLoading, setBatchLoading] = useState(false);
-
-  const canBatch = user.role === "review_leader" || user.role === "city_manager";
+  const queueName = getQueueName(user.role);
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      const params: any = {
-        page,
-        pageSize,
-        status: statusFilter,
-      };
-      if (isOverdueFilter) params.isOverdue = isOverdueFilter === "true";
-      if (exceptionFilter) params.exceptionType = exceptionFilter;
-
-      const res = await getOrders(params);
-      if (res.success) {
-        setOrders(res.data || []);
-        setTotal(res.total || 0);
-      }
+      const [ordersRes, summaryRes] = await Promise.all([
+        getOrders({ status: statusFilter === "all" ? undefined : statusFilter, month_end: 1 }),
+        getOrderSummary(),
+      ]);
+      if (ordersRes.success) setOrders((ordersRes.data as Order[]) || []);
+      if (summaryRes.success && summaryRes.data) setSummary(summaryRes.data);
     } catch (e) {
-      console.error(e);
+      setMessage({ type: "error", text: "加载失败" });
     } finally {
       setLoading(false);
     }
@@ -57,81 +44,74 @@ export default function MonthEnd() {
 
   useEffect(() => {
     fetchData();
-  }, [page, statusFilter, isOverdueFilter, exceptionFilter]);
-
-  useEffect(() => {
-    setSelectedIds([]);
-  }, [statusFilter, isOverdueFilter, exceptionFilter]);
+  }, [statusFilter, refreshKey]);
 
   const showMsg = (type: "success" | "error" | "warning", text: string) => {
     setMessage({ type, text });
-    setTimeout(() => setMessage(null), 4000);
+    setTimeout(() => setMessage(null), 5000);
   };
 
-  const handleSelectAll = (checked: boolean) => {
-    if (checked) {
-      setSelectedIds(orders.map((o) => o.id));
-    } else {
+  const handleToggleSelect = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedIds.length === filterSelected.length) {
       setSelectedIds([]);
-    }
-  };
-
-  const handleSelectOne = (id: number, checked: boolean) => {
-    if (checked) {
-      setSelectedIds([...selectedIds, id]);
     } else {
-      setSelectedIds(selectedIds.filter((i) => i !== id));
+      setSelectedIds(filterSelected.map((o) => o.id));
     }
   };
 
-  const selectedOrders = orders.filter((o) => selectedIds.includes(o.id));
-  const overdueCount = selectedOrders.filter((o) => o.is_overdue === 1).length;
+  const filterSelected = orders.filter((o) => o.status === "processing" || o.status === "reviewing");
+  const selectedHasOverdue = selectedIds.some((id) => orders.find((o) => o.id === id)?.is_overdue === 1);
+  const selectedOverdueOrders = orders.filter((o) => selectedIds.includes(o.id) && o.is_overdue === 1);
 
-  const openBatchModal = (action: string) => {
-    if (selectedIds.length === 0) {
-      showMsg("warning", "请先选择要处理的订单");
-      return;
-    }
-    setBatchAction(action);
-    setShowBatchModal(true);
-  };
+  const canBatchClose =
+    (user.role === "review_leader" || user.role === "city_manager") &&
+    selectedIds.length > 0 &&
+    !selectedHasOverdue;
 
-  const handleBatchSubmit = async () => {
-    if (selectedIds.length === 0) return;
-
-    if (batchAction === "batch_close" && overdueCount > 0) {
-      showMsg(
-        "error",
-        `选中的订单中有 ${overdueCount} 个逾期订单，逾期单据不能整批放行，请逐个处理`
-      );
-      return;
-    }
-
-    setBatchLoading(true);
+  const handleBatchClose = async () => {
+    if (!canBatchClose) return;
     try {
-      const res = await monthEndBatch(selectedIds, batchAction, batchReason);
+      const res = await monthEndBatchClose(selectedIds);
       if (res.success) {
-        showMsg("success", res.message || "批量处理成功");
-        setShowBatchModal(false);
-        setSelectedIds([]);
-        fetchData();
-      } else {
-        showMsg("error", res.message || "批量处理失败");
-        if (res.data && (res.data as any).overdueCount) {
-          showMsg(
-            "error",
-            `存在 ${(res.data as any).overdueCount} 个逾期订单，不能整批放行`
-          );
+        showMsg(
+          "success",
+          `批量关闭成功：成功 ${res.data?.success_count || 0} 条，失败 ${res.data?.failed_count || 0} 条`,
+        );
+        if (res.data?.failed_ids && res.data.failed_ids.length > 0) {
+          console.warn("批量关闭失败订单ID:", res.data.failed_ids);
+          console.warn("失败详情:", res.data.fail_details);
         }
+        setSelectedIds([]);
+        setRefreshKey((k) => k + 1);
+      } else {
+        showMsg("error", res.message || "批量操作失败");
       }
     } catch (e) {
       showMsg("error", "网络错误");
-    } finally {
-      setBatchLoading(false);
     }
   };
 
-  const getStatusTagClass = (status: OrderStatus) => {
+  const handleMarkOverdue = async (id: number) => {
+    try {
+      const res = await markOverdue(id);
+      if (res.success) {
+        showMsg("success", res.message || "已标记逾期");
+        setRefreshKey((k) => k + 1);
+      } else {
+        showMsg("error", res.message || "操作失败");
+      }
+    } catch (e) {
+      showMsg("error", "网络错误");
+    }
+  };
+
+  const getStatusTagClass = (status: string) => {
     switch (status) {
       case "pending_dispatch":
         return "tag tag-yellow";
@@ -148,30 +128,46 @@ export default function MonthEnd() {
     }
   };
 
-  const getExceptionTagClass = (type: ExceptionType) => {
-    switch (type) {
-      case "none":
-        return "tag tag-green";
-      case "material_shortage":
-        return "tag tag-yellow";
-      case "timeout":
-        return "tag tag-red";
-      case "returned_correction":
-        return "tag tag-magenta";
-      case "status_conflict":
-        return "tag tag-purple";
+  const getResponsiblePerson = (order: Order) => {
+    switch (user.role) {
+      case "registrar":
+        return order.registrar_name || "我";
+      case "audit_supervisor":
+        return order.audit_supervisor_name || order.dispatch_customer_service_name || "待分配";
+      case "review_leader":
+        return order.review_leader_name || order.service_supervisor_name || "待分配";
+      case "dispatch_customer_service":
+        return order.dispatch_customer_service_name || order.service_supervisor_name || "待处理";
+      case "service_supervisor":
+        return order.service_supervisor_name || order.dispatch_customer_service_name || "待处理";
+      case "city_manager":
+        return order.city_manager_name || (order.city + " 团队");
       default:
-        return "tag tag-blue";
+        return order.registrar_name || "-";
     }
   };
 
-  const totalPages = Math.ceil(total / pageSize);
-  const allSelected = orders.length > 0 && selectedIds.length === orders.length;
-  const someSelected = selectedIds.length > 0 && selectedIds.length < orders.length;
-
   return (
     <div>
-      <h1 className="page-title">月底集中处理</h1>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+        <div>
+          <h1 className="page-title" style={{ marginBottom: 4 }}>
+            📅 月底集中处理 - {queueName}
+          </h1>
+          <div style={{ color: "#999", fontSize: 12 }}>
+            当前角色：<strong style={{ color: "#1890ff" }}>{roleLabels[user.role]}</strong>
+            ，仅可查看和处理 {queueName} 内订单。逾期订单不能整批放行，需单独处理。
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-default btn-sm" onClick={() => setRefreshKey((k) => k + 1)}>
+            🔄 刷新
+          </button>
+          <button className="btn btn-default btn-sm" onClick={() => navigate("/")}>
+            📋 返回首页
+          </button>
+        </div>
+      </div>
 
       {message && (
         <div className={`alert alert-${message.type}`} style={{ marginBottom: 16 }}>
@@ -179,289 +175,278 @@ export default function MonthEnd() {
         </div>
       )}
 
-      {!canBatch && (
-        <div className="alert alert-warning" style={{ marginBottom: 16 }}>
-          ⚠️ 当前角色（{roleLabels[user.role]}）无月底批量处理权限，仅可查看
+      {summary && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, marginBottom: 20 }}>
+          <div className="summary-card">
+            <div className="summary-title">📊 队列订单总数</div>
+            <div className="summary-value">{summary.total}</div>
+            <div className="summary-sub">本角色可见全部订单</div>
+          </div>
+          <div className="summary-card" onClick={() => setStatusFilter("processing")} style={{ cursor: "pointer" }}>
+            <div className="summary-title">⏳ 处理中</div>
+            <div className="summary-value" style={{ color: "#1890ff" }}>
+              {summary.processing}
+            </div>
+            <div className="summary-sub">点击筛选查看</div>
+          </div>
+          <div className="summary-card" onClick={() => setStatusFilter("reviewing")} style={{ cursor: "pointer" }}>
+            <div className="summary-title">📝 复核中</div>
+            <div className="summary-value" style={{ color: "#722ed1" }}>
+              {summary.reviewing}
+            </div>
+            <div className="summary-sub">点击筛选查看</div>
+          </div>
+          <div className="summary-card">
+            <div className="summary-title">⚠️ 已逾期</div>
+            <div className="summary-value" style={{ color: "#ff4d4f" }}>
+              {summary.overdue}
+            </div>
+            <div className="summary-sub">不能整批放行</div>
+          </div>
+        </div>
+      )}
+
+      {summary && summary.myPendingCount > 0 && (
+        <div className="alert alert-info" style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            🎯 <strong>待我处理：{summary.myPendingCount} 单</strong>，请优先处理以确保月底关账顺利完成。
+          </div>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              if (user.role === "registrar") setStatusFilter("returned_for_correction");
+              else if (user.role === "audit_supervisor") setStatusFilter("pending_dispatch");
+              else if (user.role === "review_leader") setStatusFilter("reviewing");
+              else if (user.role === "dispatch_customer_service") setStatusFilter("pending_dispatch");
+              else setStatusFilter("processing");
+            }}
+          >
+            快速筛选
+          </button>
+        </div>
+      )}
+
+      {selectedHasOverdue && (
+        <div className="alert alert-error" style={{ marginBottom: 16 }}>
+          ⚠️ 已选择包含逾期订单 <strong>{selectedOverdueOrders.map((o) => o.order_no).join("、")}</strong>
+          ，月底批量关闭不允许放行逾期订单，请先单独处理。
         </div>
       )}
 
       <div className="card" style={{ padding: 16, marginBottom: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-            <div className="filter-group">
-              <span className="filter-label">状态</span>
-              <select
-                className="filter-select"
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">全部状态</option>
-                <option value="pending_dispatch">待派发</option>
-                <option value="processing">处理中</option>
-                <option value="returned_for_correction">退回补正</option>
-                <option value="closed">已关闭</option>
-              </select>
-            </div>
-            <div className="filter-group">
-              <span className="filter-label">逾期</span>
-              <select
-                className="filter-select"
-                value={isOverdueFilter}
-                onChange={(e) => {
-                  setIsOverdueFilter(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">全部</option>
-                <option value="true">仅逾期</option>
-                <option value="false">非逾期</option>
-              </select>
-            </div>
-            <div className="filter-group">
-              <span className="filter-label">异常</span>
-              <select
-                className="filter-select"
-                value={exceptionFilter}
-                onChange={(e) => {
-                  setExceptionFilter(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">全部异常</option>
-                <option value="none">正常</option>
-                <option value="material_shortage">缺料</option>
-                <option value="timeout">超时</option>
-                <option value="returned_correction">退回补正</option>
-                <option value="status_conflict">状态冲突</option>
-              </select>
-            </div>
-          </div>
-
-          {canBatch && (
-            <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ color: "#666", marginRight: 4 }}>状态筛选：</span>
+            {[
+              { value: "all", label: "全部" },
+              { value: "pending_dispatch", label: "待派发" },
+              { value: "processing", label: "处理中" },
+              { value: "returned_for_correction", label: "退回补正" },
+              { value: "reviewing", label: "复核中" },
+              { value: "closed", label: "已关闭" },
+            ].map((f) => (
               <button
-                className="btn btn-danger"
-                onClick={() => openBatchModal("batch_mark_overdue")}
-                disabled={selectedIds.length === 0}
+                key={f.value}
+                className={statusFilter === f.value ? "btn btn-primary btn-sm" : "btn btn-default btn-sm"}
+                onClick={() => setStatusFilter(f.value)}
               >
-                批量标记逾期
+                {f.label}
               </button>
+            ))}
+            {(user.role === "registrar") && (
               <button
-                className="btn btn-success"
-                onClick={() => openBatchModal("batch_close")}
-                disabled={selectedIds.length === 0}
-                style={{
-                  opacity: selectedIds.length === 0 ? 0.5 : 1,
-                }}
+                className={statusFilter === "returned_for_correction" ? "btn btn-danger btn-sm" : "btn btn-default btn-sm"}
+                onClick={() => setStatusFilter("returned_for_correction")}
+                style={{ marginLeft: 8 }}
               >
-                批量关闭归档
+                🔴 我的待补正
               </button>
-            </div>
-          )}
-        </div>
-
-        {selectedIds.length > 0 && (
-          <div
-            style={{
-              marginTop: 12,
-              padding: "10px 12px",
-              background: "#e6f7ff",
-              borderRadius: 4,
-              fontSize: 13,
-              color: "#1890ff",
-            }}
-          >
-            已选择 <strong>{selectedIds.length}</strong> 个订单
-            {overdueCount > 0 && (
-              <span style={{ marginLeft: 16, color: "#ff4d4f" }}>
-                （其中含 {overdueCount} 个逾期订单，不可整批放行）
-              </span>
+            )}
+            {user.role === "audit_supervisor" && (
+              <button
+                className={statusFilter === "pending_dispatch" ? "btn btn-warning btn-sm" : "btn btn-default btn-sm"}
+                onClick={() => setStatusFilter("pending_dispatch")}
+                style={{ marginLeft: 8 }}
+              >
+                🟡 我的待审核
+              </button>
+            )}
+            {user.role === "review_leader" && (
+              <button
+                className={statusFilter === "reviewing" ? "btn btn-purple btn-sm" : "btn btn-default btn-sm"}
+                onClick={() => setStatusFilter("reviewing")}
+                style={{ marginLeft: 8 }}
+              >
+                🟣 我的待复核
+              </button>
+            )}
+            {user.role === "dispatch_customer_service" && (
+              <button
+                className={statusFilter === "pending_dispatch" ? "btn btn-warning btn-sm" : "btn btn-default btn-sm"}
+                onClick={() => setStatusFilter("pending_dispatch")}
+                style={{ marginLeft: 8 }}
+              >
+                🚚 待派单
+              </button>
             )}
           </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            {selectedIds.length > 0 && (
+              <span style={{ color: "#666", fontSize: 13 }}>
+                已选 <strong style={{ color: "#1890ff" }}>{selectedIds.length}</strong> 条
+                {selectedHasOverdue && (
+                  <span style={{ color: "#ff4d4f", marginLeft: 8 }}>
+                    （含逾期 {selectedOverdueOrders.length} 条，不能批量关闭）
+                  </span>
+                )}
+              </span>
+            )}
+            {(user.role === "review_leader" || user.role === "city_manager") && (
+              <>
+                <button className="btn btn-default btn-sm" onClick={() => setSelectedIds([])}>
+                  清空选择
+                </button>
+                <button
+                  className={canBatchClose ? "btn btn-success btn-sm" : "btn btn-disabled btn-sm"}
+                  onClick={handleBatchClose}
+                  disabled={!canBatchClose}
+                >
+                  📦 批量关闭归档
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        {loading ? (
+          <div style={{ padding: 40, textAlign: "center" }}>加载中...</div>
+        ) : orders.length === 0 ? (
+          <div style={{ padding: 40, textAlign: "center", color: "#999" }}>
+            暂无数据（当前角色：{roleLabels[user.role]} - {queueName}）
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                {(user.role === "review_leader" || user.role === "city_manager") && (
+                  <th style={{ width: 40 }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.length === filterSelected.length && filterSelected.length > 0}
+                      onChange={handleToggleSelectAll}
+                    />
+                  </th>
+                )}
+                <th>订单编号</th>
+                <th>标题</th>
+                <th>分类</th>
+                <th>客户</th>
+                <th>城市</th>
+                <th>状态</th>
+                <th>异常</th>
+                <th>责任人</th>
+                <th>预约时间</th>
+                <th>创建时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((order) => {
+                const isOverdue = order.is_overdue === 1;
+                const canSelect = order.status === "processing" || order.status === "reviewing";
+                return (
+                  <tr key={order.id} style={isOverdue ? { background: "#fff2f0" } : undefined}>
+                    {(user.role === "review_leader" || user.role === "city_manager") && (
+                      <td>
+                        {canSelect ? (
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(order.id)}
+                            onChange={() => handleToggleSelect(order.id)}
+                          />
+                        ) : (
+                          <span style={{ color: "#ccc", fontSize: 11 }}>-</span>
+                        )}
+                      </td>
+                    )}
+                    <td>
+                      <a
+                        href="#"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(`/orders/${order.id}`);
+                        }}
+                        style={{ color: "#1890ff" }}
+                      >
+                        {order.order_no}
+                      </a>
+                      {isOverdue && (
+                        <span
+                          style={{
+                            display: "block",
+                            fontSize: 10,
+                            color: "#ff4d4f",
+                            marginTop: 2,
+                          }}
+                        >
+                          ⚠️ 已逾期
+                        </span>
+                      )}
+                    </td>
+                    <td>{order.title}</td>
+                    <td>{categoryLabels[order.category]}</td>
+                    <td>
+                      {order.customer_name}
+                      <div style={{ fontSize: 11, color: "#999" }}>{order.customer_phone}</div>
+                    </td>
+                    <td>{order.city}</td>
+                    <td>
+                      <span className={getStatusTagClass(order.status)}>
+                        {statusLabels[order.status]}
+                      </span>
+                    </td>
+                    <td>
+                      {order.exception_type !== "none" ? (
+                        <span className="tag tag-red">{exceptionLabels[order.exception_type]}</span>
+                      ) : (
+                        <span className="tag tag-green">正常</span>
+                      )}
+                    </td>
+                    <td>
+                      <div style={{ fontSize: 12 }}>{getResponsiblePerson(order)}</div>
+                      {order.queueName && (
+                        <div style={{ fontSize: 10, color: "#999", marginTop: 2 }}>{order.queueName}</div>
+                      )}
+                    </td>
+                    <td>{order.appointment_time}</td>
+                    <td>{order.created_at}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        <button
+                          className="btn btn-link btn-sm"
+                          onClick={() => navigate(`/orders/${order.id}`)}
+                        >
+                          查看
+                        </button>
+                        {isOverdue && user.role === "service_supervisor" && (
+                          <button
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleMarkOverdue(order.id)}
+                          >
+                            标记逾期
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
-
-      <div className="card" style={{ overflow: "hidden" }}>
-        <table className="table">
-          <thead>
-            <tr>
-              <th style={{ width: 40 }}>
-                {canBatch && (
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    ref={(el) => {
-                      if (el) el.indeterminate = someSelected;
-                    }}
-                    onChange={(e) => handleSelectAll(e.target.checked)}
-                  />
-                )}
-              </th>
-              <th>订单号</th>
-              <th>标题</th>
-              <th>分类</th>
-              <th>客户</th>
-              <th>状态</th>
-              <th>异常</th>
-              <th>逾期</th>
-              <th>预约时间</th>
-              <th>金额</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={11} style={{ textAlign: "center", padding: 40, color: "#999" }}>
-                  加载中...
-                </td>
-              </tr>
-            ) : orders.length === 0 ? (
-              <tr>
-                <td colSpan={11} style={{ textAlign: "center", padding: 40, color: "#999" }}>
-                  暂无数据
-                </td>
-              </tr>
-            ) : (
-              orders.map((order) => (
-                <tr key={order.id}>
-                  <td>
-                    {canBatch && (
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(order.id)}
-                        onChange={(e) => handleSelectOne(order.id, e.target.checked)}
-                      />
-                    )}
-                  </td>
-                  <td style={{ color: "#1890ff", cursor: "pointer" }} onClick={() => navigate(`/orders/${order.id}`)}>
-                    {order.order_no}
-                  </td>
-                  <td>{order.title}</td>
-                  <td>{categoryLabels[order.category]}</td>
-                  <td>{order.customer_name}</td>
-                  <td>
-                    <span className={getStatusTagClass(order.status)}>
-                      {statusLabels[order.status]}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={getExceptionTagClass(order.exception_type)}>
-                      {exceptionLabels[order.exception_type]}
-                    </span>
-                  </td>
-                  <td>
-                    {order.is_overdue ? (
-                      <span className="tag tag-red">是</span>
-                    ) : (
-                      <span className="tag tag-green">否</span>
-                    )}
-                  </td>
-                  <td style={{ fontSize: 12, color: "#666" }}>{order.appointment_time}</td>
-                  <td>¥{order.amount.toFixed(2)}</td>
-                  <td>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => navigate(`/orders/${order.id}`)}
-                    >
-                      详情
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-
-        <div className="pagination" style={{ padding: "12px 16px" }}>
-          <span className="page-info">共 {total} 条</span>
-          <button disabled={page === 1} onClick={() => setPage(page - 1)}>
-            上一页
-          </button>
-          <span className="page-info">
-            {page} / {totalPages || 1}
-          </span>
-          <button disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
-            下一页
-          </button>
-        </div>
-      </div>
-
-      {showBatchModal && (
-        <div className="modal-overlay" onClick={() => !batchLoading && setShowBatchModal(false)}>
-          <div
-            className="modal"
-            style={{ width: 480 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <span>
-                {batchAction === "batch_close" ? "批量关闭归档" : "批量标记逾期"}
-              </span>
-              <button
-                className="modal-close"
-                onClick={() => setShowBatchModal(false)}
-                disabled={batchLoading}
-              >
-                ×
-              </button>
-            </div>
-            <div className="modal-body">
-              <div style={{ marginBottom: 16 }}>
-                确定要对选中的 <strong>{selectedIds.length}</strong> 个订单执行
-                {batchAction === "batch_close" ? "批量关闭归档" : "批量标记逾期"}操作吗？
-              </div>
-
-              {batchAction === "batch_close" && overdueCount > 0 && (
-                <div className="alert alert-error" style={{ marginBottom: 16 }}>
-                  ❌ 选中订单中包含 <strong>{overdueCount}</strong> 个逾期订单
-                  <br />
-                  根据规则，<strong>逾期单据不能整批放行</strong>，请先逐个处理逾期订单后再批量操作。
-                </div>
-              )}
-
-              {batchAction === "batch_close" && overdueCount === 0 && (
-                <div className="alert alert-success" style={{ marginBottom: 16 }}>
-                  ✅ 所选订单均无逾期，可正常批量关闭归档
-                </div>
-              )}
-
-              <div className="form-item">
-                <label className="form-label">处理原因/备注</label>
-                <textarea
-                  className="form-textarea"
-                  value={batchReason}
-                  onChange={(e) => setBatchReason(e.target.value)}
-                  placeholder="请输入处理原因，操作将留痕记录"
-                />
-              </div>
-
-              <div style={{ fontSize: 12, color: "#999" }}>
-                提示：所有批量操作均会记录操作人、操作时间和处理原因，操作记录可反推责任。
-              </div>
-            </div>
-            <div className="modal-footer">
-              <button
-                className="btn btn-default"
-                onClick={() => setShowBatchModal(false)}
-                disabled={batchLoading}
-              >
-                取消
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={handleBatchSubmit}
-                disabled={batchLoading || (batchAction === "batch_close" && overdueCount > 0)}
-              >
-                {batchLoading ? "处理中..." : "确认提交"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
