@@ -97,6 +97,17 @@ const BatchImportPage: Component = () => {
     }
   };
 
+  const failureCategoryStyle = (category: string) => {
+    const map: Record<string, string> = {
+      "缺材料": "bg-red-100 text-red-700 border-red-200",
+      "逾期": "bg-yellow-100 text-yellow-700 border-yellow-200",
+      "退回": "bg-purple-100 text-purple-700 border-purple-200",
+      "并发冲突": "bg-orange-100 text-orange-700 border-orange-200",
+      "系统异常": "bg-gray-100 text-gray-700 border-gray-200",
+    };
+    return map[category] || "bg-gray-100 text-gray-600";
+  };
+
   if (!user()) {
     return (
       <Layout>
@@ -227,19 +238,31 @@ const BatchImportPage: Component = () => {
                 {result().failed_items?.length > 0 && (
                   <div class="pt-3 border-t">
                     <div class="text-sm font-medium text-red-600 mb-2">
-                      失败样例（缺材料/逾期/退回/并发冲突等）
+                      失败明细（{result().failed_items.length} 条）
+                      <span class="text-xs text-gray-500 ml-2">
+                        缺材料 / 逾期 / 退回 / 并发冲突
+                      </span>
                     </div>
-                    <div class="space-y-2 max-h-48 overflow-y-auto">
+                    <div class="space-y-2 max-h-64 overflow-y-auto">
                       {result().failed_items.map((item: any, idx: number) => (
                         <div
                           key={idx}
                           class="p-2 bg-red-50 text-xs rounded border border-red-100"
                         >
-                          <div class="font-medium text-red-700">
-                            第 {item.row} 行 · {item.order_no || "无单号"} ·{" "}
-                            {item.student_name}
+                          <div class="flex items-center justify-between">
+                            <div class="font-medium text-red-700">
+                              第 {item.row} 行 · {item.order_no || "无单号"}
+                            </div>
+                            {item.category && (
+                              <span
+                                class={`px-1.5 py-0.5 text-xs rounded border ${failureCategoryStyle(item.category)}`}
+                              >
+                                {item.category}
+                              </span>
+                            )}
                           </div>
-                          <div class="text-red-600 mt-1">原因：{item.reason}</div>
+                          <div class="text-gray-700 mt-1">{item.student_name}</div>
+                          <div class="text-red-600 mt-1">{item.reason}</div>
                         </div>
                       ))}
                     </div>

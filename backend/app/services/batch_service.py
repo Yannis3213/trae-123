@@ -69,14 +69,15 @@ def import_batch_from_rows(
         existing = db.query(DispatchOrder).filter(DispatchOrder.order_no == order_no).first()
         if existing:
             if existing.status == STATUS_ABNORMAL_RETURN:
-                duplicate_count += 1
-                duplicate_items.append({
+                failed_count += 1
+                failed_items.append({
                     "row": row_num,
                     "order_no": order_no,
                     "student_name": row.get("student_name", ""),
+                    "category": "退回",
                     "reason": f"退回：派遣单 {order_no} 当前为异常回传状态（{existing.abnormal_reason or '无原因'}），需补正后再重新导入",
                 })
-                record.status = "duplicate"
+                record.status = "failed"
                 record.error_message = f"退回：派遣单当前为异常回传状态，{existing.abnormal_reason or '无原因'}"
                 record.order_no = order_no
                 db.add(record)
@@ -84,14 +85,15 @@ def import_batch_from_rows(
 
             expected_ver = row.get("_expected_version")
             if expected_ver is not None and existing.version != int(expected_ver):
-                duplicate_count += 1
-                duplicate_items.append({
+                failed_count += 1
+                failed_items.append({
                     "row": row_num,
                     "order_no": order_no,
                     "student_name": row.get("student_name", ""),
+                    "category": "并发冲突",
                     "reason": f"并发冲突：派遣单 {order_no} 已被其他用户更新，当前版本 v{existing.version}，您操作的是 v{expected_ver}，请刷新后重试",
                 })
-                record.status = "duplicate"
+                record.status = "failed"
                 record.error_message = f"并发冲突：当前版本 v{existing.version}，您操作的是 v{expected_ver}"
                 record.order_no = order_no
                 db.add(record)
@@ -119,14 +121,21 @@ def import_batch_from_rows(
         errors = validate_row(row)
         if errors:
             failed_count += 1
+            error_str = "；".join(errors)
+            category = "缺材料"
+            if "逾期" in error_str and "缺材料" not in error_str:
+                category = "逾期"
+            elif "逾期" in error_str and "缺材料" in error_str:
+                category = "缺材料"
             failed_items.append({
                 "row": row_num,
                 "order_no": order_no,
                 "student_name": row.get("student_name", ""),
-                "reason": "；".join(errors),
+                "category": category,
+                "reason": error_str,
             })
             record.status = "failed"
-            record.error_message = "；".join(errors)
+            record.error_message = error_str
             record.order_no = order_no
             db.add(record)
             continue
@@ -165,6 +174,7 @@ def import_batch_from_rows(
                 "row": row_num,
                 "order_no": order_no,
                 "student_name": row.get("student_name", ""),
+                "category": "系统异常",
                 "reason": f"导入异常：{str(e)}",
             })
             record.status = "failed"

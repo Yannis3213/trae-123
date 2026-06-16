@@ -1,6 +1,6 @@
 from datetime import datetime
 from sqlalchemy.orm import Session, joinedload
-from litestar.exceptions import NotAuthorizedException, PermissionDeniedException
+from litestar.exceptions import NotAuthorizedException, PermissionDeniedException, HTTPException
 
 from app.models import DispatchOrder, AuditLog, User
 from app.schemas import DispatchOrderCreate, DispatchOrderUpdate, StatusUpdateRequest
@@ -247,8 +247,9 @@ def process_status_action(
         return None
 
     if expected_version is not None and dispatch.version != expected_version:
-        raise PermissionDeniedException(
-            f"并发冲突：派遣单已被其他用户更新，当前版本 v{dispatch.version}，您操作的是 v{expected_version}，请刷新后重试"
+        raise HTTPException(
+            status_code=409,
+            detail=f"并发冲突：派遣单已被其他用户更新，当前版本 v{dispatch.version}，您操作的是 v{expected_version}，请刷新后重试"
         )
 
     check_role_permission(user, action_data.action, dispatch)
