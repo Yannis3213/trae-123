@@ -34,6 +34,12 @@ export const Timeline: Component<{ items: ProcessingRecord[] }> = (props) => {
                   {item.status_before} → {item.status_after}
                 </div>
               )}
+              {item.description && (
+                <div class="mt-2 p-2 bg-gray-50 rounded text-sm text-gray-700">
+                  <span class="text-gray-500 text-xs">描述：</span>
+                  {item.description}
+                </div>
+              )}
               {item.remark && (
                 <div class="mt-2 p-2 bg-gray-50 rounded text-sm text-gray-700">
                   {item.remark}

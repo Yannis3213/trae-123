@@ -271,6 +271,7 @@ async def get_event(request: Request):
                 "status_after": rec.status_after,
                 "evidence": rec.evidence,
                 "remark": rec.remark,
+                "description": rec.description,
                 "created_at": rec.created_at,
                 "operator_name": r["op_name"],
                 "event_no": r["event_no"],
@@ -792,8 +793,8 @@ async def visit_event(request: Request):
         conn.execute(
             """
             INSERT INTO processing_records
-            (event_id, action, operator, operator_role, status_before, status_after, evidence, remark)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (event_id, action, operator, operator_role, status_before, status_after, evidence, remark, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 event_id,
@@ -804,6 +805,7 @@ async def visit_event(request: Request):
                 "已回访",
                 visit_data.evidence or "完成患者回访和事件调查",
                 visit_data.remark,
+                visit_data.description,
             ),
         )
 
@@ -845,7 +847,7 @@ async def visit_event(request: Request):
                         event_id,
                         "回访处理",
                         f"回访完成，异常已处理：{exc['exception_type']}",
-                        f"回访证据：{visit_data.evidence}；处理意见：{visit_data.remark or '无'}",
+                        f"回访描述：{visit_data.description or '无'}；回访证据：{visit_data.evidence or '无'}；处理意见：{visit_data.remark or '无'}",
                         now,
                     ),
                 )
@@ -1339,13 +1341,18 @@ async def import_events(request: Request):
                             """,
                             (existing["id"],),
                         )
+                        conflict_description = (
+                            f"原始行：患者{patient_name}({patient_id})，"
+                            f"{department}，{event_type}/{event_level}，"
+                            f"{event_date}；描述：{description or '无'}"
+                        )
                         conn.execute(
                             """
                             INSERT INTO processing_records
-                            (event_id, action, operator, operator_role, evidence, remark)
-                            VALUES (?, ?, ?, ?, ?, ?)
+                            (event_id, action, operator, operator_role, evidence, remark, description)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
                             """,
-                            (existing["id"], "导入冲突", user.id, user.role, f"批量导入冲突检测，批次：{batch_no}", f"行{idx}: 事件单号{event_no}已存在"),
+                            (existing["id"], "导入冲突", user.id, user.role, f"批量导入冲突检测，批次：{batch_no}", f"行{idx}: 事件单号{event_no}已存在", conflict_description),
                         )
                         conn.execute(
                             """
@@ -1446,13 +1453,18 @@ async def import_events(request: Request):
                     (event_no,),
                 ).fetchone()
                 if existing_for_fail:
+                    fail_description = (
+                        f"原始行：患者{row.get('patient_name', '')}({row.get('patient_id', '')})，"
+                        f"{row.get('department', '')}，{row.get('event_type', '')}/{row.get('event_level', '')}，"
+                        f"{row.get('event_date', '')}；描述：{row.get('description', '') or '无'}"
+                    )
                     conn.execute(
                         """
                         INSERT INTO processing_records
-                        (event_id, action, operator, operator_role, evidence, remark)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        (event_id, action, operator, operator_role, evidence, remark, description)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (existing_for_fail["id"], "导入失败", user.id, user.role, f"批量导入失败，批次：{batch_no}", f"行{idx}: {str(e)}"),
+                        (existing_for_fail["id"], "导入失败", user.id, user.role, f"批量导入失败，批次：{batch_no}", f"行{idx}: {str(e)}", fail_description),
                     )
                     conn.execute(
                         """
@@ -1596,6 +1608,11 @@ async def retry_import(request: Request):
                     raise ValueError("必要信息缺失：patient_name, patient_id, department, event_type, event_level, event_date 均为必填")
 
                 now = get_current_datetime()
+                retry_description = (
+                    f"原始行：患者{patient_name}({patient_id})，"
+                    f"{department}，{event_type}/{event_level}，{event_date}；"
+                    f"描述：{description or '无'}；原失败原因：{original_error}"
+                )
                 cursor = conn.execute(
                     """
                     INSERT INTO medical_events
@@ -1624,10 +1641,10 @@ async def retry_import(request: Request):
                 conn.execute(
                     """
                     INSERT INTO processing_records
-                    (event_id, action, operator, operator_role, status_before, status_after, evidence, remark)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (event_id, action, operator, operator_role, status_before, status_after, evidence, remark, description)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (event_id, "导入重试", user.id, user.role, None, "待分派", f"重试导入批次：{import_rec.import_batch_no}", f"原失败原因: {original_error}; 患者{patient_name}({patient_id})"),
+                    (event_id, "导入重试", user.id, user.role, None, "待分派", f"重试导入批次：{import_rec.import_batch_no}", f"原失败原因: {original_error}; 患者{patient_name}({patient_id})", retry_description),
                 )
 
                 conn.execute(

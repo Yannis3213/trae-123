@@ -24,7 +24,7 @@ export const EventFlags: Component<{ event: EventItem }> = (props) => {
       {props.event.is_missing_material === 1 && (
         <span
           class="text-yellow-600 cursor-help"
-          title="缺少相关材料"
+          title="缺少材料：需补正相关记录"
         >
           ⚠️
         </span>
@@ -32,7 +32,7 @@ export const EventFlags: Component<{ event: EventItem }> = (props) => {
       {props.event.is_overdue === 1 && (
         <span
           class="text-red-600 cursor-help"
-          title="已逾期"
+          title="已逾期：超过处理时限"
         >
           ⏰
         </span>
@@ -40,7 +40,7 @@ export const EventFlags: Component<{ event: EventItem }> = (props) => {
       {props.event.conflict_flag === 1 && (
         <span
           class="text-orange-600 cursor-help"
-          title="存在冲突，请刷新"
+          title="导入冲突：事件单号重复，请查看详情"
         >
           🔄
         </span>

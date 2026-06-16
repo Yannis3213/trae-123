@@ -86,6 +86,7 @@ def init_db():
                 status_after TEXT,
                 evidence TEXT,
                 remark TEXT,
+                description TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (event_id) REFERENCES medical_events(id) ON DELETE CASCADE,
                 FOREIGN KEY (operator) REFERENCES users(id)

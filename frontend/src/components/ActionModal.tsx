@@ -59,7 +59,7 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
       reason: reason() || undefined,
       handler_id: handlerId() ? Number(handlerId()) : undefined,
     };
-    if (isSupplementAction()) {
+    if (isSupplementAction() || isVisitAction()) {
       data.description = description() || undefined;
     }
     props.onConfirm(data);

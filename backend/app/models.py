@@ -58,6 +58,7 @@ class ProcessingRecord:
     status_after: Optional[str]
     evidence: Optional[str]
     remark: Optional[str]
+    description: Optional[str]
     created_at: str
 
 
@@ -156,6 +157,7 @@ def row_to_processing_record(row) -> ProcessingRecord:
         status_after=row["status_after"],
         evidence=row["evidence"],
         remark=row["remark"],
+        description=row["description"] if "description" in row.keys() else None,
         created_at=row["created_at"],
     )
 

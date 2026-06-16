@@ -172,6 +172,14 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
                 <span>·</span>
                 <span>{visitRecord.created_at}</span>
               </div>
+              {visitRecord.description && (
+                <div>
+                  <div class="text-sm text-gray-500 mb-1">回访描述</div>
+                  <div class="text-sm text-gray-700 whitespace-pre-wrap">
+                    {visitRecord.description}
+                  </div>
+                </div>
+              )}
               {visitRecord.evidence && (
                 <div>
                   <div class="text-sm text-gray-500 mb-1">回访证据</div>

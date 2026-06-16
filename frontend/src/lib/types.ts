@@ -59,6 +59,7 @@ export interface ProcessingRecord {
   status_after: string | null;
   evidence: string | null;
   remark: string | null;
+  description: string | null;
   created_at: string;
   operator_name: string | null;
 }
