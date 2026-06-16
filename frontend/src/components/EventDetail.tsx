@@ -149,6 +149,50 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
         </div>
       </div>
 
+      {props.event.description && (
+        <div class="card">
+          <h3 class="text-lg font-semibold mb-2">事件描述</h3>
+          <p class="text-gray-700 whitespace-pre-wrap">{props.event.description}</p>
+        </div>
+      )}
+
+      {props.event.processing_records && (() => {
+        const visitRecord = [...props.event.processing_records]
+          .reverse()
+          .find((r) => r.action === '回访');
+        if (!visitRecord) return null;
+        return (
+          <div class="card border-l-4 border-l-primary-500">
+            <h3 class="text-lg font-semibold mb-3">回访信息</h3>
+            <div class="space-y-3">
+              <div class="flex items-center gap-2 text-sm text-gray-500">
+                <span>{visitRecord.operator_name || '-'}</span>
+                <span>·</span>
+                <span>{visitRecord.operator_role || '-'}</span>
+                <span>·</span>
+                <span>{visitRecord.created_at}</span>
+              </div>
+              {visitRecord.evidence && (
+                <div>
+                  <div class="text-sm text-gray-500 mb-1">回访证据</div>
+                  <div class="text-sm text-primary-700 font-medium">
+                    📎 {visitRecord.evidence}
+                  </div>
+                </div>
+              )}
+              {visitRecord.remark && (
+                <div>
+                  <div class="text-sm text-gray-500 mb-1">处理意见</div>
+                  <div class="text-sm text-gray-700 p-2 bg-gray-50 rounded">
+                    {visitRecord.remark}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {props.event.attachments && props.event.attachments.length > 0 && (
         <div class="card">
           <h3 class="text-lg font-semibold mb-3">附件列表</h3>

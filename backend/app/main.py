@@ -807,6 +807,49 @@ async def visit_event(request: Request):
             ),
         )
 
+        conn.execute(
+            """
+            INSERT INTO audit_notes
+            (event_id, note_type, content, author)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                "回访记录",
+                f"质控医生{user.name}完成回访。描述：{visit_data.description or '无'}；证据：{visit_data.evidence or '无'}；处理意见：{visit_data.remark or '无'}",
+                user.id,
+            ),
+        )
+
+        if visit_data.evidence:
+            conn.execute(
+                """
+                UPDATE exception_reasons
+                SET handled = 1, handled_at = ?
+                WHERE event_id = ? AND handled = 0
+                """,
+                (now, event_id),
+            )
+            exc_rows = conn.execute(
+                "SELECT exception_type FROM exception_reasons WHERE event_id = ? AND handled = 1 AND handled_at = ?",
+                (event_id, now),
+            ).fetchall()
+            for exc in exc_rows:
+                conn.execute(
+                    """
+                    INSERT INTO exception_reasons
+                    (event_id, exception_type, reason, detail, handled, handled_at)
+                    VALUES (?, ?, ?, ?, 1, ?)
+                    """,
+                    (
+                        event_id,
+                        "回访处理",
+                        f"回访完成，异常已处理：{exc['exception_type']}",
+                        f"回访证据：{visit_data.evidence}；处理意见：{visit_data.remark or '无'}",
+                        now,
+                    ),
+                )
+
         updated_row = conn.execute(
             "SELECT * FROM medical_events WHERE id = ?",
             (event_id,)
@@ -1318,7 +1361,7 @@ async def import_events(request: Request):
                             (event_id, exception_type, reason, detail)
                             VALUES (?, ?, ?, ?)
                             """,
-                            (existing["id"], "导入冲突", f"事件单号{event_no}已存在", f"批次{batch_no}，行{idx}，患者{patient_name}"),
+                            (existing["id"], "导入冲突", f"事件单号{event_no}已存在", f"批次{batch_no}，行{idx}，导入行原始数据：患者{patient_name}({patient_id})，{department}，{event_type}/{event_level}，{event_date}；描述：{description or '无'}"),
                         )
                         continue
                     elif import_type == "覆盖":
@@ -1425,7 +1468,7 @@ async def import_events(request: Request):
                         (event_id, exception_type, reason, detail)
                         VALUES (?, ?, ?, ?)
                         """,
-                        (existing_for_fail["id"], "导入失败", str(e), f"批次{batch_no}，行{idx}，患者{patient_name}"),
+                        (existing_for_fail["id"], "导入失败", str(e), f"批次{batch_no}，行{idx}，原始行：患者{patient_name}({patient_id})，{row.get('department', '')}，{row.get('event_type', '')}/{row.get('event_level', '')}，{row.get('event_date', '')}；描述：{row.get('description', '') or '无'}"),
                     )
 
         status = "成功" if fail_count == 0 else ("部分失败" if success_count > 0 else "失败")
@@ -1596,15 +1639,20 @@ async def retry_import(request: Request):
                     (event_id, "导入重试", f"批次{import_rec.import_batch_no}重试导入成功：患者{patient_name}({patient_id})，原失败原因: {original_error}", user.id),
                 )
 
-                exc_rows = conn.execute(
-                    "SELECT id FROM exception_reasons WHERE event_id = ? AND exception_type = '导入冲突'",
-                    (event_id,),
-                ).fetchall()
-                for exc in exc_rows:
-                    conn.execute(
-                        "UPDATE exception_reasons SET handled = 1, handled_at = ? WHERE id = ?",
-                        (now, exc["id"]),
-                    )
+                conn.execute(
+                    """
+                    INSERT INTO exception_reasons
+                    (event_id, exception_type, reason, detail, handled, handled_at)
+                    VALUES (?, ?, ?, ?, 1, ?)
+                    """,
+                    (
+                        event_id,
+                        "导入重试",
+                        f"原失败原因：{original_error}",
+                        f"批次{import_rec.import_batch_no}重试导入成功，原始行：患者{patient_name}({patient_id})，{department}，{event_type}/{event_level}，{event_date}；原描述：{description or '无'}",
+                        now,
+                    ),
+                )
 
                 success_count += 1
 
