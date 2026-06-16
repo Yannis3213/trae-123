@@ -119,10 +119,10 @@
           </div>
         </div>
 
-        <div class="card operation-card" v-if="order?.status !== 'returned'">
+        <div class="card operation-card" v-if="showOperationCard">
           <div class="tabs">
             <div 
-              v-for="tab in opTabs" 
+              v-for="tab in availableOpTabs" 
               :key="tab.key"
               :class="['tab', { active: activeOpTab === tab.key }]"
               @click="activeOpTab = tab.key"
@@ -130,7 +130,6 @@
               {{ tab.label }}
             </div>
           </div>
-
           <div class="tab-content">
             <div v-if="activeOpTab === 'picking'">
               <h4>拣货操作</h4>
@@ -168,6 +167,10 @@
               <div class="form-item">
                 <label>证据内容</label>
                 <textarea v-model="pickingForm.evidence_value" placeholder="请输入拣货凭证信息"></textarea>
+              </div>
+              <div class="form-item">
+                <label>异常原因（如有）</label>
+                <textarea v-model="pickingForm.exception_reason" placeholder="如有缺件、破损等异常，请在此说明"></textarea>
               </div>
               <div class="form-item">
                 <label>备注</label>
@@ -217,6 +220,10 @@
                 <textarea v-model="reviewForm.evidence_value" placeholder="请输入复核凭证信息"></textarea>
               </div>
               <div class="form-item">
+                <label>异常原因（如有）</label>
+                <textarea v-model="reviewForm.exception_reason" placeholder="如有数量差异、破损等异常，请在此说明"></textarea>
+              </div>
+              <div class="form-item">
                 <label>备注</label>
                 <textarea v-model="reviewForm.remark" placeholder="选填"></textarea>
               </div>
@@ -259,6 +266,10 @@
               <div class="form-item">
                 <label>证据内容</label>
                 <textarea v-model="handoverForm.evidence_value" placeholder="请输入交接凭证信息"></textarea>
+              </div>
+              <div class="form-item">
+                <label>异常原因（如有）</label>
+                <textarea v-model="handoverForm.exception_reason" placeholder="如有异常，请在此说明"></textarea>
               </div>
               <div class="form-item">
                 <label>备注</label>
@@ -368,6 +379,24 @@
             <label>退回原因</label>
             <textarea v-model="returnForm.return_reason" placeholder="请详细说明退回原因"></textarea>
           </div>
+          <div class="form-item">
+            <label>异常说明（可选）</label>
+            <textarea v-model="returnForm.exception_reason" placeholder="请说明异常情况，将写入异常原因字段"></textarea>
+          </div>
+          <div class="form-item">
+            <label>证据类型（可选）</label>
+            <select v-model="returnForm.evidence_type">
+              <option value="">无</option>
+              <option value="异常照片">异常照片</option>
+              <option value="质检报告">质检报告</option>
+              <option value="客户反馈">客户反馈</option>
+              <option value="其他">其他</option>
+            </select>
+          </div>
+          <div class="form-item" v-if="returnForm.evidence_type">
+            <label>证据内容</label>
+            <textarea v-model="returnForm.evidence_value" placeholder="请输入证据内容"></textarea>
+          </div>
         </div>
         <div class="modal-footer">
           <button class="btn" @click="showReturnModal = false">取消</button>
@@ -380,10 +409,28 @@
       <div class="modal-box">
         <div class="modal-header">重新提交</div>
         <div class="modal-body">
-          <p style="margin-bottom: 12px; color: #6b7280;">确认将此单据重新提交？</p>
+          <p style="margin-bottom: 12px; color: #6b7280;">确认将此单据重新提交？请填写补正说明。</p>
           <div class="form-item">
             <label>补正说明</label>
             <textarea v-model="resubmitForm.remark" placeholder="请说明补正情况"></textarea>
+          </div>
+          <div class="form-item">
+            <label>异常说明（可选）</label>
+            <textarea v-model="resubmitForm.exception_reason" placeholder="如有残留异常，请在此说明"></textarea>
+          </div>
+          <div class="form-item">
+            <label>证据类型（可选）</label>
+            <select v-model="resubmitForm.evidence_type">
+              <option value="">无</option>
+              <option value="补正凭证">补正凭证</option>
+              <option value="补货记录">补货记录</option>
+              <option value="整改说明">整改说明</option>
+              <option value="其他">其他</option>
+            </select>
+          </div>
+          <div class="form-item" v-if="resubmitForm.evidence_type">
+            <label>证据内容</label>
+            <textarea v-model="resubmitForm.evidence_value" placeholder="请输入证据内容"></textarea>
           </div>
         </div>
         <div class="modal-footer">
@@ -396,7 +443,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, inject } from 'vue'
+import { ref, reactive, computed, onMounted, inject, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { orderApi } from '../api'
 
@@ -413,28 +460,37 @@ const activeOpTab = ref('picking')
 const pickingForm = reactive({
   evidence_type: '拣货单',
   evidence_value: '',
+  exception_reason: '',
   remark: '',
 })
 
 const reviewForm = reactive({
   evidence_type: '复核单',
   evidence_value: '',
+  exception_reason: '',
   remark: '',
 })
 
 const handoverForm = reactive({
   evidence_type: '交接单',
   evidence_value: '',
+  exception_reason: '',
   remark: '',
 })
 
 const returnForm = reactive({
   return_reason: '',
   current_stage: 'picking',
+  exception_reason: '',
+  evidence_type: '',
+  evidence_value: '',
 })
 
 const resubmitForm = reactive({
   remark: '',
+  exception_reason: '',
+  evidence_type: '',
+  evidence_value: '',
 })
 
 const pickingItems = ref([])
@@ -447,9 +503,9 @@ const stages = [
 ]
 
 const opTabs = [
-  { key: 'picking', label: '拣货任务' },
-  { key: 'review', label: '复核打包' },
-  { key: 'handover', label: '出库交接' },
+  { key: 'picking', label: '拣货任务', stage: 'picking', role: 'warehouse_keeper' },
+  { key: 'review', label: '复核打包', stage: 'review_packing', role: 'warehouse_keeper' },
+  { key: 'handover', label: '出库交接', stage: 'outbound_handover', role: 'warehouse_keeper' },
 ]
 
 const stageClass = (stage) => {
@@ -461,12 +517,63 @@ const stageClass = (stage) => {
   return map[stage] || 'picking'
 }
 
+const showOperationCard = computed(() => {
+  if (!order.value) return false
+  if (!currentUser.value) return false
+  const status = order.value.status
+  if (status === 'returned') return false
+  return availableOpTabs.value.length > 0
+})
+
+const availableOpTabs = computed(() => {
+  if (!order.value || !currentUser.value) return []
+  const role = currentUser.value.role
+  const currentStage = order.value.current_stage
+  const isPickingDone = order.value.is_picking_done
+  const isReviewDone = order.value.is_review_done
+  const isHandoverDone = order.value.is_handover_done
+
+  return opTabs.filter(tab => {
+    if (tab.role !== role) return false
+
+    if (tab.key === 'picking') {
+      return currentStage === 'picking' && !isPickingDone
+    }
+    if (tab.key === 'review') {
+      if (!isPickingDone) return false
+      return currentStage === 'review_packing' && !isReviewDone
+    }
+    if (tab.key === 'handover') {
+      if (!isReviewDone) return false
+      return currentStage === 'outbound_handover' && !isHandoverDone
+    }
+    return false
+  })
+})
+
 const canReturn = computed(() => {
   if (!order.value) return false
   if (!currentUser.value) return false
   const role = currentUser.value.role
-  if (order.value.status === 'returned') return false
-  return role === 'warehouse_supervisor' || role === 'operation_manager'
+  const status = order.value.status
+  const currentStage = order.value.current_stage
+
+  if (status === 'returned') return false
+  if (role === 'warehouse_supervisor') {
+    return currentStage !== 'outbound_handover'
+  }
+  if (role === 'operation_manager') {
+    return true
+  }
+  return false
+})
+
+const canResubmit = computed(() => {
+  if (!order.value) return false
+  if (!currentUser.value) return false
+  const role = currentUser.value.role
+  const status = order.value.status
+  return status === 'returned' && role === 'warehouse_keeper'
 })
 
 const isStageActive = (key) => {
@@ -491,7 +598,7 @@ const loadDetail = async () => {
   try {
     const id = route.params.id
     order.value = await orderApi.detail(id)
-    
+
     pickingItems.value = order.value.items.map(i => ({
       id: i.id,
       sku: i.sku,
@@ -499,7 +606,7 @@ const loadDetail = async () => {
       quantity: i.quantity,
       picked_quantity: i.picked_quantity || i.quantity,
     }))
-    
+
     reviewItems.value = order.value.items.map(i => ({
       id: i.id,
       sku: i.sku,
@@ -512,6 +619,10 @@ const loadDetail = async () => {
       if (order.value.current_stage === 'picking') activeOpTab.value = 'picking'
       else if (order.value.current_stage === 'review_packing') activeOpTab.value = 'review'
       else if (order.value.current_stage === 'outbound_handover') activeOpTab.value = 'handover'
+    }
+
+    if (availableOpTabs.value.length > 0 && !availableOpTabs.value.find(t => t.key === activeOpTab.value)) {
+      activeOpTab.value = availableOpTabs.value[0].key
     }
   } catch (e) {
     console.error('加载详情失败', e)
@@ -539,10 +650,14 @@ const submitPicking = async () => {
       items: pickingItems.value.map(i => ({ id: i.id, picked_quantity: i.picked_quantity })),
       evidence_type: pickingForm.evidence_type,
       evidence_value: pickingForm.evidence_value,
+      exception_reason: pickingForm.exception_reason,
       remark: pickingForm.remark,
     })
     if (res.success) {
       alert('拣货提交成功')
+      pickingForm.evidence_value = ''
+      pickingForm.exception_reason = ''
+      pickingForm.remark = ''
       refresh()
     } else {
       alert(res.message || '提交失败')
@@ -568,10 +683,14 @@ const submitReview = async () => {
       items: reviewItems.value.map(i => ({ id: i.id, reviewed_quantity: i.reviewed_quantity })),
       evidence_type: reviewForm.evidence_type,
       evidence_value: reviewForm.evidence_value,
+      exception_reason: reviewForm.exception_reason,
       remark: reviewForm.remark,
     })
     if (res.success) {
       alert('复核提交成功')
+      reviewForm.evidence_value = ''
+      reviewForm.exception_reason = ''
+      reviewForm.remark = ''
       refresh()
     } else {
       alert(res.message || '提交失败')
@@ -596,10 +715,14 @@ const submitHandover = async () => {
       operator,
       evidence_type: handoverForm.evidence_type,
       evidence_value: handoverForm.evidence_value,
+      exception_reason: handoverForm.exception_reason,
       remark: handoverForm.remark,
     })
     if (res.success) {
       alert('出库交接成功')
+      handoverForm.evidence_value = ''
+      handoverForm.exception_reason = ''
+      handoverForm.remark = ''
       refresh()
     } else {
       alert(res.message || '提交失败')
@@ -617,16 +740,26 @@ const confirmReturn = async () => {
     alert('请输入退回原因')
     return
   }
+  if (returnForm.evidence_type && !returnForm.evidence_value.trim()) {
+    alert('请输入证据内容')
+    return
+  }
   try {
     const operator = currentUser.value?.username || 'supervisor_01'
     const res = await orderApi.returnOrder(order.value.id, {
       operator,
       return_reason: returnForm.return_reason,
       current_stage: returnForm.current_stage,
+      exception_reason: returnForm.exception_reason,
+      evidence_type: returnForm.evidence_type,
+      evidence_value: returnForm.evidence_value,
     })
     if (res.success) {
       showReturnModal.value = false
       returnForm.return_reason = ''
+      returnForm.exception_reason = ''
+      returnForm.evidence_type = ''
+      returnForm.evidence_value = ''
       alert('退回成功')
       refresh()
     } else {
@@ -639,15 +772,29 @@ const confirmReturn = async () => {
 }
 
 const confirmResubmit = async () => {
+  if (!resubmitForm.remark.trim()) {
+    alert('请输入补正说明')
+    return
+  }
+  if (resubmitForm.evidence_type && !resubmitForm.evidence_value.trim()) {
+    alert('请输入证据内容')
+    return
+  }
   try {
     const operator = currentUser.value?.username || 'warehouse_keeper_01'
     const res = await orderApi.resubmit(order.value.id, {
       operator,
       remark: resubmitForm.remark,
+      exception_reason: resubmitForm.exception_reason,
+      evidence_type: resubmitForm.evidence_type,
+      evidence_value: resubmitForm.evidence_value,
     })
     if (res.success) {
       showResubmitModal.value = false
       resubmitForm.remark = ''
+      resubmitForm.exception_reason = ''
+      resubmitForm.evidence_type = ''
+      resubmitForm.evidence_value = ''
       alert('重新提交成功')
       refresh()
     } else {
@@ -658,6 +805,12 @@ const confirmResubmit = async () => {
     alert('提交失败')
   }
 }
+
+watch(() => currentUser.value, () => {
+  if (order.value) {
+    refresh()
+  }
+}, { deep: true })
 
 onMounted(() => {
   loadDetail()

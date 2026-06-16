@@ -121,6 +121,7 @@ class PickingSubmitIn(Schema):
     items: List[dict]
     evidence_type: str
     evidence_value: str
+    exception_reason: Optional[str] = ''
     remark: Optional[str] = ''
 
 
@@ -129,6 +130,7 @@ class ReviewSubmitIn(Schema):
     items: List[dict]
     evidence_type: str
     evidence_value: str
+    exception_reason: Optional[str] = ''
     remark: Optional[str] = ''
 
 
@@ -136,6 +138,7 @@ class HandoverSubmitIn(Schema):
     operator: str
     evidence_type: str
     evidence_value: str
+    exception_reason: Optional[str] = ''
     remark: Optional[str] = ''
 
 
@@ -143,11 +146,17 @@ class ReturnOrderIn(Schema):
     operator: str
     return_reason: str
     current_stage: str
+    exception_reason: Optional[str] = ''
+    evidence_type: Optional[str] = ''
+    evidence_value: Optional[str] = ''
 
 
 class ResubmitIn(Schema):
     operator: str
     remark: Optional[str] = ''
+    exception_reason: Optional[str] = ''
+    evidence_type: Optional[str] = ''
+    evidence_value: Optional[str] = ''
 
 
 class BatchReturnIn(Schema):
@@ -252,6 +261,88 @@ def _get_user_role(username: str) -> str:
         return Role.WAREHOUSE_KEEPER
 
 
+def _get_user_name(username: str) -> str:
+    try:
+        user = User.objects.get(username=username)
+        return user.name
+    except User.DoesNotExist:
+        return username
+
+
+def _check_permission(user_role: str, allowed_roles: list) -> tuple:
+    if user_role not in allowed_roles:
+        role_labels = {
+            Role.WAREHOUSE_KEEPER: '库管员',
+            Role.WAREHOUSE_SUPERVISOR: '仓储主管',
+            Role.OPERATION_MANAGER: '运营经理',
+        }
+        allowed_labels = [role_labels.get(r, r) for r in allowed_roles]
+        return False, f'权限不足，只有 {"/".join(allowed_labels)} 可以执行此操作'
+    return True, ''
+
+
+def _check_stage_order(order: OutboundOrder, target_stage: str) -> tuple:
+    stage_order = [
+        ProcessStage.PICKING,
+        ProcessStage.REVIEW_PACKING,
+        ProcessStage.OUTBOUND_HANDOVER,
+    ]
+    stage_names = {
+        ProcessStage.PICKING: '拣货任务',
+        ProcessStage.REVIEW_PACKING: '复核打包',
+        ProcessStage.OUTBOUND_HANDOVER: '出库交接',
+    }
+    target_idx = stage_order.index(target_stage)
+    current_idx = stage_order.index(order.current_stage)
+
+    if target_idx < current_idx:
+        return False, f'不能回退到 {stage_names[target_stage]} 环节'
+
+    if target_idx > current_idx:
+        if target_stage == ProcessStage.REVIEW_PACKING and not order.is_picking_done:
+            return False, '请先完成拣货任务'
+        if target_stage == ProcessStage.OUTBOUND_HANDOVER and not order.is_review_done:
+            return False, '请先完成复核打包'
+        return False, f'不能跳环节处理，请先完成 {stage_names[order.current_stage]}'
+
+    return True, ''
+
+
+def _add_status_log(order, old_status, new_status, old_stage, new_stage, operator, operator_role, remark=''):
+    StatusLog.objects.create(
+        order=order,
+        from_status=old_status,
+        to_status=new_status,
+        from_stage=old_stage,
+        to_stage=new_stage,
+        operator=operator,
+        operator_role=operator_role,
+        remark=remark,
+    )
+
+
+def _add_operation_log(order, stage, action, operator, operator_role, detail=''):
+    OperationLog.objects.create(
+        order=order,
+        stage=stage,
+        action=action,
+        operator=operator,
+        operator_role=operator_role,
+        detail=detail,
+    )
+
+
+def _add_evidence(order, stage, evidence_type, evidence_value, operator):
+    if evidence_type and evidence_value:
+        Evidence.objects.create(
+            order=order,
+            stage=stage,
+            evidence_type=evidence_type,
+            evidence_value=evidence_value,
+            operator=operator,
+        )
+
+
 @api.get('/users', response=List[UserOut], tags=['用户'])
 def list_users(request):
     users = User.objects.all()
@@ -344,44 +435,82 @@ def submit_picking(request, order_id: int, payload: PickingSubmitIn):
     with transaction.atomic():
         order = OutboundOrder.objects.select_for_update().get(pk=order_id)
 
+        user_role = _get_user_role(payload.operator)
+        operator_name = _get_user_name(payload.operator)
+        old_status = order.status
+        old_stage = order.current_stage
+
         if order.status == OrderStatus.RETURNED:
             return {'success': False, 'message': '单据已退回，请先重新提交'}
 
-        user_role = _get_user_role(payload.operator)
+        ok, msg = _check_permission(user_role, [Role.WAREHOUSE_KEEPER])
+        if not ok:
+            _add_operation_log(
+                order, ProcessStage.PICKING, '权限拦截-拣货提交',
+                operator_name, user_role,
+                f'尝试提交拣货被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
+
+        ok, msg = _check_stage_order(order, ProcessStage.PICKING)
+        if not ok:
+            _add_operation_log(
+                order, ProcessStage.PICKING, '环节拦截-拣货提交',
+                operator_name, user_role,
+                f'尝试提交拣货被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
 
         for item_data in payload.items:
             item = order.items.get(pk=item_data['id'])
             item.picked_quantity = item_data.get('picked_quantity', item.quantity)
             item.save()
 
-        Evidence.objects.create(
-            order=order,
-            stage=ProcessStage.PICKING,
-            evidence_type=payload.evidence_type,
-            evidence_value=payload.evidence_value,
-            operator=payload.operator,
+        _add_evidence(
+            order, ProcessStage.PICKING,
+            payload.evidence_type, payload.evidence_value, operator_name
         )
 
         all_picked = all(i.picked_quantity >= i.quantity for i in order.items.all())
         order.is_picking_done = all_picked
 
-        if all_picked and order.current_stage == ProcessStage.PICKING:
-            order.current_stage = ProcessStage.REVIEW_PACKING
-
         exception_items = [i for i in order.items.all() if i.picked_quantity < i.quantity]
         if exception_items:
-            order.exception_reason = f'拣货缺件：{", ".join([i.product_name for i in exception_items])}'
+            auto_exception = f'拣货缺件：{", ".join([i.product_name for i in exception_items])}'
+            if payload.exception_reason:
+                order.exception_reason = f'{auto_exception}；{payload.exception_reason}'
+            else:
+                order.exception_reason = auto_exception
         else:
-            if not order.exception_reason or '拣货' in order.exception_reason:
-                order.exception_reason = ''
+            if payload.exception_reason:
+                order.exception_reason = payload.exception_reason
+            elif '拣货' in (order.exception_reason or ''):
+                parts = [p for p in order.exception_reason.split('；') if '拣货' not in p]
+                order.exception_reason = '；'.join(parts)
 
-        OperationLog.objects.create(
-            order=order,
-            stage=ProcessStage.PICKING,
-            action='拣货提交',
-            operator=payload.operator,
-            operator_role=user_role,
-            detail=payload.remark or f'拣货完成，共{order.items.count()}个SKU',
+        new_status = order.status
+        new_stage = order.current_stage
+        stage_changed = False
+
+        if all_picked and order.current_stage == ProcessStage.PICKING:
+            old_stage_val = order.current_stage
+            order.current_stage = ProcessStage.REVIEW_PACKING
+            new_stage = order.current_stage
+            stage_changed = True
+
+            _add_status_log(
+                order, old_status, new_status,
+                old_stage_val, new_stage,
+                operator_name, user_role,
+                f'拣货完成，推进到复核打包环节'
+            )
+
+        _add_operation_log(
+            order, ProcessStage.PICKING, '拣货提交',
+            operator_name, user_role,
+            payload.remark or f'拣货完成，共{order.items.count()}个SKU，异常：{order.exception_reason or "无"}'
         )
 
         order.save()
@@ -394,45 +523,83 @@ def submit_review(request, order_id: int, payload: ReviewSubmitIn):
     with transaction.atomic():
         order = OutboundOrder.objects.select_for_update().get(pk=order_id)
 
+        user_role = _get_user_role(payload.operator)
+        operator_name = _get_user_name(payload.operator)
+        old_status = order.status
+        old_stage = order.current_stage
+
         if order.status == OrderStatus.RETURNED:
             return {'success': False, 'message': '单据已退回，请先重新提交'}
-        if not order.is_picking_done:
-            return {'success': False, 'message': '拣货未完成，不能复核'}
 
-        user_role = _get_user_role(payload.operator)
+        ok, msg = _check_permission(user_role, [Role.WAREHOUSE_KEEPER])
+        if not ok:
+            _add_operation_log(
+                order, ProcessStage.REVIEW_PACKING, '权限拦截-复核提交',
+                operator_name, user_role,
+                f'尝试提交复核被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
+
+        ok, msg = _check_stage_order(order, ProcessStage.REVIEW_PACKING)
+        if not ok:
+            _add_operation_log(
+                order, ProcessStage.REVIEW_PACKING, '环节拦截-复核提交',
+                operator_name, user_role,
+                f'尝试提交复核被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
 
         for item_data in payload.items:
             item = order.items.get(pk=item_data['id'])
             item.reviewed_quantity = item_data.get('reviewed_quantity', item.picked_quantity)
             item.save()
 
-        Evidence.objects.create(
-            order=order,
-            stage=ProcessStage.REVIEW_PACKING,
-            evidence_type=payload.evidence_type,
-            evidence_value=payload.evidence_value,
-            operator=payload.operator,
+        _add_evidence(
+            order, ProcessStage.REVIEW_PACKING,
+            payload.evidence_type, payload.evidence_value, operator_name
         )
 
         all_reviewed = all(i.reviewed_quantity >= i.quantity for i in order.items.all())
         order.is_review_done = all_reviewed
 
-        if all_reviewed and order.current_stage == ProcessStage.REVIEW_PACKING:
-            order.current_stage = ProcessStage.OUTBOUND_HANDOVER
-
         review_exceptions = [i for i in order.items.all() if i.reviewed_quantity < i.quantity]
-        if review_exceptions:
-            reasons = [order.exception_reason] if order.exception_reason else []
-            reasons.append(f'复核差异：{", ".join([i.product_name for i in review_exceptions])}')
-            order.exception_reason = '；'.join([r for r in reasons if r])
+        existing_reasons = []
+        if order.exception_reason:
+            existing_reasons = [p for p in order.exception_reason.split('；') if '复核' not in p]
 
-        OperationLog.objects.create(
-            order=order,
-            stage=ProcessStage.REVIEW_PACKING,
-            action='复核提交',
-            operator=payload.operator,
-            operator_role=user_role,
-            detail=payload.remark or f'复核完成，共{order.items.count()}个SKU',
+        if review_exceptions:
+            auto_exception = f'复核差异：{", ".join([i.product_name for i in review_exceptions])}'
+            if payload.exception_reason:
+                new_reason = f'{auto_exception}；{payload.exception_reason}'
+            else:
+                new_reason = auto_exception
+            existing_reasons.append(new_reason)
+        elif payload.exception_reason:
+            existing_reasons.append(payload.exception_reason)
+
+        order.exception_reason = '；'.join([r for r in existing_reasons if r])
+
+        new_status = order.status
+        new_stage = order.current_stage
+
+        if all_reviewed and order.current_stage == ProcessStage.REVIEW_PACKING:
+            old_stage_val = order.current_stage
+            order.current_stage = ProcessStage.OUTBOUND_HANDOVER
+            new_stage = order.current_stage
+
+            _add_status_log(
+                order, old_status, new_status,
+                old_stage_val, new_stage,
+                operator_name, user_role,
+                f'复核完成，推进到出库交接环节'
+            )
+
+        _add_operation_log(
+            order, ProcessStage.REVIEW_PACKING, '复核提交',
+            operator_name, user_role,
+            payload.remark or f'复核完成，共{order.items.count()}个SKU，异常：{order.exception_reason or "无"}'
         )
 
         order.save()
@@ -445,30 +612,61 @@ def submit_handover(request, order_id: int, payload: HandoverSubmitIn):
     with transaction.atomic():
         order = OutboundOrder.objects.select_for_update().get(pk=order_id)
 
+        user_role = _get_user_role(payload.operator)
+        operator_name = _get_user_name(payload.operator)
+        old_status = order.status
+        old_stage = order.current_stage
+
         if order.status == OrderStatus.RETURNED:
             return {'success': False, 'message': '单据已退回，请先重新提交'}
-        if not order.is_review_done:
-            return {'success': False, 'message': '复核未完成，不能交接'}
 
-        user_role = _get_user_role(payload.operator)
+        ok, msg = _check_permission(user_role, [Role.WAREHOUSE_KEEPER])
+        if not ok:
+            _add_operation_log(
+                order, ProcessStage.OUTBOUND_HANDOVER, '权限拦截-出库交接',
+                operator_name, user_role,
+                f'尝试提交出库交接被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
 
-        Evidence.objects.create(
-            order=order,
-            stage=ProcessStage.OUTBOUND_HANDOVER,
-            evidence_type=payload.evidence_type,
-            evidence_value=payload.evidence_value,
-            operator=payload.operator,
+        ok, msg = _check_stage_order(order, ProcessStage.OUTBOUND_HANDOVER)
+        if not ok:
+            _add_operation_log(
+                order, ProcessStage.OUTBOUND_HANDOVER, '环节拦截-出库交接',
+                operator_name, user_role,
+                f'尝试提交出库交接被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
+
+        _add_evidence(
+            order, ProcessStage.OUTBOUND_HANDOVER,
+            payload.evidence_type, payload.evidence_value, operator_name
         )
 
         order.is_handover_done = True
 
-        OperationLog.objects.create(
-            order=order,
-            stage=ProcessStage.OUTBOUND_HANDOVER,
-            action='出库交接',
-            operator=payload.operator,
-            operator_role=user_role,
-            detail=payload.remark or '出库交接完成',
+        if payload.exception_reason:
+            if order.exception_reason:
+                order.exception_reason = f'{order.exception_reason}；{payload.exception_reason}'
+            else:
+                order.exception_reason = payload.exception_reason
+
+        new_status = order.status
+        new_stage = order.current_stage
+
+        _add_status_log(
+            order, old_status, new_status,
+            old_stage, new_stage,
+            operator_name, user_role,
+            f'出库交接完成'
+        )
+
+        _add_operation_log(
+            order, ProcessStage.OUTBOUND_HANDOVER, '出库交接',
+            operator_name, user_role,
+            payload.remark or f'出库交接完成，异常：{order.exception_reason or "无"}'
         )
 
         order.save()
@@ -482,31 +680,60 @@ def return_order(request, order_id: int, payload: ReturnOrderIn):
         order = OutboundOrder.objects.select_for_update().get(pk=order_id)
 
         user_role = _get_user_role(payload.operator)
-
+        operator_name = _get_user_name(payload.operator)
         old_status = order.status
+        old_stage = order.current_stage
+
+        if order.status == OrderStatus.RETURNED:
+            return {'success': False, 'message': '单据已处于退回状态'}
+
+        ok, msg = _check_permission(user_role, [Role.WAREHOUSE_SUPERVISOR, Role.OPERATION_MANAGER])
+        if not ok:
+            _add_operation_log(
+                order, payload.current_stage, '权限拦截-退回',
+                operator_name, user_role,
+                f'尝试退回被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
+
+        if user_role == Role.WAREHOUSE_SUPERVISOR and payload.current_stage == ProcessStage.OUTBOUND_HANDOVER:
+            msg = '仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
+            _add_operation_log(
+                order, payload.current_stage, '环节权限拦截-退回',
+                operator_name, user_role,
+                f'尝试退回被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
+
         order.status = OrderStatus.RETURNED
         order.return_reason = payload.return_reason
-        order.return_operator = payload.operator
+        order.return_operator = operator_name
         order.current_stage = payload.current_stage
 
-        StatusLog.objects.create(
-            order=order,
-            from_status=old_status,
-            to_status=OrderStatus.RETURNED,
-            from_stage=old_status and order.current_stage,
-            to_stage=payload.current_stage,
-            operator=payload.operator,
-            operator_role=user_role,
-            remark=payload.return_reason,
+        if payload.exception_reason:
+            if order.exception_reason:
+                order.exception_reason = f'{order.exception_reason}；{payload.exception_reason}'
+            else:
+                order.exception_reason = payload.exception_reason
+
+        _add_evidence(
+            order, payload.current_stage,
+            payload.evidence_type, payload.evidence_value, operator_name
         )
 
-        OperationLog.objects.create(
-            order=order,
-            stage=payload.current_stage,
-            action='退回',
-            operator=payload.operator,
-            operator_role=user_role,
-            detail=f'退回原因：{payload.return_reason}',
+        _add_status_log(
+            order, old_status, OrderStatus.RETURNED,
+            old_stage, payload.current_stage,
+            operator_name, user_role,
+            payload.return_reason
+        )
+
+        _add_operation_log(
+            order, payload.current_stage, '退回',
+            operator_name, user_role,
+            f'退回原因：{payload.return_reason}'
         )
 
         order.save()
@@ -519,34 +746,50 @@ def resubmit_order(request, order_id: int, payload: ResubmitIn):
     with transaction.atomic():
         order = OutboundOrder.objects.select_for_update().get(pk=order_id)
 
+        user_role = _get_user_role(payload.operator)
+        operator_name = _get_user_name(payload.operator)
+        old_status = order.status
+        old_stage = order.current_stage
+
         if order.status != OrderStatus.RETURNED:
             return {'success': False, 'message': '只有已退回状态才能重新提交'}
 
-        user_role = _get_user_role(payload.operator)
+        ok, msg = _check_permission(user_role, [Role.WAREHOUSE_KEEPER])
+        if not ok:
+            _add_operation_log(
+                order, order.current_stage, '权限拦截-重新提交',
+                operator_name, user_role,
+                f'尝试重新提交被拦截：{msg}'
+            )
+            order.save()
+            return {'success': False, 'message': msg}
 
-        old_status = order.status
         order.status = OrderStatus.RESUBMITTED
         order.return_reason = ''
         order.return_operator = ''
 
-        StatusLog.objects.create(
-            order=order,
-            from_status=old_status,
-            to_status=OrderStatus.RESUBMITTED,
-            from_stage=order.current_stage,
-            to_stage=order.current_stage,
-            operator=payload.operator,
-            operator_role=user_role,
-            remark=payload.remark or '重新提交',
+        if payload.exception_reason:
+            order.exception_reason = payload.exception_reason
+        elif '退回' in (order.exception_reason or ''):
+            parts = [p for p in order.exception_reason.split('；') if '退回' not in p]
+            order.exception_reason = '；'.join(parts)
+
+        _add_evidence(
+            order, order.current_stage,
+            payload.evidence_type, payload.evidence_value, operator_name
         )
 
-        OperationLog.objects.create(
-            order=order,
-            stage=order.current_stage,
-            action='重新提交',
-            operator=payload.operator,
-            operator_role=user_role,
-            detail=payload.remark or '补正后重新提交',
+        _add_status_log(
+            order, old_status, OrderStatus.RESUBMITTED,
+            old_stage, old_stage,
+            operator_name, user_role,
+            payload.remark or '补正后重新提交'
+        )
+
+        _add_operation_log(
+            order, order.current_stage, '重新提交',
+            operator_name, user_role,
+            payload.remark or '补正后重新提交'
         )
 
         order.save()
@@ -557,35 +800,48 @@ def resubmit_order(request, order_id: int, payload: ResubmitIn):
 @api.post('/orders/batch-return', tags=['批量操作'])
 def batch_return(request, payload: BatchReturnIn):
     results = []
+
+    user_role = _get_user_role(payload.operator)
+    operator_name = _get_user_name(payload.operator)
+
+    ok, msg = _check_permission(user_role, [Role.WAREHOUSE_SUPERVISOR, Role.OPERATION_MANAGER])
+    if not ok:
+        return {'success': False, 'message': msg}
+
+    if user_role == Role.WAREHOUSE_SUPERVISOR and payload.current_stage == ProcessStage.OUTBOUND_HANDOVER:
+        return {
+            'success': False,
+            'message': '仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
+        }
+
     with transaction.atomic():
         for order_id in payload.order_ids:
             try:
                 order = OutboundOrder.objects.select_for_update().get(pk=order_id)
-                user_role = _get_user_role(payload.operator)
+
+                if order.status == OrderStatus.RETURNED:
+                    results.append({'id': order_id, 'success': False, 'message': '单据已处于退回状态'})
+                    continue
+
                 old_status = order.status
+                old_stage = order.current_stage
+
                 order.status = OrderStatus.RETURNED
                 order.return_reason = payload.return_reason
-                order.return_operator = payload.operator
+                order.return_operator = operator_name
                 order.current_stage = payload.current_stage
 
-                StatusLog.objects.create(
-                    order=order,
-                    from_status=old_status,
-                    to_status=OrderStatus.RETURNED,
-                    from_stage=old_status and order.current_stage,
-                    to_stage=payload.current_stage,
-                    operator=payload.operator,
-                    operator_role=user_role,
-                    remark=payload.return_reason,
+                _add_status_log(
+                    order, old_status, OrderStatus.RETURNED,
+                    old_stage, payload.current_stage,
+                    operator_name, user_role,
+                    payload.return_reason
                 )
 
-                OperationLog.objects.create(
-                    order=order,
-                    stage=payload.current_stage,
-                    action='批量退回',
-                    operator=payload.operator,
-                    operator_role=user_role,
-                    detail=f'批量退回：{payload.return_reason}',
+                _add_operation_log(
+                    order, payload.current_stage, '批量退回',
+                    operator_name, user_role,
+                    f'批量退回：{payload.return_reason}'
                 )
 
                 order.save()

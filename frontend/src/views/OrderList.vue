@@ -220,12 +220,29 @@ const stageClass = (stage) => {
 const canOperate = (order) => {
   if (!currentUser.value) return false
   const role = currentUser.value.role
+
   if (role === 'warehouse_keeper') {
-    return order.status !== 'returned' && order.current_stage
+    if (order.status === 'returned') return false
+    const currentStage = order.current_stage
+    const isPickingDone = order.is_picking_done
+    const isReviewDone = order.is_review_done
+    const isHandoverDone = order.is_handover_done
+
+    if (currentStage === 'picking' && !isPickingDone) return true
+    if (currentStage === 'review_packing' && isPickingDone && !isReviewDone) return true
+    if (currentStage === 'outbound_handover' && isReviewDone && !isHandoverDone) return true
+    return false
   }
-  if (role === 'warehouse_supervisor' || role === 'operation_manager') {
-    return true
+
+  if (role === 'warehouse_supervisor') {
+    if (order.status === 'returned') return false
+    return order.current_stage !== 'outbound_handover'
   }
+
+  if (role === 'operation_manager') {
+    return order.status !== 'returned'
+  }
+
   return false
 }
 

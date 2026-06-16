@@ -439,6 +439,128 @@ def init_database():
         order.save()
     print("  ✓ 预警等级已同步")
 
+    print("\n[4.5/5] 补充权限拦截和异常场景样例...")
+
+    order_002 = OutboundOrder.objects.get(order_no='CK20260601002')
+    OperationLog.objects.create(
+        order=order_002,
+        stage=ProcessStage.PICKING,
+        action='权限拦截-拣货提交',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='尝试提交拣货被拦截：权限不足，只有 库管员 可以执行此操作',
+        created_at=now - timedelta(hours=2),
+    )
+    OperationLog.objects.create(
+        order=order_002,
+        stage=ProcessStage.PICKING,
+        action='环节拦截-复核提交',
+        operator=keeper1.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='尝试提交复核被拦截：请先完成拣货任务',
+        created_at=now - timedelta(hours=1),
+    )
+    print("  ✓ CK20260601002 已添加权限拦截记录（主管尝试拣货、跳环节复核）")
+
+    order_004 = OutboundOrder.objects.get(order_no='CK20260601004')
+    OperationLog.objects.create(
+        order=order_004,
+        stage=ProcessStage.PICKING,
+        action='拣货提交',
+        operator=keeper1.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='拣货完成，共2个SKU，异常：拣货缺件：便携充电宝20000mAh、充电线三合一',
+        created_at=now - timedelta(hours=8),
+    )
+    OperationLog.objects.create(
+        order=order_004,
+        stage=ProcessStage.PICKING,
+        action='权限拦截-退回',
+        operator=keeper1.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='尝试退回被拦截：权限不足，只有 仓储主管/运营经理 可以执行此操作',
+        created_at=now - timedelta(hours=7),
+    )
+    order_004.exception_reason = '库存不足，待补货；拣货缺件：便携充电宝20000mAh、充电线三合一；缺证据：无拣货凭证'
+    order_004.is_picking_done = False
+    order_004.save()
+    print("  ✓ CK20260601004 已补充缺证据/逾期场景记录")
+
+    order_005 = OutboundOrder.objects.get(order_no='CK20260601005')
+    OperationLog.objects.create(
+        order=order_005,
+        stage=ProcessStage.REVIEW_PACKING,
+        action='环节拦截-出库交接',
+        operator=keeper2.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='尝试提交出库交接被拦截：请先完成复核打包',
+        created_at=now - timedelta(hours=3),
+    )
+    OperationLog.objects.create(
+        order=order_005,
+        stage=ProcessStage.REVIEW_PACKING,
+        action='权限拦截-重新提交',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='尝试重新提交被拦截：权限不足，只有 库管员 可以执行此操作',
+        created_at=now - timedelta(hours=2),
+    )
+    print("  ✓ CK20260601005 已补充状态冲突/退回补正场景记录")
+
+    order_008 = OutboundOrder.objects.get(order_no='CK20260601008')
+    OperationLog.objects.create(
+        order=order_008,
+        stage=ProcessStage.OUTBOUND_HANDOVER,
+        action='权限拦截-退回',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='尝试退回被拦截：仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理',
+        created_at=now - timedelta(hours=4),
+    )
+    print("  ✓ CK20260601008 已补充仓储主管跨环节权限拦截记录")
+
+    order_012 = OutboundOrder.objects.get(order_no='CK20260601012')
+    OperationLog.objects.create(
+        order=order_012,
+        stage=ProcessStage.PICKING,
+        action='拣货提交',
+        operator=keeper2.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='拣货完成，共2个SKU，异常：库存盘点中，暂无法拣货；已逾期',
+        created_at=now - timedelta(hours=20),
+    )
+    OperationLog.objects.create(
+        order=order_012,
+        stage=ProcessStage.PICKING,
+        action='退回',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='退回原因：库存异常，需等待盘点完成后重新安排拣货',
+        created_at=now - timedelta(hours=14),
+    )
+    print("  ✓ CK20260601012 已补充逾期+退回补正场景记录")
+
+    order_010 = OutboundOrder.objects.get(order_no='CK20260601010')
+    OperationLog.objects.create(
+        order=order_010,
+        stage=ProcessStage.PICKING,
+        action='退回',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='退回原因：初次审核退回（历史记录）',
+        created_at=now - timedelta(days=2),
+    )
+    OperationLog.objects.create(
+        order=order_010,
+        stage=ProcessStage.PICKING,
+        action='重新提交',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='补正后重新提交',
+        created_at=now - timedelta(days=1),
+    )
+    print("  ✓ CK20260601010 已补充重新提交场景完整记录")
+
     print("\n[5/5] 验证数据...")
     print(f"  ✓ 用户数: {User.objects.count()}")
     print(f"  ✓ 出库单数: {OutboundOrder.objects.count()}")
@@ -473,12 +595,17 @@ def init_database():
     print(f"  运营经理: {manager.username} / {manager.name}")
 
     print("\n=== 异常场景入口 ===")
-    print("  1. 缺证据：CK20260601004（库存不足待补货，逾期）")
-    print("  2. 逾期：CK20260601004、CK20260601012")
+    print("  1. 缺证据：CK20260601004（库存不足待补货，逾期，拣货缺件，无拣货凭证）")
+    print("  2. 逾期：CK20260601004、CK20260601012（已退回，盘点中）")
     print("  3. 退回补正：CK20260601005（拣货缺件退回）、CK20260601008（交接凭证缺失+复核差异）")
-    print("  4. 重新提交：CK20260601006、CK20260601010")
+    print("  4. 重新提交：CK20260601006、CK20260601010（完整退回复审轨迹）")
     print("  5. 状态冲突：CK20260601005（已退回但在复核环节）")
     print("  6. 紧急预警：CK20260601002、CK20260601005、CK20260601008、CK20260601011")
+    print("  7. 权限拦截：")
+    print("     - CK20260601002：主管尝试拣货、跳环节复核（操作记录可见）")
+    print("     - CK20260601004：库管员尝试退回被拦截")
+    print("     - CK20260601005：主管尝试重新提交被拦截、跳环节交接被拦截")
+    print("     - CK20260601008：仓储主管在交接环节退回被拦截")
 
     print("\n=== 角色职责 ===")
     print("  库管员：拣货、复核、交接操作")
