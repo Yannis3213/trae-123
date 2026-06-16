@@ -36,54 +36,59 @@ fn seed_demo_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
 
     let now = Utc::now();
 
-    for i in 1..=15 {
+    let orders_spec = vec![
+        (1, "pending_review", "inquiry_registrar", 7, 0, vec!["missing_materials"]),
+        (2, "correction", "inquiry_registrar", 2, -1, vec!["missing_materials"]),
+        (3, "correction", "inquiry_registrar", 5, -2, vec!["missing_materials", "overdue"]),
+        (4, "handling", "inquiry_supervisor", 3, -1, vec!["overdue"]),
+        (5, "handling", "inquiry_supervisor", 2, 0, vec![]),
+        (6, "handling", "inquiry_supervisor", 1, 0, vec![]),
+        (7, "returned", "inquiry_registrar", 10, -3, vec!["returned"]),
+        (8, "correction", "inquiry_registrar", 7, -1, vec!["returned", "missing_materials"]),
+        (9, "review", "b2b_reviewer", 5, 0, vec![]),
+        (10, "review", "b2b_reviewer", 2, -1, vec!["overdue"]),
+        (11, "archived", "b2b_reviewer", 30, -10, vec![]),
+        (12, "archived", "b2b_reviewer", 20, -5, vec![]),
+        (13, "handling", "inquiry_supervisor", 4, 0, vec!["concurrent_conflict"]),
+        (14, "pending_review", "inquiry_registrar", 10, 0, vec![]),
+        (15, "review", "b2b_reviewer", 7, 0, vec!["missing_materials"]),
+    ];
+
+    for (i, status, current_role, deadline_days, version_boost, exceptions) in &orders_spec {
         let order_no = format!("XJ{:04}{:04}", now.year(), i);
-        let status = match i % 5 {
-            0 => "pending_review",
-            1 => "correction",
-            2 => "handling",
-            3 => "review",
-            _ => "archived",
-        };
-
-        let current_role = match status {
-            "pending_review" | "correction" => "inquiry_registrar",
-            "handling" => "inquiry_supervisor",
-            "review" | "archived" => "b2b_reviewer",
-            "returned" => "inquiry_registrar",
-            _ => "inquiry_registrar",
-        };
-
-        let deadline = match i % 3 {
-            0 => now + Duration::days(1),
-            1 => now - Duration::days(1),
-            _ => now + Duration::days(7),
+        let deadline = if *deadline_days >= 0 {
+            now + Duration::days(*deadline_days)
+        } else {
+            now - Duration::days(deadline_days.abs())
         };
 
         let supplier_name = format!("供应商{:02}有限公司", i);
         let product_name = format!("商品型号 A-{:03}", i);
-        let quantity = 100 * i as i64;
-        let unit_price = 50.0 + (i as f64) * 10.0;
+        let quantity = 100 * (*i as i64);
+        let unit_price = 50.0 + (*i as f64) * 10.0;
         let total_amount = quantity as f64 * unit_price;
+        let version = 1 + version_boost.max(&0);
 
-        let handled_by = if status == "handling" || status == "review" || status == "archived" {
-            Some(2)
-        } else {
-            None
+        let (handled_by, reviewed_by) = match *status {
+            "handling" | "review" | "archived" => (Some(2), if *status == "review" || *status == "archived" { Some(3) } else { None }),
+            "returned" | "correction" => (Some(2), None),
+            _ => (None, None),
         };
 
-        let reviewed_by = if status == "review" || status == "archived" {
-            Some(3)
-        } else {
-            None
-        };
+        let return_reason = if *status == "returned" {
+            Some("复核发现供应商资质不全，需要补充营业执照和产品质检报告".to_string())
+        } else { None };
+
+        let correction_remark = if *status == "correction" && exceptions.contains(&"returned") {
+            Some("已补充部分材料，等待重新审核".to_string())
+        } else { None };
 
         conn.execute(
             r#"INSERT INTO inquiry_orders
             (order_no, supplier_name, product_name, quantity, unit_price, total_amount,
              contact_person, contact_phone, remark, status, current_role, deadline,
-             created_by, handled_by, reviewed_by)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
+             created_by, handled_by, reviewed_by, return_reason, correction_remark, version)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
             params![
                 order_no,
                 supplier_name,
@@ -100,43 +105,163 @@ fn seed_demo_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
                 1,
                 handled_by,
                 reviewed_by,
+                return_reason,
+                correction_remark,
+                version,
             ],
         )?;
 
-        let order_id = i as i64;
+        let order_id = *i as i64;
 
-        if i % 3 == 0 {
-            conn.execute(
-                r#"INSERT INTO inquiry_exceptions (order_id, exception_type, description)
-                VALUES (?1, ?2, ?3)"#,
-                params![order_id, "missing_materials", "缺少营业执照和资质证明文件"],
-            )?;
-        }
-
-        if i % 4 == 0 {
+        for exc_type in exceptions {
+            let (resolved, description) = match *exc_type {
+                "missing_materials" => (false, "缺少营业执照、产品资质证明和质检报告文件"),
+                "overdue" => (false, "超过办理期限未处理，请尽快跟进"),
+                "returned" => (false, "审核退回：材料不完整，需要补充后重新提交"),
+                "concurrent_conflict" => (false, "检测到并发编辑冲突，请刷新后重试"),
+                _ => (false, "未知异常"),
+            };
             conn.execute(
                 r#"INSERT INTO inquiry_exceptions (order_id, exception_type, description, resolved)
-                VALUES (?1, ?2, ?3, 1)"#,
-                params![order_id, "overdue", "超过办理期限未处理"],
+                VALUES (?1, ?2, ?3, ?4)"#,
+                params![order_id, exc_type, description, if resolved { 1 } else { 0 }],
             )?;
         }
+
+        seed_order_history(conn, order_id, status, &now, *i)?;
     }
 
-    for i in 1..=15 {
-        let order_id = i as i64;
+    Ok(())
+}
+
+fn seed_order_history(
+    conn: &Connection,
+    order_id: i64,
+    current_status: &str,
+    now: &DateTime<Utc>,
+    seq: i32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let registrar = (1, "inquiry_registrar", "张登记");
+    let supervisor = (2, "inquiry_supervisor", "李审核");
+    let reviewer = (3, "b2b_reviewer", "王复核");
+
+    let history_steps: Vec<(&str, &str, (i64, &str, &str), &str, &str)> = match current_status {
+        "pending_review" => vec![
+            ("", "pending_review", registrar, "create", "创建询价单"),
+        ],
+        "correction" => {
+            if seq == 8 {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                    ("handling", "correction", supervisor, "return", "退回补正：材料不完整"),
+                ]
+            } else {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "correction", supervisor, "return", "退回补正：缺少资质文件"),
+                ]
+            }
+        }
+        "handling" => {
+            if seq == 4 {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                ]
+            } else if seq == 13 {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                    ("handling", "handling", supervisor, "handle", "编辑更新（检测到并发冲突）"),
+                ]
+            } else {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                ]
+            }
+        }
+        "review" => {
+            if seq == 10 {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                    ("handling", "review", supervisor, "handle", "办理通过，提交复核"),
+                ]
+            } else if seq == 15 {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                    ("handling", "review", supervisor, "handle", "办理通过，提交复核"),
+                ]
+            } else {
+                vec![
+                    ("", "pending_review", registrar, "create", "创建询价单"),
+                    ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+                    ("handling", "review", supervisor, "handle", "办理通过，提交复核"),
+                ]
+            }
+        }
+        "returned" => vec![
+            ("", "pending_review", registrar, "create", "创建询价单"),
+            ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+            ("handling", "review", supervisor, "handle", "办理通过，提交复核"),
+            ("review", "returned", reviewer, "review_reject", "复核退回：资质不全需补充"),
+        ],
+        "archived" => vec![
+            ("", "pending_review", registrar, "create", "创建询价单"),
+            ("pending_review", "handling", registrar, "correct", "补正后提交办理"),
+            ("handling", "review", supervisor, "handle", "办理通过，提交复核"),
+            ("review", "archived", reviewer, "review_pass", "复核通过，已归档"),
+        ],
+        _ => vec![
+            ("", "pending_review", registrar, "create", "创建询价单"),
+        ],
+    };
+
+    for (idx, (from_status, to_status, (op_id, op_role, op_name), action, remark)) in history_steps.iter().enumerate() {
+        let ts = *now - Duration::minutes((history_steps.len() - idx) as i64 * 30);
         conn.execute(
             r#"INSERT INTO inquiry_status_history
-            (order_id, from_status, to_status, operator_id, operator_role, operator_name, action, remark)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            (order_id, from_status, to_status, operator_id, operator_role, operator_name, action, remark, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
             params![
                 order_id,
-                "",
-                "pending_review",
-                1,
-                "inquiry_registrar",
-                "张登记",
-                "create",
-                format!("创建询价单编号XJ{:04}{:04}", now.year(), i),
+                from_status,
+                to_status,
+                op_id,
+                op_role,
+                op_name,
+                action,
+                remark,
+                ts.to_rfc3339(),
+            ],
+        )?;
+
+        let action_detail = match *action {
+            "create" => format!("创建询价单"),
+            "correct" => format!("补正询价单"),
+            "handle" => format!("办理询价单"),
+            "review_pass" => format!("复核通过"),
+            "review_reject" => format!("复核退回"),
+            "return" => format!("退回补正"),
+            _ => action.to_string(),
+        };
+
+        conn.execute(
+            r#"INSERT INTO audit_trails
+            (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![
+                op_id,
+                op_role,
+                op_name,
+                action,
+                "inquiry_order",
+                order_id,
+                Some(action_detail),
+                ts.to_rfc3339(),
             ],
         )?;
     }
@@ -277,6 +402,8 @@ pub fn list_inquiry_orders(
         let is_overdue = deadline < now && status != "archived";
         let is_expiring = (deadline - now).num_days() <= 3 && (deadline - now).num_days() >= 0 && status != "archived";
 
+        let allowed_actions = crate::models::get_allowed_actions(&status, current_role);
+
         Ok(InquiryOrder {
             id,
             order_no: row.get(1)?,
@@ -306,6 +433,7 @@ pub fn list_inquiry_orders(
             is_overdue,
             is_expiring,
             exception_types: get_order_exceptions(&conn, id),
+            allowed_actions,
             created_at: row.get(20)?,
             updated_at: row.get(21)?,
         })
@@ -319,7 +447,7 @@ pub fn list_inquiry_orders(
     Ok((items, total))
 }
 
-pub fn get_inquiry_order(conn: &Connection, id: i64) -> Option<InquiryOrder> {
+pub fn get_inquiry_order(conn: &Connection, id: i64, current_role: Option<&str>) -> Option<InquiryOrder> {
     conn.query_row(
         r#"SELECT id, order_no, supplier_name, product_name, quantity, unit_price, total_amount,
            contact_person, contact_phone, remark, status, current_role, deadline,
@@ -338,6 +466,11 @@ pub fn get_inquiry_order(conn: &Connection, id: i64) -> Option<InquiryOrder> {
             let now = Utc::now();
             let is_overdue = deadline < now && status != "archived";
             let is_expiring = (deadline - now).num_days() <= 3 && (deadline - now).num_days() >= 0 && status != "archived";
+
+            let allowed_actions = match current_role {
+                Some(role) => crate::models::get_allowed_actions(&status, role),
+                None => vec![],
+            };
 
             Ok(InquiryOrder {
                 id: order_id,
@@ -368,6 +501,7 @@ pub fn get_inquiry_order(conn: &Connection, id: i64) -> Option<InquiryOrder> {
                 is_overdue,
                 is_expiring,
                 exception_types: get_order_exceptions(&conn, order_id),
+                allowed_actions,
                 created_at: row.get(20)?,
                 updated_at: row.get(21)?,
             })
@@ -414,7 +548,7 @@ pub fn create_inquiry_order(
 
     add_audit_trail(conn, user_id, "inquiry_registrar", &user_name, "create", "inquiry_order", id, Some(format!("创建询价单 {}", order_no)))?;
 
-    get_inquiry_order(conn, id).ok_or_else(|| "创建失败".to_string())
+    get_inquiry_order(conn, id, None).ok_or_else(|| "创建失败".to_string())
 }
 
 fn rand_id() -> String {
@@ -429,9 +563,9 @@ pub fn correct_inquiry_order(
     req: &CorrectOrderRequest,
     user_id: i64,
 ) -> Result<InquiryOrder, String> {
-    let order = get_inquiry_order(conn, id).ok_or_else(|| "询价单不存在".to_string())?;
+    let order = get_inquiry_order(conn, id, None).ok_or_else(|| "询价单不存在".to_string())?;
 
-    if order.status != "correction" && order.status != "pending_review" {
+    if order.status != "correction" && order.status != "pending_review" && order.status != "returned" {
         return Err("当前状态不允许补正".to_string());
     }
 
@@ -479,7 +613,7 @@ pub fn correct_inquiry_order(
 
     resolve_exception(conn, id, "concurrent_conflict", user_id)?;
 
-    get_inquiry_order(conn, id).ok_or_else(|| "更新失败".to_string())
+    get_inquiry_order(conn, id, None).ok_or_else(|| "更新失败".to_string())
 }
 
 pub fn handle_inquiry_order(
@@ -488,7 +622,7 @@ pub fn handle_inquiry_order(
     req: &HandleOrderRequest,
     user_id: i64,
 ) -> Result<InquiryOrder, String> {
-    let order = get_inquiry_order(conn, id).ok_or_else(|| "询价单不存在".to_string())?;
+    let order = get_inquiry_order(conn, id, None).ok_or_else(|| "询价单不存在".to_string())?;
 
     if order.status != "handling" {
         return Err("当前状态不允许办理".to_string());
@@ -524,7 +658,7 @@ pub fn handle_inquiry_order(
 
     resolve_exception(conn, id, "concurrent_conflict", user_id)?;
 
-    get_inquiry_order(conn, id).ok_or_else(|| "更新失败".to_string())
+    get_inquiry_order(conn, id, None).ok_or_else(|| "更新失败".to_string())
 }
 
 pub fn review_inquiry_order(
@@ -533,7 +667,7 @@ pub fn review_inquiry_order(
     req: &ReviewOrderRequest,
     user_id: i64,
 ) -> Result<InquiryOrder, String> {
-    let order = get_inquiry_order(conn, id).ok_or_else(|| "询价单不存在".to_string())?;
+    let order = get_inquiry_order(conn, id, None).ok_or_else(|| "询价单不存在".to_string())?;
 
     if order.status != "review" {
         return Err("当前状态不允许复核".to_string());
@@ -584,7 +718,7 @@ pub fn review_inquiry_order(
     }
     resolve_exception(conn, id, "concurrent_conflict", user_id)?;
 
-    get_inquiry_order(conn, id).ok_or_else(|| "更新失败".to_string())
+    get_inquiry_order(conn, id, None).ok_or_else(|| "更新失败".to_string())
 }
 
 pub fn return_inquiry_order(
@@ -593,7 +727,7 @@ pub fn return_inquiry_order(
     req: &ReturnOrderRequest,
     user_id: i64,
 ) -> Result<InquiryOrder, String> {
-    let order = get_inquiry_order(conn, id).ok_or_else(|| "询价单不存在".to_string())?;
+    let order = get_inquiry_order(conn, id, None).ok_or_else(|| "询价单不存在".to_string())?;
 
     let user = get_user_by_id(conn, user_id).ok_or_else(|| "用户不存在".to_string())?;
 
@@ -630,7 +764,7 @@ pub fn return_inquiry_order(
 
     add_exception(conn, id, "returned", format!("退回补正：{}", req.reason))?;
 
-    get_inquiry_order(conn, id).ok_or_else(|| "更新失败".to_string())
+    get_inquiry_order(conn, id, None).ok_or_else(|| "更新失败".to_string())
 }
 
 pub fn batch_handle_orders(
@@ -688,6 +822,26 @@ pub fn batch_handle_orders(
     }
 
     BatchHandleResult { success_ids, failed_ids }
+}
+
+pub fn add_batch_audit_trail(
+    conn: &Connection,
+    user_id: i64,
+    user_role: &str,
+    user_name: &str,
+    action: &str,
+    success_count: usize,
+    failed_count: usize,
+    detail: Option<String>,
+) -> Result<(), String> {
+    let batch_detail = format!(
+        "批量操作：成功 {} 条，失败 {} 条。{}",
+        success_count,
+        failed_count,
+        detail.unwrap_or_default()
+    );
+    add_audit_trail(conn, user_id, user_role, user_name, action, "inquiry_order_batch", 0, Some(batch_detail))?;
+    Ok(())
 }
 
 pub fn get_status_history(conn: &Connection, order_id: i64) -> Vec<StatusHistory> {
@@ -758,21 +912,11 @@ pub fn list_audit_trails(
     conn: &Connection,
     page: u32,
     page_size: u32,
+    user_id: Option<i64>,
 ) -> (Vec<AuditTrail>, i64) {
     let offset = (page - 1) * page_size;
 
-    let total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM audit_trails",
-        [],
-        |row| row.get(0),
-    ).unwrap_or(0);
-
-    let mut stmt = conn.prepare(
-        r#"SELECT id, user_id, user_role, user_name, action, target_type, target_id, detail, ip_address, created_at
-           FROM audit_trails ORDER BY created_at DESC LIMIT ? OFFSET ?"#
-    ).unwrap();
-
-    let rows = stmt.query_map(params![page_size, offset], |row| {
+    fn map_row(row: &rusqlite::Row) -> rusqlite::Result<AuditTrail> {
         let user_role: String = row.get(2)?;
         let action: String = row.get(4)?;
         Ok(AuditTrail {
@@ -789,11 +933,44 @@ pub fn list_audit_trails(
             ip_address: row.get(8)?,
             created_at: row.get(9)?,
         })
-    });
+    }
 
-    let items: Vec<AuditTrail> = match rows {
-        Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
-        Err(_) => vec![],
+    let (total, items): (i64, Vec<AuditTrail>) = if let Some(uid) = user_id {
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM audit_trails WHERE user_id = ?1",
+            params![uid],
+            |row| row.get(0),
+        ).unwrap_or(0);
+
+        let mut stmt = conn.prepare(
+            r#"SELECT id, user_id, user_role, user_name, action, target_type, target_id, detail, ip_address, created_at
+               FROM audit_trails WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ? OFFSET ?"#
+        ).unwrap();
+
+        let rows = stmt.query_map(params![uid, page_size, offset], map_row);
+        let items: Vec<AuditTrail> = match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => vec![],
+        };
+        (total, items)
+    } else {
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM audit_trails",
+            [],
+            |row| row.get(0),
+        ).unwrap_or(0);
+
+        let mut stmt = conn.prepare(
+            r#"SELECT id, user_id, user_role, user_name, action, target_type, target_id, detail, ip_address, created_at
+               FROM audit_trails ORDER BY created_at DESC LIMIT ? OFFSET ?"#
+        ).unwrap();
+
+        let rows = stmt.query_map(params![page_size, offset], map_row);
+        let items: Vec<AuditTrail> = match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => vec![],
+        };
+        (total, items)
     };
 
     (items, total)

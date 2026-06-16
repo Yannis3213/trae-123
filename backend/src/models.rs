@@ -129,6 +129,8 @@ pub struct InquiryOrder {
     pub is_overdue: bool,
     pub is_expiring: bool,
     pub exception_types: Vec<String>,
+    #[serde(default)]
+    pub allowed_actions: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -360,4 +362,30 @@ pub fn get_action_name(action: &str) -> &str {
         "login" => "登录",
         _ => action,
     }
+}
+
+pub fn get_allowed_actions(status: &str, role: &str) -> Vec<String> {
+    let mut actions = vec!["view".to_string()];
+    match role {
+        "inquiry_registrar" => {
+            if status == "pending_review" || status == "correction" || status == "returned" {
+                actions.push("correct".to_string());
+            }
+        }
+        "inquiry_supervisor" => {
+            if status == "handling" {
+                actions.push("handle".to_string());
+                actions.push("return".to_string());
+            }
+        }
+        "b2b_reviewer" => {
+            if status == "review" {
+                actions.push("review_pass".to_string());
+                actions.push("review_reject".to_string());
+                actions.push("return".to_string());
+            }
+        }
+        _ => {}
+    }
+    actions
 }

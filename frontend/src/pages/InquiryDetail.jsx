@@ -64,7 +64,7 @@ export default function InquiryDetail({ id }) {
   }
 
   const canCorrect = user?.role === 'inquiry_registrar' &&
-    (order?.status === 'correction' || order?.status === 'pending_review')
+    (order?.status === 'correction' || order?.status === 'pending_review' || order?.status === 'returned')
 
   const canHandle = user?.role === 'inquiry_supervisor' && order?.status === 'handling'
 
@@ -72,6 +72,8 @@ export default function InquiryDetail({ id }) {
 
   const canReturn = (user?.role === 'inquiry_supervisor' && order?.status === 'handling') ||
     (user?.role === 'b2b_reviewer' && order?.status === 'review')
+
+  const isReturned = order?.status === 'returned'
 
   const getStatusBadgeClass = (status) => {
     switch (status) {
@@ -186,6 +188,20 @@ export default function InquiryDetail({ id }) {
 
   return (
     <div className="inquiry-detail">
+      {isReturned && canCorrect && (
+        <div className="returned-alert">
+          <div className="alert-content">
+            <span className="alert-icon">⚠️</span>
+            <span className="alert-text">
+              该询价单已被退回，请根据退回原因进行补正后重新提交
+            </span>
+          </div>
+          <button className="btn btn-danger" onClick={() => handleAction('correct')}>
+            立即补正
+          </button>
+        </div>
+      )}
+
       <div className="detail-header">
         <div>
           <Link href="/inquiry-orders" className="back-link">← 返回列表</Link>
@@ -481,6 +497,38 @@ export default function InquiryDetail({ id }) {
           display: flex;
           flex-direction: column;
           gap: 16px;
+        }
+        .returned-alert {
+          background: linear-gradient(135deg, #fff1f0 0%, #ffccc7 100%);
+          border: 1px solid #ffa39e;
+          border-radius: 10px;
+          padding: 16px 20px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        }
+        .alert-content {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .alert-icon {
+          font-size: 22px;
+        }
+        .alert-text {
+          font-size: 14px;
+          color: #cf1322;
+          font-weight: 500;
+        }
+        .btn-danger {
+          background: #ff4d4f;
+          color: #fff;
+          border-color: #ff4d4f;
+        }
+        .btn-danger:hover {
+          background: #ff7875;
+          color: #fff;
+          border-color: #ff7875;
         }
         .detail-header {
           background: #fff;

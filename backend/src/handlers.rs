@@ -153,15 +153,18 @@ pub async fn get_inquiry_order(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    if get_user_from_headers(&headers).is_none() {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::<()>::error("无效的token")),
-        ).into_response();
-    }
+    let claims = match get_user_from_headers(&headers) {
+        Some(c) => c,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ApiResponse::<()>::error("无效的token")),
+            ).into_response();
+        }
+    };
 
     let state = state.lock().await;
-    match db::get_inquiry_order(&state.conn, id) {
+    match db::get_inquiry_order(&state.conn, id, Some(&claims.role)) {
         Some(order) => (StatusCode::OK, Json(ApiResponse::success(order))).into_response(),
         None => (
             StatusCode::NOT_FOUND,
@@ -327,7 +330,19 @@ pub async fn batch_handle(
     };
 
     let state = state.lock().await;
-    let result = db::batch_handle_orders(&state.conn, &req.ids, &req.action, req.remark, claims.user_id);
+    let result = db::batch_handle_orders(&state.conn, &req.ids, &req.action, req.remark.clone(), claims.user_id);
+
+    let _ = db::add_batch_audit_trail(
+        &state.conn,
+        claims.user_id,
+        &claims.role,
+        &claims.name,
+        &req.action,
+        result.success_ids.len(),
+        result.failed_ids.len(),
+        req.remark.clone(),
+    );
+
     (StatusCode::OK, Json(ApiResponse::success(result))).into_response()
 }
 
@@ -370,17 +385,25 @@ pub async fn list_audit_trails(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    if get_user_from_headers(&headers).is_none() {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::<()>::error("无效的token")),
-        ).into_response();
-    }
+    let claims = match get_user_from_headers(&headers) {
+        Some(c) => c,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(ApiResponse::<()>::error("无效的token")),
+            ).into_response();
+        }
+    };
 
     let state = state.lock().await;
     let page = query.page.unwrap_or(1);
     let page_size = query.page_size.unwrap_or(20);
-    let (items, total) = db::list_audit_trails(&state.conn, page, page_size);
+    let filter_user_id = if claims.role == "b2b_reviewer" {
+        None
+    } else {
+        Some(claims.user_id)
+    };
+    let (items, total) = db::list_audit_trails(&state.conn, page, page_size, filter_user_id);
 
     let resp = PaginatedResponse {
         items,
