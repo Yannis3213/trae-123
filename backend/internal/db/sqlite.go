@@ -200,5 +200,46 @@ func SeedDemoData(db *sql.DB) error {
 		}
 	}
 
+	overdueExceptionMsg := "逾期单据不能整批放行：BO-2026-004、BO-2026-008"
+	managerID := int64(3)
+	managerName := "生产经理"
+	managerRole := "production_manager"
+	auditRemark := "月底集中复核-逾期拦截"
+
+	batchExceptionOrders := []struct {
+		orderID       int64
+		currentStatus string
+		isSelfOverdue bool
+	}{
+		{4, "pending_review", true},
+		{8, "pending_review", true},
+	}
+
+	for _, bo := range batchExceptionOrders {
+		selfFlag := ""
+		if bo.isSelfOverdue {
+			selfFlag = "（本单逾期）"
+		}
+		detailText := overdueExceptionMsg + selfFlag
+		_, err := db.Exec(
+			`INSERT INTO audit_trail (order_id, action, from_status, to_status, operator_id, operator_name, operator_role, detail, exception_reason, created_at)
+			 VALUES (?, 'batch_exception_approve', ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bo.orderID, bo.currentStatus, bo.currentStatus, managerID, managerName, managerRole,
+			detailText, overdueExceptionMsg, now,
+		)
+		if err != nil {
+			return fmt.Errorf("insert audit_trail exception: %w", err)
+		}
+
+		_, err = db.Exec(
+			`INSERT INTO processing_records (order_id, action, operator_id, operator_name, opinion, remark, created_at)
+			 VALUES (?, '批量处理异常-逾期拦截', ?, ?, ?, ?, ?)`,
+			bo.orderID, managerID, managerName, detailText, auditRemark, now,
+		)
+		if err != nil {
+			return fmt.Errorf("insert processing_records exception: %w", err)
+		}
+	}
+
 	return nil
 }

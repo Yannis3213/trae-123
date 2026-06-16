@@ -39,6 +39,13 @@ export default function ManagerWorkbench() {
   }, [statusFilter])
 
   const totalCount = orders.length
+  const selectedOrders = orders.filter((o) => selectedIds.includes(o.id))
+  const selectedOverdue = selectedOrders.filter((o) => o.is_overdue)
+  const selectedByStatus = {
+    draft: selectedOrders.filter((o) => o.status === 'draft'),
+    pending_review: selectedOrders.filter((o) => o.status === 'pending_review'),
+    archived: selectedOrders.filter((o) => o.status === 'archived'),
+  }
   const pendingArchiveCount = orders.filter((o) => o.status === 'pending_review').length
   const overdueCount = orders.filter((o) => o.is_overdue).length
   const archivedCount = orders.filter((o) => o.status === 'archived').length
@@ -75,20 +82,25 @@ export default function ManagerWorkbench() {
       setError('请选择至少一个加工单')
       return
     }
-    const hasOverdue = orders
-      .filter((o) => selectedIds.includes(o.id))
-      .some((o) => o.is_overdue)
-    if (hasOverdue) {
-      setError('逾期单据不能整批放行')
+    const overdueOrders = orders.filter((o) => selectedIds.includes(o.id) && o.is_overdue)
+    const missingFields = []
+    if (!batchForm.responsible_person) missingFields.push('责任人')
+    if (!batchForm.deadline) missingFields.push('截止日期')
+    if (!batchForm.processing_opinion) missingFields.push('处理意见')
+    if (!batchForm.audit_remark) missingFields.push('审核备注')
+    if (missingFields.length > 0) {
+      setError(`必填项缺失：${missingFields.join('、')}`)
       return
     }
-    if (!batchForm.responsible_person || !batchForm.deadline || !batchForm.processing_opinion || !batchForm.audit_remark) {
-      setError('所有字段为必填')
+    if (overdueOrders.length > 0) {
+      const names = overdueOrders.map((o) => `${o.order_no}(${o.material_name})`).join('、')
+      setError(`逾期单据不能整批放行：${names}`)
       return
     }
     try {
       await batchAction({
         order_ids: selectedIds,
+        action: 'approve',
         ...batchForm,
       })
       setShowBatch(false)
@@ -225,12 +237,59 @@ export default function ManagerWorkbench() {
 
       {showBatch && (
         <div className="modal-overlay" onClick={() => setShowBatch(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
             <h3>批量处理</h3>
-            <p style={{ fontSize: 13, color: '#888', marginBottom: 16 }}>
-              已选择 {selectedIds.length} 个加工单
-            </p>
-            {error && <div className="error-msg">{error}</div>}
+
+            <div className="batch-summary-card">
+              <div className="batch-summary-row">
+                <span className="batch-summary-label">已选择单据</span>
+                <span className="batch-summary-value">{selectedIds.length} 个</span>
+              </div>
+              <div className="batch-summary-row">
+                <span className="batch-summary-label">状态分布</span>
+                <span className="batch-summary-value">
+                  草稿 {selectedByStatus.draft.length} · 待复核 {selectedByStatus.pending_review.length} · 已归档 {selectedByStatus.archived.length}
+                </span>
+              </div>
+              <div className={`batch-summary-row ${selectedOverdue.length > 0 ? 'batch-error' : ''}`}>
+                <span className="batch-summary-label">逾期单据</span>
+                <span className="batch-summary-value">
+                  {selectedOverdue.length === 0 ? '无' : (
+                    <>
+                      <strong style={{ color: '#f44336' }}>{selectedOverdue.length} 个（拦截）</strong>
+                      <div style={{ fontSize: 12, marginTop: 4, color: '#f44336' }}>
+                        {selectedOverdue.map((o) => `${o.order_no}(${o.material_name})`).join('、')}
+                      </div>
+                    </>
+                  )}
+                </span>
+              </div>
+              {selectedOrders.length > 0 && (
+                <div className="batch-summary-row">
+                  <span className="batch-summary-label">涉及批次号</span>
+                  <span className="batch-summary-value" style={{ fontSize: 12 }}>
+                    {selectedOrders.map((o) => o.batch_no).join('、')}
+                  </span>
+                </div>
+              )}
+              {batchForm.audit_remark && (
+                <div className="batch-summary-row">
+                  <span className="batch-summary-label">审核备注</span>
+                  <span className="batch-summary-value" style={{ fontSize: 12 }}>{batchForm.audit_remark}</span>
+                </div>
+              )}
+            </div>
+
+            {error && (
+              <div className="batch-exception-card">
+                <div className="batch-exception-title">⚠ 异常拦截</div>
+                <div className="batch-exception-msg">{error}</div>
+                {batchForm.responsible_person && (
+                  <div className="batch-exception-meta">责任人：{batchForm.responsible_person}</div>
+                )}
+              </div>
+            )}
+
             <div className="form-group">
               <label>责任人 *</label>
               <input value={batchForm.responsible_person || ''} onChange={(e) => setBatchForm({ ...batchForm, responsible_person: e.target.value })} />
@@ -245,7 +304,7 @@ export default function ManagerWorkbench() {
             </div>
             <div className="form-group">
               <label>审核备注 *</label>
-              <textarea value={batchForm.audit_remark || ''} onChange={(e) => setBatchForm({ ...batchForm, audit_remark: e.target.value })} />
+              <textarea value={batchForm.audit_remark || ''} onChange={(e) => setBatchForm({ ...batchForm, audit_remark: e.target.value })} placeholder="月底集中处理，请填写追溯说明" />
             </div>
             <div className="modal-actions">
               <button className="btn btn-secondary" onClick={() => setShowBatch(false)}>取消</button>

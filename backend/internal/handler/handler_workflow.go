@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"batch-order-system/internal/model"
 
@@ -219,39 +220,96 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.ResponsiblePerson == "" || req.Deadline == "" || req.ProcessingOpinion == "" || req.AuditRemark == "" {
-		h.jsonError(w, http.StatusBadRequest, "负责人、截止日期、加工意见和审核备注不能为空")
+	username, role := h.getContextUser(r)
+	displayName := h.getUserDisplayName(username)
+
+	missingFields := []string{}
+	if req.ResponsiblePerson == "" {
+		missingFields = append(missingFields, "责任人")
+	}
+	if req.Deadline == "" {
+		missingFields = append(missingFields, "截止日期")
+	}
+	if req.ProcessingOpinion == "" {
+		missingFields = append(missingFields, "加工意见")
+	}
+	if req.AuditRemark == "" {
+		missingFields = append(missingFields, "审核备注")
+	}
+	if len(missingFields) > 0 {
+		missingMsg := "必填项缺失：" + strings.Join(missingFields, "、")
+		for _, oid := range req.OrderIDs {
+			var currentStatus string
+			h.DB.QueryRow("SELECT status FROM batch_orders WHERE id = ?", oid).Scan(&currentStatus)
+			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, missingMsg, missingMsg)
+			h.addProcessingRecord(oid, "批量处理异常-必填缺失", username, missingMsg, req.AuditRemark)
+		}
+		h.jsonError(w, http.StatusBadRequest, missingMsg)
 		return
 	}
 
+	overdueOrderIDs := []int64{}
+	overdueOrderNos := []string{}
 	for _, oid := range req.OrderIDs {
 		var isOverdue int
-		h.DB.QueryRow("SELECT is_overdue FROM batch_orders WHERE id = ?", oid).Scan(&isOverdue)
+		var orderNo string
+		h.DB.QueryRow("SELECT is_overdue, order_no FROM batch_orders WHERE id = ?", oid).Scan(&isOverdue, &orderNo)
 		if isOverdue == 1 {
-			h.jsonError(w, http.StatusBadRequest, "逾期订单不能批量处理")
-			return
+			overdueOrderIDs = append(overdueOrderIDs, oid)
+			overdueOrderNos = append(overdueOrderNos, orderNo)
 		}
 	}
+	if len(overdueOrderIDs) > 0 {
+		overdueMsg := "逾期单据不能整批放行：" + strings.Join(overdueOrderNos, "、")
+		for _, oid := range req.OrderIDs {
+			var currentStatus string
+			h.DB.QueryRow("SELECT status FROM batch_orders WHERE id = ?", oid).Scan(&currentStatus)
+			overdueFlag := ""
+			for _, oo := range overdueOrderIDs {
+				if oo == oid {
+					overdueFlag = "（本单逾期）"
+					break
+				}
+			}
+			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, overdueMsg+overdueFlag, overdueMsg)
+			h.addProcessingRecord(oid, "批量处理异常-逾期拦截", username, overdueMsg+overdueFlag, req.AuditRemark)
+		}
+		h.jsonError(w, http.StatusBadRequest, overdueMsg)
+		return
+	}
 
-	username, role := h.getContextUser(r)
-	displayName := h.getUserDisplayName(username)
 	now := model.NowStr()
+	successCount := 0
+	failedOrderIDs := []int64{}
+	failedOrderNos := []string{}
 
 	for _, oid := range req.OrderIDs {
 		var currentStatus string
-		h.DB.QueryRow("SELECT status FROM batch_orders WHERE id = ?", oid).Scan(&currentStatus)
+		var orderNo string
+		h.DB.QueryRow("SELECT status, order_no FROM batch_orders WHERE id = ?", oid).Scan(&currentStatus, &orderNo)
 
 		_, err := h.DB.Exec(
 			"UPDATE batch_orders SET responsible_person=?, deadline=?, processing_opinion=?, audit_remark=?, updated_at=? WHERE id=?",
 			req.ResponsiblePerson, req.Deadline, req.ProcessingOpinion, req.AuditRemark, now, oid,
 		)
 		if err != nil {
+			failedOrderIDs = append(failedOrderIDs, oid)
+			failedOrderNos = append(failedOrderNos, orderNo)
+			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, "更新失败："+err.Error(), err.Error())
+			h.addProcessingRecord(oid, "批量处理异常-更新失败", username, "更新失败："+err.Error(), req.AuditRemark)
 			continue
 		}
 
-		h.addAuditTrail(oid, "batch_"+req.Action, currentStatus, currentStatus, username, role, displayName+"批量操作："+req.Action, "")
+		successCount++
+		h.addAuditTrail(oid, "batch_"+req.Action, currentStatus, currentStatus, username, role, displayName+"批量操作："+req.Action+"；责任人："+req.ResponsiblePerson+"；截止："+req.Deadline, "")
 		h.addProcessingRecord(oid, "批量处理-"+req.Action, username, req.ProcessingOpinion, req.AuditRemark)
 	}
 
-	h.jsonOK(w, map[string]interface{}{"affected": len(req.OrderIDs)})
+	if len(failedOrderIDs) > 0 {
+		failMsg := fmt.Sprintf("批量处理部分失败：成功 %d 个，失败 %d 个（%s）", successCount, len(failedOrderIDs), strings.Join(failedOrderNos, "、"))
+		h.jsonError(w, http.StatusBadRequest, failMsg)
+		return
+	}
+
+	h.jsonOK(w, map[string]interface{}{"affected": successCount})
 }

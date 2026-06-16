@@ -93,6 +93,18 @@ export default function BatchOrderDetail() {
     }
   }
 
+  function getAuditResponsible(detail) {
+    if (!detail) return null
+    const m = detail.match(/责任人[：:]\s*([^；；;\n]+)/)
+    return m ? m[1] : null
+  }
+
+  function getAuditRemark(detail) {
+    if (!detail) return null
+    const m = detail.match(/审核备注[：:]\s*([^；；;\n]+)/)
+    return m ? m[1] : null
+  }
+
   if (loading) return <div className="loading">加载中...</div>
   if (!order) return <div className="empty-state">未找到该加工单</div>
 
@@ -206,22 +218,54 @@ export default function BatchOrderDetail() {
             <div className="empty-state">暂无审计记录</div>
           ) : (
             <ul className="audit-list">
-              {auditTrail.map((a) => (
-                <li key={a.id} className="audit-item">
-                  <div className="audit-status">
-                    <span className="from">{a.from_status ? (STATUS_MAP[a.from_status] || a.from_status) : '-'}</span>
-                    {a.from_status && a.to_status && <span className="arrow">→</span>}
-                    <span className="to">{STATUS_MAP[a.to_status] || a.to_status}</span>
-                  </div>
-                  <div className="audit-detail">
-                    <span className="audit-action">{a.action}</span>
-                    <span className="audit-operator">{a.operator_name}</span>
-                    <span className="audit-time">{a.created_at}</span>
-                  </div>
-                  {a.detail && <div className="audit-detail-text">{a.detail}</div>}
-                  {a.exception_reason && <div className="audit-exception">异常原因：{a.exception_reason}</div>}
-                </li>
-              ))}
+              {auditTrail.map((a) => {
+                const isException = a.action && a.action.startsWith('batch_exception_')
+                const isBatch = a.action && a.action.startsWith('batch_')
+                const responsible = getAuditResponsible(a.detail)
+                const auditRemark = getAuditRemark(a.detail)
+                const displayAction = isException
+                  ? a.action.replace('batch_exception_', '批量异常-')
+                  : isBatch
+                  ? a.action.replace('batch_', '批量-')
+                  : a.action
+                return (
+                  <li key={a.id} className={`audit-item ${isException ? 'audit-item-exception' : ''} ${isBatch ? 'audit-item-batch' : ''}`}>
+                    <div className="audit-row">
+                      <div className="audit-status">
+                        {isException && <span className="audit-badge audit-badge-danger">异常</span>}
+                        {isBatch && !isException && <span className="audit-badge audit-badge-info">批量</span>}
+                        <span className="from">{a.from_status ? (STATUS_MAP[a.from_status] || a.from_status) : '-'}</span>
+                        {a.from_status && a.to_status && <span className="arrow">→</span>}
+                        <span className="to">{STATUS_MAP[a.to_status] || a.to_status}</span>
+                      </div>
+                      <div className="audit-detail">
+                        <span className="audit-action">{displayAction}</span>
+                        <span className="audit-operator">{a.operator_name}</span>
+                        {a.operator_role && <span className="audit-role">（{a.operator_role}）</span>}
+                        <span className="audit-time">{a.created_at}</span>
+                      </div>
+                    </div>
+                    {a.detail && <div className="audit-detail-text">{a.detail}</div>}
+                    {responsible && (
+                      <div className="audit-meta-row">
+                        <span className="audit-meta-label">责任人</span>
+                        <span className="audit-meta-value">{responsible}</span>
+                      </div>
+                    )}
+                    {auditRemark && (
+                      <div className="audit-meta-row">
+                        <span className="audit-meta-label">审核备注</span>
+                        <span className="audit-meta-value">{auditRemark}</span>
+                      </div>
+                    )}
+                    {a.exception_reason && (
+                      <div className="audit-exception">
+                        <strong>异常原因：</strong>{a.exception_reason}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
         </div>
