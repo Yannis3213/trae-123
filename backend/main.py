@@ -1,0 +1,531 @@
+from fastapi import FastAPI, Depends, HTTPException, status, Body
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from datetime import datetime, timedelta
+from typing import List, Optional
+
+from database import get_db, engine, Base
+from models import User, TestReport, ProcessTrace, Attachment
+from schemas import (
+    UserLogin, LoginResponse, UserResponse,
+    TestReportCreate, TestReportUpdate, TestReportResponse,
+    TestReportListResponse, ReportListResponse,
+    StatusTransitionRequest, BatchOperationRequest,
+    FilterParams, ApiResponse, AttachmentCreate, AttachmentResponse
+)
+from auth import verify_password, create_access_token, get_current_user
+from services import (
+    validate_transition, apply_transition,
+    get_filtered_reports, calculate_statistics,
+    enrich_report_response, enrich_report_list_item,
+    get_permission_explanation, update_overdue_status,
+    check_permission, ROLE_PERMISSIONS
+)
+
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(
+    title="环境检测公司-月底集中处理检测报告单系统",
+    description="环境检测报告单全流程管理系统",
+    version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3006"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.post("/api/auth/login", response_model=ApiResponse)
+async def login(request: UserLogin, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.username == request.username).first()
+    if not user or not verify_password(request.password, user.password_hash):
+        return ApiResponse(
+            success=False,
+            message="用户名或密码错误",
+            error_code="INVALID_CREDENTIALS"
+        )
+    
+    access_token = create_access_token(
+        data={"sub": user.username, "role": user.role}
+    )
+    
+    return ApiResponse(
+        success=True,
+        message="登录成功",
+        data=LoginResponse(
+            access_token=access_token,
+            user=UserResponse.model_validate(user)
+        )
+    )
+
+
+@app.get("/api/auth/me", response_model=ApiResponse)
+async def get_current_user_info(current_user: User = Depends(get_current_user)):
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=UserResponse.model_validate(current_user)
+    )
+
+
+@app.get("/api/users", response_model=ApiResponse)
+async def get_users(
+    role: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(User)
+    if role:
+        query = query.filter(User.role == role)
+    users = query.all()
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=[UserResponse.model_validate(u) for u in users]
+    )
+
+
+@app.get("/api/permission-explanation", response_model=ApiResponse)
+async def permission_explanation():
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=get_permission_explanation()
+    )
+
+
+@app.get("/api/reports", response_model=ApiResponse)
+async def get_reports(
+    status: Optional[str] = None,
+    test_type: Optional[str] = None,
+    priority: Optional[str] = None,
+    is_overdue: Optional[bool] = None,
+    evidence_missing: Optional[bool] = None,
+    has_correction: Optional[bool] = None,
+    creator_id: Optional[int] = None,
+    current_handler_id: Optional[int] = None,
+    keyword: Optional[str] = None,
+    start_date: Optional[datetime] = None,
+    end_date: Optional[datetime] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    filters = FilterParams(
+        status=status,
+        test_type=test_type,
+        priority=priority,
+        is_overdue=is_overdue,
+        evidence_missing=evidence_missing,
+        has_correction=has_correction,
+        creator_id=creator_id,
+        current_handler_id=current_handler_id,
+        keyword=keyword,
+        start_date=start_date,
+        end_date=end_date
+    )
+    
+    pending, processing, closed = get_filtered_reports(db, current_user, filters)
+    
+    statistics = calculate_statistics(pending, processing, closed)
+    
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=ReportListResponse(
+            pending=[enrich_report_list_item(r, db) for r in pending],
+            processing=[enrich_report_list_item(r, db) for r in processing],
+            closed=[enrich_report_list_item(r, db) for r in closed],
+            statistics=statistics
+        )
+    )
+
+
+@app.get("/api/reports/{report_id}", response_model=ApiResponse)
+async def get_report(
+    report_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    can_view_all = ROLE_PERMISSIONS.get(current_user.role, {}).get("can_view_all", False)
+    if not can_view_all and report.creator_id != current_user.id and report.current_handler_id != current_user.id:
+        return ApiResponse(
+            success=False,
+            message="【权限不足】您无权查看此报告单",
+            error_code="PERMISSION_DENIED"
+        )
+    
+    update_overdue_status(db, report)
+    db.commit()
+    
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=enrich_report_response(report, db)
+    )
+
+
+@app.post("/api/reports", response_model=ApiResponse)
+async def create_report(
+    request: TestReportCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    permission_ok, permission_msg = check_permission(current_user, "创建报告单", "登记")
+    if not permission_ok:
+        return ApiResponse(
+            success=False,
+            message=f"【权限不足】{permission_msg}",
+            error_code="PERMISSION_DENIED"
+        )
+    
+    existing = db.query(TestReport).filter(TestReport.report_no == request.report_no).first()
+    if existing:
+        return ApiResponse(
+            success=False,
+            message="报告单编号已存在",
+            error_code="DUPLICATE_REPORT_NO"
+        )
+    
+    report = TestReport(
+        report_no=request.report_no,
+        project_name=request.project_name,
+        sample_no=request.sample_no,
+        test_type=request.test_type,
+        test_items=request.test_items,
+        priority=request.priority,
+        deadline=request.deadline,
+        remarks=request.remarks,
+        test_data=request.test_data,
+        creator_id=current_user.id,
+        status="待派发"
+    )
+    
+    if report.deadline:
+        now = datetime.utcnow()
+        report.is_overdue = now > report.deadline
+        report.is_near_deadline = (report.deadline - now) <= timedelta(days=1) and not report.is_overdue
+    
+    db.add(report)
+    db.flush()
+    
+    trace = ProcessTrace(
+        report_id=report.id,
+        operator_id=current_user.id,
+        action="创建报告单",
+        from_status=None,
+        to_status="待派发",
+        stage="登记",
+        remarks=request.remarks or "检测报告单创建完成"
+    )
+    db.add(trace)
+    db.commit()
+    db.refresh(report)
+    
+    return ApiResponse(
+        success=True,
+        message="创建成功",
+        data=enrich_report_response(report, db)
+    )
+
+
+@app.put("/api/reports/{report_id}", response_model=ApiResponse)
+async def update_report(
+    report_id: int,
+    request: TestReportUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    can_edit = ROLE_PERMISSIONS.get(current_user.role, {}).get("can_edit_others", False)
+    if not can_edit and report.creator_id != current_user.id:
+        return ApiResponse(
+            success=False,
+            message="【权限不足】您无权修改此报告单",
+            error_code="PERMISSION_DENIED"
+        )
+    
+    if report.status != "待派发":
+        return ApiResponse(
+            success=False,
+            message="【状态错误】只有待派发状态的报告单可以修改基本信息",
+            error_code="INVALID_STATUS"
+        )
+    
+    update_data = request.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        setattr(report, key, value)
+    
+    if report.deadline:
+        now = datetime.utcnow()
+        report.is_overdue = now > report.deadline
+        report.is_near_deadline = (report.deadline - now) <= timedelta(days=1) and not report.is_overdue
+    
+    db.commit()
+    db.refresh(report)
+    
+    return ApiResponse(
+        success=True,
+        message="更新成功",
+        data=enrich_report_response(report, db)
+    )
+
+
+@app.post("/api/reports/{report_id}/transition", response_model=ApiResponse)
+async def transition_report(
+    report_id: int,
+    request: StatusTransitionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    valid, message, error_info = validate_transition(db, report, current_user, request)
+    if not valid:
+        return ApiResponse(
+            success=False,
+            message=message,
+            error_code=error_info.get("error_code", "VALIDATION_ERROR")
+        )
+    
+    report = apply_transition(db, report, current_user, request)
+    db.commit()
+    db.refresh(report)
+    
+    return ApiResponse(
+        success=True,
+        message=f"{request.action}操作成功",
+        data=enrich_report_response(report, db)
+    )
+
+
+@app.post("/api/reports/batch-operation", response_model=ApiResponse)
+async def batch_operation(
+    request: BatchOperationRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    results = []
+    success_count = 0
+    fail_count = 0
+    
+    for report_id in request.report_ids:
+        report = db.query(TestReport).filter(TestReport.id == report_id).first()
+        if not report:
+            results.append({"report_id": report_id, "success": False, "message": "报告单不存在"})
+            fail_count += 1
+            continue
+        
+        transition_request = StatusTransitionRequest(
+            action=request.action,
+            to_status=request.to_status,
+            remarks=request.remarks
+        )
+        
+        valid, message, error_info = validate_transition(db, report, current_user, transition_request)
+        if not valid:
+            results.append({"report_id": report_id, "success": False, "message": message, "error_code": error_info.get("error_code")})
+            fail_count += 1
+            continue
+        
+        apply_transition(db, report, current_user, transition_request)
+        success_count += 1
+        results.append({"report_id": report_id, "success": True, "message": "操作成功"})
+    
+    db.commit()
+    
+    return ApiResponse(
+        success=True,
+        message=f"批量操作完成，成功{success_count}条，失败{fail_count}条",
+        data={
+            "success_count": success_count,
+            "fail_count": fail_count,
+            "total_count": len(request.report_ids),
+            "results": results
+        }
+    )
+
+
+@app.get("/api/reports/{report_id}/traces", response_model=ApiResponse)
+async def get_report_traces(
+    report_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    traces = db.query(ProcessTrace).filter(ProcessTrace.report_id == report_id).order_by(ProcessTrace.created_at.asc()).all()
+    
+    traces_response = []
+    for trace in traces:
+        operator = db.query(User).filter(User.id == trace.operator_id).first()
+        traces_response.append({
+            "id": trace.id,
+            "report_id": trace.report_id,
+            "operator_id": trace.operator_id,
+            "operator_name": operator.real_name if operator else "未知",
+            "action": trace.action,
+            "from_status": trace.from_status,
+            "to_status": trace.to_status,
+            "stage": trace.stage,
+            "remarks": trace.remarks,
+            "fail_reason": trace.fail_reason,
+            "correction_content": trace.correction_content,
+            "created_at": trace.created_at
+        })
+    
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=traces_response
+    )
+
+
+@app.get("/api/reports/{report_id}/attachments", response_model=ApiResponse)
+async def get_report_attachments(
+    report_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    attachments = db.query(Attachment).filter(Attachment.report_id == report_id).all()
+    
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=[AttachmentResponse.model_validate(a) for a in attachments]
+    )
+
+
+@app.post("/api/reports/{report_id}/attachments", response_model=ApiResponse)
+async def add_attachment(
+    report_id: int,
+    request: AttachmentCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    attachment = Attachment(
+        report_id=report_id,
+        file_name=request.file_name,
+        file_path=request.file_path,
+        file_type=request.file_type,
+        file_size=request.file_size,
+        uploaded_by=current_user.id,
+        description=request.description
+    )
+    
+    db.add(attachment)
+    db.commit()
+    db.refresh(attachment)
+    
+    return ApiResponse(
+        success=True,
+        message="附件上传成功",
+        data=AttachmentResponse.model_validate(attachment)
+    )
+
+
+@app.delete("/api/reports/{report_id}/attachments/{attachment_id}", response_model=ApiResponse)
+async def delete_attachment(
+    report_id: int,
+    attachment_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    attachment = db.query(Attachment).filter(
+        Attachment.id == attachment_id,
+        Attachment.report_id == report_id
+    ).first()
+    
+    if not attachment:
+        return ApiResponse(
+            success=False,
+            message="附件不存在",
+            error_code="NOT_FOUND"
+        )
+    
+    if attachment.uploaded_by != current_user.id and not ROLE_PERMISSIONS.get(current_user.role, {}).get("can_edit_others", False):
+        return ApiResponse(
+            success=False,
+            message="【权限不足】您无权删除此附件",
+            error_code="PERMISSION_DENIED"
+        )
+    
+    db.delete(attachment)
+    db.commit()
+    
+    return ApiResponse(
+        success=True,
+        message="删除成功"
+    )
+
+
+@app.get("/api/statistics/dashboard", response_model=ApiResponse)
+async def get_dashboard_statistics(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    filters = FilterParams()
+    pending, processing, closed = get_filtered_reports(db, current_user, filters)
+    statistics = calculate_statistics(pending, processing, closed)
+    
+    return ApiResponse(
+        success=True,
+        message="获取成功",
+        data=statistics
+    )
+
+
+@app.get("/api/health")
+async def health_check():
+    return {"status": "healthy", "service": "test-report-system", "port": 8006}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8006)

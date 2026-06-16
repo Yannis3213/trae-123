@@ -1,0 +1,635 @@
+import sys
+import os
+from datetime import datetime, timedelta
+from sqlalchemy.orm import Session
+from database import engine, Base, SessionLocal
+from models import User, TestReport, Attachment, ProcessTrace
+from auth import get_password_hash
+
+Base.metadata.drop_all(bind=engine)
+Base.metadata.create_all(bind=engine)
+
+db = SessionLocal()
+
+try:
+    users = [
+        User(
+            username="sampler1",
+            password_hash=get_password_hash("123456"),
+            real_name="张伟",
+            role="sampler",
+            department="采样部"
+        ),
+        User(
+            username="supervisor1",
+            password_hash=get_password_hash("123456"),
+            real_name="李主管",
+            role="supervisor",
+            department="检测部"
+        ),
+        User(
+            username="reviewer1",
+            password_hash=get_password_hash("123456"),
+            real_name="王负责人",
+            role="reviewer",
+            department="质量部"
+        ),
+        User(
+            username="tester1",
+            password_hash=get_password_hash("123456"),
+            real_name="陈实验员",
+            role="tester",
+            department="实验室"
+        ),
+        User(
+            username="checker1",
+            password_hash=get_password_hash("123456"),
+            real_name="刘复核员",
+            role="checker",
+            department="质量部"
+        ),
+        User(
+            username="issuer1",
+            password_hash=get_password_hash("123456"),
+            real_name="赵出具员",
+            role="issuer",
+            department="报告部"
+        ),
+    ]
+    db.add_all(users)
+    db.flush()
+
+    user_map = {u.username: u for u in users}
+
+    now = datetime.utcnow()
+
+    reports = [
+        TestReport(
+            report_no="HJ202606001",
+            project_name="XX工业园区废水排放检测",
+            sample_no="FS-2026-0601",
+            test_type="废水检测",
+            test_items="pH、COD、BOD5、氨氮、总磷、总氮",
+            status="待派发",
+            priority="high",
+            deadline=now + timedelta(days=3),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data=None,
+            review_data=None,
+            final_evidence=None,
+            remarks="工业园区第三季度例行检测",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=None,
+            created_at=now - timedelta(hours=2),
+            updated_at=now - timedelta(hours=2)
+        ),
+        TestReport(
+            report_no="HJ202606002",
+            project_name="XX居住区大气环境检测",
+            sample_no="DQ-2026-0602",
+            test_type="大气检测",
+            test_items="PM2.5、PM10、SO2、NO2、O3、CO",
+            status="处理中",
+            priority="normal",
+            deadline=now + timedelta(days=5),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data='{"PM2.5": "35μg/m³", "PM10": "65μg/m³", "SO2": "0.02mg/m³"}',
+            review_data=None,
+            final_evidence=None,
+            remarks="居住区环境质量评估",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=user_map["tester1"].id,
+            created_at=now - timedelta(days=1),
+            updated_at=now - timedelta(hours=4)
+        ),
+        TestReport(
+            report_no="HJ202606003",
+            project_name="XX医院污水检测",
+            sample_no="YY-2026-0603",
+            test_type="医疗废水",
+            test_items="粪大肠菌群、总余氯、COD、BOD5",
+            status="处理中",
+            priority="high",
+            deadline=now - timedelta(days=1),
+            is_overdue=True,
+            is_near_deadline=True,
+            evidence_missing=True,
+            has_correction=True,
+            correction_count=1,
+            fail_reason="缺少消毒记录和采样现场照片",
+            test_data='{"粪大肠菌群": "未检出", "总余氯": "2.5mg/L", "COD": "45mg/L"}',
+            review_data='{"数据完整性": "待补充", "准确性": "需复核"}',
+            final_evidence=None,
+            remarks="医院污水处理设施验收检测",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=user_map["checker1"].id,
+            created_at=now - timedelta(days=5),
+            updated_at=now - timedelta(hours=1)
+        ),
+        TestReport(
+            report_no="HJ202606004",
+            project_name="XX企业噪声检测",
+            sample_no="ZS-2026-0604",
+            test_type="噪声检测",
+            test_items="昼间等效声级、夜间等效声级",
+            status="已关闭",
+            priority="low",
+            deadline=now - timedelta(days=3),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data='{"昼间": "58dB(A)", "夜间": "48dB(A)"}',
+            review_data='{"数据完整性": "完整", "准确性": "符合要求"}',
+            final_evidence='{"检测结论": "符合GB12348-2008 2类区标准", "检测人": "陈实验员", "复核人": "刘复核员"}',
+            remarks="企业厂界噪声例行检测",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=None,
+            created_at=now - timedelta(days=7),
+            updated_at=now - timedelta(days=2)
+        ),
+        TestReport(
+            report_no="HJ202606005",
+            project_name="XX土壤重金属检测",
+            sample_no="TR-2026-0605",
+            test_type="土壤检测",
+            test_items="镉、汞、砷、铅、铬、铜、锌、镍",
+            status="处理中",
+            priority="normal",
+            deadline=now + timedelta(days=1),
+            is_overdue=False,
+            is_near_deadline=True,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data='{"镉": "0.15mg/kg", "汞": "0.08mg/kg", "砷": "12.3mg/kg"}',
+            review_data='{"数据完整性": "完整", "准确性": "已复核"}',
+            final_evidence=None,
+            remarks="农用地土壤环境质量检测",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=user_map["issuer1"].id,
+            created_at=now - timedelta(days=3),
+            updated_at=now - timedelta(hours=6)
+        ),
+        TestReport(
+            report_no="HJ202606006",
+            project_name="XX加油站油气回收检测",
+            sample_no="YQ-2026-0606",
+            test_type="油气检测",
+            test_items="液阻、气液比、密闭性",
+            status="待派发",
+            priority="normal",
+            deadline=now + timedelta(days=7),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data=None,
+            review_data=None,
+            final_evidence=None,
+            remarks="加油站年度检测",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=None,
+            created_at=now - timedelta(minutes=30),
+            updated_at=now - timedelta(minutes=30)
+        ),
+        TestReport(
+            report_no="HJ202606007",
+            project_name="XX饮用水水质检测",
+            sample_no="YS-2026-0607",
+            test_type="饮用水",
+            test_items="菌落总数、总大肠菌群、色度、浑浊度、pH",
+            status="处理中",
+            priority="high",
+            deadline=now - timedelta(hours=2),
+            is_overdue=True,
+            is_near_deadline=True,
+            evidence_missing=False,
+            has_correction=True,
+            correction_count=2,
+            fail_reason="第一次：菌落总数检测数据异常；第二次：缺少检测仪器校准记录",
+            test_data='{"菌落总数": "12CFU/mL", "总大肠菌群": "未检出", "pH": "7.2"}',
+            review_data='{"数据完整性": "完整", "准确性": "已复核，仪器校准记录已补充"}',
+            final_evidence=None,
+            remarks="二次供水水质检测",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=user_map["checker1"].id,
+            created_at=now - timedelta(days=4),
+            updated_at=now - timedelta(hours=3)
+        ),
+        TestReport(
+            report_no="HJ202606008",
+            project_name="XX室内空气质量检测",
+            sample_no="SN-2026-0608",
+            test_type="室内空气",
+            test_items="甲醛、苯、甲苯、二甲苯、TVOC",
+            status="已关闭",
+            priority="normal",
+            deadline=now - timedelta(days=5),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=False,
+            has_correction=False,
+            correction_count=0,
+            test_data='{"甲醛": "0.05mg/m³", "苯": "0.01mg/m³", "TVOC": "0.4mg/m³"}',
+            review_data='{"数据完整性": "完整", "准确性": "符合要求"}',
+            final_evidence='{"检测结论": "符合GB50325-2020 Ⅰ类民用建筑标准", "检测人": "陈实验员", "复核人": "刘复核员"}',
+            remarks="新装修办公室空气质量验收",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=None,
+            created_at=now - timedelta(days=10),
+            updated_at=now - timedelta(days=4)
+        ),
+    ]
+    db.add_all(reports)
+    db.flush()
+
+    report_map = {r.report_no: r for r in reports}
+
+    traces = [
+        ProcessTrace(
+            report_id=report_map["HJ202606002"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="采样完成，提交检测申请",
+            created_at=now - timedelta(days=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606002"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="派发至实验室进行检测",
+            created_at=now - timedelta(hours=8)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606002"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="完成大气样本检测，录入原始数据",
+            created_at=now - timedelta(hours=4)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606003"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="医院污水采样完成",
+            created_at=now - timedelta(days=5)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606003"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="加急处理",
+            created_at=now - timedelta(days=4)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606003"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="完成检测数据录入",
+            created_at=now - timedelta(days=3)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606003"].id,
+            operator_id=user_map["checker1"].id,
+            action="退回补正",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            fail_reason="缺少消毒记录和采样现场照片",
+            correction_content="请补充消毒处理记录和采样时的现场照片作为佐证材料",
+            remarks="证据不齐全，需补充",
+            created_at=now - timedelta(days=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606003"].id,
+            operator_id=user_map["tester1"].id,
+            action="补正后重新提交",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            correction_content="已补充消毒记录和现场照片，详见附件",
+            remarks="补正材料已上传",
+            created_at=now - timedelta(hours=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606004"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="企业噪声监测采样完成",
+            created_at=now - timedelta(days=7)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606004"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="安排实验室检测",
+            created_at=now - timedelta(days=6)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606004"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="噪声检测数据已录入",
+            created_at=now - timedelta(days=5)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606004"].id,
+            operator_id=user_map["checker1"].id,
+            action="复核通过",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            remarks="数据完整准确，符合检测规范",
+            created_at=now - timedelta(days=4)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606004"].id,
+            operator_id=user_map["issuer1"].id,
+            action="出具报告",
+            from_status="处理中",
+            to_status="已关闭",
+            stage="报告出具",
+            remarks="检测报告已出具，流程结束",
+            created_at=now - timedelta(days=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606005"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="土壤采样完成，共采集5个样本",
+            created_at=now - timedelta(days=3)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606005"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="请尽快检测，临近截止日期",
+            created_at=now - timedelta(days=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606005"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="重金属检测数据已录入",
+            created_at=now - timedelta(days=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606005"].id,
+            operator_id=user_map["checker1"].id,
+            action="复核通过",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            remarks="检测数据完整，平行样符合要求",
+            created_at=now - timedelta(hours=6)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="二次供水采样完成",
+            created_at=now - timedelta(days=4)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="饮用水检测，加急处理",
+            created_at=now - timedelta(days=3, hours=20)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="水质检测数据已录入",
+            created_at=now - timedelta(days=3)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["checker1"].id,
+            action="退回补正",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            fail_reason="菌落总数检测数据异常，与历史数据偏差较大",
+            correction_content="请重新检测菌落总数项目，并说明偏差原因",
+            remarks="数据异常需复检",
+            created_at=now - timedelta(days=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["tester1"].id,
+            action="补正后重新提交",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            correction_content="已重新检测，确认数据准确，偏差原因是样本保存条件差异",
+            remarks="复检完成，数据已更新",
+            created_at=now - timedelta(days=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["checker1"].id,
+            action="退回补正",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            fail_reason="缺少检测仪器校准记录",
+            correction_content="请补充检测所用仪器的近期校准记录",
+            remarks="佐证材料不全",
+            created_at=now - timedelta(hours=5)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606007"].id,
+            operator_id=user_map["tester1"].id,
+            action="补正后重新提交",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            correction_content="已补充仪器校准证书，详见附件",
+            remarks="校准记录已上传",
+            created_at=now - timedelta(hours=3)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606008"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="办公室空气采样完成，共3个检测点",
+            created_at=now - timedelta(days=10)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606008"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="按常规流程处理",
+            created_at=now - timedelta(days=9)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606008"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="空气质量检测数据已录入",
+            created_at=now - timedelta(days=7)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606008"].id,
+            operator_id=user_map["checker1"].id,
+            action="复核通过",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            remarks="各项指标均符合标准要求",
+            created_at=now - timedelta(days=6)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606008"].id,
+            operator_id=user_map["issuer1"].id,
+            action="出具报告",
+            from_status="处理中",
+            to_status="已关闭",
+            stage="报告出具",
+            remarks="检测报告已出具并归档",
+            created_at=now - timedelta(days=4)
+        ),
+    ]
+    db.add_all(traces)
+
+    attachments = [
+        Attachment(
+            report_id=report_map["HJ202606003"].id,
+            file_name="消毒处理记录.pdf",
+            file_path="/attachments/HJ202606003/消毒记录.pdf",
+            file_type="application/pdf",
+            file_size=1024000,
+            uploaded_by=user_map["tester1"].id,
+            description="污水处理设施消毒运行记录"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606003"].id,
+            file_name="采样现场照片.jpg",
+            file_path="/attachments/HJ202606003/现场照片.jpg",
+            file_type="image/jpeg",
+            file_size=2048000,
+            uploaded_by=user_map["tester1"].id,
+            description="采样时的现场照片"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606007"].id,
+            file_name="仪器校准证书.pdf",
+            file_path="/attachments/HJ202606007/校准证书.pdf",
+            file_type="application/pdf",
+            file_size=1536000,
+            uploaded_by=user_map["tester1"].id,
+            description="检测仪器的校准证书"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606004"].id,
+            file_name="噪声检测原始记录.xlsx",
+            file_path="/attachments/HJ202606004/原始记录.xlsx",
+            file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_size=512000,
+            uploaded_by=user_map["tester1"].id,
+            description="噪声检测原始数据记录"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606008"].id,
+            file_name="检测报告正式版.pdf",
+            file_path="/attachments/HJ202606008/正式报告.pdf",
+            file_type="application/pdf",
+            file_size=3072000,
+            uploaded_by=user_map["issuer1"].id,
+            description="加盖CMA章的正式检测报告"
+        ),
+    ]
+    db.add_all(attachments)
+
+    db.commit()
+    print("数据库初始化完成！")
+    print("\n=== 演示账号 ===")
+    print("采样员: sampler1 / 123456 (张伟)")
+    print("检测主管: supervisor1 / 123456 (李主管)")
+    print("项目负责人: reviewer1 / 123456 (王负责人)")
+    print("实验检测员: tester1 / 123456 (陈实验员)")
+    print("数据复核员: checker1 / 123456 (刘复核员)")
+    print("报告出具员: issuer1 / 123456 (赵出具员)")
+    print("\n=== 四类演示数据 ===")
+    print("1. 正常流程: HJ202606002 (大气检测，处理中-实验检测阶段)")
+    print("2. 缺证据+逾期+退回补正: HJ202606003 (医院污水，多次退回)")
+    print("3. 临期+待出具: HJ202606005 (土壤检测，待出具报告)")
+    print("4. 已完成归档: HJ202606004 (噪声检测)、HJ202606008 (室内空气)")
+    print("\n=== 补正入口 ===")
+    print("报告单详情页 - 处理轨迹中点击退回记录的【补正】按钮")
+    print("或在列表中筛选【需补正】的报告单，进入详情后补正")
+
+except Exception as e:
+    db.rollback()
+    print(f"初始化失败: {e}")
+    import traceback
+    traceback.print_exc()
+finally:
+    db.close()
