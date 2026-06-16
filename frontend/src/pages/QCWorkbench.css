@@ -1,0 +1,16 @@
+.qc-workbench h2 {
+  font-size: 20px;
+  margin-bottom: 20px;
+  color: #333;
+}
+
+.qc-workbench .top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.qc-workbench .top-bar h2 {
+  margin-bottom: 0;
+}

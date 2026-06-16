@@ -1,0 +1,135 @@
+.batch-detail h2 {
+  font-size: 20px;
+  margin-bottom: 20px;
+  color: #333;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 16px;
+  margin-bottom: 32px;
+}
+
+.detail-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.detail-item .detail-label {
+  font-size: 12px;
+  color: #888;
+  margin-bottom: 4px;
+}
+
+.detail-item .detail-value {
+  font-size: 15px;
+  color: #333;
+  font-weight: 500;
+}
+
+.detail-section {
+  margin-bottom: 32px;
+}
+
+.detail-section h3 {
+  font-size: 16px;
+  color: #333;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #1a73e8;
+}
+
+.timeline {
+  position: relative;
+  padding-left: 24px;
+}
+
+.timeline::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #e0e0e0;
+}
+
+.timeline-item {
+  position: relative;
+  padding-bottom: 20px;
+}
+
+.timeline-item::before {
+  content: '';
+  position: absolute;
+  left: -20px;
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #1a73e8;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 2px #1a73e8;
+}
+
+.timeline-item .tl-time {
+  font-size: 12px;
+  color: #999;
+}
+
+.timeline-item .tl-content {
+  font-size: 14px;
+  color: #333;
+  margin-top: 4px;
+}
+
+.audit-list {
+  list-style: none;
+}
+
+.audit-item {
+  padding: 10px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 14px;
+}
+
+.audit-item .audit-status {
+  font-weight: 500;
+}
+
+.audit-item .audit-status .from {
+  color: #999;
+}
+
+.audit-item .audit-status .arrow {
+  margin: 0 6px;
+  color: #1a73e8;
+}
+
+.audit-item .audit-status .to {
+  color: #1a73e8;
+}
+
+.audit-item .audit-operator {
+  color: #666;
+}
+
+.audit-item .audit-time {
+  color: #999;
+  font-size: 12px;
+  margin-left: auto;
+}
+
+.sample-item {
+  padding: 10px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 14px;
+}
+
+.back-btn {
+  margin-bottom: 16px;
+}

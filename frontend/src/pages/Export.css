@@ -1,0 +1,21 @@
+.export-page h2 {
+  font-size: 20px;
+  margin-bottom: 20px;
+  color: #333;
+}
+
+.export-card {
+  text-align: center;
+  padding: 48px;
+}
+
+.export-card p {
+  font-size: 15px;
+  color: #666;
+  margin-bottom: 24px;
+}
+
+.export-card .btn {
+  padding: 12px 32px;
+  font-size: 16px;
+}
