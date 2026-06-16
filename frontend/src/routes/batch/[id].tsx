@@ -37,6 +37,15 @@ const BatchDetailPage: Component = () => {
 
   const formatDate = (s: string) => new Date(s).toLocaleString();
 
+  const failureCategory = (msg: string) => {
+    if (!msg) return { label: "", cls: "" };
+    if (msg.includes("缺材料")) return { label: "缺材料", cls: "bg-red-100 text-red-700 border-red-200" };
+    if (msg.includes("逾期")) return { label: "逾期", cls: "bg-yellow-100 text-yellow-700 border-yellow-200" };
+    if (msg.includes("退回")) return { label: "退回", cls: "bg-purple-100 text-purple-700 border-purple-200" };
+    if (msg.includes("并发冲突")) return { label: "并发冲突", cls: "bg-orange-100 text-orange-700 border-orange-200" };
+    return { label: "", cls: "" };
+  };
+
   const statusLabel = (s: string) => {
     const map: Record<string, string> = {
       success: "成功",
@@ -242,6 +251,11 @@ const BatchDetailPage: Component = () => {
                         </div>
                       </td>
                       <td class="px-4 py-3 text-xs text-red-600 max-w-xs">
+                        {r.error_message && failureCategory(r.error_message).label && (
+                          <span class={`inline-block px-1.5 py-0.5 text-xs rounded border mr-1 ${failureCategory(r.error_message).cls}`}>
+                            {failureCategory(r.error_message).label}
+                          </span>
+                        )}
                         {r.error_message || "-"}
                       </td>
                     </tr>

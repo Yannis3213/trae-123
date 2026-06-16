@@ -47,6 +47,20 @@ def validate_return_visit(dispatch: DispatchOrder) -> list:
     return errors
 
 
+def check_step_permission(user: User, dispatch: DispatchOrder) -> None:
+    queue_step_map = {
+        ROLE_REGISTRAR: ACTION_CORRECT,
+        ROLE_AUDIT_SUPERVISOR: ACTION_PROCESS,
+        ROLE_SCHOOL_REVIEWER: ACTION_ARCHIVE,
+    }
+    expected_step = queue_step_map.get(user.role)
+    if expected_step and dispatch.current_step != expected_step:
+        raise PermissionDeniedException(
+            f"权限不足：该派遣单当前环节为[{dispatch.current_step}]，"
+            f"您的角色[{user.role}]仅可处理[{expected_step}]环节的派遣单"
+        )
+
+
 def check_role_permission(user: User, action: str, dispatch: DispatchOrder = None) -> None:
     role_action_map = {
         ROLE_REGISTRAR: ["sign_receive", "abnormal_return", "correct", "update"],
@@ -58,17 +72,7 @@ def check_role_permission(user: User, action: str, dispatch: DispatchOrder = Non
         raise PermissionDeniedException(f"角色[{user.role}]无权限执行操作[{action}]")
 
     if dispatch:
-        queue_step_map = {
-            ROLE_REGISTRAR: ACTION_CORRECT,
-            ROLE_AUDIT_SUPERVISOR: ACTION_PROCESS,
-            ROLE_SCHOOL_REVIEWER: ACTION_ARCHIVE,
-        }
-        expected_step = queue_step_map.get(user.role)
-        if expected_step and dispatch.current_step != expected_step and action in ["correct", "process", "archive"]:
-            raise PermissionDeniedException(
-                f"该派遣单当前环节为[{dispatch.current_step}]，"
-                f"角色[{user.role}]仅可处理[{expected_step}]环节的派遣单"
-            )
+        check_step_permission(user, dispatch)
 
 
 def check_queue_role_permission(user: User, queue_role: str) -> None:

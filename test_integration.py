@@ -122,15 +122,34 @@ def main():
         print(f"    - {item['order_no']} | 阶段={item['current_step']} | handler={item.get('handler_name','')}")
     assert all(item["current_step"] == "archive" for item in list_school["items"]), "复核负责人应该只能看到 archive 环节"
 
-    # 测试 4: 状态动作角色权限
+    # 测试 4: 状态动作角色权限 + 跨队列详情读取
     print("\n" + "=" * 60)
-    print("[4] 状态动作 - 角色权限校验")
+    print("[4] 状态动作 & 跨队列详情权限校验")
     print("=" * 60)
 
-    # 找一个登记员队列里的派遣单（ID 1）
+    # 登记员读取自己队列的派遣单
     dispatch1 = api_get(token_reg, "/dispatches/1")
-    print(f"\n  测试派遣单: {dispatch1['order_no']} | 阶段={dispatch1['current_step']} | 版本=v{dispatch1['version']}")
-    print(f"  异常原因: {dispatch1.get('abnormal_reason') or '无'}")
+    print(f"\n  登记员读取 ID=1: {dispatch1['order_no']} | 阶段={dispatch1['current_step']} | 版本=v{dispatch1['version']}")
+
+    # 登记员尝试读取审核主管队列的派遣单 (ID 3 - current_step=process)
+    try:
+        api_get(token_reg, "/dispatches/3")
+        print(f"  ❌ 登记员可以读取审核主管队列的派遣单 ID=3!")
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            print(f"  ✅ 登记员无法读取审核主管队列的派遣单 ID=3 (403 权限不足)")
+        else:
+            print(f"  ❌ 错误码 {e.code}")
+
+    # 登记员尝试读取复核负责人队列的派遣单 (ID 2 - current_step=archive)
+    try:
+        api_get(token_reg, "/dispatches/2")
+        print(f"  ❌ 登记员可以读取复核负责人队列的派遣单 ID=2!")
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            print(f"  ✅ 登记员无法读取复核负责人队列的派遣单 ID=2 (403 权限不足)")
+        else:
+            print(f"  ❌ 错误码 {e.code}")
 
     # 审核主管尝试操作登记员队列的派遣单（应该失败）
     bad_action = {"action": "correct", "remark": "审核主管越权操作"}

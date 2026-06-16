@@ -68,6 +68,35 @@ def import_batch_from_rows(
 
         existing = db.query(DispatchOrder).filter(DispatchOrder.order_no == order_no).first()
         if existing:
+            if existing.status == STATUS_ABNORMAL_RETURN:
+                duplicate_count += 1
+                duplicate_items.append({
+                    "row": row_num,
+                    "order_no": order_no,
+                    "student_name": row.get("student_name", ""),
+                    "reason": f"退回：派遣单 {order_no} 当前为异常回传状态（{existing.abnormal_reason or '无原因'}），需补正后再重新导入",
+                })
+                record.status = "duplicate"
+                record.error_message = f"退回：派遣单当前为异常回传状态，{existing.abnormal_reason or '无原因'}"
+                record.order_no = order_no
+                db.add(record)
+                continue
+
+            expected_ver = row.get("_expected_version")
+            if expected_ver is not None and existing.version != int(expected_ver):
+                duplicate_count += 1
+                duplicate_items.append({
+                    "row": row_num,
+                    "order_no": order_no,
+                    "student_name": row.get("student_name", ""),
+                    "reason": f"并发冲突：派遣单 {order_no} 已被其他用户更新，当前版本 v{existing.version}，您操作的是 v{expected_ver}，请刷新后重试",
+                })
+                record.status = "duplicate"
+                record.error_message = f"并发冲突：当前版本 v{existing.version}，您操作的是 v{expected_ver}"
+                record.order_no = order_no
+                db.add(record)
+                continue
+
             duplicate_count += 1
             duplicate_items.append({
                 "row": row_num,
@@ -165,15 +194,26 @@ def import_batch_from_rows(
 def validate_row(row: dict) -> list:
     errors = []
     if not row.get("student_name"):
-        errors.append("学生姓名不能为空")
+        errors.append("缺材料：学生姓名不能为空")
     if not row.get("student_id"):
-        errors.append("学号不能为空")
+        errors.append("缺材料：学号不能为空")
     if not row.get("enterprise_name"):
-        errors.append("企业名称不能为空")
+        errors.append("缺材料：企业名称不能为空")
     if not row.get("position_name"):
-        errors.append("岗位名称不能为空")
+        errors.append("缺材料：岗位名称不能为空")
     if not row.get("major"):
-        errors.append("专业不能为空")
+        errors.append("缺材料：专业不能为空")
+
+    end_date_str = row.get("internship_end")
+    if end_date_str:
+        try:
+            from datetime import datetime
+            end_date = datetime.strptime(str(end_date_str), "%Y-%m-%d")
+            if end_date < datetime.utcnow():
+                errors.append(f"逾期：实习结束时间 {end_date_str} 已超过当前日期，实习派遣单已过期，无法导入")
+        except ValueError:
+            pass
+
     return errors
 
 

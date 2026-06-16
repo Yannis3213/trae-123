@@ -7,7 +7,6 @@ import { api } from "../../lib/api";
 import {
   STATUS_LABELS,
   MAIN_STATUS_LABELS,
-  STEP_LABELS,
   ROLE_LABELS,
 } from "../../types";
 import type { DispatchOrder, AuditLog } from "../../types";
@@ -28,8 +27,13 @@ const DispatchDetailPage: Component = () => {
   const [showActionPanel, setShowActionPanel] = createSignal(false);
   const [currentAction, setCurrentAction] = createSignal("");
 
+  const [conflictError, setConflictError] = createSignal("");
+  const [permissionError, setPermissionError] = createSignal("");
+
   const loadData = async () => {
     setLoading(true);
+    setConflictError("");
+    setPermissionError("");
     try {
       const id = parseInt(params.id);
       const [dispatchData, logsData, valData] = await Promise.all([
@@ -40,7 +44,11 @@ const DispatchDetailPage: Component = () => {
       setDispatch(dispatchData);
       setAuditLogs(logsData);
       setValidationErrors(valData.errors || []);
-    } catch (e) {
+    } catch (e: any) {
+      const msg = e?.message || "";
+      if (msg.includes("权限不足") || msg.includes("403")) {
+        setPermissionError(msg);
+      }
       console.error(e);
     } finally {
       setLoading(false);
@@ -71,10 +79,12 @@ const DispatchDetailPage: Component = () => {
   const executeAction = async () => {
     if (!dispatch()) return;
     setActionLoading(true);
+    setConflictError("");
     try {
       const data: any = {
         action: currentAction(),
         remark: actionRemark() || undefined,
+        expected_version: dispatch()!.version,
       };
       if (abnormalReason()) data.abnormal_reason = abnormalReason();
       if (visitEvidence()) data.return_visit_evidence = visitEvidence();
@@ -84,7 +94,12 @@ const DispatchDetailPage: Component = () => {
       setShowActionPanel(false);
       await loadData();
     } catch (e: any) {
-      alert("操作失败：" + (e.message || "未知错误"));
+      const msg = e?.message || "未知错误";
+      if (msg.includes("并发冲突")) {
+        setConflictError(msg);
+      } else {
+        alert("操作失败：" + msg);
+      }
     } finally {
       setActionLoading(false);
     }
@@ -96,6 +111,16 @@ const DispatchDetailPage: Component = () => {
     const s = dispatch()!.status;
     const step = dispatch()!.current_step;
     const userRole = user()?.role || "";
+
+    const roleStepMap: Record<string, string> = {
+      registrar: "correct",
+      audit_supervisor: "process",
+      school_reviewer: "archive",
+    };
+    const myStep = roleStepMap[userRole];
+    if (!myStep || step !== myStep) {
+      return [];
+    }
 
     if (s === "pending_sign") {
       actions.push({ key: "sign_receive", label: "签收", color: "blue" });
@@ -109,13 +134,13 @@ const DispatchDetailPage: Component = () => {
       actions.push({ key: "abnormal_return", label: "异常回传", color: "red" });
     }
 
-    if (userRole === "registrar") {
+    if (userRole === "registrar" && step === "correct") {
       actions.push({ key: "correct", label: "补正提交", color: "yellow" });
     }
-    if (userRole === "audit_supervisor") {
+    if (userRole === "audit_supervisor" && step === "process") {
       actions.push({ key: "process", label: "办理推进", color: "purple" });
     }
-    if (userRole === "school_reviewer") {
+    if (userRole === "school_reviewer" && step === "archive") {
       actions.push({ key: "archive", label: "归档完成", color: "gray" });
     }
 
@@ -186,8 +211,28 @@ const DispatchDetailPage: Component = () => {
 
         {d.abnormal_reason && (
           <div class="bg-orange-50 border border-orange-200 rounded-lg p-4">
-            <div class="font-medium text-orange-700 mb-1">🔴 异常原因</div>
+            <div class="font-medium text-orange-700 mb-1">异常原因</div>
             <p class="text-sm text-orange-600">{d.abnormal_reason}</p>
+          </div>
+        )}
+
+        {permissionError() && (
+          <div class="bg-red-50 border border-red-200 rounded-lg p-4">
+            <div class="font-medium text-red-700 mb-1">权限不足</div>
+            <p class="text-sm text-red-600">{permissionError()}</p>
+          </div>
+        )}
+
+        {conflictError() && (
+          <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+            <div class="font-medium text-yellow-700 mb-1">并发冲突</div>
+            <p class="text-sm text-yellow-600">{conflictError()}</p>
+            <button
+              onClick={() => { setConflictError(""); loadData(); }}
+              class="mt-2 px-3 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
+            >
+              刷新重新加载
+            </button>
           </div>
         )}
 
@@ -417,7 +462,7 @@ const DispatchDetailPage: Component = () => {
 
               <div class="flex justify-end space-x-3 mt-6">
                 <button
-                  onClick={() => setShowActionPanel(false)}
+                  onClick={() => { setShowActionPanel(false); setConflictError(""); }}
                   disabled={actionLoading()}
                   class="px-4 py-2 text-sm text-gray-600 border rounded hover:bg-gray-50"
                 >
@@ -431,6 +476,18 @@ const DispatchDetailPage: Component = () => {
                   {actionLoading() ? "处理中..." : "确认"}
                 </button>
               </div>
+
+              {conflictError() && (
+                <div class="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-700">
+                  {conflictError()}
+                  <button
+                    onClick={() => { setConflictError(""); loadData(); }}
+                    class="ml-2 text-xs underline"
+                  >
+                    点击刷新
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

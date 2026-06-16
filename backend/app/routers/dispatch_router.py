@@ -16,6 +16,7 @@ from app.services.dispatch_service import (
     process_status_action,
     get_audit_logs,
     validate_return_visit,
+    check_step_permission,
 )
 from app.schemas import (
     DispatchOrderOut,
@@ -68,6 +69,7 @@ class DispatchController(Controller):
         dispatch = get_dispatch_by_id(db, dispatch_id)
         if not dispatch:
             raise NotFoundException("实习派遣单不存在")
+        check_step_permission(user, dispatch)
         return DispatchOrderDetail.model_validate(dispatch)
 
     @post()
@@ -101,16 +103,20 @@ class DispatchController(Controller):
 
     @get("/{dispatch_id:int}/audit-logs")
     async def get_audit_logs_list(self, db: Session, dispatch_id: int, token: str) -> list:
-        get_current_user(db, token)
+        user = get_current_user(db, token)
+        dispatch = get_dispatch_by_id(db, dispatch_id)
+        if dispatch:
+            check_step_permission(user, dispatch)
         logs = get_audit_logs(db, dispatch_id=dispatch_id)
         return [AuditLogOut.model_validate(log) for log in logs]
 
     @get("/{dispatch_id:int}/validate")
     async def validate_dispatch(self, db: Session, dispatch_id: int, token: str) -> dict:
-        get_current_user(db, token)
+        user = get_current_user(db, token)
         dispatch = get_dispatch_by_id(db, dispatch_id)
         if not dispatch:
             raise NotFoundException("实习派遣单不存在")
+        check_step_permission(user, dispatch)
         errors = validate_return_visit(dispatch)
         return {
             "valid": len(errors) == 0,

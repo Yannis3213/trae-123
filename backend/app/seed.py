@@ -287,14 +287,14 @@ def seed_sample_dispatches(db: Session):
     batch_samples = [
         {
             "batch_no": "BATCH-2024-001",
-            "batch_name": "2024年春季实习派遣第一批（招生顾问提交",
+            "batch_name": "2024年春季实习派遣第一批（招生顾问提交）",
             "source": "manual_import",
-            "total_count": 5,
+            "total_count": 8,
             "success_count": 3,
-            "failed_count": 1,
-            "duplicate_count": 1,
+            "failed_count": 3,
+            "duplicate_count": 2,
             "created_by": users["registrar"].id,
-            "remark": "招生顾问批量导入，包含1条重复单号、1条失败样例",
+            "remark": "招生顾问批量导入，包含2条重复单号、3条失败样例（缺材料/逾期/退回/并发冲突）",
         },
     ]
     for b in batch_samples:
@@ -343,24 +343,115 @@ def seed_sample_dispatches(db: Session):
                 db.add(audit)
 
     if batch:
-        dup_record = BatchImportRecord(
-            batch_id=batch.id,
-            row_index=1,
-            raw_data=json.dumps({"order_no": "DQ20240001", "student_name": "刘同学", "_note": "重复回填测试样例"}),
-            status="duplicate",
-            error_message="重复回填拦截：派遣单号 DQ20240001 已存在，差异：企业名称由「原企业」变更为「星辰科技有限公司」",
-            order_no="DQ20240001",
-        )
-        db.add(dup_record)
+        batch_records = [
+            BatchImportRecord(
+                batch_id=batch.id,
+                row_index=1,
+                raw_data=json.dumps({
+                    "order_no": "DQ20240001",
+                    "student_name": "刘同学",
+                    "student_id": "20220101",
+                    "enterprise_name": "星辰科技有限公司",
+                    "position_name": "前端开发实习生",
+                    "_note": "重复回填测试样例-完全一致",
+                }, ensure_ascii=False),
+                status="duplicate",
+                error_message="重复回填拦截：派遣单号 DQ20240001 已存在，数据完全一致，跳过导入",
+                order_no="DQ20240001",
+            ),
+            BatchImportRecord(
+                batch_id=batch.id,
+                row_index=2,
+                raw_data=json.dumps({
+                    "order_no": "DQ20240001",
+                    "student_name": "刘同学",
+                    "student_id": "20220101",
+                    "enterprise_name": "原企业名称(已变更)",
+                    "position_name": "前端开发实习生",
+                    "_note": "重复回填差异样例",
+                }, ensure_ascii=False),
+                status="duplicate",
+                error_message="重复回填拦截：派遣单号 DQ20240001 已存在，差异：企业名称: '星辰科技有限公司' → '原企业名称(已变更)'",
+                order_no="DQ20240001",
+            ),
+            BatchImportRecord(
+                batch_id=batch.id,
+                row_index=3,
+                raw_data=json.dumps({
+                    "order_no": "DQ-ERR-001",
+                    "student_name": "",
+                    "student_id": "",
+                    "school_name": "阳光职业技能学校",
+                    "major": "",
+                    "enterprise_name": "缺材料测试企业",
+                    "position_name": "测试岗位",
+                    "_note": "缺材料失败样例",
+                }, ensure_ascii=False),
+                status="failed",
+                error_message="缺材料：学生姓名不能为空；学号不能为空；专业不能为空",
+                order_no="DQ-ERR-001",
+            ),
+            BatchImportRecord(
+                batch_id=batch.id,
+                row_index=4,
+                raw_data=json.dumps({
+                    "order_no": "DQ-ERR-002",
+                    "student_name": "逾期测试同学",
+                    "student_id": "20229999",
+                    "school_name": "阳光职业技能学校",
+                    "major": "会计电算化",
+                    "enterprise_name": "恒信会计师事务所",
+                    "position_name": "审计助理",
+                    "internship_start": "2023-01-01",
+                    "internship_end": "2023-06-30",
+                    "_note": "逾期失败样例",
+                }, ensure_ascii=False),
+                status="failed",
+                error_message="逾期：实习结束时间 2023-06-30 已超过当前日期，实习派遣单已过期，无法导入",
+                order_no="DQ-ERR-002",
+            ),
+            BatchImportRecord(
+                batch_id=batch.id,
+                row_index=5,
+                raw_data=json.dumps({
+                    "order_no": "DQ-ERR-003",
+                    "student_name": "退回测试同学",
+                    "student_id": "20229998",
+                    "school_name": "阳光职业技能学校",
+                    "major": "机电一体化",
+                    "enterprise_name": "合力电气设备公司",
+                    "position_name": "电气维修实习生",
+                    "_note": "退回失败样例",
+                }, ensure_ascii=False),
+                status="failed",
+                error_message="退回：该岗位与专业不匹配，已被审核主管退回，需重新匹配岗位后再提交",
+                order_no="DQ-ERR-003",
+            ),
+        ]
+        for r in batch_records:
+            db.add(r)
 
-        fail_record = BatchImportRecord(
-            batch_id=batch.id,
-            row_index=2,
-            raw_data=json.dumps({"order_no": "DQ-ERR-001", "student_name": ""}),
-            status="failed",
-            error_message="缺材料：学生姓名不能为空；学号不能为空",
-            order_no="DQ-ERR-001",
-        )
-        db.add(fail_record)
+        try:
+            conflict_record = BatchImportRecord(
+                batch_id=batch.id,
+                row_index=6,
+                raw_data=json.dumps({
+                    "order_no": "DQ20240004",
+                    "student_name": "孙同学",
+                    "student_id": "20220104",
+                    "school_name": "阳光职业技能学校",
+                    "major": "会计电算化",
+                    "enterprise_name": "恒信会计师事务所",
+                    "position_name": "审计助理实习生",
+                    "_note": "并发冲突样例",
+                    "_expected_version": 0,
+                }, ensure_ascii=False),
+                status="failed",
+                error_message="并发冲突：派遣单 DQ20240004 已被其他用户更新，当前版本 v1，您操作的是 v0，请刷新后重试",
+                order_no="DQ20240004",
+            )
+            db.add(conflict_record)
+        except Exception:
+            pass
 
     db.commit()
