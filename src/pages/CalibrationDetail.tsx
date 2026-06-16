@@ -166,6 +166,29 @@ export function CalibrationDetail({ id }: { id: string }) {
   const canSubmitReview = role === 'engineer' && ROLE_TRANSITIONS.engineer?.[detail.status]?.includes('已复查');
   const canConfirmClose = role === 'director' && ROLE_TRANSITIONS.director?.[detail.status]?.includes('已复查');
   const canReturn = role === 'director' && detail.status !== '已复查';
+  const canProcess = role === 'engineer' && detail.status !== '已复查';
+  const canAddUsage = role === 'engineer' && detail.status !== '已复查';
+  const canAddException = (role === 'engineer' || role === 'director') && detail.status !== '已复查';
+  const isReviewed = detail.status === '已复查';
+  const SUPPLEMENTABLE_LEVELS = ['退回补正', '缺材料', '逾期'];
+  const canSupplement = role === 'collector' && !isReviewed && SUPPLEMENTABLE_LEVELS.includes(detail.alertLevel);
+  const canResubmit = role === 'collector' && !isReviewed && SUPPLEMENTABLE_LEVELS.includes(detail.alertLevel);
+
+  function getSupplementDisabledReason(): string | null {
+    if (role !== 'collector') return '仅收样员可操作';
+    if (isReviewed) return '已复查的校准单不可修改';
+    if (detail && !SUPPLEMENTABLE_LEVELS.includes(detail.alertLevel)) return `当前预警等级"${detail.alertLevel}"无需补齐，仅退回补正/缺材料/逾期可补正`;
+    return null;
+  }
+
+  function getProcessDisabledReason(): string | null {
+    if (role !== 'engineer') return '仅检测工程师可操作';
+    if (isReviewed) return '已复查的校准单不可办理';
+    return null;
+  }
+
+  const latestReassign = detail.processRecords.find((r) => r.action === '责任人变更');
+  const latestReassignNote = detail.auditNotes.find((n) => n.note.includes('责任人变更'));
 
   return (
     <div>
@@ -301,7 +324,14 @@ export function CalibrationDetail({ id }: { id: string }) {
                 </ul>
               )}
               <div class="border-t border-slate-100 pt-4">
-                <p class="text-sm font-medium text-slate-700 mb-2">添加异常原因</p>
+                <div class="flex items-center justify-between mb-2">
+                  <p class="text-sm font-medium text-slate-700">添加异常原因</p>
+                  {!canAddException && (
+                    <span class="text-xs text-slate-400">
+                      {isReviewed ? '已复查单不可添加' : role === 'collector' ? '收样员不可添加' : ''}
+                    </span>
+                  )}
+                </div>
                 <div class="flex gap-2 mb-2">
                   <input
                     type="text"
@@ -310,6 +340,7 @@ export function CalibrationDetail({ id }: { id: string }) {
                     placeholder="异常分类"
                     class="input-base text-sm"
                     style="max-width: 200px"
+                    disabled={!canAddException}
                   />
                   <input
                     type="text"
@@ -317,11 +348,12 @@ export function CalibrationDetail({ id }: { id: string }) {
                     onInput={(e) => setNewExceptionReason((e.target as HTMLInputElement).value)}
                     placeholder="异常原因描述"
                     class="input-base text-sm flex-1"
+                    disabled={!canAddException}
                   />
                 </div>
                 <button
                   class="btn-warning text-xs"
-                  disabled={!newExceptionReason.trim() || !newExceptionCategory.trim() || actionLoading}
+                  disabled={!newExceptionReason.trim() || !newExceptionCategory.trim() || actionLoading || !canAddException}
                   onClick={handleAddException}
                 >
                   添加
@@ -338,12 +370,29 @@ export function CalibrationDetail({ id }: { id: string }) {
               <p class="text-xs text-slate-400">暂无审核记录</p>
             ) : (
               <div>
-                {detail.auditNotes.map((note) => (
+                {detail.auditNotes.slice(0, 5).map((note) => (
                   <AuditNoteItem key={note.id} note={note} />
                 ))}
+                {detail.auditNotes.length > 5 && (
+                  <p class="text-xs text-slate-400 text-center mt-2">共 {detail.auditNotes.length} 条记录</p>
+                )}
               </div>
             )}
           </div>
+
+          {latestReassign && (
+            <div class="card-base p-5 mt-4">
+              <h4 class="text-sm font-medium text-slate-700 mb-2">最新责任流转</h4>
+              <div class="text-xs">
+                <div class="flex items-center justify-between mb-1">
+                  <span class="text-slate-500">{latestReassign.action}</span>
+                  <span class="text-slate-400">{new Date(latestReassign.createdAt).toLocaleDateString('zh-CN')}</span>
+                </div>
+                <p class="text-slate-600">{latestReassign.content}</p>
+                <p class="text-slate-400 mt-1">操作人: {latestReassign.operatorName}</p>
+              </div>
+            </div>
+          )}
 
           {detail.processRecords.length > 0 && (
             <div class="card-base p-5 mt-4">
@@ -370,54 +419,123 @@ export function CalibrationDetail({ id }: { id: string }) {
           <span class="text-sm text-slate-500 mr-2">操作:</span>
           {role === 'collector' && (
             <>
-              <button class="btn-secondary text-sm" disabled={actionLoading} onClick={handleCollectorSupplement}>
-                补齐材料
-              </button>
-              <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleCollectorResubmit}>
-                重新提交
-              </button>
+              <div class="relative group">
+                <button
+                  class="btn-secondary text-sm"
+                  disabled={actionLoading || !canSupplement}
+                  onClick={handleCollectorSupplement}
+                >
+                  补齐材料
+                </button>
+                {!canSupplement && getSupplementDisabledReason() && (
+                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
+                    {getSupplementDisabledReason()}
+                  </div>
+                )}
+              </div>
+              <div class="relative group">
+                <button
+                  class="btn-primary text-sm"
+                  disabled={actionLoading || !canResubmit}
+                  onClick={handleCollectorResubmit}
+                >
+                  重新提交
+                </button>
+                {!canResubmit && getSupplementDisabledReason() && (
+                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
+                    {getSupplementDisabledReason()}
+                  </div>
+                )}
+              </div>
             </>
           )}
           {role === 'engineer' && (
             <>
-              <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleEngineerProcess}>
-                办理
-              </button>
+              <div class="relative group">
+                <button
+                  class="btn-primary text-sm"
+                  disabled={actionLoading || !canProcess}
+                  onClick={handleEngineerProcess}
+                >
+                  办理
+                </button>
+                {!canProcess && getProcessDisabledReason() && (
+                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
+                    {getProcessDisabledReason()}
+                  </div>
+                )}
+              </div>
               {canMarkException && (
-                <button class="btn-danger text-sm" disabled={actionLoading} onClick={() => handleStatusChange('异常', '检测工程师标记异常')}>
+                <button
+                  class="btn-danger text-sm"
+                  disabled={actionLoading}
+                  onClick={() => handleStatusChange('异常', '检测工程师标记异常')}
+                >
                   标记异常
                 </button>
               )}
               {canSubmitReview && (
-                <button class="btn-warning text-sm" disabled={actionLoading} onClick={() => handleStatusChange('已复查')}>
+                <button
+                  class="btn-warning text-sm"
+                  disabled={actionLoading}
+                  onClick={() => handleStatusChange('已复查')}
+                >
                   提交复核
                 </button>
               )}
-              <button class="btn-secondary text-sm" disabled={actionLoading} onClick={() => setShowUsageModal(true)}>
-                添加使用记录
-              </button>
+              <div class="relative group">
+                <button
+                  class="btn-secondary text-sm"
+                  disabled={actionLoading || !canAddUsage}
+                  onClick={() => setShowUsageModal(true)}
+                >
+                  添加使用记录
+                </button>
+                {!canAddUsage && (
+                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
+                    已复查单不可添加使用记录
+                  </div>
+                )}
+              </div>
             </>
           )}
           {role === 'director' && (
             <>
               {canConfirmClose && (
-                <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleDirectorConfirm}>
+                <button
+                  class="btn-primary text-sm"
+                  disabled={actionLoading}
+                  onClick={handleDirectorConfirm}
+                >
                   确认收口
                 </button>
               )}
               {canReturn && (
-                <button class="btn-secondary text-sm" disabled={actionLoading} onClick={() => setShowReturnModal(true)}>
+                <button
+                  class="btn-secondary text-sm"
+                  disabled={actionLoading}
+                  onClick={() => setShowReturnModal(true)}
+                >
                   退回补正
                 </button>
               )}
-              {detail.status === '异常' && (
-                <button class="btn-primary text-sm" disabled={actionLoading} onClick={handleDirectorMarkReviewed}>
+              {detail.status === '异常' && ROLE_TRANSITIONS.director?.['异常']?.includes('已复查') && (
+                <button
+                  class="btn-primary text-sm"
+                  disabled={actionLoading}
+                  onClick={handleDirectorMarkReviewed}
+                >
                   标记已复查
                 </button>
               )}
             </>
           )}
         </div>
+        {isReviewed && (
+          <div class="mt-3 text-xs text-slate-400 bg-slate-50 p-2 rounded">
+            该校准单已复查完成，不可进行任何操作
+          </div>
+        )}
       </div>
 
       {showReturnModal && detail && (

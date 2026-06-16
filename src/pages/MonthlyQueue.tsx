@@ -145,6 +145,14 @@ export function MonthlyQueue() {
                             {item.exceptionCount > 0 && <span class="text-xs bg-red-50 px-1.5 py-0.5 rounded text-red-500">异常{item.exceptionCount}条</span>}
                           </div>
                         )}
+                        {item.latestReassignContent && (
+                          <div class="text-xs text-slate-500 mt-1 truncate">
+                            责任流转: {item.latestReassignContent}
+                          </div>
+                        )}
+                        {item.status === '已复查' && (
+                          <div class="text-xs text-slate-400 mt-1">已复查完成，不可操作</div>
+                        )}
                       </div>
                     ))
                   )}

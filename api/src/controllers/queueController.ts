@@ -33,7 +33,8 @@ queue.get('/', (c) => {
       (SELECT COUNT(*) FROM audit_notes WHERE formId = cf.id) as auditCount,
       (SELECT COUNT(*) FROM exception_reasons WHERE formId = cf.id) as exceptionCount,
       (SELECT reason FROM exception_reasons WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestExceptionReason,
-      (SELECT note FROM audit_notes WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestAuditNote
+      (SELECT note FROM audit_notes WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestAuditNote,
+      (SELECT content FROM process_records WHERE formId = cf.id AND action = '责任人变更' ORDER BY createdAt DESC LIMIT 1) as latestReassignContent
     FROM calibration_forms cf ${whereClause} ORDER BY cf.deadline ASC`
   ).all(...params) as any[];
 
@@ -56,6 +57,7 @@ queue.get('/', (c) => {
       exceptionCount: form.exceptionCount || 0,
       latestExceptionReason: form.latestExceptionReason || null,
       latestAuditNote: form.latestAuditNote || null,
+      latestReassignContent: form.latestReassignContent || null,
     };
   });
 

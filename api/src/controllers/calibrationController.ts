@@ -47,7 +47,9 @@ calibration.get('/', (c) => {
       (SELECT COUNT(*) FROM process_records WHERE formId = cf.id) as processCount,
       (SELECT COUNT(*) FROM audit_notes WHERE formId = cf.id) as auditCount,
       (SELECT COUNT(*) FROM exception_reasons WHERE formId = cf.id) as exceptionCount,
-      (SELECT reason FROM exception_reasons WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestExceptionReason
+      (SELECT reason FROM exception_reasons WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestExceptionReason,
+      (SELECT content FROM process_records WHERE formId = cf.id AND action = '责任人变更' ORDER BY createdAt DESC LIMIT 1) as latestReassignContent,
+      (SELECT createdAt FROM process_records WHERE formId = cf.id AND action = '责任人变更' ORDER BY createdAt DESC LIMIT 1) as latestReassignAt
     FROM calibration_forms cf LEFT JOIN users u ON cf.responsiblePersonId = u.id ${whereClause} ORDER BY cf.updatedAt DESC LIMIT ? OFFSET ?`
   ).all(...params, pageSize, offset) as any[];
 
@@ -146,19 +148,31 @@ calibration.put('/:id', async (c) => {
     return c.json({ error: '只有收样员可以修改校准单' }, 403);
   }
 
+  if (form.status === '已复查') {
+    return c.json({ error: '已复查的校准单不能修改' }, 400);
+  }
+
+  if (!SUPPLEMENTABLE_ALERT_LEVELS.includes(form.alertLevel) && form.status !== '待确认') {
+    return c.json({ error: `当前预警等级"${form.alertLevel}"不允许修改，仅退回补正/缺材料/逾期状态可补正` }, 400);
+  }
+
   const body = await c.req.json() as any;
   const now = new Date().toISOString();
   const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
 
-  const action = body.action || '修改校准单';
-  const actionContentMap: Record<string, string> = {
-    '补齐材料': `收样员补齐材料，预警等级从"${form.alertLevel}"变更为"正常"`,
-    '重新提交': `收样员重新提交，负责人变更为"${body.responsiblePersonName || form.responsiblePersonName}"，预警等级从"${form.alertLevel}"变更为"正常"`,
-    '修改校准单': '修改校准单信息',
-  };
+  const action = body.action || ACTION_TYPES.MODIFY;
+  const allowedActions = [ACTION_TYPES.SUPPLEMENT, ACTION_TYPES.RESUBMIT, ACTION_TYPES.MODIFY];
+  if (!allowedActions.includes(action)) {
+    return c.json({ error: '无效的操作类型' }, 400);
+  }
 
   const fields: string[] = [];
   const params: any[] = [];
+  const hasReassign = body.responsiblePersonId !== undefined && body.responsiblePersonId !== form.responsiblePersonId;
+  const oldResponsiblePersonName = form.responsiblePersonName;
+  const newResponsiblePersonName = body.responsiblePersonName || form.responsiblePersonName;
+  const oldAlertLevel = form.alertLevel;
+  const newAlertLevel = body.alertLevel || form.alertLevel;
 
   const allowedFields = ['equipmentName', 'equipmentModel', 'calibrationDate', 'calibrationResult', 'alertLevel', 'responsiblePersonId', 'responsiblePersonName', 'deadline'];
   for (const field of allowedFields) {
@@ -176,10 +190,16 @@ calibration.put('/:id', async (c) => {
   params.push(now);
   params.push(id);
 
+  const contentMap: Record<string, string> = {
+    [ACTION_TYPES.SUPPLEMENT]: `收样员补齐材料，预警等级从"${oldAlertLevel}"变更为"${newAlertLevel}"`,
+    [ACTION_TYPES.RESUBMIT]: `收样员重新提交，负责人从"${oldResponsiblePersonName}"变更为"${newResponsiblePersonName}"，预警等级从"${oldAlertLevel}"变更为"${newAlertLevel}"`,
+    [ACTION_TYPES.MODIFY]: '修改校准单信息',
+  };
+  const content = contentMap[action] || contentMap[ACTION_TYPES.MODIFY];
+
   const transaction = db.transaction(() => {
     db.prepare(`UPDATE calibration_forms SET ${fields.join(', ')} WHERE id = ?`).run(...params);
 
-    const content = actionContentMap[action] || actionContentMap['修改校准单'];
     db.prepare(
       'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(id, action, content, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
@@ -187,6 +207,16 @@ calibration.put('/:id', async (c) => {
     db.prepare(
       'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
     ).run(id, `${action}：${content}`, form.status, dbUser?.name || '', now);
+
+    if (hasReassign) {
+      db.prepare(
+        'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, ACTION_TYPES.REASSIGN, `责任人从"${oldResponsiblePersonName}"变更为"${newResponsiblePersonName}"`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+
+      db.prepare(
+        'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
+      ).run(id, `责任人变更：${oldResponsiblePersonName} → ${newResponsiblePersonName}`, form.status, dbUser?.name || '', now);
+    }
   });
 
   transaction();
@@ -215,6 +245,25 @@ const ROLE_TRANSITIONS: Record<string, Record<CalibrationStatus, CalibrationStat
   },
 };
 
+const ACTION_TYPES = {
+  CREATE: '创建校准单',
+  SUPPLEMENT: '补齐材料',
+  RESUBMIT: '重新提交',
+  MODIFY: '修改校准单',
+  START_PROCESS: '开始办理',
+  MARK_EXCEPTION: '标记异常',
+  SUBMIT_REVIEW: '提交复核',
+  CONFIRM_CLOSE: '确认收口',
+  MARK_REVIEWED: '标记已复查',
+  REASSIGN: '责任人变更',
+  RETURN: '退回补正',
+  ADD_USAGE: '添加使用记录',
+  ADD_EXCEPTION: '添加异常原因',
+  BATCH_EXCEPTION: '批量标记异常',
+} as const;
+
+const SUPPLEMENTABLE_ALERT_LEVELS: string[] = ['退回补正', '缺材料', '逾期'];
+
 calibration.put('/:id/status', async (c) => {
   const db = getDb();
   const id = parseInt(c.req.param('id'), 10);
@@ -241,29 +290,32 @@ calibration.put('/:id/status', async (c) => {
   const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
 
   const transaction = db.transaction(() => {
-    db.prepare('UPDATE calibration_forms SET status = ?, updatedAt = ? WHERE id = ?').run(body.status, now, id);
+    db.prepare('UPDATE calibration_forms SET status = ?, alertLevel = ?, updatedAt = ? WHERE id = ?').run(
+      body.status,
+      body.status === '已复查' ? '正常' : form.alertLevel,
+      now,
+      id
+    );
 
-    let alertLevel = form.alertLevel;
-    if (body.status === '已复查') {
-      alertLevel = '正常';
-    }
-    if (alertLevel !== form.alertLevel) {
-      db.prepare('UPDATE calibration_forms SET alertLevel = ?, updatedAt = ? WHERE id = ?').run(alertLevel, now, id);
-    }
-
-    const actionLabels: Record<string, string> = {
-      '待确认': '重新确认',
-      '异常': '标记异常',
-      '已复查': '标记已复查',
+    const actionMap: Record<string, string> = {
+      '待确认→异常': ACTION_TYPES.MARK_EXCEPTION,
+      '待确认→已复查': user.role === 'engineer' ? ACTION_TYPES.SUBMIT_REVIEW : ACTION_TYPES.CONFIRM_CLOSE,
+      '异常→已复查': user.role === 'engineer' ? ACTION_TYPES.SUBMIT_REVIEW : ACTION_TYPES.MARK_REVIEWED,
+      '异常→待确认': ACTION_TYPES.MARK_REVIEWED,
     };
+    const actionKey = `${oldStatus}→${body.status}`;
+    const action = actionMap[actionKey] || '状态变更';
+
+    const content = `状态从"${oldStatus}"变更为"${body.status}"${body.reason ? '，原因：' + body.reason : ''}`;
+    const finalStatus = body.status as CalibrationStatus;
 
     db.prepare(
       'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, actionLabels[body.status] || '状态变更', `状态从"${oldStatus}"变更为"${body.status}"${body.reason ? '，原因：' + body.reason : ''}`, dbUser?.id || 1, dbUser?.name || '', user.role, body.status, now);
+    ).run(id, action, content, dbUser?.id || 1, dbUser?.name || '', user.role, finalStatus, now);
 
     db.prepare(
       'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, `状态从"${oldStatus}"变更为"${body.status}"${body.reason ? '，原因：' + body.reason : ''}`, body.status, dbUser?.name || '', now);
+    ).run(id, content, finalStatus, dbUser?.name || '', now);
 
     if (body.status === '异常' && body.reason) {
       db.prepare(
@@ -308,6 +360,7 @@ calibration.put('/:id/return', async (c) => {
 
   const now = new Date().toISOString();
   const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
+  const oldResponsiblePersonName = form.responsiblePersonName;
 
   let targetUser: any;
   if (returnTo === 'collector') {
@@ -315,6 +368,7 @@ calibration.put('/:id/return', async (c) => {
   } else if (returnTo === 'engineer') {
     targetUser = db.prepare("SELECT id, name FROM users WHERE role = 'engineer' LIMIT 1").get() as any;
   }
+  const targetLabel = returnTo === 'collector' ? '收样员' : '检测工程师';
 
   const transaction = db.transaction(() => {
     if (targetUser) {
@@ -325,15 +379,25 @@ calibration.put('/:id/return', async (c) => {
         .run('退回补正', now, id);
     }
 
-    const targetLabel = returnTo === 'collector' ? '收样员' : '检测工程师';
+    const content = `退回至${targetLabel}，原因：${body.reason}`;
 
     db.prepare(
       'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, '退回补正', `退回至${targetLabel}，原因：${body.reason}`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+    ).run(id, ACTION_TYPES.RETURN, content, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
 
     db.prepare(
       'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, `退回至${targetLabel}，原因：${body.reason}`, form.status, dbUser?.name || '', now);
+    ).run(id, content, form.status, dbUser?.name || '', now);
+
+    if (targetUser && targetUser.name !== oldResponsiblePersonName) {
+      db.prepare(
+        'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, ACTION_TYPES.REASSIGN, `责任人从"${oldResponsiblePersonName}"变更为"${targetUser.name}"（退回）`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+
+      db.prepare(
+        'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
+      ).run(id, `责任人变更：${oldResponsiblePersonName} → ${targetUser.name}（退回补正）`, form.status, dbUser?.name || '', now);
+    }
   });
 
   transaction();

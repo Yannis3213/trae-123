@@ -27,6 +27,8 @@ export interface CalibrationForm {
   auditCount?: number;
   exceptionCount?: number;
   latestExceptionReason?: string | null;
+  latestReassignContent?: string | null;
+  latestReassignAt?: string | null;
 }
 
 export interface Attachment {
@@ -99,6 +101,7 @@ export interface QueueItem {
   exceptionCount: number;
   latestExceptionReason: string | null;
   latestAuditNote: string | null;
+  latestReassignContent: string | null;
 }
 
 export interface BatchExceptionResult {
