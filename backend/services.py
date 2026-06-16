@@ -213,6 +213,58 @@ def get_current_stage(report: TestReport) -> Optional[str]:
     return None
 
 
+def check_attachment_permission(
+    user: User,
+    report: TestReport,
+    action: str = "upload"
+) -> Tuple[bool, str]:
+    role_config = ROLE_PERMISSIONS.get(user.role)
+    if not role_config:
+        return False, f"角色 {user.role} 无权限配置"
+
+    if not report:
+        return False, "报告单不存在"
+
+    if report.status == "已关闭":
+        return False, "报告单已关闭，不能上传或删除附件"
+
+    current_stage = get_current_stage(report)
+
+    if action == "upload":
+        if user.role == "sampler":
+            if report.status == "待派发":
+                return True, ""
+            return False, "采样员只能在待派发阶段上传附件"
+
+        if user.role == "tester":
+            if current_stage == "实验检测" or report.evidence_missing:
+                return True, ""
+            return False, "实验检测员只能在实验检测阶段上传附件"
+
+        if user.role == "checker":
+            if current_stage == "数据复核":
+                return True, ""
+            return False, "数据复核员只能在数据复核阶段上传附件"
+
+        if user.role == "issuer":
+            if current_stage == "报告出具":
+                return True, ""
+            return False, "报告出具员只能在报告出具阶段上传附件"
+
+        if user.role in ["supervisor", "reviewer"]:
+            return True, ""
+
+        return False, "当前角色无附件上传权限"
+
+    elif action == "delete":
+        if user.role in ["supervisor", "reviewer"]:
+            return True, ""
+
+        return False, "只有主管和负责人可以删除附件"
+
+    return False, f"未知的附件操作: {action}"
+
+
 def get_next_handler(db: Session, action: str, stage: Optional[str], current_user: User) -> Optional[User]:
     if action == "派发任务":
         testers = db.query(User).filter(User.role == "tester").first()

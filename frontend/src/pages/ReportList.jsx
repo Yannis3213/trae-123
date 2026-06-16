@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Layout, Button, Tag, Form, Select, Input, DatePicker, Checkbox,
@@ -41,18 +41,20 @@ export default function ReportList({ refreshKey }) {
   const [createForm] = Form.useForm()
   const [filterForm] = Form.useForm()
   const [showPermissionInfo, setShowPermissionInfo] = useState(true)
+  const [currentFilters, setCurrentFilters] = useState({})
 
   useEffect(() => {
     const currentUser = getUser()
     setUser(currentUser)
     loadPermissionExplanation()
+    loadReports()
   }, [])
 
   useEffect(() => {
     if (refreshKey > 0) {
-      loadReports()
+      loadReports(currentFilters)
     }
-  }, [refreshKey, loadReports])
+  }, [refreshKey])
 
   const loadPermissionExplanation = async () => {
     try {
@@ -65,8 +67,9 @@ export default function ReportList({ refreshKey }) {
     }
   }
 
-  const loadReports = useCallback(async (filters = {}) => {
+  const loadReports = async (filters = {}) => {
     setLoading(true)
+    setCurrentFilters(filters)
     try {
       const params = {}
       if (filters.status) params.status = filters.status
@@ -91,11 +94,16 @@ export default function ReportList({ refreshKey }) {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }
 
-  useEffect(() => {
-    loadReports()
-  }, [loadReports])
+  const handleSearch = (values) => {
+    loadReports(values)
+  }
+
+  const handleReset = () => {
+    filterForm.resetFields()
+    loadReports({})
+  }
 
   const handleLogout = () => {
     Modal.confirm({
@@ -106,15 +114,6 @@ export default function ReportList({ refreshKey }) {
         navigate('/login')
       }
     })
-  }
-
-  const handleSearch = (values) => {
-    loadReports(values)
-  }
-
-  const handleReset = () => {
-    filterForm.resetFields()
-    loadReports()
   }
 
   const handleCreateReport = async (values) => {
@@ -129,7 +128,7 @@ export default function ReportList({ refreshKey }) {
         message.success('报告单创建成功')
         setShowCreateModal(false)
         createForm.resetFields()
-        loadReports()
+        loadReports(currentFilters)
       }
     } catch (error) {
       console.error('Failed to create report:', error)
@@ -155,7 +154,7 @@ export default function ReportList({ refreshKey }) {
           })
           if (res.success) {
             message.success(res.message)
-            loadReports()
+            loadReports(currentFilters)
           }
         } catch (error) {
           console.error('Batch operation failed:', error)
@@ -454,7 +453,7 @@ export default function ReportList({ refreshKey }) {
               取消选择
             </Button>
           )}
-          <Button onClick={() => loadReports()} icon={<ReloadOutlined />}>
+          <Button onClick={() => loadReports(currentFilters)} icon={<ReloadOutlined />}>
             刷新
           </Button>
         </Space>

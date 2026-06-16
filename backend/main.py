@@ -23,7 +23,7 @@ from services import (
     get_filtered_reports, calculate_statistics,
     enrich_report_response, enrich_report_list_item,
     get_permission_explanation, update_overdue_status,
-    check_permission, ROLE_PERMISSIONS
+    check_permission, ROLE_PERMISSIONS, check_attachment_permission
 )
 
 Base.metadata.create_all(bind=engine)
@@ -495,28 +495,58 @@ async def delete_attachment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    report = db.query(TestReport).filter(TestReport.id == report_id).first()
+    if not report:
+        return ApiResponse(
+            success=False,
+            message="报告单不存在",
+            error_code="NOT_FOUND"
+        )
+
+    perm_ok, perm_msg = check_attachment_permission(current_user, report, "delete")
+    if not perm_ok:
+        return ApiResponse(
+            success=False,
+            message=f"【权限不足】{perm_msg}",
+            error_code="PERMISSION_DENIED"
+        )
+
     attachment = db.query(Attachment).filter(
         Attachment.id == attachment_id,
         Attachment.report_id == report_id
     ).first()
-    
+
     if not attachment:
         return ApiResponse(
             success=False,
             message="附件不存在",
             error_code="NOT_FOUND"
         )
-    
-    if attachment.uploaded_by != current_user.id and not ROLE_PERMISSIONS.get(current_user.role, {}).get("can_edit_others", False):
-        return ApiResponse(
-            success=False,
-            message="【权限不足】您无权删除此附件",
-            error_code="PERMISSION_DENIED"
-        )
-    
+
+    file_full_path = os.path.join(UPLOAD_DIR, os.path.basename(attachment.file_path))
+    if os.path.exists(file_full_path):
+        try:
+            os.remove(file_full_path)
+        except:
+            pass
+
+    trace = ProcessTrace(
+        report_id=report_id,
+        operator_id=current_user.id,
+        action="删除附件",
+        from_status=report.status,
+        to_status=report.status,
+        stage=None,
+        remarks=f"删除附件: {attachment.file_name}",
+        fail_reason=None,
+        correction_content=None
+    )
+    db.add(trace)
+
     db.delete(attachment)
+    report.updated_at = datetime.utcnow()
     db.commit()
-    
+
     return ApiResponse(
         success=True,
         message="删除成功"
@@ -548,6 +578,24 @@ async def upload_file(
     current_user: User = Depends(get_current_user)
 ):
     try:
+        report = None
+        if report_id:
+            report = db.query(TestReport).filter(TestReport.id == report_id).first()
+            if not report:
+                return ApiResponse(
+                    success=False,
+                    message="报告单不存在",
+                    error_code="NOT_FOUND"
+                )
+
+            perm_ok, perm_msg = check_attachment_permission(current_user, report, "upload")
+            if not perm_ok:
+                return ApiResponse(
+                    success=False,
+                    message=f"【权限不足】{perm_msg}",
+                    error_code="PERMISSION_DENIED"
+                )
+
         file_extension = os.path.splitext(file.filename)[1] if file.filename else ""
         file_uuid = str(uuid.uuid4())
         saved_filename = f"{file_uuid}{file_extension}"
@@ -570,21 +618,20 @@ async def upload_file(
 
         db.add(attachment)
 
-        if report_id:
-            report = db.query(TestReport).filter(TestReport.id == report_id).first()
-            if report:
-                trace = ProcessTrace(
-                    report_id=report_id,
-                    operator_id=current_user.id,
-                    action="上传附件",
-                    from_status=report.status,
-                    to_status=report.status,
-                    stage=None,
-                    remarks=f"上传附件: {file.filename}",
-                    fail_reason=None,
-                    correction_content=None
-                )
-                db.add(trace)
+        if report:
+            trace = ProcessTrace(
+                report_id=report_id,
+                operator_id=current_user.id,
+                action="上传附件",
+                from_status=report.status,
+                to_status=report.status,
+                stage=None,
+                remarks=f"上传附件: {file.filename}",
+                fail_reason=None,
+                correction_content=None
+            )
+            db.add(trace)
+            report.updated_at = datetime.utcnow()
 
         db.commit()
         db.refresh(attachment)

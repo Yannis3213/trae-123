@@ -627,9 +627,36 @@ try:
 
     attachments = [
         Attachment(
+            report_id=report_map["HJ202606001"].id,
+            file_name="采样记录表.pdf",
+            file_path="/uploads/HJ202606001_sampling_record.pdf",
+            file_type="application/pdf",
+            file_size=512000,
+            uploaded_by=user_map["sampler1"].id,
+            description="废水采样现场记录单"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606002"].id,
+            file_name="大气检测原始数据.xlsx",
+            file_path="/uploads/HJ202606002_atmosphere_raw.xlsx",
+            file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_size=768000,
+            uploaded_by=user_map["tester1"].id,
+            description="大气污染物检测原始数据"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606002"].id,
+            file_name="仪器使用记录.jpg",
+            file_path="/uploads/HJ202606002_instrument_log.jpg",
+            file_type="image/jpeg",
+            file_size=1536000,
+            uploaded_by=user_map["tester1"].id,
+            description="检测仪器使用记录照片"
+        ),
+        Attachment(
             report_id=report_map["HJ202606003"].id,
             file_name="消毒处理记录.pdf",
-            file_path="/attachments/HJ202606003/消毒记录.pdf",
+            file_path="/uploads/HJ202606003_disinfection.pdf",
             file_type="application/pdf",
             file_size=1024000,
             uploaded_by=user_map["tester1"].id,
@@ -638,34 +665,70 @@ try:
         Attachment(
             report_id=report_map["HJ202606003"].id,
             file_name="采样现场照片.jpg",
-            file_path="/attachments/HJ202606003/现场照片.jpg",
+            file_path="/uploads/HJ202606003_sampling_photo.jpg",
             file_type="image/jpeg",
             file_size=2048000,
             uploaded_by=user_map["tester1"].id,
             description="采样时的现场照片"
         ),
         Attachment(
-            report_id=report_map["HJ202606007"].id,
-            file_name="仪器校准证书.pdf",
-            file_path="/attachments/HJ202606007/校准证书.pdf",
-            file_type="application/pdf",
-            file_size=1536000,
-            uploaded_by=user_map["tester1"].id,
-            description="检测仪器的校准证书"
-        ),
-        Attachment(
             report_id=report_map["HJ202606004"].id,
             file_name="噪声检测原始记录.xlsx",
-            file_path="/attachments/HJ202606004/原始记录.xlsx",
+            file_path="/uploads/HJ202606004_noise_raw.xlsx",
             file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             file_size=512000,
             uploaded_by=user_map["tester1"].id,
             description="噪声检测原始数据记录"
         ),
         Attachment(
+            report_id=report_map["HJ202606004"].id,
+            file_name="检测报告正式版.pdf",
+            file_path="/uploads/HJ202606004_final_report.pdf",
+            file_type="application/pdf",
+            file_size=2560000,
+            uploaded_by=user_map["issuer1"].id,
+            description="加盖CMA章的正式检测报告"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606005"].id,
+            file_name="土壤检测原始数据.xlsx",
+            file_path="/uploads/HJ202606005_soil_raw.xlsx",
+            file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_size=896000,
+            uploaded_by=user_map["tester1"].id,
+            description="土壤重金属检测原始数据"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606005"].id,
+            file_name="复核意见.pdf",
+            file_path="/uploads/HJ202606005_review.pdf",
+            file_type="application/pdf",
+            file_size=640000,
+            uploaded_by=user_map["checker1"].id,
+            description="数据复核意见书"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606007"].id,
+            file_name="仪器校准证书.pdf",
+            file_path="/uploads/HJ202606007_calibration.pdf",
+            file_type="application/pdf",
+            file_size=1536000,
+            uploaded_by=user_map["tester1"].id,
+            description="检测仪器的校准证书"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606007"].id,
+            file_name="第一次补正说明.docx",
+            file_path="/uploads/HJ202606007_correction1.docx",
+            file_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            file_size=320000,
+            uploaded_by=user_map["tester1"].id,
+            description="第一次补正说明文档"
+        ),
+        Attachment(
             report_id=report_map["HJ202606008"].id,
             file_name="检测报告正式版.pdf",
-            file_path="/attachments/HJ202606008/正式报告.pdf",
+            file_path="/uploads/HJ202606008_final_report.pdf",
             file_type="application/pdf",
             file_size=3072000,
             uploaded_by=user_map["issuer1"].id,
@@ -674,11 +737,20 @@ try:
         Attachment(
             report_id=report_map["HJ202606009"].id,
             file_name="废气检测原始数据.xlsx",
-            file_path="/attachments/HJ202606009/原始数据.xlsx",
+            file_path="/uploads/HJ202606009_exhaust_raw.xlsx",
             file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             file_size=768000,
             uploaded_by=user_map["tester1"].id,
             description="废气检测原始数据记录"
+        ),
+        Attachment(
+            report_id=report_map["HJ202606009"].id,
+            file_name="采样点位示意图.png",
+            file_path="/uploads/HJ202606009_sampling_points.png",
+            file_type="image/png",
+            file_size=1280000,
+            uploaded_by=user_map["sampler1"].id,
+            description="废气采样点位示意图"
         ),
     ]
     db.add_all(attachments)
