@@ -284,10 +284,12 @@ class CorrectSchema(BaseModel):
 
 
 class BatchImportResultSchema(BaseModel):
-    success: bool
+    order_id: Optional[int] = None
     order_no: Optional[str] = None
     elder_name: Optional[str] = None
+    success: bool
     error: Optional[str] = None
+    error_type: Optional[str] = None
 
 
 class BatchImportResponse(BaseModel):
