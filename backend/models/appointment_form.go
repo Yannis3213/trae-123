@@ -58,8 +58,9 @@ type UpdateFormRequest struct {
 }
 
 type StatusTransitionRequest struct {
-	ToStatus     string `json:"to_status" binding:"required"`
-	ReturnReason string `json:"return_reason"`
-	AuditRemarks string `json:"audit_remarks"`
-	Version      int    `json:"version" binding:"required"`
+	ToStatus              string `json:"to_status" binding:"required"`
+	ReturnReason          string `json:"return_reason"`
+	AuditRemarks          string `json:"audit_remarks"`
+	MissingEvidenceReason string `json:"missing_evidence_reason"`
+	Version               int    `json:"version" binding:"required"`
 }

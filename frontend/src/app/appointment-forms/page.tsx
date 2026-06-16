@@ -369,7 +369,20 @@ function AppointmentFormsContent() {
       <ConfirmDialog
         open={confirmOpen}
         title={confirmAction ? actionLabels[confirmAction] : ''}
+        confirmText="确认"
+        confirmBtnClass={
+          confirmAction === 'batch_return'
+            ? 'bg-yellow-500 hover:bg-yellow-600'
+            : confirmAction === 'batch_sign'
+              ? 'bg-blue-600 hover:bg-blue-700'
+              : 'bg-green-600 hover:bg-green-700'
+        }
         message={
+          confirmAction && confirmAction !== 'batch_return'
+            ? `确认${actionLabels[confirmAction]} ${selected.size} 条办理单？`
+            : undefined
+        }
+        children={
           confirmAction === 'batch_return' ? (
             <div className="space-y-3">
               <p className="text-sm text-gray-700">确认{actionLabels[confirmAction]} {selected.size} 条办理单？</p>
@@ -382,9 +395,7 @@ function AppointmentFormsContent() {
               />
               {batchError && <p className="text-xs text-red-600">{batchError}</p>}
             </div>
-          ) : (
-            confirmAction ? `确认${actionLabels[confirmAction]} ${selected.size} 条办理单？` : ''
-          )
+          ) : null
         }
         onConfirm={handleBatchAction}
         onCancel={() => {

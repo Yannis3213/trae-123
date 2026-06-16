@@ -67,6 +67,7 @@ export default function AppointmentFormDetailPage() {
   const [user, setUser] = useState<User | null>(null);
   const [returnReason, setReturnReason] = useState('');
   const [missingReason, setMissingReason] = useState('');
+  const [auditRemarks, setAuditRemarks] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionType, setActionType] = useState<'sign' | 'return' | 'confirm' | 'resubmit' | null>(null);
   const [error, setError] = useState('');
@@ -110,14 +111,20 @@ export default function AppointmentFormDetailPage() {
       if (actionType === 'return') {
         body.return_reason = returnReason;
       }
-      if (actionType === 'resubmit' && missingReason) {
-        body.return_reason = missingReason;
+      if (actionType === 'resubmit') {
+        if (missingReason.trim()) {
+          body.missing_evidence_reason = missingReason.trim();
+        }
+      }
+      if (auditRemarks.trim()) {
+        body.audit_remarks = auditRemarks.trim();
       }
       await api.put(`/api/appointment-forms/${id}/status`, body);
       setConfirmOpen(false);
       setActionType(null);
       setReturnReason('');
       setMissingReason('');
+      setAuditRemarks('');
       loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败');
@@ -337,10 +344,14 @@ export default function AppointmentFormDetailPage() {
                   const config = actionConfig[action.type];
                   const isReturnAction = action.type === 'return';
                   const isResubmitAction = action.type === 'resubmit';
+                  const isSignOrConfirm = action.type === 'sign' || action.type === 'confirm';
+                  const disabled = action.disabled ||
+                    (isReturnAction && !returnReason.trim()) ||
+                    (isResubmitAction && !missingReason.trim());
 
-                  if (isReturnAction) {
-                    return (
-                      <div key={action.type} className="space-y-2">
+                  return (
+                    <div key={action.type} className="space-y-2">
+                      {isReturnAction && (
                         <textarea
                           placeholder="请输入退回原因（必填）"
                           value={returnReason}
@@ -349,52 +360,40 @@ export default function AppointmentFormDetailPage() {
                           rows={3}
                           disabled={action.disabled}
                         />
-                        <button
-                          onClick={() => { setActionType('return'); setConfirmOpen(true); }}
-                          disabled={action.disabled || !returnReason.trim()}
-                          className={`w-full py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${config.btnClass}`}
-                          title={action.disabledReason}
-                        >
-                          {config.label}
-                        </button>
-                        {action.disabledReason && (
-                          <p className="text-xs text-gray-500">{action.disabledReason}</p>
-                        )}
-                      </div>
-                    );
-                  }
-
-                  if (isResubmitAction) {
-                    return (
-                      <div key={action.type} className="space-y-2">
+                      )}
+                      {isResubmitAction && (
+                        <>
+                          <textarea
+                            placeholder="缺超时提醒证据原因说明（必填）"
+                            value={missingReason}
+                            onChange={(e) => setMissingReason(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
+                            rows={3}
+                            disabled={action.disabled}
+                          />
+                          <textarea
+                            placeholder="业务备注（选填，如已补充材料说明）"
+                            value={auditRemarks}
+                            onChange={(e) => setAuditRemarks(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
+                            rows={2}
+                            disabled={action.disabled}
+                          />
+                        </>
+                      )}
+                      {isSignOrConfirm && (
                         <textarea
-                          placeholder="缺超时提醒证据原因说明（必填）"
-                          value={missingReason}
-                          onChange={(e) => setMissingReason(e.target.value)}
+                          placeholder="业务备注（选填）"
+                          value={auditRemarks}
+                          onChange={(e) => setAuditRemarks(e.target.value)}
                           className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2b6cb0]"
-                          rows={3}
+                          rows={2}
                           disabled={action.disabled}
                         />
-                        <button
-                          onClick={() => { setActionType('resubmit'); setConfirmOpen(true); }}
-                          disabled={action.disabled || !missingReason.trim()}
-                          className={`w-full py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${config.btnClass}`}
-                          title={action.disabledReason}
-                        >
-                          {config.label}
-                        </button>
-                        {action.disabledReason && (
-                          <p className="text-xs text-gray-500">{action.disabledReason}</p>
-                        )}
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={action.type} className="space-y-1">
+                      )}
                       <button
                         onClick={() => { setActionType(action.type); setConfirmOpen(true); }}
-                        disabled={action.disabled}
+                        disabled={disabled}
                         className={`w-full py-2 text-sm text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${config.btnClass}`}
                         title={action.disabledReason}
                       >

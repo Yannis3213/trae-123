@@ -491,9 +491,13 @@ func UpdateStatus(c *gin.Context) {
 
 	var f models.AppointmentForm
 	err := database.DB.QueryRow(`
-		SELECT id, status, version, deadline, current_handler, current_handler_role, responsible_person
+		SELECT id, status, version, deadline, current_handler, current_handler_role,
+			responsible_person, created_by, processing_result, missing_evidence_reason,
+			audit_remarks, exception_tags
 		FROM appointment_forms WHERE id = ?`, id,
-	).Scan(&f.ID, &f.Status, &f.Version, &f.Deadline, &f.CurrentHandler, &f.CurrentHandlerRole, &f.ResponsiblePerson)
+	).Scan(&f.ID, &f.Status, &f.Version, &f.Deadline, &f.CurrentHandler, &f.CurrentHandlerRole,
+		&f.ResponsiblePerson, &f.CreatedBy, &f.ProcessingResult, &f.MissingEvidenceReason,
+		&f.AuditRemarks, &f.ExceptionTags)
 	if err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "预约办理单不存在"})
 		return
@@ -551,24 +555,52 @@ func UpdateStatus(c *gin.Context) {
 	nextHandler := f.CurrentHandler
 	nextHandlerRole := f.CurrentHandlerRole
 	processingResult := f.ProcessingResult
+	nextAuditRemarks := f.AuditRemarks
+	nextMissingEvidence := f.MissingEvidenceReason
+	nextExceptionTags := f.ExceptionTags
+	nextReturnReason := f.ReturnReason
+	var trailRemarks string
 
 	switch req.ToStatus {
 	case StatusSigned:
 		nextHandler = username
 		nextHandlerRole = role
 		processingResult = "已签收，待确认"
+		if req.AuditRemarks != "" {
+			nextAuditRemarks = req.AuditRemarks
+		}
+		trailRemarks = req.AuditRemarks
 	case StatusExceptionReturn:
 		nextHandler = f.CreatedBy
 		nextHandlerRole = RoleWindowClerk
 		processingResult = "已退回: " + req.ReturnReason
+		nextReturnReason = req.ReturnReason
+		if nextExceptionTags == "" || nextExceptionTags == "[]" {
+			nextExceptionTags = `["缺材料"]`
+		}
+		if req.AuditRemarks != "" {
+			nextAuditRemarks = req.AuditRemarks
+		}
+		trailRemarks = req.ReturnReason
 	case StatusPendingSign:
-		nextHandler = username
-		nextHandlerRole = role
-		processingResult = "重新提交待签收"
+		nextHandler = f.CurrentHandler
+		nextHandlerRole = RoleApprovalOfficer
+		processingResult = "已重新提交，待审批科员签收"
+		if req.MissingEvidenceReason != "" {
+			nextMissingEvidence = req.MissingEvidenceReason
+		}
+		if req.AuditRemarks != "" {
+			nextAuditRemarks = req.AuditRemarks
+		}
+		trailRemarks = req.AuditRemarks
 	case StatusConfirmed:
 		nextHandler = username
 		nextHandlerRole = role
 		processingResult = "已确认完成"
+		if req.AuditRemarks != "" {
+			nextAuditRemarks = req.AuditRemarks
+		}
+		trailRemarks = req.AuditRemarks
 	}
 
 	tx, err := database.DB.Begin()
@@ -582,10 +614,12 @@ func UpdateStatus(c *gin.Context) {
 		UPDATE appointment_forms
 		SET status = ?, current_handler = ?, current_handler_role = ?,
 			return_reason = ?, processing_result = ?, audit_remarks = ?,
+			missing_evidence_reason = ?, exception_tags = ?,
 			version = version + 1, updated_at = ?
 		WHERE id = ? AND version = ?`,
 		req.ToStatus, nextHandler, nextHandlerRole,
-		req.ReturnReason, processingResult, req.AuditRemarks,
+		nextReturnReason, processingResult, nextAuditRemarks,
+		nextMissingEvidence, nextExceptionTags,
 		time.Now(), id, req.Version,
 	)
 	if err != nil {
@@ -603,7 +637,7 @@ func UpdateStatus(c *gin.Context) {
 		INSERT INTO audit_trails (id, form_id, action, from_status, to_status, operator, operator_role, remarks, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		uuid.New().String(), id, action, f.Status, req.ToStatus,
-		username, role, req.ReturnReason, time.Now(),
+		username, role, trailRemarks, time.Now(),
 	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "审计轨迹写入失败"})

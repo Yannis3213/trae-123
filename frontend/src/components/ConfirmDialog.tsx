@@ -1,11 +1,14 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, ReactNode } from 'react';
 
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
-  message: string;
+  message?: string;
+  children?: ReactNode;
+  confirmText?: string;
+  confirmBtnClass?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -14,6 +17,9 @@ export default function ConfirmDialog({
   open,
   title,
   message,
+  children,
+  confirmText = '确认',
+  confirmBtnClass = 'bg-[#1a365d] hover:bg-[#2b6cb0]',
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -33,7 +39,9 @@ export default function ConfirmDialog({
       />
       <div className="relative bg-white rounded-lg shadow-xl p-6 w-full max-w-md mx-4">
         <h3 className="text-lg font-semibold text-gray-900 mb-2">{title}</h3>
-        <p className="text-sm text-gray-600 mb-6">{message}</p>
+        {message && <p className="text-sm text-gray-600 mb-4">{message}</p>}
+        {children && <div className="mb-6">{children}</div>}
+        {!message && !children && <div className="mb-6" />}
         <div className="flex justify-end gap-3">
           <button
             onClick={onCancel}
@@ -43,9 +51,9 @@ export default function ConfirmDialog({
           </button>
           <button
             onClick={onConfirm}
-            className="px-4 py-2 text-sm text-white bg-[#1a365d] rounded hover:bg-[#2b6cb0] transition-colors"
+            className={`px-4 py-2 text-sm text-white rounded transition-colors ${confirmBtnClass}`}
           >
-            确认
+            {confirmText}
           </button>
         </div>
       </div>

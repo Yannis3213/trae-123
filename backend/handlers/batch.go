@@ -67,10 +67,17 @@ func BatchOperation(c *gin.Context) {
 		var currentHandler string
 		var currentHandlerRole string
 		var exceptionTags string
+		var processingResult string
+		var auditRemarks string
+		var missingEvidenceReason string
+		var returnReason string
 
 		err := database.DB.QueryRow(
-			"SELECT status, version, deadline, created_by, current_handler, current_handler_role, exception_tags FROM appointment_forms WHERE id = ?", id,
-		).Scan(&currentStatus, &currentVersion, &deadline, &createdBy, &currentHandler, &currentHandlerRole, &exceptionTags)
+			`SELECT status, version, deadline, created_by, current_handler, current_handler_role,
+			 	exception_tags, processing_result, audit_remarks, missing_evidence_reason, return_reason
+			 FROM appointment_forms WHERE id = ?`, id,
+		).Scan(&currentStatus, &currentVersion, &deadline, &createdBy, &currentHandler, &currentHandlerRole,
+			&exceptionTags, &processingResult, &auditRemarks, &missingEvidenceReason, &returnReason)
 		if err != nil {
 			results = append(results, BatchResult{
 				ID: id, Success: false,
@@ -114,29 +121,44 @@ func BatchOperation(c *gin.Context) {
 			continue
 		}
 
-		if toStatus == StatusExceptionReturn {
-			if exceptionTags == "" || exceptionTags == "[]" {
-				exceptionTags = `["缺材料"]`
-			}
-		}
-
 		nextHandler := currentHandler
 		nextHandlerRole := currentHandlerRole
-		processingResult := ""
+		nextProcessingResult := processingResult
+		nextAuditRemarks := auditRemarks
+		nextMissingEvidence := missingEvidenceReason
+		nextExceptionTags := exceptionTags
+		nextReturnReason := returnReason
+		var trailRemarks string
 
 		switch toStatus {
 		case StatusSigned:
 			nextHandler = username
 			nextHandlerRole = role
-			processingResult = "已签收，待确认"
+			nextProcessingResult = "已签收，待确认"
+			if req.Remarks != "" {
+				nextAuditRemarks = req.Remarks
+			}
+			trailRemarks = req.Remarks
 		case StatusExceptionReturn:
 			nextHandler = createdBy
 			nextHandlerRole = RoleWindowClerk
-			processingResult = "已退回: " + req.Remarks
+			nextProcessingResult = "已退回: " + req.Remarks
+			nextReturnReason = req.Remarks
+			if nextExceptionTags == "" || nextExceptionTags == "[]" {
+				nextExceptionTags = `["缺材料"]`
+			}
+			if req.Remarks != "" {
+				nextAuditRemarks = req.Remarks
+			}
+			trailRemarks = req.Remarks
 		case StatusConfirmed:
 			nextHandler = username
 			nextHandlerRole = role
-			processingResult = "已确认完成"
+			nextProcessingResult = "已确认完成"
+			if req.Remarks != "" {
+				nextAuditRemarks = req.Remarks
+			}
+			trailRemarks = req.Remarks
 		}
 
 		tx, err := database.DB.Begin()
@@ -152,11 +174,13 @@ func BatchOperation(c *gin.Context) {
 			UPDATE appointment_forms
 			SET status = ?, current_handler = ?, current_handler_role = ?,
 				return_reason = ?, processing_result = ?, audit_remarks = ?,
-				exception_tags = ?, version = version + 1, updated_at = ?
+				missing_evidence_reason = ?, exception_tags = ?,
+				version = version + 1, updated_at = ?
 			WHERE id = ? AND version = ?`,
 			toStatus, nextHandler, nextHandlerRole,
-			req.Remarks, processingResult, req.Remarks,
-			exceptionTags, time.Now(), id, currentVersion,
+			nextReturnReason, nextProcessingResult, nextAuditRemarks,
+			nextMissingEvidence, nextExceptionTags,
+			time.Now(), id, currentVersion,
 		)
 		if err != nil {
 			tx.Rollback()
@@ -181,7 +205,7 @@ func BatchOperation(c *gin.Context) {
 			INSERT INTO audit_trails (id, form_id, action, from_status, to_status, operator, operator_role, remarks, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			uuid.New().String(), id, action, currentStatus, toStatus,
-			username, role, req.Remarks, time.Now(),
+			username, role, trailRemarks, time.Now(),
 		)
 		if err != nil {
 			tx.Rollback()
