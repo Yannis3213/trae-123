@@ -223,6 +223,9 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 	username, role := h.getContextUser(r)
 	displayName := h.getUserDisplayName(username)
 
+	userMeta := fmt.Sprintf("责任人：%s；截止：%s；处理意见：%s；审核备注：%s",
+		req.ResponsiblePerson, req.Deadline, req.ProcessingOpinion, req.AuditRemark)
+
 	missingFields := []string{}
 	if req.ResponsiblePerson == "" {
 		missingFields = append(missingFields, "责任人")
@@ -238,10 +241,11 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(missingFields) > 0 {
 		missingMsg := "必填项缺失：" + strings.Join(missingFields, "、")
+		detailText := missingMsg + "；" + userMeta
 		for _, oid := range req.OrderIDs {
 			var currentStatus string
 			h.DB.QueryRow("SELECT status FROM batch_orders WHERE id = ?", oid).Scan(&currentStatus)
-			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, missingMsg, missingMsg)
+			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, detailText, missingMsg)
 			h.addProcessingRecord(oid, "批量处理异常-必填缺失", username, missingMsg, req.AuditRemark)
 		}
 		h.jsonError(w, http.StatusBadRequest, missingMsg)
@@ -271,7 +275,8 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, overdueMsg+overdueFlag, overdueMsg)
+			detailText := overdueMsg + overdueFlag + "；" + userMeta
+			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, detailText, overdueMsg)
 			h.addProcessingRecord(oid, "批量处理异常-逾期拦截", username, overdueMsg+overdueFlag, req.AuditRemark)
 		}
 		h.jsonError(w, http.StatusBadRequest, overdueMsg)
@@ -295,13 +300,15 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			failedOrderIDs = append(failedOrderIDs, oid)
 			failedOrderNos = append(failedOrderNos, orderNo)
-			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, "更新失败："+err.Error(), err.Error())
+			failText := "更新失败：" + err.Error() + "；" + userMeta
+			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, failText, err.Error())
 			h.addProcessingRecord(oid, "批量处理异常-更新失败", username, "更新失败："+err.Error(), req.AuditRemark)
 			continue
 		}
 
 		successCount++
-		h.addAuditTrail(oid, "batch_"+req.Action, currentStatus, currentStatus, username, role, displayName+"批量操作："+req.Action+"；责任人："+req.ResponsiblePerson+"；截止："+req.Deadline, "")
+		detailText := displayName + "批量操作：" + req.Action + "；" + userMeta
+		h.addAuditTrail(oid, "batch_"+req.Action, currentStatus, currentStatus, username, role, detailText, "")
 		h.addProcessingRecord(oid, "批量处理-"+req.Action, username, req.ProcessingOpinion, req.AuditRemark)
 	}
 

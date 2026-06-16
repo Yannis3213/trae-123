@@ -82,21 +82,6 @@ export default function ManagerWorkbench() {
       setError('请选择至少一个加工单')
       return
     }
-    const overdueOrders = orders.filter((o) => selectedIds.includes(o.id) && o.is_overdue)
-    const missingFields = []
-    if (!batchForm.responsible_person) missingFields.push('责任人')
-    if (!batchForm.deadline) missingFields.push('截止日期')
-    if (!batchForm.processing_opinion) missingFields.push('处理意见')
-    if (!batchForm.audit_remark) missingFields.push('审核备注')
-    if (missingFields.length > 0) {
-      setError(`必填项缺失：${missingFields.join('、')}`)
-      return
-    }
-    if (overdueOrders.length > 0) {
-      const names = overdueOrders.map((o) => `${o.order_no}(${o.material_name})`).join('、')
-      setError(`逾期单据不能整批放行：${names}`)
-      return
-    }
     try {
       await batchAction({
         order_ids: selectedIds,

@@ -93,16 +93,20 @@ export default function BatchOrderDetail() {
     }
   }
 
-  function getAuditResponsible(detail) {
-    if (!detail) return null
-    const m = detail.match(/责任人[：:]\s*([^；；;\n]+)/)
-    return m ? m[1] : null
-  }
-
-  function getAuditRemark(detail) {
-    if (!detail) return null
-    const m = detail.match(/审核备注[：:]\s*([^；；;\n]+)/)
-    return m ? m[1] : null
+  function parseAuditMeta(detail) {
+    if (!detail) return {}
+    const result = {}
+    const p = {
+      responsible: detail.match(/责任人[：:]\s*([^；；;\n]+)/),
+      deadline: detail.match(/截止[：:]\s*([^；；;\n]+)/),
+      processing_opinion: detail.match(/处理意见[：:]\s*([^；；;\n]+)/),
+      audit_remark: detail.match(/审核备注[：:]\s*([^；；;\n]+)/),
+    }
+    if (p.responsible && p.responsible[1]) result.responsible = p.responsible[1].trim()
+    if (p.deadline && p.deadline[1]) result.deadline = p.deadline[1].trim()
+    if (p.processing_opinion && p.processing_opinion[1]) result.processing_opinion = p.processing_opinion[1].trim()
+    if (p.audit_remark && p.audit_remark[1]) result.audit_remark = p.audit_remark[1].trim()
+    return result
   }
 
   if (loading) return <div className="loading">加载中...</div>
@@ -221,8 +225,7 @@ export default function BatchOrderDetail() {
               {auditTrail.map((a) => {
                 const isException = a.action && a.action.startsWith('batch_exception_')
                 const isBatch = a.action && a.action.startsWith('batch_')
-                const responsible = getAuditResponsible(a.detail)
-                const auditRemark = getAuditRemark(a.detail)
+                const meta = parseAuditMeta(a.detail)
                 const displayAction = isException
                   ? a.action.replace('batch_exception_', '批量异常-')
                   : isBatch
@@ -246,16 +249,28 @@ export default function BatchOrderDetail() {
                       </div>
                     </div>
                     {a.detail && <div className="audit-detail-text">{a.detail}</div>}
-                    {responsible && (
+                    {meta.responsible && (
                       <div className="audit-meta-row">
                         <span className="audit-meta-label">责任人</span>
-                        <span className="audit-meta-value">{responsible}</span>
+                        <span className="audit-meta-value">{meta.responsible}</span>
                       </div>
                     )}
-                    {auditRemark && (
+                    {meta.deadline && (
+                      <div className="audit-meta-row">
+                        <span className="audit-meta-label">截止日期</span>
+                        <span className="audit-meta-value">{meta.deadline}</span>
+                      </div>
+                    )}
+                    {meta.processing_opinion && (
+                      <div className="audit-meta-row">
+                        <span className="audit-meta-label">处理意见</span>
+                        <span className="audit-meta-value">{meta.processing_opinion}</span>
+                      </div>
+                    )}
+                    {meta.audit_remark && (
                       <div className="audit-meta-row">
                         <span className="audit-meta-label">审核备注</span>
-                        <span className="audit-meta-value">{auditRemark}</span>
+                        <span className="audit-meta-value">{meta.audit_remark}</span>
                       </div>
                     )}
                     {a.exception_reason && (
