@@ -190,11 +190,11 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
       break
     }
     case 'sign': {
-      if (operator.role === 'community_worker') {
-        return { success: false, message: '【越权】社区专干无签收权限，请补正提交后由街道或领导签收' }
+      if (operator.role !== 'leader') {
+        return { success: false, message: `【越权】仅分管领导可执行复核关闭，${operator.role === 'street_clerk' ? '街道科员请通过处置派单流转至领导复核' : '请补正提交后由领导复核关闭'}` }
       }
       if (!isExactHandler) {
-        return { success: false, message: `【越权】此单据当前${operator.role === 'leader' ? '分管领导' : '处理人'}是[${ev.current_handler_name}]，仅该${operator.role === 'leader' ? '领导' : '处理人'}可${operator.role === 'leader' ? '复核关闭' : '签收'}` }
+        return { success: false, message: `【越权】此单据当前分管领导是[${ev.current_handler_name}]，仅该领导可复核关闭` }
       }
       break
     }
@@ -260,12 +260,8 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
       if (params.result) {
         updates.push('result = ?'); vals.push(params.result)
       }
-      if (operator.role === 'leader') {
-        updates.push('audit_remark = ?')
-        vals.push(params.auditRemark || '分管领导复核通过，月底集中处理闭环')
-      } else if (params.auditRemark) {
-        updates.push('audit_remark = ?'); vals.push(params.auditRemark)
-      }
+      updates.push('audit_remark = ?')
+      vals.push(params.auditRemark || '分管领导复核通过，月底集中处理闭环')
       break
     }
 
@@ -309,7 +305,7 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
   db.prepare(`UPDATE grid_events SET ${updates.join(', ')} WHERE id = ?`).run(...vals)
 
   const actionName = {
-    sign: operator.role === 'leader' ? '分管领导确认关闭' : '签收完成',
+    sign: '分管领导确认关闭',
     return: '异常回传',
     complete: '补正提交',
     dispatch: '处置派单'

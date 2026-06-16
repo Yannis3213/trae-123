@@ -502,12 +502,12 @@ export default function Workbench() {
                   </span>
                 )}
                 <div style="flex:1;"></div>
-                {(currentUser.role === "leader" || currentUser.role === "street_clerk") && (
+                {currentUser.role === "leader" && (
                   <button
                     class="btn btn-sm btn-success"
                     onClick={() => openBatch("sign")}
                   >
-                    {currentUser.role === "leader" ? "批量复核签收" : "批量签收"}
+                    批量复核签收
                   </button>
                 )}
                 {(currentUser.role === "leader" || currentUser.role === "street_clerk") && (
@@ -842,15 +842,9 @@ export default function Workbench() {
                               class="btn btn-primary"
                               disabled={!isMyHandler(selectedEvent)}
                               onClick={() => openProcess("dispatch")}
+                              title="分派给社区专干或报送分管领导复核"
                             >
                               📤 处置派单
-                            </button>
-                            <button
-                              class="btn btn-success"
-                              disabled={selectedEvent.status !== "pending_receipt" || !isMyHandler(selectedEvent)}
-                              onClick={() => openProcess("sign")}
-                            >
-                              ✓ 签收
                             </button>
                             <button
                               class="btn btn-danger"
