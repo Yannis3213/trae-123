@@ -55,9 +55,9 @@ def enrich_order_with_urgency(order):
 
 def can_perform_action(role: str, action: str, current_status: str) -> bool:
     role_actions = {
-        "素材审核登记员": ["创建", "发起补正", "编辑", "查看"],
-        "素材审核主管": ["办理", "审核通过", "退回补正", "查看"],
-        "广告代理公司复核负责人": ["归档", "复核", "查看"],
+        "素材审核登记员": ["创建", "发起补正", "继续补正", "编辑", "查看"],
+        "素材审核主管": ["办理", "退回补正", "查看"],
+        "广告代理公司复核负责人": ["归档", "查看"],
     }
     
     if action == "查看":
@@ -68,10 +68,11 @@ def can_perform_action(role: str, action: str, current_status: str) -> bool:
     
     status_transitions = {
         ("素材审核登记员", "发起补正"): ["复核中"],
-        ("素材审核主管", "办理"): ["待补正", "复核中"],
+        ("素材审核登记员", "继续补正"): ["待补正"],
+        ("素材审核登记员", "编辑"): ["待补正", "复核中"],
+        ("素材审核主管", "办理"): ["待补正"],
         ("素材审核主管", "退回补正"): ["复核中"],
         ("广告代理公司复核负责人", "归档"): ["复核中"],
-        ("广告代理公司复核负责人", "复核"): ["待补正", "复核中"],
     }
     
     if (role, action) in status_transitions:
@@ -248,17 +249,35 @@ def update_status(order_id: int, request: schemas.StatusUpdateRequest,
         raise HTTPException(status_code=400, detail="状态未变更")
     
     action_map = {
-        ("复核中", "待补正"): ("发起补正", "素材审核登记员"),
+        ("复核中", "待补正"): None,
         ("待补正", "复核中"): ("办理", "素材审核主管"),
         ("复核中", "办结"): ("归档", "广告代理公司复核负责人"),
-        ("待补正", "办结"): ("直接归档", "广告代理公司复核负责人"),
     }
     
     transition = (old_status, new_status_enum.value)
-    if transition not in action_map:
-        raise HTTPException(status_code=400, detail=f"不允许从 {old_status} 变更为 {new_status_enum.value}")
     
-    expected_action, expected_role = action_map[transition]
+    if old_status == "待补正" and new_status_enum.value == "办结":
+        raise HTTPException(
+            status_code=400,
+            detail="待补正状态不可直接办结，需先由主管办理变更为复核中，再由复核负责人归档"
+        )
+    
+    if transition == ("复核中", "待补正"):
+        if request.role == "素材审核登记员":
+            expected_action = "发起补正"
+            expected_role = "素材审核登记员"
+        elif request.role == "素材审核主管":
+            expected_action = "退回补正"
+            expected_role = "素材审核主管"
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail="只有素材审核登记员可发起补正，或素材审核主管可退回补正"
+            )
+    elif transition not in action_map or action_map[transition] is None:
+        raise HTTPException(status_code=400, detail=f"不允许从 {old_status} 变更为 {new_status_enum.value}")
+    else:
+        expected_action, expected_role = action_map[transition]
     
     if request.role != expected_role:
         raise HTTPException(
@@ -292,6 +311,47 @@ def update_status(order_id: int, request: schemas.StatusUpdateRequest,
     return enrich_order_with_urgency(order)
 
 
+@app.post("/api/orders/{order_id}/continue-correction", response_model=schemas.MaterialReviewOrderDetail)
+def continue_correction(order_id: int, request: schemas.StatusUpdateRequest, 
+                        db: Session = Depends(get_db)):
+    order = db.query(models.MaterialReviewOrder).filter(models.MaterialReviewOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="素材审核单不存在")
+    
+    if order.status.value != "待补正":
+        raise HTTPException(status_code=400, detail="只有待补正状态的审核单可以继续补正")
+    
+    if request.role != "素材审核登记员":
+        raise HTTPException(status_code=403, detail="只有素材审核登记员可以执行继续补正操作")
+    
+    old_evidence = order.evidence
+    old_anomaly = order.anomaly_reason
+    
+    if request.evidence:
+        order.evidence = request.evidence
+    if request.anomaly_reason:
+        order.anomaly_reason = request.anomaly_reason
+    
+    db.commit()
+    db.refresh(order)
+    
+    detail_parts = []
+    if request.evidence and request.evidence != old_evidence:
+        detail_parts.append("更新证据材料")
+    if request.anomaly_reason and request.anomaly_reason != old_anomaly:
+        detail_parts.append(f"补充异常说明: {request.anomaly_reason}")
+    detail = "继续补正" + (f"（{', '.join(detail_parts)}）" if detail_parts else "（补充材料）")
+    
+    create_audit_log(
+        db, order.id, "继续补正",
+        request.operator, request.role,
+        detail,
+        "待补正", "待补正"
+    )
+    
+    return enrich_order_with_urgency(order)
+
+
 @app.post("/api/orders/batch-status")
 def batch_update_status(request: schemas.BatchUpdateRequest, 
                         db: Session = Depends(get_db)):
@@ -313,17 +373,41 @@ def batch_update_status(request: schemas.BatchUpdateRequest,
                 continue
             
             transition = (old_status, new_status_enum.value)
-            action_map = {
-                ("复核中", "待补正"): ("发起补正", "素材审核登记员"),
-                ("待补正", "复核中"): ("办理", "素材审核主管"),
-                ("复核中", "办结"): ("归档", "广告代理公司复核负责人"),
+            
+            if old_status == "待补正" and new_status_enum.value == "办结":
+                failed.append({"id": order_id, "error": "待补正不可直接办结，需先办理变更为复核中"})
+                continue
+            
+            valid_transitions = {
+                ("复核中", "待补正"),
+                ("待补正", "复核中"),
+                ("复核中", "办结"),
             }
             
-            if transition not in action_map:
+            if transition not in valid_transitions:
                 failed.append({"id": order_id, "error": f"不允许从 {old_status} 变更为 {new_status_enum.value}"})
                 continue
             
-            expected_action, expected_role = action_map[transition]
+            if transition == ("复核中", "待补正"):
+                if request.role == "素材审核登记员":
+                    expected_action = "批量发起补正"
+                    expected_role = "素材审核登记员"
+                elif request.role == "素材审核主管":
+                    expected_action = "批量退回补正"
+                    expected_role = "素材审核主管"
+                else:
+                    failed.append({"id": order_id, "error": "只有登记员可发起补正或主管可退回补正"})
+                    continue
+            elif transition == ("待补正", "复核中"):
+                expected_action = "批量办理"
+                expected_role = "素材审核主管"
+            elif transition == ("复核中", "办结"):
+                expected_action = "批量归档"
+                expected_role = "广告代理公司复核负责人"
+            else:
+                failed.append({"id": order_id, "error": "不允许的状态变更"})
+                continue
+            
             if request.role != expected_role:
                 failed.append({"id": order_id, "error": f"只有 {expected_role} 可以执行此操作"})
                 continue
@@ -437,6 +521,7 @@ def get_permissions(role: str = Query(...), status: str = Query(...)):
         actions.append("编辑")
     
     if role == "素材审核登记员" and status == "待补正":
+        actions.append("继续补正")
         actions.append("编辑")
     
     if role == "素材审核主管" and status == "待补正":
@@ -444,7 +529,6 @@ def get_permissions(role: str = Query(...), status: str = Query(...)):
     
     if role == "素材审核主管" and status == "复核中":
         actions.append("退回补正")
-        actions.append("办理")
     
     if role == "广告代理公司复核负责人" and status == "复核中":
         actions.append("归档")
@@ -469,7 +553,7 @@ def init_demo_data():
     db.add_all(users)
     
     now = datetime.now()
-    orders = [
+    orders_data = [
         {
             "title": "某品牌618促销广告素材审核",
             "client_name": "某某品牌有限公司",
@@ -484,7 +568,7 @@ def init_demo_data():
             "client_name": "某某科技公司",
             "ad_type": "视频广告",
             "status": models.ReviewStatus.PENDING_CORRECTION,
-            "evidence": "视频初稿已提交",
+            "evidence": "视频初稿已提交，已补充产品检测报告封面",
             "anomaly_reason": "缺少产品质量检测报告",
             "deadline": now + timedelta(hours=12)
         },
@@ -520,13 +604,31 @@ def init_demo_data():
             "client_name": "某某连锁企业",
             "ad_type": "本地推广",
             "status": models.ReviewStatus.PENDING_CORRECTION,
-            "evidence": "开业海报初稿",
+            "evidence": "开业海报初稿，已修正地址信息",
             "anomaly_reason": "地址信息不准确，需补正；缺少营业时间",
             "deadline": now - timedelta(days=2)
         },
+        {
+            "title": "某汽车品牌年中大促审核单",
+            "client_name": "某某汽车销售公司",
+            "ad_type": "视频广告",
+            "status": models.ReviewStatus.PENDING_CORRECTION,
+            "evidence": "视频分镜脚本，已补充安全免责声明",
+            "anomaly_reason": "缺少安全免责声明；价格标注不清晰",
+            "deadline": now + timedelta(hours=6)
+        },
+        {
+            "title": "某食品企业节日礼盒推广",
+            "client_name": "某某食品公司",
+            "ad_type": "信息流广告",
+            "status": models.ReviewStatus.UNDER_REVIEW,
+            "evidence": "礼盒包装图、配料表截图",
+            "anomaly_reason": "",
+            "deadline": now + timedelta(days=2)
+        },
     ]
     
-    for i, o in enumerate(orders):
+    for i, o in enumerate(orders_data):
         order = models.MaterialReviewOrder(
             order_no=f"CL2026061{i+1:03d}{uuid.uuid4().hex[:4].upper()}",
             **o
@@ -534,50 +636,86 @@ def init_demo_data():
         db.add(order)
         db.flush()
         
-        log1 = models.AuditLog(
-            order_id=order.id,
-            action="创建",
-            operator="系统初始化",
-            role="素材审核登记员",
+        db.add(models.AuditLog(
+            order_id=order.id, action="创建",
+            operator="系统初始化", role="素材审核登记员",
             detail=f"创建审核单: {order.title}",
-            previous_status="",
-            new_status=o["status"].value
-        )
-        db.add(log1)
+            previous_status="", new_status="复核中"
+        ))
         
-        if o["status"].value == "待补正":
-            log2 = models.AuditLog(
-                order_id=order.id,
-                action="发起补正",
-                operator="张登记",
-                role="素材审核登记员",
-                detail=f"发现问题: {o['anomaly_reason']}",
-                previous_status="复核中",
-                new_status="待补正"
-            )
-            db.add(log2)
+        if o["status"].value == "待补正" and i == 1:
+            db.add(models.AuditLog(
+                order_id=order.id, action="发起补正",
+                operator="张登记", role="素材审核登记员",
+                detail="发现问题: 缺少产品质量检测报告",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料，补充异常说明: 已联系客户补充检测报告）",
+                previous_status="待补正", new_status="待补正"
+            ))
+        
+        if o["status"].value == "待补正" and i == 5:
+            db.add(models.AuditLog(
+                order_id=order.id, action="退回补正",
+                operator="李主管", role="素材审核主管",
+                detail="退回补正（异常原因: 地址信息错误需核实，营业时间缺失）",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料）",
+                previous_status="待补正", new_status="待补正"
+            ))
+        
+        if o["status"].value == "待补正" and i == 6:
+            db.add(models.AuditLog(
+                order_id=order.id, action="发起补正",
+                operator="张登记", role="素材审核登记员",
+                detail="发现问题: 缺少安全免责声明；价格标注不清晰",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料，补充异常说明: 已添加安全免责声明）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="状态冲突-拒绝",
+                operator="系统", role="系统",
+                detail="登记员尝试将待补正审核单直接办结，被系统拒绝：待补正状态不可直接办结",
+                previous_status="待补正", new_status="待补正"
+            ))
         
         if o["status"].value == "办结":
-            log2 = models.AuditLog(
-                order_id=order.id,
-                action="办理",
-                operator="李主管",
-                role="素材审核主管",
-                detail="审核通过，所有材料齐全",
-                previous_status="待补正",
-                new_status="复核中"
-            )
-            log3 = models.AuditLog(
-                order_id=order.id,
-                action="归档",
-                operator="王复核",
-                role="广告代理公司复核负责人",
+            db.add(models.AuditLog(
+                order_id=order.id, action="发起补正",
+                operator="张登记", role="素材审核登记员",
+                detail="发现问题: 品牌色值需确认",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料，品牌色值已确认）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="办理",
+                operator="李主管", role="素材审核主管",
+                detail="审核通过，补正材料齐全（更新证据材料）",
+                previous_status="待补正", new_status="复核中"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="归档",
+                operator="王复核", role="广告代理公司复核负责人",
                 detail="复核无误，予以归档",
-                previous_status="复核中",
-                new_status="办结"
-            )
-            db.add(log2)
-            db.add(log3)
+                previous_status="复核中", new_status="办结"
+            ))
     
     db.commit()
     db.close()

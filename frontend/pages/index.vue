@@ -104,6 +104,13 @@
           批量发起补正
         </button>
         <button 
+          v-if="canBatchReturn"
+          class="btn btn-warning btn-sm"
+          @click="batchReturn"
+        >
+          批量退回补正
+        </button>
+        <button 
           v-if="canBatchProcess"
           class="btn btn-primary btn-sm" 
           @click="batchProcess"
@@ -295,6 +302,13 @@
                 >
                   编辑
                 </button>
+                <button 
+                  v-if="canReturnCorrectionInList(order.status)"
+                  class="btn btn-warning btn-sm"
+                  @click="returnCorrectionInList(order)"
+                >
+                  退回补正
+                </button>
               </td>
             </tr>
           </tbody>
@@ -417,9 +431,9 @@
             <label class="form-label">证据材料</label>
             <textarea v-model="batchForm.evidence" class="form-textarea" placeholder="请输入证据材料说明"></textarea>
           </div>
-          <div v-if="batchAction === 'correct'" class="form-group">
-            <label class="form-label">异常原因</label>
-            <textarea v-model="batchForm.anomaly_reason" class="form-textarea" placeholder="请输入异常原因"></textarea>
+          <div v-if="batchAction === 'correct' || batchAction === 'return'" class="form-group">
+            <label class="form-label">{{ batchAction === 'return' ? '退回补正原因' : '异常原因' }}</label>
+            <textarea v-model="batchForm.anomaly_reason" class="form-textarea" :placeholder="batchAction === 'return' ? '请输入退回补正原因' : '请输入异常原因'"></textarea>
           </div>
         </div>
         <div class="modal-footer">
@@ -511,9 +525,15 @@ const canBatchArchive = computed(() => {
   return selectedIds.value.length > 0
 })
 
+const canBatchReturn = computed(() => {
+  if (user.value?.role !== '素材审核主管') return false
+  return selectedIds.value.length > 0
+})
+
 const batchActionTitle = computed(() => {
   switch (batchAction.value) {
     case 'correct': return '批量发起补正'
+    case 'return': return '批量退回补正'
     case 'process': return '批量办理'
     case 'archive': return '批量归档'
     default: return '批量操作'
@@ -591,6 +611,27 @@ const canEdit = (status: string) => {
     return status === '复核中' || status === '待补正'
   }
   return false
+}
+
+const canReturnCorrectionInList = (status: string) => {
+  return user.value?.role === '素材审核主管' && status === '复核中'
+}
+
+const returnCorrectionInList = async (order: any) => {
+  const reason = prompt('请输入退回补正原因：')
+  if (reason === null) return
+  try {
+    await post(`/api/orders/${order.id}/status`, {
+      new_status: '待补正',
+      evidence: order.evidence || '',
+      anomaly_reason: reason,
+      operator: user.value?.name,
+      role: user.value?.role
+    })
+    refreshData()
+  } catch (e: any) {
+    alert(e.data?.detail || '退回补正失败')
+  }
 }
 
 const editOrder = (order: any) => {
@@ -678,6 +719,12 @@ const batchCorrect = () => {
   showBatchModal.value = true
 }
 
+const batchReturn = () => {
+  batchAction.value = 'return'
+  batchForm.value = { evidence: '', anomaly_reason: '' }
+  showBatchModal.value = true
+}
+
 const batchProcess = () => {
   batchAction.value = 'process'
   batchForm.value = { evidence: '', anomaly_reason: '' }
@@ -699,6 +746,7 @@ const executeBatch = async () => {
   let newStatus = ''
   switch (batchAction.value) {
     case 'correct': newStatus = '待补正'; break
+    case 'return': newStatus = '待补正'; break
     case 'process': newStatus = '复核中'; break
     case 'archive': newStatus = '办结'; break
   }

@@ -92,7 +92,7 @@
           <h3 class="section-title">可用操作</h3>
           
           <div v-if="canEdit" style="margin-bottom: 16px;">
-            <button class="btn btn-default" @click="showEditModal = true">编辑基本信息</button>
+            <button class="btn btn-default" @click="openEditModal">编辑基本信息</button>
           </div>
 
           <div v-if="canInitiateCorrection" style="margin-bottom: 12px;">
@@ -100,6 +100,13 @@
               作为素材审核登记员，您可以发起补正，将审核单状态变为「待补正」
             </p>
             <button class="btn btn-warning" @click="initiateCorrection">发起补正</button>
+          </div>
+
+          <div v-if="canContinueCorrection" style="margin-bottom: 12px;">
+            <p style="margin-bottom: 8px; color: #666; font-size: 13px;">
+              作为素材审核登记员，您可以继续补正，更新证据材料和异常说明（状态不变）
+            </p>
+            <button class="btn btn-warning" @click="continueCorrection">继续补正</button>
           </div>
 
           <div v-if="canProcess" style="margin-bottom: 12px;">
@@ -111,7 +118,7 @@
 
           <div v-if="canReturnCorrection" style="margin-bottom: 12px;">
             <p style="margin-bottom: 8px; color: #666; font-size: 13px;">
-              作为素材审核主管，您可以将复核中的审核单退回补正
+              作为素材审核主管，您可以将复核中的审核单退回补正，状态变为「待补正」
             </p>
             <button class="btn btn-warning" @click="returnCorrection">退回补正</button>
           </div>
@@ -123,7 +130,7 @@
             <button class="btn btn-success" @click="archiveOrder">归档</button>
           </div>
 
-          <div v-if="allowedActions.length === 1 && allowedActions[0] === '查看'" class="empty-state">
+          <div v-if="hasNoActions" class="empty-state">
             当前状态下仅可查看，无可用操作
           </div>
         </div>
@@ -201,16 +208,19 @@
       <div class="modal-content">
         <div class="modal-header">{{ statusModalTitle }}</div>
         <div class="modal-body">
-          <p style="margin-bottom: 16px;">
+          <p v-if="statusAction !== 'continue'" style="margin-bottom: 16px;">
             状态将从「{{ order.status }}」变为「{{ targetStatus }}」
+          </p>
+          <p v-else style="margin-bottom: 16px;">
+            继续补正：更新证据材料和异常说明，状态保持「待补正」不变
           </p>
           <div class="form-group">
             <label class="form-label">证据材料</label>
             <textarea v-model="statusForm.evidence" class="form-textarea" placeholder="请输入证据材料说明"></textarea>
           </div>
-          <div v-if="statusAction === 'correct' || statusAction === 'return'" class="form-group">
-            <label class="form-label">异常原因</label>
-            <textarea v-model="statusForm.anomaly_reason" class="form-textarea" placeholder="请输入异常/退回原因"></textarea>
+          <div v-if="statusAction === 'correct' || statusAction === 'return' || statusAction === 'continue'" class="form-group">
+            <label class="form-label">异常/补正原因</label>
+            <textarea v-model="statusForm.anomaly_reason" class="form-textarea" :placeholder="statusAction === 'return' ? '请输入退回补正原因' : '请输入异常/补正原因'"></textarea>
           </div>
         </div>
         <div class="modal-footer">
@@ -265,6 +275,7 @@ const statusModalTitle = computed(() => {
     case 'process': return '办理'
     case 'return': return '退回补正'
     case 'archive': return '归档'
+    case 'continue': return '继续补正'
     default: return '状态变更'
   }
 })
@@ -280,6 +291,10 @@ const canInitiateCorrection = computed(() => {
   return user.value?.role === '素材审核登记员' && order.value?.status === '复核中'
 })
 
+const canContinueCorrection = computed(() => {
+  return user.value?.role === '素材审核登记员' && order.value?.status === '待补正'
+})
+
 const canProcess = computed(() => {
   return user.value?.role === '素材审核主管' && order.value?.status === '待补正'
 })
@@ -290,6 +305,10 @@ const canReturnCorrection = computed(() => {
 
 const canArchive = computed(() => {
   return user.value?.role === '广告代理公司复核负责人' && order.value?.status === '复核中'
+})
+
+const hasNoActions = computed(() => {
+  return !canEdit.value && !canInitiateCorrection.value && !canContinueCorrection.value && !canProcess.value && !canReturnCorrection.value && !canArchive.value
 })
 
 const formatDate = (dateStr: string) => {
@@ -402,6 +421,13 @@ const returnCorrection = () => {
   showStatusModal.value = true
 }
 
+const continueCorrection = () => {
+  statusAction.value = 'continue'
+  targetStatus.value = '待补正'
+  statusForm.value = { evidence: order.value?.evidence || '', anomaly_reason: order.value?.anomaly_reason || '' }
+  showStatusModal.value = true
+}
+
 const archiveOrder = () => {
   statusAction.value = 'archive'
   targetStatus.value = '办结'
@@ -418,18 +444,27 @@ const closeStatusModal = () => {
 const executeStatusChange = async () => {
   statusLoading.value = true
   try {
-    await post(`/api/orders/${orderId.value}/status`, {
-      new_status: targetStatus.value,
-      evidence: statusForm.value.evidence,
-      anomaly_reason: statusForm.value.anomaly_reason,
-      operator: user.value?.name,
-      role: user.value?.role
-    })
+    if (statusAction.value === 'continue') {
+      await post(`/api/orders/${orderId.value}/continue-correction`, {
+        evidence: statusForm.value.evidence,
+        anomaly_reason: statusForm.value.anomaly_reason,
+        operator: user.value?.name,
+        role: user.value?.role
+      })
+    } else {
+      await post(`/api/orders/${orderId.value}/status`, {
+        new_status: targetStatus.value,
+        evidence: statusForm.value.evidence,
+        anomaly_reason: statusForm.value.anomaly_reason,
+        operator: user.value?.name,
+        role: user.value?.role
+      })
+    }
     
     closeStatusModal()
     refreshData()
   } catch (e: any) {
-    alert(e.data?.detail || '状态变更失败')
+    alert(e.data?.detail || '操作失败')
   }
   statusLoading.value = false
 }
