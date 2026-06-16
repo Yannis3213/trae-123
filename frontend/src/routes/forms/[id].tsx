@@ -58,13 +58,15 @@ export default function FormDetail() {
     const map: Record<string, Record<string, string[]>> = {
       待办理: {
         pharmacist: ["退回补正", "办理"],
-        inspector: ["退回补正", "办理"],
+        inspector: ["退回补正", "补正", "办理"],
       },
       已办理: {
         regional_manager: ["复核"],
+        inspector: ["复核"],
       },
       已复核: {
         regional_manager: ["归档"],
+        inspector: ["归档"],
       },
     };
     const baseActions = map[s]?.[r] || [];

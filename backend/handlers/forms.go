@@ -301,6 +301,13 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 				"复核":     StatusPending,
 				"归档":     StatusPending,
 			},
+			RoleInspector: {
+				"退回补正": StatusReturned,
+				"补正":     StatusPending,
+				"办理":     StatusPending,
+				"复核":     StatusPending,
+				"归档":     StatusPending,
+			},
 		},
 		StatusReturned: {
 			RoleClerk: {
@@ -311,6 +318,12 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			},
 			RoleManager: {
 				"办理": "",
+				"复核":     StatusReturned,
+				"归档":     StatusReturned,
+			},
+			RoleInspector: {
+				"补正":     StatusResubmit,
+				"办理":     StatusReturned,
 				"复核":     StatusReturned,
 				"归档":     StatusReturned,
 			},
@@ -326,6 +339,13 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			RoleManager: {
 				"退回补正": "",
 				"办理": "",
+				"复核":     StatusResubmit,
+				"归档":     StatusResubmit,
+			},
+			RoleInspector: {
+				"退回补正": StatusReturned,
+				"补正":     StatusResubmit,
+				"办理":     StatusResubmit,
 				"复核":     StatusResubmit,
 				"归档":     StatusResubmit,
 			},
@@ -406,27 +426,30 @@ func HandleAction(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, models.ApiError{Type: errType, Message: err.Error()})
 	}
 
-	if role != RoleInspector {
-		allowed := false
-		stage := getFormStage(id)
-		switch req.Action {
-		case "退回补正":
-			allowed = (role == RolePharma && (currentHandler == userID || nextHandler == userID))
-		case "补正":
-			allowed = (role == RoleClerk && currentHandler == userID)
-		case "办理":
-			allowed = (role == RolePharma && (currentHandler == userID || nextHandler == userID))
-		case "复核":
-			allowed = (role == RoleManager && (currentHandler == userID || nextHandler == userID))
-		case "归档":
-			allowed = (role == RoleManager && (currentHandler == userID || nextHandler == userID))
-		}
-		if stage == StageArchived {
-			allowed = false
-		}
-		if !allowed {
-			return c.JSON(http.StatusForbidden, models.ApiError{Type: "权限", Message: "当前处理人不是您，或无权在此状态下操作"})
-		}
+	stage := getFormStage(id)
+	allowed := false
+	switch req.Action {
+	case "退回补正":
+		allowed = (role == RolePharma && (currentHandler == userID || nextHandler == userID)) ||
+			(role == RoleInspector)
+	case "补正":
+		allowed = (role == RoleClerk && currentHandler == userID) ||
+			(role == RoleInspector)
+	case "办理":
+		allowed = (role == RolePharma && (currentHandler == userID || nextHandler == userID)) ||
+			(role == RoleInspector)
+	case "复核":
+		allowed = (role == RoleManager && (currentHandler == userID || nextHandler == userID)) ||
+			(role == RoleInspector)
+	case "归档":
+		allowed = (role == RoleManager && (currentHandler == userID || nextHandler == userID)) ||
+			(role == RoleInspector)
+	}
+	if stage == StageArchived {
+		allowed = false
+	}
+	if !allowed {
+		return c.JSON(http.StatusForbidden, models.ApiError{Type: "权限", Message: "当前处理人不是您，或无权在此状态下操作"})
 	}
 
 	if req.Action == "退回补正" && strings.TrimSpace(req.Remark) == "" {
@@ -525,25 +548,34 @@ func HandleAction(c echo.Context) error {
 		}
 	}
 
-	if req.Action == "复核" || req.Action == "归档" {
-		stage := getFormStage(id)
-		autoNote := fmt.Sprintf("%s完成%s操作，状态：%s，阶段：%s", userNameByID(userID), req.Action, currentStatus, stage)
-		if req.Remark != "" {
-			autoNote += "，备注：" + req.Remark
-		}
-		_, err = tx.Exec(`INSERT INTO audit_notes(id,form_id,note,author,author_role) VALUES(?,?,?,?,?)`,
-			uuid.New().String(), id, autoNote, userID, role)
-		if err != nil {
-			tx.Rollback()
-			return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
-		}
+	var afterStage string
+	switch req.Action {
+	case "归档":
+		afterStage = StageArchived
+	case "复核":
+		afterStage = StageReviewed
+	case "办理":
+		afterStage = StageProcessed
+	default:
+		afterStage = StageTodo
+	}
+
+	autoNote := fmt.Sprintf("%s完成%s操作，状态：%s，阶段：%s", userNameByID(userID), req.Action, currentStatus, afterStage)
+	if req.Remark != "" {
+		autoNote += "，备注：" + req.Remark
+	}
+	_, err = tx.Exec(`INSERT INTO audit_notes(id,form_id,note,author,author_role) VALUES(?,?,?,?,?)`,
+		uuid.New().String(), id, autoNote, userID, role)
+	if err != nil {
+		tx.Rollback()
+		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
 
 	tx.Commit()
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"status":               updateStatus,
-		"stage":                getFormStage(id),
+		"stage":                afterStage,
 		"message":              "操作成功",
 		"current_handler":      newCurrentHandler,
 		"current_handler_name": userNameByID(newCurrentHandler),
