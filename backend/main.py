@@ -75,7 +75,8 @@ def enrich_orders_with_audit(orders, db: Session):
                 "last_audit_time": log.created_at.isoformat() if log.created_at else "",
                 "last_audit_detail": log.detail,
                 "last_audit_operator": log.operator,
-                "last_audit_status_change": f"{log.previous_status}→{log.new_status}" if log.previous_status or log.new_status else ""
+                "last_audit_status_change": f"{log.previous_status}→{log.new_status}" if log.previous_status or log.new_status else "",
+                "last_audit_changed_fields": log.changed_fields or ""
             }
     
     enriched = []
@@ -86,7 +87,8 @@ def enrich_orders_with_audit(orders, db: Session):
             "last_audit_time": "",
             "last_audit_detail": "",
             "last_audit_operator": "",
-            "last_audit_status_change": ""
+            "last_audit_status_change": "",
+            "last_audit_changed_fields": ""
         })
         d.update(audit_info)
         enriched.append(d)
@@ -124,7 +126,7 @@ def can_perform_action(role: str, action: str, current_status: str) -> bool:
 
 def create_audit_log(db: Session, order_id: int, action: str, operator: str, 
                      role: str, detail: str = "", previous_status: str = "", 
-                     new_status: str = ""):
+                     new_status: str = "", changed_fields: str = ""):
     log = models.AuditLog(
         order_id=order_id,
         action=action,
@@ -132,7 +134,8 @@ def create_audit_log(db: Session, order_id: int, action: str, operator: str,
         role=role,
         detail=detail,
         previous_status=previous_status,
-        new_status=new_status
+        new_status=new_status,
+        changed_fields=changed_fields
     )
     db.add(log)
     db.commit()
@@ -241,7 +244,8 @@ def create_order(order: schemas.MaterialReviewOrderCreate, db: Session = Depends
         db, new_order.id, "创建",
         "系统", "素材审核登记员",
         f"创建素材审核单: {new_order.title}",
-        "", new_order.status.value
+        "", new_order.status.value,
+        "status,evidence,anomaly_reason"
     )
     
     enriched = enrich_orders_with_audit([new_order], db)
@@ -268,11 +272,15 @@ def update_order(order_id: int, update_data: schemas.MaterialReviewOrderUpdate,
     db.commit()
     db.refresh(order)
     
+    changed_fields_list = list(update_dict.keys())
+    changed_fields = ",".join(changed_fields_list) if changed_fields_list else ""
+    
     create_audit_log(
         db, order.id, "编辑",
         operator, role,
         f"编辑审核单信息: {', '.join(update_dict.keys())}",
-        old_status, order.status.value
+        old_status, order.status.value,
+        changed_fields
     )
     
     enriched = enrich_orders_with_audit([order], db)
@@ -287,6 +295,9 @@ def update_status(order_id: int, request: schemas.StatusUpdateRequest,
         raise HTTPException(status_code=404, detail="素材审核单不存在")
     
     old_status = order.status.value
+    old_evidence = order.evidence or ""
+    old_anomaly = order.anomaly_reason or ""
+    
     new_status_enum = request.new_status
     
     if old_status == new_status_enum.value:
@@ -330,26 +341,38 @@ def update_status(order_id: int, request: schemas.StatusUpdateRequest,
         )
     
     order.status = new_status_enum
-    if request.evidence:
+    
+    evidence_changed = request.evidence and request.evidence != old_evidence
+    anomaly_changed = request.anomaly_reason and request.anomaly_reason != old_anomaly
+    
+    if evidence_changed:
         order.evidence = request.evidence
-    if request.anomaly_reason:
+    if anomaly_changed:
         order.anomaly_reason = request.anomaly_reason
     
     db.commit()
     db.refresh(order)
     
     detail_parts = []
-    if request.evidence:
+    if evidence_changed:
         detail_parts.append("更新证据")
-    if request.anomaly_reason:
+    if anomaly_changed:
         detail_parts.append(f"异常原因: {request.anomaly_reason}")
     detail = f"{expected_action}" + (f"（{', '.join(detail_parts)}）" if detail_parts else "")
+    
+    changed_fields_list = ["status"]
+    if evidence_changed:
+        changed_fields_list.append("evidence")
+    if anomaly_changed:
+        changed_fields_list.append("anomaly_reason")
+    changed_fields = ",".join(changed_fields_list)
     
     create_audit_log(
         db, order.id, expected_action,
         request.operator, request.role,
         detail,
-        old_status, new_status_enum.value
+        old_status, new_status_enum.value,
+        changed_fields
     )
     
     enriched = enrich_orders_with_audit([order], db)
@@ -393,11 +416,19 @@ def continue_correction(order_id: int, request: schemas.ContinueCorrectionReques
         detail_parts.append("更新异常说明")
     detail = "继续补正（" + "、".join(detail_parts) + "）"
     
+    changed_fields_list = []
+    if evidence_changed:
+        changed_fields_list.append("evidence")
+    if anomaly_changed:
+        changed_fields_list.append("anomaly_reason")
+    changed_fields = ",".join(changed_fields_list)
+    
     create_audit_log(
         db, order.id, "继续补正",
         request.operator, request.role,
         detail,
-        "待补正", "待补正"
+        "待补正", "待补正",
+        changed_fields
     )
     
     enriched = enrich_orders_with_audit([order], db)
@@ -418,6 +449,9 @@ def batch_update_status(request: schemas.BatchUpdateRequest,
                 continue
             
             old_status = order.status.value
+            old_evidence = order.evidence or ""
+            old_anomaly = order.anomaly_reason or ""
+            
             new_status_enum = request.new_status
             
             if old_status == new_status_enum.value:
@@ -465,19 +499,38 @@ def batch_update_status(request: schemas.BatchUpdateRequest,
                 continue
             
             order.status = new_status_enum
-            if request.evidence:
+            
+            evidence_changed = request.evidence and request.evidence != old_evidence
+            anomaly_changed = request.anomaly_reason and request.anomaly_reason != old_anomaly
+            
+            if evidence_changed:
                 order.evidence = request.evidence
-            if request.anomaly_reason:
+            if anomaly_changed:
                 order.anomaly_reason = request.anomaly_reason
             
             db.commit()
             db.refresh(order)
             
+            changed_fields_list = ["status"]
+            if evidence_changed:
+                changed_fields_list.append("evidence")
+            if anomaly_changed:
+                changed_fields_list.append("anomaly_reason")
+            changed_fields = ",".join(changed_fields_list)
+            
+            detail_parts = []
+            if evidence_changed:
+                detail_parts.append("更新证据")
+            if anomaly_changed:
+                detail_parts.append("更新异常原因")
+            detail = f"批量操作：{expected_action}" + (f"（{', '.join(detail_parts)}）" if detail_parts else "")
+            
             create_audit_log(
                 db, order.id, f"批量{expected_action}",
                 request.operator, request.role,
-                f"批量操作：{expected_action}",
-                old_status, new_status_enum.value
+                detail,
+                old_status, new_status_enum.value,
+                changed_fields
             )
             
             results.append({"id": order_id, "success": True})
@@ -692,7 +745,8 @@ def init_demo_data():
             order_id=order.id, action="创建",
             operator="系统初始化", role="素材审核登记员",
             detail=f"创建审核单: {order.title}",
-            previous_status="", new_status="复核中"
+            previous_status="", new_status="复核中",
+            changed_fields="status,evidence,anomaly_reason"
         ))
         
         if o["status"].value == "待补正" and i == 1:
@@ -700,19 +754,22 @@ def init_demo_data():
                 order_id=order.id, action="发起补正",
                 operator="张登记", role="素材审核登记员",
                 detail="发现问题: 缺少产品质量检测报告",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料、更新异常说明）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence,anomaly_reason"
             ))
         
         if o["status"].value == "待补正" and i == 5:
@@ -720,19 +777,22 @@ def init_demo_data():
                 order_id=order.id, action="退回补正",
                 operator="李主管", role="素材审核主管",
                 detail="退回补正（异常原因: 地址信息错误需核实，营业时间缺失）",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料、更新异常说明）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence,anomaly_reason"
             ))
         
         if o["status"].value == "待补正" and i == 6:
@@ -740,25 +800,29 @@ def init_demo_data():
                 order_id=order.id, action="发起补正",
                 operator="张登记", role="素材审核登记员",
                 detail="发现问题: 缺少安全免责声明；价格标注不清晰",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="状态冲突-拒绝",
                 operator="系统", role="系统",
                 detail="登记员尝试将待补正审核单直接办结，被系统拒绝：待补正状态不可直接办结",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields=""
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料、更新异常说明）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence,anomaly_reason"
             ))
         
         if o["status"].value == "复核中" and i == 0:
@@ -766,19 +830,22 @@ def init_demo_data():
                 order_id=order.id, action="退回补正",
                 operator="李主管", role="素材审核主管",
                 detail="退回补正（异常原因: 品牌logo尺寸不符规范）",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料、更新异常说明）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="办理",
                 operator="李主管", role="素材审核主管",
                 detail="审核通过，品牌logo已修正（更新证据材料）",
-                previous_status="待补正", new_status="复核中"
+                previous_status="待补正", new_status="复核中",
+                changed_fields="status,evidence"
             ))
         
         if o["status"].value == "复核中" and i == 2:
@@ -786,19 +853,22 @@ def init_demo_data():
                 order_id=order.id, action="发起补正",
                 operator="张登记", role="素材审核登记员",
                 detail="发现问题: 价格信息缺少有效期限说明",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="办理",
                 operator="李主管", role="素材审核主管",
                 detail="审核通过，价格信息已补充",
-                previous_status="待补正", new_status="复核中"
+                previous_status="待补正", new_status="复核中",
+                changed_fields="status,evidence"
             ))
         
         if o["status"].value == "复核中" and i == 4:
@@ -806,19 +876,22 @@ def init_demo_data():
                 order_id=order.id, action="退回补正",
                 operator="李主管", role="素材审核主管",
                 detail="退回补正（异常原因: 模特授权书过期）",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料、更新异常说明）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="办理",
                 operator="李主管", role="素材审核主管",
                 detail="审核通过，模特授权书已更新",
-                previous_status="待补正", new_status="复核中"
+                previous_status="待补正", new_status="复核中",
+                changed_fields="status,evidence"
             ))
         
         if o["status"].value == "复核中" and i == 7:
@@ -826,19 +899,22 @@ def init_demo_data():
                 order_id=order.id, action="退回补正",
                 operator="李主管", role="素材审核主管",
                 detail="退回补正（异常原因: 配料表截图模糊需重新拍摄）",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="办理",
                 operator="李主管", role="素材审核主管",
                 detail="审核通过，配料表截图已重新拍摄",
-                previous_status="待补正", new_status="复核中"
+                previous_status="待补正", new_status="复核中",
+                changed_fields="status,evidence"
             ))
         
         if o["status"].value == "办结":
@@ -846,25 +922,29 @@ def init_demo_data():
                 order_id=order.id, action="发起补正",
                 operator="张登记", role="素材审核登记员",
                 detail="发现问题: 品牌色值需确认",
-                previous_status="复核中", new_status="待补正"
+                previous_status="复核中", new_status="待补正",
+                changed_fields="status,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
                 detail="继续补正（更新证据材料、更新异常说明）",
-                previous_status="待补正", new_status="待补正"
+                previous_status="待补正", new_status="待补正",
+                changed_fields="evidence,anomaly_reason"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="办理",
                 operator="李主管", role="素材审核主管",
                 detail="审核通过，补正材料齐全",
-                previous_status="待补正", new_status="复核中"
+                previous_status="待补正", new_status="复核中",
+                changed_fields="status,evidence"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="归档",
                 operator="王复核", role="广告代理公司复核负责人",
                 detail="复核无误，予以归档",
-                previous_status="复核中", new_status="办结"
+                previous_status="复核中", new_status="办结",
+                changed_fields="status"
             ))
     
     db.commit()

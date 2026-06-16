@@ -28,6 +28,7 @@
             <th>关联审核单</th>
             <th>详情</th>
             <th>状态变更</th>
+            <th>变更字段</th>
           </tr>
         </thead>
         <tbody>
@@ -45,6 +46,12 @@
             <td>
               <span v-if="log.previous_status || log.new_status">
                 「{{ log.previous_status || '-' }}」 → 「{{ log.new_status || '-' }}」
+              </span>
+              <span v-else>-</span>
+            </td>
+            <td>
+              <span v-if="log.changed_fields" style="color: #1890ff;">
+                {{ formatChangedFields(log.changed_fields) }}
               </span>
               <span v-else>-</span>
             </td>
@@ -75,6 +82,20 @@ const logs = ref<any[]>([])
 const total = ref(0)
 
 const totalPages = computed(() => Math.ceil(total.value / pageSize.value) || 1)
+
+const formatChangedFields = (fields: string) => {
+  if (!fields) return ''
+  const fieldMap: Record<string, string> = {
+    status: '状态',
+    evidence: '证据',
+    anomaly_reason: '异常原因',
+    title: '标题',
+    client_name: '客户名称',
+    ad_type: '广告类型',
+    deadline: '截止时间'
+  }
+  return fields.split(',').map(f => fieldMap[f] || f).join('、')
+}
 
 const formatDate = (dateStr: string) => {
   if (!dateStr) return '-'

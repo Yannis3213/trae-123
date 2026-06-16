@@ -58,6 +58,7 @@ class MaterialReviewOrderDetail(MaterialReviewOrder):
     last_audit_detail: str = ""
     last_audit_operator: str = ""
     last_audit_status_change: str = ""
+    last_audit_changed_fields: str = ""
 
     class Config:
         from_attributes = True
@@ -71,6 +72,7 @@ class AuditLogBase(BaseModel):
     detail: str = ""
     previous_status: str = ""
     new_status: str = ""
+    changed_fields: str = ""
 
 
 class AuditLogCreate(AuditLogBase):

@@ -53,6 +53,7 @@ class AuditLog(Base):
     detail = Column(Text, default="")
     previous_status = Column(String(50), default="")
     new_status = Column(String(50), default="")
+    changed_fields = Column(Text, default="")
     created_at = Column(DateTime, server_default=func.now())
 
     order = relationship("MaterialReviewOrder", back_populates="audit_logs")

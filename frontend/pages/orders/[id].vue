@@ -152,6 +152,9 @@
                   「{{ log.previous_status || '-' }}」 → 「{{ log.new_status || '-' }}」
                 </span>
               </div>
+              <div v-if="log.changed_fields" class="audit-log-changed">
+                变更字段: {{ formatChangedFields(log.changed_fields) }}
+              </div>
             </div>
           </div>
           <div v-else class="empty-state">暂无操作记录</div>
@@ -321,6 +324,20 @@ const formatDate = (dateStr: string) => {
     hour: '2-digit',
     minute: '2-digit'
   })
+}
+
+const formatChangedFields = (fields: string) => {
+  if (!fields) return ''
+  const fieldMap: Record<string, string> = {
+    status: '状态',
+    evidence: '证据',
+    anomaly_reason: '异常原因',
+    title: '标题',
+    client_name: '客户名称',
+    ad_type: '广告类型',
+    deadline: '截止时间'
+  }
+  return fields.split(',').map(f => fieldMap[f] || f).join('、')
 }
 
 const loadOrder = async () => {

@@ -155,7 +155,15 @@
               <div v-if="order.last_audit_action" class="order-card-meta" style="margin-top: 4px;">
                 <span class="status-tag status-reviewing" style="font-size: 11px;">{{ order.last_audit_action }}</span>
                 <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ order.last_audit_operator }}</span>
-                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ truncate(order.last_audit_detail, 30) }}</span>
+              </div>
+              <div v-if="order.last_audit_detail" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #666; font-size: 12px;">详情: {{ truncate(order.last_audit_detail, 35) }}</span>
+              </div>
+              <div v-if="order.last_audit_status_change" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #999; font-size: 12px;">状态: {{ order.last_audit_status_change }}</span>
+              </div>
+              <div v-if="order.last_audit_changed_fields" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #1890ff; font-size: 12px;">变更字段: {{ formatChangedFields(order.last_audit_changed_fields) }}</span>
               </div>
               <div class="order-card-tags">
                 <span class="status-tag status-pending">待补正</span>
@@ -202,7 +210,15 @@
               <div v-if="order.last_audit_action" class="order-card-meta" style="margin-top: 4px;">
                 <span class="status-tag status-reviewing" style="font-size: 11px;">{{ order.last_audit_action }}</span>
                 <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ order.last_audit_operator }}</span>
-                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ truncate(order.last_audit_detail, 30) }}</span>
+              </div>
+              <div v-if="order.last_audit_detail" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #666; font-size: 12px;">详情: {{ truncate(order.last_audit_detail, 35) }}</span>
+              </div>
+              <div v-if="order.last_audit_status_change" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #999; font-size: 12px;">状态: {{ order.last_audit_status_change }}</span>
+              </div>
+              <div v-if="order.last_audit_changed_fields" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #1890ff; font-size: 12px;">变更字段: {{ formatChangedFields(order.last_audit_changed_fields) }}</span>
               </div>
               <div class="order-card-tags">
                 <span class="status-tag status-reviewing">复核中</span>
@@ -243,9 +259,21 @@
               <div class="order-card-meta" style="margin-top: 4px;">
                 <span style="color: #666;">证据: <span :title="order.evidence">{{ truncate(order.evidence, 30) || '暂无' }}</span></span>
               </div>
+              <div v-if="order.anomaly_reason" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #f5222d;">异常: {{ truncate(order.anomaly_reason, 40) }}</span>
+              </div>
               <div v-if="order.last_audit_action" class="order-card-meta" style="margin-top: 4px;">
                 <span class="status-tag status-completed" style="font-size: 11px;">{{ order.last_audit_action }}</span>
                 <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ order.last_audit_operator }}</span>
+              </div>
+              <div v-if="order.last_audit_detail" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #666; font-size: 12px;">详情: {{ truncate(order.last_audit_detail, 35) }}</span>
+              </div>
+              <div v-if="order.last_audit_status_change" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #999; font-size: 12px;">状态: {{ order.last_audit_status_change }}</span>
+              </div>
+              <div v-if="order.last_audit_changed_fields" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #1890ff; font-size: 12px;">变更字段: {{ formatChangedFields(order.last_audit_changed_fields) }}</span>
               </div>
               <div class="order-card-tags">
                 <span class="status-tag status-completed">办结</span>
@@ -330,11 +358,15 @@
               <td style="max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="order.anomaly_reason">
                 <span :style="{ color: order.anomaly_reason ? '#f5222d' : '' }">{{ order.anomaly_reason || '-' }}</span>
               </td>
-              <td style="max-width: 180px; font-size: 12px;">
+              <td style="max-width: 220px; font-size: 12px;">
                 <div v-if="order.last_audit_action">
-                  <span class="status-tag status-reviewing" style="margin-right: 4px;">{{ order.last_audit_action }}</span>
-                  <span style="color: #999;">{{ order.last_audit_operator }}</span>
-                  <div style="color: #666; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="order.last_audit_detail">{{ order.last_audit_detail }}</div>
+                  <div>
+                    <span class="status-tag status-reviewing" style="margin-right: 4px;">{{ order.last_audit_action }}</span>
+                    <span style="color: #999;">{{ order.last_audit_operator }}</span>
+                  </div>
+                  <div style="color: #666; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="order.last_audit_detail">详情: {{ order.last_audit_detail || '-' }}</div>
+                  <div v-if="order.last_audit_status_change" style="color: #999; margin-top: 2px;">状态: {{ order.last_audit_status_change }}</div>
+                  <div v-if="order.last_audit_changed_fields" style="color: #1890ff; margin-top: 2px;">变更: {{ formatChangedFields(order.last_audit_changed_fields) }}</div>
                 </div>
                 <span v-else style="color: #999;">-</span>
               </td>
@@ -651,6 +683,20 @@ const formatDate = (dateStr: string) => {
 const truncate = (str: string, len: number) => {
   if (!str) return ''
   return str.length > len ? str.slice(0, len) + '...' : str
+}
+
+const formatChangedFields = (fields: string) => {
+  if (!fields) return ''
+  const fieldMap: Record<string, string> = {
+    status: '状态',
+    evidence: '证据',
+    anomaly_reason: '异常原因',
+    title: '标题',
+    client_name: '客户名称',
+    ad_type: '广告类型',
+    deadline: '截止时间'
+  }
+  return fields.split(',').map(f => fieldMap[f] || f).join('、')
 }
 
 const viewDetail = (id: number) => {
