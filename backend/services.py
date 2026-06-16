@@ -125,20 +125,46 @@ def check_role_conflict(user: User, report: TestReport, action: str) -> Tuple[bo
     return True, ""
 
 
-def check_data_completeness(report: TestReport, action: str, stage: Optional[str]) -> Tuple[bool, str]:
-    if action == "录入检测数据" and not report.test_data:
+def check_data_completeness(report: TestReport, action: str, stage: Optional[str], merged_data: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
+    test_data = (merged_data and merged_data.get("test_data")) or report.test_data
+    review_data = (merged_data and merged_data.get("review_data")) or report.review_data
+    final_evidence = (merged_data and merged_data.get("final_evidence")) or report.final_evidence
+
+    if action == "录入检测数据" and not test_data:
         return False, "请先录入检测数据"
-    
-    if action == "复核通过" and not report.test_data:
+
+    if action == "复核通过" and not test_data:
         return False, "缺少检测数据，无法复核"
-    
-    if action == "出具报告" and not report.review_data:
+
+    if action == "出具报告" and not review_data:
         return False, "缺少复核数据，请先完成数据复核"
-    
-    if action == "出具报告" and not report.final_evidence:
+
+    if action == "出具报告" and not final_evidence:
         return False, "请补充最终证据材料后再出具报告"
-    
+
+    if action == "补正后重新提交" and not test_data:
+        return False, "请补充检测数据后再提交"
+
     return True, ""
+
+
+def merge_transition_data(report: TestReport, request: StatusTransitionRequest) -> Dict[str, Any]:
+    merged = {
+        "test_data": report.test_data,
+        "review_data": report.review_data,
+        "final_evidence": report.final_evidence
+    }
+
+    if request.test_data:
+        merged["test_data"] = request.test_data
+
+    if request.review_data:
+        merged["review_data"] = request.review_data
+
+    if request.final_evidence:
+        merged["final_evidence"] = request.final_evidence
+
+    return merged
 
 
 def validate_transition(
@@ -147,33 +173,37 @@ def validate_transition(
     user: User,
     request: StatusTransitionRequest
 ) -> Tuple[bool, str, Dict[str, Any]]:
+    from_status = report.status
+    current_stage = get_current_stage(report)
+
     permission_ok, permission_msg = check_permission(user, request.action, request.stage)
     if not permission_ok:
         return False, f"【权限不足】{permission_msg}", {"error_code": "PERMISSION_DENIED"}
-    
-    status_ok, status_msg = check_status_transition(report.status, request.to_status)
+
+    status_ok, status_msg = check_status_transition(from_status, request.to_status)
     if not status_ok:
         return False, f"【状态流转错误】{status_msg}", {"error_code": "INVALID_STATUS_TRANSITION"}
-    
-    current_stage = get_current_stage(report)
+
     if request.stage:
         stage_ok, stage_msg = check_stage_transition(current_stage, request.stage, user)
         if not stage_ok:
             return False, f"【阶段流转错误】{stage_msg}", {"error_code": "INVALID_STAGE_TRANSITION"}
-    
+
+    merged_data = merge_transition_data(report, request)
+
     duplicate_ok, duplicate_msg = check_duplicate_submit(report, request.submit_hash, request.test_data)
     if not duplicate_ok:
         return False, f"【重复提交】{duplicate_msg}", {"error_code": "DUPLICATE_SUBMIT"}
-    
+
     role_ok, role_msg = check_role_conflict(user, report, request.action)
     if not role_ok:
         return False, f"【角色冲突】{role_msg}", {"error_code": "ROLE_CONFLICT"}
-    
-    data_ok, data_msg = check_data_completeness(report, request.action, request.stage)
+
+    data_ok, data_msg = check_data_completeness(report, request.action, request.stage, merged_data)
     if not data_ok:
         return False, f"【数据不完整】{data_msg}", {"error_code": "INCOMPLETE_DATA"}
-    
-    return True, "", {}
+
+    return True, "", {"from_status": from_status, "current_stage": current_stage, "merged_data": merged_data}
 
 
 def get_current_stage(report: TestReport) -> Optional[str]:
@@ -219,42 +249,45 @@ def apply_transition(
     db: Session,
     report: TestReport,
     user: User,
-    request: StatusTransitionRequest
+    request: StatusTransitionRequest,
+    from_status: str,
+    merged_data: Dict[str, Any]
 ) -> TestReport:
-    if request.test_data:
-        report.test_data = request.test_data
-        report.last_submit_hash = hashlib.sha256(request.test_data.encode('utf-8')).hexdigest()
-    
-    if request.review_data:
-        report.review_data = request.review_data
-    
-    if request.final_evidence:
-        report.final_evidence = request.final_evidence
-    
+    if merged_data and merged_data.get("test_data"):
+        report.test_data = merged_data["test_data"]
+        report.last_submit_hash = hashlib.sha256(merged_data["test_data"].encode('utf-8')).hexdigest()
+
+    if merged_data and merged_data.get("review_data"):
+        report.review_data = merged_data["review_data"]
+
+    if merged_data and merged_data.get("final_evidence"):
+        report.final_evidence = merged_data["final_evidence"]
+
     if request.action == "退回补正":
         report.has_correction = True
         report.correction_count += 1
         report.fail_reason = request.fail_reason
         report.evidence_missing = True
-    
+
     if request.action == "补正后重新提交":
         report.evidence_missing = False
-    
+
     next_handler = get_next_handler(db, request.action, request.stage, user)
     if next_handler:
         report.current_handler_id = next_handler.id
     elif request.action == "出具报告":
         report.current_handler_id = None
-    
-    report.status = request.to_status
+
+    to_status = request.to_status
+    report.status = to_status
     update_overdue_status(db, report)
-    
+
     trace = ProcessTrace(
         report_id=report.id,
         operator_id=user.id,
         action=request.action,
-        from_status=report.status,
-        to_status=request.to_status,
+        from_status=from_status,
+        to_status=to_status,
         stage=request.stage,
         remarks=request.remarks,
         fail_reason=request.fail_reason,
@@ -262,7 +295,7 @@ def apply_transition(
     )
     db.add(trace)
     db.flush()
-    
+
     return report
 
 

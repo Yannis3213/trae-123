@@ -250,6 +250,30 @@ try:
             created_at=now - timedelta(days=10),
             updated_at=now - timedelta(days=4)
         ),
+        TestReport(
+            report_no="HJ202606009",
+            project_name="XX工业废气检测",
+            sample_no="FQ-2026-0609",
+            test_type="废气检测",
+            test_items="颗粒物、SO2、NOx、VOCs",
+            status="处理中",
+            priority="high",
+            deadline=now + timedelta(days=2),
+            is_overdue=False,
+            is_near_deadline=False,
+            evidence_missing=True,
+            has_correction=True,
+            correction_count=1,
+            fail_reason="状态冲突演示：检测员和复核员同时操作",
+            test_data='{"颗粒物": "15mg/m³", "SO2": "100mg/m³", "NOx": "80mg/m³"}',
+            review_data=None,
+            final_evidence=None,
+            remarks="【状态冲突演示】检测员正在补正，复核员同时尝试复核",
+            creator_id=user_map["sampler1"].id,
+            current_handler_id=user_map["tester1"].id,
+            created_at=now - timedelta(days=2),
+            updated_at=now - timedelta(minutes=10)
+        ),
     ]
     db.add_all(reports)
     db.flush()
@@ -556,6 +580,48 @@ try:
             remarks="检测报告已出具并归档",
             created_at=now - timedelta(days=4)
         ),
+        ProcessTrace(
+            report_id=report_map["HJ202606009"].id,
+            operator_id=user_map["sampler1"].id,
+            action="创建报告单",
+            from_status=None,
+            to_status="待派发",
+            stage="登记",
+            remarks="工业废气采样完成",
+            created_at=now - timedelta(days=2)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606009"].id,
+            operator_id=user_map["supervisor1"].id,
+            action="派发任务",
+            from_status="待派发",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="加急处理，月底前需完成",
+            created_at=now - timedelta(days=1, hours=20)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606009"].id,
+            operator_id=user_map["tester1"].id,
+            action="录入检测数据",
+            from_status="处理中",
+            to_status="处理中",
+            stage="实验检测",
+            remarks="废气检测数据已录入",
+            created_at=now - timedelta(days=1)
+        ),
+        ProcessTrace(
+            report_id=report_map["HJ202606009"].id,
+            operator_id=user_map["checker1"].id,
+            action="退回补正",
+            from_status="处理中",
+            to_status="处理中",
+            stage="数据复核",
+            fail_reason="缺少检测方法验证记录和质控样数据",
+            correction_content="请补充检测方法验证记录、平行样数据和质控样分析结果",
+            remarks="【状态冲突演示】检测员正在补正数据",
+            created_at=now - timedelta(minutes=30)
+        ),
     ]
     db.add_all(traces)
 
@@ -605,6 +671,15 @@ try:
             uploaded_by=user_map["issuer1"].id,
             description="加盖CMA章的正式检测报告"
         ),
+        Attachment(
+            report_id=report_map["HJ202606009"].id,
+            file_name="废气检测原始数据.xlsx",
+            file_path="/attachments/HJ202606009/原始数据.xlsx",
+            file_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            file_size=768000,
+            uploaded_by=user_map["tester1"].id,
+            description="废气检测原始数据记录"
+        ),
     ]
     db.add_all(attachments)
 
@@ -618,13 +693,19 @@ try:
     print("数据复核员: checker1 / 123456 (刘复核员)")
     print("报告出具员: issuer1 / 123456 (赵出具员)")
     print("\n=== 四类演示数据 ===")
-    print("1. 正常流程: HJ202606002 (大气检测，处理中-实验检测阶段)")
-    print("2. 缺证据+逾期+退回补正: HJ202606003 (医院污水，多次退回)")
-    print("3. 临期+待出具: HJ202606005 (土壤检测，待出具报告)")
-    print("4. 已完成归档: HJ202606004 (噪声检测)、HJ202606008 (室内空气)")
+    print("1. 缺证据: HJ202606009 (工业废气，待补正检测方法验证记录)")
+    print("2. 逾期: HJ202606003 (医院污水，已逾期1天)、HJ202606007 (饮用水，已逾期2小时)")
+    print("3. 退回补正: HJ202606003 (1次补正)、HJ202606007 (2次补正)")
+    print("4. 状态冲突: HJ202606009 (检测员补正中，复核员同时操作演示)")
+    print("\n=== 其他演示数据 ===")
+    print("正常流程: HJ202606002 (大气检测，实验检测阶段)")
+    print("临期待出具: HJ202606005 (土壤检测，待出具报告)")
+    print("已完成归档: HJ202606004 (噪声检测)、HJ202606008 (室内空气)")
+    print("待派发: HJ202606001 (废水检测)、HJ202606006 (油气回收检测)")
     print("\n=== 补正入口 ===")
-    print("报告单详情页 - 处理轨迹中点击退回记录的【补正】按钮")
-    print("或在列表中筛选【需补正】的报告单，进入详情后补正")
+    print("1. 报告单详情页 - 处理轨迹中点击退回记录的【补正】按钮")
+    print("2. 列表页筛选【需补正】的报告单，进入详情后告警条点击【立即补正】")
+    print("3. 详情页侧边栏【可执行操作】中点击【补正后重新提交】")
 
 except Exception as e:
     db.rollback()

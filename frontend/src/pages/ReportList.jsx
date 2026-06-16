@@ -25,7 +25,7 @@ const statusColors = {
   '已关闭': 'green'
 }
 
-export default function ReportList() {
+export default function ReportList({ refreshKey }) {
   const navigate = useNavigate()
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -47,6 +47,12 @@ export default function ReportList() {
     setUser(currentUser)
     loadPermissionExplanation()
   }, [])
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      loadReports()
+    }
+  }, [refreshKey, loadReports])
 
   const loadPermissionExplanation = async () => {
     try {

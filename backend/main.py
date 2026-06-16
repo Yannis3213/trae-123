@@ -1,8 +1,12 @@
-from fastapi import FastAPI, Depends, HTTPException, status, Body
+from fastapi import FastAPI, Depends, HTTPException, status, Body, File, UploadFile, Form
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 from typing import List, Optional
+import os
+import shutil
+import uuid
 
 from database import get_db, engine, Base
 from models import User, TestReport, ProcessTrace, Attachment
@@ -37,6 +41,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+if not os.path.exists(UPLOAD_DIR):
+    os.makedirs(UPLOAD_DIR)
+
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 
 @app.post("/api/auth/login", response_model=ApiResponse)
@@ -303,19 +315,22 @@ async def transition_report(
             message="报告单不存在",
             error_code="NOT_FOUND"
         )
-    
-    valid, message, error_info = validate_transition(db, report, current_user, request)
+
+    valid, message, extra_info = validate_transition(db, report, current_user, request)
     if not valid:
         return ApiResponse(
             success=False,
             message=message,
-            error_code=error_info.get("error_code", "VALIDATION_ERROR")
+            error_code=extra_info.get("error_code", "VALIDATION_ERROR")
         )
-    
-    report = apply_transition(db, report, current_user, request)
+
+    from_status = extra_info.get("from_status", report.status)
+    merged_data = extra_info.get("merged_data", {})
+
+    report = apply_transition(db, report, current_user, request, from_status, merged_data)
     db.commit()
     db.refresh(report)
-    
+
     return ApiResponse(
         success=True,
         message=f"{request.action}操作成功",
@@ -332,32 +347,35 @@ async def batch_operation(
     results = []
     success_count = 0
     fail_count = 0
-    
+
     for report_id in request.report_ids:
         report = db.query(TestReport).filter(TestReport.id == report_id).first()
         if not report:
             results.append({"report_id": report_id, "success": False, "message": "报告单不存在"})
             fail_count += 1
             continue
-        
+
         transition_request = StatusTransitionRequest(
             action=request.action,
             to_status=request.to_status,
             remarks=request.remarks
         )
-        
-        valid, message, error_info = validate_transition(db, report, current_user, transition_request)
+
+        valid, message, extra_info = validate_transition(db, report, current_user, transition_request)
         if not valid:
-            results.append({"report_id": report_id, "success": False, "message": message, "error_code": error_info.get("error_code")})
+            results.append({"report_id": report_id, "success": False, "message": message, "error_code": extra_info.get("error_code")})
             fail_count += 1
             continue
-        
-        apply_transition(db, report, current_user, transition_request)
+
+        from_status = extra_info.get("from_status", report.status)
+        merged_data = extra_info.get("merged_data", {})
+
+        apply_transition(db, report, current_user, transition_request, from_status, merged_data)
         success_count += 1
         results.append({"report_id": report_id, "success": True, "message": "操作成功"})
-    
+
     db.commit()
-    
+
     return ApiResponse(
         success=True,
         message=f"批量操作完成，成功{success_count}条，失败{fail_count}条",
@@ -519,6 +537,70 @@ async def get_dashboard_statistics(
         message="获取成功",
         data=statistics
     )
+
+
+@app.post("/api/upload", response_model=ApiResponse)
+async def upload_file(
+    report_id: Optional[int] = Form(None),
+    file: UploadFile = File(...),
+    description: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    try:
+        file_extension = os.path.splitext(file.filename)[1] if file.filename else ""
+        file_uuid = str(uuid.uuid4())
+        saved_filename = f"{file_uuid}{file_extension}"
+        file_path = os.path.join(UPLOAD_DIR, saved_filename)
+
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+        file_size = os.path.getsize(file_path)
+
+        attachment = Attachment(
+            report_id=report_id,
+            file_name=file.filename or saved_filename,
+            file_path=f"/uploads/{saved_filename}",
+            file_type=file.content_type or "application/octet-stream",
+            file_size=file_size,
+            uploaded_by=current_user.id,
+            description=description
+        )
+
+        db.add(attachment)
+
+        if report_id:
+            report = db.query(TestReport).filter(TestReport.id == report_id).first()
+            if report:
+                trace = ProcessTrace(
+                    report_id=report_id,
+                    operator_id=current_user.id,
+                    action="上传附件",
+                    from_status=report.status,
+                    to_status=report.status,
+                    stage=None,
+                    remarks=f"上传附件: {file.filename}",
+                    fail_reason=None,
+                    correction_content=None
+                )
+                db.add(trace)
+
+        db.commit()
+        db.refresh(attachment)
+
+        return ApiResponse(
+            success=True,
+            message="文件上传成功",
+            data=AttachmentResponse.model_validate(attachment)
+        )
+    except Exception as e:
+        db.rollback()
+        return ApiResponse(
+            success=False,
+            message=f"文件上传失败: {str(e)}",
+            error_code="UPLOAD_ERROR"
+        )
 
 
 @app.get("/api/health")

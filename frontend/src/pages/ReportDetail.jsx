@@ -10,7 +10,8 @@ import {
   UploadOutlined, CheckCircleOutlined, CloseCircleOutlined,
   EditOutlined, SaveOutlined, WarningOutlined,
   ExclamationCircleOutlined, ClockCircleOutlined, PaperClipOutlined,
-  ExperimentOutlined, FileSearchOutlined, FileDoneOutlined
+  ExperimentOutlined, FileSearchOutlined, FileDoneOutlined,
+  DeleteOutlined, DownloadOutlined
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { reportApi, systemApi } from '../api'
@@ -19,6 +20,7 @@ import {
   getStatusText, getStageText, getToken
 } from '../utils/auth'
 import PermissionExplanation from '../components/PermissionExplanation.jsx'
+import { useRefresh } from '../App.jsx'
 
 const { Header, Content } = Layout
 const { TextArea } = Input
@@ -37,8 +39,10 @@ const priorityColor = { high: 'red', normal: 'blue', low: 'green' }
 export default function ReportDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const { triggerRefresh } = useRefresh()
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [uploadLoading, setUploadLoading] = useState(false)
   const [report, setReport] = useState(null)
   const [permissionExplanation, setPermissionExplanation] = useState(null)
   const [showPermissionInfo, setShowPermissionInfo] = useState(true)
@@ -209,9 +213,32 @@ export default function ReportDetail() {
         transitionForm.resetFields()
         correctionForm.resetFields()
         loadReport()
+        triggerRefresh()
       }
     } catch (error) {
       console.error('Transition failed:', error)
+    }
+  }
+
+  const handleCorrection = async (values) => {
+    try {
+      const requestData = {
+        ...values,
+        action: '补正后重新提交',
+        to_status: '处理中',
+        stage: '数据复核'
+      }
+
+      const res = await reportApi.transition(id, requestData)
+      if (res.success) {
+        message.success('补正提交成功')
+        setShowCorrectionModal(false)
+        correctionForm.resetFields()
+        loadReport()
+        triggerRefresh()
+      }
+    } catch (error) {
+      console.error('Correction failed:', error)
     }
   }
 
@@ -269,15 +296,37 @@ export default function ReportDetail() {
     headers: {
       authorization: `Bearer ${getToken()}`
     },
+    data: {
+      report_id: id
+    },
     onChange(info) {
       const { status } = info.file
+      if (status === 'uploading') {
+        setUploadLoading(true)
+      }
       if (status === 'done') {
         message.success(`${info.file.name} 上传成功`)
+        setUploadLoading(false)
         loadReport()
+        triggerRefresh()
       } else if (status === 'error') {
         message.error(`${info.file.name} 上传失败`)
+        setUploadLoading(false)
       }
     },
+  }
+
+  const handleDeleteAttachment = async (attachmentId) => {
+    try {
+      const res = await reportApi.deleteAttachment(id, attachmentId)
+      if (res.success) {
+        message.success('删除成功')
+        loadReport()
+        triggerRefresh()
+      }
+    } catch (error) {
+      console.error('Delete attachment failed:', error)
+    }
   }
 
   const availableActions = getAvailableActions()
@@ -531,22 +580,26 @@ export default function ReportDetail() {
                     { title: '说明', dataIndex: 'description' },
                     {
                       title: '操作',
-                      width: 80,
+                      width: 120,
                       render: (_, record) => (
-                        <Popconfirm
-                          title="确定删除此附件？"
-                          onConfirm={async () => {
-                            try {
-                              await reportApi.deleteAttachment(report.id, record.id)
-                              message.success('删除成功')
-                              loadReport()
-                            } catch (error) {
-                              console.error('Delete failed:', error)
-                            }
-                          }}
-                        >
-                          <Button type="link" danger size="small">删除</Button>
-                        </Popconfirm>
+                        <Space>
+                          <Button
+                            type="link"
+                            size="small"
+                            icon={<DownloadOutlined />}
+                            onClick={() => window.open(record.file_path, '_blank')}
+                          >
+                            下载
+                          </Button>
+                          <Popconfirm
+                            title="确定删除此附件？"
+                            onConfirm={() => handleDeleteAttachment(record.id)}
+                          >
+                            <Button type="link" danger size="small" icon={<DeleteOutlined />}>
+                              删除
+                            </Button>
+                          </Popconfirm>
+                        </Space>
                       )
                     }
                   ]}
@@ -871,7 +924,7 @@ export default function ReportDetail() {
           <Form
             form={correctionForm}
             layout="vertical"
-            onFinish={handleTransition}
+            onFinish={handleCorrection}
           >
             <Form.Item name="action" hidden>
               <Input />
