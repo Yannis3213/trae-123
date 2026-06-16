@@ -144,13 +144,27 @@ export const rolePermissions = {
 
 export const statusFlowMap = {
 	pending_assignment: ['processing'],
-	processing: ['pending_review', 'returned_for_correction', 'missing_materials', 'timeout'],
-	pending_review: ['closed', 'returned_for_correction'],
+	processing: ['pending_review', 'returned_for_correction', 'missing_materials', 'timeout', 'status_conflict'],
+	pending_review: ['closed', 'returned_for_correction', 'missing_materials', 'timeout', 'status_conflict'],
 	returned_for_correction: ['processing'],
 	missing_materials: ['processing'],
 	timeout: ['processing'],
-	status_conflict: ['processing'],
+	status_conflict: ['processing', 'closed'],
 	closed: []
+};
+
+export const statusRequiresException = {
+	returned_for_correction: true,
+	missing_materials: true,
+	timeout: true,
+	status_conflict: true
+};
+
+export const statusExceptionHints = {
+	returned_for_correction: '请填写退回补正的具体原因和需要补充的材料',
+	missing_materials: '请详细描述缺少哪些材料，便于登记员补充',
+	timeout: '请填写超时的原因和处理说明',
+	status_conflict: '请描述状态冲突的具体情况，如编号重复、信息不一致等'
 };
 
 export function formatDate(dateStr) {

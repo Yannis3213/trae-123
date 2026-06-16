@@ -367,11 +367,12 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         (FormStatus.TIMEOUT, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
         (FormStatus.RETURNED_FOR_CORRECTION, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
         (FormStatus.PENDING_REVIEW, FormStatus.CLOSED): [UserRole.SUPERVISOR],
-        (FormStatus.PENDING_REVIEW, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.SUPERVISOR, UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PENDING_REVIEW, FormStatus.MISSING_MATERIALS): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PENDING_REVIEW, FormStatus.TIMEOUT): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PENDING_REVIEW, FormStatus.STATUS_CONFLICT): [UserRole.OFFICER, UserRole.REVIEWER],
+        (FormStatus.PENDING_REVIEW, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.SUPERVISOR],
+        (FormStatus.PENDING_REVIEW, FormStatus.MISSING_MATERIALS): [UserRole.SUPERVISOR],
+        (FormStatus.PENDING_REVIEW, FormStatus.TIMEOUT): [UserRole.SUPERVISOR],
+        (FormStatus.PENDING_REVIEW, FormStatus.STATUS_CONFLICT): [UserRole.SUPERVISOR],
         (FormStatus.STATUS_CONFLICT, FormStatus.PROCESSING): [UserRole.SUPERVISOR],
+        (FormStatus.STATUS_CONFLICT, FormStatus.CLOSED): [UserRole.SUPERVISOR],
     }
 
     allowed_roles = status_flow_map.get((form.status, payload.new_status))
@@ -395,19 +396,24 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
             form.current_owner = user
             queue_responsible = user
             notes = notes or '民警开始处理办理单'
+            form.exception_reason = ''
         elif user.role in [UserRole.REGISTRAR, UserRole.DISPATCHER]:
             if form.status == FormStatus.RETURNED_FOR_CORRECTION:
                 notes = notes or '登记员完成补正，重新提交处理'
                 form.correction_notes = payload.notes or form.correction_notes
+                form.exception_reason = ''
             elif form.status == FormStatus.MISSING_MATERIALS:
                 notes = notes or '材料补全，继续处理'
+                form.exception_reason = ''
             elif form.status == FormStatus.PENDING_ASSIGNMENT:
                 form.registrar = user
                 notes = notes or '登记员接收办理单'
             elif form.status == FormStatus.TIMEOUT:
                 notes = notes or '超时办理单恢复处理'
+                form.exception_reason = ''
             elif form.status == FormStatus.STATUS_CONFLICT:
-                notes = notes or '状态冲突已解决，继续处理'
+                notes = notes or '负责人确认状态冲突已解决，继续处理'
+                form.exception_reason = ''
             form.current_owner = user
             queue_responsible = user
             if not form.registrar:
@@ -427,21 +433,38 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         if user.role in [UserRole.OFFICER, UserRole.REVIEWER]:
             notes = notes or '审核不通过，退回补正'
         elif user.role == UserRole.SUPERVISOR:
-            notes = notes or '复核不通过，退回补正'
+            notes = notes or '复核不通过，退回登记员补正'
         form.current_owner = form.registrar
         queue_responsible = form.registrar
+        if payload.exception_reason:
+            form.exception_reason = payload.exception_reason
+        form.correction_notes = payload.notes or form.correction_notes
 
     elif payload.new_status == FormStatus.MISSING_MATERIALS:
-        notes = notes or '材料缺失，等待补充'
+        if form.status == FormStatus.PENDING_REVIEW:
+            notes = notes or '复核发现材料缺失，退回补充'
+        else:
+            notes = notes or '材料缺失，等待补充'
         form.current_owner = form.registrar
         queue_responsible = form.registrar
+        if payload.exception_reason:
+            form.exception_reason = payload.exception_reason
 
     elif payload.new_status == FormStatus.TIMEOUT:
-        notes = notes or '办理超时'
+        if form.status == FormStatus.PENDING_REVIEW:
+            notes = notes or '复核阶段办理超时'
+        else:
+            notes = notes or '办理超时'
         form.warning_level = WarningLevel.CRITICAL
         queue_responsible = form.current_owner
+        if payload.exception_reason:
+            form.exception_reason = payload.exception_reason
 
     elif payload.new_status == FormStatus.STATUS_CONFLICT:
+        if form.status == FormStatus.PENDING_REVIEW:
+            notes = notes or '复核阶段检测到状态冲突，需负责人介入确认'
+        else:
+            notes = notes or '系统检测到状态冲突，需负责人介入'
         if not form.supervisor:
             default_supervisor = User.objects.filter(role=UserRole.SUPERVISOR).first()
             if default_supervisor:
@@ -449,18 +472,23 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         form.current_owner = form.supervisor
         form.warning_level = WarningLevel.CRITICAL
         queue_responsible = form.supervisor
-        notes = notes or '系统检测到状态冲突，需负责人介入'
+        if payload.exception_reason:
+            form.exception_reason = payload.exception_reason
 
     elif payload.new_status == FormStatus.CLOSED:
         form.supervisor = user
         form.current_owner = None
         queue_responsible = user
-        notes = notes or '复核通过，办结归档'
+        if form.status == FormStatus.STATUS_CONFLICT:
+            notes = notes or '负责人确认状态冲突已解决，办结归档'
+        else:
+            notes = notes or '复核通过，办结归档'
+        form.exception_reason = ''
 
     if payload.warning_level:
         form.warning_level = payload.warning_level
 
-    if payload.exception_reason:
+    if payload.exception_reason and not form.exception_reason:
         form.exception_reason = payload.exception_reason
 
     form.update_status(
@@ -471,10 +499,12 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
     )
 
     try:
-        MonthlyQueue.objects.get(form=form)
+        existing_queue = MonthlyQueue.objects.get(form=form)
         update_queue_status(form, queue_responsible)
     except MonthlyQueue.DoesNotExist:
-        if payload.new_status in [FormStatus.PROCESSING, FormStatus.PENDING_REVIEW]:
+        if payload.new_status in [FormStatus.PROCESSING, FormStatus.PENDING_REVIEW, FormStatus.MISSING_MATERIALS,
+                                   FormStatus.TIMEOUT, FormStatus.RETURNED_FOR_CORRECTION,
+                                   FormStatus.STATUS_CONFLICT, FormStatus.CLOSED]:
             add_to_monthly_queue(form, queue_responsible or user)
 
     return serialize_form(form)

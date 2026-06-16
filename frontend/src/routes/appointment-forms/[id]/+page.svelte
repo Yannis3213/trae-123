@@ -9,6 +9,8 @@
 		warningColors,
 		rolePermissions,
 		statusFlowMap,
+		statusRequiresException,
+		statusExceptionHints,
 		formatDate,
 		formatDateOnly,
 		maskIdCard
@@ -112,12 +114,16 @@
 			error = '请选择目标状态';
 			return;
 		}
+		if (statusRequiresException[statusAction.new_status] && !statusAction.exception_reason.trim()) {
+			error = '请填写异常原因';
+			return;
+		}
 
 		try {
 			const payload = {
 				new_status: statusAction.new_status,
 				notes: statusAction.notes,
-				exception_reason: statusAction.exception_reason || undefined,
+				exception_reason: statusAction.exception_reason || '',
 				warning_level: statusAction.warning_level || undefined
 			};
 
@@ -161,6 +167,7 @@
 	}
 
 	function openStatusModal() {
+		statusAction = { new_status: '', notes: '', exception_reason: '', warning_level: '' };
 		showStatusModal = true;
 	}
 
@@ -661,6 +668,11 @@
 								<span class="status-badge {statusColors[form.status]}">
 									{form.status_display}
 								</span>
+								{#if form.current_owner}
+									<span class="current-owner-hint">
+										当前处理人：{form.current_owner.first_name}{form.current_owner.last_name}（{form.current_owner.role_display}）
+									</span>
+								{/if}
 							</div>
 						</div>
 						<div class="form-group">
@@ -672,22 +684,21 @@
 								{/each}
 							</select>
 						</div>
-						<div class="form-group">
-							<label>操作备注</label>
-							<textarea
-								bind:value={statusAction.notes}
-								placeholder="请输入操作备注说明..."
-								rows="3"
-							></textarea>
-						</div>
-						{#if statusAction.new_status === 'returned_for_correction' || statusAction.new_status === 'missing_materials' || statusAction.new_status === 'status_conflict'}
+						{#if statusAction.new_status && statusRequiresException[statusAction.new_status]}
 							<div class="form-group">
-								<label>异常原因</label>
+								<label>
+									异常原因 *
+									<span class="hint-star">必填</span>
+								</label>
 								<textarea
 									bind:value={statusAction.exception_reason}
-									placeholder="请详细说明异常原因..."
+									placeholder={statusExceptionHints[statusAction.new_status]}
 									rows="3"
+									required
 								></textarea>
+								<div class="form-hint">
+									{statusExceptionHints[statusAction.new_status]}
+								</div>
 							</div>
 						{/if}
 						{#if statusAction.new_status === 'timeout' || statusAction.new_status === 'status_conflict'}
@@ -701,6 +712,14 @@
 								</select>
 							</div>
 						{/if}
+						<div class="form-group">
+							<label>操作备注</label>
+							<textarea
+								bind:value={statusAction.notes}
+								placeholder="请输入操作备注说明（可选）..."
+								rows="3"
+							></textarea>
+						</div>
 					</div>
 					<div class="modal-footer">
 						<button class="secondary-btn" on:click={() => (showStatusModal = false)}>取消</button>
@@ -1591,6 +1610,33 @@
 
 	.current-status-display {
 		padding: 8px 0;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.current-owner-hint {
+		font-size: 12px;
+		color: #6b7280;
+	}
+
+	.hint-star {
+		display: inline-block;
+		margin-left: 6px;
+		padding: 1px 6px;
+		background: #fee2e2;
+		color: #dc2626;
+		font-size: 11px;
+		border-radius: 3px;
+		font-weight: normal;
+	}
+
+	.form-hint {
+		margin-top: 4px;
+		font-size: 12px;
+		color: #6b7280;
+		line-height: 1.5;
 	}
 
 	.checkbox-group label {
