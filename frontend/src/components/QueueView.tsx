@@ -12,71 +12,73 @@ export const QueueView: Component = () => {
     const user = getCurrentUser();
     if (!user) return;
 
-    const response = await api.getEvents();
-    const events = response.data?.items || [];
+    try {
+      const response = await api.getEvents();
+      const events = response.items || [];
 
-    let queueData: QueueItem[] = [];
+      let queueData: QueueItem[] = [];
 
-    if (user.role === 'dept_secretary') {
-      const pending = events.filter((e) => e.department === user.department && (e.status === 'pending_assign' || e.status === 'returned'));
-      const missing = events.filter((e) => e.department === user.department && e.missing_materials);
-      queueData = [
-        {
-          id: 'my_pending',
-          name: '我的待补正',
-          count: pending.length,
-          items: pending,
-        },
-        {
-          id: 'missing_materials',
-          name: '缺材料队列',
-          count: missing.length,
-          items: missing,
-        },
-      ];
-    } else if (user.role === 'quality_doctor') {
-      const pending = events.filter((e) => e.status === 'pending_assign');
-      const assigned = events.filter((e) => e.status === 'assigned');
-      queueData = [
-        {
-          id: 'my_pending',
-          name: '我的待处理',
-          count: assigned.length,
-          items: assigned,
-        },
-        {
-          id: 'to_assign',
-          name: '待分派',
-          count: pending.length,
-          items: pending,
-        },
-      ];
-    } else if (user.role === 'director') {
-      const toReview = events.filter((e) => e.status === 'visited');
-      const returned = events.filter((e) => e.status === 'returned');
-      queueData = [
-        {
-          id: 'to_review',
-          name: '待复核',
-          count: toReview.length,
-          items: toReview,
-        },
-        {
-          id: 'returned',
-          name: '已退回',
-          count: returned.length,
-          items: returned,
-        },
-      ];
-    }
+      if (user.role === '科室秘书') {
+        const pending = events.filter((e) => e.department === user.department && (e.status === '待分派' || e.status === '已退回'));
+        const missing = events.filter((e) => e.department === user.department && e.is_missing_material === 1);
+        queueData = [
+          {
+            id: 'my_pending',
+            name: '我的待补正',
+            count: pending.length,
+            items: pending,
+          },
+          {
+            id: 'missing_materials',
+            name: '缺材料队列',
+            count: missing.length,
+            items: missing,
+          },
+        ];
+      } else if (user.role === '质控医生') {
+        const pending = events.filter((e) => e.status === '待分派');
+        const assigned = events.filter((e) => e.status === '已转办');
+        queueData = [
+          {
+            id: 'my_pending',
+            name: '我的待处理',
+            count: assigned.length,
+            items: assigned,
+          },
+          {
+            id: 'to_assign',
+            name: '待分派',
+            count: pending.length,
+            items: pending,
+          },
+        ];
+      } else if (user.role === '医务部主任') {
+        const toReview = events.filter((e) => e.status === '已回访');
+        const returned = events.filter((e) => e.status === '已退回');
+        queueData = [
+          {
+            id: 'to_review',
+            name: '待复核',
+            count: toReview.length,
+            items: toReview,
+          },
+          {
+            id: 'returned',
+            name: '已退回',
+            count: returned.length,
+            items: returned,
+          },
+        ];
+      }
 
-    setQueues(queueData);
+      setQueues(queueData);
+    } catch {}
   });
 
   return (
     <div class="space-y-3">
       <div class="px-4 py-2 text-xs font-medium text-gray-500 uppercase">
-        队列视图 - {getRoleName(getCurrentUser()?.role || 'dept_secretary')}
+        队列视图 - {getRoleName(getCurrentUser()?.role || '科室秘书')}
       </div>
       <For each={queues()}>
         {(queue) => (

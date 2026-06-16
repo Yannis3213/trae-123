@@ -15,7 +15,7 @@ const Login: Component = () => {
     setLoading(true);
 
     try {
-      const user = login(username(), password());
+      const user = await login(username(), password());
       if (user) {
         navigate('/events');
       } else {
@@ -78,27 +78,6 @@ const Login: Component = () => {
               {loading() ? '登录中...' : '登 录'}
             </button>
           </form>
-
-          <div class="mt-6 p-4 bg-gray-50 rounded-lg">
-            <div class="text-sm font-medium text-gray-700 mb-2">演示账号：</div>
-            <div class="space-y-1 text-sm text-gray-600">
-              <div>
-                <span class="font-mono bg-gray-200 px-2 py-0.5 rounded">secretary</span> /{' '}
-                <span class="font-mono bg-gray-200 px-2 py-0.5 rounded">123456</span>
-                <span class="ml-2 text-gray-500">- 科室秘书</span>
-              </div>
-              <div>
-                <span class="font-mono bg-gray-200 px-2 py-0.5 rounded">doctor</span> /{' '}
-                <span class="font-mono bg-gray-200 px-2 py-0.5 rounded">123456</span>
-                <span class="ml-2 text-gray-500">- 质控医生</span>
-              </div>
-              <div>
-                <span class="font-mono bg-gray-200 px-2 py-0.5 rounded">director</span> /{' '}
-                <span class="font-mono bg-gray-200 px-2 py-0.5 rounded">123456</span>
-                <span class="ml-2 text-gray-500">- 医务部主任</span>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </div>

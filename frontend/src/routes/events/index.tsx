@@ -9,22 +9,23 @@ import type { EventItem, EventType, EventStatus, ActionData } from '@/lib/types'
 
 const tabs: { key: EventType | 'all'; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'adverse', label: '不良事件' },
-  { key: 'report', label: '事件上报' },
-  { key: 'rectification', label: '整改追踪' },
+  { key: '不良事件', label: '不良事件' },
+  { key: '事件上报', label: '事件上报' },
+  { key: '整改追踪', label: '整改追踪' },
 ];
 
 const EventList: Component = () => {
   const [events, setEvents] = createSignal<EventItem[]>([]);
-  const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
+  const [selectedIds, setSelectedIds] = createSignal<number[]>([]);
   const [activeTab, setActiveTab] = createSignal<EventType | 'all'>('all');
   const [statusFilter, setStatusFilter] = createSignal<EventStatus | ''>('');
   const [departmentFilter, setDepartmentFilter] = createSignal('');
-  const [startDate, setStartDate] = createSignal('');
-  const [endDate, setEndDate] = createSignal('');
+  const [keyword, setKeyword] = createSignal('');
   const [modalOpen, setModalOpen] = createSignal(false);
   const [modalAction, setModalAction] = createSignal('');
   const [loading, setLoading] = createSignal(false);
+  const [total, setTotal] = createSignal(0);
+  const [page, setPage] = createSignal(1);
 
   createEffect(async () => {
     await loadEvents();
@@ -33,17 +34,22 @@ const EventList: Component = () => {
   const loadEvents = async () => {
     setLoading(true);
     try {
-      const params: any = {};
-      if (activeTab() !== 'all') params.event_type = activeTab();
+      const params: any = { page: page(), page_size: 20 };
       if (statusFilter()) params.status = statusFilter();
       if (departmentFilter()) params.department = departmentFilter();
-      if (startDate()) params.start_date = startDate();
-      if (endDate()) params.end_date = endDate();
+      if (keyword()) params.keyword = keyword();
 
       const response = await api.getEvents(params);
-      if (response.code === 200 && response.data) {
-        setEvents(response.data.items);
+      let items = response.items || [];
+
+      if (activeTab() !== 'all') {
+        items = items.filter((e) => e.event_type === activeTab());
       }
+
+      setEvents(items);
+      setTotal(response.total);
+    } catch {
+      setEvents([]);
     } finally {
       setLoading(false);
     }
@@ -57,7 +63,7 @@ const EventList: Component = () => {
     }
   };
 
-  const handleSelectOne = (id: string, checked: boolean) => {
+  const handleSelectOne = (id: number, checked: boolean) => {
     if (checked) {
       setSelectedIds([...selectedIds(), id]);
     } else {
@@ -76,25 +82,29 @@ const EventList: Component = () => {
 
   const handleBatchAction = async (data: ActionData) => {
     try {
-      const action = modalAction().replace('batch_', '');
-      const response = await api.batchAction(selectedIds(), action, data);
-      if (response.code === 200) {
-        alert('批量操作成功');
-        setSelectedIds([]);
-        await loadEvents();
-      } else {
-        alert(response.message || '操作失败');
+      const action = modalAction();
+      if (action === 'batch_assign') {
+        if (!data.handler_id) {
+          alert('请选择处理人');
+          return;
+        }
+        await api.batchAssign(selectedIds(), data.handler_id, data.remark);
+      } else if (action === 'batch_review') {
+        await api.batchReview(selectedIds(), data.remark);
       }
-    } catch {
-      alert('操作失败，请重试');
+      alert('批量操作成功');
+      setSelectedIds([]);
+      await loadEvents();
+    } catch (e: any) {
+      alert(e.message || '操作失败，请重试');
     }
   };
 
   const resetFilters = () => {
     setStatusFilter('');
     setDepartmentFilter('');
-    setStartDate('');
-    setEndDate('');
+    setKeyword('');
+    setPage(1);
   };
 
   return (
@@ -136,11 +146,11 @@ const EventList: Component = () => {
                 class="input"
               >
                 <option value="">全部状态</option>
-                <option value="pending_assign">待分派</option>
-                <option value="assigned">已转办</option>
-                <option value="visited">已回访</option>
-                <option value="returned">已退回</option>
-                <option value="archived">已归档</option>
+                <option value="待分派">待分派</option>
+                <option value="已转办">已转办</option>
+                <option value="已回访">已回访</option>
+                <option value="已退回">已退回</option>
+                <option value="已归档">已归档</option>
               </select>
             </div>
             <div>
@@ -157,27 +167,16 @@ const EventList: Component = () => {
               </select>
             </div>
             <div>
-              <label class="label">开始日期</label>
+              <label class="label">关键词</label>
               <input
-                type="date"
-                value={startDate()}
-                onInput={(e) => setStartDate(e.target.value)}
+                type="text"
+                value={keyword()}
+                onInput={(e) => setKeyword(e.target.value)}
                 class="input"
+                placeholder="患者姓名/事件单号"
               />
             </div>
-            <div>
-              <label class="label">结束日期</label>
-              <input
-                type="date"
-                value={endDate()}
-                onInput={(e) => setEndDate(e.target.value)}
-                class="input"
-              />
-            </div>
-          </div>
-
-          <div class="flex justify-between items-center mb-4">
-            <div class="flex gap-2">
+            <div class="flex items-end gap-2">
               <button onClick={loadEvents} class="btn-secondary">
                 🔍 查询
               </button>
@@ -185,14 +184,19 @@ const EventList: Component = () => {
                 重置
               </button>
             </div>
+          </div>
 
+          <div class="flex justify-between items-center mb-4">
+            <div class="text-sm text-gray-500">
+              共 {total()} 条记录
+            </div>
             <div class="flex gap-2">
               {selectedIds().length > 0 && (
                 <span class="text-sm text-gray-500 self-center">
                   已选择 {selectedIds().length} 条
                 </span>
               )}
-              {hasRole('quality_doctor') && (
+              {hasRole('质控医生') && (
                 <button
                   onClick={() => openBatchModal('batch_assign')}
                   disabled={selectedIds().length === 0}
@@ -201,9 +205,9 @@ const EventList: Component = () => {
                   批量转办
                 </button>
               )}
-              {hasRole('director') && (
+              {hasRole('医务部主任') && (
                 <button
-                  onClick={() => openBatchModal('batch_archive')}
+                  onClick={() => openBatchModal('batch_review')}
                   disabled={selectedIds().length === 0}
                   class="btn-success disabled:opacity-50"
                 >

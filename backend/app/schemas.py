@@ -99,6 +99,18 @@ class BatchAssignRequest(BaseModel):
     remark: Optional[str] = None
 
 
+class SupplementRequest(BaseModel):
+    patient_name: Optional[str] = None
+    patient_id: Optional[str] = None
+    department: Optional[str] = None
+    event_type: Optional[str] = None
+    event_level: Optional[str] = None
+    event_date: Optional[str] = None
+    description: Optional[str] = None
+    remark: Optional[str] = None
+    evidence: Optional[str] = None
+
+
 class BatchReviewRequest(BaseModel):
     event_ids: List[int]
     remark: Optional[str] = None

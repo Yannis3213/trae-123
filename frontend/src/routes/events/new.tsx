@@ -2,7 +2,6 @@ import { createSignal, For, type Component } from 'solid-js';
 import { useNavigate, A } from '@solidjs/router';
 import { Layout } from '@/components/Layout';
 import { api } from '@/lib/api';
-import { getCurrentUser } from '@/lib/auth';
 import type { EventType, EventLevel } from '@/lib/types';
 
 interface FormData {
@@ -21,31 +20,19 @@ const NewEvent: Component = () => {
     patient_name: '',
     patient_id: '',
     department: '',
-    event_type: 'adverse',
-    event_level: 'general',
+    event_type: '不良事件',
+    event_level: '一般',
     description: '',
     event_date: new Date().toISOString().slice(0, 16),
   });
-  const [attachments, setAttachments] = createSignal<File[]>([]);
-  const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [submitting, setSubmitting] = createSignal(false);
+  const [errors, setErrors] = createSignal<Record<string, string>>({});
 
   const handleInput = <K extends keyof FormData>(field: K, value: FormData[K]) => {
     setFormData({ ...formData(), [field]: value });
     if (errors()[field as string]) {
       setErrors({ ...errors(), [field]: '' });
     }
-  };
-
-  const handleFileChange = (e: Event) => {
-    const target = e.target as HTMLInputElement;
-    if (target.files) {
-      setAttachments([...attachments(), ...Array.from(target.files)]);
-    }
-  };
-
-  const removeAttachment = (index: number) => {
-    setAttachments(attachments().filter((_, i) => i !== index));
   };
 
   const validate = (): boolean => {
@@ -66,17 +53,12 @@ const NewEvent: Component = () => {
     try {
       const response = await api.createEvent({
         ...formData(),
-        created_by: getCurrentUser()?.name || '',
       });
 
-      if (response.code === 200 && response.data) {
-        alert('创建成功');
-        navigate(`/events/${response.data.id}`);
-      } else {
-        alert(response.message || '创建失败');
-      }
-    } catch {
-      alert('创建失败，请重试');
+      alert('创建成功');
+      navigate(`/events/${response.id}`);
+    } catch (e: any) {
+      alert(e.message || '创建失败');
     } finally {
       setSubmitting(false);
     }
@@ -167,7 +149,7 @@ const NewEvent: Component = () => {
                         <input
                           type="radio"
                           checked={formData().event_type === type.value}
-                          onInput={() => handleInput('event_type', type.value)}
+                          onInput={() => handleInput('event_type', type.value as EventType)}
                           class="w-4 h-4 text-primary-600"
                         />
                         <span>{type.label}</span>
@@ -185,7 +167,7 @@ const NewEvent: Component = () => {
                         <input
                           type="radio"
                           checked={formData().event_level === level.value}
-                          onInput={() => handleInput('event_level', level.value)}
+                          onInput={() => handleInput('event_level', level.value as EventLevel)}
                           class="w-4 h-4 text-primary-600"
                         />
                         <span>{level.label}</span>
@@ -209,48 +191,6 @@ const NewEvent: Component = () => {
               />
               {errors().description && (
                 <p class="text-red-500 text-xs mt-1">{errors().description}</p>
-              )}
-            </div>
-
-            <div>
-              <label class="label">附件上传</label>
-              <div class="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center">
-                <input
-                  type="file"
-                  multiple
-                  onInput={handleFileChange}
-                  class="hidden"
-                  id="attachment-upload"
-                />
-                <label for="attachment-upload" class="cursor-pointer">
-                  <div class="text-3xl mb-2">📎</div>
-                  <div class="text-sm text-gray-600">点击或拖拽上传附件</div>
-                  <div class="text-xs text-gray-400 mt-1">支持 PDF、图片、Word 等格式</div>
-                </label>
-              </div>
-              {attachments().length > 0 && (
-                <div class="mt-3 space-y-2">
-                  <For each={attachments()}>
-                    {(file, index) => (
-                      <div class="flex items-center justify-between p-3 bg-gray-50 rounded">
-                        <div class="flex items-center gap-2">
-                          <span>📄</span>
-                          <span class="text-sm">{file.name}</span>
-                          <span class="text-xs text-gray-400">
-                            ({(file.size / 1024).toFixed(1)} KB)
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => removeAttachment(index())}
-                          class="text-red-500 hover:text-red-700 text-sm"
-                        >
-                          删除
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </div>
               )}
             </div>
 

@@ -23,14 +23,10 @@ const EventDetailPage: Component = () => {
     setLoading(true);
     setError('');
     try {
-      const response = await api.getEvent(params.id);
-      if (response.code === 200 && response.data) {
-        setEvent(response.data);
-      } else {
-        setError(response.message || '加载失败');
-      }
-    } catch {
-      setError('加载失败，请重试');
+      const data = await api.getEvent(Number(params.id));
+      setEvent(data);
+    } catch (e: any) {
+      setError(e.message || '加载失败');
     } finally {
       setLoading(false);
     }
@@ -46,15 +42,39 @@ const EventDetailPage: Component = () => {
 
     try {
       const action = modalAction();
-      const response = await api.updateEventStatus(event()!.id, action, data);
-      if (response.code === 200 && response.data) {
-        setEvent(response.data);
-        alert('操作成功');
-      } else {
-        alert(response.message || '操作失败');
+      const id = event()!.id;
+
+      if (action === 'assign') {
+        await api.assignEvent(id, data);
+      } else if (action === 'visit') {
+        await api.visitEvent(id, data);
+      } else if (action === 'review') {
+        await api.reviewEvent(id, data);
+      } else if (action === 'return') {
+        await api.returnEvent(id, data);
+      } else if (action === 'supplement') {
+        await api.supplementEvent(id, {
+          remark: data.remark,
+          evidence: data.evidence,
+          description: data.remark,
+        });
       }
-    } catch {
-      alert('操作失败，请重试');
+
+      alert('操作成功');
+      await loadEvent();
+    } catch (e: any) {
+      alert(e.message || '操作失败，请重试');
+    }
+  };
+
+  const handleUploadAttachment = async (file: File) => {
+    if (!event()) return;
+    try {
+      await api.uploadAttachment(event()!.id, file);
+      alert('附件上传成功');
+      await loadEvent();
+    } catch (e: any) {
+      alert(e.message || '上传失败，请重试');
     }
   };
 
@@ -92,7 +112,7 @@ const EventDetailPage: Component = () => {
           </button>
         </div>
 
-        <EventDetail event={event()!} onAction={handleAction} />
+        <EventDetail event={event()!} onAction={handleAction} onUploadAttachment={handleUploadAttachment} />
       </div>
 
       <ActionModal

@@ -1,28 +1,13 @@
 import type { User, UserRole } from './types';
 
 const STORAGE_KEY = 'medical_event_auth';
+const TOKEN_KEY = 'medical_event_token';
 
-const demoUsers: User[] = [
-  {
-    id: '1',
-    username: 'secretary',
-    name: '张秘书',
-    role: 'dept_secretary',
-    department: '内科',
-  },
-  {
-    id: '2',
-    username: 'doctor',
-    name: '李医生',
-    role: 'quality_doctor',
-  },
-  {
-    id: '3',
-    username: 'director',
-    name: '王主任',
-    role: 'director',
-  },
-];
+const API_BASE = '/api';
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
 
 export function getCurrentUser(): User | null {
   const stored = localStorage.getItem(STORAGE_KEY);
@@ -34,17 +19,27 @@ export function getCurrentUser(): User | null {
   }
 }
 
-export function login(username: string, password: string): User | null {
-  const user = demoUsers.find((u) => u.username === username);
-  if (user && password === '123456') {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-    return user;
+export async function login(username: string, password: string): Promise<User | null> {
+  try {
+    const response = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (!data.access_token) return null;
+    localStorage.setItem(TOKEN_KEY, data.access_token);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data.user));
+    return data.user as User;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function logout(): void {
   localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(TOKEN_KEY);
 }
 
 export function isAuthenticated(): boolean {
@@ -58,10 +53,5 @@ export function hasRole(...roles: UserRole[]): boolean {
 }
 
 export function getRoleName(role: UserRole): string {
-  const names: Record<UserRole, string> = {
-    dept_secretary: '科室秘书',
-    quality_doctor: '质控医生',
-    director: '医务部主任',
-  };
-  return names[role] || role;
+  return role;
 }

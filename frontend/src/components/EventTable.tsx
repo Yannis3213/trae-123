@@ -2,14 +2,13 @@ import type { Component, Accessor } from 'solid-js';
 import { For } from 'solid-js';
 import { A } from '@solidjs/router';
 import { StatusBadge, LevelBadge, EventFlags } from './StatusBadge';
-import { getEventTypeLabel } from '@/lib/api';
 import type { EventItem } from '@/lib/types';
 
 interface EventTableProps {
   events: Accessor<EventItem[]>;
-  selectedIds: Accessor<string[]>;
+  selectedIds: Accessor<number[]>;
   onSelectAll: (checked: boolean) => void;
-  onSelectOne: (id: string, checked: boolean) => void;
+  onSelectOne: (id: number, checked: boolean) => void;
 }
 
 export const EventTable: Component<EventTableProps> = (props) => {
@@ -87,7 +86,7 @@ export const EventTable: Component<EventTableProps> = (props) => {
                     <div class="text-xs text-gray-500">{event.patient_id}</div>
                   </td>
                   <td class="px-4 py-3 text-sm text-gray-900">{event.department}</td>
-                  <td class="px-4 py-3 text-sm text-gray-900">{getEventTypeLabel(event.event_type)}</td>
+                  <td class="px-4 py-3 text-sm text-gray-900">{event.event_type}</td>
                   <td class="px-4 py-3">
                     <LevelBadge level={event.event_level} />
                   </td>

@@ -1,7 +1,7 @@
 import { For, type Component } from 'solid-js';
-import type { TimelineItem } from '@/lib/types';
+import type { ProcessingRecord } from '@/lib/types';
 
-export const Timeline: Component<{ items: TimelineItem[] }> = (props) => {
+export const Timeline: Component<{ items: ProcessingRecord[] }> = (props) => {
   return (
     <div class="relative">
       <For each={props.items}>
@@ -18,13 +18,22 @@ export const Timeline: Component<{ items: TimelineItem[] }> = (props) => {
             <div class="flex-1 pb-1">
               <div class="flex items-center gap-2">
                 <span class="font-medium text-gray-900">{item.action}</span>
-                <span class="text-sm text-gray-500">{item.timestamp}</span>
+                <span class="text-sm text-gray-500">{item.created_at}</span>
               </div>
               <div class="text-sm text-gray-600 mt-0.5">
-                {item.operator}
-                <span class="text-gray-400 mx-1">·</span>
-                {item.operator_role}
+                {item.operator_name || ''}
+                {item.operator_role && (
+                  <>
+                    <span class="text-gray-400 mx-1">·</span>
+                    {item.operator_role}
+                  </>
+                )}
               </div>
+              {item.status_before && item.status_after && (
+                <div class="text-xs text-gray-400 mt-0.5">
+                  {item.status_before} → {item.status_after}
+                </div>
+              )}
               {item.remark && (
                 <div class="mt-2 p-2 bg-gray-50 rounded text-sm text-gray-700">
                   {item.remark}

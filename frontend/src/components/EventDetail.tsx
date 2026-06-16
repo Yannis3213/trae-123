@@ -1,31 +1,47 @@
 import { For, type Component } from 'solid-js';
 import { StatusBadge, LevelBadge, EventFlags } from './StatusBadge';
 import { Timeline } from './Timeline';
-import { getEventTypeLabel } from '@/lib/api';
 import { hasRole, getRoleName } from '@/lib/auth';
 import type { EventItem } from '@/lib/types';
 
 interface EventDetailProps {
   event: EventItem;
   onAction: (action: string) => void;
+  onUploadAttachment: (file: File) => void;
 }
 
 export const EventDetail: Component<EventDetailProps> = (props) => {
   const showAssignButton = () =>
-    hasRole('quality_doctor') && props.event.status === 'pending_assign';
+    hasRole('质控医生') && props.event.status === '待分派';
 
   const showVisitButton = () =>
-    hasRole('quality_doctor') && props.event.status === 'assigned';
+    hasRole('质控医生') && props.event.status === '已转办';
 
-  const showArchiveButton = () =>
-    hasRole('director') && props.event.status === 'visited';
+  const showReviewButton = () =>
+    hasRole('医务部主任') && props.event.status === '已回访';
 
   const showReturnButton = () =>
-    hasRole('director') && props.event.status !== 'archived';
+    hasRole('医务部主任') && (props.event.status === '已转办' || props.event.status === '已回访');
 
   const showSupplementButton = () =>
-    hasRole('dept_secretary') &&
-    (props.event.status === 'pending_assign' || props.event.status === 'returned');
+    hasRole('科室秘书') && props.event.status === '已退回';
+
+  const showUploadButton = () =>
+    hasRole('科室秘书');
+
+  const currentRole = () => {
+    if (hasRole('科室秘书')) return '科室秘书' as const;
+    if (hasRole('质控医生')) return '质控医生' as const;
+    return '医务部主任' as const;
+  };
+
+  const handleFileChange = (e: Event) => {
+    const target = e.target as HTMLInputElement;
+    if (target.files && target.files[0]) {
+      props.onUploadAttachment(target.files[0]);
+      target.value = '';
+    }
+  };
 
   return (
     <div class="space-y-6">
@@ -43,8 +59,14 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
           <div class="flex gap-2">
             {showSupplementButton() && (
               <button onClick={() => props.onAction('supplement')} class="btn-secondary">
-                补正材料
+                补正
               </button>
+            )}
+            {showUploadButton() && (
+              <label class="btn-secondary cursor-pointer">
+                上传附件
+                <input type="file" class="hidden" onInput={handleFileChange} />
+              </label>
             )}
             {showAssignButton() && (
               <button onClick={() => props.onAction('assign')} class="btn-primary">
@@ -56,8 +78,8 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
                 回访
               </button>
             )}
-            {showArchiveButton() && (
-              <button onClick={() => props.onAction('archive')} class="btn-success">
+            {showReviewButton() && (
+              <button onClick={() => props.onAction('review')} class="btn-success">
                 复核归档
               </button>
             )}
@@ -69,19 +91,17 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
           </div>
         </div>
 
-        {props.event.return_reason && (
-          <div class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-            <div class="text-sm font-medium text-red-800">退回原因</div>
-            <div class="text-sm text-red-700 mt-1">{props.event.return_reason}</div>
-          </div>
-        )}
-
-        {props.event.missing_materials && (
+        {props.event.exceptions && props.event.exceptions.length > 0 && (
           <div class="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
-            <div class="text-sm font-medium text-yellow-800">异常原因</div>
-            <div class="text-sm text-yellow-700 mt-1">
-              {props.event.conflict_reason || '缺少相关材料'}
-            </div>
+            <div class="text-sm font-medium text-yellow-800">异常信息</div>
+            <For each={props.event.exceptions}>
+              {(ex) => (
+                <div class="text-sm text-yellow-700 mt-1">
+                  {ex.exception_type}：{ex.reason}
+                  {ex.detail && ` - ${ex.detail}`}
+                </div>
+              )}
+            </For>
           </div>
         )}
 
@@ -100,11 +120,23 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
           </div>
           <div>
             <div class="text-sm text-gray-500">事件类型</div>
-            <div class="font-medium">{getEventTypeLabel(props.event.event_type)}</div>
+            <div class="font-medium">{props.event.event_type}</div>
+          </div>
+          <div>
+            <div class="text-sm text-gray-500">事件等级</div>
+            <div class="font-medium">{props.event.event_level}</div>
+          </div>
+          <div>
+            <div class="text-sm text-gray-500">事件日期</div>
+            <div class="font-medium">{props.event.event_date}</div>
           </div>
           <div>
             <div class="text-sm text-gray-500">创建人</div>
-            <div class="font-medium">{props.event.created_by}</div>
+            <div class="font-medium">{props.event.created_by_name || '-'}</div>
+          </div>
+          <div>
+            <div class="text-sm text-gray-500">当前处理人</div>
+            <div class="font-medium">{props.event.current_handler_name || '-'}</div>
           </div>
           <div>
             <div class="text-sm text-gray-500">创建时间</div>
@@ -114,18 +146,6 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
             <div class="text-sm text-gray-500">更新时间</div>
             <div class="font-medium">{props.event.updated_at}</div>
           </div>
-          {props.event.assigned_to && (
-            <div>
-              <div class="text-sm text-gray-500">当前处理人</div>
-              <div class="font-medium">{props.event.assigned_to}</div>
-            </div>
-          )}
-          {props.event.is_overdue && (
-            <div>
-              <div class="text-sm text-gray-500">逾期天数</div>
-              <div class="font-medium text-red-600">{props.event.overdue_days} 天</div>
-            </div>
-          )}
         </div>
       </div>
 
@@ -139,15 +159,13 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
                   <div class="flex items-center gap-3">
                     <span class="text-xl">📄</span>
                     <div>
-                      <div class="font-medium">{att.name}</div>
+                      <div class="font-medium">{att.file_name}</div>
                       <div class="text-sm text-gray-500">
-                        {att.uploaded_by} · {att.uploaded_at}
+                        {att.upload_by_name || '-'} · {att.upload_at}
+                        {att.file_size && ` · ${(att.file_size / 1024).toFixed(1)} KB`}
                       </div>
                     </div>
                   </div>
-                  <a href={att.url} class="text-primary-600 hover:text-primary-900">
-                    下载
-                  </a>
                 </div>
               )}
             </For>
@@ -157,28 +175,47 @@ export const EventDetail: Component<EventDetailProps> = (props) => {
 
       <div class="card">
         <h3 class="text-lg font-semibold mb-3">处理时间线</h3>
-        {props.event.timeline && props.event.timeline.length > 0 ? (
-          <Timeline items={props.event.timeline} />
+        {props.event.processing_records && props.event.processing_records.length > 0 ? (
+          <Timeline items={props.event.processing_records} />
         ) : (
           <p class="text-gray-500 text-center py-4">暂无处理记录</p>
         )}
       </div>
 
+      {props.event.audit_notes && props.event.audit_notes.length > 0 && (
+        <div class="card">
+          <h3 class="text-lg font-semibold mb-3">审计备注</h3>
+          <div class="space-y-2">
+            <For each={props.event.audit_notes}>
+              {(note) => (
+                <div class="p-3 bg-gray-50 rounded">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-gray-700">{note.note_type}</span>
+                    <span class="text-xs text-gray-500">{note.author_name || '-'} · {note.created_at}</span>
+                  </div>
+                  <div class="text-sm text-gray-600 mt-1">{note.content}</div>
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      )}
+
       <div class="card">
-        <h3 class="text-lg font-semibold mb-3">审计备注</h3>
+        <h3 class="text-lg font-semibold mb-3">操作权限</h3>
         <div class="p-4 bg-gray-50 rounded text-sm text-gray-700">
           <div class="mb-2">
             <span class="font-medium">当前用户角色：</span>
-            {getRoleName(hasRole('dept_secretary') ? 'dept_secretary' : hasRole('quality_doctor') ? 'quality_doctor' : 'director')}
+            {getRoleName(currentRole())}
           </div>
           <div>
             <span class="font-medium">可操作权限：</span>
-            {showSupplementButton() && <span class="mr-2">补正材料</span>}
+            {showSupplementButton() && <span class="mr-2">补正</span>}
             {showAssignButton() && <span class="mr-2">转办</span>}
             {showVisitButton() && <span class="mr-2">回访</span>}
-            {showArchiveButton() && <span class="mr-2">复核归档</span>}
+            {showReviewButton() && <span class="mr-2">复核归档</span>}
             {showReturnButton() && <span>退回</span>}
-            {!showSupplementButton() && !showAssignButton() && !showVisitButton() && !showArchiveButton() && !showReturnButton() && (
+            {!showSupplementButton() && !showAssignButton() && !showVisitButton() && !showReviewButton() && !showReturnButton() && (
               <span class="text-gray-500">当前状态下无可操作权限</span>
             )}
           </div>

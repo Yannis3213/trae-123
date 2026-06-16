@@ -47,6 +47,7 @@ from .schemas import (
     ReturnRequest,
     BatchAssignRequest,
     BatchReviewRequest,
+    SupplementRequest,
     ExceptionCreate,
     ExceptionResponse,
     AttachmentResponse,
@@ -510,14 +511,134 @@ async def delete_event(request: Request):
         return JSONResponse({"message": "删除成功"})
 
 
+async def supplement_event(request: Request):
+    event_id = int(request.path_params["id"])
+    user = get_current_user(request)
+
+    if user.role != "科室秘书":
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "只有科室秘书可以补正"}
+        )
+
+    try:
+        body = await request.json()
+        supplement_data = SupplementRequest(**body)
+    except (json.JSONDecodeError, ValidationError) as e:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": f"请求数据错误: {str(e)}"}
+        )
+
+    with get_db_context() as conn:
+        row = conn.execute(
+            "SELECT * FROM medical_events WHERE id = ?",
+            (event_id,)
+        ).fetchone()
+
+        if not row:
+            return JSONResponse(
+                status_code=404,
+                content={"detail": "事件单不存在"}
+            )
+
+        event = row_to_event(row)
+
+        if event.created_by != user.id:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "只能补正自己创建的事件单"}
+            )
+
+        if event.status not in ["已退回", "待分派"]:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": f"当前状态{event.status}不允许补正"}
+            )
+
+        original_status = event.status
+
+        update_fields = []
+        update_params = []
+
+        supplement_dict = supplement_data.model_dump(exclude_unset=True)
+        for field in ["patient_name", "patient_id", "department", "event_type", "event_level", "event_date", "description"]:
+            if field in supplement_dict:
+                update_fields.append(f"{field} = ?")
+                update_params.append(supplement_dict[field])
+
+        update_fields.append("status = ?")
+        update_params.append("待分派")
+        update_fields.append("is_missing_material = 0")
+        update_fields.append("updated_at = ?")
+        update_params.append(get_current_datetime())
+        update_fields.append("version = version + 1")
+
+        update_params.append(event_id)
+
+        conn.execute(
+            f"""
+            UPDATE medical_events
+            SET {', '.join(update_fields)}
+            WHERE id = ?
+            """,
+            update_params,
+        )
+
+        conn.execute(
+            """
+            INSERT INTO processing_records
+            (event_id, action, operator, operator_role, status_before, status_after, evidence, remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                "补正",
+                user.id,
+                user.role,
+                original_status,
+                "待分派",
+                supplement_data.evidence or "科室秘书补正事件单",
+                supplement_data.remark,
+            ),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO audit_notes
+            (event_id, note_type, content, author)
+            VALUES (?, ?, ?, ?)
+            """,
+            (event_id, "补正说明", supplement_data.remark or "科室秘书提交补正", user.id),
+        )
+
+        if supplement_data.evidence:
+            conn.execute(
+                """
+                INSERT INTO exception_reasons
+                (event_id, exception_type, reason, detail)
+                VALUES (?, ?, ?, ?)
+                """,
+                (event_id, "补正", supplement_data.evidence, supplement_data.remark),
+            )
+
+        updated_row = conn.execute(
+            "SELECT * FROM medical_events WHERE id = ?",
+            (event_id,)
+        ).fetchone()
+        updated_event = row_to_event(updated_row)
+
+        return JSONResponse(event_to_response(conn, updated_event))
+
+
 async def assign_event(request: Request):
     event_id = int(request.path_params["id"])
     user = get_current_user(request)
 
-    if user.role not in ["质控医生", "医务部主任"]:
+    if user.role != "质控医生":
         return JSONResponse(
             status_code=403,
-            content={"detail": "只有质控医生或医务部主任可以转办"}
+            content={"detail": "只有质控医生可以转办"}
         )
 
     try:
@@ -603,10 +724,10 @@ async def visit_event(request: Request):
     event_id = int(request.path_params["id"])
     user = get_current_user(request)
 
-    if user.role not in ["质控医生", "医务部主任"]:
+    if user.role != "质控医生":
         return JSONResponse(
             status_code=403,
-            content={"detail": "只有质控医生或医务部主任可以回访"}
+            content={"detail": "只有质控医生可以回访"}
         )
 
     try:
@@ -780,10 +901,10 @@ async def return_event(request: Request):
     event_id = int(request.path_params["id"])
     user = get_current_user(request)
 
-    if user.role not in ["质控医生", "医务部主任"]:
+    if user.role != "医务部主任":
         return JSONResponse(
             status_code=403,
-            content={"detail": "只有质控医生或医务部主任可以退回"}
+            content={"detail": "只有医务部主任可以退回"}
         )
 
     try:
@@ -881,10 +1002,10 @@ async def return_event(request: Request):
 async def batch_assign(request: Request):
     user = get_current_user(request)
 
-    if user.role not in ["质控医生", "医务部主任"]:
+    if user.role != "质控医生":
         return JSONResponse(
             status_code=403,
-            content={"detail": "只有质控医生或医务部主任可以批量转办"}
+            content={"detail": "只有质控医生可以批量转办"}
         )
 
     try:
@@ -1465,6 +1586,25 @@ async def upload_attachment(request: Request):
             (get_current_datetime(), event_id),
         )
 
+        if event.status == "已退回":
+            conn.execute(
+                """
+                UPDATE medical_events
+                SET status = ?, updated_at = ?, version = version + 1
+                WHERE id = ?
+                """,
+                ("待分派", get_current_datetime(), event_id),
+            )
+
+            conn.execute(
+                """
+                INSERT INTO processing_records
+                (event_id, action, operator, operator_role, status_before, status_after, evidence, remark)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (event_id, "补正", user.id, user.role, "已退回", "待分派", "上传附件后状态变更", None),
+            )
+
         att_row = conn.execute(
             "SELECT a.*, u.name as uploader_name FROM attachments a LEFT JOIN users u ON a.upload_by = u.id WHERE a.id = ?",
             (att_id,)
@@ -1667,6 +1807,7 @@ routes = [
     Route("/api/events/{id:int}/visit", visit_event, methods=["POST"]),
     Route("/api/events/{id:int}/review", review_event, methods=["POST"]),
     Route("/api/events/{id:int}/return", return_event, methods=["POST"]),
+    Route("/api/events/{id:int}/supplement", supplement_event, methods=["POST"]),
     Route("/api/events/batch/assign", batch_assign, methods=["POST"]),
     Route("/api/events/batch/review", batch_review, methods=["POST"]),
     Route("/api/events/import", import_events, methods=["POST"]),

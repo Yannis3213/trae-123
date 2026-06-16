@@ -58,7 +58,7 @@ export const Layout: Component<{ children: any }> = (props) => {
           <div class="flex items-center gap-4">
             <div class="text-right">
               <div class="text-sm font-medium text-gray-900">{user?.name}</div>
-              <div class="text-xs text-gray-500">{getRoleName(user?.role || 'dept_secretary')}</div>
+              <div class="text-xs text-gray-500">{getRoleName(user?.role || '科室秘书')}</div>
             </div>
             <button
               onClick={handleLogout}

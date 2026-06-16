@@ -1,35 +1,48 @@
-import { createSignal, type Component } from 'solid-js';
-import type { ActionModalProps, ActionData } from '@/lib/types';
+import { createSignal, createEffect, For, type Component } from 'solid-js';
+import { api } from '@/lib/api';
+import type { ActionModalProps, ActionData, User } from '@/lib/types';
 
 const actionTitles: Record<string, string> = {
   assign: '转办事件单',
   visit: '回访事件单',
-  archive: '复核归档',
+  review: '复核归档',
   return: '退回事件单',
-  supplement: '补正材料',
+  supplement: '补正',
   batch_assign: '批量转办',
-  batch_archive: '批量复核归档',
+  batch_review: '批量复核归档',
 };
 
 export const ActionModal: Component<ActionModalProps> = (props) => {
   const [remark, setRemark] = createSignal('');
   const [evidence, setEvidence] = createSignal('');
   const [reason, setReason] = createSignal('');
-  const [abnormalReason, setAbnormalReason] = createSignal('');
+  const [handlerId, setHandlerId] = createSignal<number | ''>('');
+  const [description, setDescription] = createSignal('');
   const [errors, setErrors] = createSignal<Record<string, string>>({});
+  const [users, setUsers] = createSignal<User[]>([]);
 
   const isReturnAction = () => props.action === 'return';
+  const isAssignAction = () => props.action === 'assign' || props.action === 'batch_assign';
+  const isVisitAction = () => props.action === 'visit';
+  const isSupplementAction = () => props.action === 'supplement';
+
+  createEffect(async () => {
+    if (isAssignAction() && props.open) {
+      try {
+        const allUsers = await api.getUsers();
+        const doctors = allUsers.filter((u: User) => u.role === '质控医生');
+        setUsers(doctors);
+      } catch {}
+    }
+  });
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
-    if (!remark().trim()) {
-      newErrors.remark = '请填写处理意见';
-    }
     if (isReturnAction() && !reason().trim()) {
       newErrors.reason = '请填写退回原因';
     }
-    if (props.action === 'visit' && !evidence().trim()) {
-      newErrors.evidence = '请上传回访证据';
+    if (isAssignAction() && !handlerId()) {
+      newErrors.handler_id = '请选择处理人';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -38,11 +51,14 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
   const handleSubmit = () => {
     if (!validate()) return;
     const data: ActionData = {
-      remark: remark(),
+      remark: remark() || undefined,
       evidence: evidence() || undefined,
       reason: reason() || undefined,
-      abnormalReason: abnormalReason() || undefined,
+      handler_id: handlerId() ? Number(handlerId()) : undefined,
     };
+    if (isVisitAction()) {
+      (data as any).description = description() || undefined;
+    }
     props.onConfirm(data);
     handleClose();
   };
@@ -51,7 +67,8 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
     setRemark('');
     setEvidence('');
     setReason('');
-    setAbnormalReason('');
+    setHandlerId('');
+    setDescription('');
     setErrors({});
     props.onClose();
   };
@@ -80,21 +97,64 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
             </div>
           )}
 
-          <div>
-            <label class="label">
-              处理意见 <span class="text-red-500">*</span>
-            </label>
-            <textarea
-              value={remark()}
-              onInput={(e) => setRemark(e.target.value)}
-              class={`input resize-none ${errors().remark ? 'border-red-500' : ''}`}
-              rows={3}
-              placeholder="请输入处理意见..."
-            />
-            {errors().remark && (
-              <p class="text-red-500 text-xs mt-1">{errors().remark}</p>
-            )}
-          </div>
+          {isAssignAction() && (
+            <div>
+              <label class="label">
+                处理人 <span class="text-red-500">*</span>
+              </label>
+              <select
+                value={handlerId()}
+                onInput={(e) => setHandlerId(Number(e.target.value) || '')}
+                class={`input ${errors().handler_id ? 'border-red-500' : ''}`}
+              >
+                <option value="">请选择处理人</option>
+                <For each={users()}>
+                  {(user) => (
+                    <option value={user.id}>
+                      {user.name} ({user.department || user.role})
+                    </option>
+                  )}
+                </For>
+              </select>
+              {errors().handler_id && (
+                <p class="text-red-500 text-xs mt-1">{errors().handler_id}</p>
+              )}
+            </div>
+          )}
+
+          {isSupplementAction() && props.event && (
+            <div>
+              <label class="label">患者姓名</label>
+              <input
+                type="text"
+                value={props.event.patient_name}
+                onInput={(e) => {}}
+                class="input"
+                disabled
+              />
+              <label class="label mt-3">补充描述</label>
+              <textarea
+                value={remark()}
+                onInput={(e) => setRemark(e.target.value)}
+                class="input resize-none"
+                rows={3}
+                placeholder="请输入补充说明..."
+              />
+            </div>
+          )}
+
+          {!isSupplementAction() && (
+            <div>
+              <label class="label">处理意见</label>
+              <textarea
+                value={remark()}
+                onInput={(e) => setRemark(e.target.value)}
+                class="input resize-none"
+                rows={3}
+                placeholder="请输入处理意见..."
+              />
+            </div>
+          )}
 
           {isReturnAction() && (
             <div>
@@ -114,38 +174,34 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
             </div>
           )}
 
-          {props.action === 'visit' && (
-            <div>
-              <label class="label">
-                回访证据 <span class="text-red-500">*</span>
-              </label>
-              <input
-                type="file"
-                onInput={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) setEvidence(file.name);
-                }}
-                class={`input ${errors().evidence ? 'border-red-500' : ''}`}
-              />
-              {errors().evidence && (
-                <p class="text-red-500 text-xs mt-1">{errors().evidence}</p>
-              )}
-              {evidence() && (
-                <p class="text-sm text-gray-500 mt-1">已选择：{evidence()}</p>
-              )}
-            </div>
+          {isVisitAction() && (
+            <>
+              <div>
+                <label class="label">回访描述</label>
+                <textarea
+                  value={description()}
+                  onInput={(e) => setDescription(e.target.value)}
+                  class="input resize-none"
+                  rows={3}
+                  placeholder="请输入回访情况描述..."
+                />
+              </div>
+              <div>
+                <label class="label">回访证据</label>
+                <input
+                  type="file"
+                  onInput={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setEvidence(file.name);
+                  }}
+                  class="input"
+                />
+                {evidence() && (
+                  <p class="text-sm text-gray-500 mt-1">已选择：{evidence()}</p>
+                )}
+              </div>
+            </>
           )}
-
-          <div>
-            <label class="label">异常原因（如有）</label>
-            <textarea
-              value={abnormalReason()}
-              onInput={(e) => setAbnormalReason(e.target.value)}
-              class="input resize-none"
-              rows={2}
-              placeholder="请描述异常情况..."
-            />
-          </div>
         </div>
         <div class="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50">
           <button onClick={handleClose} class="btn-secondary">

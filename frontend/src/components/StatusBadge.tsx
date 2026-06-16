@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { getStatusLabel, getStatusColor, getEventLevelLabel, getEventLevelColor } from '@/lib/api';
+import { getStatusLabel, getStatusColor, getEventLevelColor } from '@/lib/api';
 import type { EventItem } from '@/lib/types';
 
 export const StatusBadge: Component<{ status: EventItem['status'] }> = (props) => {
@@ -13,7 +13,7 @@ export const StatusBadge: Component<{ status: EventItem['status'] }> = (props) =
 export const LevelBadge: Component<{ level: EventItem['event_level'] }> = (props) => {
   return (
     <span class={`px-2 py-1 text-xs font-medium rounded-full ${getEventLevelColor(props.level)}`}>
-      {getEventLevelLabel(props.level)}
+      {props.level}
     </span>
   );
 };
@@ -21,29 +21,26 @@ export const LevelBadge: Component<{ level: EventItem['event_level'] }> = (props
 export const EventFlags: Component<{ event: EventItem }> = (props) => {
   return (
     <span class="inline-flex items-center gap-1">
-      {props.event.missing_materials && (
+      {props.event.is_missing_material === 1 && (
         <span
           class="text-yellow-600 cursor-help"
-          title={`缺材料：${props.event.conflict_reason || '缺少相关材料'}`}
+          title="缺少相关材料"
         >
           ⚠️
         </span>
       )}
-      {props.event.is_overdue && (
+      {props.event.is_overdue === 1 && (
         <span
           class="text-red-600 cursor-help"
-          title={`已逾期 ${props.event.overdue_days || 0} 天`}
+          title="已逾期"
         >
           ⏰
-          {props.event.overdue_days && (
-            <span class="text-xs text-red-600 ml-0.5">+{props.event.overdue_days}d</span>
-          )}
         </span>
       )}
-      {props.event.has_conflict && (
+      {props.event.conflict_flag === 1 && (
         <span
           class="text-orange-600 cursor-help"
-          title={`冲突：${props.event.conflict_reason || '存在并发冲突，请刷新'}`}
+          title="存在冲突，请刷新"
         >
           🔄
         </span>
