@@ -362,11 +362,15 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         (FormStatus.PROCESSING, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.OFFICER, UserRole.REVIEWER],
         (FormStatus.PROCESSING, FormStatus.MISSING_MATERIALS): [UserRole.OFFICER, UserRole.REVIEWER],
         (FormStatus.PROCESSING, FormStatus.TIMEOUT): [UserRole.OFFICER, UserRole.REVIEWER],
+        (FormStatus.PROCESSING, FormStatus.STATUS_CONFLICT): [UserRole.OFFICER, UserRole.REVIEWER],
         (FormStatus.MISSING_MATERIALS, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
         (FormStatus.TIMEOUT, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
         (FormStatus.RETURNED_FOR_CORRECTION, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
         (FormStatus.PENDING_REVIEW, FormStatus.CLOSED): [UserRole.SUPERVISOR],
-        (FormStatus.PENDING_REVIEW, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.SUPERVISOR],
+        (FormStatus.PENDING_REVIEW, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.SUPERVISOR, UserRole.OFFICER, UserRole.REVIEWER],
+        (FormStatus.PENDING_REVIEW, FormStatus.MISSING_MATERIALS): [UserRole.OFFICER, UserRole.REVIEWER],
+        (FormStatus.PENDING_REVIEW, FormStatus.TIMEOUT): [UserRole.OFFICER, UserRole.REVIEWER],
+        (FormStatus.PENDING_REVIEW, FormStatus.STATUS_CONFLICT): [UserRole.OFFICER, UserRole.REVIEWER],
         (FormStatus.STATUS_CONFLICT, FormStatus.PROCESSING): [UserRole.SUPERVISOR],
     }
 
@@ -411,9 +415,13 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
 
     elif payload.new_status == FormStatus.PENDING_REVIEW:
         form.reviewer = user
-        form.current_owner = None
-        queue_responsible = user
-        notes = notes or '民警审核通过，提交复核'
+        if not form.supervisor:
+            default_supervisor = User.objects.filter(role=UserRole.SUPERVISOR).first()
+            if default_supervisor:
+                form.supervisor = default_supervisor
+        form.current_owner = form.supervisor
+        queue_responsible = form.supervisor
+        notes = notes or '民警审核通过，提交负责人复核'
 
     elif payload.new_status == FormStatus.RETURNED_FOR_CORRECTION:
         if user.role in [UserRole.OFFICER, UserRole.REVIEWER]:
@@ -432,6 +440,16 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         notes = notes or '办理超时'
         form.warning_level = WarningLevel.CRITICAL
         queue_responsible = form.current_owner
+
+    elif payload.new_status == FormStatus.STATUS_CONFLICT:
+        if not form.supervisor:
+            default_supervisor = User.objects.filter(role=UserRole.SUPERVISOR).first()
+            if default_supervisor:
+                form.supervisor = default_supervisor
+        form.current_owner = form.supervisor
+        form.warning_level = WarningLevel.CRITICAL
+        queue_responsible = form.supervisor
+        notes = notes or '系统检测到状态冲突，需负责人介入'
 
     elif payload.new_status == FormStatus.CLOSED:
         form.supervisor = user

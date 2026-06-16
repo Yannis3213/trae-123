@@ -22,6 +22,27 @@
 	let activeTab = 'registration';
 	let formId;
 
+	$: currentStage = form ? getCurrentStage(form.status) : '';
+
+	function getCurrentStage(status) {
+		switch (status) {
+			case 'pending_assignment':
+			case 'returned_for_correction':
+			case 'missing_materials':
+				return 'registration';
+			case 'processing':
+			case 'timeout':
+				return 'review';
+			case 'pending_review':
+			case 'status_conflict':
+				return 'supervise';
+			case 'closed':
+				return 'done';
+			default:
+				return '';
+		}
+	}
+
 	let showStatusModal = false;
 	let statusAction = {
 		new_status: '',
@@ -268,7 +289,7 @@
 					{/if}
 				</div>
 				<div class="responsibility-chain">
-					<div class="chain-item {form.registrar ? 'completed' : ''}">
+					<div class="chain-item {form.registrar ? 'completed' : ''} {currentStage === 'registration' ? 'active' : ''}">
 						<span class="chain-role">登记员</span>
 						<span class="chain-person">
 							{#if form.registrar}
@@ -277,9 +298,12 @@
 								未指派
 							{/if}
 						</span>
+						{#if currentStage === 'registration'}
+							<span class="stage-badge">当前环节</span>
+						{/if}
 					</div>
 					<div class="chain-arrow">→</div>
-					<div class="chain-item {form.reviewer ? 'completed' : ''}">
+					<div class="chain-item {form.reviewer ? 'completed' : ''} {currentStage === 'review' ? 'active' : ''}">
 						<span class="chain-role">审核主管</span>
 						<span class="chain-person">
 							{#if form.reviewer}
@@ -288,9 +312,12 @@
 								未处理
 							{/if}
 						</span>
+						{#if currentStage === 'review'}
+							<span class="stage-badge">当前环节</span>
+						{/if}
 					</div>
 					<div class="chain-arrow">→</div>
-					<div class="chain-item {form.supervisor ? 'completed' : ''}">
+					<div class="chain-item {form.supervisor ? 'completed' : ''} {currentStage === 'supervise' ? 'active' : ''} {currentStage === 'done' ? 'all-done' : ''}">
 						<span class="chain-role">复核负责人</span>
 						<span class="chain-person">
 							{#if form.supervisor}
@@ -299,6 +326,12 @@
 								待复核
 							{/if}
 						</span>
+						{#if currentStage === 'supervise'}
+							<span class="stage-badge">当前环节</span>
+						{/if}
+						{#if currentStage === 'done'}
+							<span class="stage-badge done">已办结</span>
+						{/if}
 					</div>
 				</div>
 			</div>
@@ -964,6 +997,32 @@
 	.chain-item.completed {
 		background: #f0fdf4;
 		border-color: #86efac;
+	}
+
+	.chain-item.active {
+		background: #eff6ff;
+		border-color: #3b82f6;
+		box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+	}
+
+	.chain-item.all-done {
+		background: #f0fdf4;
+		border-color: #16a34a;
+	}
+
+	.stage-badge {
+		display: inline-block;
+		margin-top: 6px;
+		padding: 2px 8px;
+		background: #3b82f6;
+		color: white;
+		font-size: 11px;
+		border-radius: 10px;
+		font-weight: 500;
+	}
+
+	.stage-badge.done {
+		background: #16a34a;
 	}
 
 	.chain-role {
