@@ -312,7 +312,7 @@ def update_status(order_id: int, request: schemas.StatusUpdateRequest,
 
 
 @app.post("/api/orders/{order_id}/continue-correction", response_model=schemas.MaterialReviewOrderDetail)
-def continue_correction(order_id: int, request: schemas.StatusUpdateRequest, 
+def continue_correction(order_id: int, request: schemas.ContinueCorrectionRequest, 
                         db: Session = Depends(get_db)):
     order = db.query(models.MaterialReviewOrder).filter(models.MaterialReviewOrder.id == order_id).first()
     if not order:
@@ -324,23 +324,29 @@ def continue_correction(order_id: int, request: schemas.StatusUpdateRequest,
     if request.role != "素材审核登记员":
         raise HTTPException(status_code=403, detail="只有素材审核登记员可以执行继续补正操作")
     
-    old_evidence = order.evidence
-    old_anomaly = order.anomaly_reason
+    old_evidence = order.evidence or ""
+    old_anomaly = order.anomaly_reason or ""
     
-    if request.evidence:
+    evidence_changed = request.evidence and request.evidence != old_evidence
+    anomaly_changed = request.anomaly_reason and request.anomaly_reason != old_anomaly
+    
+    if not evidence_changed and not anomaly_changed:
+        raise HTTPException(status_code=400, detail="未提供更新内容，请补充证据材料或异常说明")
+    
+    if evidence_changed:
         order.evidence = request.evidence
-    if request.anomaly_reason:
+    if anomaly_changed:
         order.anomaly_reason = request.anomaly_reason
     
     db.commit()
     db.refresh(order)
     
     detail_parts = []
-    if request.evidence and request.evidence != old_evidence:
+    if evidence_changed:
         detail_parts.append("更新证据材料")
-    if request.anomaly_reason and request.anomaly_reason != old_anomaly:
-        detail_parts.append(f"补充异常说明: {request.anomaly_reason}")
-    detail = "继续补正" + (f"（{', '.join(detail_parts)}）" if detail_parts else "（补充材料）")
+    if anomaly_changed:
+        detail_parts.append("更新异常说明")
+    detail = "继续补正（" + "、".join(detail_parts) + "）"
     
     create_audit_log(
         db, order.id, "继续补正",
@@ -390,19 +396,19 @@ def batch_update_status(request: schemas.BatchUpdateRequest,
             
             if transition == ("复核中", "待补正"):
                 if request.role == "素材审核登记员":
-                    expected_action = "批量发起补正"
+                    expected_action = "发起补正"
                     expected_role = "素材审核登记员"
                 elif request.role == "素材审核主管":
-                    expected_action = "批量退回补正"
+                    expected_action = "退回补正"
                     expected_role = "素材审核主管"
                 else:
                     failed.append({"id": order_id, "error": "只有登记员可发起补正或主管可退回补正"})
                     continue
             elif transition == ("待补正", "复核中"):
-                expected_action = "批量办理"
+                expected_action = "办理"
                 expected_role = "素材审核主管"
             elif transition == ("复核中", "办结"):
-                expected_action = "批量归档"
+                expected_action = "归档"
                 expected_role = "广告代理公司复核负责人"
             else:
                 failed.append({"id": order_id, "error": "不允许的状态变更"})
@@ -424,7 +430,7 @@ def batch_update_status(request: schemas.BatchUpdateRequest,
             create_audit_log(
                 db, order.id, f"批量{expected_action}",
                 request.operator, request.role,
-                f"批量操作: {expected_action}",
+                f"批量操作：{expected_action}",
                 old_status, new_status_enum.value
             )
             

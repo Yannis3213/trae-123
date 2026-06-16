@@ -103,6 +103,13 @@ class StatusUpdateRequest(BaseModel):
     role: str
 
 
+class ContinueCorrectionRequest(BaseModel):
+    evidence: str = ""
+    anomaly_reason: str = ""
+    operator: str
+    role: str
+
+
 class BatchUpdateRequest(BaseModel):
     order_ids: List[int]
     new_status: ReviewStatus
