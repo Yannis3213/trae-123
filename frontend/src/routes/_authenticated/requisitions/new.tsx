@@ -16,14 +16,14 @@ const defaultItems: RequisitionItemForm[] = [
 ];
 
 const sampleItems = [
-  { code: 'CON-001', name: '隐形眼镜护理液', spec: '500ml', unit: '瓶' },
+  { code: 'CON-001', name: '人工晶状体', spec: '单焦点 20D', unit: '个' },
   { code: 'CON-002', name: '人工晶状体', spec: '多焦点 22D', unit: '个' },
-  { code: 'CON-003', name: '眼科手术缝合线', spec: '10-0', unit: '根' },
-  { code: 'CON-004', name: '眼压计耗材盒', spec: '一次性', unit: '盒' },
-  { code: 'CON-005', name: '验光镜片组', spec: '±25D 套装', unit: '套' },
+  { code: 'CON-003', name: '隐形眼镜护理液', spec: '360ml', unit: '瓶' },
+  { code: 'CON-004', name: '验光镜片', spec: '-6.00D', unit: '片' },
+  { code: 'CON-005', name: '眼压计耗材', spec: '一次性测压头', unit: '个' },
   { code: 'CON-006', name: '裂隙灯灯泡', spec: '12V 30W', unit: '个' },
-  { code: 'CON-007', name: '散瞳眼药水', spec: '5ml', unit: '瓶' },
-  { code: 'CON-008', name: '人工泪液', spec: '10ml', unit: '瓶' },
+  { code: 'CON-007', name: '散瞳眼药水', spec: '托吡卡胺 5ml', unit: '支' },
+  { code: 'CON-008', name: '人工晶状体', spec: '散光矫正 20D', unit: '个' },
 ];
 
 export const Route = createFileRoute('/_authenticated/requisitions/new')({
@@ -294,9 +294,8 @@ function NewRequisitionPage() {
                     >
                       <option value="个">个</option>
                       <option value="瓶">瓶</option>
-                      <option value="盒">盒</option>
-                      <option value="套">套</option>
-                      <option value="根">根</option>
+                      <option value="片">片</option>
+                      <option value="支">支</option>
                     </select>
                   </div>
                 </div>
