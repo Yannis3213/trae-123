@@ -229,7 +229,14 @@ export default function AppointmentFormDetailPage() {
                 </div>
                 <div>
                   <span className="text-gray-500">当前处理人：</span>
-                  <span className="font-medium text-[#1a365d]">{form.current_handler}</span>
+                  {form.current_handler.includes('办理池') ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded ml-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
+                      {form.current_handler}
+                    </span>
+                  ) : (
+                    <span className="font-medium text-[#1a365d]">{form.current_handler}</span>
+                  )}
                 </div>
                 <div>
                   <span className="text-gray-500">处理角色：</span>

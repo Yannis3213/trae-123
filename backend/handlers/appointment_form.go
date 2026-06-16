@@ -95,13 +95,14 @@ func CreateForm(c *gin.Context) {
 		return
 	}
 
-	if req.CurrentHandlerRole == "" {
-		req.CurrentHandlerRole = RoleWindowClerk
-	}
-
 	currentHandler := req.CurrentHandler
 	if currentHandler == "" {
-		currentHandler = username
+		currentHandler = "审批科员办理池"
+	}
+
+	currentHandlerRole := req.CurrentHandlerRole
+	if currentHandlerRole == "" {
+		currentHandlerRole = RoleApprovalOfficer
 	}
 
 	exceptionTags := req.ExceptionTags
@@ -134,7 +135,7 @@ func CreateForm(c *gin.Context) {
 			version, created_by, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, req.TicketNumber, StatusPendingSign, req.Priority, req.ResponsiblePerson,
-		currentHandler, req.CurrentHandlerRole, req.WindowNumber,
+		currentHandler, currentHandlerRole, req.WindowNumber,
 		deadline, exceptionTags, attachments, processingResult,
 		req.ReturnReason, req.AuditRemarks, req.MissingEvidenceReason,
 		1, username, now, now,
@@ -583,7 +584,7 @@ func UpdateStatus(c *gin.Context) {
 		}
 		trailRemarks = req.ReturnReason
 	case StatusPendingSign:
-		nextHandler = f.CurrentHandler
+		nextHandler = "审批科员办理池"
 		nextHandlerRole = RoleApprovalOfficer
 		processingResult = "已重新提交，待审批科员签收"
 		if req.MissingEvidenceReason != "" {

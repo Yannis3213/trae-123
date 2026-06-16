@@ -29,7 +29,7 @@ type CreateFormRequest struct {
 	Priority              string `json:"priority" binding:"required,oneof=high medium low"`
 	ResponsiblePerson     string `json:"responsible_person" binding:"required"`
 	CurrentHandler        string `json:"current_handler"`
-	CurrentHandlerRole    string `json:"current_handler_role" binding:"required,oneof=window_clerk approval_officer hall_manager"`
+	CurrentHandlerRole    string `json:"current_handler_role" binding:"omitempty,oneof=window_clerk approval_officer hall_manager"`
 	WindowNumber          string `json:"window_number" binding:"required"`
 	Deadline              string `json:"deadline" binding:"required"`
 	ExceptionTags         string `json:"exception_tags"`

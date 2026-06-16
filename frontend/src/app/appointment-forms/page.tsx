@@ -332,7 +332,16 @@ function AppointmentFormsContent() {
                         <td className="px-4 py-3 text-gray-600">
                           {new Date(form.deadline).toLocaleString('zh-CN')}
                         </td>
-                        <td className="px-4 py-3">{form.current_handler}</td>
+                        <td className="px-4 py-3">
+                          {form.current_handler.includes('办理池') ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded">
+                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
+                              {form.current_handler}
+                            </span>
+                          ) : (
+                            <span>{form.current_handler}</span>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           <span className="inline-block px-2 py-0.5 text-xs bg-gray-100 text-gray-700 rounded">
                             {ROLE_LABELS[form.current_handler_role as keyof typeof ROLE_LABELS] || form.current_handler_role}
