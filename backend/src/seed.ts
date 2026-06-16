@@ -203,7 +203,7 @@ async function seed() {
       remark: '退回补正的申领单 - 数量与规格需要修正',
       is_overdue: 0,
       items: [
-        { item_code: 'CON-002', item_name: '人工晶状体', specification: '多焦点 22D', unit: '个', requested_qty: 20, approved_qty: null, inventory_before: 80, inventory_after: null, diff_fields: JSON.stringify({ requested_qty: { import: 30, online: 20 }, remark: '导入数据与线上记录不一致，数量有差异' }), remark: '已从30个修正为20个' },
+        { item_code: 'CON-002', item_name: '人工晶状体', specification: '多焦点 22D', unit: '个', requested_qty: 20, approved_qty: null, inventory_before: 80, inventory_after: null, diff_fields: JSON.stringify({ requested_qty: { import: 30, online: 20, online_previous: 30, online_new: 20, remark: '导入数据与线上记录不一致，数量有差异' }, remark: '已从30个修正为20个' }), remark: '已从30个修正为20个' },
         { item_code: 'CON-006', item_name: '裂隙灯灯泡', specification: '12V 30W', unit: '个', requested_qty: 10, approved_qty: null, inventory_before: 25, inventory_after: null, diff_fields: null, remark: '' },
       ],
       auditLogs: [
@@ -226,7 +226,7 @@ async function seed() {
       remark: '状态冲突 - 医生已核验但主管认为有问题',
       is_overdue: 0,
       items: [
-        { item_code: 'CON-001', item_name: '人工晶状体', specification: '单焦点 20D', unit: '个', requested_qty: 25, approved_qty: 25, inventory_before: 150, inventory_after: 125, diff_fields: JSON.stringify({ specification: { import: '单焦点 21D', online: '单焦点 20D' }, remark: '导入规格与线上库存规格不一致' }), remark: '规格有差异，医生已核验通过' },
+        { item_code: 'CON-001', item_name: '人工晶状体', specification: '单焦点 20D', unit: '个', requested_qty: 25, approved_qty: 25, inventory_before: 150, inventory_after: 125, diff_fields: JSON.stringify({ specification: { import: '单焦点 21D', online: '单焦点 20D', online_previous: null, online_new: null, remark: '导入规格与线上库存规格不一致' }, remark: '规格有差异，医生已核验通过' }), remark: '规格有差异，医生已核验通过' },
         { item_code: 'CON-003', item_name: '隐形眼镜护理液', specification: '360ml', unit: '瓶', requested_qty: 30, approved_qty: 30, inventory_before: 200, inventory_after: 170, diff_fields: null, remark: '' },
       ],
       auditLogs: [

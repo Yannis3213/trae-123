@@ -1,5 +1,37 @@
 export type UserRole = 'optometrist' | 'doctor' | 'supervisor';
 
+export interface DiffFieldValue {
+  import?: string | number;
+  online?: string | number;
+  online_previous?: string | number;
+  online_new?: string | number;
+  remark?: string;
+}
+
+export type DiffFieldName =
+  | 'requested_qty'
+  | 'specification'
+  | 'approved_qty'
+  | 'item_name'
+  | 'unit';
+
+export interface RequisitionDiffFields {
+  requested_qty?: DiffFieldValue;
+  specification?: DiffFieldValue;
+  approved_qty?: DiffFieldValue;
+  item_name?: DiffFieldValue;
+  unit?: DiffFieldValue;
+  remark?: string;
+}
+
+export const diffFieldLabelMap: Record<DiffFieldName, string> = {
+  requested_qty: '申领数量',
+  specification: '规格',
+  approved_qty: '核定数量',
+  item_name: '耗材名称',
+  unit: '单位',
+};
+
 export interface User {
   id: number;
   username: string;
@@ -28,7 +60,7 @@ export interface RequisitionItem {
   approved_qty: number | null;
   inventory_before: number | null;
   inventory_after: number | null;
-  diff_fields: Record<string, any> | null;
+  diff_fields: RequisitionDiffFields | null;
   remark: string | null;
 }
 

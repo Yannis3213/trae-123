@@ -123,11 +123,72 @@
 - 📦 **库存扣减证据**: 展示扣减前后库存、变动数量
 - ⚠️ **异常复核证据**: 展示数据差异项（导入值/线上值对比）、异常操作记录
 
-### 差异字段展示
-当线上记录与导入来源不一致时，申领单详情会高亮展示差异字段：
-- **数量差异**: `diff_fields.requested_qty = { import: 30, online: 20 }`
-- **规格差异**: `diff_fields.specification = { import: '单焦点 21D', online: '单焦点 20D' }`
-- 补正修改后差异字段保留历史记录，新增 `online_previous` / `online_new` 字段
+### 差异字段统一 Schema
+
+当线上记录与导入来源不一致，或验光师补正修改时，`requisition_items.diff_fields` 统一使用以下结构：
+
+```typescript
+interface DiffFieldValue {
+  import?: string | number;   // 导入来源值
+  online?: string | number;   // 当前线上记录值
+  online_previous?: string | number; // 补正修改前线上值
+  online_new?: string | number;      // 补正修改后线上值
+  remark?: string;            // 该字段的差异说明
+}
+
+interface RequisitionDiffFields {
+  requested_qty?: DiffFieldValue;    // 申领数量差异
+  specification?: DiffFieldValue;    // 规格差异
+  approved_qty?: DiffFieldValue;     // 核定数量差异
+  item_name?: DiffFieldValue;        // 耗材名称差异
+  unit?: DiffFieldValue;             // 单位差异
+  remark?: string;                   // 该明细的整体差异说明
+}
+```
+
+**示例**：
+
+数量差异（导入 vs 线上）：
+```json
+{
+  "requested_qty": {
+    "import": 30,
+    "online": 20,
+    "remark": "导入数据与线上记录不一致，数量有差异"
+  }
+}
+```
+
+规格差异（导入 vs 线上）：
+```json
+{
+  "specification": {
+    "import": "单焦点 21D",
+    "online": "单焦点 20D",
+    "remark": "导入规格与线上库存规格不一致"
+  }
+}
+```
+
+补正修改后（保留历史，含补正前后值）：
+```json
+{
+  "requested_qty": {
+    "import": 30,
+    "online": 20,
+    "online_previous": 30,
+    "online_new": 20,
+    "remark": "补正后重新提交"
+  },
+  "remark": "已从30个修正为20个"
+}
+```
+
+**前端展示规则**：
+- 存在 `import` / `online`：显示「导入：X / 线上：Y」对比
+- 存在 `online_previous` / `online_new`：额外显示「补正前：X / 补正后：Y」
+- 存在 `remark`（字段级或明细级）：斜体灰字展示说明
+- 所有字段通过中文 `diffFieldLabelMap` 展示标签（如 `requested_qty` → "申领数量"），不出现 `undefined`
 
 ### 状态流转与权限控制
 - **验光师**: 创建、编辑（草稿/退回补正）、提交核验、补正后重新提交

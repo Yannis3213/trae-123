@@ -1,7 +1,68 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { queryOne, queryAll, runExec } from '../db/index.js';
 import { getCurrentUser, requireAuth } from './auth.js';
-import { Requisition, RequisitionItem, AuditLog, statusGroupMap, statusLabelMap, roleLabelMap } from '../types.js';
+import {
+  Requisition,
+  RequisitionItem,
+  AuditLog,
+  statusGroupMap,
+  statusLabelMap,
+  roleLabelMap,
+  RequisitionDiffFields,
+  DiffFieldValue,
+  DiffFieldName,
+  diffFieldLabelMap,
+} from '../types.js';
+
+function parseDiffFields(raw: string | null): RequisitionDiffFields {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return normalizeDiffFields(parsed);
+  } catch {
+    return {};
+  }
+}
+
+function normalizeDiffFields(raw: any): RequisitionDiffFields {
+  if (!raw || typeof raw !== 'object') return {};
+
+  const result: RequisitionDiffFields = {};
+
+  const fieldNames = ['requested_qty', 'specification', 'approved_qty', 'item_name', 'unit'] as const;
+
+  for (const field of fieldNames) {
+    const val = raw[field];
+    if (!val || typeof val !== 'object') continue;
+
+    const normalized: DiffFieldValue = {
+      import: val.import !== undefined ? val.import : null,
+      online: val.online !== undefined ? val.online : null,
+      online_previous: val.online_previous !== undefined ? val.online_previous : null,
+      online_new: val.online_new !== undefined ? val.online_new : null,
+      remark: val.remark !== undefined ? val.remark : null,
+    };
+
+    if (val.requested && val.approved && field === 'approved_qty') {
+      normalized.import = val.requested;
+      normalized.online = val.approved;
+    }
+
+    (result as any)[field] = normalized;
+  }
+
+  if (raw.remark && typeof raw.remark === 'string') {
+    result.remark = raw.remark;
+  }
+
+  return result;
+}
+
+function stringifyDiffFields(fields: RequisitionDiffFields): string | null {
+  const keys = Object.keys(fields);
+  if (keys.length === 0) return null;
+  return JSON.stringify(fields);
+}
 
 export async function requisitionRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', async (request, reply) => {
@@ -77,10 +138,15 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
       [id]
     ) as AuditLog[];
 
-    const itemsWithDiff = items.map((item) => ({
-      ...item,
-      diff_fields: item.diff_fields ? JSON.parse(item.diff_fields) : null,
-    }));
+    const itemsWithDiff = items.map((item) => {
+      const parsed = parseDiffFields(item.diff_fields);
+      return {
+        ...item,
+        diff_fields: Object.keys(parsed).length > 0 ? parsed : null,
+        has_diff: Object.keys(parsed).some((k) => k !== 'remark'),
+        field_labels: diffFieldLabelMap,
+      };
+    });
 
     const importData = req.import_data ? JSON.parse(req.import_data) : null;
 
@@ -228,12 +294,14 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
         const existing = await queryOne('SELECT * FROM requisition_items WHERE id = ? AND requisition_id = ?', [item.id, id]);
         if (!existing) continue;
 
-        let diffFields = existing.diff_fields ? JSON.parse(existing.diff_fields) : {};
+        let diffFields = parseDiffFields(existing.diff_fields);
 
         if (item.approved_qty !== undefined && item.approved_qty !== existing.requested_qty) {
           diffFields.approved_qty = {
-            requested: existing.requested_qty,
-            approved: item.approved_qty,
+            ...(diffFields.approved_qty || {}),
+            import: existing.requested_qty,
+            online: item.approved_qty,
+            remark: '医生核定数量',
           };
         }
 
@@ -243,7 +311,7 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
            WHERE id = ? AND requisition_id = ?`,
           [
             item.approved_qty,
-            Object.keys(diffFields).length > 0 ? JSON.stringify(diffFields) : null,
+            stringifyDiffFields(diffFields),
             item.id,
             id,
           ]
@@ -293,10 +361,25 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
         const existing = await queryOne('SELECT * FROM requisition_items WHERE id = ? AND requisition_id = ?', [item.id, id]);
         if (!existing) continue;
 
-        let diffFields = existing.diff_fields ? JSON.parse(existing.diff_fields) : {};
+        let diffFields = parseDiffFields(existing.diff_fields);
 
         if (item.diff_fields) {
-          diffFields = { ...diffFields, ...item.diff_fields, remark: item.diff_remark || '退回补正说明' };
+          const diffFieldKeys: DiffFieldName[] = ['requested_qty', 'specification', 'approved_qty', 'item_name', 'unit'];
+          for (const field of diffFieldKeys) {
+            const val = item.diff_fields[field];
+            if (val && typeof val === 'object') {
+              const prev: DiffFieldValue = diffFields[field] || {};
+              diffFields[field] = {
+                ...prev,
+                import: val.import,
+                online: val.online ?? (existing as any)[field],
+                remark: val.remark || item.diff_remark || '退回补正说明',
+              };
+            }
+          }
+          if (item.diff_remark) {
+            diffFields.remark = item.diff_remark;
+          }
         }
 
         await runExec(
@@ -304,7 +387,7 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
            SET diff_fields = ?
            WHERE id = ? AND requisition_id = ?`,
           [
-            Object.keys(diffFields).length > 0 ? JSON.stringify(diffFields) : null,
+            stringifyDiffFields(diffFields),
             item.id,
             id,
           ]
@@ -351,20 +434,35 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
         const existing = await queryOne('SELECT * FROM requisition_items WHERE id = ? AND requisition_id = ?', [item.id, id]);
         if (!existing) continue;
 
-        let diffFields = existing.diff_fields ? JSON.parse(existing.diff_fields) : {};
+        let diffFields = parseDiffFields(existing.diff_fields);
 
         if (item.requested_qty !== undefined && item.requested_qty !== existing.requested_qty) {
           diffFields.requested_qty = {
-            import: diffFields.requested_qty?.import || existing.requested_qty,
-            online: item.requested_qty,
-            remark: '补正后重新提交',
+            ...(diffFields.requested_qty || {}),
+            online_previous: diffFields.requested_qty?.online ?? existing.requested_qty,
+            online_new: item.requested_qty,
+            remark: diffFields.requested_qty?.remark || '补正后重新提交',
           };
+          if (diffFields.requested_qty.import === undefined) {
+            diffFields.requested_qty.import = existing.requested_qty;
+          }
+          if (diffFields.requested_qty.online === undefined) {
+            diffFields.requested_qty.online = item.requested_qty;
+          }
         }
         if (item.specification && item.specification !== existing.specification) {
           diffFields.specification = {
-            import: diffFields.specification?.import || existing.specification,
-            online: item.specification,
+            ...(diffFields.specification || {}),
+            online_previous: diffFields.specification?.online ?? existing.specification,
+            online_new: item.specification,
+            remark: diffFields.specification?.remark || '补正后重新提交',
           };
+          if (diffFields.specification.import === undefined) {
+            diffFields.specification.import = existing.specification;
+          }
+          if (diffFields.specification.online === undefined) {
+            diffFields.specification.online = item.specification;
+          }
         }
 
         await runExec(
@@ -377,7 +475,7 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
             item.unit || existing.unit,
             item.requested_qty ?? existing.requested_qty,
             item.remark || existing.remark,
-            Object.keys(diffFields).length > 0 ? JSON.stringify(diffFields) : null,
+            stringifyDiffFields(diffFields),
             item.id,
             id,
           ]
@@ -492,22 +590,35 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
         const existing = await queryOne('SELECT * FROM requisition_items WHERE id = ? AND requisition_id = ?', [item.id, id]);
         if (!existing) continue;
 
-        let diffFields = existing.diff_fields ? JSON.parse(existing.diff_fields) : {};
+        let diffFields = parseDiffFields(existing.diff_fields);
 
         if (item.requested_qty !== undefined && item.requested_qty !== existing.requested_qty) {
           diffFields.requested_qty = {
             ...(diffFields.requested_qty || {}),
-            online_previous: existing.requested_qty,
+            online_previous: diffFields.requested_qty?.online ?? existing.requested_qty,
             online_new: item.requested_qty,
-            remark: '补正修改数量',
+            remark: diffFields.requested_qty?.remark || '补正修改数量',
           };
+          if (diffFields.requested_qty.import === undefined) {
+            diffFields.requested_qty.import = existing.requested_qty;
+          }
+          if (diffFields.requested_qty.online === undefined) {
+            diffFields.requested_qty.online = item.requested_qty;
+          }
         }
         if (item.specification && item.specification !== existing.specification) {
           diffFields.specification = {
             ...(diffFields.specification || {}),
-            online_previous: existing.specification,
+            online_previous: diffFields.specification?.online ?? existing.specification,
             online_new: item.specification,
+            remark: diffFields.specification?.remark || '补正修改规格',
           };
+          if (diffFields.specification.import === undefined) {
+            diffFields.specification.import = existing.specification;
+          }
+          if (diffFields.specification.online === undefined) {
+            diffFields.specification.online = item.specification;
+          }
         }
 
         await runExec(
@@ -520,7 +631,7 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
             item.unit || existing.unit,
             item.requested_qty ?? existing.requested_qty,
             item.remark || existing.remark,
-            Object.keys(diffFields).length > 0 ? JSON.stringify(diffFields) : null,
+            stringifyDiffFields(diffFields),
             item.id,
             id,
           ]
@@ -549,18 +660,24 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
         type: 'requisition',
         title: '耗材申领证据',
         summary: `共 ${items.length} 项耗材，总申领数量 ${items.reduce((s: number, i: any) => s + i.requested_qty, 0)}`,
-        items: items.map((item: any) => ({
-          id: item.id,
-          item_code: item.item_code,
-          item_name: item.item_name,
-          specification: item.specification,
-          unit: item.unit,
-          requested_qty: item.requested_qty,
-          approved_qty: item.approved_qty,
-          has_diff: !!item.diff_fields,
-        })),
+        items: items.map((item: any) => {
+          const diff = parseDiffFields(item.diff_fields);
+          const hasDiff = Object.keys(diff).some((k) => k !== 'remark');
+          return {
+            id: item.id,
+            item_code: item.item_code,
+            item_name: item.item_name,
+            specification: item.specification,
+            unit: item.unit,
+            requested_qty: item.requested_qty,
+            approved_qty: item.approved_qty,
+            has_diff: hasDiff,
+            diff_fields: hasDiff || diff.remark ? diff : null,
+          };
+        }),
         import_source: req.import_source,
         import_batch_no: req.import_batch_no,
+        field_labels: diffFieldLabelMap,
       };
     }
 
@@ -591,7 +708,10 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
         ORDER BY created_at DESC
       `, [id]);
 
-      const diffItems = items.filter((item: any) => item.diff_fields !== null);
+      const diffItems = items.filter((item: any) => {
+        const diff = parseDiffFields(item.diff_fields);
+        return Object.keys(diff).some((k) => k !== 'remark');
+      });
 
       return {
         type: 'exception',
@@ -602,9 +722,13 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
           id: item.id,
           item_code: item.item_code,
           item_name: item.item_name,
-          diff_fields: item.diff_fields ? JSON.parse(item.diff_fields) : null,
+          specification: item.specification,
+          unit: item.unit,
+          requested_qty: item.requested_qty,
+          diff_fields: parseDiffFields(item.diff_fields),
           remark: item.remark,
         })),
+        field_labels: diffFieldLabelMap,
       };
     }
 

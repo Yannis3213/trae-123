@@ -9,6 +9,9 @@ import {
   statusLabelMap,
   statusColorMap,
   roleLabelMap,
+  diffFieldLabelMap,
+  DiffFieldValue,
+  DiffFieldName,
 } from '../../../types';
 
 export const Route = createFileRoute('/_authenticated/requisitions/$id')({
@@ -381,7 +384,49 @@ function RequisitionDetailPage() {
   );
 }
 
+function DiffFieldDisplay({ field, value }: { field: string; value: DiffFieldValue }) {
+  const label = diffFieldLabelMap[field as DiffFieldName] || field;
+  const hasImportOnline = value.import !== undefined && value.online !== undefined;
+  const hasCorrection = value.online_previous !== undefined && value.online_new !== undefined;
+
+  return (
+    <div className="diff-row">
+      <span className="diff-label">{label}</span>
+      <div className="diff-values" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        {hasImportOnline && (
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <span className="import-val">导入：{value.import}</span>
+            <span className="online-val">线上：{value.online}</span>
+          </div>
+        )}
+        {hasCorrection && (
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <span style={{ color: '#92400e', fontSize: '12px' }}>
+              补正前：{value.online_previous}
+            </span>
+            <span style={{ color: '#047857', fontSize: '12px' }}>
+              补正后：{value.online_new}
+            </span>
+          </div>
+        )}
+        {!hasImportOnline && !hasCorrection && (
+          <span style={{ color: '#6b7280', fontSize: '12px' }}>
+            {JSON.stringify(value)}
+          </span>
+        )}
+        {value.remark && (
+          <div style={{ fontSize: '12px', color: '#6b7280', fontStyle: 'italic' }}>
+            说明：{value.remark}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function EvidenceContent({ type, data }: { type: EvidenceType; data: any }) {
+  const labels: Record<string, string> = data.field_labels || diffFieldLabelMap;
+
   if (type === 'requisition') {
     return (
       <div>
@@ -403,26 +448,49 @@ function EvidenceContent({ type, data }: { type: EvidenceType; data: any }) {
             </tr>
           </thead>
           <tbody>
-            {(data.items || []).map((item: any) => (
-              <tr key={item.id} className={item.has_diff ? 'diff-highlight' : ''}>
-                <td style={{ fontFamily: 'monospace' }}>{item.item_code}</td>
-                <td>
-                  {item.item_name}
-                  {item.has_diff && <span className="diff-tag">有差异</span>}
-                </td>
-                <td>{item.specification}</td>
-                <td>{item.unit}</td>
-                <td>{item.requested_qty}</td>
-                <td>{item.approved_qty ?? '-'}</td>
-                <td>
-                  {item.has_diff ? (
-                    <span className="diff-badge">数据差异</span>
-                  ) : (
-                    <span style={{ color: '#6b7280', fontSize: '12px' }}>正常</span>
+            {(data.items || []).map((item: any) => {
+              const hasDiff = !!item.has_diff;
+              return (
+                <React.Fragment key={item.id}>
+                  <tr className={hasDiff ? 'diff-highlight' : ''}>
+                    <td style={{ fontFamily: 'monospace' }}>{item.item_code}</td>
+                    <td>
+                      {item.item_name}
+                      {hasDiff && <span className="diff-tag">有差异</span>}
+                    </td>
+                    <td>{item.specification}</td>
+                    <td>{item.unit}</td>
+                    <td>{item.requested_qty}</td>
+                    <td>{item.approved_qty ?? '-'}</td>
+                    <td>
+                      {hasDiff ? (
+                        <span className="diff-badge">数据差异</span>
+                      ) : (
+                        <span style={{ color: '#6b7280', fontSize: '12px' }}>正常</span>
+                      )}
+                    </td>
+                  </tr>
+                  {hasDiff && item.diff_fields && (
+                    <tr>
+                      <td colSpan={7} style={{ padding: '8px 12px 8px 48px', background: '#fffbeb' }}>
+                        <div className="diff-detail">
+                          {Object.entries(item.diff_fields)
+                            .filter(([f]) => f !== 'remark')
+                            .map(([field, value]: [string, any]) => (
+                              <DiffFieldDisplay key={field} field={field} value={value} />
+                            ))}
+                          {item.diff_fields.remark && (
+                            <div style={{ marginTop: '4px', fontSize: '12px', color: '#92400e' }}>
+                              差异说明：{item.diff_fields.remark}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
                   )}
-                </td>
-              </tr>
-            ))}
+                </React.Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -482,29 +550,35 @@ function EvidenceContent({ type, data }: { type: EvidenceType; data: any }) {
             <h4 style={{ fontSize: '14px', marginBottom: '12px', color: '#1f2937' }}>
               数据差异项
             </h4>
-            {(data.diff_items || []).map((item: any) => (
+            {(data.diff_items || []).map((item: any) => {
+              const df = item.diff_fields || {};
+              const fieldEntries = Object.entries(df).filter(([f]) => f !== 'remark');
+              return (
               <div key={item.id} className="evidence-item">
                 <div style={{ fontWeight: '500', marginBottom: '8px' }}>
-                  {item.item_code} - {item.item_name}
+                  <span style={{ fontFamily: 'monospace' }}>{item.item_code}</span>
+                  {' - '}
+                  {item.item_name}
+                  {item.specification && ` (${item.specification})`}
+                  {item.unit && ` · ${item.requested_qty}${item.unit}`}
                 </div>
                 <div className="diff-detail">
-                  {Object.entries(item.diff_fields || {}).map(([field, value]: [string, any]) => (
-                    <div key={field} className="diff-row">
-                      <span className="diff-label">{field}</span>
-                      <span className="diff-values">
-                        <span className="import-val">导入：{value.import}</span>
-                        <span className="online-val">线上：{value.online}</span>
-                      </span>
-                    </div>
+                  {fieldEntries.length > 0 && fieldEntries.map(([field, value]: [string, any]) => (
+                    <DiffFieldDisplay key={field} field={field} value={value} />
                   ))}
+                  {df.remark && (
+                    <div style={{ marginTop: '6px', fontSize: '12px', color: '#92400e' }}>
+                      差异说明：{df.remark}
+                    </div>
+                  )}
                   {item.remark && (
-                    <div style={{ marginTop: '8px', fontSize: '12px', color: '#92400e' }}>
-                      备注：{item.remark}
+                    <div style={{ marginTop: '6px', fontSize: '12px', color: '#4b5563' }}>
+                      明细备注：{item.remark}
                     </div>
                   )}
                 </div>
               </div>
-            ))}
+            )})}
           </div>
         )}
 
