@@ -110,6 +110,10 @@ class LoadingConfirmation(models.Model):
     confirmed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='确认人')
     confirmed_at = models.DateTimeField(null=True, blank=True, verbose_name='确认时间')
 
+    opinion = models.TextField(blank=True, default='', verbose_name='确认意见')
+    evidence = models.TextField(blank=True, default='', verbose_name='确认证据')
+    remark = models.TextField(blank=True, default='', verbose_name='备注')
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -132,6 +136,10 @@ class BookingRegistration(models.Model):
     registered = models.BooleanField(default=False, verbose_name='已登记')
     registered_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, verbose_name='登记人')
     registered_at = models.DateTimeField(null=True, blank=True, verbose_name='登记时间')
+
+    opinion = models.TextField(blank=True, default='', verbose_name='办理意见')
+    evidence = models.TextField(blank=True, default='', verbose_name='办理证据')
+    remark = models.TextField(blank=True, default='', verbose_name='备注')
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -210,6 +218,7 @@ class BatchImportItem(models.Model):
     batch = models.ForeignKey(BatchImport, on_delete=models.CASCADE, related_name='items', verbose_name='导入批次')
     booking_no = models.CharField(max_length=64, verbose_name='订舱号')
     row_index = models.IntegerField(verbose_name='行号')
+    raw_data = models.JSONField(default=dict, blank=True, verbose_name='原始行数据')
 
     result_type = models.CharField(max_length=32, choices=ImportResultType.choices, verbose_name='结果类型')
     failure_reason = models.CharField(max_length=32, choices=FailureReason.choices, blank=True, default='', verbose_name='失败原因')

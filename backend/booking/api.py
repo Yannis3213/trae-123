@@ -24,6 +24,7 @@ from .schemas import (
     BookingListResponse, BookingDetailOut, LoadingConfirmationOut, LoadingConfirmationIn,
     BookingRegistrationOut, BookingRegistrationIn, AttachmentOut,
     OperationRecordOut, CorrectionIn, ReviewIn, HandleIn,
+    LoadingConfirmIn, RegistrationIn,
     BatchImportOut, BatchImportItemOut, BatchImportResult, BatchRetryIn, StatisticsOut
 )
 
@@ -42,7 +43,7 @@ class DjangoSessionAuth(SessionAuth):
         return None
 
 
-api = NinjaAPI(title='外贸公司订舱申请系统 API', version='1.0.0', auth=DjangoSessionAuth())
+api = NinjaAPI(title='外贸公司订舱申请系统 API', version='1.0.0', auth=DjangoSessionAuth(csrf=False))
 
 
 MEDIA_ROOT = Path(__file__).resolve().parent.parent / 'media'
@@ -131,38 +132,182 @@ def _add_op_record(booking, action, action_display, operator, from_status='', to
     )
 
 
-def _booking_to_out(booking):
-    out = BookingApplicationOut.model_validate(booking)
-    out.status_display = _get_status_display(booking.status)
-    if booking.sales_person:
-        out.sales_person = booking.sales_person.username
-    if booking.handler:
-        out.handler = booking.handler.username
-    if booking.last_handler:
-        out.last_handler = booking.last_handler.username
+def _get_allowed_actions(booking, user):
+    profile = _get_user_profile(user)
+    role = profile.role
+    status = booking.status
+    actions = []
+
+    if status == BookingStatus.PENDING_REVIEW:
+        if role in [Role.SALES, Role.MANAGER]:
+            actions.append('correction')
+            actions.append('update_booking')
+            actions.append('update_loading')
+            actions.append('update_registration')
+        if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
+            actions.append('review')
+            actions.append('confirm_loading')
+            actions.append('register_booking')
+            actions.append('update_loading')
+            actions.append('update_registration')
+
+    elif status == BookingStatus.NEEDS_CORRECTION:
+        if role in [Role.SALES, Role.MANAGER]:
+            actions.append('correction')
+            actions.append('update_booking')
+            actions.append('update_loading')
+            actions.append('update_registration')
+        if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
+            actions.append('review')
+
+    elif status == BookingStatus.REVIEW_PASSED:
+        if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
+            actions.append('update_booking')
+            actions.append('update_loading')
+            actions.append('update_registration')
+            actions.append('confirm_loading')
+            actions.append('register_booking')
+        if role == Role.MANAGER:
+            actions.append('sync')
+            actions.append('reject')
+
+    elif status == BookingStatus.SYNCED:
+        if role == Role.MANAGER:
+            actions.append('view_only')
+
+    elif status == BookingStatus.REJECTED:
+        if role == Role.MANAGER:
+            actions.append('view_only')
+
+    actions.append('upload_attachment')
+    actions.append('view_records')
+
+    return actions
+
+
+def _booking_to_out(booking, user=None):
+    data = {
+        'id': booking.id,
+        'booking_no': booking.booking_no,
+        'customer_name': booking.customer_name,
+        'shipper': booking.shipper,
+        'consignee': booking.consignee,
+        'notify_party': booking.notify_party,
+        'pol': booking.pol,
+        'pod': booking.pod,
+        'final_dest': booking.final_dest,
+        'vessel': booking.vessel,
+        'voyage': booking.voyage,
+        'etd': booking.etd,
+        'eta': booking.eta,
+        'container_type': booking.container_type,
+        'container_qty': booking.container_qty,
+        'cargo_desc': booking.cargo_desc,
+        'weight': booking.weight,
+        'volume': booking.volume,
+        'status': booking.status,
+        'status_display': _get_status_display(booking.status),
+        'version': booking.version,
+        'sales_person': booking.sales_person.username if booking.sales_person else None,
+        'handler': booking.handler.username if booking.handler else None,
+        'last_handler': booking.last_handler.username if booking.last_handler else None,
+        'last_opinion': booking.last_opinion,
+        'audit_remark': booking.audit_remark,
+        'created_at': booking.created_at,
+        'updated_at': booking.updated_at,
+        'synced_at': booking.synced_at,
+        'allowed_actions': [],
+    }
     if hasattr(booking, 'loading_confirmation') and booking.loading_confirmation:
-        lc = booking.loading_confirmation
-        lc_out = LoadingConfirmationOut.model_validate(lc)
-        if lc.confirmed_by:
-            lc_out.confirmed_by = lc.confirmed_by.username
-        out.loading_confirmation = lc_out
+        data['loading_confirmation'] = _loading_to_out(booking.loading_confirmation)
     if hasattr(booking, 'registration') and booking.registration:
-        reg = booking.registration
-        reg_out = BookingRegistrationOut.model_validate(reg)
-        if reg.registered_by:
-            reg_out.registered_by = reg.registered_by.username
-        out.registration = reg_out
+        data['registration'] = _registration_to_out(booking.registration)
+    if user:
+        data['allowed_actions'] = _get_allowed_actions(booking, user)
+    out = BookingApplicationOut(**data)
     return out
 
 
 def _op_record_to_out(record):
-    out = OperationRecordOut.model_validate(record)
-    if record.operator:
-        out.operator = record.operator.username
-    out.operator_role_display = _get_role_display(record.operator_role)
-    out.from_status_display = _get_status_display(record.from_status)
-    out.to_status_display = _get_status_display(record.to_status)
+    data = {
+        'id': record.id,
+        'action': record.action,
+        'action_display': record.action_display,
+        'operator': record.operator.username if record.operator else None,
+        'operator_role': record.operator_role,
+        'operator_role_display': _get_role_display(record.operator_role),
+        'from_status': record.from_status,
+        'to_status': record.to_status,
+        'from_status_display': _get_status_display(record.from_status),
+        'to_status_display': _get_status_display(record.to_status),
+        'opinion': record.opinion,
+        'remark': record.remark,
+        'evidence': record.evidence,
+        'exception_reason': record.exception_reason,
+        'created_at': record.created_at,
+    }
+    out = OperationRecordOut(**data)
     return out
+
+
+def _attachment_to_out(att):
+    data = {
+        'id': att.id,
+        'file_name': att.file_name,
+        'file_path': att.file_path,
+        'file_size': att.file_size,
+        'file_type': att.file_type,
+        'uploaded_by': att.uploaded_by.username if att.uploaded_by else None,
+        'uploaded_at': att.uploaded_at,
+    }
+    return AttachmentOut(**data)
+
+
+def _loading_to_out(lc):
+    data = {
+        'id': lc.id,
+        'loading_date': lc.loading_date,
+        'loading_address': lc.loading_address,
+        'container_no': lc.container_no,
+        'seal_no': lc.seal_no,
+        'driver_name': lc.driver_name,
+        'driver_phone': lc.driver_phone,
+        'truck_plate': lc.truck_plate,
+        'actual_qty': lc.actual_qty,
+        'actual_weight': lc.actual_weight,
+        'actual_volume': lc.actual_volume,
+        'packing_list_attached': lc.packing_list_attached,
+        'commercial_invoice_attached': lc.commercial_invoice_attached,
+        'confirmed': lc.confirmed,
+        'confirmed_by': lc.confirmed_by.username if lc.confirmed_by else None,
+        'confirmed_at': lc.confirmed_at,
+        'opinion': lc.opinion,
+        'evidence': lc.evidence,
+        'remark': lc.remark,
+        'created_at': lc.created_at,
+        'updated_at': lc.updated_at,
+    }
+    return LoadingConfirmationOut(**data)
+
+
+def _registration_to_out(reg):
+    data = {
+        'id': reg.id,
+        'so_no': reg.so_no,
+        'carrier': reg.carrier,
+        'booking_fee': reg.booking_fee,
+        'ocean_freight': reg.ocean_freight,
+        'currency': reg.currency,
+        'registered': reg.registered,
+        'registered_by': reg.registered_by.username if reg.registered_by else None,
+        'registered_at': reg.registered_at,
+        'opinion': reg.opinion,
+        'evidence': reg.evidence,
+        'remark': reg.remark,
+        'created_at': reg.created_at,
+        'updated_at': reg.updated_at,
+    }
+    return BookingRegistrationOut(**data)
 
 
 def _auth_check(request, allowed_roles=None):
@@ -239,7 +384,7 @@ def list_bookings(request, status: str = '', keyword: str = '', page: int = 1, p
 
     return BookingListResponse(
         total=total,
-        items=[_booking_to_out(b) for b in items],
+        items=[_booking_to_out(b, user) for b in items],
     )
 
 
@@ -251,15 +396,9 @@ def get_booking_detail(request, booking_id: int):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    out = BookingDetailOut(**_booking_to_out(booking).model_dump())
+    out = BookingDetailOut(**_booking_to_out(booking, user).model_dump())
 
-    attachments = []
-    for att in booking.attachments.all():
-        a = AttachmentOut.model_validate(att)
-        if att.uploaded_by:
-            a.uploaded_by = att.uploaded_by.username
-        attachments.append(a)
-    out.attachments = attachments
+    out.attachments = [_attachment_to_out(att) for att in booking.attachments.all()]
 
     records = []
     for rec in booking.operation_records.all():
@@ -353,24 +492,27 @@ def update_loading(request, booking_id: int, payload: LoadingConfirmationIn):
         remark='更新装柜确认信息',
     )
 
-    out = LoadingConfirmationOut.model_validate(lc)
-    if lc.confirmed_by:
-        out.confirmed_by = lc.confirmed_by.username
-    return out
+    return _loading_to_out(lc)
 
 
 @api.post('/bookings/{booking_id}/loading/confirm', response=LoadingConfirmationOut)
-def confirm_loading(request, booking_id: int):
+def confirm_loading(request, booking_id: int, payload: LoadingConfirmIn):
     user = _auth_check(request, allowed_roles=[Role.DOC_SUPERVISOR, Role.MANAGER])
     try:
         booking = BookingApplication.objects.get(id=booking_id)
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
+    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION]:
+        raise HttpError(400, '当前状态不允许确认装柜')
+
     lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
     lc.confirmed = True
     lc.confirmed_by = user
     lc.confirmed_at = timezone.now()
+    lc.opinion = payload.opinion
+    lc.evidence = payload.evidence
+    lc.remark = payload.remark
     lc.save()
 
     _add_op_record(
@@ -380,12 +522,12 @@ def confirm_loading(request, booking_id: int):
         operator=user,
         from_status=booking.status,
         to_status=booking.status,
-        remark='装柜确认完成',
+        opinion=payload.opinion,
+        evidence=payload.evidence,
+        remark=payload.remark or '装柜确认完成',
     )
 
-    out = LoadingConfirmationOut.model_validate(lc)
-    out.confirmed_by = user.username
-    return out
+    return _loading_to_out(lc)
 
 
 @api.put('/bookings/{booking_id}/registration', response=BookingRegistrationOut)
@@ -411,24 +553,39 @@ def update_registration(request, booking_id: int, payload: BookingRegistrationIn
         remark='更新订舱登记信息',
     )
 
-    out = BookingRegistrationOut.model_validate(reg)
-    if reg.registered_by:
-        out.registered_by = reg.registered_by.username
-    return out
+    return _registration_to_out(reg)
 
 
 @api.post('/bookings/{booking_id}/registration/register', response=BookingRegistrationOut)
-def register_booking(request, booking_id: int):
+def register_booking(request, booking_id: int, payload: RegistrationIn):
     user = _auth_check(request, allowed_roles=[Role.DOC_SUPERVISOR, Role.MANAGER])
     try:
         booking = BookingApplication.objects.get(id=booking_id)
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
+    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION]:
+        raise HttpError(400, '当前状态不允许办理订舱登记')
+
     reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
+
+    if payload.so_no:
+        reg.so_no = payload.so_no
+    if payload.carrier:
+        reg.carrier = payload.carrier
+    if payload.booking_fee:
+        reg.booking_fee = payload.booking_fee
+    if payload.ocean_freight:
+        reg.ocean_freight = payload.ocean_freight
+    if payload.currency:
+        reg.currency = payload.currency
+
     reg.registered = True
     reg.registered_by = user
     reg.registered_at = timezone.now()
+    reg.opinion = payload.opinion
+    reg.evidence = payload.evidence
+    reg.remark = payload.remark
     reg.save()
 
     _add_op_record(
@@ -438,12 +595,12 @@ def register_booking(request, booking_id: int):
         operator=user,
         from_status=booking.status,
         to_status=booking.status,
-        remark='订舱登记完成',
+        opinion=payload.opinion,
+        evidence=payload.evidence,
+        remark=payload.remark or '订舱登记完成',
     )
 
-    out = BookingRegistrationOut.model_validate(reg)
-    out.registered_by = user.username
-    return out
+    return _registration_to_out(reg)
 
 
 @api.post('/bookings/{booking_id}/correction', response=BookingDetailOut)
@@ -589,13 +746,7 @@ def list_attachments(request, booking_id: int):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    result = []
-    for att in booking.attachments.all():
-        a = AttachmentOut.model_validate(att)
-        if att.uploaded_by:
-            a.uploaded_by = att.uploaded_by.username
-        result.append(a)
-    return result
+    return [_attachment_to_out(att) for att in booking.attachments.all()]
 
 
 @api.post('/bookings/{booking_id}/attachments', response=AttachmentOut)
@@ -632,9 +783,7 @@ def upload_attachment(request, booking_id: int, file: UploadedFile = File(...), 
         remark=f'上传附件: {file.name}',
     )
 
-    out = AttachmentOut.model_validate(att)
-    out.uploaded_by = user.username
-    return out
+    return _attachment_to_out(att)
 
 
 @api.post('/batch/import', response=BatchImportResult)
@@ -667,12 +816,14 @@ def batch_import(request, file: UploadedFile = File(...)):
 
         for idx, row_data in enumerate(book_data, start=1):
             booking_no = row_data.get('booking_no', '')
+            raw_data = dict(row_data)
             if not booking_no:
                 fail_count += 1
                 item = BatchImportItem.objects.create(
                     batch=batch,
                     booking_no=f'行{idx}_无订舱号',
                     row_index=idx,
+                    raw_data=raw_data,
                     result_type=ImportResultType.FAILED,
                     failure_reason=FailureReason.VALIDATION_ERROR,
                     failure_detail='缺少订舱号',
@@ -691,6 +842,7 @@ def batch_import(request, file: UploadedFile = File(...)):
                             batch=batch,
                             booking_no=booking_no,
                             row_index=idx,
+                            raw_data=raw_data,
                             result_type=ImportResultType.CONFLICT,
                             failure_reason=FailureReason.STATUS_CONFLICT,
                             failure_detail=f'当前状态为{existing.get_status_display()}，无法覆盖',
@@ -723,6 +875,7 @@ def batch_import(request, file: UploadedFile = File(...)):
                         batch=batch,
                         booking_no=booking_no,
                         row_index=idx,
+                        raw_data=raw_data,
                         result_type=ImportResultType.OVERWRITE,
                         booking=existing,
                     )
@@ -760,6 +913,7 @@ def batch_import(request, file: UploadedFile = File(...)):
                         batch=batch,
                         booking_no=booking_no,
                         row_index=idx,
+                        raw_data=raw_data,
                         result_type=ImportResultType.NEW,
                         booking=new_booking,
                     )
@@ -771,6 +925,7 @@ def batch_import(request, file: UploadedFile = File(...)):
                     batch=batch,
                     booking_no=booking_no,
                     row_index=idx,
+                    raw_data=raw_data,
                     result_type=ImportResultType.FAILED,
                     failure_reason=FailureReason.VALIDATION_ERROR,
                     failure_detail=str(e),
@@ -879,10 +1034,19 @@ def _header_to_field(header):
 
 
 def _import_item_to_out(item):
-    out = BatchImportItemOut.model_validate(item)
-    out.result_type_display = _get_result_type_display(item.result_type)
-    out.failure_reason_display = _get_failure_reason_display(item.failure_reason)
-    return out
+    data = {
+        'id': item.id,
+        'booking_no': item.booking_no,
+        'row_index': item.row_index,
+        'raw_data': item.raw_data,
+        'result_type': item.result_type,
+        'result_type_display': _get_result_type_display(item.result_type),
+        'failure_reason': item.failure_reason,
+        'failure_reason_display': _get_failure_reason_display(item.failure_reason) if item.failure_reason else '',
+        'failure_detail': item.failure_detail,
+        'retry_count': item.retry_count,
+    }
+    return BatchImportItemOut(**data)
 
 
 @api.get('/batch/imports', response=List[BatchImportOut])
@@ -894,10 +1058,18 @@ def list_imports(request, page: int = 1, page_size: int = 20):
     items = qs[start:start + page_size]
     result = []
     for batch in items:
-        out = BatchImportOut.model_validate(batch)
-        if batch.imported_by:
-            out.imported_by = batch.imported_by.username
-        result.append(out)
+        data = {
+            'id': batch.id,
+            'import_no': batch.import_no,
+            'file_name': batch.file_name,
+            'total_count': batch.total_count,
+            'success_count': batch.success_count,
+            'fail_count': batch.fail_count,
+            'imported_by': batch.imported_by.username if batch.imported_by else None,
+            'imported_at': batch.imported_at,
+            'items': [_import_item_to_out(item) for item in batch.items.all()],
+        }
+        result.append(BatchImportOut(**data))
     return result
 
 
@@ -909,15 +1081,18 @@ def get_import_detail(request, import_id: int):
     except BatchImport.DoesNotExist:
         raise HttpError(404, '导入批次不存在')
 
-    out = BatchImportOut.model_validate(batch)
-    if batch.imported_by:
-        out.imported_by = batch.imported_by.username
-
-    items = []
-    for item in batch.items.all():
-        items.append(_import_item_to_out(item))
-    out.items = items
-    return out
+    data = {
+        'id': batch.id,
+        'import_no': batch.import_no,
+        'file_name': batch.file_name,
+        'total_count': batch.total_count,
+        'success_count': batch.success_count,
+        'fail_count': batch.fail_count,
+        'imported_by': batch.imported_by.username if batch.imported_by else None,
+        'imported_at': batch.imported_at,
+        'items': [_import_item_to_out(item) for item in batch.items.all()],
+    }
+    return BatchImportOut(**data)
 
 
 @api.post('/batch/imports/{import_id}/retry', response=BatchImportResult)

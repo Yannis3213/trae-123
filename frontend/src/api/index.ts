@@ -34,6 +34,9 @@ export interface LoadingConfirmation {
   confirmed: boolean;
   confirmed_by?: string;
   confirmed_at?: string;
+  opinion: string;
+  evidence: string;
+  remark: string;
 }
 
 export interface BookingRegistration {
@@ -46,6 +49,9 @@ export interface BookingRegistration {
   registered: boolean;
   registered_by?: string;
   registered_at?: string;
+  opinion: string;
+  evidence: string;
+  remark: string;
 }
 
 export interface OperationRecord {
@@ -98,6 +104,7 @@ export interface BookingApplication {
   synced_at?: string;
   loading_confirmation?: LoadingConfirmation;
   registration?: BookingRegistration;
+  allowed_actions: string[];
 }
 
 export interface BookingDetail extends BookingApplication {
@@ -123,6 +130,7 @@ export interface BatchImportItem {
   id: number;
   booking_no: string;
   row_index: number;
+  raw_data: Record<string, any>;
   result_type: string;
   result_type_display: string;
   failure_reason: string;
@@ -223,9 +231,10 @@ export const bookingApi = {
       body: JSON.stringify(data),
     }),
 
-  confirmLoading: (id: number) =>
+  confirmLoading: (id: number, opinion = '', evidence = '', remark = '') =>
     request<LoadingConfirmation>(`/bookings/${id}/loading/confirm`, {
       method: 'POST',
+      body: JSON.stringify({ opinion, evidence, remark }),
     }),
 
   updateRegistration: (id: number, data: any) =>
@@ -234,9 +243,10 @@ export const bookingApi = {
       body: JSON.stringify(data),
     }),
 
-  registerBooking: (id: number) =>
+  registerBooking: (id: number, data: { so_no?: string; carrier?: string; booking_fee?: number; ocean_freight?: number; currency?: string; opinion?: string; remark?: string; evidence?: string }) =>
     request<BookingRegistration>(`/bookings/${id}/registration/register`, {
       method: 'POST',
+      body: JSON.stringify(data),
     }),
 
   correct: (id: number, data: any) =>

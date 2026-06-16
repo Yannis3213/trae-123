@@ -1,8 +1,10 @@
-import { component$, useStore, useTask$, $ } from '@builder.io/qwik';
+import { component$, useStore, useTask$, $, useSignal } from '@builder.io/qwik';
 import { useNavigate, useLocation } from '@builder.io/qwik-city';
 import {
   bookingApi,
   type BookingDetail,
+  type LoadingConfirmation,
+  type BookingRegistration,
   getStatusTagClass,
   formatDate,
   formatDateTime,
@@ -20,6 +22,10 @@ interface DetailState {
   showHandle: boolean;
   handleAction: string;
   uploading: boolean;
+  loadingSaving: boolean;
+  loadingConfirming: boolean;
+  regSaving: boolean;
+  regProcessing: boolean;
 }
 
 export default component$(() => {
@@ -36,6 +42,43 @@ export default component$(() => {
     showHandle: false,
     handleAction: '',
     uploading: false,
+    loadingSaving: false,
+    loadingConfirming: false,
+    regSaving: false,
+    regProcessing: false,
+  });
+
+  const loadingForm = useStore<LoadingConfirmation>({
+    id: 0,
+    loading_date: '',
+    loading_address: '',
+    container_no: '',
+    seal_no: '',
+    driver_name: '',
+    driver_phone: '',
+    truck_plate: '',
+    actual_qty: 0,
+    actual_weight: 0,
+    actual_volume: 0,
+    packing_list_attached: false,
+    commercial_invoice_attached: false,
+    confirmed: false,
+    opinion: '',
+    evidence: '',
+    remark: '',
+  });
+
+  const regForm = useStore<BookingRegistration>({
+    id: 0,
+    so_no: '',
+    carrier: '',
+    booking_fee: 0,
+    ocean_freight: 0,
+    currency: 'USD',
+    registered: false,
+    opinion: '',
+    evidence: '',
+    remark: '',
   });
 
   const loadData = $(async () => {
@@ -43,6 +86,12 @@ export default component$(() => {
     try {
       const data = await bookingApi.get(bookingId);
       state.booking = data;
+      if (data.loading_confirmation) {
+        Object.assign(loadingForm, data.loading_confirmation);
+      }
+      if (data.registration) {
+        Object.assign(regForm, data.registration);
+      }
     } catch (err: any) {
       alert(err.message || '加载失败');
       nav('/');
@@ -90,6 +139,99 @@ export default component$(() => {
     loadData();
   });
 
+  const handleLoadingSave = $(async () => {
+    if (!state.booking) return;
+    state.loadingSaving = true;
+    try {
+      await bookingApi.updateLoading(state.booking.id, {
+        loading_date: loadingForm.loading_date,
+        loading_address: loadingForm.loading_address,
+        container_no: loadingForm.container_no,
+        seal_no: loadingForm.seal_no,
+        driver_name: loadingForm.driver_name,
+        driver_phone: loadingForm.driver_phone,
+        truck_plate: loadingForm.truck_plate,
+        actual_qty: Number(loadingForm.actual_qty),
+        actual_weight: Number(loadingForm.actual_weight),
+        actual_volume: Number(loadingForm.actual_volume),
+        packing_list_attached: loadingForm.packing_list_attached,
+        commercial_invoice_attached: loadingForm.commercial_invoice_attached,
+      });
+      await loadData();
+      alert('装柜信息已保存');
+    } catch (err: any) {
+      alert(err.message || '保存失败');
+    } finally {
+      state.loadingSaving = false;
+    }
+  });
+
+  const handleLoadingConfirm = $(async () => {
+    if (!state.booking) return;
+    const opinion = prompt('请输入确认意见（可选）：', '');
+    if (opinion === null) return;
+    const evidence = prompt('请输入证据说明（可选）：', '');
+    if (evidence === null) return;
+
+    state.loadingConfirming = true;
+    try {
+      await bookingApi.confirmLoading(state.booking.id, opinion || '', evidence || '');
+      await loadData();
+      alert('装柜已确认');
+    } catch (err: any) {
+      alert(err.message || '确认失败');
+    } finally {
+      state.loadingConfirming = false;
+    }
+  });
+
+  const handleRegSave = $(async () => {
+    if (!state.booking) return;
+    state.regSaving = true;
+    try {
+      await bookingApi.updateRegistration(state.booking.id, {
+        so_no: regForm.so_no,
+        carrier: regForm.carrier,
+        booking_fee: Number(regForm.booking_fee),
+        ocean_freight: Number(regForm.ocean_freight),
+        currency: regForm.currency,
+      });
+      await loadData();
+      alert('订舱登记信息已保存');
+    } catch (err: any) {
+      alert(err.message || '保存失败');
+    } finally {
+      state.regSaving = false;
+    }
+  });
+
+  const handleRegRegister = $(async () => {
+    if (!state.booking) return;
+    const opinion = prompt('请输入办理意见（可选）：', '');
+    if (opinion === null) return;
+    const evidence = prompt('请输入证据说明（可选）：', '');
+    if (evidence === null) return;
+
+    state.regProcessing = true;
+    try {
+      await bookingApi.registerBooking(state.booking.id, {
+        so_no: regForm.so_no,
+        carrier: regForm.carrier,
+        booking_fee: Number(regForm.booking_fee),
+        ocean_freight: Number(regForm.ocean_freight),
+        currency: regForm.currency,
+        opinion: opinion || '',
+        evidence: evidence || '',
+      });
+      await loadData();
+      alert('订舱已登记');
+    } catch (err: any) {
+      alert(err.message || '登记失败');
+    } finally {
+      state.regProcessing = false;
+    }
+  });
+
   if (state.loading || !state.booking) {
     return (
       <div style={{ textAlign: 'center', padding: '60px' }}>
@@ -99,11 +241,16 @@ export default component$(() => {
   }
 
   const booking = state.booking;
+  const actions = booking.allowed_actions || [];
 
-  const canReview = booking.status === 'pending_review' || booking.status === 'needs_correction';
-  const canCorrect = booking.status === 'needs_correction' || booking.status === 'pending_review';
-  const canSync = booking.status === 'review_passed';
-  const canReject = booking.status === 'review_passed' || booking.status === 'pending_review';
+  const canReview = actions.includes('review');
+  const canCorrect = actions.includes('correction');
+  const canSync = actions.includes('sync');
+  const canReject = actions.includes('reject');
+  const canEditLoading = actions.includes('update_loading');
+  const canConfirmLoading = actions.includes('confirm_loading');
+  const canEditReg = actions.includes('update_registration');
+  const canRegister = actions.includes('register_booking');
 
   return (
     <div>
@@ -126,7 +273,7 @@ export default component$(() => {
               {booking.customer_name} · 版本 v{booking.version}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {canCorrect && (
               <button class="btn btn-warning" onClick$={() => (state.showCorrection = true)}>
                 补正
@@ -315,89 +462,169 @@ export default component$(() => {
 
       {state.activeSection === 'loading' && booking.loading_confirmation && (
         <div class="card">
-          <div class="detail-section">
-            <div class="detail-section-title">
-              装柜确认信息
-              <span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ fontSize: '16px' }}>
+              装柜确认办理区
+              <span style={{ marginLeft: '12px' }}>
                 {booking.loading_confirmation.confirmed ? (
                   <span class="tag tag-green">已确认</span>
                 ) : (
                   <span class="tag tag-gray">待确认</span>
                 )}
               </span>
+            </h3>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {canEditLoading && (
+                <button class="btn btn-primary btn-sm" onClick$={handleLoadingSave} disabled={state.loadingSaving}>
+                  {state.loadingSaving ? '保存中...' : '保存信息'}
+                </button>
+              )}
+              {canConfirmLoading && !booking.loading_confirmation.confirmed && (
+                <button class="btn btn-success btn-sm" onClick$={handleLoadingConfirm} disabled={state.loadingConfirming}>
+                  {state.loadingConfirming ? '确认中...' : '确认装柜'}
+                </button>
+              )}
             </div>
-            <div class="detail-grid">
-              <div class="detail-item">
-                <span class="detail-label">装柜日期：</span>
-                <span class="detail-value">{formatDate(booking.loading_confirmation.loading_date) || '-'}</span>
+          </div>
+
+          <div class="detail-section">
+            <div class="detail-section-title">装柜基本信息</div>
+            <div class="form-grid">
+              <div class="form-item">
+                <label class="form-label">装柜日期</label>
+                <input
+                  type="date"
+                  class="form-input"
+                  value={loadingForm.loading_date || ''}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.loading_date = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">装柜地址：</span>
-                <span class="detail-value">{booking.loading_confirmation.loading_address || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">装柜地址</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={loadingForm.loading_address}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.loading_address = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">柜号：</span>
-                <span class="detail-value">{booking.loading_confirmation.container_no || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">柜号</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={loadingForm.container_no}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.container_no = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">封条号：</span>
-                <span class="detail-value">{booking.loading_confirmation.seal_no || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">封条号</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={loadingForm.seal_no}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.seal_no = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">司机姓名：</span>
-                <span class="detail-value">{booking.loading_confirmation.driver_name || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">司机姓名</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={loadingForm.driver_name}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.driver_name = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">司机电话：</span>
-                <span class="detail-value">{booking.loading_confirmation.driver_phone || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">司机电话</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={loadingForm.driver_phone}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.driver_phone = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">车牌号：</span>
-                <span class="detail-value">{booking.loading_confirmation.truck_plate || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">车牌号</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={loadingForm.truck_plate}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.truck_plate = (e.target as HTMLInputElement).value)}
+                />
               </div>
             </div>
           </div>
 
           <div class="detail-section">
             <div class="detail-section-title">实际货物信息</div>
-            <div class="detail-grid">
-              <div class="detail-item">
-                <span class="detail-label">实际件数：</span>
-                <span class="detail-value">{booking.loading_confirmation.actual_qty}</span>
+            <div class="form-grid">
+              <div class="form-item">
+                <label class="form-label">实际件数</label>
+                <input
+                  type="number"
+                  class="form-input"
+                  value={loadingForm.actual_qty}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.actual_qty = Number((e.target as HTMLInputElement).value))}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">实际重量：</span>
-                <span class="detail-value">{booking.loading_confirmation.actual_weight} kg</span>
+              <div class="form-item">
+                <label class="form-label">实际重量 (kg)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  class="form-input"
+                  value={loadingForm.actual_weight}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.actual_weight = Number((e.target as HTMLInputElement).value))}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">实际体积：</span>
-                <span class="detail-value">{booking.loading_confirmation.actual_volume} CBM</span>
+              <div class="form-item">
+                <label class="form-label">实际体积 (CBM)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  class="form-input"
+                  value={loadingForm.actual_volume}
+                  disabled={!canEditLoading}
+                  onInput$={(e) => (loadingForm.actual_volume = Number((e.target as HTMLInputElement).value))}
+                />
               </div>
             </div>
           </div>
 
           <div class="detail-section">
             <div class="detail-section-title">单据状态</div>
-            <div class="detail-grid">
-              <div class="detail-item">
-                <span class="detail-label">装箱单：</span>
-                <span class="detail-value">
-                  {booking.loading_confirmation.packing_list_attached ? (
-                    <span class="tag tag-green">已附</span>
-                  ) : (
-                    <span class="tag tag-red">未附</span>
-                  )}
-                </span>
+            <div class="form-grid">
+              <div class="form-item">
+                <label class="form-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={loadingForm.packing_list_attached}
+                    disabled={!canEditLoading}
+                    onChange$={(e) => (loadingForm.packing_list_attached = (e.target as HTMLInputElement).checked)}
+                  />
+                  装箱单已附
+                </label>
               </div>
-              <div class="detail-item">
-                <span class="detail-label">商业发票：</span>
-                <span class="detail-value">
-                  {booking.loading_confirmation.commercial_invoice_attached ? (
-                    <span class="tag tag-green">已附</span>
-                  ) : (
-                    <span class="tag tag-red">未附</span>
-                  )}
-                </span>
+              <div class="form-item">
+                <label class="form-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={loadingForm.commercial_invoice_attached}
+                    disabled={!canEditLoading}
+                    onChange$={(e) => (loadingForm.commercial_invoice_attached = (e.target as HTMLInputElement).checked)}
+                  />
+                  商业发票已附
+                </label>
               </div>
             </div>
           </div>
@@ -422,33 +649,88 @@ export default component$(() => {
 
       {state.activeSection === 'registration' && booking.registration && (
         <div class="card">
-          <div class="detail-section">
-            <div class="detail-section-title">
-              订舱登记信息
-              <span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 style={{ fontSize: '16px' }}>
+              订舱登记办理区
+              <span style={{ marginLeft: '12px' }}>
                 {booking.registration.registered ? (
                   <span class="tag tag-green">已登记</span>
                 ) : (
                   <span class="tag tag-gray">待登记</span>
                 )}
               </span>
+            </h3>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {canEditReg && (
+                <button class="btn btn-primary btn-sm" onClick$={handleRegSave} disabled={state.regSaving}>
+                  {state.regSaving ? '保存中...' : '保存信息'}
+                </button>
+              )}
+              {canRegister && !booking.registration.registered && (
+                <button class="btn btn-success btn-sm" onClick$={handleRegRegister} disabled={state.regProcessing}>
+                  {state.regProcessing ? '办理中...' : '办理登记'}
+                </button>
+              )}
             </div>
-            <div class="detail-grid">
-              <div class="detail-item">
-                <span class="detail-label">SO号：</span>
-                <span class="detail-value">{booking.registration.so_no || '-'}</span>
+          </div>
+
+          <div class="detail-section">
+            <div class="detail-section-title">订舱登记信息</div>
+            <div class="form-grid">
+              <div class="form-item">
+                <label class="form-label">SO号</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={regForm.so_no}
+                  disabled={!canEditReg}
+                  onInput$={(e) => (regForm.so_no = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">承运人：</span>
-                <span class="detail-value">{booking.registration.carrier || '-'}</span>
+              <div class="form-item">
+                <label class="form-label">承运人</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  value={regForm.carrier}
+                  disabled={!canEditReg}
+                  onInput$={(e) => (regForm.carrier = (e.target as HTMLInputElement).value)}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">订舱费：</span>
-                <span class="detail-value">{booking.registration.booking_fee} {booking.registration.currency}</span>
+              <div class="form-item">
+                <label class="form-label">订舱费</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  class="form-input"
+                  value={regForm.booking_fee}
+                  disabled={!canEditReg}
+                  onInput$={(e) => (regForm.booking_fee = Number((e.target as HTMLInputElement).value))}
+                />
               </div>
-              <div class="detail-item">
-                <span class="detail-label">海运费：</span>
-                <span class="detail-value">{booking.registration.ocean_freight} {booking.registration.currency}</span>
+              <div class="form-item">
+                <label class="form-label">海运费</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  class="form-input"
+                  value={regForm.ocean_freight}
+                  disabled={!canEditReg}
+                  onInput$={(e) => (regForm.ocean_freight = Number((e.target as HTMLInputElement).value))}
+                />
+              </div>
+              <div class="form-item">
+                <label class="form-label">币种</label>
+                <select
+                  class="form-input"
+                  value={regForm.currency}
+                  disabled={!canEditReg}
+                  onChange$={(e) => (regForm.currency = (e.target as HTMLSelectElement).value)}
+                >
+                  <option value="USD">USD</option>
+                  <option value="CNY">CNY</option>
+                  <option value="EUR">EUR</option>
+                </select>
               </div>
             </div>
           </div>

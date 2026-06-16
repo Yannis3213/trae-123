@@ -55,6 +55,9 @@ class LoadingConfirmationOut(BaseModel):
     confirmed: bool = False
     confirmed_by: Optional[str] = None
     confirmed_at: Optional[datetime] = None
+    opinion: str = ''
+    evidence: str = ''
+    remark: str = ''
 
     class Config:
         from_attributes = True
@@ -85,6 +88,9 @@ class BookingRegistrationOut(BaseModel):
     registered: bool = False
     registered_by: Optional[str] = None
     registered_at: Optional[datetime] = None
+    opinion: str = ''
+    evidence: str = ''
+    remark: str = ''
 
     class Config:
         from_attributes = True
@@ -152,6 +158,7 @@ class BookingApplicationOut(BaseModel):
 
     loading_confirmation: Optional[LoadingConfirmationOut] = None
     registration: Optional[BookingRegistrationOut] = None
+    allowed_actions: List[str] = []
 
     class Config:
         from_attributes = True
@@ -208,10 +215,28 @@ class HandleIn(BaseModel):
     evidence: str = ''
 
 
+class LoadingConfirmIn(BaseModel):
+    opinion: str = ''
+    remark: str = ''
+    evidence: str = ''
+
+
+class RegistrationIn(BaseModel):
+    so_no: str = ''
+    carrier: str = ''
+    booking_fee: float = 0
+    ocean_freight: float = 0
+    currency: str = 'USD'
+    opinion: str = ''
+    remark: str = ''
+    evidence: str = ''
+
+
 class BatchImportItemOut(BaseModel):
     id: int
     booking_no: str
     row_index: int
+    raw_data: dict = {}
     result_type: str
     result_type_display: str = ''
     failure_reason: str = ''
