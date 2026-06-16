@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
-from typing import List
-from datetime import datetime
+from typing import List, Optional
+from datetime import datetime, timedelta
+import uuid
 
 from .. import database
 from ..auth import (
@@ -17,8 +18,9 @@ router = APIRouter()
 
 @router.get("", response_model=List[RegistrationResponse])
 async def list_registrations(
-    event_id: int = None,
-    status: str = None,
+    event_id: Optional[int] = None,
+    status: Optional[str] = None,
+    include_form: Optional[bool] = False,
     current_user=Depends(get_current_user),
 ):
     sql = "SELECT * FROM registrations WHERE 1=1"
@@ -31,12 +33,28 @@ async def list_registrations(
         params.append(status)
     sql += " ORDER BY created_at DESC"
     registrations = database.query_all(sql, tuple(params))
+
+    if include_form:
+        for reg in registrations:
+            form = database.query_one(
+                "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at FROM reader_activity_forms WHERE registration_id = ?",
+                (reg["id"],),
+            )
+            if form:
+                reg["activity_form"] = {
+                    **dict(form),
+                    "has_discrepancy": bool(form["has_discrepancy"]),
+                }
+            else:
+                reg["activity_form"] = None
+
     return registrations
 
 
 @router.get("/{reg_id}", response_model=RegistrationResponse)
 async def get_registration(
     reg_id: int,
+    include_form: Optional[bool] = False,
     current_user=Depends(get_current_user),
 ):
     reg = database.query_one(
@@ -45,6 +63,20 @@ async def get_registration(
     )
     if not reg:
         raise HTTPException(status_code=404, detail="报名记录不存在")
+
+    if include_form:
+        form = database.query_one(
+            "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at FROM reader_activity_forms WHERE registration_id = ?",
+            (reg_id,),
+        )
+        if form:
+            reg["activity_form"] = {
+                **dict(form),
+                "has_discrepancy": bool(form["has_discrepancy"]),
+            }
+        else:
+            reg["activity_form"] = None
+
     return reg
 
 
@@ -76,9 +108,21 @@ async def create_registration(
         ),
     )
 
-    _sync_form_status_from_registration(reg_id, reg.event_id, "registered")
+    form_id = _sync_form_status_from_registration(
+        reg_id, reg.event_id, "registered", current_user
+    )
 
     new_reg = database.query_one("SELECT * FROM registrations WHERE id = ?", (reg_id,))
+    if form_id:
+        form = database.query_one(
+            "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline FROM reader_activity_forms WHERE id = ?",
+            (form_id,),
+        )
+        if form:
+            new_reg["activity_form"] = {
+                **dict(form),
+                "has_discrepancy": bool(form["has_discrepancy"]),
+            }
     return new_reg
 
 
@@ -95,36 +139,106 @@ async def queue_registration(
         "UPDATE registrations SET status = 'queued' WHERE id = ?",
         (reg_id,),
     )
-    _sync_form_status_from_registration(reg_id, reg["event_id"], "queued")
+    form_id = _sync_form_status_from_registration(
+        reg_id, reg["event_id"], "queued", current_user
+    )
 
-    return {"message": "已加入队列", "status": "queued"}
+    result = {"message": "已加入队列", "status": "queued"}
+    if form_id:
+        form = database.query_one(
+            "SELECT id, form_no, form_status FROM reader_activity_forms WHERE id = ?",
+            (form_id,),
+        )
+        result["activity_form"] = dict(form) if form else None
+
+    return result
 
 
-def _sync_form_status_from_registration(reg_id: int, event_id: int, status: str):
+def _sync_form_status_from_registration(
+    reg_id: int,
+    event_id: int,
+    status: str,
+    current_user,
+):
     form = database.query_one(
         "SELECT * FROM reader_activity_forms WHERE registration_id = ?",
         (reg_id,),
     )
+
+    reg = database.query_one("SELECT * FROM registrations WHERE id = ?", (reg_id,))
+    event = database.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
+
+    if not reg:
+        return None
+
+    deadline = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")
+
     if not form:
-        reg = database.query_one("SELECT * FROM registrations WHERE id = ?", (reg_id,))
-        event = database.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
-        import uuid
         form_no = f"RAF{datetime.now().strftime('%Y%m%d')}{uuid.uuid4().hex[:4].upper()}"
-        database.execute(
+        form_id = database.execute(
             """INSERT INTO reader_activity_forms
                (form_no, registration_id, event_id, reader_name, reader_card_no, reader_phone,
-                activity_title, activity_date, form_status, source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                activity_title, activity_date, form_status, source, deadline, created_by, current_handler, version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, 1)""",
             (
                 form_no,
                 reg_id,
                 event_id,
                 reg["reader_name"],
                 reg["reader_card_no"],
-                reg["reader_phone"],
+                reg.get("reader_phone"),
                 event["title"] if event else None,
                 event["event_date"] if event else None,
-                "draft",
                 "online",
+                deadline,
+                current_user["id"] if current_user else None,
+                current_user["id"] if current_user else None,
             ),
         )
+
+        from .activity_forms import _record_action, _record_audit_note
+
+        operator_id = current_user["id"] if current_user else None
+        operator_name = current_user["real_name"] if current_user else "系统"
+
+        _record_action(
+            form_id=form_id,
+            action="register",
+            operator_id=operator_id,
+            operator_name=operator_name,
+            remark=f"活动报名自动创建读者活动单，报名状态：{status}",
+            from_status=None,
+            to_status="draft",
+        )
+
+        _record_audit_note(
+            form_id=form_id,
+            note_type="review",
+            content=f"来自活动报名的读者活动单，活动：{event['title'] if event else '未知'}，报名时间：{reg['registered_at']}",
+            operator_id=operator_id,
+            operator_name=operator_name,
+        )
+
+        return form_id
+    else:
+        database.execute(
+            "UPDATE reader_activity_forms SET updated_at = datetime('now'), version = version + 1 WHERE id = ?",
+            (form["id"],),
+        )
+
+        from .activity_forms import _record_action
+
+        operator_id = current_user["id"] if current_user else None
+        operator_name = current_user["real_name"] if current_user else "系统"
+
+        _record_action(
+            form_id=form["id"],
+            action="register_update",
+            operator_id=operator_id,
+            operator_name=operator_name,
+            remark=f"报名状态变更为：{status}",
+            from_status=form["form_status"],
+            to_status=form["form_status"],
+        )
+
+        return form["id"]

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { apiRequest } from '../utils/api';
-import type { User } from '../types';
+import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { apiRequest, createCheckin, getRegistrations } from '../utils/api';
+import type { User, ActivityForm } from '../types';
 import { STATUS_LABELS, STATUS_COLORS } from '../types';
 
 interface CheckinRecord {
@@ -13,30 +13,46 @@ interface CheckinRecord {
   reader_name: string;
   reader_card_no: string;
   event_title: string;
+  reg_id: number;
+  reg_status: string;
+  activity_form?: ActivityForm;
 }
 
 interface Props {
   user: User;
+  onCheckinComplete?: () => void;
 }
 
-export default function CheckinPanel({ user }: Props) {
+export interface CheckinPanelRef {
+  refresh: () => void;
+}
+
+const CheckinPanel = forwardRef<CheckinPanelRef, Props>(({ user, onCheckinComplete }, ref) => {
   const [checkins, setCheckins] = useState<CheckinRecord[]>([]);
+  const [registrations, setRegistrations] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
-  const [regId, setRegId] = useState('');
+  const [selectedRegId, setSelectedRegId] = useState('');
 
   const canCheckin = user.role === 'registrar';
 
+  useImperativeHandle(ref, () => ({
+    refresh: () => {
+      loadCheckins();
+    },
+  }));
+
   useEffect(() => {
     loadCheckins();
+    loadAllRegistrations();
   }, []);
 
   const loadCheckins = async () => {
     setLoading(true);
     try {
-      const data = await apiRequest<CheckinRecord[]>('/checkins');
+      const data = await apiRequest<CheckinRecord[]>('/checkins?include_form=true');
       setCheckins(data);
     } catch (err: any) {
       setError(err.message);
@@ -45,23 +61,34 @@ export default function CheckinPanel({ user }: Props) {
     }
   };
 
+  const loadAllRegistrations = async () => {
+    try {
+      const data = await getRegistrations(undefined, false);
+      setRegistrations(data as any[]);
+    } catch (err: any) {
+      console.error('加载报名记录失败:', err);
+    }
+  };
+
   const handleCheckin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedRegId) {
+      setError('请选择报名记录');
+      return;
+    }
+
     setError('');
     setLoading(true);
 
     try {
-      await apiRequest('/checkins', {
-        method: 'POST',
-        body: JSON.stringify({
-          registration_id: parseInt(regId),
-          checkin_method: 'manual',
-        }),
-      });
-      setSuccess('签到成功！');
-      setRegId('');
+      const result = await createCheckin(parseInt(selectedRegId), 'manual');
+      setSuccess('签到成功！读者活动单状态已同步更新');
+      setSelectedRegId('');
       setShowModal(false);
       loadCheckins();
+      if (onCheckinComplete) {
+        onCheckinComplete();
+      }
       setTimeout(() => setSuccess(''), 3000);
     } catch (err: any) {
       setError(err.message);
@@ -69,6 +96,16 @@ export default function CheckinPanel({ user }: Props) {
       setLoading(false);
     }
   };
+
+  const formatDate = (dateStr: string) => {
+    try {
+      return new Date(dateStr).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return dateStr;
+    }
+  };
+
+  const availableRegistrations = registrations.filter(r => r.status === 'registered' && !checkins.some(c => c.registration_id === r.id));
 
   return (
     <div>
@@ -98,12 +135,13 @@ export default function CheckinPanel({ user }: Props) {
                 <th>读者证号</th>
                 <th>活动名称</th>
                 <th>签到方式</th>
+                <th>活动单状态</th>
               </tr>
             </thead>
             <tbody>
               {checkins.map((checkin) => (
                 <tr key={checkin.id}>
-                  <td style={{ fontSize: '13px' }}>{checkin.checkin_time}</td>
+                  <td style={{ fontSize: '13px' }}>{formatDate(checkin.checkin_time)}</td>
                   <td>{checkin.reader_name}</td>
                   <td>{checkin.reader_card_no}</td>
                   <td>{checkin.event_title}</td>
@@ -111,6 +149,26 @@ export default function CheckinPanel({ user }: Props) {
                     <span className="tag">
                       {checkin.checkin_method === 'manual' ? '手动签到' : checkin.checkin_method}
                     </span>
+                  </td>
+                  <td>
+                    {checkin.activity_form ? (
+                      <div>
+                        <span
+                          className="status-badge"
+                          style={{ backgroundColor: STATUS_COLORS[checkin.activity_form.form_status] || '#6b7280' }}
+                        >
+                          {STATUS_LABELS[checkin.activity_form.form_status] || checkin.activity_form.form_status}
+                        </span>
+                        {checkin.activity_form.has_discrepancy && (
+                          <span className="tag tag-danger" style={{ marginLeft: '4px' }}>有差异</span>
+                        )}
+                        <div style={{ fontSize: '11px', color: '#9ca3af', marginTop: '2px', fontFamily: 'monospace' }}>
+                          {checkin.activity_form.form_no}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="tag tag-warning">待生成</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -129,14 +187,28 @@ export default function CheckinPanel({ user }: Props) {
 
             <form onSubmit={handleCheckin}>
               <div className="form-group">
-                <label>报名记录ID *</label>
-                <input
-                  type="number"
-                  value={regId}
-                  onChange={(e) => setRegId(e.target.value)}
-                  placeholder="请输入报名记录ID"
+                <label>选择报名记录 *</label>
+                <select
+                  value={selectedRegId}
+                  onChange={(e) => setSelectedRegId(e.target.value)}
                   required
-                />
+                >
+                  <option value="">-- 请选择报名记录 --</option>
+                  {availableRegistrations.map((reg) => (
+                    <option key={reg.id} value={reg.id}>
+                      {reg.reader_name} ({reg.reader_card_no})
+                    </option>
+                  ))}
+                </select>
+                {availableRegistrations.length === 0 && (
+                  <div style={{ fontSize: '12px', color: '#ef4444', marginTop: '8px' }}>
+                    暂无可签到的报名记录
+                  </div>
+                )}
+              </div>
+
+              <div style={{ padding: '12px', background: '#d1fae5', borderRadius: '6px', marginBottom: '16px', fontSize: '13px' }}>
+                ✅ 签到完成后将自动更新关联的读者活动单，记录签到证据
               </div>
 
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
@@ -147,7 +219,7 @@ export default function CheckinPanel({ user }: Props) {
                 >
                   取消
                 </button>
-                <button type="submit" className="btn btn-success" disabled={loading}>
+                <button type="submit" className="btn btn-success" disabled={loading || availableRegistrations.length === 0}>
                   {loading ? '处理中...' : '确认签到'}
                 </button>
               </div>
@@ -157,4 +229,8 @@ export default function CheckinPanel({ user }: Props) {
       )}
     </div>
   );
-}
+});
+
+CheckinPanel.displayName = 'CheckinPanel';
+
+export default CheckinPanel;

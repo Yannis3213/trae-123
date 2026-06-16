@@ -1,15 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { apiRequest } from '../utils/api';
-import type { Event, Registration, User } from '../types';
+import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { apiRequest, createRegistration } from '../utils/api';
+import type { Event, Registration, User, ActivityForm } from '../types';
 import { STATUS_LABELS, STATUS_COLORS } from '../types';
 
 interface Props {
   user: User;
+  onActivityFormCreated?: () => void;
 }
 
-export default function EventRegistrationPanel({ user }: Props) {
+export interface EventRegistrationPanelRef {
+  refresh: () => void;
+}
+
+const EventRegistrationPanel = forwardRef<EventRegistrationPanelRef, Props>(({ user, onActivityFormCreated }, ref) => {
   const [events, setEvents] = useState<Event[]>([]);
-  const [registrations, setRegistrations] = useState<Registration[]>([]);
+  const [registrations, setRegistrations] = useState<(Registration & { activity_form?: ActivityForm })[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -22,6 +27,15 @@ export default function EventRegistrationPanel({ user }: Props) {
   });
 
   const canRegister = user.role === 'registrar';
+
+  useImperativeHandle(ref, () => ({
+    refresh: () => {
+      loadEvents();
+      if (selectedEvent) {
+        loadRegistrations(selectedEvent);
+      }
+    },
+  }));
 
   useEffect(() => {
     loadEvents();
@@ -50,7 +64,7 @@ export default function EventRegistrationPanel({ user }: Props) {
   const loadRegistrations = async (eventId: number) => {
     setLoading(true);
     try {
-      const data = await apiRequest<Registration[]>(`/registrations?event_id=${eventId}`);
+      const data = await apiRequest<any[]>(`/registrations?event_id=${eventId}&include_form=true`);
       setRegistrations(data);
     } catch (err: any) {
       setError(err.message);
@@ -70,22 +84,30 @@ export default function EventRegistrationPanel({ user }: Props) {
     setLoading(true);
 
     try {
-      await apiRequest('/registrations', {
-        method: 'POST',
-        body: JSON.stringify({
-          event_id: selectedEvent,
-          ...formData,
-        }),
+      const result = await createRegistration({
+        event_id: selectedEvent,
+        ...formData,
       });
       setSuccess('报名成功！读者活动单已自动创建');
       setFormData({ reader_name: '', reader_card_no: '', reader_phone: '' });
       setShowModal(false);
       loadRegistrations(selectedEvent);
+      if (onActivityFormCreated) {
+        onActivityFormCreated();
+      }
       setTimeout(() => setSuccess(''), 3000);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const formatDate = (dateStr: string) => {
+    try {
+      return new Date(dateStr).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return dateStr;
     }
   };
 
@@ -162,7 +184,8 @@ export default function EventRegistrationPanel({ user }: Props) {
                   <th>读者姓名</th>
                   <th>读者证号</th>
                   <th>联系电话</th>
-                  <th>状态</th>
+                  <th>报名状态</th>
+                  <th>活动单状态</th>
                   <th>报名时间</th>
                 </tr>
               </thead>
@@ -180,8 +203,28 @@ export default function EventRegistrationPanel({ user }: Props) {
                         {STATUS_LABELS[reg.status] || reg.status}
                       </span>
                     </td>
+                    <td>
+                      {reg.activity_form ? (
+                        <div>
+                          <span
+                            className="status-badge"
+                            style={{ backgroundColor: STATUS_COLORS[reg.activity_form.form_status] || '#6b7280' }}
+                          >
+                            {STATUS_LABELS[reg.activity_form.form_status] || reg.activity_form.form_status}
+                          </span>
+                          {reg.activity_form.has_discrepancy && (
+                            <span className="tag tag-danger" style={{ marginLeft: '4px' }}>有差异</span>
+                          )}
+                          <div style={{ fontSize: '11px', color: '#9ca3af', marginTop: '2px', fontFamily: 'monospace' }}>
+                            {reg.activity_form.form_no}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="tag tag-warning">待生成</span>
+                      )}
+                    </td>
                     <td style={{ fontSize: '12px', color: '#6b7280' }}>
-                      {reg.registered_at || reg.queued_at}
+                      {reg.registered_at ? formatDate(reg.registered_at) : '-'}
                     </td>
                   </tr>
                 ))}
@@ -230,6 +273,10 @@ export default function EventRegistrationPanel({ user }: Props) {
                 />
               </div>
 
+              <div style={{ padding: '12px', background: '#fef3c7', borderRadius: '6px', marginBottom: '16px', fontSize: '13px' }}>
+                💡 报名成功后将自动创建读者活动单，进入「草稿」状态
+              </div>
+
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
@@ -248,4 +295,8 @@ export default function EventRegistrationPanel({ user }: Props) {
       )}
     </div>
   );
-}
+});
+
+EventRegistrationPanel.displayName = 'EventRegistrationPanel';
+
+export default EventRegistrationPanel;

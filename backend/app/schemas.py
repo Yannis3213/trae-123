@@ -56,8 +56,9 @@ class RegistrationResponse(BaseModel):
     reader_card_no: str
     reader_phone: Optional[str] = None
     status: str
-    queued_at: str
+    queued_at: Optional[str] = None
     registered_at: Optional[str] = None
+    activity_form: Optional[dict] = None
 
 
 class CheckinCreate(BaseModel):
@@ -68,6 +69,7 @@ class CheckinCreate(BaseModel):
 class ActivityFormCreate(BaseModel):
     registration_id: Optional[int] = None
     event_id: Optional[int] = None
+    import_batch_id: Optional[int] = None
     reader_name: str
     reader_card_no: str
     reader_phone: Optional[str] = None

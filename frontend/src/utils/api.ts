@@ -96,3 +96,66 @@ export async function login(username: string, password: string): Promise<TokenRe
   setAuth(data.access_token, data.user);
   return data;
 }
+
+export interface ActivityFormCreateData {
+  reader_name: string;
+  reader_card_no: string;
+  reader_phone?: string;
+  activity_title: string;
+  activity_date?: string;
+  registration_id?: number;
+  event_id?: number;
+  source?: string;
+}
+
+export async function createActivityForm(data: ActivityFormCreateData) {
+  return apiRequest('/activity-forms', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateActivityForm(formId: number, data: Partial<ActivityFormCreateData> & { remark?: string }) {
+  return apiRequest(`/activity-forms/${formId}`, {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateFormStatus(formId: number, target_status: string, remark?: string, reason_type?: string, reason_description?: string) {
+  return apiRequest(`/activity-forms/${formId}/status`, {
+    method: 'POST',
+    body: JSON.stringify({ target_status, remark, reason_type, reason_description }),
+  });
+}
+
+export async function getEvents() {
+  return apiRequest('/events');
+}
+
+export async function getRegistrations(eventId?: number, includeForm = true) {
+  const params = new URLSearchParams();
+  if (eventId) params.append('event_id', String(eventId));
+  if (includeForm) params.append('include_form', 'true');
+  return apiRequest(`/registrations?${params.toString()}`);
+}
+
+export async function createRegistration(data: { event_id: number; reader_name: string; reader_card_no: string; reader_phone?: string }) {
+  return apiRequest('/registrations', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getCheckins(includeForm = true) {
+  const params = new URLSearchParams();
+  if (includeForm) params.append('include_form', 'true');
+  return apiRequest(`/checkins?${params.toString()}`);
+}
+
+export async function createCheckin(registration_id: number, checkin_method: string = 'manual') {
+  return apiRequest('/checkins', {
+    method: 'POST',
+    body: JSON.stringify({ registration_id, checkin_method }),
+  });
+}

@@ -1,15 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import { apiRequest } from '../utils/api';
 import type { ActivityForm, User, FormDetail } from '../types';
 import { STATUS_LABELS, STATUS_COLORS, ERROR_TYPE_LABELS } from '../types';
 import FormDetailView from './FormDetailView';
 import BatchImportModal from './BatchImportModal';
+import CreateFormModal from './CreateFormModal';
 
 interface Props {
   user: User;
 }
 
-export default function ActivityFormsPanel({ user }: Props) {
+export interface ActivityFormsPanelRef {
+  refresh: () => void;
+}
+
+const ActivityFormsPanel = forwardRef<ActivityFormsPanelRef, Props>(({ user }, ref) => {
   const [forms, setForms] = useState<ActivityForm[]>([]);
   const [selectedForm, setSelectedForm] = useState<FormDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -17,10 +22,17 @@ export default function ActivityFormsPanel({ user }: Props) {
   const [statusFilter, setStatusFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [showBatchModal, setShowBatchModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
 
   const canCreate = user.role === 'registrar';
   const canBatchImport = user.role === 'registrar';
+
+  useImperativeHandle(ref, () => ({
+    refresh: () => {
+      loadForms();
+    },
+  }));
 
   useEffect(() => {
     loadForms();
@@ -57,6 +69,14 @@ export default function ActivityFormsPanel({ user }: Props) {
   const handleBatchComplete = () => {
     loadForms();
     setShowBatchModal(false);
+  };
+
+  const handleCreateSuccess = (form: ActivityForm) => {
+    loadForms();
+    setShowCreateModal(false);
+    setTimeout(() => {
+      loadFormDetail(form.id);
+    }, 100);
   };
 
   const getStats = () => {
@@ -96,7 +116,9 @@ export default function ActivityFormsPanel({ user }: Props) {
             </button>
           )}
           {canCreate && (
-            <button className="btn btn-primary">+ 新建活动单</button>
+            <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
+              + 新建活动单
+            </button>
           )}
         </div>
       </div>
@@ -151,6 +173,7 @@ export default function ActivityFormsPanel({ user }: Props) {
               <option value="">全部来源</option>
               <option value="online">线上登记</option>
               <option value="import">批量导入</option>
+              <option value="offline">线下登记</option>
             </select>
           </div>
         </div>
@@ -182,7 +205,7 @@ export default function ActivityFormsPanel({ user }: Props) {
                   <td style={{ fontSize: '13px' }}>{form.activity_title || '-'}</td>
                   <td>
                     <span className={form.source === 'import' ? 'tag tag-warning' : 'tag'}>
-                      {form.source === 'import' ? '批量导入' : '线上登记'}
+                      {form.source === 'import' ? '批量导入' : form.source === 'offline' ? '线下登记' : '线上登记'}
                     </span>
                   </td>
                   <td>
@@ -220,6 +243,18 @@ export default function ActivityFormsPanel({ user }: Props) {
           onComplete={handleBatchComplete}
         />
       )}
+
+      {showCreateModal && (
+        <CreateFormModal
+          isOpen={showCreateModal}
+          onClose={() => setShowCreateModal(false)}
+          onSuccess={handleCreateSuccess}
+        />
+      )}
     </div>
   );
-}
+});
+
+ActivityFormsPanel.displayName = 'ActivityFormsPanel';
+
+export default ActivityFormsPanel;

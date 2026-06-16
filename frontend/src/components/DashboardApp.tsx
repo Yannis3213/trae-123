@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getUser, clearAuth, apiRequest } from '../utils/api';
 import type { User } from '../types';
 import { ROLE_LABELS } from '../types';
-import EventRegistrationPanel from './EventRegistrationPanel';
-import CheckinPanel from './CheckinPanel';
-import ActivityFormsPanel from './ActivityFormsPanel';
+import EventRegistrationPanel, { type EventRegistrationPanelRef } from './EventRegistrationPanel';
+import CheckinPanel, { type CheckinPanelRef } from './CheckinPanel';
+import ActivityFormsPanel, { type ActivityFormsPanelRef } from './ActivityFormsPanel';
 
 type TabType = 'registrations' | 'checkins' | 'forms';
 
@@ -12,6 +12,11 @@ export default function DashboardApp() {
   const [user, setUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<TabType>('forms');
   const [loading, setLoading] = useState(true);
+  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+
+  const registrationRef = useRef<EventRegistrationPanelRef>(null);
+  const checkinRef = useRef<CheckinPanelRef>(null);
+  const formsRef = useRef<ActivityFormsPanelRef>(null);
 
   useEffect(() => {
     const currentUser = getUser();
@@ -23,10 +28,32 @@ export default function DashboardApp() {
     setLoading(false);
   }, []);
 
+  const refreshAllPanels = useCallback(() => {
+    registrationRef.current?.refresh();
+    checkinRef.current?.refresh();
+    formsRef.current?.refresh();
+    setLastRefresh(new Date());
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      refreshAllPanels();
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [refreshAllPanels]);
+
   const handleLogout = () => {
     clearAuth();
     window.location.href = '/';
   };
+
+  const handleActivityFormCreated = useCallback(() => {
+    refreshAllPanels();
+  }, [refreshAllPanels]);
+
+  const handleCheckinComplete = useCallback(() => {
+    refreshAllPanels();
+  }, [refreshAllPanels]);
 
   if (loading) {
     return <div className="loading">加载中...</div>;
@@ -35,6 +62,10 @@ export default function DashboardApp() {
   if (!user) {
     return null;
   }
+
+  const formatLastRefresh = () => {
+    return lastRefresh.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
@@ -46,6 +77,30 @@ export default function DashboardApp() {
           </h1>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <div style={{
+            color: '#93c5fd',
+            fontSize: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}>
+            <span style={{ width: '8px', height: '8px', background: '#10b981', borderRadius: '50%' }}></span>
+            最后同步：{formatLastRefresh()}
+          </div>
+          <button
+            onClick={refreshAllPanels}
+            style={{
+              padding: '6px 12px',
+              background: 'rgba(255,255,255,0.2)',
+              color: 'white',
+              border: '1px solid rgba(255,255,255,0.3)',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              fontSize: '12px',
+            }}
+          >
+            🔄 同步数据
+          </button>
           <div style={{ textAlign: 'right' }}>
             <div style={{ color: 'white', fontWeight: 500 }}>{user.real_name}</div>
             <div style={{ color: '#93c5fd', fontSize: '12px' }}>{ROLE_LABELS[user.role] || user.role}</div>
@@ -92,9 +147,26 @@ export default function DashboardApp() {
       </nav>
 
       <main style={{ flex: 1, padding: '20px' }}>
-        {activeTab === 'registrations' && <EventRegistrationPanel user={user} />}
-        {activeTab === 'checkins' && <CheckinPanel user={user} />}
-        {activeTab === 'forms' && <ActivityFormsPanel user={user} />}
+        {activeTab === 'registrations' && (
+          <EventRegistrationPanel
+            ref={registrationRef}
+            user={user}
+            onActivityFormCreated={handleActivityFormCreated}
+          />
+        )}
+        {activeTab === 'checkins' && (
+          <CheckinPanel
+            ref={checkinRef}
+            user={user}
+            onCheckinComplete={handleCheckinComplete}
+          />
+        )}
+        {activeTab === 'forms' && (
+          <ActivityFormsPanel
+            ref={formsRef}
+            user={user}
+          />
+        )}
       </main>
 
       <footer style={{
@@ -104,7 +176,7 @@ export default function DashboardApp() {
         fontSize: '12px',
         borderTop: '1px solid #e5e7eb',
       }}>
-        图书馆读者活动单管理系统 · 办理时限追踪
+        图书馆读者活动单管理系统 · 办理时限追踪 · 每30秒自动同步
       </footer>
     </div>
   );

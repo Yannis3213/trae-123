@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 
 from .. import database
@@ -16,12 +16,14 @@ router = APIRouter()
 
 @router.get("")
 async def list_checkins(
-    event_id: int = None,
-    registration_id: int = None,
+    event_id: Optional[int] = None,
+    registration_id: Optional[int] = None,
+    include_form: Optional[bool] = False,
     current_user=Depends(get_current_user),
 ):
     sql = """
-        SELECT c.*, r.reader_name, r.reader_card_no, e.title as event_title
+        SELECT c.*, r.reader_name, r.reader_card_no, e.title as event_title,
+               r.id as reg_id, r.status as reg_status
         FROM checkins c
         LEFT JOIN registrations r ON c.registration_id = r.id
         LEFT JOIN events e ON c.event_id = e.id
@@ -36,6 +38,22 @@ async def list_checkins(
         params.append(registration_id)
     sql += " ORDER BY c.checkin_time DESC"
     checkins = database.query_all(sql, tuple(params))
+
+    if include_form:
+        for c in checkins:
+            if c.get("reg_id"):
+                form = database.query_one(
+                    "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at FROM reader_activity_forms WHERE registration_id = ?",
+                    (c["reg_id"],),
+                )
+                if form:
+                    c["activity_form"] = {
+                        **dict(form),
+                        "has_discrepancy": bool(form["has_discrepancy"]),
+                    }
+                else:
+                    c["activity_form"] = None
+
     return checkins
 
 
@@ -69,28 +87,97 @@ async def create_checkin(
         ),
     )
 
-    _sync_form_after_checkin(reg["id"])
+    database.execute(
+        "UPDATE registrations SET status = 'checked_in' WHERE id = ?",
+        (checkin.registration_id,),
+    )
 
-    return {
+    form_info = _sync_form_after_checkin(reg["id"], current_user)
+
+    result = {
         "id": checkin_id,
         "message": "签到成功",
+        "registration_status": "checked_in",
     }
+    if form_info:
+        result["activity_form"] = form_info
+
+    return result
 
 
-def _sync_form_after_checkin(registration_id: int):
+def _sync_form_after_checkin(registration_id: int, current_user):
     form = database.query_one(
         "SELECT * FROM reader_activity_forms WHERE registration_id = ?",
         (registration_id,),
     )
+
+    from .activity_forms import _record_action, _record_audit_note
+
+    operator_id = current_user["id"] if current_user else None
+    operator_name = current_user["real_name"] if current_user else "系统"
+
     if form:
         database.execute(
             """UPDATE reader_activity_forms
-               SET updated_at = datetime('now')
+               SET updated_at = datetime('now'), version = version + 1
                WHERE id = ?""",
             (form["id"],),
         )
-        database.execute(
-            """INSERT INTO processing_records (form_id, action, operator_id, operator_name, remark)
-               VALUES (?, 'checkin', ?, ?, '读者签到完成')""",
-            (form["id"], None, "系统"),
+
+        _record_action(
+            form_id=form["id"],
+            action="checkin",
+            operator_id=operator_id,
+            operator_name=operator_name,
+            remark=f"读者签到完成，签到方式：{current_user and current_user.get('checkin_method', '系统签到')}",
+            from_status=form["form_status"],
+            to_status=form["form_status"],
         )
+
+        _record_audit_note(
+            form_id=form["id"],
+            note_type="review",
+            content="读者已完成活动现场签到，签到证据已确认",
+            operator_id=operator_id,
+            operator_name=operator_name,
+        )
+
+        return {
+            "id": form["id"],
+            "form_no": form["form_no"],
+            "form_status": form["form_status"],
+            "has_discrepancy": bool(form["has_discrepancy"]),
+            "updated_at": form["updated_at"],
+        }
+    else:
+        reg = database.query_one(
+            "SELECT * FROM registrations WHERE id = ?",
+            (registration_id,),
+        )
+        if reg:
+            from .registrations import _sync_form_status_from_registration
+
+            form_id = _sync_form_status_from_registration(
+                registration_id, reg["event_id"], "checked_in", current_user
+            )
+            if form_id:
+                _record_action(
+                    form_id=form_id,
+                    action="checkin",
+                    operator_id=operator_id,
+                    operator_name=operator_name,
+                    remark="签到时自动创建并同步读者活动单",
+                    from_status=None,
+                    to_status="draft",
+                )
+                form = database.query_one(
+                    "SELECT id, form_no, form_status, has_discrepancy FROM reader_activity_forms WHERE id = ?",
+                    (form_id,),
+                )
+                if form:
+                    return {
+                        **dict(form),
+                        "has_discrepancy": bool(form["has_discrepancy"]),
+                    }
+
+    return None
