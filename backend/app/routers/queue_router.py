@@ -11,6 +11,7 @@ from app.services.dispatch_service import (
     get_queue_list,
     get_queue_stats,
     process_status_action,
+    check_queue_role_permission,
 )
 from app.schemas import (
     DispatchOrderOut,
@@ -54,6 +55,8 @@ class QueueController(Controller):
         if queue_type not in valid_queues:
             raise NotFoundException("队列类型不存在")
 
+        check_queue_role_permission(user, queue_type)
+
         items, total = get_queue_list(
             db, queue_role=queue_type, status=status, keyword=keyword,
             page=page, page_size=page_size
@@ -67,11 +70,13 @@ class QueueController(Controller):
 
     @get("/{queue_type:str}/stats")
     async def get_queue_statistics(self, db: Session, queue_type: str, token: str) -> dict:
-        get_current_user(db, token)
+        user = get_current_user(db, token)
 
         valid_queues = [QUEUE_ADMISSION_CONSULTANT, QUEUE_ACADEMIC_DIRECTOR, QUEUE_SCHOOL_ADMIN]
         if queue_type not in valid_queues:
             raise NotFoundException("队列类型不存在")
+
+        check_queue_role_permission(user, queue_type)
 
         stats = get_queue_stats(db, queue_role=queue_type)
         return stats
@@ -106,7 +111,12 @@ class QueueController(Controller):
         if queue_type not in valid_queues:
             raise NotFoundException("队列类型不存在")
 
-        dispatch = process_status_action(db, dispatch_id, data, user, user.role)
+        check_queue_role_permission(user, queue_type)
+
+        dispatch = process_status_action(
+            db, dispatch_id, data, user, user.role,
+            expected_version=data.expected_version
+        )
         if not dispatch:
             raise NotFoundException("实习派遣单不存在")
         return DispatchOrderOut.model_validate(dispatch)

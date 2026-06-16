@@ -44,6 +44,7 @@ class DispatchOrderOut(BaseModel):
     current_step: str
     version: int
     handler_id: Optional[int] = None
+    handler_name: Optional[str] = None
     batch_id: Optional[int] = None
     source: str
     is_duplicate: bool
@@ -94,6 +95,7 @@ class StatusUpdateRequest(BaseModel):
     abnormal_reason: Optional[str] = None
     return_visit_evidence: Optional[str] = None
     return_visit_evaluation: Optional[str] = None
+    expected_version: Optional[int] = None
 
 
 class BatchOut(BaseModel):

@@ -1,5 +1,6 @@
 from datetime import datetime
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from litestar.exceptions import NotAuthorizedException, PermissionDeniedException
 
 from app.models import DispatchOrder, AuditLog, User
 from app.schemas import DispatchOrderCreate, DispatchOrderUpdate, StatusUpdateRequest
@@ -14,6 +15,12 @@ from app.config import (
     ACTION_CORRECT,
     ACTION_PROCESS,
     ACTION_ARCHIVE,
+    ROLE_REGISTRAR,
+    ROLE_AUDIT_SUPERVISOR,
+    ROLE_SCHOOL_REVIEWER,
+    QUEUE_ADMISSION_CONSULTANT,
+    QUEUE_ACADEMIC_DIRECTOR,
+    QUEUE_SCHOOL_ADMIN,
 )
 
 
@@ -40,6 +47,45 @@ def validate_return_visit(dispatch: DispatchOrder) -> list:
     return errors
 
 
+def check_role_permission(user: User, action: str, dispatch: DispatchOrder = None) -> None:
+    role_action_map = {
+        ROLE_REGISTRAR: ["sign_receive", "abnormal_return", "correct", "update"],
+        ROLE_AUDIT_SUPERVISOR: ["sign_receive", "abnormal_return", "sign_complete", "process", "update"],
+        ROLE_SCHOOL_REVIEWER: ["sign_receive", "abnormal_return", "sign_complete", "archive", "update"],
+    }
+    allowed_actions = role_action_map.get(user.role, [])
+    if action not in allowed_actions:
+        raise PermissionDeniedException(f"角色[{user.role}]无权限执行操作[{action}]")
+
+    if dispatch:
+        queue_step_map = {
+            ROLE_REGISTRAR: ACTION_CORRECT,
+            ROLE_AUDIT_SUPERVISOR: ACTION_PROCESS,
+            ROLE_SCHOOL_REVIEWER: ACTION_ARCHIVE,
+        }
+        expected_step = queue_step_map.get(user.role)
+        if expected_step and dispatch.current_step != expected_step and action in ["correct", "process", "archive"]:
+            raise PermissionDeniedException(
+                f"该派遣单当前环节为[{dispatch.current_step}]，"
+                f"角色[{user.role}]仅可处理[{expected_step}]环节的派遣单"
+            )
+
+
+def check_queue_role_permission(user: User, queue_role: str) -> None:
+    if user.queue_role != queue_role:
+        raise PermissionDeniedException(
+            f"您所属队列为[{user.queue_role}]，无权访问[{queue_role}]队列"
+        )
+
+
+def _set_handler_name(dispatch: DispatchOrder) -> DispatchOrder:
+    if dispatch.handler_user:
+        dispatch.handler_name = dispatch.handler_user.full_name
+    elif dispatch.handler_id:
+        dispatch.handler_name = f"用户#{dispatch.handler_id}"
+    return dispatch
+
+
 def get_dispatch_list(
     db: Session,
     status: str = None,
@@ -49,8 +95,19 @@ def get_dispatch_list(
     batch_id: int = None,
     page: int = 1,
     page_size: int = 20,
+    user: User = None,
 ) -> tuple:
-    query = db.query(DispatchOrder)
+    query = db.query(DispatchOrder).options(joinedload(DispatchOrder.handler_user))
+
+    if user:
+        queue_step_map = {
+            ROLE_REGISTRAR: ACTION_CORRECT,
+            ROLE_AUDIT_SUPERVISOR: ACTION_PROCESS,
+            ROLE_SCHOOL_REVIEWER: ACTION_ARCHIVE,
+        }
+        step = queue_step_map.get(user.role)
+        if step:
+            query = query.filter(DispatchOrder.current_step == step)
 
     if status:
         query = query.filter(DispatchOrder.status == status)
@@ -76,11 +133,20 @@ def get_dispatch_list(
         .limit(page_size)
         .all()
     )
+    items = [_set_handler_name(item) for item in items]
     return items, total
 
 
 def get_dispatch_by_id(db: Session, dispatch_id: int) -> DispatchOrder:
-    return db.query(DispatchOrder).filter(DispatchOrder.id == dispatch_id).first()
+    dispatch = (
+        db.query(DispatchOrder)
+        .options(joinedload(DispatchOrder.handler_user))
+        .filter(DispatchOrder.id == dispatch_id)
+        .first()
+    )
+    if dispatch:
+        _set_handler_name(dispatch)
+    return dispatch
 
 
 def get_dispatch_by_order_no(db: Session, order_no: str) -> DispatchOrder:
@@ -120,6 +186,9 @@ def update_dispatch(db: Session, dispatch_id: int, data: DispatchOrderUpdate, us
     if not dispatch:
         return None
 
+    if user:
+        check_role_permission(user, "update", dispatch)
+
     old_version = dispatch.version
     dispatch.version += 1
 
@@ -140,7 +209,7 @@ def update_dispatch(db: Session, dispatch_id: int, data: DispatchOrderUpdate, us
         new_status=dispatch.status,
         previous_main_status=dispatch.main_status,
         new_main_status=dispatch.main_status,
-        remark=f"更新派遣单信息，版本从 {old_version} 升级到 {dispatch.version}",
+        remark=f"更新派遣单信息，版本从 {old_version} 升级到 {dispatch.version}，操作人角色：{user.role if user else '未知'}",
         version=dispatch.version,
     )
     return dispatch
@@ -167,10 +236,18 @@ def process_status_action(
     action_data: StatusUpdateRequest,
     user: User,
     user_role: str,
+    expected_version: int = None,
 ) -> DispatchOrder:
     dispatch = get_dispatch_by_id(db, dispatch_id)
     if not dispatch:
         return None
+
+    if expected_version is not None and dispatch.version != expected_version:
+        raise PermissionDeniedException(
+            f"并发冲突：派遣单已被其他用户更新，当前版本 v{dispatch.version}，您操作的是 v{expected_version}，请刷新后重试"
+        )
+
+    check_role_permission(user, action_data.action, dispatch)
 
     prev_status = dispatch.status
     prev_main = dispatch.main_status
@@ -187,6 +264,7 @@ def process_status_action(
         "reject": "退回",
         "archive": "归档",
         "correct": "补正",
+        "process": "办理",
     }
     action_label = action_label_map.get(action, action)
 
@@ -244,6 +322,13 @@ def process_status_action(
     db.commit()
     db.refresh(dispatch)
 
+    role_label_map = {
+        ROLE_REGISTRAR: "实习派遣登记员",
+        ROLE_AUDIT_SUPERVISOR: "实习派遣审核主管",
+        ROLE_SCHOOL_REVIEWER: "职业技能学校复核负责人",
+    }
+    role_label = role_label_map.get(user.role, user.role)
+
     add_audit_log(
         db=db,
         dispatch_id=dispatch.id,
@@ -254,7 +339,12 @@ def process_status_action(
         new_status=dispatch.status,
         previous_main_status=prev_main,
         new_main_status=dispatch.main_status,
-        remark=action_data.remark or f"操作：{action_label}，版本 {old_version} → {dispatch.version}",
+        remark=(
+            f"{role_label} [{user.full_name}] 执行操作：{action_label}，"
+            f"版本 {old_version} → {dispatch.version}，"
+            f"环节 {prev_step} → {dispatch.current_step}"
+            + (f"，备注：{action_data.remark}" if action_data.remark else "")
+        ),
         version=dispatch.version,
     )
     return dispatch
@@ -322,7 +412,7 @@ def get_queue_list(
         QUEUE_SCHOOL_ADMIN: ACTION_ARCHIVE,
     }
     step = queue_step_map.get(queue_role)
-    query = db.query(DispatchOrder)
+    query = db.query(DispatchOrder).options(joinedload(DispatchOrder.handler_user))
 
     if step:
         query = query.filter(DispatchOrder.current_step == step)
@@ -352,6 +442,7 @@ def get_queue_list(
         .limit(page_size)
         .all()
     )
+    items = [_set_handler_name(item) for item in items]
     return items, total
 
 

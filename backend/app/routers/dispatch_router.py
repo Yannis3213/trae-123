@@ -50,10 +50,10 @@ class DispatchController(Controller):
         page: int = 1,
         page_size: int = 20,
     ) -> PaginatedResponse:
-        get_current_user(db, token)
+        user = get_current_user(db, token)
         items, total = get_dispatch_list(
             db, status=status, main_status=main_status, current_step=current_step,
-            keyword=keyword, batch_id=batch_id, page=page, page_size=page_size
+            keyword=keyword, batch_id=batch_id, page=page, page_size=page_size, user=user
         )
         return PaginatedResponse(
             items=[DispatchOrderOut.model_validate(i) for i in items],
@@ -64,7 +64,7 @@ class DispatchController(Controller):
 
     @get("/{dispatch_id:int}")
     async def get_dispatch(self, db: Session, dispatch_id: int, token: str) -> DispatchOrderDetail:
-        get_current_user(db, token)
+        user = get_current_user(db, token)
         dispatch = get_dispatch_by_id(db, dispatch_id)
         if not dispatch:
             raise NotFoundException("实习派遣单不存在")
@@ -91,7 +91,10 @@ class DispatchController(Controller):
         self, db: Session, dispatch_id: int, data: StatusUpdateRequest, token: str
     ) -> DispatchOrderOut:
         user = get_current_user(db, token)
-        dispatch = process_status_action(db, dispatch_id, data, user, user.role)
+        dispatch = process_status_action(
+            db, dispatch_id, data, user, user.role,
+            expected_version=data.expected_version
+        )
         if not dispatch:
             raise NotFoundException("实习派遣单不存在")
         return DispatchOrderOut.model_validate(dispatch)
