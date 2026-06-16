@@ -166,50 +166,24 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
   const ev = getEventDetail(params.eventId)
   if (!ev) return { success: false, message: '事件单不存在' }
 
+  const { operator, action } = params
+  const isHandler = operator.id === ev.current_handler_id && operator.role === ev.current_handler_role
+  const isSubmitter = operator.id === ev.submitter_id
+
   const now = dayjs().format('YYYY-MM-DD HH:mm:ss')
   const oldStatus = ev.status
   let newStatus = ev.status
   const updates: string[] = []
   const vals: any[] = []
 
-  switch (params.action) {
-    case 'sign': {
-      if (ev.status !== 'pending_receipt') {
-        return { success: false, message: `当前状态[${ev.status}]不可签收` }
-      }
-      newStatus = 'receipt_completed'
-      if (params.result) {
-        updates.push('result = ?'); vals.push(params.result)
-      }
-      if (params.auditRemark) {
-        updates.push('audit_remark = ?'); vals.push(params.auditRemark)
-      }
-      break
-    }
-    case 'return': {
-      if (ev.status === 'receipt_completed') {
-        return { success: false, message: '已签收完成的单据不可退回' }
-      }
-      newStatus = 'abnormal_return'
-      if (!params.returnReason) {
-        return { success: false, message: '退回原因必填' }
-      }
-      updates.push('return_reason = ?'); vals.push(params.returnReason)
-      break
-    }
-    case 'complete': {
-      if (ev.status !== 'abnormal_return' && ev.status !== 'pending_receipt') {
-        return { success: false, message: `当前状态[${ev.status}]不可提交结果` }
-      }
-      if (!params.result) {
-        return { success: false, message: '处置结果必填' }
-      }
-      updates.push('result = ?'); vals.push(params.result)
-      updates.push('return_reason = ?'); vals.push('')
-      updates.push('abnormal_tags = ?'); vals.push('[]')
-      break
-    }
+  switch (action) {
     case 'dispatch': {
+      if (operator.role !== 'street_clerk') {
+        return { success: false, message: '仅街道科员可执行处置派单' }
+      }
+      if (!isHandler && !isSubmitter && operator.role !== ev.current_handler_role) {
+        return { success: false, message: '无权限操作此单据（非当前处理人所在角色）' }
+      }
       if (!params.targetUserId) {
         return { success: false, message: '目标处理人必填' }
       }
@@ -220,6 +194,84 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
       updates.push('current_handler_role = ?'); vals.push(target.role)
       break
     }
+
+    case 'sign': {
+      if (ev.status !== 'pending_receipt') {
+        return { success: false, message: `当前状态[${ev.status}]不可签收` }
+      }
+      if (operator.role === 'leader') {
+      } else if (operator.role === 'street_clerk') {
+        if (!isHandler) return { success: false, message: '街道科员仅可签收分配给自己的单据' }
+      } else {
+        return { success: false, message: '社区专干无签收权限，请补正提交后由街道或领导签收' }
+      }
+      newStatus = 'receipt_completed'
+      if (params.result) {
+        updates.push('result = ?'); vals.push(params.result)
+      }
+      if (params.auditRemark) {
+        updates.push('audit_remark = ?'); vals.push(params.auditRemark)
+      }
+      if (operator.role === 'leader') {
+        if (params.auditRemark) {
+          updates.push('audit_remark = ?'); vals.push(params.auditRemark)
+        } else {
+          updates.push('audit_remark = ?'); vals.push('分管领导复核通过，月底集中处理闭环')
+        }
+      }
+      break
+    }
+
+    case 'return': {
+      if (ev.status === 'receipt_completed') {
+        return { success: false, message: '已签收完成的单据不可退回' }
+      }
+      if (operator.role === 'community_worker') {
+        if (!isSubmitter) return { success: false, message: '社区专干仅可退回自己发起的单据' }
+      } else if (operator.role === 'street_clerk') {
+      } else if (operator.role === 'leader') {
+      }
+      if (!params.returnReason) {
+        return { success: false, message: '退回原因必填，用于留痕审计' }
+      }
+      newStatus = 'abnormal_return'
+      updates.push('return_reason = ?'); vals.push(params.returnReason)
+      const abnormal = parseJsonField<string[]>(ev.abnormal_tags, [])
+      if (!abnormal.includes('异常回传')) abnormal.push('异常回传')
+      updates.push('abnormal_tags = ?'); vals.push(JSON.stringify(abnormal))
+      if (operator.role === 'community_worker') {
+      } else {
+        updates.push('current_handler_id = ?'); vals.push(ev.submitter_id)
+        updates.push('current_handler_name = ?'); vals.push(ev.submitter_name)
+        updates.push('current_handler_role = ?'); vals.push('community_worker')
+      }
+      break
+    }
+
+    case 'complete': {
+      if (operator.role !== 'community_worker') {
+        return { success: false, message: '仅社区专干可对单据进行补正提交处置结果' }
+      }
+      if (!isSubmitter) return { success: false, message: '仅发起人（社区专干）可补正提交本单据' }
+      if (ev.status !== 'abnormal_return' && ev.status !== 'pending_receipt') {
+        return { success: false, message: `当前状态[${ev.status}]不可提交补正结果` }
+      }
+      if (!params.result) {
+        return { success: false, message: '处置结果必填' }
+      }
+      newStatus = 'pending_receipt'
+      updates.push('result = ?'); vals.push(params.result)
+      updates.push('return_reason = ?'); vals.push('')
+      updates.push('abnormal_tags = ?'); vals.push('[]')
+      updates.push('current_handler_id = ?'); vals.push('u_ld_001')
+      updates.push('current_handler_name = ?'); vals.push('刘建国')
+      updates.push('current_handler_role = ?'); vals.push('leader')
+      break
+    }
+  }
+
+  if (params.auditRemark && !updates.includes('audit_remark = ?')) {
+    updates.push('audit_remark = ?'); vals.push(params.auditRemark)
   }
 
   updates.push('status = ?'); vals.push(newStatus)
@@ -229,17 +281,17 @@ export function processEvent(params: ProcessEventParams): { success: boolean; me
   db.prepare(`UPDATE grid_events SET ${updates.join(', ')} WHERE id = ?`).run(...vals)
 
   const actionName = {
-    sign: '签收完成',
+    sign: operator.role === 'leader' ? '分管领导确认关闭' : '签收完成',
     return: '异常回传',
     complete: '补正提交',
     dispatch: '处置派单'
-  }[params.action]
+  }[action]
 
-  createAudit(params.eventId, actionName, params.operator, oldStatus, newStatus,
-    params.returnReason || params.result || params.auditRemark || actionName)
+  const combinedRemark = [params.returnReason, params.result, params.auditRemark].filter(Boolean).join(' | ') || actionName
+  createAudit(params.eventId, actionName, operator, oldStatus, newStatus, combinedRemark)
 
   const updated = getEventDetail(params.eventId)!
-  return { success: true, message: `${actionName}成功`, data: updated }
+  return { success: true, message: `${actionName}成功，状态已持久化`, data: updated }
 }
 
 export interface BatchParams {

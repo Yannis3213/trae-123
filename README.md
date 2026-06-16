@@ -16,12 +16,12 @@
 
 ## 🛠 技术栈
 
-| 层   | 技术                              | 端口  |
-| ---- | --------------------------------- | ----- |
-| 前端 | Vue 3 + TypeScript + Vite         | 3009  |
-| 后端 | Node + Fastify + TypeScript       | 8009  |
-| 存储 | SQLite（本地文件，better-sqlite3） | 内嵌  |
-| 时间 | dayjs                             | -     |
+| 层   | 技术                                          | 端口  |
+| ---- | --------------------------------------------- | ----- |
+| 前端 | **Fresh**（Deno + Preact，Islands 架构）       | 3009  |
+| 后端 | Node + Fastify + TypeScript                   | 8009  |
+| 存储 | SQLite（本地文件，better-sqlite3）            | 内嵌  |
+| 时间 | dayjs                                         | -     |
 
 ---
 
@@ -29,8 +29,11 @@
 
 ### 环境要求
 
-- Node.js ≥ 18
-- npm 或 pnpm / yarn
+- **Node.js ≥ 18**（后端）
+- **Deno ≥ 1.40**（Fresh 前端）：[安装指南](https://docs.deno.com/runtime/manual/getting_started/installation)
+  - macOS：`brew install deno`
+  - 或：`curl -fsSL https://deno.land/install.sh | sh`
+- npm 或 pnpm / yarn（后端依赖）
 
 ### 1. 安装依赖
 
@@ -39,9 +42,8 @@
 cd api
 npm install
 
-# 前端（新开终端）
-cd web
-npm install
+# 前端（Fresh 使用 Deno，无需 install，首次运行会自动缓存依赖）
+# 新开终端即可
 ```
 
 ### 2. SQLite 初始化 & 启动后端
@@ -64,17 +66,17 @@ npm run start
 ✅ 启动后控制台会打印数据库路径与初始化完成提示。
 如需手动重置数据库，删除 `api/data/grid_events.db` 后重启后端即可（或执行 `npm run init-db`）。
 
-### 3. 启动前端
+### 3. 启动 Fresh 前端（端口 3009）
 
 ```bash
 cd web
-npm run dev
+deno task start
 ```
 
-前端访问地址：**http://localhost:3009**
-后端接口地址：**http://localhost:8009**
-
-> Vite 已配置 `/api` 代理到 `http://localhost:8009/api`，后端 CORS 亦已放行 `http://localhost:3009`。
+- 前端访问地址：**http://localhost:3009**
+- 后端接口地址：**http://localhost:8009**
+- Fresh 启动时会自动生成 `fresh.gen.ts`（路由清单）并启用热更新
+- 前端通过 `utils/api.ts` 直接 fetch 到 `http://localhost:8009/api`，后端 CORS 已放行 `http://localhost:3009`
 
 ---
 
