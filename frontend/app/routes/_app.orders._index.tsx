@@ -119,12 +119,12 @@ export default function OrdersPage() {
     }
   };
 
-  const handleBatchSubmit = async () => {
+  const handleBatch = async (operation: string, label: string) => {
     if (selectedIds.length === 0) {
       alert("请先选择要操作的服务单");
       return;
     }
-    if (!confirm(`确定要提交选中的 ${selectedIds.length} 条服务单吗？`)) {
+    if (!confirm(`确定要${label}选中的 ${selectedIds.length} 条服务单吗？`)) {
       return;
     }
 
@@ -140,14 +140,17 @@ export default function OrdersPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ operation: "submit", items }),
+        body: JSON.stringify({ operation, items }),
       });
       const data = await res.json();
       const failedDetails = data.results
         .filter((r: any) => !r.success)
-        .map((r: any) => `${r.elder_name || r.order_no}: ${r.error}`)
+        .map(
+          (r: any) =>
+            `${r.elder_name || r.order_no}: [${r.error_type || "error"}] ${r.error}`
+        )
         .join("\n");
-      let msg = `批量提交完成：成功 ${data.success_count} 条，失败 ${data.failed_count} 条`;
+      let msg = `批量${label}完成：成功 ${data.success_count} 条，失败 ${data.failed_count} 条`;
       if (failedDetails) msg += `\n\n失败详情：\n${failedDetails}`;
       alert(msg);
       fetchData();
@@ -172,6 +175,8 @@ export default function OrdersPage() {
 
   const canCreate = user?.role === "registrar";
   const canBatchSubmit = user?.role === "registrar";
+  const canBatchAudit = user?.role === "auditor";
+  const canBatchVerify = user?.role === "verifier";
 
   return (
     <div>
@@ -199,11 +204,47 @@ export default function OrdersPage() {
             {canBatchSubmit && (
               <button
                 className="btn btn-success"
-                onClick={handleBatchSubmit}
+                onClick={() => handleBatch("submit", "提交")}
                 disabled={selectedIds.length === 0}
               >
                 批量提交
               </button>
+            )}
+            {canBatchAudit && (
+              <>
+                <button
+                  className="btn btn-success"
+                  onClick={() => handleBatch("audit_pass", "审核通过")}
+                  disabled={selectedIds.length === 0}
+                >
+                  批量审核通过
+                </button>
+                <button
+                  className="btn btn-danger"
+                  onClick={() => handleBatch("audit_reject", "审核退回")}
+                  disabled={selectedIds.length === 0}
+                >
+                  批量审核退回
+                </button>
+              </>
+            )}
+            {canBatchVerify && (
+              <>
+                <button
+                  className="btn btn-success"
+                  onClick={() => handleBatch("verify_pass", "复核通过")}
+                  disabled={selectedIds.length === 0}
+                >
+                  批量复核通过
+                </button>
+                <button
+                  className="btn btn-danger"
+                  onClick={() => handleBatch("verify_reject", "复核退回")}
+                  disabled={selectedIds.length === 0}
+                >
+                  批量复核退回
+                </button>
+              </>
             )}
           </div>
           <div className="toolbar-right">

@@ -11,7 +11,7 @@ from .schemas import (
     StatisticsSchema, PaginatedResponse, AuditSchema,
     CorrectSchema, BatchImportResponse, EvidenceSchema,
     AuditFormSchema, VerifyFormSchema, BatchOperationResponse,
-    BatchOperationRequestSchema,
+    BatchOperationRequestSchema, SubmitFormSchema,
 )
 
 router = Router()
@@ -102,8 +102,8 @@ def update_order(request, order_id: int, payload: MealServiceOrderUpdateSchema):
 
 
 @router.post('/orders/{order_id}/submit', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
-def submit_order(request, order_id: int):
-    return MealServiceOrderService.submit_order(order_id, request.user)
+def submit_order(request, order_id: int, payload: SubmitFormSchema):
+    return MealServiceOrderService.submit_order(order_id, request.user, version=payload.version)
 
 
 @router.post('/orders/{order_id}/audit-pass', response=MealServiceOrderDetailSchema, tags=['餐食服务单'], auth=auth)
@@ -146,8 +146,9 @@ def correct_order(request, order_id: int, payload: CorrectSchema):
 
 
 @router.post('/orders/{order_id}/evidences', response=EvidenceSchema, tags=['证据管理'], auth=auth)
-def upload_evidence(request, order_id: int, evidence_type: str, title: str,
-                    remark: str = '', file: UploadedFile = File(...)):
+def upload_evidence(request, order_id: int,
+                    evidence_type: str = Form(...), title: str = Form(...),
+                    remark: str = Form(''), file: UploadedFile = File(...)):
     import os
     from django.conf import settings
     

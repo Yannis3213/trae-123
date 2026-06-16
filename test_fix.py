@@ -1,5 +1,6 @@
 import requests
 import json
+import io
 
 BASE = 'http://localhost:8006/api'
 
@@ -11,139 +12,254 @@ def h(token):
     return {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
 
 print("=" * 60)
-print("修复验证测试")
+print("完整闭环验证测试")
 print("=" * 60)
 
 registrar_token = login('registrar', '123456')
 auditor_token = login('auditor', '123456')
 verifier_token = login('verifier', '123456')
 
-# 1. 统计验证
-print("\n【1. 统计验证】")
+print("\n【1. 统计验证 - 7条演示数据】")
 r = requests.get(f'{BASE}/statistics', headers=h(registrar_token))
 stats = r.json()
 print(f"  总数: {stats['total']} (草稿{stats['draft']} 待审核{stats['pending_audit']} 待复核{stats['pending_verify']} 已退回{stats['returned']} 已归档{stats['archived']})")
 assert stats['total'] == 7, f"Expected 7, got {stats['total']}"
-assert stats['draft'] == 2, f"Expected 2 drafts, got {stats['draft']}"
+assert stats['draft'] == 2
+assert stats['pending_audit'] == 2
+assert stats['pending_verify'] == 1
+assert stats['returned'] == 1
+assert stats['archived'] == 1
 print("  ✅ 7条数据正确分布")
 
-# 2. 证据上传越权拦截
-print("\n【2. 证据上传越权拦截】")
-r = requests.get(f'{BASE}/orders?page_size=20', headers=h(auditor_token))
-orders = r.json()['items']
+r = requests.get(f'{BASE}/orders?page_size=20', headers=h(registrar_token))
+all_orders = r.json()['items']
 
-pending_audit = [o for o in orders if o['status'] == 'pending_audit'][0]
-print(f"  测试待审核订单: {pending_audit['order_no']} (v{pending_audit['version']})")
+draft_orders = [o for o in all_orders if o['status'] == 'draft']
+pending_audit_orders = [o for o in all_orders if o['status'] == 'pending_audit']
+pending_verify_orders = [o for o in all_orders if o['status'] == 'pending_verify']
+returned_orders = [o for o in all_orders if o['status'] == 'returned']
+archived_orders = [o for o in all_orders if o['status'] == 'archived']
 
-r = requests.get(f'{BASE}/orders/{pending_audit["id"]}', headers=h(auditor_token))
-detail = r.json()
-print(f"  审核主管 can_upload_evidence: {detail.get('can_upload_evidence')}")
+print("\n【2. 前端详情页提交携带版本号 - submit API 接受 version】")
+draft_order = draft_orders[0]
+print(f"  测试草稿订单: {draft_order['elder_name']} {draft_order['order_no']} v{draft_order['version']}")
+r = requests.post(
+    f'{BASE}/orders/{draft_order["id"]}/submit',
+    headers=h(registrar_token),
+    json={'version': draft_order['version']}
+)
+if r.status_code == 200:
+    print("  ✅ 提交成功（携带正确版本号）")
+    updated = r.json()
+    assert updated['version'] == draft_order['version'] + 1
+    print(f"  ✅ 版本号从 v{draft_order['version']} 升级到 v{updated['version']}")
+else:
+    print(f"  ❌ 提交失败: {r.json()}")
 
-if not detail.get('can_upload_evidence'):
-    print("  ✅ 审核主管对待审核订单无上传权限")
+print("\n【3. 提交版本冲突校验】")
+draft_order2 = draft_orders[1]
+r = requests.post(
+    f'{BASE}/orders/{draft_order2["id"]}/submit',
+    headers=h(registrar_token),
+    json={'version': 999}
+)
+if r.status_code == 400 and '旧版本冲突' in r.json()['detail']:
+    print("  ✅ 提交旧版本冲突校验正确（v999 vs v1）")
+else:
+    print(f"  ❌ 预期版本冲突，实际: {r.status_code} {r.json()}")
 
-r = requests.get(f'{BASE}/orders/{pending_audit["id"]}', headers=h(registrar_token))
-detail = r.json()
-print(f"  登记员 can_upload_evidence: {detail.get('can_upload_evidence')}")
-if detail.get('can_upload_evidence'):
-    print("  ✅ 登记员对待审核订单有上传权限")
+print("\n【4. 证据上传 FormData 与后端 multipart 对齐】")
+r = requests.get(f'{BASE}/orders?page_size=20', headers=h(registrar_token))
+all_orders = r.json()['items']
+remaining_draft = [o for o in all_orders if o['status'] == 'draft']
+if remaining_draft:
+    test_order = remaining_draft[0]
+    r = requests.get(f'{BASE}/orders/{test_order["id"]}', headers=h(registrar_token))
+    detail = r.json()
+    assert detail['can_upload_evidence'] == True
+    print(f"  登记员对草稿订单可上传证据: can_upload_evidence={detail['can_upload_evidence']}")
 
-# 3. 缺证据校验
-print("\n【3. 缺证据校验】")
-no_ev_order = None
-for o in orders:
-    if o['status'] == 'pending_audit':
-        r = requests.get(f'{BASE}/orders/{o["id"]}', headers=h(auditor_token))
+    fake_file = io.BytesIO(b"test evidence content")
+    r = requests.post(
+        f'{BASE}/orders/{test_order["id"]}/evidences',
+        headers={'Authorization': f'Bearer {registrar_token}'},
+        files={'file': ('test_evidence.pdf', fake_file, 'application/pdf')},
+        data={
+            'evidence_type': 'meal_arrangement',
+            'title': '测试餐食安排证据',
+            'remark': '验证FormData对齐',
+        }
+    )
+    if r.status_code == 200:
+        print("  ✅ 证据上传成功（FormData字段与后端multipart完全对齐）")
+        ev = r.json()
+        assert ev['evidence_type'] == 'meal_arrangement'
+        assert ev['title'] == '测试餐食安排证据'
+        assert ev['remark'] == '验证FormData对齐'
+        print(f"  ✅ 返回数据一致: type={ev['evidence_type']}, title={ev['title']}")
+    else:
+        print(f"  ❌ 上传失败: {r.status_code} {r.json()}")
+
+print("\n【5. 证据上传越权拦截 + 操作记录】")
+pending_audit = [o for o in all_orders if o['status'] == 'pending_audit']
+if pending_audit:
+    pa_order = pending_audit[0]
+    r = requests.get(f'{BASE}/orders/{pa_order["id"]}', headers=h(auditor_token))
+    detail = r.json()
+    print(f"  审核主管对待审核订单 can_upload_evidence: {detail['can_upload_evidence']}")
+    assert detail['can_upload_evidence'] == False
+
+    fake_file2 = io.BytesIO(b"unauthorized upload")
+    r = requests.post(
+        f'{BASE}/orders/{pa_order["id"]}/evidences',
+        headers={'Authorization': f'Bearer {auditor_token}'},
+        files={'file': ('unauthorized.pdf', fake_file2, 'application/pdf')},
+        data={
+            'evidence_type': 'dietary_check',
+            'title': '越权测试',
+            'remark': '',
+        }
+    )
+    if r.status_code == 403:
+        print("  ✅ 审核主管上传证据被越权拦截（403）")
+    else:
+        print(f"  ❌ 预期403，实际: {r.status_code} {r.json()}")
+
+    r = requests.get(f'{BASE}/orders/{pa_order["id"]}', headers=h(registrar_token))
+    detail = r.json()
+    assert detail['can_upload_evidence'] == True
+    fake_file3 = io.BytesIO(b"authorized upload")
+    r = requests.post(
+        f'{BASE}/orders/{pa_order["id"]}/evidences',
+        headers={'Authorization': f'Bearer {registrar_token}'},
+        files={'file': ('dietary_check.pdf', fake_file3, 'application/pdf')},
+        data={
+            'evidence_type': 'dietary_check',
+            'title': '禁忌校验证据-登记员上传',
+            'remark': '补充证据',
+        }
+    )
+    if r.status_code == 200:
+        print("  ✅ 登记员上传证据到待审核订单成功")
+
+        r = requests.get(f'{BASE}/orders/{pa_order["id"]}', headers=h(registrar_token))
+        logs = r.json()['operation_logs']
+        upload_log = [l for l in logs if l['operation_type'] == 'evidence_upload']
+        if upload_log:
+            print(f"  ✅ 操作记录已写入: {upload_log[0]['operation_desc']}")
+        else:
+            print("  ❌ 操作记录未找到")
+    else:
+        print(f"  ❌ 登记员上传失败: {r.status_code} {r.json()}")
+
+print("\n【6. 缺证据校验 - 审核被拦截】")
+r = requests.get(f'{BASE}/orders?page_size=20', headers=h(registrar_token))
+all_orders = r.json()['items']
+pending_audit = [o for o in all_orders if o['status'] == 'pending_audit']
+if pending_audit:
+    for pa in pending_audit:
+        r = requests.get(f'{BASE}/orders/{pa["id"]}', headers=h(auditor_token))
         d = r.json()
         has_dietary = any(e['evidence_type'] == 'dietary_check' for e in d.get('evidences', []))
         if not has_dietary:
-            no_ev_order = o
+            r = requests.post(
+                f'{BASE}/orders/{pa["id"]}/audit-pass',
+                headers=h(auditor_token),
+                json={'version': pa['version'], 'remark': '测试缺证据'}
+            )
+            if r.status_code == 400 and '缺证据' in r.json()['detail']:
+                print(f"  ✅ {pa['elder_name']} 缺禁忌校验证据被正确拦截")
             break
 
-if no_ev_order:
-    print(f"  测试缺证据订单: {no_ev_order['order_no']}")
+print("\n【7. 审核版本冲突校验】")
+if pending_audit:
+    pa = pending_audit[0]
     r = requests.post(
-        f'{BASE}/orders/{no_ev_order["id"]}/audit-pass',
+        f'{BASE}/orders/{pa["id"]}/audit-pass',
         headers=h(auditor_token),
-        json={'version': no_ev_order['version'], 'remark': '测试'}
+        json={'version': 1, 'remark': '旧版本测试'}
     )
-    if r.status_code == 400 and '缺证据' in r.json()['detail']:
-        print("  ✅ 缺证据校验正确拦截")
+    if r.status_code == 400 and '旧版本冲突' in r.json()['detail']:
+        print(f"  ✅ 审核旧版本冲突校验正确")
+    else:
+        print(f"  结果: {r.status_code} {r.json()}")
 
-# 4. 版本冲突校验
-print("\n【4. 版本冲突校验】")
-r = requests.post(
-    f'{BASE}/orders/{no_ev_order["id"]}/audit-pass',
-    headers=h(auditor_token),
-    json={'version': 1, 'remark': '测试'}
-)
-if r.status_code == 400 and '旧版本冲突' in r.json()['detail']:
-    print("  ✅ 旧版本冲突校验正确")
-
-# 5. 批量操作带版本号
-print("\n【5. 批量操作带版本号】")
+print("\n【8. 批量提交带版本号（含版本冲突）】")
 r = requests.get(f'{BASE}/orders?page_size=20', headers=h(registrar_token))
 all_orders = r.json()['items']
-draft_orders = [o for o in all_orders if o['status'] == 'draft']
-draft_names = [o['elder_name'] + '(v' + str(o['version']) + ')' for o in draft_orders]
-print(f"  草稿订单: {draft_names}")
-
 items = [{"order_id": o["id"], "version": o["version"]} for o in all_orders]
+items_with_conflict = [{"order_id": o["id"], "version": 999} for o in all_orders]
+
 r = requests.post(
     f'{BASE}/orders/batch',
     headers=h(registrar_token),
-    json={"operation": "submit", "items": items}
+    json={"operation": "submit", "items": items_with_conflict}
 )
 result = r.json()
-print(f"  批量提交: {result['success_count']}成功 / {result['failed_count']}失败")
-for item in result['results']:
-    if not item['success']:
-        print(f"    {item.get('elder_name', '')}: [{item.get('error_type')}] {item.get('error', '')}")
-    else:
-        print(f"    {item.get('elder_name', '')}: 成功")
+version_conflicts = [r for r in result['results'] if r.get('error_type') == 'version_conflict']
+status_conflicts = [r for r in result['results'] if r.get('error_type') == 'status_conflict']
+print(f"  批量提交（全旧版本）: {len(version_conflicts)} 版本冲突 / {len(status_conflicts)} 状态冲突")
+if version_conflicts:
+    print(f"  ✅ 批量提交版本冲突逐单返回")
+    sample = version_conflicts[0]
+    print(f"    示例: {sample['elder_name']} [{sample['error_type']}] {sample['error']}")
 
-has_version_error = any(r.get('error_type') == 'version_conflict' for r in result['results'])
-has_status_error = any(r.get('error_type') == 'status_conflict' for r in result['results'])
-has_success = any(r['success'] for r in result['results'])
-if has_success and (has_status_error or has_version_error):
-    print("  ✅ 批量操作逐单返回成功")
-
-# 6. 证据上传越权 - 用审核主管尝试上传
-print("\n【6. 证据上传越权拦截测试】")
-# 先重新获取订单（数据可能变了）
+print("\n【9. 批量审核带版本号（审核主管）】")
 r = requests.get(f'{BASE}/orders?page_size=20', headers=h(auditor_token))
-orders = r.json()['items']
-pending_audit = [o for o in orders if o['status'] == 'pending_audit']
+all_orders = r.json()['items']
+pending_audit = [o for o in all_orders if o['status'] == 'pending_audit']
 if pending_audit:
-    test_order = pending_audit[0]
-    r = requests.get(f'{BASE}/orders/{test_order["id"]}', headers=h(auditor_token))
-    detail = r.json()
-    if not detail.get('can_upload_evidence'):
-        print(f"  审核主管不能上传证据到待审核订单 ✅")
+    items = [{"order_id": o["id"], "version": o["version"]} for o in pending_audit]
+    r = requests.post(
+        f'{BASE}/orders/batch',
+        headers=h(auditor_token),
+        json={"operation": "audit_pass", "items": items}
+    )
+    result = r.json()
+    print(f"  批量审核: {result['success_count']}成功 / {result['failed_count']}失败")
+    for item in result['results']:
+        if item['success']:
+            print(f"    ✅ {item['elder_name']}: 审核通过")
+        else:
+            print(f"    ❌ {item['elder_name']}: [{item.get('error_type')}] {item.get('error', '')}")
 
-# 登记员看待审核订单
-if pending_audit:
-    test_order = pending_audit[0]
-    r = requests.get(f'{BASE}/orders/{test_order["id"]}', headers=h(registrar_token))
-    detail = r.json()
-    if detail.get('can_upload_evidence'):
-        print(f"  登记员可以上传证据到待审核订单 ✅")
+print("\n【10. 批量复核带版本号（复核负责人）】")
+r = requests.get(f'{BASE}/orders?page_size=20', headers=h(verifier_token))
+all_orders = r.json()['items']
+pending_verify = [o for o in all_orders if o['status'] == 'pending_verify']
+if pending_verify:
+    items = [{"order_id": o["id"], "version": o["version"]} for o in pending_verify]
+    r = requests.post(
+        f'{BASE}/orders/batch',
+        headers=h(verifier_token),
+        json={"operation": "verify_pass", "items": items}
+    )
+    result = r.json()
+    print(f"  批量复核: {result['success_count']}成功 / {result['failed_count']}失败")
+    for item in result['results']:
+        if item['success']:
+            print(f"    ✅ {item['elder_name']}: 复核通过")
+        else:
+            print(f"    ❌ {item['elder_name']}: [{item.get('error_type')}] {item.get('error', '')}")
 
-# 7. 新增郑奶奶验证
-print("\n【7. 新增郑奶奶草稿验证】")
-zheng = [o for o in all_orders if o['elder_name'] == '郑奶奶']
-if zheng:
-    print(f"  郑奶奶订单: {zheng[0]['order_no']} 状态={zheng[0]['status']} 版本=v{zheng[0]['version']}")
-    print("  ✅ 郑奶奶数据正确")
-else:
-    # 重新获取
-    r = requests.get(f'{BASE}/orders?page_size=20', headers=h(registrar_token))
-    all_orders2 = r.json()['items']
-    zheng = [o for o in all_orders2 if o['elder_name'] == '郑奶奶']
-    if zheng:
-        print(f"  郑奶奶订单: {zheng[0]['order_no']} 状态={zheng[0]['status']} 版本=v{zheng[0]['version']}")
-        print("  ✅ 郑奶奶数据正确")
+print("\n【11. 越权批量操作拦截】")
+r = requests.get(f'{BASE}/orders?page_size=20', headers=h(registrar_token))
+all_orders = r.json()['items']
+draft_orders = [o for o in all_orders if o['status'] == 'draft']
+if draft_orders:
+    items = [{"order_id": o["id"], "version": o["version"]} for o in draft_orders]
+    r = requests.post(
+        f'{BASE}/orders/batch',
+        headers=h(auditor_token),
+        json={"operation": "submit", "items": items}
+    )
+    result = r.json()
+    permission_errors = [r for r in result['results'] if r.get('error_type') == 'permission']
+    if permission_errors:
+        print(f"  ✅ 审核主管批量提交被越权拦截（{len(permission_errors)}条）")
+        sample = permission_errors[0]
+        print(f"    示例: {sample['elder_name']} [{sample['error_type']}] {sample['error']}")
 
 print("\n" + "=" * 60)
-print("验证测试完成！")
+print("完整闭环验证完成！")
 print("=" * 60)

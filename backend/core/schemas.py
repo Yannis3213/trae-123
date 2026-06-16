@@ -217,6 +217,10 @@ class AuditSchema(BaseModel):
     remark: Optional[str] = ''
 
 
+class SubmitFormSchema(BaseModel):
+    version: int
+
+
 class AuditFormSchema(BaseModel):
     version: int
     remark: Optional[str] = ''

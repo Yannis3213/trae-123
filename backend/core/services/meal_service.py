@@ -348,12 +348,15 @@ class MealServiceOrderService:
         return True, ''
 
     @classmethod
-    def _validate_for_submit(cls, order: MealServiceOrder, user: User) -> Tuple[bool, str]:
+    def _validate_for_submit(cls, order: MealServiceOrder, user: User, version: int = None) -> Tuple[bool, str]:
         if order.status != OrderStatus.DRAFT:
             return False, '状态冲突：只有草稿状态的服务单可以提交'
 
         if user.role != Role.REGISTRAR:
             return False, '越权：只有餐食服务登记员可以提交服务单'
+
+        if version is not None and version != order.version:
+            return False, f'旧版本冲突：当前版本为v{order.version}，您提交的是v{version}'
 
         if not hasattr(order, 'meal_arrangement'):
             return False, '餐食安排信息缺失'
@@ -592,10 +595,10 @@ class MealServiceOrderService:
 
     @classmethod
     @transaction.atomic
-    def submit_order(cls, order_id: int, user: User) -> MealServiceOrderDetailSchema:
+    def submit_order(cls, order_id: int, user: User, version: int = None) -> MealServiceOrderDetailSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        valid, msg = cls._validate_for_submit(order, user)
+        valid, msg = cls._validate_for_submit(order, user, version)
         if not valid:
             raise ValueError(msg)
 
@@ -929,7 +932,7 @@ class MealServiceOrderService:
                 order = MealServiceOrder.objects.get(id=item.order_id)
 
                 if operation == 'submit':
-                    cls.submit_order(item.order_id, user)
+                    cls.submit_order(item.order_id, user, version=item.version)
                 elif operation == 'audit_pass':
                     cls.audit_pass(item.order_id, '', user, version=item.version)
                 elif operation == 'audit_reject':

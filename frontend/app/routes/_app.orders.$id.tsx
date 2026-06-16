@@ -141,7 +141,11 @@ export default function OrderDetailPage() {
     try {
       const res = await fetch(`http://localhost:8006/api/orders/${order.id}/submit`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ version: order.version }),
       });
       if (res.ok) {
         alert("提交成功");
