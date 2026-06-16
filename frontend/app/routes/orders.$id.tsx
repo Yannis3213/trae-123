@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "@remix-run/react";
-import { getOrder, changeOrderStatus, type Order, type AuditLog } from "~/utils/api";
+import { getOrder, changeOrderStatus, getRetryRecordsByOrder, type Order, type AuditLog, type RetryRecord } from "~/utils/api";
 import StatusBadge from "~/components/StatusBadge";
 import AuditTimeline from "~/components/AuditTimeline";
 
@@ -26,18 +26,26 @@ export default function OrderDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    const fetchOrder = async () => {
+    const fetchData = async () => {
       try {
         const res = await getOrder(Number(id));
         setOrder(res.order);
         setAuditLogs(res.audit_logs || []);
+        if (res.order) {
+          try {
+            const retryRes = await getRetryRecordsByOrder(res.order.order_no);
+            setRetryRecords(retryRes.list || []);
+          } catch (e) {
+            console.error(e);
+          }
+        }
       } catch (err) {
         console.error(err);
       } finally {
         setLoading(false);
       }
     };
-    fetchOrder();
+    fetchData();
   }, [id]);
 
   const handleStatusChange = async (toStatus: string) => {
@@ -52,6 +60,14 @@ export default function OrderDetailPage() {
       const res = await getOrder(Number(id));
       setOrder(res.order);
       setAuditLogs(res.audit_logs || []);
+      if (res.order) {
+        try {
+          const retryRes = await getRetryRecordsByOrder(res.order.order_no);
+          setRetryRecords(retryRes.list || []);
+        } catch (e) {
+          console.error(e);
+        }
+      }
       setReason("");
     } catch (err: any) {
       setError(err.message || "操作失败");
@@ -261,6 +277,95 @@ export default function OrderDetailPage() {
         <h3 className="text-sm font-semibold text-gray-700 mb-4">审计记录</h3>
         <AuditTimeline logs={auditLogs} />
       </div>
+
+      {retryRecords.length > 0 && (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+          <h3 className="text-sm font-semibold text-gray-700 mb-4">
+            导入/重试历史
+            <span className="ml-2 text-xs font-normal text-gray-400">
+              共 {retryRecords.length} 条
+            </span>
+          </h3>
+          <div className="space-y-4">
+            {retryRecords.map((record, idx) => (
+              <RetryRecordItem key={record.id || idx} record={record} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RetryRecordItem({ record }: { record: RetryRecord }) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="border border-gray-200 rounded-lg overflow-hidden">
+      <div className="flex items-center justify-between p-4 bg-gray-50 hover:bg-gray-100 cursor-pointer" onClick={() => setExpanded(!expanded)}>
+        <div className="flex items-center gap-3">
+          <span className="text-gray-400 text-xs">
+            {new Date(record.created_at).toLocaleString("zh-CN")}
+          </span>
+          <span className="text-sm font-medium text-gray-800">
+            {record.import_type || "导入"}
+          </span>
+          {record.result === "成功" ? (
+            <span className="px-2 py-0.5 bg-green-100 text-green-700 text-xs rounded-full">
+              成功
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 bg-red-100 text-red-700 text-xs rounded-full">
+              失败
+            </span>
+          )}
+        </div>
+        <span className="text-xs text-gray-500">
+          操作人：{record.operator}（{record.operator_role}）
+        </span>
+      </div>
+      {expanded && (
+        <div className="p-4 space-y-3 border-t border-gray-200">
+          <div className="grid grid-cols-3 gap-4 text-sm">
+            <div>
+              <span className="text-gray-500">批次号：</span>
+              <span className="text-gray-900">{record.batch_id ? `#${record.batch_id}` : "-"}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">导入类型：</span>
+              <span className="text-gray-900">{record.import_type || "-"}</span>
+            </div>
+            <div>
+              <span className="text-gray-500">结果：</span>
+              <span className={record.result === "成功" ? "text-green-600" : "text-red-600"}>
+                {record.result}
+              </span>
+            </div>
+          </div>
+          {record.error_message && (
+            <div className="bg-red-50 border border-red-200 rounded-md p-3">
+              <div className="text-xs font-medium text-red-600 mb-1">失败原因</div>
+              <div className="text-sm text-red-700">{record.error_message}</div>
+            </div>
+          )}
+          {(record.from_status || record.to_status) && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-gray-500">状态变更：</span>
+              <StatusBadge status={record.from_status || "-"} />
+              <span className="text-gray-400">→</span>
+              <StatusBadge status={record.to_status || "-"} />
+            </div>
+          )}
+          {record.original_data && (
+            <div>
+              <div className="text-xs font-medium text-gray-600 mb-2">原始数据摘要</div>
+              <pre className="bg-gray-50 border border-gray-200 rounded-md p-3 text-xs text-gray-700 overflow-x-auto whitespace-pre-wrap">
+                {record.original_data}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

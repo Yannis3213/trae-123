@@ -264,6 +264,14 @@ export function retryDetail(
   });
 }
 
+export function getRetryRecordsByOrder(orderNo: string): Promise<{ list: RetryRecord[] }> {
+  return request<{ list: RetryRecord[] }>(`/api/orders/${orderNo}/retries`);
+}
+
+export function getRetryRecordsByBatch(batchId: number): Promise<{ list: RetryRecord[] }> {
+  return request<{ list: RetryRecord[] }>(`/api/batch/${batchId}/retries`);
+}
+
 export interface AuditLog {
   id: number;
   order_no: string;

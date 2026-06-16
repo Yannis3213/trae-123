@@ -29,6 +29,12 @@ const (
 )
 
 func BatchImport(c *fiber.Ctx) error {
+	user := c.Locals("user").(models.User)
+
+	if user.Role != "履约专员" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有履约专员可以执行批量导入"})
+	}
+
 	var req models.BatchImportRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "请求参数错误"})
@@ -290,6 +296,12 @@ func GetBatch(c *fiber.Ctx) error {
 }
 
 func RetryImport(c *fiber.Ctx) error {
+	user := c.Locals("user").(models.User)
+
+	if user.Role != "履约专员" {
+		return c.Status(403).JSON(fiber.Map{"error": "只有履约专员可以执行重试"})
+	}
+
 	detailID := c.Params("detailId")
 	var req models.RetryRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -472,5 +484,67 @@ func RetryImport(c *fiber.Ctx) error {
 		Detail:      updatedDetail,
 		Batch:       updatedBatch,
 		RetryRecord: retryRecord,
+	})
+}
+
+func ListRetryRecordsByBatch(c *fiber.Ctx) error {
+	batchID := c.Params("batchId")
+
+	rows, err := database.DB.Query(
+		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at FROM retry_records WHERE batch_id = ? ORDER BY id DESC",
+		batchID,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer rows.Close()
+
+	var records []models.RetryRecord
+	for rows.Next() {
+		var r models.RetryRecord
+		err := rows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.CreatedAt)
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+		records = append(records, r)
+	}
+
+	if records == nil {
+		records = []models.RetryRecord{}
+	}
+
+	return c.JSON(fiber.Map{
+		"list": records,
+	})
+}
+
+func ListRetryRecordsByOrder(c *fiber.Ctx) error {
+	orderNo := c.Params("orderNo")
+
+	rows, err := database.DB.Query(
+		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at FROM retry_records WHERE order_no = ? ORDER BY id DESC",
+		orderNo,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer rows.Close()
+
+	var records []models.RetryRecord
+	for rows.Next() {
+		var r models.RetryRecord
+		err := rows.Scan(&r.ID, &r.ImportDetailID, &r.BatchID, &r.OrderNo, &r.Result, &r.ErrorMessage, &r.ImportType, &r.FromStatus, &r.ToStatus, &r.Operator, &r.OperatorRole, &r.OriginalData, &r.CreatedAt)
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+		records = append(records, r)
+	}
+
+	if records == nil {
+		records = []models.RetryRecord{}
+	}
+
+	return c.JSON(fiber.Map{
+		"list": records,
 	})
 }

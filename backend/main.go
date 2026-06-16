@@ -45,7 +45,10 @@ func main() {
 	api.Post("/batch/import", handlers.BatchImport)
 	api.Get("/batch", handlers.ListBatches)
 	api.Get("/batch/:batchId", handlers.GetBatch)
+	api.Get("/batch/:batchId/retries", handlers.ListRetryRecordsByBatch)
 	api.Post("/batch/retry/:detailId", handlers.RetryImport)
+
+	api.Get("/orders/:orderNo/retries", handlers.ListRetryRecordsByOrder)
 
 	api.Get("/audit", handlers.ListAuditLogs)
 

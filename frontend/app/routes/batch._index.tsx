@@ -3,9 +3,11 @@ import {
   getBatches,
   getBatch,
   retryDetail,
+  getRetryRecordsByBatch,
   type Batch,
   type BatchDetail,
   type RetryResponse,
+  type RetryRecord,
 } from "~/utils/api";
 import BatchResultTable from "~/components/BatchResultTable";
 
@@ -18,8 +20,21 @@ export default function BatchIndexPage() {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [expandedDetails, setExpandedDetails] = useState<BatchDetail[]>([]);
   const [expandedBatch, setExpandedBatch] = useState<Batch | null>(null);
+  const [expandedRetries, setExpandedRetries] = useState<RetryRecord[]>([]);
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+
+  const userRole = (() => {
+    if (typeof window === "undefined") return "";
+    try {
+      const u = JSON.parse(localStorage.getItem("user") || "{}");
+      return u.role || "";
+    } catch {
+      return "";
+    }
+  })();
+
+  const canRetry = userRole === "履约专员" || userRole === "城市经理";
 
   const fetchBatches = async () => {
     setLoading(true);
@@ -43,13 +58,18 @@ export default function BatchIndexPage() {
       setExpandedId(null);
       setExpandedDetails([]);
       setExpandedBatch(null);
+      setExpandedRetries([]);
       return;
     }
     try {
-      const res = await getBatch(batchId);
+      const [batchRes, retryRes] = await Promise.all([
+        getBatch(batchId),
+        getRetryRecordsByBatch(batchId).catch(() => ({ list: [] })),
+      ]);
       setExpandedId(batchId);
-      setExpandedDetails(res.details || []);
-      setExpandedBatch(res.batch);
+      setExpandedDetails(batchRes.details || []);
+      setExpandedBatch(batchRes.batch);
+      setExpandedRetries(retryRes.list || []);
       setRetryError(null);
     } catch (err) {
       console.error(err);
@@ -74,6 +94,7 @@ export default function BatchIndexPage() {
       );
       setExpandedDetails(updatedDetails);
       setExpandedBatch(res.batch);
+      setExpandedRetries((prev) => [...prev, res.retry_record]);
 
       const updatedBatches = batches.map((b) =>
         b.id === res.batch.id ? res.batch : b
@@ -163,8 +184,9 @@ export default function BatchIndexPage() {
                           <td colSpan={11} className="px-6 py-4 bg-gray-50">
                             <BatchResultTable
                               details={expandedDetails}
-                              onRetry={handleRetry}
-                              retryingId={retryingId}
+                              retries={expandedRetries}
+                              onRetry={canRetry ? handleRetry : undefined}
+                              retryingId={canRetry ? retryingId : undefined}
                             />
                           </td>
                         </tr>

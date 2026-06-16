@@ -50,6 +50,19 @@ export default function BatchImportPage() {
   const [error, setError] = useState("");
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [retries, setRetries] = useState<any[]>([]);
+
+  const userRole = (() => {
+    if (typeof window === "undefined") return "";
+    try {
+      const u = JSON.parse(localStorage.getItem("user") || "{}");
+      return u.role || "";
+    } catch {
+      return "";
+    }
+  })();
+
+  const canImport = userRole === "履约专员" || userRole === "城市经理";
 
   const addForm = () => {
     setForms([...forms, { ...emptyForm }]);
@@ -150,32 +163,42 @@ export default function BatchImportPage() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-        <div className="flex items-center gap-4 mb-6">
-          <h2 className="text-lg font-semibold text-gray-800">批量导入</h2>
-          <div className="flex border border-gray-300 rounded-md overflow-hidden">
-            <button
-              onClick={() => setMode("manual")}
-              className={`px-4 py-1.5 text-sm ${
-                mode === "manual"
-                  ? "bg-blue-600 text-white"
-                  : "bg-white text-gray-700 hover:bg-gray-50"
-              }`}
-            >
-              手动录入
-            </button>
-            <button
-              onClick={() => setMode("json")}
-              className={`px-4 py-1.5 text-sm ${
-                mode === "json"
-                  ? "bg-blue-600 text-white"
-                  : "bg-white text-gray-700 hover:bg-gray-50"
-              }`}
-            >
-              JSON粘贴
-            </button>
-          </div>
+      {!canImport ? (
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-12 text-center">
+          <div className="text-4xl mb-4">🔒</div>
+          <h3 className="text-lg font-medium text-gray-800 mb-2">无操作权限</h3>
+          <p className="text-sm text-gray-500">
+            您的角色是「{userRole}」，没有批量导入权限。如有需要，请联系履约专员操作。
+          </p>
         </div>
+      ) : (
+        <>
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+          <div className="flex items-center gap-4 mb-6">
+            <h2 className="text-lg font-semibold text-gray-800">批量导入</h2>
+            <div className="flex border border-gray-300 rounded-md overflow-hidden">
+              <button
+                onClick={() => setMode("manual")}
+                className={`px-4 py-1.5 text-sm ${
+                  mode === "manual"
+                    ? "bg-blue-600 text-white"
+                    : "bg-white text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                手动录入
+              </button>
+              <button
+                onClick={() => setMode("json")}
+                className={`px-4 py-1.5 text-sm ${
+                  mode === "json"
+                    ? "bg-blue-600 text-white"
+                    : "bg-white text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                JSON粘贴
+              </button>
+            </div>
+          </div>
 
         {mode === "manual" ? (
           <div className="space-y-4">
@@ -401,12 +424,15 @@ export default function BatchImportPage() {
           {result.details && result.details.length > 0 && (
             <BatchResultTable
               details={result.details}
+              retries={retries}
               onRetry={handleRetry}
               retrying={retryingId !== null}
               retryingId={retryingId}
             />
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   );

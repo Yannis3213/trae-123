@@ -3,11 +3,11 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { User } from "~/utils/api";
 
-const navItems = [
-  { label: "冷链配送单", to: "/orders" },
-  { label: "批量导入", to: "/batch/import" },
-  { label: "导入记录", to: "/batch" },
-  { label: "审计日志", to: "/audit" },
+const allNavItems = [
+  { label: "冷链配送单", to: "/orders", roles: ["履约专员", "城市经理", "团长运营"] },
+  { label: "批量导入", to: "/batch/import", roles: ["履约专员", "城市经理"] },
+  { label: "导入记录", to: "/batch", roles: ["履约专员", "城市经理", "团长运营"] },
+  { label: "审计日志", to: "/audit", roles: ["履约专员", "城市经理", "团长运营"] },
 ];
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -44,6 +44,10 @@ export default function Layout({ children }: { children: ReactNode }) {
       </div>
     );
   }
+
+  const navItems = allNavItems.filter((item) =>
+    user ? item.roles.includes(user.role) : false
+  );
 
   if (location.pathname === "/login") {
     return <>{children}</>;
