@@ -21,15 +21,48 @@ const (
 	StatusPending    = "待提交"
 	StatusReturned   = "已退回"
 	StatusResubmit   = "重新提交"
-	StatusProcessed  = "已办理"
-	StatusReviewed   = "已复核"
-	StatusArchived   = "已归档"
 
-	RoleClerk    = "store_clerk"
-	RolePharma   = "pharmacist"
-	RoleManager  = "regional_manager"
+	StageTodo      = "待办理"
+	StageProcessed = "已办理"
+	StageReviewed  = "已复核"
+	StageArchived  = "已归档"
+
+	RoleClerk     = "store_clerk"
+	RolePharma    = "pharmacist"
+	RoleManager   = "regional_manager"
 	RoleInspector = "inspector"
 )
+
+func getFormStage(formID string) string {
+	var hasArchived, hasReviewed, hasProcessed int
+	db.DB.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='归档'`, formID).Scan(&hasArchived)
+	if hasArchived > 0 {
+		return StageArchived
+	}
+	db.DB.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='复核'`, formID).Scan(&hasReviewed)
+	if hasReviewed > 0 {
+		return StageReviewed
+	}
+	db.DB.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='办理'`, formID).Scan(&hasProcessed)
+	if hasProcessed > 0 {
+		return StageProcessed
+	}
+	return StageTodo
+}
+
+func isActionAllowed(formID, action string) bool {
+	stage := getFormStage(formID)
+	switch action {
+	case "办理":
+		return stage == StageTodo
+	case "复核":
+		return stage == StageProcessed
+	case "归档":
+		return stage == StageReviewed
+	default:
+		return true
+	}
+}
 
 func userNameByID(id string) string {
 	var name string
@@ -66,7 +99,7 @@ func ListForms(c echo.Context) error {
 		query += " AND (f.current_handler=? OR f.next_handler=? OR f.store IN (SELECT store FROM users WHERE username=?))"
 		args = append(args, userID, userID, userID)
 	} else if role == RoleManager {
-		query += " AND (f.current_handler=? OR f.next_handler=? OR f.status IN ('已办理','已复核'))"
+		query += " AND (f.current_handler=? OR f.next_handler=?)"
 		args = append(args, userID, userID)
 	}
 
@@ -97,7 +130,7 @@ func ListForms(c echo.Context) error {
 	}
 	defer rows.Close()
 
-	forms := []models.ColdchainForm{}
+	forms := []map[string]interface{}{}
 	for rows.Next() {
 		var f models.ColdchainForm
 		var handlerName, nextHandlerName string
@@ -111,7 +144,32 @@ func ListForms(c echo.Context) error {
 		}
 		f.CurrentHandlerName = handlerName
 		f.NextHandlerName = nextHandlerName
-		forms = append(forms, f)
+		stage := getFormStage(f.ID)
+		forms = append(forms, map[string]interface{}{
+			"id":                    f.ID,
+			"batch_no":              f.BatchNo,
+			"form_no":               f.FormNo,
+			"store":                 f.Store,
+			"inspection_date":       f.InspectionDate,
+			"drug_name":             f.DrugName,
+			"drug_batch":            f.DrugBatch,
+			"temperature":           f.Temperature,
+			"humidity":              f.Humidity,
+			"status":                f.Status,
+			"stage":                 stage,
+			"current_handler":       f.CurrentHandler,
+			"current_handler_name":  f.CurrentHandlerName,
+			"next_handler":          f.NextHandler,
+			"next_handler_name":     f.NextHandlerName,
+			"is_overdue":            f.IsOverdue,
+			"is_abnormal":           f.IsAbnormal,
+			"abnormal_reason":       f.AbnormalReason,
+			"exception_note":        f.ExceptionNote,
+			"import_batch_id":       f.ImportBatchID,
+			"created_at":            f.CreatedAt,
+			"updated_at":            f.UpdatedAt,
+			"deadline_at":           f.DeadlineAt,
+		})
 	}
 	return c.JSON(http.StatusOK, forms)
 }
@@ -191,7 +249,35 @@ func GetForm(c echo.Context) error {
 		}
 	}
 
-	return c.JSON(http.StatusOK, detail)
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"id":                    detail.ID,
+		"batch_no":              detail.BatchNo,
+		"form_no":               detail.FormNo,
+		"store":                 detail.Store,
+		"inspection_date":       detail.InspectionDate,
+		"drug_name":             detail.DrugName,
+		"drug_batch":            detail.DrugBatch,
+		"temperature":           detail.Temperature,
+		"humidity":              detail.Humidity,
+		"status":                detail.Status,
+		"stage":                 getFormStage(id),
+		"current_handler":       detail.CurrentHandler,
+		"current_handler_name":  detail.CurrentHandlerName,
+		"next_handler":          detail.NextHandler,
+		"next_handler_name":     detail.NextHandlerName,
+		"is_overdue":            detail.IsOverdue,
+		"is_abnormal":           detail.IsAbnormal,
+		"abnormal_reason":       detail.AbnormalReason,
+		"exception_note":        detail.ExceptionNote,
+		"import_batch_id":       detail.ImportBatchID,
+		"created_at":            detail.CreatedAt,
+		"updated_at":            detail.UpdatedAt,
+		"deadline_at":           detail.DeadlineAt,
+		"attachments":           detail.Attachments,
+		"process_records":       detail.ProcessRecords,
+		"audit_notes":           detail.AuditNotes,
+		"exceptions":            detail.Exceptions,
+	})
 }
 
 func validateTransition(role, currentStatus, action string) (string, error) {
@@ -206,7 +292,14 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			},
 			RolePharma: {
 				"退回补正": StatusReturned,
-				"办理":     StatusProcessed,
+				"办理":     StatusPending,
+			},
+			RoleManager: {
+				"退回补正": "",
+				"补正": "",
+				"办理": "",
+				"复核":     StatusPending,
+				"归档":     StatusPending,
 			},
 		},
 		StatusReturned: {
@@ -216,6 +309,11 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			RolePharma: {
 				"办理": "",
 			},
+			RoleManager: {
+				"办理": "",
+				"复核":     StatusReturned,
+				"归档":     StatusReturned,
+			},
 		},
 		StatusResubmit: {
 			RoleClerk: {
@@ -223,21 +321,13 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			},
 			RolePharma: {
 				"退回补正": StatusReturned,
-				"办理":     StatusProcessed,
-			},
-		},
-		StatusProcessed: {
-			RolePharma: {
-				"复核": "",
+				"办理":     StatusResubmit,
 			},
 			RoleManager: {
-				"复核": StatusReviewed,
-				"归档": "",
-			},
-		},
-		StatusReviewed: {
-			RoleManager: {
-				"归档": StatusArchived,
+				"退回补正": "",
+				"办理": "",
+				"复核":     StatusResubmit,
+				"归档":     StatusResubmit,
 			},
 		},
 	}
@@ -302,6 +392,11 @@ func HandleAction(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
 
+	if !isActionAllowed(id, req.Action) {
+		stage := getFormStage(id)
+		return c.JSON(http.StatusBadRequest, models.ApiError{Type: "状态", Message: fmt.Sprintf("阶段冲突：当前阶段「%s」不能执行「%s」", stage, req.Action)})
+	}
+
 	nextStatus, err := validateTransition(role, currentStatus, req.Action)
 	if err != nil {
 		errType := "状态"
@@ -313,15 +408,21 @@ func HandleAction(c echo.Context) error {
 
 	if role != RoleInspector {
 		allowed := false
-		switch currentStatus {
-		case StatusPending, StatusResubmit:
+		stage := getFormStage(id)
+		switch req.Action {
+		case "退回补正":
 			allowed = (role == RolePharma && (currentHandler == userID || nextHandler == userID))
-		case StatusReturned:
+		case "补正":
 			allowed = (role == RoleClerk && currentHandler == userID)
-		case StatusProcessed:
+		case "办理":
+			allowed = (role == RolePharma && (currentHandler == userID || nextHandler == userID))
+		case "复核":
 			allowed = (role == RoleManager && (currentHandler == userID || nextHandler == userID))
-		case StatusReviewed:
+		case "归档":
 			allowed = (role == RoleManager && (currentHandler == userID || nextHandler == userID))
+		}
+		if stage == StageArchived {
+			allowed = false
 		}
 		if !allowed {
 			return c.JSON(http.StatusForbidden, models.ApiError{Type: "权限", Message: "当前处理人不是您，或无权在此状态下操作"})
@@ -386,12 +487,20 @@ func HandleAction(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
 
+	updateStatus := nextStatus
+	if req.Action == "办理" || req.Action == "复核" || req.Action == "归档" {
+		updateStatus = currentStatus
+	}
+
 	_, err = tx.Exec(`UPDATE coldchain_forms SET status=?, current_handler=?, next_handler=?, is_overdue=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-		nextStatus, newCurrentHandler, newNextHandler, overdue, id)
+		updateStatus, newCurrentHandler, newNextHandler, overdue, id)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
+
+	recordFromStatus := currentStatus
+	recordToStatus := updateStatus
 
 	remarkWithHandler := req.Remark
 	if newNextHandler != "" {
@@ -401,7 +510,7 @@ func HandleAction(c echo.Context) error {
 		remarkWithHandler = "-"
 	}
 	_, err = tx.Exec(`INSERT INTO process_records(id,form_id,action,from_status,to_status,operator,operator_role,remark) VALUES(?,?,?,?,?,?,?,?)`,
-		uuid.New().String(), id, req.Action, currentStatus, nextStatus, userID, role, remarkWithHandler)
+		uuid.New().String(), id, req.Action, recordFromStatus, recordToStatus, userID, role, remarkWithHandler)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
@@ -417,7 +526,8 @@ func HandleAction(c echo.Context) error {
 	}
 
 	if req.Action == "复核" || req.Action == "归档" {
-		autoNote := fmt.Sprintf("%s完成%s操作，状态：%s→%s", userNameByID(userID), req.Action, currentStatus, nextStatus)
+		stage := getFormStage(id)
+		autoNote := fmt.Sprintf("%s完成%s操作，状态：%s，阶段：%s", userNameByID(userID), req.Action, currentStatus, stage)
 		if req.Remark != "" {
 			autoNote += "，备注：" + req.Remark
 		}
@@ -432,7 +542,8 @@ func HandleAction(c echo.Context) error {
 	tx.Commit()
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"status":               nextStatus,
+		"status":               updateStatus,
+		"stage":                getFormStage(id),
 		"message":              "操作成功",
 		"current_handler":      newCurrentHandler,
 		"current_handler_name": userNameByID(newCurrentHandler),
@@ -742,6 +853,15 @@ func GetStats(c echo.Context) error {
 	db.DB.QueryRow(`SELECT COUNT(*) FROM coldchain_forms WHERE is_overdue=1`).Scan(&overdue)
 	db.DB.QueryRow(`SELECT COUNT(*) FROM coldchain_forms WHERE is_abnormal=1`).Scan(&abnormal)
 
+	var stageTodo, stageProcessed, stageReviewed, stageArchived int
+	db.DB.QueryRow(`SELECT COUNT(DISTINCT form_id) FROM process_records WHERE action='归档'`).Scan(&stageArchived)
+	db.DB.QueryRow(`SELECT COUNT(DISTINCT form_id) FROM process_records WHERE action='复核' AND form_id NOT IN (SELECT form_id FROM process_records WHERE action='归档')`).Scan(&stageReviewed)
+	db.DB.QueryRow(`SELECT COUNT(DISTINCT form_id) FROM process_records WHERE action='办理' AND form_id NOT IN (SELECT form_id FROM process_records WHERE action='复核' OR action='归档')`).Scan(&stageProcessed)
+	stageTodo = total - stageProcessed - stageReviewed - stageArchived
+	if stageTodo < 0 {
+		stageTodo = 0
+	}
+
 	byStore := []map[string]interface{}{}
 	rows, _ := db.DB.Query(`SELECT store, COUNT(*) as cnt, SUM(is_abnormal) as abnormal FROM coldchain_forms GROUP BY store ORDER BY cnt DESC`)
 	if rows != nil {
@@ -761,6 +881,12 @@ func GetStats(c echo.Context) error {
 		"resubmit":   resubmit,
 		"overdue":    overdue,
 		"abnormal":   abnormal,
+		"stages": map[string]int{
+			"todo":      stageTodo,
+			"processed": stageProcessed,
+			"reviewed":  stageReviewed,
+			"archived":  stageArchived,
+		},
 		"by_store":   byStore,
 	})
 }
@@ -778,7 +904,7 @@ func ExportForms(c echo.Context) error {
 		return c.JSON(http.StatusUnauthorized, models.ApiError{Type: "权限", Message: "未登录"})
 	}
 
-	rows, err := db.DB.Query(`SELECT form_no, store, inspection_date, drug_name, drug_batch, temperature, humidity, status,
+	rows, err := db.DB.Query(`SELECT id, form_no, store, inspection_date, drug_name, drug_batch, temperature, humidity, status,
 		current_handler, next_handler, is_overdue, is_abnormal, created_at FROM coldchain_forms ORDER BY created_at DESC`)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
@@ -788,14 +914,15 @@ func ExportForms(c echo.Context) error {
 	c.Response().Header().Set(echo.HeaderContentType, "text/csv; charset=utf-8")
 	c.Response().Header().Set(echo.HeaderContentDisposition, "attachment; filename=coldchain_export.csv")
 	w := csv.NewWriter(c.Response().Writer)
-	w.Write([]string{"巡检单号", "门店", "巡检日期", "药品名称", "药品批次", "温度(℃)", "湿度(%)", "状态", "当前处理人", "下一处理人", "是否逾期", "是否异常", "创建时间"})
+	w.Write([]string{"巡检单号", "门店", "巡检日期", "药品名称", "药品批次", "温度(℃)", "湿度(%)", "状态", "办理阶段", "当前处理人", "下一处理人", "是否逾期", "是否异常", "创建时间"})
 
 	for rows.Next() {
-		var formNo, store, date, drug, batch, status, createdAt, handler, nextH string
+		var id, formNo, store, date, drug, batch, status, createdAt, handler, nextH string
 		var temp, humid float64
 		var overdue, abnormal int
-		rows.Scan(&formNo, &store, &date, &drug, &batch, &temp, &humid, &status, &handler, &nextH, &overdue, &abnormal, &createdAt)
-		w.Write([]string{formNo, store, date, drug, batch, fmt.Sprintf("%.1f", temp), fmt.Sprintf("%.1f", humid), status,
+		rows.Scan(&id, &formNo, &store, &date, &drug, &batch, &temp, &humid, &status, &handler, &nextH, &overdue, &abnormal, &createdAt)
+		stage := getFormStage(id)
+		w.Write([]string{formNo, store, date, drug, batch, fmt.Sprintf("%.1f", temp), fmt.Sprintf("%.1f", humid), status, stage,
 			userNameByID(handler), userNameByID(nextH),
 			map[bool]string{true: "是", false: "否"}[overdue == 1],
 			map[bool]string{true: "是", false: "否"}[abnormal == 1],

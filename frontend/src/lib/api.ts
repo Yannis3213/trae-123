@@ -18,6 +18,7 @@ export interface ColdchainForm {
   temperature: number;
   humidity?: number;
   status: string;
+  stage: string;
   current_handler: string;
   next_handler?: string;
   current_handler_name?: string;
@@ -161,10 +162,16 @@ export function statusBadge(status: string): string {
     待提交: "badge-pending",
     已退回: "badge-returned",
     重新提交: "badge-resubmit",
+  }[status] || "badge-pending";
+}
+
+export function stageBadge(stage: string): string {
+  return {
+    待办理: "badge-pending",
     已办理: "badge-processed",
     已复核: "badge-reviewed",
     已归档: "badge-archived",
-  }[status] || "badge-pending";
+  }[stage] || "badge-pending";
 }
 
 export function getCurrentUser(): User | null {

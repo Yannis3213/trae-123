@@ -1,6 +1,6 @@
 import { A, useNavigate } from "@solidjs/router";
 import { createSignal, onMount, For } from "solid-js";
-import { apiGet, apiPost, ColdchainForm, getCurrentUser, roleLabel, statusBadge, User } from "~/lib/api";
+import { apiGet, apiPost, ColdchainForm, getCurrentUser, roleLabel, statusBadge, stageBadge, User } from "~/lib/api";
 
 export default function FormList() {
   const nav = useNavigate();
@@ -78,7 +78,7 @@ export default function FormList() {
     }
   }
 
-  const statuses = ["待提交", "已退回", "重新提交", "已办理", "已复核", "已归档"];
+  const statuses = ["待提交", "已退回", "重新提交"];
 
   return (
     <div>
@@ -166,13 +166,14 @@ export default function FormList() {
               <th>批次</th>
               <th>温度</th>
               <th>状态</th>
+              <th>办理阶段</th>
               <th>当前处理人</th>
               <th>下一处理人</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            <For each={forms()} fallback={<tr><td colspan="10" class="text-center text-slate-400 py-6">暂无数据</td></tr>}>
+            <For each={forms()} fallback={<tr><td colspan="11" class="text-center text-slate-400 py-6">暂无数据</td></tr>}>
               {(f) => (
                 <tr>
                   <td class="font-mono text-xs">{f.form_no}</td>
@@ -189,6 +190,9 @@ export default function FormList() {
                     <span class={`badge ${statusBadge(f.status)}`}>{f.status}</span>
                     {f.is_overdue === 1 && <span class="ml-1 badge badge-returned">逾期</span>}
                     {f.is_abnormal === 1 && <span class="ml-1 badge badge-returned">异常</span>}
+                  </td>
+                  <td>
+                    <span class={`badge ${stageBadge(f.stage)}`}>{f.stage}</span>
                   </td>
                   <td class="text-sm">{f.current_handler_name || f.current_handler}</td>
                   <td class="text-sm text-slate-500">{f.next_handler_name || f.next_handler || "-"}</td>

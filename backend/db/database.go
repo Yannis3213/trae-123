@@ -60,7 +60,7 @@ func createTables() error {
 			drug_batch TEXT NOT NULL,
 			temperature REAL NOT NULL,
 			humidity REAL,
-			status TEXT NOT NULL DEFAULT '待提交' CHECK(status IN ('待提交','已退回','重新提交','已办理','已复核','已归档')),
+			status TEXT NOT NULL DEFAULT '待提交' CHECK(status IN ('待提交','已退回','重新提交')),
 			current_handler TEXT NOT NULL,
 			next_handler TEXT,
 			is_overdue INTEGER DEFAULT 0,
@@ -181,7 +181,7 @@ func seedDemoData() error {
 		{"f2", "CC20260616002", "朝阳大药房", "2026-06-15", "重组人干扰素", "B20260415", "已退回", "clerk01", "pharma01", 8.5, 60.0, 0, 1, "温度超标，当日3次读数≥8℃", "温控记录缺失2小时数据"},
 		{"f3", "CC20260616003", "海淀药房", "2026-06-10", "人血白蛋白", "B20260301", "重新提交", "clerk02", "pharma02", 3.0, 50.0, 1, 0, "", "办理逾期，已超期限3天"},
 		{"f4", "CC20260616004", "朝阳大药房", "2026-06-16", "双歧杆菌三联", "B20260601", "待提交", "clerk01", "pharma01", 4.0, 55.0, 0, 0, "", ""},
-		{"f5", "CC20260616005", "海淀药房", "2026-06-14", "肝素钠注射液", "B20260510", "已办理", "pharma02", "manager01", 2.8, 48.0, 0, 0, "", ""},
+		{"f5", "CC20260616005", "海淀药房", "2026-06-14", "肝素钠注射液", "B20260510", "待提交", "pharma02", "manager01", 2.8, 48.0, 0, 0, "", ""},
 	}
 	for _, f := range forms {
 		deadline := "2026-06-20"
@@ -205,7 +205,7 @@ func seedDemoData() error {
 		{"p5", "f3", "退回补正", "待提交", "已退回", "pharma02", "pharmacist", "缺少异常处置记录"},
 		{"p6", "f3", "补正", "已退回", "重新提交", "clerk02", "store_clerk", "补充处置记录后重新提交，但已逾期"},
 		{"p7", "f5", "提交", "", "待提交", "clerk02", "store_clerk", ""},
-		{"p8", "f5", "办理", "待提交", "已办理", "pharma02", "pharmacist", "材料齐全，审核通过"},
+		{"p8", "f5", "办理", "待提交", "待提交", "pharma02", "pharmacist", "材料齐全，审核通过"},
 	}
 	for _, r := range records {
 		_, err := DB.Exec(`INSERT INTO process_records(id,form_id,action,from_status,to_status,operator,operator_role,remark) VALUES(?,?,?,?,?,?,?,?)`,

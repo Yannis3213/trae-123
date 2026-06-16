@@ -10,6 +10,7 @@ import {
   ProcessRecord,
   roleLabel,
   statusBadge,
+  stageBadge,
   User,
 } from "~/lib/api";
 
@@ -52,17 +53,10 @@ export default function FormDetail() {
   function availableActions(): string[] {
     const f = form();
     if (!f || !user) return [];
-    const s = f.status;
+    const s = f.stage;
     const r = user.role;
     const map: Record<string, Record<string, string[]>> = {
-      待提交: {
-        pharmacist: ["退回补正", "办理"],
-        inspector: ["退回补正", "办理"],
-      },
-      已退回: {
-        store_clerk: ["补正"],
-      },
-      重新提交: {
+      待办理: {
         pharmacist: ["退回补正", "办理"],
         inspector: ["退回补正", "办理"],
       },
@@ -73,7 +67,14 @@ export default function FormDetail() {
         regional_manager: ["归档"],
       },
     };
-    return map[s]?.[r] || [];
+    const baseActions = map[s]?.[r] || [];
+    if (f.status === "已退回" && r === "store_clerk") {
+      baseActions.push("补正");
+    }
+    if ((f.status === "待提交" || f.status === "重新提交") && r === "pharmacist") {
+      if (!baseActions.includes("退回补正")) baseActions.push("退回补正");
+    }
+    return baseActions;
   }
 
   async function handleAction() {
@@ -93,7 +94,10 @@ export default function FormDetail() {
       const handlerInfo = (res as any).next_handler_name
         ? `，下一处理人：${(res as any).next_handler_name}`
         : "";
-      setInfo(`操作成功，状态已变更为「${(res as any).status}」${handlerInfo}`);
+      const stageInfo = (res as any).stage
+        ? `，办理阶段：${(res as any).stage}`
+        : "";
+      setInfo(`操作成功，状态：${(res as any).status}${stageInfo}${handlerInfo}`);
       setAction("");
       setRemark("");
       setNextHandler("");
@@ -173,10 +177,16 @@ export default function FormDetail() {
               <div class="font-medium">{form()!.inspection_date}</div>
             </div>
             <div>
-              <div class="text-xs text-slate-500">状态</div>
+              <div class="text-xs text-slate-500">状态（三态）</div>
               <div>
                 <span class={`badge ${statusBadge(form()!.status)}`}>{form()!.status}</span>
                 {form()!.is_overdue === 1 && <span class="ml-1 badge badge-returned">逾期</span>}
+              </div>
+            </div>
+            <div>
+              <div class="text-xs text-slate-500">办理阶段</div>
+              <div>
+                <span class={`badge ${stageBadge(form()!.stage)}`}>{form()!.stage}</span>
               </div>
             </div>
             <div>

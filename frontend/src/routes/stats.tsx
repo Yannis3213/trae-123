@@ -9,6 +9,12 @@ interface Stats {
   resubmit: number;
   overdue: number;
   abnormal: number;
+  stages: {
+    todo: number;
+    processed: number;
+    reviewed: number;
+    archived: number;
+  };
   by_store: Array<{ store: string; count: number; abnormal: number }>;
 }
 
@@ -36,6 +42,13 @@ export default function Stats() {
     { label: "温度异常", value: stats()?.abnormal ?? 0, color: "text-orange-600" },
   ];
 
+  const stageCards = () => [
+    { label: "待办理", value: stats()?.stages?.todo ?? 0, color: "text-slate-600" },
+    { label: "已办理", value: stats()?.stages?.processed ?? 0, color: "text-emerald-600" },
+    { label: "已复核", value: stats()?.stages?.reviewed ?? 0, color: "text-cyan-600" },
+    { label: "已归档", value: stats()?.stages?.archived ?? 0, color: "text-slate-400" },
+  ];
+
   return (
     <div class="space-y-4">
       <div class="flex items-center justify-between">
@@ -45,10 +58,23 @@ export default function Stats() {
 
       {error() && <div class="alert alert-error">{error()}</div>}
 
+      <h3 class="font-bold text-slate-700">按状态（三态）统计</h3>
       <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <For each={cards()}>
           {(c) => (
             <div class="card">
+              <div class="text-xs text-slate-500">{c.label}</div>
+              <div class={`text-3xl font-bold mt-1 ${c.color}`}>{c.value}</div>
+            </div>
+          )}
+        </For>
+      </div>
+
+      <h3 class="font-bold text-slate-700 mt-4">按办理阶段统计</h3>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <For each={stageCards()}>
+          {(c) => (
+            <div class="card border-slate-200">
               <div class="text-xs text-slate-500">{c.label}</div>
               <div class={`text-3xl font-bold mt-1 ${c.color}`}>{c.value}</div>
             </div>
