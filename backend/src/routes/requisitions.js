@@ -290,24 +290,30 @@ router.post('/', async (ctx) => {
     ]);
   }
 
-  if (attachments && Array.isArray(attachments)) {
-    for (const att of attachments) {
-      await db.execute(`
-        INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
-        VALUES (?, ?, ?, ?, ?)
-      `, [requisitionId, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
-    }
-  }
-
   const traceId = await addProcessTrace(
     db, requisitionId, 'submit', null, 'pending',
     userId, user.name, 'teacher',
     { comment: '教务老师提交领用申请', audit_remark: reqAuditRemark }
   );
 
+  if (attachments && Array.isArray(attachments)) {
+    for (const att of attachments) {
+      await db.execute(`
+        INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by, item_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `, [requisitionId, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId, att.item_id || null]);
+    }
+  }
+
   if (itemDiffSummaries.length > 0) {
     await addAuditNote(db, requisitionId, traceId, 'diff',
       '教材信息与系统数据存在差异: ' + itemDiffSummaries.map(s => s.item).join(', '),
+      userId, user.name);
+  }
+
+  if (attachments && Array.isArray(attachments) && attachments.length > 0) {
+    await addAuditNote(db, requisitionId, traceId, 'attachment',
+      '提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
       userId, user.name);
   }
 
@@ -334,7 +340,7 @@ router.post('/:id/handle', async (ctx) => {
   }
 
   const { id } = ctx.params;
-  const { action, items, correction_reason, return_opinion, comment, evidence } = ctx.request.body;
+  const { action, items, correction_reason, return_opinion, comment, evidence, attachments } = ctx.request.body;
 
   const requisition = await db.queryOne('SELECT * FROM requisitions WHERE id = ?', [id]);
   if (!requisition) {
@@ -374,7 +380,22 @@ router.post('/:id/handle', async (ctx) => {
       { comment: comment || '退回补正', correction_reason, return_opinion }
     );
 
+    if (attachments && Array.isArray(attachments)) {
+      for (const att of attachments) {
+        await db.execute(`
+          INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
+          VALUES (?, ?, ?, ?, ?)
+        `, [id, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
+      }
+    }
+
     await addAuditNote(db, id, traceId, 'return', '退回补正：' + return_opinion, userId, user.name);
+
+    if (attachments && Array.isArray(attachments) && attachments.length > 0) {
+      await addAuditNote(db, id, traceId, 'attachment',
+        '处理时提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
+        userId, user.name);
+    }
 
     ctx.body = { success: true, message: '已退回补正' };
     return;
@@ -475,9 +496,24 @@ router.post('/:id/handle', async (ctx) => {
       }
     );
 
+    if (attachments && Array.isArray(attachments)) {
+      for (const att of attachments) {
+        await db.execute(`
+          INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
+          VALUES (?, ?, ?, ?, ?)
+        `, [id, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
+      }
+    }
+
     if (toStatus === 'abnormal') {
       await addAuditNote(db, id, traceId, 'abnormal',
         '异常回传：异常' + abnormalQty + '本，缺货' + backorderQty + '本',
+        userId, user.name);
+    }
+
+    if (attachments && Array.isArray(attachments) && attachments.length > 0) {
+      await addAuditNote(db, id, traceId, 'attachment',
+        '处理时提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
         userId, user.name);
     }
 
@@ -501,7 +537,7 @@ router.post('/:id/confirm', async (ctx) => {
   }
 
   const { id } = ctx.params;
-  const { action, comment, correction_reason, return_opinion } = ctx.request.body;
+  const { action, comment, correction_reason, return_opinion, attachments } = ctx.request.body;
 
   const requisition = await db.queryOne('SELECT * FROM requisitions WHERE id = ?', [id]);
   if (!requisition) {
@@ -530,11 +566,26 @@ router.post('/:id/confirm', async (ctx) => {
       WHERE id = ?
     `, [userId, user.name, new Date().toISOString(), id]);
 
-    await addProcessTrace(
+    const traceId = await addProcessTrace(
       db, id, 'confirm', fromStatus, 'completed',
       userId, user.name, 'principal',
       { comment: comment || '校长确认归档' }
     );
+
+    if (attachments && Array.isArray(attachments)) {
+      for (const att of attachments) {
+        await db.execute(`
+          INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
+          VALUES (?, ?, ?, ?, ?)
+        `, [id, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
+      }
+    }
+
+    if (attachments && Array.isArray(attachments) && attachments.length > 0) {
+      await addAuditNote(db, id, traceId, 'attachment',
+        '确认时提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
+        userId, user.name);
+    }
 
     ctx.body = { success: true, message: '确认完成，已归档' };
   } else if (action === 'return') {
@@ -561,6 +612,21 @@ router.post('/:id/confirm', async (ctx) => {
 
     await addAuditNote(db, id, traceId, 'return_principal', '校长退回：' + return_opinion, userId, user.name);
 
+    if (attachments && Array.isArray(attachments)) {
+      for (const att of attachments) {
+        await db.execute(`
+          INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
+          VALUES (?, ?, ?, ?, ?)
+        `, [id, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
+      }
+    }
+
+    if (attachments && Array.isArray(attachments) && attachments.length > 0) {
+      await addAuditNote(db, id, traceId, 'attachment',
+        '退回时提交附件: ' + attachments.map(a => a.filename || a.name || '').join(', '),
+        userId, user.name);
+    }
+
     ctx.body = { success: true, message: '已退回班主任处理' };
   } else {
     ctx.status = 400;
@@ -580,7 +646,7 @@ router.post('/:id/backorder/handle', async (ctx) => {
   }
 
   const { id } = ctx.params;
-  const { backorder_id, evidence, remark, quantity } = ctx.request.body;
+  const { backorder_id, evidence, remark, quantity, attachments } = ctx.request.body;
 
   const backorder = await db.queryOne('SELECT * FROM backorders WHERE id = ? AND requisition_id = ?', [backorder_id, id]);
   if (!backorder) {
@@ -646,11 +712,26 @@ router.post('/:id/backorder/handle', async (ctx) => {
     `, [sumResult.total || 0, id]);
   }
 
-  await addProcessTrace(
+  const traceId = await addProcessTrace(
     db, id, 'backorder_complete', 'abnormal', allCompleted ? 'completed' : 'abnormal',
     userId, user.name, 'headteacher',
     { comment: '缺货补发处理：' + backorder.textbook_name + ' ' + (quantity || backorder.quantity) + '本' }
   );
+
+  if (attachments && Array.isArray(attachments)) {
+    for (const att of attachments) {
+      await db.execute(`
+        INSERT INTO attachments (requisition_id, item_id, type, filename, original_name, uploaded_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `, [id, backorder.item_id, att.type || 'backorder_evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
+    }
+  }
+
+  if (attachments && Array.isArray(attachments) && attachments.length > 0) {
+    await addAuditNote(db, id, traceId, 'attachment',
+      '补发证据: ' + attachments.map(a => a.filename || a.name || '').join(', '),
+      userId, user.name);
+  }
 
   ctx.body = { success: true, message: '补发处理成功' };
 });

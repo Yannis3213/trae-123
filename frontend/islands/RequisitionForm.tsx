@@ -25,6 +25,14 @@ interface FormItem {
   stock: number;
 }
 
+interface AttachmentItem {
+  id: string;
+  type: "evidence" | "import";
+  filename: string;
+  original_name: string;
+  remark?: string;
+}
+
 export default function RequisitionForm() {
   const [user, setUser] = useState<any>(null);
   const [textbooks, setTextbooks] = useState<Textbook[]>([]);
@@ -44,6 +52,9 @@ export default function RequisitionForm() {
   const [remark, setRemark] = useState("");
   const [evidence, setEvidence] = useState("");
   const [items, setItems] = useState<FormItem[]>([]);
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [newAttachmentName, setNewAttachmentName] = useState("");
+  const [newAttachmentType, setNewAttachmentType] = useState<"evidence" | "import">("evidence");
 
   const [showTextbookPicker, setShowTextbookPicker] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
@@ -120,6 +131,22 @@ export default function RequisitionForm() {
     );
   };
 
+  const addAttachment = () => {
+    if (!newAttachmentName.trim()) return;
+    const att: AttachmentItem = {
+      id: Date.now().toString() + Math.random(),
+      type: newAttachmentType,
+      filename: newAttachmentName.trim(),
+      original_name: newAttachmentName.trim(),
+    };
+    setAttachments((prev) => [...prev, att]);
+    setNewAttachmentName("");
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
+
   const handleSubmit = async () => {
     if (!title.trim()) {
       setError("请填写领用单标题");
@@ -167,6 +194,11 @@ export default function RequisitionForm() {
           subject: i.subject,
           grade,
           quantity: i.quantity,
+        })),
+        attachments: attachments.map((a) => ({
+          type: a.type,
+          filename: a.filename,
+          original_name: a.original_name,
         })),
       };
 
@@ -408,6 +440,110 @@ export default function RequisitionForm() {
               style={{ minHeight: "60px" }}
             />
           </div>
+        </div>
+
+        <div className="card">
+          <div className="flex-between mb-4">
+            <h3 className="card-title" style={{ marginBottom: 0 }}>
+              附件/证据明细 ({attachments.length} 项)
+            </h3>
+          </div>
+
+          <div className="form-row" style={{ marginBottom: "16px" }}>
+            <div className="form-group" style={{ flex: 1 }}>
+              <label className="form-label">附件类型</label>
+              <select
+                className="form-select"
+                value={newAttachmentType}
+                onChange={(e) =>
+                  setNewAttachmentType(
+                    (e.target as HTMLSelectElement).value as "evidence" | "import"
+                  )
+                }
+              >
+                <option value="evidence">证据材料</option>
+                <option value="import">导入文件</option>
+              </select>
+            </div>
+            <div className="form-group" style={{ flex: 2 }}>
+              <label className="form-label">文件名称</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  className="form-input"
+                  value={newAttachmentName}
+                  onInput={(e) =>
+                    setNewAttachmentName((e.target as HTMLInputElement).value)
+                  }
+                  placeholder="如：领用申请表.pdf"
+                  style={{ flex: 1 }}
+                  onKeyDown={(e) => {
+                    if ((e as KeyboardEvent).key === "Enter") {
+                      (e as KeyboardEvent).preventDefault();
+                      addAttachment();
+                    }
+                  }}
+                />
+                <button
+                  className="btn btn-primary"
+                  onClick={addAttachment}
+                  disabled={!newAttachmentName.trim()}
+                >
+                  + 添加
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {attachments.length === 0 ? (
+            <div
+              style={{
+                textAlign: "center",
+                padding: "30px",
+                color: "#a0aec0",
+                border: "2px dashed #e2e8f0",
+                borderRadius: "8px",
+              }}
+            >
+              暂无附件，请添加相关证据或文件
+            </div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: "120px" }}>类型</th>
+                  <th>文件名称</th>
+                  <th style={{ width: "100px" }}>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {attachments.map((att) => (
+                  <tr key={att.id}>
+                    <td>
+                      <span
+                        className={`badge ${
+                          att.type === "evidence"
+                            ? "badge-success"
+                            : "badge-info"
+                        }`}
+                      >
+                        {att.type === "evidence" ? "证据材料" : "导入文件"}
+                      </span>
+                    </td>
+                    <td>📄 {att.filename}</td>
+                    <td>
+                      <button
+                        className="btn btn-sm btn-danger"
+                        onClick={() => removeAttachment(att.id)}
+                      >
+                        删除
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
 
         <div className="card">

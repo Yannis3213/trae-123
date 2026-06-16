@@ -66,6 +66,20 @@ interface Backorder {
   remark: string;
 }
 
+interface Attachment {
+  id: number;
+  requisition_id: number;
+  item_id: number | null;
+  type: string;
+  filename: string;
+  original_name: string;
+  file_path: string | null;
+  file_size: number | null;
+  mime_type: string | null;
+  uploaded_by: number | null;
+  created_at: string;
+}
+
 interface Requisition {
   id: number;
   requisition_no: string;
@@ -107,6 +121,7 @@ export default function RequisitionDetail({ id }: Props) {
   const [traces, setTraces] = useState<ProcessTrace[]>([]);
   const [auditNotes, setAuditNotes] = useState<AuditNote[]>([]);
   const [backorders, setBackorders] = useState<Backorder[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("items");
   const [user, setUser] = useState<any>(null);
@@ -151,6 +166,7 @@ export default function RequisitionDetail({ id }: Props) {
         setTraces(result.data.traces);
         setAuditNotes(result.data.audit_notes);
         setBackorders(result.data.backorders);
+        setAttachments(result.data.attachments || []);
       }
     } finally {
       setLoading(false);
@@ -422,6 +438,12 @@ export default function RequisitionDetail({ id }: Props) {
                 教材明细
               </div>
               <div
+                className={`tab ${activeTab === "attachments" ? "active" : ""}`}
+                onClick={() => setActiveTab("attachments")}
+              >
+                附件清单 ({attachments.length})
+              </div>
+              <div
                 className={`tab ${activeTab === "traces" ? "active" : ""}`}
                 onClick={() => setActiveTab("traces")}
               >
@@ -534,6 +556,109 @@ export default function RequisitionDetail({ id }: Props) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {activeTab === "attachments" && (
+          <div className="card">
+            <h3 className="card-title">附件清单</h3>
+            {attachments.length === 0 ? (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "40px",
+                  color: "#a0aec0",
+                }}
+              >
+                暂无附件
+              </div>
+            ) : (
+              <>
+                {attachments.filter(a => a.type === "import").length > 0 && (
+                  <div style={{ marginBottom: "24px" }}>
+                    <h4 style={{ marginBottom: "12px", color: "#2b6cb0" }}>
+                      📥 导入文件
+                    </h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>文件名称</th>
+                          <th>原始名称</th>
+                          <th style={{ width: "120px" }}>大小</th>
+                          <th style={{ width: "180px" }}>上传时间</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attachments.filter(a => a.type === "import").map((att) => (
+                          <tr key={att.id}>
+                            <td style={{ fontWeight: "500" }}>📄 {att.filename}</td>
+                            <td>{att.original_name || "-"}</td>
+                            <td>{att.file_size ? (att.file_size / 1024).toFixed(1) + " KB" : "-"}</td>
+                            <td className="text-sm text-muted">{formatDate(att.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {attachments.filter(a => a.type === "evidence").length > 0 && (
+                  <div style={{ marginBottom: "24px" }}>
+                    <h4 style={{ marginBottom: "12px", color: "#2f855a" }}>
+                      📋 证据材料
+                    </h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>文件名称</th>
+                          <th>原始名称</th>
+                          <th style={{ width: "120px" }}>大小</th>
+                          <th style={{ width: "180px" }}>上传时间</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attachments.filter(a => a.type === "evidence").map((att) => (
+                          <tr key={att.id}>
+                            <td style={{ fontWeight: "500" }}>📄 {att.filename}</td>
+                            <td>{att.original_name || "-"}</td>
+                            <td>{att.file_size ? (att.file_size / 1024).toFixed(1) + " KB" : "-"}</td>
+                            <td className="text-sm text-muted">{formatDate(att.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {attachments.filter(a => a.type === "backorder_evidence").length > 0 && (
+                  <div>
+                    <h4 style={{ marginBottom: "12px", color: "#d69e2e" }}>
+                      🚚 补发证据
+                    </h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>文件名称</th>
+                          <th>原始名称</th>
+                          <th style={{ width: "120px" }}>大小</th>
+                          <th style={{ width: "180px" }}>上传时间</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attachments.filter(a => a.type === "backorder_evidence").map((att) => (
+                          <tr key={att.id}>
+                            <td style={{ fontWeight: "500" }}>📄 {att.filename}</td>
+                            <td>{att.original_name || "-"}</td>
+                            <td>{att.file_size ? (att.file_size / 1024).toFixed(1) + " KB" : "-"}</td>
+                            <td className="text-sm text-muted">{formatDate(att.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
 

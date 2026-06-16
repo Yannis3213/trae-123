@@ -59,12 +59,14 @@ router.post('/requisitions', async (ctx) => {
   `, [batchNo, file.originalFilename || file.name, rows.length, userId, '导入处理中']);
   const batchId = batchResult.lastInsertRowid;
 
+  let importAttachmentId = null;
   if (file.filepath || file.path) {
-    await db.execute(`
+    const attResult = await db.execute(`
       INSERT INTO attachments (requisition_id, type, filename, original_name, file_path, file_size, uploaded_by)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `, [null, 'import', batchNo + '.xlsx', file.originalFilename || file.name,
       file.filepath || file.path, file.size || 0, userId]);
+    importAttachmentId = attResult.lastInsertRowid;
   }
 
   let successCount = 0;
@@ -214,6 +216,14 @@ router.post('/requisitions', async (ctx) => {
 
       const reqId = reqResult.lastInsertRowid;
 
+      if (importAttachmentId !== null) {
+        await db.execute(`
+          INSERT INTO attachments (requisition_id, type, filename, original_name, file_path, file_size, uploaded_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `, [reqId, 'import', batchNo + '.xlsx', file.originalFilename || file.name,
+          file.filepath || file.path, file.size || 0, userId]);
+      }
+
       for (const item of items) {
         await db.execute(`
           INSERT INTO requisition_items (
@@ -249,6 +259,15 @@ router.post('/requisitions', async (ctx) => {
           VALUES (?, ?, 'stock_shortage', ?, ?, ?)
         `, [reqId, traceId.lastInsertRowid,
           '库存不足: ' + failItems.map(i => i.textbook_name + '(' + i.fail_reason + ')').join('; '),
+          userId, user.name]);
+      }
+
+      if (importAttachmentId !== null) {
+        await db.execute(`
+          INSERT INTO audit_notes (requisition_id, trace_id, type, content, operator_id, operator_name)
+          VALUES (?, ?, 'attachment', ?, ?, ?)
+        `, [reqId, traceId.lastInsertRowid,
+          '导入文件: ' + (file.originalFilename || file.name),
           userId, user.name]);
       }
 
