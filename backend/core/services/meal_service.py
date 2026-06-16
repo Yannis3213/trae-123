@@ -14,7 +14,8 @@ from ..schemas import (
     SatisfactionFollowupSchema, EvidenceSchema,
     OperationLogSchema, OfflineLedgerSchema,
     MealServiceOrderCreateSchema, MealServiceOrderUpdateSchema,
-    StatisticsSchema, PaginatedResponse, BatchImportResponse, BatchImportResultSchema
+    StatisticsSchema, PaginatedResponse, BatchImportResponse, BatchImportResultSchema,
+    BatchOperationItemSchema,
 )
 
 
@@ -856,8 +857,9 @@ class MealServiceOrderService:
                         user: User, remark: str = '') -> EvidenceSchema:
         order = MealServiceOrder.objects.get(id=order_id)
 
-        if order.status == OrderStatus.ARCHIVED and user.role != Role.VERIFIER:
-            raise PermissionError('越权：已归档服务单只有复核负责人可以上传证据')
+        permissions = cls._check_permissions(order, user)
+        if not permissions['can_upload_evidence']:
+            raise PermissionError(f'越权：当前岗位无权在该服务单上传证据（状态：{cls._get_status_display(order.status)}，岗位：{user.get_role_display()}）')
 
         evidence = Evidence.objects.create(
             order=order,
@@ -897,11 +899,9 @@ class MealServiceOrderService:
         order = MealServiceOrder.objects.get(id=order_id)
         evidence = Evidence.objects.get(id=evidence_id, order_id=order_id)
 
-        if user.role != Role.REGISTRAR:
-            raise PermissionError('越权：只有登记员可以删除证据')
-
-        if order.status not in [OrderStatus.DRAFT, OrderStatus.RETURNED]:
-            raise ValueError('状态冲突：只有草稿或已退回状态可以删除证据')
+        permissions = cls._check_permissions(order, user)
+        if not permissions['can_delete_evidence']:
+            raise PermissionError(f'越权：当前岗位无权在该服务单删除证据（状态：{cls._get_status_display(order.status)}，岗位：{user.get_role_display()}）')
 
         title = evidence.title
         evidence.delete()
@@ -918,37 +918,42 @@ class MealServiceOrderService:
         return True
 
     @classmethod
-    def batch_operation(cls, order_ids: List[int], operation: str, user: User) -> dict:
+    def batch_operation(cls, items: List[BatchOperationItemSchema], operation: str, user: User) -> dict:
         results = []
         success_count = 0
         failed_count = 0
 
-        for order_id in order_ids:
+        for item in items:
             order = None
             try:
-                order = MealServiceOrder.objects.get(id=order_id)
+                order = MealServiceOrder.objects.get(id=item.order_id)
 
                 if operation == 'submit':
-                    cls.submit_order(order_id, user)
+                    cls.submit_order(item.order_id, user)
                 elif operation == 'audit_pass':
-                    cls.audit_pass(order_id, '', user)
+                    cls.audit_pass(item.order_id, '', user, version=item.version)
+                elif operation == 'audit_reject':
+                    cls.audit_reject(item.order_id, '', user, version=item.version)
                 elif operation == 'verify_pass':
-                    cls.verify_pass(order_id, '', user)
+                    cls.verify_pass(item.order_id, '', user, version=item.version)
+                elif operation == 'verify_reject':
+                    cls.verify_reject(item.order_id, '', user, version=item.version)
                 else:
                     raise ValueError(f'不支持的批量操作：{operation}')
 
                 results.append({
-                    'order_id': order_id,
+                    'order_id': item.order_id,
                     'order_no': order.order_no,
                     'elder_name': order.elder_name,
                     'success': True,
                     'error': None,
+                    'error_type': None,
                 })
                 success_count += 1
 
             except MealServiceOrder.DoesNotExist:
                 results.append({
-                    'order_id': order_id,
+                    'order_id': item.order_id,
                     'order_no': '',
                     'elder_name': '',
                     'success': False,
@@ -958,7 +963,7 @@ class MealServiceOrderService:
                 failed_count += 1
             except PermissionError as e:
                 results.append({
-                    'order_id': order_id,
+                    'order_id': item.order_id,
                     'order_no': order.order_no if order else '',
                     'elder_name': order.elder_name if order else '',
                     'success': False,
@@ -981,7 +986,7 @@ class MealServiceOrderService:
                     error_type = 'dietary_mismatch'
 
                 results.append({
-                    'order_id': order_id,
+                    'order_id': item.order_id,
                     'order_no': order.order_no if order else '',
                     'elder_name': order.elder_name if order else '',
                     'success': False,
@@ -991,7 +996,7 @@ class MealServiceOrderService:
                 failed_count += 1
 
         return {
-            'total_count': len(order_ids),
+            'total_count': len(items),
             'success_count': success_count,
             'failed_count': failed_count,
             'results': results,

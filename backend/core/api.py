@@ -11,6 +11,7 @@ from .schemas import (
     StatisticsSchema, PaginatedResponse, AuditSchema,
     CorrectSchema, BatchImportResponse, EvidenceSchema,
     AuditFormSchema, VerifyFormSchema, BatchOperationResponse,
+    BatchOperationRequestSchema,
 )
 
 router = Router()
@@ -71,8 +72,8 @@ def get_orders(
 
 
 @router.post('/orders/batch', response=BatchOperationResponse, tags=['批量操作'], auth=auth)
-def batch_operation(request, operation: str, order_ids: list[int]):
-    return MealServiceOrderService.batch_operation(order_ids, operation, request.user)
+def batch_operation(request, payload: BatchOperationRequestSchema):
+    return MealServiceOrderService.batch_operation(payload.items, payload.operation, request.user)
 
 
 @router.post('/orders/import', response=BatchImportResponse, tags=['批量导入'], auth=auth)

@@ -246,6 +246,16 @@ class BatchOperationResultSchema(BaseModel):
     error_type: Optional[str] = None
 
 
+class BatchOperationItemSchema(BaseModel):
+    order_id: int
+    version: int
+
+
+class BatchOperationRequestSchema(BaseModel):
+    operation: str
+    items: List[BatchOperationItemSchema]
+
+
 class BatchOperationResponse(BaseModel):
     total_count: int
     success_count: int

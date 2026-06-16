@@ -129,17 +129,27 @@ export default function OrdersPage() {
     }
 
     const token = localStorage.getItem("token");
+    const items = orders
+      .filter((o) => selectedIds.includes(o.id))
+      .map((o) => ({ order_id: o.id, version: o.version }));
+
     try {
-      const res = await fetch("http://localhost:8006/api/orders/batch?operation=submit", {
+      const res = await fetch("http://localhost:8006/api/orders/batch", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(selectedIds),
+        body: JSON.stringify({ operation: "submit", items }),
       });
       const data = await res.json();
-      alert(`批量提交完成：成功 ${data.success_count} 条，失败 ${data.failed_count} 条`);
+      const failedDetails = data.results
+        .filter((r: any) => !r.success)
+        .map((r: any) => `${r.elder_name || r.order_no}: ${r.error}`)
+        .join("\n");
+      let msg = `批量提交完成：成功 ${data.success_count} 条，失败 ${data.failed_count} 条`;
+      if (failedDetails) msg += `\n\n失败详情：\n${failedDetails}`;
+      alert(msg);
       fetchData();
       setSelectedIds([]);
     } catch (error) {
