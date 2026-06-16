@@ -1,4 +1,4 @@
-import { createSignal, createEffect, onMount, For } from "solid-js";
+import { createSignal, createEffect, onMount, For, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { api } from "../lib/api";
 import { authStore } from "../store/auth";
@@ -29,6 +29,15 @@ interface Application {
   intendedParkArea: string;
 }
 
+interface BatchResult {
+  id: string;
+  applicationId: string;
+  applicationNo: string;
+  enterpriseName: string;
+  success: boolean;
+  message: string;
+}
+
 interface Props {
   refreshTrigger?: number;
 }
@@ -46,6 +55,8 @@ export default function ApplicationList(props: Props) {
   const [pageSize] = createSignal(10);
   const [batchLoading, setBatchLoading] = createSignal(false);
   const [message, setMessage] = createSignal<{ type: string; text: string } | null>(null);
+  const [batchResults, setBatchResults] = createSignal<BatchResult[]>([]);
+  const [showBatchModal, setShowBatchModal] = createSignal(false);
 
   const totalPages = () => Math.ceil(total() / pageSize());
 
@@ -121,8 +132,16 @@ export default function ApplicationList(props: Props) {
     setBatchLoading(true);
     setMessage(null);
     try {
-      await api.batchSubmitForReview({ applicationIds: selectedIds() });
-      setMessage({ type: "success", text: `成功提交 ${selectedIds().length} 条记录审核` });
+      const results: BatchResult[] = await api.batchSubmitForReview({ applicationIds: selectedIds() });
+      const successCount = results.filter((r: BatchResult) => r.success).length;
+      const failCount = results.filter((r: BatchResult) => !r.success).length;
+      setBatchResults(results);
+      setShowBatchModal(true);
+      if (failCount === 0) {
+        setMessage({ type: "success", text: `全部 ${successCount} 条记录提交审核成功` });
+      } else {
+        setMessage({ type: "error", text: `${successCount} 条成功，${failCount} 条失败，请查看详情` });
+      }
       setSelectedIds([]);
       loadApplications();
     } catch (e: any) {
@@ -344,6 +363,56 @@ export default function ApplicationList(props: Props) {
           )}
         </>
       )}
+
+      <Show when={showBatchModal()}>
+        <div class="modal-overlay" onClick={(e) => e.target === e.currentTarget && setShowBatchModal(false)}>
+          <div class="modal" style="max-width: 640px;">
+            <div class="modal-header">
+              <div class="modal-title">批量提交审核结果</div>
+              <button class="modal-close" onClick={() => setShowBatchModal(false)}>×</button>
+            </div>
+            <div class="modal-body">
+              <div style="margin-bottom: 12px;">
+                <span class="tag tag-green" style="margin-right: 8px;">
+                  成功: {batchResults().filter(r => r.success).length}
+                </span>
+                <span class="tag tag-red">
+                  失败: {batchResults().filter(r => !r.success).length}
+                </span>
+              </div>
+              <table style="width: 100%; font-size: 13px;">
+                <thead>
+                  <tr>
+                    <th>编号</th>
+                    <th>企业名称</th>
+                    <th>结果</th>
+                    <th>原因</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={batchResults()}>
+                    {(r) => (
+                      <tr style={r.success ? "" : "background: #fff1f0;"}>
+                        <td>{r.applicationNo}</td>
+                        <td>{r.enterpriseName}</td>
+                        <td>
+                          <span class={`tag ${r.success ? "tag-green" : "tag-red"}`}>
+                            {r.success ? "成功" : "失败"}
+                          </span>
+                        </td>
+                        <td style="color: #888;">{r.success ? "-" : r.message}</td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-primary" onClick={() => setShowBatchModal(false)}>确定</button>
+            </div>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

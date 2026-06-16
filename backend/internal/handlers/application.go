@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"park-investment-system/internal/database"
 	"park-investment-system/internal/models"
@@ -32,12 +33,14 @@ func addAuditTrail(tx *sql.Tx, appID, node, action, fromStatus, toStatus, operat
 func scanApplication(rows *sql.Rows) (*models.EnterpriseApplication, error) {
 	var app models.EnterpriseApplication
 	var actualFinishDate sql.NullTime
+	var assignedTo sql.NullString
+	var assignedToName sql.NullString
 	err := rows.Scan(
 		&app.ID, &app.ApplicationNo, &app.EnterpriseName, &app.UnifiedCreditCode,
 		&app.LegalPerson, &app.ContactPerson, &app.ContactPhone,
 		&app.IndustryCategory, &app.RegisteredCapital, &app.IntendedParkArea,
 		&app.LeaseArea, &app.BusinessScope, &app.Status, &app.SubStatus,
-		&app.CurrentNode, &app.WarningStatus, &app.AssignedTo, &app.AssignedToName,
+		&app.CurrentNode, &app.WarningStatus, &assignedTo, &assignedToName,
 		&app.SubmittedBy, &app.SubmittedByName, &app.SubmittedAt,
 		&app.ExpectedFinishDate, &actualFinishDate, &app.NodeDeadline,
 		&app.IsOverdue, &app.OverdueDays, &app.CreatedAt, &app.UpdatedAt,
@@ -45,12 +48,20 @@ func scanApplication(rows *sql.Rows) (*models.EnterpriseApplication, error) {
 	if actualFinishDate.Valid {
 		app.ActualFinishDate = &actualFinishDate.Time
 	}
+	if assignedTo.Valid {
+		app.AssignedTo = assignedTo.String
+	}
+	if assignedToName.Valid {
+		app.AssignedToName = assignedToName.String
+	}
 	return &app, err
 }
 
 func getFullApplication(appID string) (*models.EnterpriseApplication, error) {
 	var app models.EnterpriseApplication
 	var actualFinishDate sql.NullTime
+	var assignedTo sql.NullString
+	var assignedToName sql.NullString
 	err := database.DB.QueryRow(`
 		SELECT id, application_no, enterprise_name, unified_credit_code, legal_person,
 			contact_person, contact_phone, industry_category, registered_capital,
@@ -66,7 +77,7 @@ func getFullApplication(appID string) (*models.EnterpriseApplication, error) {
 		&app.LegalPerson, &app.ContactPerson, &app.ContactPhone,
 		&app.IndustryCategory, &app.RegisteredCapital, &app.IntendedParkArea,
 		&app.LeaseArea, &app.BusinessScope, &app.Status, &app.SubStatus,
-		&app.CurrentNode, &app.WarningStatus, &app.AssignedTo, &app.AssignedToName,
+		&app.CurrentNode, &app.WarningStatus, &assignedTo, &assignedToName,
 		&app.SubmittedBy, &app.SubmittedByName, &app.SubmittedAt,
 		&app.ExpectedFinishDate, &actualFinishDate, &app.NodeDeadline,
 		&app.IsOverdue, &app.OverdueDays, &app.CreatedAt, &app.UpdatedAt,
@@ -77,11 +88,23 @@ func getFullApplication(appID string) (*models.EnterpriseApplication, error) {
 	if actualFinishDate.Valid {
 		app.ActualFinishDate = &actualFinishDate.Time
 	}
+	if assignedTo.Valid {
+		app.AssignedTo = assignedTo.String
+	}
+	if assignedToName.Valid {
+		app.AssignedToName = assignedToName.String
+	}
 
-	review, _ := getQualificationReview(appID)
+	review, err := getQualificationReview(appID)
+	if err != nil {
+		log.Printf("Error getting qualification review for %s: %v", appID, err)
+	}
 	app.QualificationReview = review
 
-	reg, _ := getEnterpriseRegistration(appID)
+	reg, err := getEnterpriseRegistration(appID)
+	if err != nil {
+		log.Printf("Error getting registration for %s: %v", appID, err)
+	}
 	app.Registration = reg
 
 	trails, _ := getAuditTrails(appID)
@@ -205,6 +228,7 @@ func GetApplication(c echo.Context) error {
 func getQualificationReview(appID string) (*models.QualificationReview, error) {
 	var review models.QualificationReview
 	var reviewedAt sql.NullTime
+	var reviewedBy, reviewedByName, reviewOpinion, reviewResult, rejectReason sql.NullString
 	err := database.DB.QueryRow(`
 		SELECT id, application_id, business_license, id_card, proof_of_capital,
 			lease_contract, other_materials, review_opinion, review_result,
@@ -215,8 +239,8 @@ func getQualificationReview(appID string) (*models.QualificationReview, error) {
 	`, appID).Scan(
 		&review.ID, &review.ApplicationID, &review.BusinessLicense, &review.IdCard,
 		&review.ProofOfCapital, &review.LeaseContract, &review.OtherMaterials,
-		&review.ReviewOpinion, &review.ReviewResult, &review.RejectReason,
-		&review.ReviewedBy, &review.ReviewedByName, &reviewedAt,
+		&reviewOpinion, &reviewResult, &rejectReason,
+		&reviewedBy, &reviewedByName, &reviewedAt,
 		&review.CreatedAt, &review.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
@@ -228,12 +252,30 @@ func getQualificationReview(appID string) (*models.QualificationReview, error) {
 	if reviewedAt.Valid {
 		review.ReviewedAt = &reviewedAt.Time
 	}
+	if reviewedBy.Valid {
+		review.ReviewedBy = reviewedBy.String
+	}
+	if reviewedByName.Valid {
+		review.ReviewedByName = reviewedByName.String
+	}
+	if reviewOpinion.Valid {
+		review.ReviewOpinion = reviewOpinion.String
+	}
+	if reviewResult.Valid {
+		review.ReviewResult = reviewResult.String
+	}
+	if rejectReason.Valid {
+		review.RejectReason = rejectReason.String
+	}
 	return &review, nil
 }
 
 func getEnterpriseRegistration(appID string) (*models.EnterpriseRegistration, error) {
 	var reg models.EnterpriseRegistration
-	var registrationDate, confirmedAt sql.NullTime
+	var registrationDate sql.NullTime
+	var confirmedAt sql.NullTime
+	var confirmedBy sql.NullString
+	var confirmedByName sql.NullString
 	err := database.DB.QueryRow(`
 		SELECT id, application_id, registration_no, registration_date, park_area,
 			floor, room_number, confirm_opinion, confirmed_by, confirmed_by_name,
@@ -243,7 +285,7 @@ func getEnterpriseRegistration(appID string) (*models.EnterpriseRegistration, er
 	`, appID).Scan(
 		&reg.ID, &reg.ApplicationID, &reg.RegistrationNo, &registrationDate,
 		&reg.ParkArea, &reg.Floor, &reg.RoomNumber, &reg.ConfirmOpinion,
-		&reg.ConfirmedBy, &reg.ConfirmedByName, &confirmedAt,
+		&confirmedBy, &confirmedByName, &confirmedAt,
 		&reg.IsRegistered, &reg.Remarks, &reg.CreatedAt, &reg.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
@@ -257,6 +299,12 @@ func getEnterpriseRegistration(appID string) (*models.EnterpriseRegistration, er
 	}
 	if confirmedAt.Valid {
 		reg.ConfirmedAt = &confirmedAt.Time
+	}
+	if confirmedBy.Valid {
+		reg.ConfirmedBy = confirmedBy.String
+	}
+	if confirmedByName.Valid {
+		reg.ConfirmedByName = confirmedByName.String
 	}
 	return &reg, nil
 }
@@ -355,7 +403,8 @@ func CreateApplication(c echo.Context) error {
 	}
 
 	_, err = tx.Exec(`
-		INSERT INTO qualification_reviews (id, application_id) VALUES (?, ?)
+		INSERT INTO qualification_reviews (id, application_id, business_license, id_card, proof_of_capital, lease_contract, other_materials, created_at, updated_at)
+		VALUES (?, ?, '待提交', '待提交', '待提交', '待提交', '待提交', datetime('now'), datetime('now'))
 	`, uuid.New().String(), appID)
 	if err != nil {
 		tx.Rollback()
@@ -363,7 +412,8 @@ func CreateApplication(c echo.Context) error {
 	}
 
 	_, err = tx.Exec(`
-		INSERT INTO enterprise_registrations (id, application_id) VALUES (?, ?)
+		INSERT INTO enterprise_registrations (id, application_id, registration_no, park_area, floor, room_number, confirm_opinion, remarks, is_registered, created_at, updated_at)
+		VALUES (?, ?, '', '', '', '', '', '', 0, datetime('now'), datetime('now'))
 	`, uuid.New().String(), appID)
 	if err != nil {
 		tx.Rollback()
@@ -380,11 +430,15 @@ func CreateApplication(c echo.Context) error {
 	tx.Commit()
 	database.UpdateWarningStatusForApp(appID)
 
-	return c.JSON(http.StatusCreated, map[string]string{
-		"id":            appID,
-		"applicationNo": appNo,
-		"message":       "创建成功",
-	})
+	fullApp, err := getFullApplication(appID)
+	if err != nil {
+		return c.JSON(http.StatusCreated, map[string]string{
+			"id":            appID,
+			"applicationNo": appNo,
+			"message":       "创建成功",
+		})
+	}
+	return c.JSON(http.StatusCreated, fullApp)
 }
 
 type AssignRequest struct {
