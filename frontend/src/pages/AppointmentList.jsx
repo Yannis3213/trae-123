@@ -342,7 +342,7 @@ export default function AppointmentList({ queueMode = false }) {
                       <button className="default" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => navigate(`/appointments/${apt.id}`)}>
                         详情
                       </button>
-                      {canCorrectAppointment(user, apt) && apt.registrar_id === user.id && (
+                      {canCorrectAppointment(user, apt) && (
                         <button className="warning" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => openCorrectModal(apt)}>
                           补正
                         </button>

@@ -107,31 +107,41 @@ export function canCreateAppointment(user) {
 }
 
 export function canCorrectAppointment(user, appointment) {
-  return user?.role === 'registrar' && appointment?.status !== '已关闭';
+  if (!user || !appointment) return false;
+  return user.role === 'registrar' && appointment.registrar_id === user.id && appointment.status !== '已关闭';
 }
 
 export function canAssignAppointment(user, appointment) {
-  return user?.role === 'auditor' && appointment?.status === '待派发';
+  if (!user || !appointment) return false;
+  return user.role === 'auditor' && !user.queue_role && appointment.status === '待派发';
 }
 
 export function canAdvanceStage(user, appointment) {
-  return user?.role === 'auditor' && appointment?.status === '处理中' && appointment?.stage !== '成交跟进';
+  if (!user || !appointment) return false;
+  return user.role === 'auditor' && !user.queue_role && appointment.status === '处理中' && appointment.stage !== '成交跟进';
 }
 
 export function canConfirmCustomer(user, appointment) {
-  return (user?.role === 'auditor' || user?.queue_role === 'appraiser') && appointment?.stage === '客户确认';
+  if (!user || !appointment) return false;
+  if (appointment.stage !== '客户确认') return false;
+  if (user.queue_role === 'appraiser') return appointment.queue_owner_role === 'appraiser';
+  if (user.role === 'auditor' && !user.queue_role) return true;
+  return false;
 }
 
 export function canConfirmDeal(user, appointment) {
-  return user?.queue_role === 'store_manager' && appointment?.stage === '成交跟进';
+  if (!user || !appointment) return false;
+  return user.queue_role === 'store_manager' && appointment.stage === '成交跟进' && appointment.queue_owner_role === 'store_manager';
 }
 
 export function canArchive(user, appointment) {
-  return user?.role === 'reviewer' && appointment?.status === '处理中' && appointment?.stage === '成交跟进';
+  if (!user || !appointment) return false;
+  return user.role === 'reviewer' && appointment.status === '处理中' && appointment.stage === '成交跟进';
 }
 
 export function canReject(user, appointment) {
-  return user?.role === 'reviewer' && appointment?.status === '处理中' && appointment?.stage === '成交跟进';
+  if (!user || !appointment) return false;
+  return user.role === 'reviewer' && appointment.status === '处理中';
 }
 
 export function canBatchAdvance(user) {
@@ -143,12 +153,11 @@ export function canViewAppointment(user, appointment) {
   if (user.role === 'reviewer') return true;
   if (user.role === 'auditor' && !user.queue_role) return true;
   if (user.role === 'registrar') {
-    return appointment.registrar_id === user.id || appointment.status === '待派发';
+    return appointment.registrar_id === user.id;
   }
   if (user.queue_role) {
     return appointment.queue_owner_role === user.queue_role
-      || appointment.current_handler_id === user.id
-      || appointment.auditor_id === user.id;
+      || appointment.current_handler_id === user.id;
   }
   return false;
 }
@@ -163,23 +172,26 @@ export function canUploadAttachment(user, appointment) {
   return canOperateAppointment(user, appointment);
 }
 
-export function canDeleteAttachment(user, attachment) {
+export function canDeleteAttachment(user, attachment, appointment) {
   if (!user || !attachment) return false;
-  return attachment.uploaded_by === user.id
-    || user.role === 'auditor'
-    || user.role === 'reviewer'
-    || user.role === 'registrar';
+  if (appointment?.status === '已关闭') return false;
+  if (attachment.uploaded_by === user.id) return true;
+  if (user.role === 'reviewer') return true;
+  if (user.role === 'auditor' && !user.queue_role) return true;
+  return false;
 }
 
 export function canAddAuditNote(user, appointment) {
   return canViewAppointment(user, appointment);
 }
 
-export function canDeleteAuditNote(user, audit) {
+export function canDeleteAuditNote(user, audit, appointment) {
   if (!user || !audit) return false;
-  return audit.created_by === user.id
-    || user.role === 'reviewer'
-    || user.role === 'auditor';
+  if (appointment?.status === '已关闭') return false;
+  if (audit.created_by === user.id) return true;
+  if (user.role === 'reviewer') return true;
+  if (user.role === 'auditor' && !user.queue_role) return true;
+  return false;
 }
 
 export function canAddException(user, appointment) {
@@ -189,12 +201,13 @@ export function canAddException(user, appointment) {
 export function canEditException(user, exception, appointment) {
   if (!user || !exception) return false;
   if (appointment?.status === '已关闭') return false;
-  if (user.role === 'reviewer' || user.role === 'auditor') return true;
-  return exception.reported_by === user.id
-    || exception.handler_id === user.id
-    || (appointment && user.queue_role && appointment.queue_owner_role === user.queue_role);
+  if (user.role === 'reviewer') return true;
+  if (user.role === 'auditor' && !user.queue_role) return true;
+  if (exception.reported_by === user.id) return true;
+  if (exception.handler_id === user.id) return true;
+  return false;
 }
 
 export function canViewMyQueue(user) {
-  return !!user?.queue_role || user?.role === 'auditor' || user?.role === 'reviewer';
+  return !!user?.queue_role || (user?.role === 'auditor' && !user?.queue_role) || user?.role === 'reviewer';
 }

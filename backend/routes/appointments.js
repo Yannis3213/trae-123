@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../database/db');
-const { authenticateToken, requireRoles, requireQueueRoles, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireQueueRoles, requirePureAuditor, requireQueueRole, canViewAppointment, canOperateAppointment, canAssign, canAdvanceStageCheck, canBatchAdvanceCheck, canConfirmCustomerCheck, canConfirmDealCheck } = require('../middleware/auth');
 const { updateWarningMiddleware, calculateWarningLevel } = require('../middleware/warning');
 
 const router = express.Router();
@@ -304,10 +304,12 @@ router.put('/:id/correct', requireRoles('registrar'), (req, res) => {
   }
 
   if (appointment.status === '已关闭') {
+    addProcessingRecord(id, '补正被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, '拒绝原因：已关闭的预约单不能补正');
     return res.status(400).json({ error: '已关闭的预约单不能补正' });
   }
 
   if (appointment.registrar_id !== req.user.id) {
+    addProcessingRecord(id, '补正被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, '拒绝原因：只能补正自己登记的预约单');
     return res.status(403).json({ error: '只能补正自己登记的预约单' });
   }
 
@@ -344,7 +346,7 @@ router.put('/:id/correct', requireRoles('registrar'), (req, res) => {
   res.json({ appointment: updated });
 });
 
-router.put('/:id/assign', requireRoles('auditor'), (req, res) => {
+router.put('/:id/assign', requirePureAuditor, (req, res) => {
   const { id } = req.params;
   const { handler_id, queue_role, remark } = req.body;
 
@@ -354,6 +356,7 @@ router.put('/:id/assign', requireRoles('auditor'), (req, res) => {
   }
 
   if (appointment.status !== '待派发') {
+    addProcessingRecord(id, '派发被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：只有待派发状态才能派发，当前状态为${appointment.status}`);
     return res.status(400).json({ error: '只有待派发状态的预约单才能派发' });
   }
 
@@ -391,7 +394,7 @@ router.put('/:id/assign', requireRoles('auditor'), (req, res) => {
   res.json({ appointment: updated });
 });
 
-router.put('/:id/advance-stage', requireRoles('auditor'), (req, res) => {
+router.put('/:id/advance-stage', requirePureAuditor, (req, res) => {
   const { id } = req.params;
   const { next_stage, handler_id, remark } = req.body;
 
@@ -401,6 +404,7 @@ router.put('/:id/advance-stage', requireRoles('auditor'), (req, res) => {
   }
 
   if (appointment.status !== '处理中') {
+    addProcessingRecord(id, '推进被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：只有处理中的预约单才能推进，当前状态为${appointment.status}`);
     return res.status(400).json({ error: '只有处理中的预约单才能推进阶段' });
   }
 
@@ -409,6 +413,7 @@ router.put('/:id/advance-stage', requireRoles('auditor'), (req, res) => {
   const nextIdx = stages.indexOf(next_stage);
 
   if (nextIdx <= currentIdx || nextIdx >= stages.length) {
+    addProcessingRecord(id, '推进被拒', appointment.status, appointment.status, appointment.stage, next_stage || '未知', req.user, `拒绝原因：阶段推进顺序不正确，无法从${appointment.stage}推进到${next_stage}`);
     return res.status(400).json({ error: '阶段推进顺序不正确' });
   }
 
@@ -450,7 +455,12 @@ router.put('/:id/advance-stage', requireRoles('auditor'), (req, res) => {
   res.json({ appointment: updated });
 });
 
-router.put('/:id/confirm-customer', requireRoles('auditor'), (req, res) => {
+router.put('/:id/confirm-customer', (req, res, next) => {
+  if (req.user.queue_role === 'appraiser' || (req.user.role === 'auditor' && !req.user.queue_role)) {
+    return next();
+  }
+  return res.status(403).json({ error: '仅评估师或无队列审核主管可操作客户确认' });
+}, (req, res) => {
   const { id } = req.params;
   const { confirm_status, remark } = req.body;
 
@@ -460,7 +470,13 @@ router.put('/:id/confirm-customer', requireRoles('auditor'), (req, res) => {
   }
 
   if (appointment.stage !== '客户确认') {
+    addProcessingRecord(id, '客户确认被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：当前阶段为${appointment.stage}，非客户确认阶段`);
     return res.status(400).json({ error: '只有客户确认阶段才能确认客户' });
+  }
+
+  if (appointment.queue_owner_role !== req.user.queue_role && req.user.queue_role) {
+    addProcessingRecord(id, '客户确认被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：该单据不在当前队列中`);
+    return res.status(403).json({ error: '该预约单不在您的处理队列中' });
   }
 
   db.run(`
@@ -479,7 +495,7 @@ router.put('/:id/confirm-customer', requireRoles('auditor'), (req, res) => {
   res.json({ appointment: updated });
 });
 
-router.put('/:id/confirm-deal', requireQueueRoles('store_manager'), (req, res) => {
+router.put('/:id/confirm-deal', requireQueueRole('store_manager'), (req, res) => {
   const { id } = req.params;
   const { deal_result, followup_status, remark } = req.body;
 
@@ -489,7 +505,13 @@ router.put('/:id/confirm-deal', requireQueueRoles('store_manager'), (req, res) =
   }
 
   if (appointment.stage !== '成交跟进') {
+    addProcessingRecord(id, '成交确认被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：当前阶段为${appointment.stage}，非成交跟进阶段`);
     return res.status(400).json({ error: '只有成交跟进阶段才能确认成交' });
+  }
+
+  if (appointment.queue_owner_role !== 'store_manager') {
+    addProcessingRecord(id, '成交确认被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：该单据不在门店经理队列中`);
+    return res.status(403).json({ error: '该预约单不在门店经理处理队列中' });
   }
 
   db.run(`
@@ -519,10 +541,12 @@ router.put('/:id/archive', requireRoles('reviewer'), (req, res) => {
   }
 
   if (appointment.status !== '处理中') {
+    addProcessingRecord(id, '归档被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：只有处理中的预约单才能归档，当前状态为${appointment.status}`);
     return res.status(400).json({ error: '只有处理中的预约单才能归档' });
   }
 
   if (appointment.stage !== '成交跟进') {
+    addProcessingRecord(id, '归档被拒', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `拒绝原因：只有成交跟进阶段才能归档，当前阶段为${appointment.stage}`);
     return res.status(400).json({ error: '只有成交跟进阶段的预约单才能归档' });
   }
 
@@ -579,7 +603,7 @@ router.put('/:id/reject', requireRoles('reviewer'), (req, res) => {
   res.json({ appointment: updated });
 });
 
-router.post('/batch-advance', requireRoles('auditor'), (req, res) => {
+router.post('/batch-advance', requirePureAuditor, (req, res) => {
   const { ids, target_stage, remark } = req.body;
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {

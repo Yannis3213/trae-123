@@ -13,6 +13,8 @@ import {
   QUEUE_ROLE_OPTIONS, QUEUE_ROLE_NAMES,
   canCorrectAppointment, canAssignAppointment, canAdvanceStage,
   canConfirmCustomer, canConfirmDeal, canArchive, canReject,
+  canUploadAttachment, canDeleteAttachment, canAddAuditNote,
+  canDeleteAuditNote, canAddException, canEditException,
   getStatusColor, getStageColor, getWarningColor, getUserRoleName
 } from '../utils/constants';
 import dayjs from 'dayjs';
@@ -562,7 +564,7 @@ export default function AppointmentDetail() {
                           </div>
                           <div className="btn-group">
                             <button className="default" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => window.open(att.file_path, '_blank')}>查看</button>
-                            {appointment.status !== '已关闭' && (
+                            {canDeleteAttachment(user, att, appointment) && (
                               <button className="danger" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => handleDeleteAttachment(att.id)}>删除</button>
                             )}
                           </div>
@@ -577,12 +579,16 @@ export default function AppointmentDetail() {
             })}
 
             <div className="btn-group" style={{ marginTop: 16, justifyContent: 'center' }}>
-              <button className="default" onClick={() => { setFormData({}); setShowExceptionModal(true); }}>
-                ⚠️ 记录异常
-              </button>
-              <button className="default" onClick={() => { setFormData({ note_type: 'info' }); setShowAuditModal(true); }}>
-                📝 添加备注
-              </button>
+              {canAddException(user, appointment) && (
+                <button className="default" onClick={() => { setFormData({}); setShowExceptionModal(true); }}>
+                  ⚠️ 记录异常
+                </button>
+              )}
+              {canAddAuditNote(user, appointment) && (
+                <button className="default" onClick={() => { setFormData({ note_type: 'info' }); setShowAuditModal(true); }}>
+                  📝 添加备注
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -590,9 +596,11 @@ export default function AppointmentDetail() {
         {activeTab === 'attachments' && (
           <div>
             <div className="btn-group" style={{ marginBottom: 16 }}>
-              <button className="primary" onClick={() => { setUploadStage(appointment.stage); setUploadType(''); setShowUploadModal(true); }}>
-                📎 上传附件
-              </button>
+              {canUploadAttachment(user, appointment) && (
+                <button className="primary" onClick={() => { setUploadStage(appointment.stage); setUploadType(''); setShowUploadModal(true); }}>
+                  📎 上传附件
+                </button>
+              )}
             </div>
             {attachments.length === 0 ? (
               <div className="empty-state">暂无附件</div>
@@ -615,7 +623,7 @@ export default function AppointmentDetail() {
                     </div>
                     <div className="btn-group">
                       <button className="default" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => window.open(att.file_path, '_blank')}>查看</button>
-                      {appointment.status !== '已关闭' && (
+                      {canDeleteAttachment(user, att, appointment) && (
                         <button className="danger" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => handleDeleteAttachment(att.id)}>删除</button>
                       )}
                     </div>
@@ -662,9 +670,11 @@ export default function AppointmentDetail() {
         {activeTab === 'audit' && (
           <div>
             <div className="btn-group" style={{ marginBottom: 16 }}>
-              <button className="primary" onClick={() => { setFormData({ note_type: 'info' }); setShowAuditModal(true); }}>
-                📝 添加备注
-              </button>
+              {canAddAuditNote(user, appointment) && (
+                <button className="primary" onClick={() => { setFormData({ note_type: 'info' }); setShowAuditModal(true); }}>
+                  📝 添加备注
+                </button>
+              )}
             </div>
             {audits.length === 0 ? (
               <div className="empty-state">暂无审计备注</div>
@@ -676,7 +686,7 @@ export default function AppointmentDetail() {
                     <span style={{ fontSize: 11, color: '#8c8c8c' }}>{dayjs(audit.created_at).format('YYYY-MM-DD HH:mm')}</span>
                   </div>
                   <div style={{ fontSize: 13 }}>{audit.note_content}</div>
-                  {appointment.status !== '已关闭' && (user.id === audit.created_by || user.role === 'reviewer') && (
+                  {canDeleteAuditNote(user, audit, appointment) && (
                     <button className="danger" style={{ padding: '2px 8px', fontSize: '11px', marginTop: 8 }} onClick={() => handleDeleteAudit(audit.id)}>
                       删除
                     </button>
@@ -690,9 +700,11 @@ export default function AppointmentDetail() {
         {activeTab === 'exception' && (
           <div>
             <div className="btn-group" style={{ marginBottom: 16 }}>
-              <button className="primary" onClick={() => { setFormData({}); setShowExceptionModal(true); }}>
-                ⚠️ 记录异常
-              </button>
+              {canAddException(user, appointment) && (
+                <button className="primary" onClick={() => { setFormData({}); setShowExceptionModal(true); }}>
+                  ⚠️ 记录异常
+                </button>
+              )}
             </div>
             {exceptions.length === 0 ? (
               <div className="empty-state">暂无异常记录</div>
@@ -709,7 +721,7 @@ export default function AppointmentDetail() {
                   <div className="exception-meta">
                     报告人：{exc.reporter_name} · 处理人：{exc.handler_name || '未分配'} · {dayjs(exc.created_at).format('YYYY-MM-DD HH:mm')}
                   </div>
-                  {exc.resolve_status !== '已解决' && appointment.status !== '已关闭' && (
+                  {exc.resolve_status !== '已解决' && canEditException(user, exc, appointment) && (
                     <div className="btn-group" style={{ marginTop: 8 }}>
                       <button className="success" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => handleResolveException(exc.id, '已解决')}>
                         标记已解决
