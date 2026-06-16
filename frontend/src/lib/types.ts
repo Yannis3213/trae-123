@@ -117,6 +117,12 @@ export interface FailDetail {
   row: number;
   event_no: string;
   patient_name: string;
+  patient_id: string;
+  department: string;
+  event_type: string;
+  event_level: string;
+  event_date: string;
+  description: string;
   error: string;
 }
 
@@ -125,6 +131,7 @@ export interface ActionData {
   evidence?: string;
   reason?: string;
   handler_id?: number;
+  description?: string;
 }
 
 export interface ActionModalProps {

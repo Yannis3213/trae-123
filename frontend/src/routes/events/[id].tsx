@@ -56,7 +56,7 @@ const EventDetailPage: Component = () => {
         await api.supplementEvent(id, {
           remark: data.remark,
           evidence: data.evidence,
-          description: data.remark,
+          description: data.description,
         });
       }
 

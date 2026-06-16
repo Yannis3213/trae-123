@@ -1,4 +1,4 @@
-import type { EventItem, EventListParams, EventListResponse, ImportMode, ImportRecord, ActionData } from './types';
+import type { EventItem, EventListParams, EventListResponse, ImportMode, ImportRecord, ActionData, User } from './types';
 import { getToken } from './auth';
 
 const API_BASE = '/api';
@@ -146,8 +146,8 @@ export const api = {
     return request(`/events/${eventId}/attachments`);
   },
 
-  async getUsers() {
-    return request('/users');
+  async getUsers(): Promise<User[]> {
+    return request<User[]>('/users');
   },
 
   getDepartments(): string[] {

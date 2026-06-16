@@ -148,6 +148,12 @@ const ImportPage: Component = () => {
                                 患者
                               </th>
                               <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">
+                                科室
+                              </th>
+                              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">
+                                类型/等级
+                              </th>
+                              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">
                                 错误信息
                               </th>
                             </tr>
@@ -157,8 +163,10 @@ const ImportPage: Component = () => {
                               {(detail) => (
                                 <tr class="text-sm">
                                   <td class="px-4 py-2">{detail.row}</td>
-                                  <td class="px-4 py-2">{detail.event_no}</td>
-                                  <td class="px-4 py-2">{detail.patient_name}</td>
+                                  <td class="px-4 py-2">{detail.event_no || '-'}</td>
+                                  <td class="px-4 py-2">{detail.patient_name || '-'}</td>
+                                  <td class="px-4 py-2">{detail.department || '-'}</td>
+                                  <td class="px-4 py-2">{detail.event_type || '-'}/{detail.event_level || '-'}</td>
                                   <td class="px-4 py-2 text-red-600">{detail.error}</td>
                                 </tr>
                               )}

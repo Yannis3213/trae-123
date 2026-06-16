@@ -30,7 +30,7 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
     if (isAssignAction() && props.open) {
       try {
         const allUsers = await api.getUsers();
-        const doctors = allUsers.filter((u: User) => u.role === '质控医生');
+        const doctors = allUsers.filter((u) => u.role === '质控医生');
         setUsers(doctors);
       } catch {}
     }
@@ -44,6 +44,9 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
     if (isAssignAction() && !handlerId()) {
       newErrors.handler_id = '请选择处理人';
     }
+    if (isSupplementAction() && !remark().trim()) {
+      newErrors.remark = '请填写补充说明';
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -56,8 +59,8 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
       reason: reason() || undefined,
       handler_id: handlerId() ? Number(handlerId()) : undefined,
     };
-    if (isVisitAction()) {
-      (data as any).description = description() || undefined;
+    if (isSupplementAction()) {
+      data.description = description() || undefined;
     }
     props.onConfirm(data);
     handleClose();
@@ -122,24 +125,33 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
             </div>
           )}
 
-          {isSupplementAction() && props.event && (
-            <div>
-              <label class="label">患者姓名</label>
-              <input
-                type="text"
-                value={props.event.patient_name}
-                onInput={(e) => {}}
-                class="input"
-                disabled
-              />
-              <label class="label mt-3">补充描述</label>
-              <textarea
-                value={remark()}
-                onInput={(e) => setRemark(e.target.value)}
-                class="input resize-none"
-                rows={3}
-                placeholder="请输入补充说明..."
-              />
+          {isSupplementAction() && (
+            <div class="space-y-3">
+              <div>
+                <label class="label">
+                  补充说明 <span class="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={remark()}
+                  onInput={(e) => setRemark(e.target.value)}
+                  class={`input resize-none ${errors().remark ? 'border-red-500' : ''}`}
+                  rows={3}
+                  placeholder="请输入补充说明..."
+                />
+                {errors().remark && (
+                  <p class="text-red-500 text-xs mt-1">{errors().remark}</p>
+                )}
+              </div>
+              <div>
+                <label class="label">补充描述</label>
+                <textarea
+                  value={description()}
+                  onInput={(e) => setDescription(e.target.value)}
+                  class="input resize-none"
+                  rows={3}
+                  placeholder="补充事件描述（可选）..."
+                />
+              </div>
             </div>
           )}
 
@@ -189,16 +201,12 @@ export const ActionModal: Component<ActionModalProps> = (props) => {
               <div>
                 <label class="label">回访证据</label>
                 <input
-                  type="file"
-                  onInput={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) setEvidence(file.name);
-                  }}
+                  type="text"
+                  value={evidence()}
+                  onInput={(e) => setEvidence(e.target.value)}
                   class="input"
+                  placeholder="回访证据说明..."
                 />
-                {evidence() && (
-                  <p class="text-sm text-gray-500 mt-1">已选择：{evidence()}</p>
-                )}
               </div>
             </>
           )}
