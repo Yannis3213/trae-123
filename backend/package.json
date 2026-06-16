@@ -1,0 +1,20 @@
+{
+  "name": "complaint-backend",
+  "version": "1.0.0",
+  "description": "生鲜超市-批量导入后校验投诉工单系统 - 后端服务",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "seed": "node src/seed.js"
+  },
+  "dependencies": {
+    "@fastify/cors": "^8.5.0",
+    "@fastify/jwt": "^8.0.0",
+    "@fastify/multipart": "^8.1.0",
+    "fastify": "^4.26.0",
+    "jsonwebtoken": "^9.0.2",
+    "sql.js": "^1.10.3"
+  }
+}

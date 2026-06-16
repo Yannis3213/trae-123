@@ -1,0 +1,20 @@
+{
+  "name": "complaint-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "生鲜超市-批量导入后校验投诉工单系统 - 前端",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 3007"
+  },
+  "dependencies": {
+    "@solidjs/router": "^0.10.10",
+    "solid-js": "^1.8.15"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-legacy": "^5.4.2",
+    "vite": "^5.2.8",
+    "vite-plugin-solid": "^2.10.2"
+  }
+}
