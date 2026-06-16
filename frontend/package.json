@@ -1,0 +1,19 @@
+{
+  "name": "vocational-dispatch-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3008",
+    "build": "vite build",
+    "preview": "vite preview --port 3008"
+  },
+  "dependencies": {
+    "@solidjs/router": "^0.13.0",
+    "solid-js": "^1.8.15"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "vite-plugin-solid": "^2.9.0"
+  }
+}
