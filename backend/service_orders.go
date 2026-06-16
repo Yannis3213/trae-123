@@ -102,6 +102,10 @@ func requiresAuditRemark(role string) bool {
 	return role == "finance" || role == "auditor"
 }
 
+func isClinicBoundRole(role string) bool {
+	return role == "clinic_manager" || role == "nurse"
+}
+
 func getCorrectRoleForTransition(role, currentStatus, targetStatus string) string {
 	if !canTransition(role, currentStatus, targetStatus) {
 		for r, transitions := range roleStatusTransitions {
@@ -118,6 +122,23 @@ func getCorrectRoleForTransition(role, currentStatus, targetStatus string) strin
 		}
 	}
 	return role
+}
+
+func getCorrectRoleForConflict(role, currentStatus string) string {
+	rolePriority := []string{"admin", "auditor", "clinic_manager", "finance", "nurse"}
+	for _, r := range rolePriority {
+		if r == role {
+			continue
+		}
+		if canTransition(r, currentStatus, currentStatus) {
+			return r
+		}
+		transitions := roleStatusTransitions[r]
+		if _, ok := transitions[currentStatus]; ok {
+			return r
+		}
+	}
+	return "admin"
 }
 
 func ServiceOrderRoutes(r *gin.RouterGroup) {
@@ -181,6 +202,12 @@ func listServiceOrdersHandler(c *gin.Context) {
 		for _, s := range allowedStatuses {
 			args = append(args, s)
 		}
+	}
+
+	if isClinicBoundRole(currentUser.Role) {
+		query += " AND so.clinic = ?"
+		countQuery += " AND so.clinic = ?"
+		args = append(args, currentUser.Clinic)
 	}
 
 	if keyword != "" {
@@ -708,14 +735,44 @@ func updateStatusHandler(c *gin.Context) {
 		return
 	}
 
-	var currentStatus, responsible, deadline, processOpinion, auditRemark, orderNo string
+	var currentStatus, currentClinic, responsible, deadline, processOpinion, auditRemark, orderNo string
 	err := DB.QueryRow(`
-		SELECT status, COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,''), COALESCE(audit_remark,''), order_no
+		SELECT status, COALESCE(clinic,''), COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,''), COALESCE(audit_remark,''), order_no
 		FROM service_orders WHERE id = ?
-	`, id).Scan(&currentStatus, &responsible, &deadline, &processOpinion, &auditRemark, &orderNo)
+	`, id).Scan(&currentStatus, &currentClinic, &responsible, &deadline, &processOpinion, &auditRemark, &orderNo)
 
 	if err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "服务单不存在"})
+		return
+	}
+
+	if isClinicBoundRole(currentUser.Role) && currentUser.Clinic != currentClinic {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":      fmt.Sprintf("当前角色[%s]仅能处理本门店[%s]的订单，该订单属于[%s]", roleMap[currentUser.Role], currentUser.Clinic, currentClinic),
+			"needRole":   "admin",
+			"orderClinic": currentClinic,
+			"userClinic":  currentUser.Clinic,
+		})
+		return
+	}
+
+	if currentStatus == req.TargetStatus && !req.Force {
+		correctRole := getCorrectRoleForConflict(currentUser.Role, currentStatus)
+		now := time.Now().Format("2006-01-02 15:04:05")
+		DB.Exec("UPDATE service_orders SET previous_status = ?, correct_role = ?, status_changed_by = ?, status_changed_at = ?, status_change_reason = ?, updated_at = ? WHERE id = ?",
+			currentStatus, correctRole, currentUser.RealName, now, "状态冲突：目标状态与当前状态相同，保留原值", now, id)
+		c.JSON(http.StatusConflict, gin.H{
+			"error":             "状态冲突：目标状态与当前状态相同，保留原值",
+			"current":           currentStatus,
+			"currentLabel":      statusMap[currentStatus],
+			"target":            req.TargetStatus,
+			"preserved":         true,
+			"previousStatus":    currentStatus,
+			"correctRole":       correctRole,
+			"statusChangedBy":   currentUser.RealName,
+			"statusChangedAt":   now,
+			"needCorrectBy":     fmt.Sprintf("请由%s确认是否真正需要变更", correctRole),
+		})
 		return
 	}
 
@@ -755,21 +812,6 @@ func updateStatusHandler(c *gin.Context) {
 		}
 	}
 
-	if currentStatus == req.TargetStatus && !req.Force {
-		correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
-		DB.Exec("UPDATE service_orders SET correct_role = ? WHERE id = ?", correctRole, id)
-		c.JSON(http.StatusConflict, gin.H{
-			"error":        "状态冲突：目标状态与当前状态相同，保留原值",
-			"current":      currentStatus,
-			"currentLabel": statusMap[currentStatus],
-			"target":       req.TargetStatus,
-			"preserved":    true,
-			"correctRole":  correctRole,
-			"needCorrectBy": fmt.Sprintf("请由%s确认是否真正需要变更", correctRole),
-		})
-		return
-	}
-
 	now := time.Now().Format("2006-01-02 15:04:05")
 	remark := req.Remark
 	if req.AuditRemark != "" {
@@ -781,9 +823,9 @@ func updateStatusHandler(c *gin.Context) {
 
 	_, err = DB.Exec(`UPDATE service_orders SET
 		status = ?, previous_status = ?, status_changed_by = ?, status_changed_at = ?,
-		status_change_reason = ?, correct_role = '', updated_at = ?
+		status_change_reason = ?, audit_remark = ?, correct_role = '', updated_at = ?
 		WHERE id = ?`,
-		req.TargetStatus, currentStatus, currentUser.RealName, now, remark, now, id)
+		req.TargetStatus, currentStatus, currentUser.RealName, now, remark, req.AuditRemark, now, id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -834,54 +876,76 @@ func batchUpdateStatusHandler(c *gin.Context) {
 	failList := []gin.H{}
 
 	for _, id := range req.IDs {
-		var currentStatus, responsible, deadline, processOpinion, orderNo string
+		var currentStatus, currentClinic, responsible, deadline, processOpinion, orderNo string
 		err := DB.QueryRow(`
-			SELECT status, COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,''), COALESCE(order_no,'')
+			SELECT status, COALESCE(clinic,''), COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,''), COALESCE(order_no,'')
 			FROM service_orders WHERE id = ?
-		`, id).Scan(&currentStatus, &responsible, &deadline, &processOpinion, &orderNo)
+		`, id).Scan(&currentStatus, &currentClinic, &responsible, &deadline, &processOpinion, &orderNo)
 
 		if err != nil {
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
-				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '')`,
-				id, "", req.TargetStatus, currentUser.RealName, currentUser.Role, "记录不存在")
-			failList = append(failList, gin.H{"id": id, "error": "记录不存在"})
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', ?)`,
+				id, "", req.TargetStatus, currentUser.RealName, currentUser.Role, "记录不存在", req.AuditRemark)
+			failList = append(failList, gin.H{"id": id, "error": "记录不存在", "auditRemark": req.AuditRemark})
+			continue
+		}
+
+		if isClinicBoundRole(currentUser.Role) && currentUser.Clinic != currentClinic {
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, '', 'admin', 0, ?, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
+				fmt.Sprintf("门店限制：仅能处理[%s]，该订单属于[%s]", currentUser.Clinic, currentClinic),
+				currentStatus, req.AuditRemark)
+			failList = append(failList, gin.H{
+				"id":           id,
+				"error":        fmt.Sprintf("门店限制：仅能处理[%s]，该订单属于[%s]", currentUser.Clinic, currentClinic),
+				"correctRole":  "admin",
+				"previousStatus": currentStatus,
+				"auditRemark":  req.AuditRemark,
+			})
 			continue
 		}
 
 		if !canTransition(currentUser.Role, currentStatus, req.TargetStatus) {
 			correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
-				VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?)`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
 				fmt.Sprintf("角色[%s]无权从[%s]推进到[%s]", currentUser.Role, statusMap[currentStatus], statusMap[req.TargetStatus]),
-				correctRole, currentStatus)
+				correctRole, currentStatus, req.AuditRemark)
 			failList = append(failList, gin.H{
-				"id":           id,
-				"error":        fmt.Sprintf("角色无权从[%s]推进到[%s]", statusMap[currentStatus], statusMap[req.TargetStatus]),
-				"current":      currentStatus,
-				"currentLabel": statusMap[currentStatus],
-				"correctRole":  correctRole,
+				"id":             id,
+				"error":          fmt.Sprintf("角色无权从[%s]推进到[%s]", statusMap[currentStatus], statusMap[req.TargetStatus]),
+				"current":        currentStatus,
+				"currentLabel":   statusMap[currentStatus],
+				"correctRole":    correctRole,
+				"previousStatus": currentStatus,
+				"auditRemark":    req.AuditRemark,
 			})
 			continue
 		}
 
 		if currentStatus == req.TargetStatus {
-			correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
+			correctRole := getCorrectRoleForConflict(currentUser.Role, currentStatus)
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
-				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?)`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
-				"状态冲突，保留原值", correctRole, currentStatus)
-			DB.Exec("UPDATE service_orders SET correct_role = ? WHERE id = ?", correctRole, id)
+				"状态冲突，保留原值", correctRole, currentStatus, req.AuditRemark)
+			DB.Exec("UPDATE service_orders SET previous_status = ?, correct_role = ?, status_changed_by = ?, status_change_reason = ?, updated_at = ? WHERE id = ?",
+				currentStatus, correctRole, currentUser.RealName, "状态冲突：目标与当前相同，保留原值", time.Now().Format("2006-01-02 15:04:05"), id)
 			failList = append(failList, gin.H{
-				"id":           id,
-				"error":        "状态冲突，保留原值",
-				"current":      currentStatus,
-				"currentLabel": statusMap[currentStatus],
-				"preserved":    true,
-				"correctRole":  correctRole,
+				"id":             id,
+				"error":          "状态冲突，保留原值",
+				"current":        currentStatus,
+				"currentLabel":   statusMap[currentStatus],
+				"preserved":      true,
+				"correctRole":    correctRole,
+				"previousStatus": currentStatus,
+				"auditRemark":    req.AuditRemark,
 			})
 			continue
 		}
@@ -893,16 +957,18 @@ func batchUpdateStatusHandler(c *gin.Context) {
 			if processOpinion == "" { missing = append(missing, "处理意见") }
 			correctRole := getRoleForField("responsible")
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
-				"信息不完整，无法推进", strings.Join(missing, ","), correctRole, currentStatus)
+				"信息不完整，无法推进", strings.Join(missing, ","), correctRole, currentStatus, req.AuditRemark)
 			failList = append(failList, gin.H{
-				"id":          id,
-				"error":       "信息不完整，无法推进",
-				"missing":     missing,
-				"needBy":      correctRole,
-				"correctRole": correctRole,
+				"id":             id,
+				"error":          "信息不完整，无法推进",
+				"missing":        missing,
+				"needBy":         correctRole,
+				"correctRole":    correctRole,
+				"previousStatus": currentStatus,
+				"auditRemark":    req.AuditRemark,
 			})
 			continue
 		}
@@ -915,15 +981,15 @@ func batchUpdateStatusHandler(c *gin.Context) {
 
 		_, err = DB.Exec(`UPDATE service_orders SET
 			status = ?, previous_status = ?, status_changed_by = ?, status_changed_at = ?,
-			status_change_reason = ?, correct_role = '', updated_at = ?
+			status_change_reason = ?, audit_remark = ?, correct_role = '', updated_at = ?
 			WHERE id = ?`,
-			req.TargetStatus, currentStatus, currentUser.RealName, now, remark, now, id)
+			req.TargetStatus, currentStatus, currentUser.RealName, now, remark, req.AuditRemark, now, id)
 		if err != nil {
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
-				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, ?)`,
-				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role, err.Error(), currentStatus)
-			failList = append(failList, gin.H{"id": id, "error": err.Error()})
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, ?, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role, err.Error(), currentStatus, req.AuditRemark)
+			failList = append(failList, gin.H{"id": id, "error": err.Error(), "previousStatus": currentStatus, "auditRemark": req.AuditRemark})
 			continue
 		}
 
@@ -1039,7 +1105,7 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 	roleFilter := c.Query("role")
 	orderFilter := c.Query("orderNo")
 
-	query := `SELECT id, service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, created_at
+	query := `SELECT id, service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at
 		FROM batch_advance_failures WHERE 1=1`
 	countQuery := `SELECT COUNT(*) FROM batch_advance_failures WHERE 1=1`
 	var args []interface{}
@@ -1084,10 +1150,11 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 			correctRole    sql.NullString
 			preserved      int
 			previousStatus sql.NullString
+			auditRemarkVal sql.NullString
 			createdAt      string
 		)
 		rows.Scan(&fID, &serviceOrderID, &orderNo, &targetStatus, &operator, &operatorRole,
-			&errorReason, &missingFields, &correctRole, &preserved, &previousStatus, &createdAt)
+			&errorReason, &missingFields, &correctRole, &preserved, &previousStatus, &auditRemarkVal, &createdAt)
 
 		list = append(list, gin.H{
 			"id":             fID,
@@ -1102,6 +1169,7 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 			"correctRole":    correctRole.String,
 			"preserved":      preserved == 1,
 			"previousStatus": previousStatus.String,
+			"auditRemark":    auditRemarkVal.String,
 			"createdAt":      formatTime(createdAt),
 		})
 	}

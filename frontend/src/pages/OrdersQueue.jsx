@@ -534,6 +534,7 @@ export default function OrdersQueue({ user }) {
                             <tr style={{ background: '#fafafa' }}>
                               <th style={{ padding: '8px 12px', textAlign: 'left' }}>订单ID</th>
                               <th style={{ padding: '8px 12px', textAlign: 'left' }}>错误原因</th>
+                              <th style={{ padding: '8px 12px', textAlign: 'left' }}>原状态</th>
                               <th style={{ padding: '8px 12px', textAlign: 'left' }}>补正角色</th>
                               <th style={{ padding: '8px 12px', textAlign: 'left' }}>审计备注</th>
                             </tr>
@@ -555,6 +556,9 @@ export default function OrdersQueue({ user }) {
                                   ) : (
                                     <span class="text-danger">{f.error}</span>
                                   )}
+                                </td>
+                                <td style={{ padding: '8px 12px', fontSize: 12 }}>
+                                  {f.previousStatus ? <span class="tag tag-default">{f.currentLabel || f.previousStatus}</span> : '-'}
                                 </td>
                                 <td style={{ padding: '8px 12px', color: '#1890ff', fontSize: 12 }}>
                                   {f.correctRole || f.needBy || f.needCorrectBy || '请联系上级'}

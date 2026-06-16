@@ -130,6 +130,7 @@ func createTables() {
 			correct_role TEXT DEFAULT '',
 			preserved INTEGER DEFAULT 0,
 			previous_status TEXT DEFAULT '',
+			audit_remark TEXT DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (service_order_id) REFERENCES service_orders(id)
 		)`,
@@ -196,6 +197,7 @@ func migrateSchema() {
 		`ALTER TABLE service_orders ADD COLUMN status_changed_at DATETIME DEFAULT ''`,
 		`ALTER TABLE service_orders ADD COLUMN status_change_reason TEXT DEFAULT ''`,
 		`ALTER TABLE service_orders ADD COLUMN correct_role TEXT DEFAULT ''`,
+		`ALTER TABLE batch_advance_failures ADD COLUMN audit_remark TEXT DEFAULT ''`,
 	}
 	for _, m := range migrations {
 		_, _ = DB.Exec(m)

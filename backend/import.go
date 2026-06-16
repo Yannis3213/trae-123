@@ -392,7 +392,8 @@ func getBatchDetailHandler(c *gin.Context) {
 	}
 
 	orderRows, _ := DB.Query(`
-		SELECT id, order_no, member_no, member_name, service_type, amount, status, responsible, deadline
+		SELECT id, order_no, member_no, member_name, service_type, amount, status, responsible, deadline,
+		       COALESCE(audit_remark,''), COALESCE(correct_role,''), COALESCE(previous_status,''), COALESCE(status_changed_by,'')
 		FROM service_orders WHERE import_batch_no = ? ORDER BY id
 	`, batchNo)
 	defer orderRows.Close()
@@ -400,28 +401,37 @@ func getBatchDetailHandler(c *gin.Context) {
 	orders := []gin.H{}
 	for orderRows.Next() {
 		var (
-			oID           int64
-			oNo           string
-			mNo           string
-			mName         string
-			sType         string
-			amt           float64
-			st            string
-			resp          sql.NullString
-			dl            sql.NullString
+			oID              int64
+			oNo              string
+			mNo              string
+			mName            string
+			sType            string
+			amt              float64
+			st               string
+			resp             sql.NullString
+			dl               sql.NullString
+			oAuditRemark     sql.NullString
+			oCorrectRole     sql.NullString
+			oPreviousStatus  sql.NullString
+			oStatusChangedBy sql.NullString
 		)
-		orderRows.Scan(&oID, &oNo, &mNo, &mName, &sType, &amt, &st, &resp, &dl)
+		orderRows.Scan(&oID, &oNo, &mNo, &mName, &sType, &amt, &st, &resp, &dl,
+			&oAuditRemark, &oCorrectRole, &oPreviousStatus, &oStatusChangedBy)
 		orders = append(orders, gin.H{
-			"id":          oID,
-			"orderNo":     oNo,
-			"memberNo":    mNo,
-			"memberName":  mName,
-			"serviceType": sType,
-			"amount":      amt,
-			"status":      st,
-			"statusLabel": statusMap[st],
-			"responsible": resp.String,
-			"deadline":    formatTime(dl.String),
+			"id":              oID,
+			"orderNo":         oNo,
+			"memberNo":        mNo,
+			"memberName":      mName,
+			"serviceType":     sType,
+			"amount":          amt,
+			"status":          st,
+			"statusLabel":     statusMap[st],
+			"responsible":     resp.String,
+			"deadline":        formatTime(dl.String),
+			"auditRemark":     oAuditRemark.String,
+			"correctRole":     oCorrectRole.String,
+			"previousStatus":  oPreviousStatus.String,
+			"statusChangedBy": oStatusChangedBy.String,
 		})
 	}
 
