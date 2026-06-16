@@ -14,9 +14,24 @@ function init() {
 
   if (!dbExists) {
     createTables();
+  } else {
+    migrateTables();
   }
 
   return db;
+}
+
+function migrateTables() {
+  try {
+    const columns = db.prepare("PRAGMA table_info(exception_reasons)").all();
+    const colNames = columns.map(c => c.name);
+    if (!colNames.includes('resolve_remark')) {
+      db.exec("ALTER TABLE exception_reasons ADD COLUMN resolve_remark TEXT");
+      console.log('✅ exception_reasons 表新增 resolve_remark 字段');
+    }
+  } catch (err) {
+    console.error('迁移表结构失败:', err.message);
+  }
 }
 
 function createTables() {
@@ -117,6 +132,7 @@ function createTables() {
       handler_id INTEGER,
       resolve_status TEXT DEFAULT '待处理',
       resolved_at DATETIME,
+      resolve_remark TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE,
       FOREIGN KEY (reported_by) REFERENCES users(id),

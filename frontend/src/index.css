@@ -250,15 +250,6 @@ button.danger:hover {
   background: #d9363e;
 }
 
-button.success {
-  background: #52c41a;
-  color: white;
-}
-
-button.success:hover {
-  background: #389e0d;
-}
-
 button.warning {
   background: #faad14;
   color: white;
@@ -266,6 +257,15 @@ button.warning {
 
 button.warning:hover {
   background: #d48806;
+}
+
+button.success {
+  background: #52c41a;
+  color: white;
+}
+
+button.success:hover {
+  background: #389e0d;
 }
 
 button:disabled {

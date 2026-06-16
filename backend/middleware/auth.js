@@ -48,8 +48,29 @@ function requireQueueRoles(...queueRoles) {
   };
 }
 
+function canViewAppointment(user, appointment) {
+  if (user.role === 'reviewer') return true;
+  if (user.role === 'auditor' && !user.queue_role) return true;
+  if (user.role === 'registrar') {
+    return appointment.registrar_id === user.id || appointment.status === '待派发';
+  }
+  if (user.queue_role) {
+    return appointment.queue_owner_role === user.queue_role
+      || appointment.current_handler_id === user.id
+      || appointment.auditor_id === user.id;
+  }
+  return false;
+}
+
+function canOperateAppointment(user, appointment) {
+  if (appointment.status === '已关闭') return false;
+  return canViewAppointment(user, appointment);
+}
+
 module.exports = {
   authenticateToken,
   requireRoles,
-  requireQueueRoles
+  requireQueueRoles,
+  canViewAppointment,
+  canOperateAppointment
 };

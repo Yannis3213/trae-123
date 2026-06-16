@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../database/db');
-const { authenticateToken, requireRoles, requireQueueRoles } = require('../middleware/auth');
+const { authenticateToken, requireRoles, requireQueueRoles, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
 const { updateWarningMiddleware, calculateWarningLevel } = require('../middleware/warning');
 
 const router = express.Router();
@@ -201,6 +201,10 @@ router.get('/:id', (req, res) => {
     return res.status(404).json({ error: '预约单不存在' });
   }
 
+  if (!canViewAppointment(req.user, appointment)) {
+    return res.status(403).json({ error: '您无权查看此预约单' });
+  }
+
   const attachments = db.all(`
     SELECT att.*, u.name as uploader_name
     FROM attachments att
@@ -297,6 +301,14 @@ router.put('/:id/correct', requireRoles('registrar'), (req, res) => {
   const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [id]);
   if (!appointment) {
     return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (appointment.status === '已关闭') {
+    return res.status(400).json({ error: '已关闭的预约单不能补正' });
+  }
+
+  if (appointment.registrar_id !== req.user.id) {
+    return res.status(403).json({ error: '只能补正自己登记的预约单' });
   }
 
   const oldStatus = appointment.status;
@@ -580,6 +592,11 @@ router.post('/batch-advance', requireRoles('auditor'), (req, res) => {
   };
 
   const stages = ['看车预约', '客户确认', '成交跟进'];
+  const targetIdx = stages.indexOf(target_stage);
+
+  if (targetIdx < 0) {
+    return res.status(400).json({ error: '目标阶段不正确' });
+  }
 
   db.getDb().transaction(() => {
     ids.forEach(id => {
@@ -587,19 +604,23 @@ router.post('/batch-advance', requireRoles('auditor'), (req, res) => {
         const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [id]);
         if (!appointment) {
           results.failed.push({ id, reason: '预约单不存在' });
+          addProcessingRecord(id, '批量推进失败', null, null, null, null, req.user, `失败原因：预约单不存在 | 目标阶段：${target_stage}`);
           return;
         }
 
         if (appointment.status !== '处理中') {
-          results.failed.push({ id, appointment_no: appointment.appointment_no, reason: '状态不是处理中' });
+          const reason = '状态不是处理中';
+          results.failed.push({ id, appointment_no: appointment.appointment_no, reason });
+          addProcessingRecord(id, '批量推进失败', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `失败原因：${reason} | 目标阶段：${target_stage}`);
           return;
         }
 
         const currentIdx = stages.indexOf(appointment.stage);
-        const targetIdx = stages.indexOf(target_stage);
 
         if (targetIdx <= currentIdx) {
-          results.failed.push({ id, appointment_no: appointment.appointment_no, reason: `无法从${appointment.stage}回退到${target_stage}` });
+          const reason = `无法从${appointment.stage}回退到${target_stage}`;
+          results.failed.push({ id, appointment_no: appointment.appointment_no, reason });
+          addProcessingRecord(id, '批量推进失败', appointment.status, appointment.status, appointment.stage, appointment.stage, req.user, `失败原因：${reason}`);
           return;
         }
 
@@ -614,10 +635,10 @@ router.post('/batch-advance', requireRoles('auditor'), (req, res) => {
             queue_owner_role = ?,
             updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
-        `, [target_stage, queueRoleMap[target_stage], id]);
+        `, [target_stage, queueRoleMap[target_stage] || appointment.queue_owner_role, id]);
 
         addProcessingRecord(
-          id, '批量推进', '处理中', '处理中', appointment.stage, target_stage,
+          id, '批量推进', appointment.status, appointment.status, appointment.stage, target_stage,
           req.user, remark || `批量推进从${appointment.stage}到${target_stage}`
         );
 
@@ -630,6 +651,11 @@ router.post('/batch-advance', requireRoles('auditor'), (req, res) => {
         results.success.push({ id, appointment_no: appointment.appointment_no });
       } catch (err) {
         results.failed.push({ id, reason: err.message });
+        try {
+          addProcessingRecord(id, '批量推进异常', null, null, null, null, req.user, `异常：${err.message}`);
+        } catch (e) {
+          console.error('记录批量推进异常日志失败:', e);
+        }
       }
     });
   })();

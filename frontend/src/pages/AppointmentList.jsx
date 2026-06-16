@@ -6,7 +6,7 @@ import { showToast } from '../components/Toast';
 import Modal from '../components/Modal';
 import {
   STATUS_OPTIONS, STAGE_OPTIONS, WARNING_OPTIONS, QUEUE_ROLE_OPTIONS,
-  canAssignAppointment, canAdvanceStage, canBatchAdvance,
+  canAssignAppointment, canAdvanceStage, canBatchAdvance, canCorrectAppointment,
   QUEUE_ROLE_NAMES, getUserRoleName
 } from '../utils/constants';
 import dayjs from 'dayjs';
@@ -21,11 +21,14 @@ export default function AppointmentList({ queueMode = false }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [showAssignModal, setShowAssignModal] = useState(false);
+  const [showCorrectModal, setShowCorrectModal] = useState(false);
+  const [showAdvanceModal, setShowAdvanceModal] = useState(false);
   const [selectedAppointment, setSelectedAppointment] = useState(null);
   const [users, setUsers] = useState([]);
   const [batchTargetStage, setBatchTargetStage] = useState('');
   const [batchRemark, setBatchRemark] = useState('');
   const [batchLoading, setBatchLoading] = useState(false);
+  const [formData, setFormData] = useState({});
 
   const [filters, setFilters] = useState({
     status: searchParams.get('status') || '',
@@ -131,6 +134,52 @@ export default function AppointmentList({ queueMode = false }) {
   const openAssignModal = (apt) => {
     setSelectedAppointment({ ...apt, queue_role: 'car_consultant', handler_id: '', remark: '' });
     setShowAssignModal(true);
+  };
+
+  const openCorrectModal = (apt) => {
+    setSelectedAppointment(apt);
+    setFormData({
+      customer_name: apt.customer_name,
+      customer_phone: apt.customer_phone,
+      car_model: apt.car_model,
+      car_vin: apt.car_vin || '',
+      car_price: apt.car_price || '',
+      viewing_date: apt.viewing_date ? dayjs(apt.viewing_date).format('YYYY-MM-DD') : '',
+      viewing_location: apt.viewing_location,
+      due_date: apt.due_date ? dayjs(apt.due_date).format('YYYY-MM-DD') : '',
+      remark: ''
+    });
+    setShowCorrectModal(true);
+  };
+
+  const openAdvanceModal = (apt) => {
+    setSelectedAppointment(apt);
+    const stages = ['看车预约', '客户确认', '成交跟进'];
+    const nextStage = stages[stages.indexOf(apt.stage) + 1] || '';
+    setFormData({ next_stage: nextStage, handler_id: '', remark: '' });
+    setShowAdvanceModal(true);
+  };
+
+  const handleCorrectSubmit = async () => {
+    try {
+      await appointmentAPI.correct(selectedAppointment.id, formData);
+      showToast('补正成功', 'success');
+      setShowCorrectModal(false);
+      loadData();
+    } catch (e) {
+      showToast(e.response?.data?.error || '补正失败', 'error');
+    }
+  };
+
+  const handleAdvanceSubmit = async () => {
+    try {
+      await appointmentAPI.advanceStage(selectedAppointment.id, formData);
+      showToast('推进成功', 'success');
+      setShowAdvanceModal(false);
+      loadData();
+    } catch (e) {
+      showToast(e.response?.data?.error || '推进失败', 'error');
+    }
   };
 
   const availableBatchStages = useMemo(() => {
@@ -293,9 +342,19 @@ export default function AppointmentList({ queueMode = false }) {
                       <button className="default" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => navigate(`/appointments/${apt.id}`)}>
                         详情
                       </button>
+                      {canCorrectAppointment(user, apt) && apt.registrar_id === user.id && (
+                        <button className="warning" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => openCorrectModal(apt)}>
+                          补正
+                        </button>
+                      )}
                       {canAssignAppointment(user, apt) && (
                         <button className="primary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => openAssignModal(apt)}>
                           派发
+                        </button>
+                      )}
+                      {canAdvanceStage(user, apt) && (
+                        <button className="primary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => openAdvanceModal(apt)}>
+                          推进
                         </button>
                       )}
                     </div>
@@ -385,6 +444,103 @@ export default function AppointmentList({ queueMode = false }) {
                 onChange={e => setBatchRemark(e.target.value)}
                 placeholder="请输入批量推进备注"
               />
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {showCorrectModal && selectedAppointment && (
+        <Modal
+          title={`补正预约单 - ${selectedAppointment.appointment_no}`}
+          width={600}
+          onClose={() => { setShowCorrectModal(false); setSelectedAppointment(null); }}
+          footer={
+            <>
+              <button className="default" onClick={() => { setShowCorrectModal(false); setSelectedAppointment(null); }}>取消</button>
+              <button className="primary" onClick={handleCorrectSubmit}>确认补正</button>
+            </>
+          }
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div className="form-group">
+              <label>客户姓名</label>
+              <input type="text" value={formData.customer_name} onChange={e => setFormData({ ...formData, customer_name: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>联系电话</label>
+              <input type="text" value={formData.customer_phone} onChange={e => setFormData({ ...formData, customer_phone: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>意向车型</label>
+              <input type="text" value={formData.car_model} onChange={e => setFormData({ ...formData, car_model: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>车架号</label>
+              <input type="text" value={formData.car_vin} onChange={e => setFormData({ ...formData, car_vin: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>报价(万元)</label>
+              <input type="text" value={formData.car_price} onChange={e => setFormData({ ...formData, car_price: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>看车时间</label>
+              <input type="date" value={formData.viewing_date} onChange={e => setFormData({ ...formData, viewing_date: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>看车地点</label>
+              <input type="text" value={formData.viewing_location} onChange={e => setFormData({ ...formData, viewing_location: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>到期日</label>
+              <input type="date" value={formData.due_date} onChange={e => setFormData({ ...formData, due_date: e.target.value })} />
+            </div>
+          </div>
+          <div className="form-group" style={{ marginTop: 16 }}>
+            <label>补正备注</label>
+            <textarea rows={3} value={formData.remark} onChange={e => setFormData({ ...formData, remark: e.target.value })} placeholder="请输入补正说明" />
+          </div>
+        </Modal>
+      )}
+
+      {showAdvanceModal && selectedAppointment && (
+        <Modal
+          title={`推进阶段 - ${selectedAppointment.appointment_no}`}
+          onClose={() => { setShowAdvanceModal(false); setSelectedAppointment(null); }}
+          footer={
+            <>
+              <button className="default" onClick={() => { setShowAdvanceModal(false); setSelectedAppointment(null); }}>取消</button>
+              <button className="primary" onClick={handleAdvanceSubmit}>确认推进</button>
+            </>
+          }
+        >
+          <div style={{ display: 'grid', gap: '16px' }}>
+            <p style={{ fontSize: 13, color: '#595959' }}>
+              当前阶段：<strong style={{ color: '#1677ff' }}>{selectedAppointment.stage}</strong>
+            </p>
+            <div className="form-group">
+              <label>目标阶段</label>
+              <select value={formData.next_stage} onChange={e => setFormData({ ...formData, next_stage: e.target.value })}>
+                {STAGE_OPTIONS.filter(opt => {
+                  const stages = ['看车预约', '客户确认', '成交跟进'];
+                  return stages.indexOf(opt.value) > stages.indexOf(selectedAppointment.stage);
+                }).map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>指定处理人（可选）</label>
+              <select value={formData.handler_id} onChange={e => setFormData({ ...formData, handler_id: e.target.value })}>
+                <option value="">自动分配</option>
+                {users.filter(u => {
+                  const queueMap = { '客户确认': 'appraiser', '成交跟进': 'store_manager' };
+                  return u.queue_role === queueMap[formData.next_stage];
+                }).map(u => (
+                  <option key={u.id} value={u.id}>{u.name} - {QUEUE_ROLE_NAMES[u.queue_role]}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>备注</label>
+              <textarea rows={3} value={formData.remark} onChange={e => setFormData({ ...formData, remark: e.target.value })} placeholder="请输入推进备注" />
             </div>
           </div>
         </Modal>

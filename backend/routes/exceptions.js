@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../database/db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -13,12 +13,25 @@ router.get('/', (req, res) => {
   let params = [];
 
   if (status) {
-    whereClauses.push('resolve_status = ?');
+    whereClauses.push('er.resolve_status = ?');
     params.push(status);
   }
   if (appointment_id) {
-    whereClauses.push('appointment_id = ?');
+    whereClauses.push('er.appointment_id = ?');
     params.push(appointment_id);
+  }
+
+  if (req.user.role !== 'reviewer') {
+    if (req.user.queue_role) {
+      whereClauses.push('(a.queue_owner_role = ? OR a.current_handler_id = ? OR er.handler_id = ? OR er.reported_by = ?)');
+      params.push(req.user.queue_role, req.user.id, req.user.id, req.user.id);
+    } else if (req.user.role === 'registrar') {
+      whereClauses.push('(a.registrar_id = ? OR er.reported_by = ?)');
+      params.push(req.user.id, req.user.id);
+    } else if (req.user.role === 'auditor') {
+      whereClauses.push('(a.auditor_id = ? OR a.current_handler_id = ? OR er.reported_by = ?)');
+      params.push(req.user.id, req.user.id, req.user.id);
+    }
   }
 
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
@@ -28,6 +41,7 @@ router.get('/', (req, res) => {
            a.appointment_no,
            a.customer_name,
            a.car_model,
+           a.status,
            u.name as reporter_name,
            h.name as handler_name
     FROM exception_reasons er
@@ -36,7 +50,7 @@ router.get('/', (req, res) => {
     LEFT JOIN users h ON er.handler_id = h.id
     ${whereSql}
     ORDER BY
-      CASE resolve_status
+      CASE er.resolve_status
         WHEN '待处理' THEN 1
         WHEN '处理中' THEN 2
         ELSE 3
@@ -49,6 +63,15 @@ router.get('/', (req, res) => {
 
 router.get('/appointment/:appointmentId', (req, res) => {
   const { appointmentId } = req.params;
+
+  const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [appointmentId]);
+  if (!appointment) {
+    return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (!canViewAppointment(req.user, appointment)) {
+    return res.status(403).json({ error: '您无权查看此预约单的异常记录' });
+  }
 
   const exceptions = db.all(`
     SELECT er.*, u.name as reporter_name, h.name as handler_name
@@ -72,6 +95,14 @@ router.post('/', (req, res) => {
   const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [appointment_id]);
   if (!appointment) {
     return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (!canOperateAppointment(req.user, appointment)) {
+    return res.status(403).json({ error: '您无权在此预约单记录异常（已关闭或非本人负责）' });
+  }
+
+  if (appointment.status === '已关闭') {
+    return res.status(400).json({ error: '已关闭的预约单不能记录异常' });
   }
 
   const validTypes = ['客户原因', '内部原因', '资料缺失', '系统问题', '复核退回', '其他'];
@@ -105,23 +136,39 @@ router.put('/:id', (req, res) => {
     return res.status(404).json({ error: '异常记录不存在' });
   }
 
+  const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [exception.appointment_id]);
+
+  if (appointment && appointment.status === '已关闭') {
+    return res.status(400).json({ error: '已关闭预约单的异常不能更新' });
+  }
+
+  if (exception.reported_by !== req.user.id
+    && exception.handler_id !== req.user.id
+    && req.user.role !== 'auditor'
+    && req.user.role !== 'reviewer'
+    && (req.user.queue_role && appointment && appointment.queue_owner_role !== req.user.queue_role)) {
+    return res.status(403).json({ error: '您无权更新此异常记录' });
+  }
+
   if (resolve_status === '已解决') {
     db.run(`
       UPDATE exception_reasons SET
         reason_content = COALESCE(?, reason_content),
         handler_id = COALESCE(?, handler_id),
         resolve_status = ?,
-        resolved_at = CURRENT_TIMESTAMP
+        resolved_at = CURRENT_TIMESTAMP,
+        resolve_remark = COALESCE(?, resolve_remark)
       WHERE id = ?
-    `, [reason_content, handler_id, resolve_status, id]);
+    `, [reason_content, handler_id, resolve_status, resolve_remark, id]);
   } else {
     db.run(`
       UPDATE exception_reasons SET
         reason_content = COALESCE(?, reason_content),
         handler_id = COALESCE(?, handler_id),
-        resolve_status = COALESCE(?, resolve_status)
+        resolve_status = COALESCE(?, resolve_status),
+        resolve_remark = COALESCE(?, resolve_remark)
       WHERE id = ?
-    `, [reason_content, handler_id, resolve_status, id]);
+    `, [reason_content, handler_id, resolve_status, resolve_remark, id]);
   }
 
   const updated = db.get(`

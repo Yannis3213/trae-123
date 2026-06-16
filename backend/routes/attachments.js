@@ -3,7 +3,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const db = require('../database/db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -45,6 +45,15 @@ router.use(authenticateToken);
 router.get('/appointment/:appointmentId', (req, res) => {
   const { appointmentId } = req.params;
 
+  const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [appointmentId]);
+  if (!appointment) {
+    return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (!canViewAppointment(req.user, appointment)) {
+    return res.status(403).json({ error: '您无权查看此预约单的附件' });
+  }
+
   const attachments = db.all(`
     SELECT att.*, u.name as uploader_name
     FROM attachments att
@@ -72,6 +81,17 @@ router.post('/upload', upload.single('file'), (req, res) => {
   if (!appointment) {
     fs.unlinkSync(req.file.path);
     return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (!canOperateAppointment(req.user, appointment)) {
+    fs.unlinkSync(req.file.path);
+    return res.status(403).json({ error: '您无权在此预约单上传附件（已关闭或非本人负责）' });
+  }
+
+  const validStages = ['看车预约', '客户确认', '成交跟进'];
+  if (!validStages.includes(stage)) {
+    fs.unlinkSync(req.file.path);
+    return res.status(400).json({ error: '阶段不正确' });
   }
 
   const filePath = `/uploads/${req.file.filename}`;
@@ -104,7 +124,16 @@ router.delete('/:id', (req, res) => {
     return res.status(404).json({ error: '附件不存在' });
   }
 
-  if (attachment.uploaded_by !== req.user.id && req.user.role !== 'auditor' && req.user.role !== 'reviewer') {
+  const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [attachment.appointment_id]);
+
+  if (appointment && appointment.status === '已关闭') {
+    return res.status(400).json({ error: '已关闭预约单的附件不能删除' });
+  }
+
+  if (attachment.uploaded_by !== req.user.id
+    && req.user.role !== 'auditor'
+    && req.user.role !== 'reviewer'
+    && req.user.role !== 'registrar') {
     return res.status(403).json({ error: '只能删除自己上传的附件' });
   }
 

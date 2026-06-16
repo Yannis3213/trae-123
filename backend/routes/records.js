@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../database/db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -8,6 +8,15 @@ router.use(authenticateToken);
 
 router.get('/appointment/:appointmentId', (req, res) => {
   const { appointmentId } = req.params;
+
+  const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [appointmentId]);
+  if (!appointment) {
+    return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (!canViewAppointment(req.user, appointment)) {
+    return res.status(403).json({ error: '您无权查看此预约单的处理记录' });
+  }
 
   const records = db.all(`
     SELECT pr.*, u.name as operator_name
@@ -30,6 +39,10 @@ router.post('/', (req, res) => {
   const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [appointment_id]);
   if (!appointment) {
     return res.status(404).json({ error: '预约单不存在' });
+  }
+
+  if (!canOperateAppointment(req.user, appointment)) {
+    return res.status(403).json({ error: '您无权在此预约单添加处理记录' });
   }
 
   const roleNames = {

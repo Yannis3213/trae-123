@@ -137,3 +137,64 @@ export function canReject(user, appointment) {
 export function canBatchAdvance(user) {
   return user?.role === 'auditor' && !user?.queue_role;
 }
+
+export function canViewAppointment(user, appointment) {
+  if (!user || !appointment) return false;
+  if (user.role === 'reviewer') return true;
+  if (user.role === 'auditor' && !user.queue_role) return true;
+  if (user.role === 'registrar') {
+    return appointment.registrar_id === user.id || appointment.status === '待派发';
+  }
+  if (user.queue_role) {
+    return appointment.queue_owner_role === user.queue_role
+      || appointment.current_handler_id === user.id
+      || appointment.auditor_id === user.id;
+  }
+  return false;
+}
+
+export function canOperateAppointment(user, appointment) {
+  if (!user || !appointment) return false;
+  if (appointment.status === '已关闭') return false;
+  return canViewAppointment(user, appointment);
+}
+
+export function canUploadAttachment(user, appointment) {
+  return canOperateAppointment(user, appointment);
+}
+
+export function canDeleteAttachment(user, attachment) {
+  if (!user || !attachment) return false;
+  return attachment.uploaded_by === user.id
+    || user.role === 'auditor'
+    || user.role === 'reviewer'
+    || user.role === 'registrar';
+}
+
+export function canAddAuditNote(user, appointment) {
+  return canViewAppointment(user, appointment);
+}
+
+export function canDeleteAuditNote(user, audit) {
+  if (!user || !audit) return false;
+  return audit.created_by === user.id
+    || user.role === 'reviewer'
+    || user.role === 'auditor';
+}
+
+export function canAddException(user, appointment) {
+  return canOperateAppointment(user, appointment);
+}
+
+export function canEditException(user, exception, appointment) {
+  if (!user || !exception) return false;
+  if (appointment?.status === '已关闭') return false;
+  if (user.role === 'reviewer' || user.role === 'auditor') return true;
+  return exception.reported_by === user.id
+    || exception.handler_id === user.id
+    || (appointment && user.queue_role && appointment.queue_owner_role === user.queue_role);
+}
+
+export function canViewMyQueue(user) {
+  return !!user?.queue_role || user?.role === 'auditor' || user?.role === 'reviewer';
+}

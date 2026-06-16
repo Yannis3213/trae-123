@@ -192,24 +192,24 @@ function seed() {
         appointment_no: 'AP202406005',
         customer_name: '钱七',
         customer_phone: '13800138005',
-        car_model: '本田雅阁 2024款 锐·混动',
+        car_model: '比亚迪汉EV 2024款',
         car_vin: 'LHGCR2F3XR8000005',
         car_price: 239800,
         viewing_date: addDays(now, 5),
         viewing_location: '杭州西湖门店',
-        status: '待派发',
-        stage: '看车预约',
+        status: '处理中',
+        stage: '成交跟进',
         registrar_id: userIds.registrar1,
-        auditor_id: null,
+        auditor_id: userIds.auditor1,
         reviewer_id: null,
-        current_handler_id: null,
-        queue_owner_role: 'car_consultant',
+        current_handler_id: userIds.manager1,
+        queue_owner_role: 'store_manager',
         warning_level: '正常',
         due_date: addDays(now, 7),
         is_overdue: 0,
         overdue_reason: null,
-        customer_confirm_status: '未确认',
-        deal_followup_status: '未开始',
+        customer_confirm_status: '已确认',
+        deal_followup_status: '进行中',
         deal_result: null
       },
       {
@@ -238,21 +238,21 @@ function seed() {
       },
       {
         appointment_no: 'AP202406007',
-        customer_name: '周九',
+        customer_name: '周八',
         customer_phone: '13800138007',
-        car_model: '比亚迪汉EV 2024款',
-        car_vin: 'BYD2024EV0000007',
-        car_price: 259800,
+        car_model: '蔚来ES6 2024款',
+        car_vin: 'SQRDA123456789007',
+        car_price: 358000,
         viewing_date: addDays(now, 1),
         viewing_location: '武汉江汉门店',
-        status: '处理中',
+        status: '待派发',
         stage: '看车预约',
         registrar_id: userIds.registrar1,
-        auditor_id: userIds.auditor1,
+        auditor_id: null,
         reviewer_id: null,
-        current_handler_id: userIds.consultant1,
+        current_handler_id: null,
         queue_owner_role: 'car_consultant',
-        warning_level: '临期',
+        warning_level: '正常',
         due_date: addDays(now, 2),
         is_overdue: 0,
         overdue_reason: null,
@@ -262,27 +262,27 @@ function seed() {
       },
       {
         appointment_no: 'AP202406008',
-        customer_name: '吴十',
+        customer_name: '吴九',
         customer_phone: '13800138008',
-        car_model: '大众帕萨特 2023款 330TSI',
-        car_vin: 'LSV2A2BM0P0000008',
-        car_price: 205900,
-        viewing_date: addDays(now, -8),
+        car_model: '理想L7 2024款',
+        car_vin: 'L6T7724Z001234008',
+        car_price: 319800,
+        viewing_date: addHours(now, 20),
         viewing_location: '南京鼓楼门店',
-        status: '已关闭',
-        stage: '成交跟进',
+        status: '处理中',
+        stage: '看车预约',
         registrar_id: userIds.registrar1,
         auditor_id: userIds.auditor1,
-        reviewer_id: userIds.reviewer1,
-        current_handler_id: null,
-        queue_owner_role: null,
-        warning_level: '正常',
-        due_date: addDays(now, -5),
+        reviewer_id: null,
+        current_handler_id: userIds.consultant1,
+        queue_owner_role: 'car_consultant',
+        warning_level: '临期',
+        due_date: addHours(now, 18),
         is_overdue: 0,
         overdue_reason: null,
-        customer_confirm_status: '已确认',
-        deal_followup_status: '已完成',
-        deal_result: '未成交-客户另购他车'
+        customer_confirm_status: '未确认',
+        deal_followup_status: '未开始',
+        deal_result: null
       },
     ];
 
@@ -337,11 +337,14 @@ function seed() {
     insertRecord.run(aptIds['AP202406004'], '推进到成交跟进', '处理中', '处理中', '客户确认', '成交跟进', userIds.auditor1, 'auditor', '客户确认看车，进入成交跟进');
     insertRecord.run(aptIds['AP202406004'], '成交确认', '处理中', '处理中', '成交跟进', '成交跟进', userIds.manager1, 'store_manager', '客户已付款，成交确认');
     insertRecord.run(aptIds['AP202406004'], '复核归档', '处理中', '已关闭', '成交跟进', '成交跟进', userIds.reviewer1, 'reviewer', '资料齐全，已归档');
-    insertRecord.run(aptIds['AP202406008'], '创建预约单', null, '待派发', null, '看车预约', userIds.registrar1, 'registrar', '到店咨询预约');
-    insertRecord.run(aptIds['AP202406008'], '派发', '待派发', '处理中', '看车预约', '客户确认', userIds.auditor1, 'auditor', '派发处理');
-    insertRecord.run(aptIds['AP202406008'], '推进到成交跟进', '处理中', '处理中', '客户确认', '成交跟进', userIds.auditor1, 'auditor', '客户确认看车');
-    insertRecord.run(aptIds['AP202406008'], '成交确认', '处理中', '处理中', '成交跟进', '成交跟进', userIds.manager1, 'store_manager', '客户未成交，选择了其他品牌');
-    insertRecord.run(aptIds['AP202406008'], '复核归档', '处理中', '已关闭', '成交跟进', '成交跟进', userIds.reviewer1, 'reviewer', '资料齐全，已归档');
+    insertRecord.run(aptIds['AP202406005'], '创建预约单', null, '待派发', null, '看车预约', userIds.registrar1, 'registrar', '线上预约比亚迪汉EV');
+    insertRecord.run(aptIds['AP202406005'], '派发', '待派发', '处理中', '看车预约', '客户确认', userIds.auditor1, 'auditor', '派发评估师确认客户');
+    insertRecord.run(aptIds['AP202406005'], '推进到成交跟进', '处理中', '处理中', '客户确认', '成交跟进', userIds.auditor1, 'auditor', '客户已看车，进入成交跟进');
+    insertRecord.run(aptIds['AP202406006'], '创建预约单', null, '待派发', null, '看车预约', userIds.registrar1, 'registrar', '老客户推荐看特斯拉');
+    insertRecord.run(aptIds['AP202406006'], '派发', '待派发', '处理中', '看车预约', '客户确认', userIds.auditor1, 'auditor', '派发给评估师');
+    insertRecord.run(aptIds['AP202406007'], '创建预约单', null, '待派发', null, '看车预约', userIds.registrar1, 'registrar', '到店咨询预约蔚来ES6');
+    insertRecord.run(aptIds['AP202406008'], '创建预约单', null, '待派发', null, '看车预约', userIds.registrar1, 'registrar', '预约看理想L7');
+    insertRecord.run(aptIds['AP202406008'], '派发', '待派发', '处理中', '看车预约', '看车预约', userIds.auditor1, 'auditor', '临期预警，已派发给车源顾问紧急处理');
 
     console.log('📝 处理记录插入完成');
 
@@ -362,7 +365,9 @@ function seed() {
     insertTimeout.run(aptIds['AP202406003'], '成交跟进', addDays(now, -2), null, userIds.manager1, 1, 48);
     insertTimeout.run(aptIds['AP202406006'], '客户确认', addDays(now, -1), null, userIds.appraiser1, 1, 24);
     insertTimeout.run(aptIds['AP202406002'], '客户确认', addDays(now, 1), null, userIds.appraiser1, 0, 0);
-    insertTimeout.run(aptIds['AP202406007'], '看车预约', addDays(now, 2), null, userIds.consultant1, 0, 0);
+    insertTimeout.run(aptIds['AP202406005'], '成交跟进', addDays(now, 7), null, userIds.manager1, 0, 0);
+    insertTimeout.run(aptIds['AP202406008'], '看车预约', addHours(now, 18), null, userIds.consultant1, 0, 0);
+    insertTimeout.run(aptIds['AP202406001'], '看车预约', addDays(now, 3), null, userIds.registrar1, 0, 0);
 
     console.log('⏰ 节点超时记录插入完成');
   });
