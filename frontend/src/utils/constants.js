@@ -182,6 +182,8 @@ export function canDeleteAttachment(user, attachment, appointment) {
 }
 
 export function canAddAuditNote(user, appointment) {
+  if (!user || !appointment) return false;
+  if (appointment.status === '已关闭') return false;
   return canViewAppointment(user, appointment);
 }
 

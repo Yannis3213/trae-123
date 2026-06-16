@@ -5,6 +5,18 @@ const fs = require('fs');
 const db = require('../database/db');
 const { authenticateToken, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
 
+const QUEUE_ROLE_NAMES = {
+  car_consultant: '车源顾问',
+  appraiser: '评估师',
+  store_manager: '门店经理'
+};
+
+const ROLE_NAMES = {
+  registrar: '看车预约登记员',
+  auditor: '看车预约审核主管',
+  reviewer: '二手车交易平台复核负责人'
+};
+
 const router = express.Router();
 
 const uploadDir = path.join(__dirname, '..', 'uploads');
@@ -127,20 +139,38 @@ router.delete('/:id', (req, res) => {
   const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [attachment.appointment_id]);
 
   if (appointment && appointment.status === '已关闭') {
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '附件删除被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：已关闭预约单的附件不能删除`]);
     return res.status(400).json({ error: '已关闭预约单的附件不能删除' });
   }
 
-  if (attachment.uploaded_by !== req.user.id
-    && req.user.role !== 'auditor'
-    && req.user.role !== 'reviewer'
-    && req.user.role !== 'registrar') {
-    return res.status(403).json({ error: '只能删除自己上传的附件' });
+  const isOwnUpload = attachment.uploaded_by === req.user.id;
+  const isPureAuditor = req.user.role === 'auditor' && !req.user.queue_role;
+  const isReviewer = req.user.role === 'reviewer';
+  const isQueueHandler = req.user.queue_role && appointment && appointment.queue_owner_role === req.user.queue_role;
+
+  if (!isOwnUpload && !isPureAuditor && !isReviewer && !isQueueHandler) {
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '附件删除被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `拒绝原因：只能删除自己上传的附件`]);
+    return res.status(403).json({ error: '只能删除自己上传的附件，或由审核主管/复核负责人/同队列处理人删除' });
   }
 
   const fullPath = path.join(__dirname, '..', attachment.file_path);
   if (fs.existsSync(fullPath)) {
     fs.unlinkSync(fullPath);
   }
+
+  const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+  db.run(`
+    INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+    VALUES (?, '删除附件', ?, ?, ?, ?, ?, ?, ?)
+  `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `删除附件：${attachment.file_name}`]);
 
   db.run('DELETE FROM attachments WHERE id = ?', [id]);
 

@@ -2,6 +2,18 @@ const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, canViewAppointment, canOperateAppointment } = require('../middleware/auth');
 
+const QUEUE_ROLE_NAMES = {
+  car_consultant: '车源顾问',
+  appraiser: '评估师',
+  store_manager: '门店经理'
+};
+
+const ROLE_NAMES = {
+  registrar: '看车预约登记员',
+  auditor: '看车预约审核主管',
+  reviewer: '二手车交易平台复核负责人'
+};
+
 const router = express.Router();
 
 router.use(authenticateToken);
@@ -139,15 +151,26 @@ router.put('/:id', (req, res) => {
   const appointment = db.get('SELECT * FROM appointments WHERE id = ?', [exception.appointment_id]);
 
   if (appointment && appointment.status === '已关闭') {
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '异常更新被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, '拒绝原因：已关闭预约单的异常不能更新']);
     return res.status(400).json({ error: '已关闭预约单的异常不能更新' });
   }
 
-  if (exception.reported_by !== req.user.id
-    && exception.handler_id !== req.user.id
-    && req.user.role !== 'auditor'
-    && req.user.role !== 'reviewer'
-    && (req.user.queue_role && appointment && appointment.queue_owner_role !== req.user.queue_role)) {
-    return res.status(403).json({ error: '您无权更新此异常记录' });
+  const isReporter = exception.reported_by === req.user.id;
+  const isHandler = exception.handler_id === req.user.id;
+  const isPureAuditor = req.user.role === 'auditor' && !req.user.queue_role;
+  const isReviewer = req.user.role === 'reviewer';
+
+  if (!isReporter && !isHandler && !isPureAuditor && !isReviewer) {
+    const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+    db.run(`
+      INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+      VALUES (?, '异常更新被拒', ?, ?, ?, ?, ?, ?, ?)
+    `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, '拒绝原因：只能更新自己报告或自己处理的异常']);
+    return res.status(403).json({ error: '您无权更新此异常记录（仅报告人、处理人、审核主管、复核负责人可更新）' });
   }
 
   if (resolve_status === '已解决') {
@@ -170,6 +193,13 @@ router.put('/:id', (req, res) => {
       WHERE id = ?
     `, [reason_content, handler_id, resolve_status, resolve_remark, id]);
   }
+
+  const operatorRole = req.user.queue_role ? QUEUE_ROLE_NAMES[req.user.queue_role] : ROLE_NAMES[req.user.role];
+  const queueInfo = appointment.queue_owner_role ? ` | 责任队列：${QUEUE_ROLE_NAMES[appointment.queue_owner_role] || appointment.queue_owner_role}` : '';
+  db.run(`
+    INSERT INTO processing_records (appointment_id, action, from_status, to_status, from_stage, to_stage, operator_id, operator_role, remark)
+    VALUES (?, '更新异常', ?, ?, ?, ?, ?, ?, ?)
+  `, [appointment.id, appointment.status, appointment.status, appointment.stage, appointment.stage, req.user.id, operatorRole, `异常状态更新为${resolve_status || exception.resolve_status}${queueInfo}`]);
 
   const updated = db.get(`
     SELECT er.*, u.name as reporter_name, h.name as handler_name

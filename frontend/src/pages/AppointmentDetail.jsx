@@ -496,7 +496,7 @@ export default function AppointmentDetail() {
                       {idx + 1}. {stage}
                       {isActive && <span className="badge badge-status" style={{ marginLeft: 8 }}>当前</span>}
                     </div>
-                    {(isActive || isCompleted) && (
+                    {(isActive || isCompleted) && canUploadAttachment(user, appointment) && (
                       <button className="primary" style={{ padding: '4px 12px', fontSize: '12px' }} onClick={() => {
                         setUploadStage(stage);
                         setUploadType('');
