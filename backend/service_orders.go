@@ -887,7 +887,36 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
 				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', ?)`,
 				id, "", req.TargetStatus, currentUser.RealName, currentUser.Role, "记录不存在", req.AuditRemark)
-			failList = append(failList, gin.H{"id": id, "error": "记录不存在", "auditRemark": req.AuditRemark})
+			failList = append(failList, gin.H{
+				"id":             id,
+				"error":          "记录不存在",
+				"correctRole":    "",
+				"previousStatus": "",
+				"preserved":      false,
+				"auditRemark":    req.AuditRemark,
+			})
+			continue
+		}
+
+		if currentStatus == req.TargetStatus {
+			correctRole := getCorrectRoleForConflict(currentUser.Role, currentStatus)
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
+				"状态冲突，目标状态与当前状态相同，保留原值", correctRole, currentStatus, req.AuditRemark)
+			DB.Exec("UPDATE service_orders SET previous_status = ?, correct_role = ?, status_changed_by = ?, status_change_reason = ?, updated_at = ? WHERE id = ?",
+				currentStatus, correctRole, currentUser.RealName, "状态冲突：目标与当前相同，保留原值", time.Now().Format("2006-01-02 15:04:05"), id)
+			failList = append(failList, gin.H{
+				"id":             id,
+				"error":          "状态冲突，目标与当前相同，保留原值",
+				"current":        currentStatus,
+				"currentLabel":   statusMap[currentStatus],
+				"preserved":      true,
+				"correctRole":    correctRole,
+				"previousStatus": currentStatus,
+				"auditRemark":    req.AuditRemark,
+			})
 			continue
 		}
 
@@ -896,14 +925,15 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
 				VALUES (?, ?, ?, ?, ?, ?, '', 'admin', 0, ?, ?)`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
-				fmt.Sprintf("门店限制：仅能处理[%s]，该订单属于[%s]", currentUser.Clinic, currentClinic),
+				fmt.Sprintf("门店限制：仅能处理[%s]门店，该订单属于[%s]", currentUser.Clinic, currentClinic),
 				currentStatus, req.AuditRemark)
 			failList = append(failList, gin.H{
-				"id":           id,
-				"error":        fmt.Sprintf("门店限制：仅能处理[%s]，该订单属于[%s]", currentUser.Clinic, currentClinic),
-				"correctRole":  "admin",
+				"id":             id,
+				"error":          fmt.Sprintf("门店限制：仅能处理[%s]，该订单属于[%s]", currentUser.Clinic, currentClinic),
+				"correctRole":    "admin",
 				"previousStatus": currentStatus,
-				"auditRemark":  req.AuditRemark,
+				"preserved":      false,
+				"auditRemark":    req.AuditRemark,
 			})
 			continue
 		}
@@ -923,28 +953,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"currentLabel":   statusMap[currentStatus],
 				"correctRole":    correctRole,
 				"previousStatus": currentStatus,
-				"auditRemark":    req.AuditRemark,
-			})
-			continue
-		}
-
-		if currentStatus == req.TargetStatus {
-			correctRole := getCorrectRoleForConflict(currentUser.Role, currentStatus)
-			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?)`,
-				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
-				"状态冲突，保留原值", correctRole, currentStatus, req.AuditRemark)
-			DB.Exec("UPDATE service_orders SET previous_status = ?, correct_role = ?, status_changed_by = ?, status_change_reason = ?, updated_at = ? WHERE id = ?",
-				currentStatus, correctRole, currentUser.RealName, "状态冲突：目标与当前相同，保留原值", time.Now().Format("2006-01-02 15:04:05"), id)
-			failList = append(failList, gin.H{
-				"id":             id,
-				"error":          "状态冲突，保留原值",
-				"current":        currentStatus,
-				"currentLabel":   statusMap[currentStatus],
-				"preserved":      true,
-				"correctRole":    correctRole,
-				"previousStatus": currentStatus,
+				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
 			})
 			continue
@@ -968,6 +977,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"needBy":         correctRole,
 				"correctRole":    correctRole,
 				"previousStatus": currentStatus,
+				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
 			})
 			continue
@@ -989,7 +999,14 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
 				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, ?, ?)`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role, err.Error(), currentStatus, req.AuditRemark)
-			failList = append(failList, gin.H{"id": id, "error": err.Error(), "previousStatus": currentStatus, "auditRemark": req.AuditRemark})
+			failList = append(failList, gin.H{
+				"id":             id,
+				"error":          err.Error(),
+				"correctRole":    "",
+				"previousStatus": currentStatus,
+				"preserved":      false,
+				"auditRemark":    req.AuditRemark,
+			})
 			continue
 		}
 

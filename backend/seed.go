@@ -259,6 +259,49 @@ func seedData() {
 		)
 	}
 
+	// 批量推进失败演示数据：三类典型失败
+	// 类别 1：状态冲突（同状态保留原值）
+	_, _ = tx.Exec(`
+		INSERT INTO batch_advance_failures
+		(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-2 hours'))
+	`, 3, "SO202606170003", "pending_verify", "系统管理员", "admin",
+		"状态冲突，目标状态与当前状态相同，保留原值", "", "finance", 1, "pending_verify", "预检结果核对中")
+	_, _ = tx.Exec(`
+		INSERT INTO batch_advance_failures
+		(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-90 minutes'))
+	`, 7, "SO202606170007", "pending_audit", "系统管理员", "admin",
+		"状态冲突，目标状态与当前状态相同，保留原值", "", "clinic_manager", 1, "pending_audit", "单据已标记待审计")
+
+	// 类别 2：跨门店拒绝（门店经理/护士只能处理本门店）
+	_, _ = tx.Exec(`
+		INSERT INTO batch_advance_failures
+		(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-80 minutes'))
+	`, 1, "SO202606170001", "pending_verify", "王护士", "nurse",
+		"门店限制：仅能处理[朝阳门诊]门店，该订单属于[海淀门诊]", "", "admin", 0, "pending_verify", "护士尝试跨门店操作")
+	_, _ = tx.Exec(`
+		INSERT INTO batch_advance_failures
+		(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-70 minutes'))
+	`, 2, "SO202606170002", "pending_process", "李经理", "clinic_manager",
+		"门店限制：仅能处理[朝阳门诊]门店，该订单属于[海淀门诊]", "", "admin", 0, "pending_audit", "门店经理越权操作被拦截")
+
+	// 类别 3：缺字段失败（缺少责任人/截止时间/处理意见）
+	_, _ = tx.Exec(`
+		INSERT INTO batch_advance_failures
+		(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-50 minutes'))
+	`, 12, "SO202606170012", "processing", "系统管理员", "admin",
+		"信息不完整，无法推进", "责任人,截止时间", "nurse", 0, "pending_process", "推进前信息缺失")
+	_, _ = tx.Exec(`
+		INSERT INTO batch_advance_failures
+		(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-30 minutes'))
+	`, 20, "SO202606170020", "pending_followup", "系统管理员", "admin",
+		"信息不完整，无法推进", "处理意见,截止时间", "doctor", 0, "processing", "缺少医生处理意见")
+
 	err = tx.Commit()
 	if err != nil {
 		log.Printf("Commit seed data error: %v", err)
