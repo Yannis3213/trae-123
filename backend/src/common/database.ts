@@ -59,8 +59,27 @@ class DatabaseService {
         version INTEGER DEFAULT 1,
         audit_notes TEXT,
         module TEXT,
+        review_result TEXT,
+        reviewed_by TEXT,
+        reviewed_by_name TEXT,
+        reviewed_at TEXT,
+        overdue_release_notes TEXT,
+        conflict_resolved INTEGER DEFAULT 0,
         created_at TEXT,
         updated_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS material_supplements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER,
+        application_no TEXT,
+        material_name TEXT,
+        material_status TEXT,
+        supplement_time TEXT,
+        supplemented_by TEXT,
+        supplemented_by_role TEXT,
+        remarks TEXT,
+        created_at TEXT
       );
 
       CREATE TABLE IF NOT EXISTS audit_logs (
@@ -81,6 +100,25 @@ class DatabaseService {
         created_at TEXT
       );
     `);
+
+    try {
+      this._db.prepare('ALTER TABLE visitor_applications ADD COLUMN review_result TEXT').run();
+    } catch (e) {}
+    try {
+      this._db.prepare('ALTER TABLE visitor_applications ADD COLUMN reviewed_by TEXT').run();
+    } catch (e) {}
+    try {
+      this._db.prepare('ALTER TABLE visitor_applications ADD COLUMN reviewed_by_name TEXT').run();
+    } catch (e) {}
+    try {
+      this._db.prepare('ALTER TABLE visitor_applications ADD COLUMN reviewed_at TEXT').run();
+    } catch (e) {}
+    try {
+      this._db.prepare('ALTER TABLE visitor_applications ADD COLUMN overdue_release_notes TEXT').run();
+    } catch (e) {}
+    try {
+      this._db.prepare('ALTER TABLE visitor_applications ADD COLUMN conflict_resolved INTEGER DEFAULT 0').run();
+    } catch (e) {}
   }
 
   seedData(): void {
@@ -101,6 +139,8 @@ class DatabaseService {
         materials_status, missing_materials_desc, status,
         current_handler, current_handler_name, exception_reason,
         is_overdue, overdue_days, correction_count, version, audit_notes, module,
+        review_result, reviewed_by, reviewed_by_name, reviewed_at,
+        overdue_release_notes, conflict_resolved,
         created_at, updated_at
       ) VALUES (
         ?, ?, ?, ?,
@@ -108,6 +148,7 @@ class DatabaseService {
         ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?, ?
       )
@@ -119,6 +160,13 @@ class DatabaseService {
         action, old_status, new_status, old_handler, new_handler,
         exception_reason, failure_reason, notes, version, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const insertMatSupp = this._db.prepare(`
+      INSERT INTO material_supplements (
+        application_id, application_no, material_name, material_status,
+        supplement_time, supplemented_by, supplemented_by_role, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const now = new Date().toISOString();
@@ -145,6 +193,7 @@ class DatabaseService {
         'complete', null, '待分派',
         '企业客服', '李服务', null,
         0, 0, 0, 1, null, '访客预约',
+        null, null, null, null, null, 0,
         '2026-06-01T08:30:00.000Z', '2026-06-01T08:30:00.000Z'
       );
 
@@ -155,6 +204,7 @@ class DatabaseService {
         'complete', null, '已转办',
         '工程主管', '王工程', null,
         0, 0, 0, 2, null, '门岗核验',
+        null, null, null, null, null, 0,
         '2026-06-05T09:15:00.000Z', '2026-06-05T14:00:00.000Z'
       );
 
@@ -165,6 +215,7 @@ class DatabaseService {
         'complete', null, '已回访',
         '园区经理', '张经理', null,
         0, 0, 0, 3, '正常完成', '离园归档',
+        null, null, null, null, null, 0,
         '2026-06-10T08:00:00.000Z', '2026-06-10T15:00:00.000Z'
       );
 
@@ -172,10 +223,11 @@ class DatabaseService {
         'FK202606120004', '吴芳', '13800004004', '310104199203044567',
         '蓝海数据科技', '孙磊', '信息技术部', '机房巡检',
         date4, '14:00', '18:00', null,
-        'incomplete', '缺少访客安全承诺书及身份证复印件', '待分派',
+        'incomplete', '缺少访客安全承诺书、身份证复印件、健康申报表', '待分派',
         '企业客服', '李服务', '材料不完整',
-        0, 0, 0, 1, '需补充材料后方可审批', '访客预约',
-        '2026-06-12T13:45:00.000Z', '2026-06-12T13:45:00.000Z'
+        0, 0, 1, 2, '需补充材料后方可审批', '访客预约',
+        null, null, null, null, null, 0,
+        '2026-06-12T13:45:00.000Z', '2026-06-12T16:20:00.000Z'
       );
 
       insertApp.run(
@@ -185,6 +237,7 @@ class DatabaseService {
         'complete', null, '已转办',
         '工程主管', '王工程', '超时未处理',
         1, 3, 0, 2, '分派后超时3天未处理', '门岗核验',
+        null, null, null, null, null, 0,
         '2026-06-15T07:00:00.000Z', '2026-06-18T10:00:00.000Z'
       );
 
@@ -192,9 +245,10 @@ class DatabaseService {
         'FK202606180006', '何敏', '13800006006', '310106199506066789',
         '星火传媒有限公司', '周婷', '市场部', '品牌推广合作',
         date6, '09:30', '15:30', null,
-        'supplementing', '正在补充入园健康申报表', '待分派',
+        'supplementing', '正在补充入园健康申报表、访客身份证扫描件', '待分派',
         '企业客服', '李服务', '退回补正',
-        0, 0, 2, 3, '第2次退回补正，已补充健康申报表', '访客预约',
+        0, 0, 2, 3, '第2次退回补正，部分材料已补充', '访客预约',
+        null, null, null, null, null, 0,
         '2026-06-18T09:00:00.000Z', '2026-06-18T16:00:00.000Z'
       );
 
@@ -203,8 +257,9 @@ class DatabaseService {
         '天宇能源科技', '马飞', '运维部', '配电房年检',
         date7, '08:00', '17:00', '沪D22222',
         'complete', null, '待分派',
-        '企业客服', '李服务', '状态冲突：同时被两个角色处理',
-        0, 0, 0, 1, '系统检测到状态冲突需人工介入', '访客预约',
+        '企业客服', '李服务', '状态冲突：同时被两个角色处理，门岗核验数据同步延迟',
+        0, 0, 0, 1, '系统检测到状态冲突需人工复核介入', '访客预约',
+        null, null, null, null, null, 0,
         '2026-06-20T07:30:00.000Z', '2026-06-20T07:30:00.000Z'
       );
 
@@ -215,6 +270,7 @@ class DatabaseService {
         'complete', null, '已回访',
         '园区经理', '张经理', null,
         0, 0, 0, 3, '审计检查完成，已归档', '离园归档',
+        null, null, null, null, null, 0,
         '2026-06-22T08:30:00.000Z', '2026-06-22T16:30:00.000Z'
       );
 
@@ -225,6 +281,7 @@ class DatabaseService {
         'complete', null, '已转办',
         '工程主管', '王工程', null,
         0, 0, 0, 2, null, '门岗核验',
+        null, null, null, null, null, 0,
         '2026-06-25T09:30:00.000Z', '2026-06-25T11:00:00.000Z'
       );
 
@@ -235,6 +292,7 @@ class DatabaseService {
         'complete', null, '待分派',
         '企业客服', '李服务', null,
         0, 0, 0, 1, null, '访客预约',
+        null, null, null, null, null, 0,
         '2026-06-28T12:30:00.000Z', '2026-06-28T12:30:00.000Z'
       );
 
@@ -250,6 +308,10 @@ class DatabaseService {
       insertLog.run(apps[2].id, apps[2].application_no, '王工程', '工程主管', '回访确认', '已转办', '已回访', '工程主管', '园区经理', null, null, '工程确认完成，转园区经理回访', 3, '2026-06-10T15:00:00.000Z');
 
       insertLog.run(apps[3].id, apps[3].application_no, '李服务', '企业客服', '创建申请', null, '待分派', null, '企业客服', '材料不完整', null, '缺少访客安全承诺书及身份证复印件', 1, '2026-06-12T13:45:00.000Z');
+      insertLog.run(apps[3].id, apps[3].application_no, '李服务', '企业客服', '退回补正', '待分派', '待分派', '企业客服', '企业客服', '材料不完整', null, '退回补正：访客需补齐3项材料', 2, '2026-06-12T16:20:00.000Z');
+      insertMatSupp.run(apps[3].id, apps[3].application_no, '访客安全承诺书', 'pending', null, null, null, '待访客补齐签字扫描件', '2026-06-12T16:20:00.000Z');
+      insertMatSupp.run(apps[3].id, apps[3].application_no, '身份证复印件', 'pending', null, null, null, '待访客提交彩色复印件', '2026-06-12T16:20:00.000Z');
+      insertMatSupp.run(apps[3].id, apps[3].application_no, '入园健康申报表', 'pending', null, null, null, '待访客当日体温填报', '2026-06-12T16:20:00.000Z');
 
       insertLog.run(apps[4].id, apps[4].application_no, '李服务', '企业客服', '创建申请', null, '待分派', null, '企业客服', null, null, '新建访客申请', 1, '2026-06-15T07:00:00.000Z');
       insertLog.run(apps[4].id, apps[4].application_no, '李服务', '企业客服', '转办申请', '待分派', '已转办', '企业客服', '工程主管', '超时未处理', null, '转交工程主管，超时3天未处理', 2, '2026-06-18T10:00:00.000Z');
@@ -257,6 +319,8 @@ class DatabaseService {
       insertLog.run(apps[5].id, apps[5].application_no, '李服务', '企业客服', '创建申请', null, '待分派', null, '企业客服', null, null, '新建访客申请', 1, '2026-06-18T09:00:00.000Z');
       insertLog.run(apps[5].id, apps[5].application_no, '李服务', '企业客服', '退回补正', '待分派', '待分派', '企业客服', '企业客服', '退回补正', null, '材料不完整，退回补充', 2, '2026-06-18T11:00:00.000Z');
       insertLog.run(apps[5].id, apps[5].application_no, '李服务', '企业客服', '退回补正', '待分派', '待分派', '企业客服', '企业客服', '退回补正', null, '健康申报表仍不完整', 3, '2026-06-18T16:00:00.000Z');
+      insertMatSupp.run(apps[5].id, apps[5].application_no, '入园健康申报表', 'supplemented', '2026-06-18T14:30:00.000Z', '何敏', '访客', '第一次补正已提交', '2026-06-18T14:30:00.000Z');
+      insertMatSupp.run(apps[5].id, apps[5].application_no, '访客身份证扫描件', 'pending', null, null, null, '待提交彩色扫描件', '2026-06-18T16:00:00.000Z');
 
       insertLog.run(apps[6].id, apps[6].application_no, '李服务', '企业客服', '创建申请', null, '待分派', null, '企业客服', '状态冲突', null, '检测到状态冲突，需人工介入处理', 1, '2026-06-20T07:30:00.000Z');
 

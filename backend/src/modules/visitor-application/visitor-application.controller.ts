@@ -16,6 +16,9 @@ import {
   BatchTransitionDto,
   ReturnForCorrectionDto,
   QueryVisitorApplicationDto,
+  SupplementMaterialsDto,
+  ReviewConflictDto,
+  ReleaseOverdueDto,
 } from './visitor-application.dto';
 
 @Controller('visitor-applications')
@@ -75,5 +78,29 @@ export class VisitorApplicationController {
     @Body() dto: ReturnForCorrectionDto,
   ) {
     return this.service.returnForCorrection(Number(id), dto);
+  }
+
+  @Post(':id/supplement-materials')
+  supplementMaterials(
+    @Param('id') id: string,
+    @Body() dto: SupplementMaterialsDto,
+  ) {
+    return this.service.supplementMaterials(Number(id), dto);
+  }
+
+  @Post(':id/review-conflict')
+  reviewConflict(
+    @Param('id') id: string,
+    @Body() dto: ReviewConflictDto,
+  ) {
+    return this.service.reviewConflict(Number(id), dto);
+  }
+
+  @Post(':id/release-overdue')
+  releaseOverdue(
+    @Param('id') id: string,
+    @Body() dto: ReleaseOverdueDto,
+  ) {
+    return this.service.releaseOverdue(Number(id), dto);
   }
 }

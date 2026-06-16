@@ -169,7 +169,13 @@ export class VisitorApplicationService {
       )
       .all(id) as any[];
 
-    return { ...app, audit_logs: logs };
+    const supplements = this.db
+      .prepare(
+        'SELECT * FROM material_supplements WHERE application_id = ? ORDER BY created_at ASC',
+      )
+      .all(id) as any[];
+
+    return { ...app, audit_logs: logs, material_supplements: supplements };
   }
 
   async create(dto: any) {
@@ -623,6 +629,285 @@ export class VisitorApplicationService {
       exception_reason,
       null,
       notes || null,
+      newVersion,
+    );
+
+    return this.findOne(id);
+  }
+
+  async supplementMaterials(id: number, dto: any) {
+    const app = this.db
+      .prepare('SELECT * FROM visitor_applications WHERE id = ?')
+      .get(id) as any;
+    if (!app) {
+      throw new NotFoundException('访客申请不存在');
+    }
+
+    const { operator, operator_role, materials, notes, auto_transition } = dto;
+
+    if (operator_role !== '企业客服') {
+      throw new ForbiddenException('只有企业客服可以录入材料补齐信息');
+    }
+
+    if (!materials || !Array.isArray(materials) || materials.length === 0) {
+      throw new BadRequestException('请至少提交一项材料补齐信息');
+    }
+
+    const nowISO = new Date().toISOString();
+    const newVersion = app.version + 1;
+
+    const deleteStmt = this.db.prepare('DELETE FROM material_supplements WHERE application_id = ?');
+    const insertStmt = this.db.prepare(`
+      INSERT INTO material_supplements (
+        application_id, application_no, material_name, material_status,
+        supplement_time, supplemented_by, supplemented_by_role, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    this.db.transaction(() => {
+      deleteStmt.run(id);
+      for (const m of materials) {
+        insertStmt.run(
+          id,
+          app.application_no,
+          m.material_name,
+          m.material_status || 'pending',
+          m.supplement_time || (m.material_status !== 'pending' ? nowISO : null),
+          m.supplemented_by || operator,
+          m.supplemented_by_role || operator_role,
+          m.remarks || null,
+          nowISO,
+        );
+      }
+    })();
+
+    const rows = this.db.prepare(`
+      SELECT material_status, COUNT(*) as cnt FROM material_supplements WHERE application_id = ? GROUP BY material_status
+    `).all(id) as any[];
+    const counts: Record<string, number> = {};
+    for (const r of rows) counts[r.material_status] = r.cnt;
+
+    const pendingCount = counts['pending'] || 0;
+    const totalCount = (counts['pending'] || 0) + (counts['supplemented'] || 0) + (counts['verified'] || 0);
+
+    let newMaterialsStatus = app.materials_status;
+    if (pendingCount === 0 && totalCount > 0) {
+      newMaterialsStatus = 'complete';
+    } else if (pendingCount < totalCount) {
+      newMaterialsStatus = 'supplementing';
+    } else {
+      newMaterialsStatus = 'incomplete';
+    }
+
+    let finalStatus = app.status;
+    let newHandler = app.current_handler;
+    let newHandlerName = app.current_handler_name;
+    let writtenAction = '材料补齐';
+    let writtenExceptionReason = app.exception_reason;
+
+    if (newMaterialsStatus === 'complete' && app.status === '待分派' && auto_transition === true) {
+      finalStatus = '已转办';
+      newHandler = '工程主管';
+      newHandlerName = this.lookupHandlerName('工程主管');
+      writtenAction = '材料齐全转办';
+      writtenExceptionReason = null;
+    } else if (newMaterialsStatus === 'complete') {
+      writtenAction = '材料补齐（齐全）';
+    }
+
+    this.db.prepare(`
+      UPDATE visitor_applications
+      SET materials_status = ?, missing_materials_desc = ?, status = ?,
+          current_handler = ?, current_handler_name = ?,
+          exception_reason = ?, version = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      newMaterialsStatus,
+      newMaterialsStatus === 'complete'
+        ? null
+        : materials.filter((m: any) => m.material_status === 'pending').map((m: any) => m.material_name).join('、'),
+      finalStatus,
+      newHandler,
+      newHandlerName,
+      writtenExceptionReason,
+      newVersion,
+      nowISO,
+      id,
+    );
+
+    this.writeAuditLog(
+      id,
+      app.application_no,
+      operator,
+      operator_role,
+      writtenAction,
+      app.status,
+      finalStatus,
+      app.current_handler,
+      newHandler,
+      newMaterialsStatus === 'complete' ? '材料已全部补齐' : `材料待补齐${pendingCount}项`,
+      null,
+      [notes, `材料总数:${totalCount} 已补齐:${totalCount - pendingCount} 待补:${pendingCount}`].filter(Boolean).join(' | '),
+      newVersion,
+    );
+
+    return this.findOne(id);
+  }
+
+  async reviewConflict(id: number, dto: any) {
+    const app = this.db
+      .prepare('SELECT * FROM visitor_applications WHERE id = ?')
+      .get(id) as any;
+    if (!app) {
+      throw new NotFoundException('访客申请不存在');
+    }
+
+    const { operator, operator_role, review_result, review_notes, exception_reason, auto_transition } = dto;
+
+    if (operator_role !== '工程主管' && operator_role !== '园区经理') {
+      throw new ForbiddenException('只有工程主管或园区经理可以进行异常复核');
+    }
+
+    if (!review_notes || !review_notes.trim()) {
+      throw new BadRequestException('复核必须填写复核说明（review_notes 必填）');
+    }
+
+    const validResults = ['resolved', 'rejected', 'escalated'];
+    if (!validResults.includes(review_result)) {
+      throw new BadRequestException('复核结果只能是 resolved / rejected / escalated');
+    }
+
+    const nowISO = new Date().toISOString();
+    const newVersion = app.version + 1;
+
+    let finalStatus = app.status;
+    let newHandler = app.current_handler;
+    let newHandlerName = app.current_handler_name;
+    let writtenAction = '复核完成';
+    let finalExceptionReason = exception_reason || app.exception_reason;
+    let conflictResolved = 0;
+
+    const reviewerName = this.lookupHandlerName(operator_role);
+
+    if (review_result === 'resolved') {
+      conflictResolved = 1;
+      writtenAction = '复核通过（冲突解除）';
+      finalExceptionReason = null;
+      if (auto_transition === true && app.status === '待分派') {
+        finalStatus = '已转办';
+        newHandler = '工程主管';
+        newHandlerName = this.lookupHandlerName('工程主管');
+        writtenAction = '复核通过并转办';
+      }
+    } else if (review_result === 'rejected') {
+      writtenAction = '复核驳回';
+    } else if (review_result === 'escalated') {
+      writtenAction = '复核升级';
+      newHandler = '园区经理';
+      newHandlerName = this.lookupHandlerName('园区经理');
+    }
+
+    this.db.prepare(`
+      UPDATE visitor_applications
+      SET review_result = ?, reviewed_by = ?, reviewed_by_name = ?,
+          reviewed_at = ?, conflict_resolved = ?, exception_reason = ?,
+          status = ?, current_handler = ?, current_handler_name = ?,
+          version = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      review_result,
+      operator_role,
+      reviewerName,
+      nowISO,
+      conflictResolved,
+      finalExceptionReason,
+      finalStatus,
+      newHandler,
+      newHandlerName,
+      newVersion,
+      nowISO,
+      id,
+    );
+
+    this.writeAuditLog(
+      id,
+      app.application_no,
+      operator,
+      operator_role,
+      writtenAction,
+      app.status,
+      finalStatus,
+      app.current_handler,
+      newHandler,
+      exception_reason || null,
+      null,
+      [review_notes, `复核结果:${review_result}`].filter(Boolean).join(' | '),
+      newVersion,
+    );
+
+    return this.findOne(id);
+  }
+
+  async releaseOverdue(id: number, dto: any) {
+    const app = this.db
+      .prepare('SELECT * FROM visitor_applications WHERE id = ?')
+      .get(id) as any;
+    if (!app) {
+      throw new NotFoundException('访客申请不存在');
+    }
+
+    if (app.is_overdue !== 1) {
+      throw new BadRequestException('该申请不是逾期申请，无需单独放行');
+    }
+
+    const { operator, operator_role, release_notes, exception_reason, notes } = dto;
+
+    if (operator_role !== '园区经理') {
+      throw new ForbiddenException('只有园区经理可以进行逾期单独放行');
+    }
+
+    if (!release_notes || !release_notes.trim()) {
+      throw new BadRequestException('逾期放行必须填写放行备注（release_notes 必填）');
+    }
+
+    if (app.status !== '已转办') {
+      throw new BadRequestException(`逾期申请当前状态为"${app.status}"，须为"已转办"状态才可放行`);
+    }
+
+    const nowISO = new Date().toISOString();
+    const newVersion = app.version + 1;
+    const newHandler = '园区经理';
+    const newHandlerName = this.lookupHandlerName('园区经理');
+
+    this.db.prepare(`
+      UPDATE visitor_applications
+      SET status = '已回访', current_handler = ?, current_handler_name = ?,
+          overdue_release_notes = ?, exception_reason = ?,
+          version = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      newHandler,
+      newHandlerName,
+      release_notes,
+      exception_reason || app.exception_reason,
+      newVersion,
+      nowISO,
+      id,
+    );
+
+    this.writeAuditLog(
+      id,
+      app.application_no,
+      operator,
+      operator_role,
+      '逾期单独放行',
+      app.status,
+      '已回访',
+      app.current_handler,
+      newHandler,
+      exception_reason || `逾期${app.overdue_days || 0}天`,
+      null,
+      [release_notes, notes].filter(Boolean).join(' | '),
       newVersion,
     );
 

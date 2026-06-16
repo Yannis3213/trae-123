@@ -57,6 +57,44 @@ export interface ReturnForCorrectionData {
   notes?: string;
 }
 
+export interface MaterialItem {
+  material_name: string;
+  material_status: 'pending' | 'supplemented' | 'verified';
+  remarks?: string;
+  supplemented_by?: string;
+  supplement_time?: string;
+  id?: number;
+  application_id?: number;
+  application_no?: string;
+  supplemented_by_role?: string;
+  created_at?: string;
+}
+
+export interface SupplementMaterialsData {
+  operator: string;
+  operator_role: string;
+  materials: MaterialItem[];
+  notes?: string;
+  auto_transition?: boolean;
+}
+
+export interface ReviewConflictData {
+  operator: string;
+  operator_role: string;
+  review_result: 'resolved' | 'rejected' | 'escalated';
+  review_notes: string;
+  exception_reason?: string;
+  auto_transition?: boolean;
+}
+
+export interface ReleaseOverdueData {
+  operator: string;
+  operator_role: string;
+  release_notes: string;
+  exception_reason?: string;
+  notes?: string;
+}
+
 export function getApplications(params?: QueryVisitorApplicationParams) {
   return apiGet('/visitor-applications', params as Record<string, string | number | undefined>);
 }
@@ -79,6 +117,18 @@ export function batchTransition(data: BatchTransitionData) {
 
 export function returnForCorrection(id: number, data: ReturnForCorrectionData) {
   return apiPost(`/visitor-applications/${id}/return-for-correction`, data);
+}
+
+export function supplementMaterials(id: number, data: SupplementMaterialsData) {
+  return apiPost(`/visitor-applications/${id}/supplement-materials`, data);
+}
+
+export function reviewConflict(id: number, data: ReviewConflictData) {
+  return apiPost(`/visitor-applications/${id}/review-conflict`, data);
+}
+
+export function releaseOverdue(id: number, data: ReleaseOverdueData) {
+  return apiPost(`/visitor-applications/${id}/release-overdue`, data);
 }
 
 export function getStatistics() {

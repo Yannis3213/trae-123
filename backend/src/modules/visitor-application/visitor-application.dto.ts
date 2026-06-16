@@ -54,3 +54,36 @@ export class QueryVisitorApplicationDto {
   dateFrom?: string;
   dateTo?: string;
 }
+
+export class MaterialItemDto {
+  material_name: string;
+  material_status: 'pending' | 'supplemented' | 'verified';
+  remarks?: string;
+  supplemented_by?: string;
+  supplement_time?: string;
+}
+
+export class SupplementMaterialsDto {
+  operator: string;
+  operator_role: string;
+  materials: MaterialItemDto[];
+  notes?: string;
+  auto_transition?: boolean;
+}
+
+export class ReviewConflictDto {
+  operator: string;
+  operator_role: string;
+  review_result: 'resolved' | 'rejected' | 'escalated';
+  review_notes: string;
+  exception_reason?: string;
+  auto_transition?: boolean;
+}
+
+export class ReleaseOverdueDto {
+  operator: string;
+  operator_role: string;
+  release_notes: string;
+  exception_reason?: string;
+  notes?: string;
+}
