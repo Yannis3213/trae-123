@@ -112,7 +112,9 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
       return reply.status(400).send({ error: '申领明细不能为空' });
     }
 
-    const reqNo = `REQ-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`;
+    const countResult = await queryOne('SELECT COUNT(*) as count FROM requisitions');
+    const seq = (countResult?.count || 0) + 1;
+    const reqNo = `REQ-${new Date().getFullYear()}-${String(seq).padStart(4, '0')}`;
 
     const result = await runExec(`
       INSERT INTO requisitions (requisition_no, status, current_handler, version, created_by, due_date, import_source, import_batch_no, import_data, remark, is_overdue)

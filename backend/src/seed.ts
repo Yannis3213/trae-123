@@ -1,6 +1,70 @@
 import { initDb, queryOne, queryAll, runExec, saveDb } from './db/index.js';
 import bcrypt from 'bcryptjs';
 
+interface SeedRequisitionItem {
+  item_code: string;
+  item_name: string;
+  specification: string;
+  unit: string;
+  requested_qty: number;
+  approved_qty: number | null;
+  inventory_before: number | null;
+  inventory_after: number | null;
+  diff_fields: string | null;
+  remark: string;
+}
+
+interface SeedAuditLog {
+  action: string;
+  operator_id: number;
+  operator_name: string;
+  operator_role: string;
+  from_status: string | null;
+  to_status: string;
+  version: number;
+  remark: string;
+}
+
+interface SeedRequisition {
+  requisition_no: string;
+  status: string;
+  current_handler: string | null;
+  version: number;
+  created_by: number;
+  due_date: string;
+  import_source: string;
+  import_batch_no: string;
+  import_data: string;
+  remark: string;
+  is_overdue: number;
+  items: SeedRequisitionItem[];
+  auditLogs: SeedAuditLog[];
+}
+
+interface SeedInventoryItem {
+  item_code: string;
+  item_name: string;
+  specification: string;
+  unit: string;
+  quantity: number;
+}
+
+interface SeedUser {
+  username: string;
+  password: string;
+  role: string;
+  name: string;
+}
+
+interface SeedImportBatch {
+  batch_no: string;
+  imported_by: number;
+  total_count: number;
+  success_count: number;
+  fail_count: number;
+  file_name: string;
+}
+
 async function seed() {
   await initDb();
 
@@ -8,7 +72,7 @@ async function seed() {
 
   const salt = bcrypt.genSaltSync(10);
 
-  const users = [
+  const users: SeedUser[] = [
     { username: 'optometrist1', password: '123456', role: 'optometrist', name: '张验光师' },
     { username: 'doctor1', password: '123456', role: 'doctor', name: '李医生' },
     { username: 'supervisor1', password: '123456', role: 'supervisor', name: '王主管' },
@@ -28,7 +92,7 @@ async function seed() {
     }
   }
 
-  const inventoryItems = [
+  const inventoryItems: SeedInventoryItem[] = [
     { item_code: 'CON-001', item_name: '人工晶状体', specification: '单焦点 20D', unit: '个', quantity: 150 },
     { item_code: 'CON-002', item_name: '人工晶状体', specification: '多焦点 22D', unit: '个', quantity: 80 },
     { item_code: 'CON-003', item_name: '隐形眼镜护理液', specification: '360ml', unit: '瓶', quantity: 200 },
@@ -58,7 +122,7 @@ async function seed() {
   const doctorId = doctor.id;
   const supervisorId = supervisor.id;
 
-  const demoTypes = [
+  const demoTypes: SeedRequisition[] = [
     {
       requisition_no: 'REQ-2026-0001',
       status: 'verification_completed',
@@ -72,8 +136,8 @@ async function seed() {
       remark: '顺利通过的标准申领单',
       is_overdue: 0,
       items: [
-        { item_code: 'CON-001', item_name: '人工晶状体', specification: '单焦点 20D', unit: '个', requested_qty: 10, approved_qty: 10, inventory_before: 150, inventory_after: 140 },
-        { item_code: 'CON-003', item_name: '隐形眼镜护理液', specification: '360ml', unit: '瓶', requested_qty: 20, approved_qty: 20, inventory_before: 200, inventory_after: 180 },
+        { item_code: 'CON-001', item_name: '人工晶状体', specification: '单焦点 20D', unit: '个', requested_qty: 10, approved_qty: 10, inventory_before: 150, inventory_after: 140, diff_fields: null, remark: '' },
+        { item_code: 'CON-003', item_name: '隐形眼镜护理液', specification: '360ml', unit: '瓶', requested_qty: 20, approved_qty: 20, inventory_before: 200, inventory_after: 180, diff_fields: null, remark: '' },
       ],
       auditLogs: [
         { action: '创建申领单', operator_id: optometristId, operator_name: '张验光师', operator_role: 'optometrist', from_status: null, to_status: 'draft', version: 1, remark: '从HIS系统批量导入' },
@@ -117,9 +181,9 @@ async function seed() {
       remark: '超时未处理的申领单',
       is_overdue: 1,
       items: [
-        { item_code: 'CON-004', item_name: '验光镜片', specification: '-6.00D', unit: '片', requested_qty: 10, approved_qty: null, inventory_before: 50, inventory_after: null },
-        { item_code: 'CON-005', item_name: '眼压计耗材', specification: '一次性测压头', unit: '个', requested_qty: 30, approved_qty: null, inventory_before: 120, inventory_after: null },
-        { item_code: 'CON-007', item_name: '散瞳眼药水', specification: '托吡卡胺 5ml', unit: '支', requested_qty: 15, approved_qty: null, inventory_before: 90, inventory_after: null },
+        { item_code: 'CON-004', item_name: '验光镜片', specification: '-6.00D', unit: '片', requested_qty: 10, approved_qty: null, inventory_before: 50, inventory_after: null, diff_fields: null, remark: '' },
+        { item_code: 'CON-005', item_name: '眼压计耗材', specification: '一次性测压头', unit: '个', requested_qty: 30, approved_qty: null, inventory_before: 120, inventory_after: null, diff_fields: null, remark: '' },
+        { item_code: 'CON-007', item_name: '散瞳眼药水', specification: '托吡卡胺 5ml', unit: '支', requested_qty: 15, approved_qty: null, inventory_before: 90, inventory_after: null, diff_fields: null, remark: '' },
       ],
       auditLogs: [
         { action: '创建申领单', operator_id: optometristId, operator_name: '张验光师', operator_role: 'optometrist', from_status: null, to_status: 'draft', version: 1, remark: '从Excel批量导入' },
@@ -174,7 +238,7 @@ async function seed() {
     },
   ];
 
-  const importBatches = [
+  const importBatches: SeedImportBatch[] = [
     { batch_no: 'BATCH-20260610-001', imported_by: optometristId, total_count: 2, success_count: 2, fail_count: 0, file_name: 'HIS导出_20260610.xlsx' },
     { batch_no: 'BATCH-20260608-003', imported_by: optometristId, total_count: 3, success_count: 3, fail_count: 0, file_name: '批量申领_0608.xlsx' },
     { batch_no: 'BATCH-20260612-002', imported_by: optometristId, total_count: 2, success_count: 2, fail_count: 0, file_name: 'HIS导出_20260612.xlsx' },

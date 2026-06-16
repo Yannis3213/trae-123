@@ -37,7 +37,7 @@ export async function getDb(): Promise<Database> {
       db = new SQL.Database();
     }
   }
-  return db;
+  return db!;
 }
 
 export async function saveDb() {
