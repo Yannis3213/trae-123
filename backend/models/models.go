@@ -67,7 +67,12 @@ type RetryRecord struct {
 	OrderNo        string `json:"order_no"`
 	Result         string `json:"result"`
 	ErrorMessage   string `json:"error_message"`
+	ImportType     string `json:"import_type"`
+	FromStatus     string `json:"from_status"`
+	ToStatus       string `json:"to_status"`
 	Operator       string `json:"operator"`
+	OperatorRole   string `json:"operator_role"`
+	OriginalData   string `json:"original_data"`
 	CreatedAt      string `json:"created_at"`
 }
 
@@ -126,6 +131,13 @@ type RetryRequest struct {
 type BatchImportResponse struct {
 	Batch   BatchImport    `json:"batch"`
 	Details []ImportDetail `json:"details"`
+}
+
+type RetryResponse struct {
+	Result      string       `json:"result"`
+	Detail      ImportDetail `json:"detail"`
+	Batch       BatchImport  `json:"batch"`
+	RetryRecord RetryRecord  `json:"retry_record"`
 }
 
 func FormatTime(t time.Time) string {

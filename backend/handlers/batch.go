@@ -11,6 +11,23 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+const (
+	StatusDraft     = "草稿"
+	StatusPending   = "待复核"
+	StatusArchived  = "已归档"
+	SignNormal      = "正常签收"
+	SignException   = "异常签收"
+	SignMissing     = "缺材料签收"
+	ExcNone         = "无"
+	TypeNew         = "新增"
+	TypeOverride    = "覆盖"
+	TypeConflict    = "冲突"
+	ResultSuccess   = "成功"
+	ResultFail      = "失败"
+	ActionBatch     = "批量导入"
+	ActionRetry     = "重试"
+)
+
 func BatchImport(c *fiber.Ctx) error {
 	var req models.BatchImportRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -40,108 +57,120 @@ func BatchImport(c *fiber.Ctx) error {
 
 		var existingStatus string
 		var existingVersion int
-		row := database.DB.QueryRow("SELECT status, version FROM cold_chain_orders WHERE order_no = ?", o.OrderNo)
-		exists := row.Scan(&existingStatus, &existingVersion) == nil
+		var existingAuditRemark string
+		row := database.DB.QueryRow("SELECT status, version, audit_remark FROM cold_chain_orders WHERE order_no = ?", o.OrderNo)
+		exists := row.Scan(&existingStatus, &existingVersion, &existingAuditRemark) == nil
 
 		var importType string
 		var detailStatus string
 		var errorMessage string
+		var fromStatus, toStatus string
 
 		if !exists {
-			importType = "新增"
+			importType = TypeNew
+			fromStatus = ""
+			toStatus = StatusDraft
 			tempOK := 1
 			if !o.TemperatureOK {
 				tempOK = 0
 			}
-			status := o.Status
-			if status == "" {
-				status = "草稿"
-			}
 			signStatus := o.SignStatus
 			if signStatus == "" {
-				signStatus = "正常签收"
+				signStatus = SignNormal
 			}
 			exceptionType := o.ExceptionType
 			if exceptionType == "" {
-				exceptionType = "无"
+				exceptionType = ExcNone
 			}
+			auditRemark := fmt.Sprintf("批量导入新增，操作人：%s，批次：%s", req.Operator, batchNo)
 
 			_, err := database.DB.Exec(
-				"INSERT INTO cold_chain_orders (order_no, delivery_date, route_name, driver_name, vehicle_no, departure_temp, arrival_temp, temperature_ok, station_name, station_leader, sign_status, exception_type, exception_remark, status, current_handler, current_role, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-				o.OrderNo, o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, signStatus, exceptionType, o.ExceptionRemark, status, req.Operator, req.OperatorRole,
+				"INSERT INTO cold_chain_orders (order_no, delivery_date, route_name, driver_name, vehicle_no, departure_temp, arrival_temp, temperature_ok, station_name, station_leader, sign_status, exception_type, exception_remark, status, current_handler, current_role, version, audit_remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+				o.OrderNo, o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, signStatus, exceptionType, o.ExceptionRemark, StatusDraft, req.Operator, req.OperatorRole, auditRemark,
 			)
 			if err != nil {
-				detailStatus = "失败"
+				detailStatus = ResultFail
 				errorMessage = err.Error()
 				failCount++
 			} else {
-				detailStatus = "成功"
+				detailStatus = ResultSuccess
 				successCount++
 				newCount++
 
 				_, _ = database.DB.Exec(
-					"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, '批量导入', '', ?, ?, ?, '新增导入', ?)",
-					o.OrderNo, status, req.Operator, req.OperatorRole, string(originalData),
+					"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+					o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, "新增导入", string(originalData),
 				)
 			}
-		} else if existingStatus == "草稿" {
-			importType = "覆盖"
+		} else if existingStatus == StatusDraft {
+			importType = TypeOverride
+			fromStatus = existingStatus
+			toStatus = StatusDraft
 			newVersion := existingVersion + 1
 			tempOK := 1
 			if !o.TemperatureOK {
 				tempOK = 0
 			}
+			signStatus := o.SignStatus
+			if signStatus == "" {
+				signStatus = SignNormal
+			}
+			exceptionType := o.ExceptionType
+			if exceptionType == "" {
+				exceptionType = ExcNone
+			}
+			auditRemark := fmt.Sprintf("批量导入覆盖，原版本v%d，新版本v%d，操作人：%s，批次：%s", existingVersion, newVersion, req.Operator, batchNo)
 
 			_, err := database.DB.Exec(
-				"UPDATE cold_chain_orders SET delivery_date=?, route_name=?, driver_name=?, vehicle_no=?, departure_temp=?, arrival_temp=?, temperature_ok=?, station_name=?, station_leader=?, sign_status=?, exception_type=?, exception_remark=?, status=?, current_handler=?, current_role=?, version=?, updated_at=CURRENT_TIMESTAMP WHERE order_no=?",
-				o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, o.SignStatus, o.ExceptionType, o.ExceptionRemark, o.Status, req.Operator, req.OperatorRole, newVersion, o.OrderNo,
+				"UPDATE cold_chain_orders SET delivery_date=?, route_name=?, driver_name=?, vehicle_no=?, departure_temp=?, arrival_temp=?, temperature_ok=?, station_name=?, station_leader=?, sign_status=?, exception_type=?, exception_remark=?, status=?, current_handler=?, current_role=?, version=?, audit_remark=?, updated_at=CURRENT_TIMESTAMP WHERE order_no=?",
+				o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, signStatus, exceptionType, o.ExceptionRemark, StatusDraft, req.Operator, req.OperatorRole, newVersion, auditRemark, o.OrderNo,
 			)
 			if err != nil {
-				detailStatus = "失败"
+				detailStatus = ResultFail
 				errorMessage = err.Error()
 				failCount++
 			} else {
-				detailStatus = "成功"
+				detailStatus = ResultSuccess
 				successCount++
 				overrideCount++
 
 				_, _ = database.DB.Exec(
-					"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, '批量导入', ?, ?, ?, ?, '覆盖导入', ?)",
-					o.OrderNo, existingStatus, o.Status, req.Operator, req.OperatorRole, string(originalData),
+					"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+					o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, "覆盖导入", string(originalData),
 				)
 			}
 		} else {
-			importType = "冲突"
-			detailStatus = "失败"
+			importType = TypeConflict
+			detailStatus = ResultFail
 			errorMessage = fmt.Sprintf("订单状态为%s，无法覆盖", existingStatus)
+			fromStatus = existingStatus
+			toStatus = existingStatus
 			failCount++
 			conflictCount++
+
+			_, _ = database.DB.Exec(
+				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, fail_reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				o.OrderNo, ActionBatch, fromStatus, toStatus, req.Operator, req.OperatorRole, "导入冲突", errorMessage, string(originalData),
+			)
 		}
 
-		var detail models.ImportDetail
-		detailRow := database.DB.QueryRow(
-			"SELECT id, batch_id, order_no, import_type, status, error_message, retry_count, original_data, created_at FROM import_details WHERE batch_id = ? AND order_no = ? ORDER BY id DESC LIMIT 1",
-			batchID, o.OrderNo,
-		)
-
-		_ = detailRow.Scan(&detail.ID, &detail.BatchID, &detail.OrderNo, &detail.ImportType, &detail.Status, &detail.ErrorMessage, &detail.RetryCount, &detail.OriginalData, &detail.CreatedAt)
-
-		result, err := database.DB.Exec(
+		res, err := database.DB.Exec(
 			"INSERT INTO import_details (batch_id, order_no, import_type, status, error_message, original_data) VALUES (?, ?, ?, ?, ?, ?)",
 			batchID, o.OrderNo, importType, detailStatus, errorMessage, string(originalData),
 		)
+		var detailID int64
 		if err == nil {
-			detailID, _ := result.LastInsertId()
-			detail.ID = int(detailID)
+			detailID, _ = res.LastInsertId()
 		}
 
-		detail = models.ImportDetail{
-			ID:           detail.ID,
+		detail := models.ImportDetail{
+			ID:           int(detailID),
 			BatchID:      int(batchID),
 			OrderNo:      o.OrderNo,
 			ImportType:   importType,
 			Status:       detailStatus,
 			ErrorMessage: errorMessage,
+			RetryCount:   0,
 			OriginalData: string(originalData),
 		}
 
@@ -277,7 +306,7 @@ func RetryImport(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "导入详情不存在"})
 	}
 
-	if detail.Status == "成功" {
+	if detail.Status == ResultSuccess {
 		return c.Status(400).JSON(fiber.Map{"error": "该记录已成功，无需重试"})
 	}
 
@@ -289,102 +318,159 @@ func RetryImport(c *fiber.Ctx) error {
 
 	var result string
 	var errorMsg string
+	var importType string
+	var fromStatus, toStatus string
 
 	var existingStatus string
 	var existingVersion int
-	existRow := database.DB.QueryRow("SELECT status, version FROM cold_chain_orders WHERE order_no = ?", o.OrderNo)
-	exists := existRow.Scan(&existingStatus, &existingVersion) == nil
+	var existingAuditRemark string
+	existRow := database.DB.QueryRow("SELECT status, version, audit_remark FROM cold_chain_orders WHERE order_no = ?", o.OrderNo)
+	exists := existRow.Scan(&existingStatus, &existingVersion, &existingAuditRemark) == nil
+
+	originalImportType := detail.ImportType
 
 	if !exists {
+		importType = TypeNew
+		fromStatus = ""
+		toStatus = StatusDraft
 		tempOK := 1
 		if !o.TemperatureOK {
 			tempOK = 0
 		}
-		status := o.Status
-		if status == "" {
-			status = "草稿"
-		}
 		signStatus := o.SignStatus
 		if signStatus == "" {
-			signStatus = "正常签收"
+			signStatus = SignNormal
 		}
 		exceptionType := o.ExceptionType
 		if exceptionType == "" {
-			exceptionType = "无"
+			exceptionType = ExcNone
 		}
+		auditRemark := fmt.Sprintf("重试导入新增，操作人：%s", req.Operator)
 
 		_, err := database.DB.Exec(
-			"INSERT INTO cold_chain_orders (order_no, delivery_date, route_name, driver_name, vehicle_no, departure_temp, arrival_temp, temperature_ok, station_name, station_leader, sign_status, exception_type, exception_remark, status, current_handler, current_role, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
-			o.OrderNo, o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, signStatus, exceptionType, o.ExceptionRemark, status, req.Operator, req.OperatorRole,
+			"INSERT INTO cold_chain_orders (order_no, delivery_date, route_name, driver_name, vehicle_no, departure_temp, arrival_temp, temperature_ok, station_name, station_leader, sign_status, exception_type, exception_remark, status, current_handler, current_role, version, audit_remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+			o.OrderNo, o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, signStatus, exceptionType, o.ExceptionRemark, StatusDraft, req.Operator, req.OperatorRole, auditRemark,
 		)
 		if err != nil {
-			result = "失败"
+			result = ResultFail
 			errorMsg = err.Error()
 		} else {
-			result = "成功"
+			result = ResultSuccess
 			_, _ = database.DB.Exec(
-				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason) VALUES (?, '重试', '', ?, ?, ?, '重试新增')",
-				o.OrderNo, status, req.Operator, req.OperatorRole,
+				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, "重试新增", string(detail.OriginalData),
 			)
 		}
-	} else if existingStatus == "草稿" {
+	} else if existingStatus == StatusDraft {
+		importType = TypeOverride
+		fromStatus = existingStatus
+		toStatus = StatusDraft
 		newVersion := existingVersion + 1
 		tempOK := 1
 		if !o.TemperatureOK {
 			tempOK = 0
 		}
+		signStatus := o.SignStatus
+		if signStatus == "" {
+			signStatus = SignNormal
+		}
+		exceptionType := o.ExceptionType
+		if exceptionType == "" {
+			exceptionType = ExcNone
+		}
+		auditRemark := fmt.Sprintf("重试导入覆盖，原版本v%d，新版本v%d，操作人：%s", existingVersion, newVersion, req.Operator)
 
 		_, err := database.DB.Exec(
-			"UPDATE cold_chain_orders SET delivery_date=?, route_name=?, driver_name=?, vehicle_no=?, departure_temp=?, arrival_temp=?, temperature_ok=?, station_name=?, station_leader=?, sign_status=?, exception_type=?, exception_remark=?, status=?, current_handler=?, current_role=?, version=?, updated_at=CURRENT_TIMESTAMP WHERE order_no=?",
-			o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, o.SignStatus, o.ExceptionType, o.ExceptionRemark, o.Status, req.Operator, req.OperatorRole, newVersion, o.OrderNo,
+			"UPDATE cold_chain_orders SET delivery_date=?, route_name=?, driver_name=?, vehicle_no=?, departure_temp=?, arrival_temp=?, temperature_ok=?, station_name=?, station_leader=?, sign_status=?, exception_type=?, exception_remark=?, status=?, current_handler=?, current_role=?, version=?, audit_remark=?, updated_at=CURRENT_TIMESTAMP WHERE order_no=?",
+			o.DeliveryDate, o.RouteName, o.DriverName, o.VehicleNo, o.DepartureTemp, o.ArrivalTemp, tempOK, o.StationName, o.StationLeader, signStatus, exceptionType, o.ExceptionRemark, StatusDraft, req.Operator, req.OperatorRole, newVersion, auditRemark, o.OrderNo,
 		)
 		if err != nil {
-			result = "失败"
+			result = ResultFail
 			errorMsg = err.Error()
 		} else {
-			result = "成功"
+			result = ResultSuccess
 			_, _ = database.DB.Exec(
-				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason) VALUES (?, '重试', ?, ?, ?, ?, '重试覆盖')",
-				o.OrderNo, existingStatus, o.Status, req.Operator, req.OperatorRole,
+				"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, "重试覆盖", string(detail.OriginalData),
 			)
 		}
 	} else {
-		result = "失败"
+		result = ResultFail
 		errorMsg = fmt.Sprintf("订单状态为%s，无法覆盖", existingStatus)
-	}
+		importType = TypeConflict
+		fromStatus = existingStatus
+		toStatus = existingStatus
 
-	_, err = database.DB.Exec(
-		"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, operator) VALUES (?, ?, ?, ?, ?, ?)",
-		detail.ID, detail.BatchID, detail.OrderNo, result, errorMsg, req.Operator,
-	)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
-	}
-
-	newRetryCount := detail.RetryCount + 1
-	newStatus := "成功"
-	if result == "失败" {
-		newStatus = "失败"
-	}
-
-	_, err = database.DB.Exec(
-		"UPDATE import_details SET status=?, error_message=?, retry_count=? WHERE id=?",
-		newStatus, errorMsg, newRetryCount, detailID,
-	)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
-	}
-
-	if result == "成功" && detail.Status == "失败" {
 		_, _ = database.DB.Exec(
-			"UPDATE batch_imports SET success_count = success_count + 1, fail_count = CASE WHEN fail_count > 0 THEN fail_count - 1 ELSE 0 END WHERE id = ?",
-			detail.BatchID,
+			"INSERT INTO audit_logs (order_no, action, from_status, to_status, operator, operator_role, reason, fail_reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			o.OrderNo, ActionRetry, fromStatus, toStatus, req.Operator, req.OperatorRole, "重试冲突", errorMsg, string(detail.OriginalData),
 		)
 	}
 
-	return c.JSON(fiber.Map{
-		"result":      result,
-		"errorMessage": errorMsg,
-		"retryCount":  newRetryCount,
+	newRetryCount := detail.RetryCount + 1
+	newStatus := result
+
+	_, err = database.DB.Exec(
+		"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		detail.ID, detail.BatchID, detail.OrderNo, result, errorMsg, importType, fromStatus, toStatus, req.Operator, req.OperatorRole, detail.OriginalData,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	_, err = database.DB.Exec(
+		"UPDATE import_details SET import_type=?, status=?, error_message=?, retry_count=? WHERE id=?",
+		importType, newStatus, errorMsg, newRetryCount, detailID,
+	)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	wasConflict := originalImportType == TypeConflict
+	isNowSuccess := result == ResultSuccess
+	isNowConflict := importType == TypeConflict && result == ResultFail
+
+	if wasConflict && isNowSuccess {
+		database.DB.Exec("UPDATE batch_imports SET conflict_count = conflict_count - 1, fail_count = fail_count - 1, success_count = success_count + 1 WHERE id = ?", detail.BatchID)
+		if importType == TypeNew {
+			database.DB.Exec("UPDATE batch_imports SET new_count = new_count + 1 WHERE id = ?", detail.BatchID)
+		} else if importType == TypeOverride {
+			database.DB.Exec("UPDATE batch_imports SET override_count = override_count + 1 WHERE id = ?", detail.BatchID)
+		}
+	} else if wasConflict && isNowConflict {
+	} else if !wasConflict && isNowSuccess {
+		database.DB.Exec("UPDATE batch_imports SET fail_count = fail_count - 1, success_count = success_count + 1 WHERE id = ?", detail.BatchID)
+		if detail.Status == ResultFail && originalImportType == TypeNew {
+		} else if detail.Status == ResultFail && originalImportType == TypeOverride {
+		}
+	} else if !wasConflict && result == ResultFail {
+	}
+
+	var updatedDetail models.ImportDetail
+	detailRow := database.DB.QueryRow(
+		"SELECT id, batch_id, order_no, import_type, status, error_message, retry_count, original_data, created_at FROM import_details WHERE id = ?",
+		detailID,
+	)
+	_ = detailRow.Scan(&updatedDetail.ID, &updatedDetail.BatchID, &updatedDetail.OrderNo, &updatedDetail.ImportType, &updatedDetail.Status, &updatedDetail.ErrorMessage, &updatedDetail.RetryCount, &updatedDetail.OriginalData, &updatedDetail.CreatedAt)
+
+	var updatedBatch models.BatchImport
+	batchRow := database.DB.QueryRow(
+		"SELECT id, batch_no, total_count, success_count, fail_count, new_count, override_count, conflict_count, status, operator, created_at FROM batch_imports WHERE id = ?",
+		detail.BatchID,
+	)
+	_ = batchRow.Scan(&updatedBatch.ID, &updatedBatch.BatchNo, &updatedBatch.TotalCount, &updatedBatch.SuccessCount, &updatedBatch.FailCount, &updatedBatch.NewCount, &updatedBatch.OverrideCount, &updatedBatch.ConflictCount, &updatedBatch.Status, &updatedBatch.Operator, &updatedBatch.CreatedAt)
+
+	var retryRecord models.RetryRecord
+	retryRow := database.DB.QueryRow(
+		"SELECT id, import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at FROM retry_records WHERE import_detail_id = ? ORDER BY id DESC LIMIT 1",
+		detail.ID,
+	)
+	_ = retryRow.Scan(&retryRecord.ID, &retryRecord.ImportDetailID, &retryRecord.BatchID, &retryRecord.OrderNo, &retryRecord.Result, &retryRecord.ErrorMessage, &retryRecord.ImportType, &retryRecord.FromStatus, &retryRecord.ToStatus, &retryRecord.Operator, &retryRecord.OperatorRole, &retryRecord.OriginalData, &retryRecord.CreatedAt)
+
+	return c.JSON(models.RetryResponse{
+		Result:      result,
+		Detail:      updatedDetail,
+		Batch:       updatedBatch,
+		RetryRecord: retryRecord,
 	})
 }

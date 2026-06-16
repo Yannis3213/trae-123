@@ -101,7 +101,12 @@ func createTables() error {
 		order_no TEXT,
 		result TEXT,
 		error_message TEXT,
+		import_type TEXT,
+		from_status TEXT,
+		to_status TEXT,
 		operator TEXT,
+		operator_role TEXT,
+		original_data TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 

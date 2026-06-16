@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { batchImport, retryDetail, type Order, type Batch, type BatchDetail, type BatchImportResponse } from "~/utils/api";
+import {
+  batchImport,
+  retryDetail,
+  type Order,
+  type BatchDetail,
+  type BatchImportResponse,
+  type RetryResponse,
+} from "~/utils/api";
 import BatchResultTable from "~/components/BatchResultTable";
 
 interface OrderForm {
@@ -42,6 +49,7 @@ export default function BatchImportPage() {
   const [result, setResult] = useState<BatchImportResponse | null>(null);
   const [error, setError] = useState("");
   const [retryingId, setRetryingId] = useState<number | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
 
   const addForm = () => {
     setForms([...forms, { ...emptyForm }]);
@@ -78,6 +86,7 @@ export default function BatchImportPage() {
     setImporting(true);
     setError("");
     setResult(null);
+    setRetryError(null);
 
     try {
       const userStr = localStorage.getItem("user") || "{}";
@@ -111,21 +120,29 @@ export default function BatchImportPage() {
 
   const handleRetry = async (detailId: number) => {
     setRetryingId(detailId);
+    setRetryError(null);
+
     try {
       const userStr = localStorage.getItem("user") || "{}";
       const user = JSON.parse(userStr);
-      await retryDetail(detailId, {
+
+      const res: RetryResponse = await retryDetail(detailId, {
         operator: user.display_name || user.username || "",
         operator_role: user.role || "",
       });
+
       if (result) {
-        const updatedDetails = result.details.map((d) =>
-          d.id === detailId ? { ...d, status: "成功", retry_count: d.retry_count + 1 } : d
+        const updatedDetails = result.details.map((d: BatchDetail) =>
+          d.id === detailId ? res.detail : d
         );
-        setResult({ ...result, details: updatedDetails });
+        setResult({
+          ...result,
+          batch: res.batch,
+          details: updatedDetails,
+        });
       }
     } catch (err: any) {
-      setError(err.message || "重试失败");
+      setRetryError(err.message || "重试失败");
     } finally {
       setRetryingId(null);
     }
@@ -346,7 +363,14 @@ export default function BatchImportPage() {
 
       {result && (
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold text-gray-800 mb-4">导入结果</h3>
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-gray-800">
+              导入结果 - {result.batch.batch_no}
+            </h3>
+            {retryError && (
+              <span className="text-sm text-red-600">{retryError}</span>
+            )}
+          </div>
           <div className="grid grid-cols-6 gap-4 mb-6">
             <div className="bg-gray-50 rounded-md p-3 text-center">
               <div className="text-2xl font-bold text-gray-800">{result.batch.total_count}</div>
@@ -379,6 +403,7 @@ export default function BatchImportPage() {
               details={result.details}
               onRetry={handleRetry}
               retrying={retryingId !== null}
+              retryingId={retryingId}
             />
           )}
         </div>

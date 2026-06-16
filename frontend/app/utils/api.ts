@@ -184,6 +184,29 @@ export interface BatchDetail {
   created_at: string;
 }
 
+export interface RetryRecord {
+  id: number;
+  import_detail_id: number;
+  batch_id: number;
+  order_no: string;
+  result: string;
+  error_message: string;
+  import_type: string;
+  from_status: string;
+  to_status: string;
+  operator: string;
+  operator_role: string;
+  original_data: string;
+  created_at: string;
+}
+
+export interface RetryResponse {
+  result: string;
+  detail: BatchDetail;
+  batch: Batch;
+  retry_record: RetryRecord;
+}
+
 export interface Batch {
   id: number;
   batch_no: string;
@@ -234,8 +257,8 @@ export function getBatch(batchId: number): Promise<BatchDetailResponse> {
 export function retryDetail(
   detailId: number,
   data: { operator: string; operator_role: string }
-): Promise<{ result: string; error_message: string; retry_count: number }> {
-  return request(`/api/batch/retry/${detailId}`, {
+): Promise<RetryResponse> {
+  return request<RetryResponse>(`/api/batch/retry/${detailId}`, {
     method: "POST",
     body: JSON.stringify(data),
   });

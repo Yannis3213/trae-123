@@ -1,5 +1,12 @@
-import { useState, useEffect } from "react";
-import { getBatches, getBatch, type Batch, type BatchDetail } from "~/utils/api";
+import { useState, useEffect, Fragment } from "react";
+import {
+  getBatches,
+  getBatch,
+  retryDetail,
+  type Batch,
+  type BatchDetail,
+  type RetryResponse,
+} from "~/utils/api";
 import BatchResultTable from "~/components/BatchResultTable";
 
 export default function BatchIndexPage() {
@@ -10,6 +17,9 @@ export default function BatchIndexPage() {
   const [loading, setLoading] = useState(false);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [expandedDetails, setExpandedDetails] = useState<BatchDetail[]>([]);
+  const [expandedBatch, setExpandedBatch] = useState<Batch | null>(null);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
 
   const fetchBatches = async () => {
     setLoading(true);
@@ -32,14 +42,47 @@ export default function BatchIndexPage() {
     if (expandedId === batchId) {
       setExpandedId(null);
       setExpandedDetails([]);
+      setExpandedBatch(null);
       return;
     }
     try {
       const res = await getBatch(batchId);
       setExpandedId(batchId);
       setExpandedDetails(res.details || []);
+      setExpandedBatch(res.batch);
+      setRetryError(null);
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const handleRetry = async (detailId: number) => {
+    setRetryingId(detailId);
+    setRetryError(null);
+
+    try {
+      const userStr = localStorage.getItem("user") || "{}";
+      const user = JSON.parse(userStr);
+
+      const res: RetryResponse = await retryDetail(detailId, {
+        operator: user.display_name || user.username || "",
+        operator_role: user.role || "",
+      });
+
+      const updatedDetails = expandedDetails.map((d) =>
+        d.id === detailId ? res.detail : d
+      );
+      setExpandedDetails(updatedDetails);
+      setExpandedBatch(res.batch);
+
+      const updatedBatches = batches.map((b) =>
+        b.id === res.batch.id ? res.batch : b
+      );
+      setBatches(updatedBatches);
+    } catch (err: any) {
+      setRetryError(err.message || "重试失败");
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -47,6 +90,13 @@ export default function BatchIndexPage() {
 
   return (
     <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-gray-800">导入记录</h2>
+        {retryError && (
+          <span className="text-sm text-red-600">{retryError}</span>
+        )}
+      </div>
+
       <div className="bg-white rounded-lg shadow-sm border border-gray-200">
         {loading ? (
           <div className="flex items-center justify-center py-12">
@@ -79,8 +129,8 @@ export default function BatchIndexPage() {
                   </tr>
                 ) : (
                   batches.map((batch) => (
-                    <>
-                      <tr key={batch.id} className="hover:bg-gray-50">
+                    <Fragment key={batch.id}>
+                      <tr className="hover:bg-gray-50">
                         <td className="px-4 py-3 text-sm font-medium text-gray-700">{batch.batch_no}</td>
                         <td className="px-4 py-3 text-sm text-gray-700">{batch.total_count}</td>
                         <td className="px-4 py-3 text-sm text-green-600">{batch.success_count}</td>
@@ -109,13 +159,17 @@ export default function BatchIndexPage() {
                         </td>
                       </tr>
                       {expandedId === batch.id && expandedDetails.length > 0 && (
-                        <tr key={`detail-${batch.id}`}>
+                        <tr>
                           <td colSpan={11} className="px-6 py-4 bg-gray-50">
-                            <BatchResultTable details={expandedDetails} />
+                            <BatchResultTable
+                              details={expandedDetails}
+                              onRetry={handleRetry}
+                              retryingId={retryingId}
+                            />
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   ))
                 )}
               </tbody>
