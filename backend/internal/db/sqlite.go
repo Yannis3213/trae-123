@@ -225,7 +225,7 @@ func SeedDemoData(db *sql.DB) error {
 	_, err = db.Exec(
 		`INSERT INTO processing_records (order_id, action, operator_id, operator_name, opinion, remark, created_at)
 		 VALUES (4, '批量处理异常-逾期拦截', ?, ?, ?, ?, ?)`,
-		managerID, managerName, overdueExceptionMsg+"（本单逾期）", demoRemark, now,
+		managerID, managerName, overdueExceptionMsg+"（本单逾期）", userMeta, now,
 	)
 	if err != nil {
 		return fmt.Errorf("insert processing_records exception: %w", err)

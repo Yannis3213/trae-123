@@ -93,14 +93,14 @@ export default function BatchOrderDetail() {
     }
   }
 
-  function parseAuditMeta(detail) {
-    if (!detail) return {}
+  function parseStructuredMeta(text) {
+    if (!text) return {}
     const result = {}
     const p = {
-      responsible: detail.match(/责任人[：:]\s*([^；；;\n]+)/),
-      deadline: detail.match(/截止[：:]\s*([^；；;\n]+)/),
-      processing_opinion: detail.match(/处理意见[：:]\s*([^；；;\n]+)/),
-      audit_remark: detail.match(/审核备注[：:]\s*([^；；;\n]+)/),
+      responsible: text.match(/责任人[：:]\s*([^；；;\n]+)/),
+      deadline: text.match(/截止[：:]\s*([^；；;\n]+)/),
+      processing_opinion: text.match(/处理意见[：:]\s*([^；；;\n]+)/),
+      audit_remark: text.match(/审核备注[：:]\s*([^；；;\n]+)/),
     }
     if (p.responsible && p.responsible[1]) result.responsible = p.responsible[1].trim()
     if (p.deadline && p.deadline[1]) result.deadline = p.deadline[1].trim()
@@ -176,16 +176,36 @@ export default function BatchOrderDetail() {
             <div className="empty-state">暂无加工记录</div>
           ) : (
             <div className="timeline">
-              {records.map((r) => (
-                <div key={r.id} className="timeline-item">
-                  <div className="tl-time">{r.created_at}</div>
-                  <div className="tl-content">
-                    <div className="tl-action"><strong>{r.action}</strong> - {r.operator_name}</div>
-                    {r.opinion && <div className="tl-opinion">意见：{r.opinion}</div>}
-                    {r.remark && <div className="tl-remark">备注：{r.remark}</div>}
+              {records.map((r) => {
+                const isException = r.action && r.action.includes('异常')
+                const isBatch = r.action && r.action.includes('批量')
+                const meta = parseStructuredMeta(r.remark)
+                const hasStructured = meta.responsible || meta.deadline || meta.processing_opinion || meta.audit_remark
+                return (
+                  <div key={r.id} className={`timeline-item ${isException ? 'tl-exception' : ''} ${isBatch ? 'tl-batch' : ''}`}>
+                    <div className="tl-time">{r.created_at}</div>
+                    <div className="tl-content">
+                      <div className="tl-action">
+                        {isException && <span className="tl-badge tl-badge-danger">异常</span>}
+                        {isBatch && !isException && <span className="tl-badge tl-badge-info">批量</span>}
+                        <strong>{r.action}</strong> - {r.operator_name}
+                      </div>
+                      {r.opinion && !hasStructured && <div className="tl-opinion">意见：{r.opinion}</div>}
+                      {r.opinion && hasStructured && <div className="tl-opinion">{r.opinion}</div>}
+                      {hasStructured ? (
+                        <div className="tl-meta">
+                          {meta.responsible && <div className="tl-meta-row"><span className="tl-meta-label">责任人</span><span>{meta.responsible}</span></div>}
+                          {meta.deadline && <div className="tl-meta-row"><span className="tl-meta-label">截止日期</span><span>{meta.deadline}</span></div>}
+                          {meta.processing_opinion && <div className="tl-meta-row"><span className="tl-meta-label">处理意见</span><span>{meta.processing_opinion}</span></div>}
+                          {meta.audit_remark && <div className="tl-meta-row"><span className="tl-meta-label">审核备注</span><span>{meta.audit_remark}</span></div>}
+                        </div>
+                      ) : (
+                        r.remark && <div className="tl-remark">备注：{r.remark}</div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
@@ -225,7 +245,7 @@ export default function BatchOrderDetail() {
               {auditTrail.map((a) => {
                 const isException = a.action && a.action.startsWith('batch_exception_')
                 const isBatch = a.action && a.action.startsWith('batch_')
-                const meta = parseAuditMeta(a.detail)
+                const meta = parseStructuredMeta(a.detail)
                 const displayAction = isException
                   ? a.action.replace('batch_exception_', '批量异常-')
                   : isBatch

@@ -246,7 +246,7 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 			var currentStatus string
 			h.DB.QueryRow("SELECT status FROM batch_orders WHERE id = ?", oid).Scan(&currentStatus)
 			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, detailText, missingMsg)
-			h.addProcessingRecord(oid, "批量处理异常-必填缺失", username, missingMsg, req.AuditRemark)
+			h.addProcessingRecord(oid, "批量处理异常-必填缺失", username, missingMsg, userMeta)
 		}
 		h.jsonError(w, http.StatusBadRequest, missingMsg)
 		return
@@ -277,7 +277,7 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 			}
 			detailText := overdueMsg + overdueFlag + "；" + userMeta
 			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, detailText, overdueMsg)
-			h.addProcessingRecord(oid, "批量处理异常-逾期拦截", username, overdueMsg+overdueFlag, req.AuditRemark)
+			h.addProcessingRecord(oid, "批量处理异常-逾期拦截", username, overdueMsg+overdueFlag, userMeta)
 		}
 		h.jsonError(w, http.StatusBadRequest, overdueMsg)
 		return
@@ -302,14 +302,14 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 			failedOrderNos = append(failedOrderNos, orderNo)
 			failText := "更新失败：" + err.Error() + "；" + userMeta
 			h.addAuditTrail(oid, "batch_exception_"+req.Action, currentStatus, currentStatus, username, role, failText, err.Error())
-			h.addProcessingRecord(oid, "批量处理异常-更新失败", username, "更新失败："+err.Error(), req.AuditRemark)
+			h.addProcessingRecord(oid, "批量处理异常-更新失败", username, "更新失败："+err.Error(), userMeta)
 			continue
 		}
 
 		successCount++
 		detailText := displayName + "批量操作：" + req.Action + "；" + userMeta
 		h.addAuditTrail(oid, "batch_"+req.Action, currentStatus, currentStatus, username, role, detailText, "")
-		h.addProcessingRecord(oid, "批量处理-"+req.Action, username, req.ProcessingOpinion, req.AuditRemark)
+		h.addProcessingRecord(oid, "批量处理-"+req.Action, username, req.ProcessingOpinion, userMeta)
 	}
 
 	if len(failedOrderIDs) > 0 {
