@@ -2,12 +2,12 @@ import { Hono } from 'hono';
 import { getDb } from '../database/db.js';
 import { authMiddleware } from '../middleware/auth.js';
 import type { AuthUser } from '../middleware/auth.js';
-
-const PROCESS_ACTIONS = [
-  '开始办理',
-  '添加使用记录',
-  '添加异常原因',
-];
+import {
+  ACTION_TYPES,
+  PROCESS_RECORD_ACTIONS,
+  ALL_ACTION_VALUES,
+  getActionDisabledReason,
+} from '../utils/permissions.js';
 
 const processRecords = new Hono();
 
@@ -24,15 +24,20 @@ processRecords.post('/:id/process-records', async (c) => {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
-  if (user.role === 'collector') {
-    return c.json({ error: '收样员不能添加处理记录' }, 403);
+  const action = body.action || ACTION_TYPES.START_PROCESS;
+
+  if (!PROCESS_RECORD_ACTIONS.includes(action)) {
+    return c.json({ error: `process-records接口不允许动作"${action}"，允许: ${PROCESS_RECORD_ACTIONS.join('/')}` }, 400);
   }
 
-  if (form.status === '已复查') {
-    return c.json({ error: '已复查的校准单不能添加处理记录' }, 400);
+  if (!ALL_ACTION_VALUES.includes(action)) {
+    return c.json({ error: `非法动作类型"${action}"` }, 400);
   }
 
-  const action = body.action || '开始办理';
+  const reason = getActionDisabledReason(user.role, form.status, form.alertLevel, action);
+  if (reason) {
+    return c.json({ error: reason }, 403);
+  }
 
   const now = new Date().toISOString();
   const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;

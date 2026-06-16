@@ -150,6 +150,9 @@ export function MonthlyQueue() {
                             责任流转: {item.latestReassignContent}
                           </div>
                         )}
+                        {item.actionHint && (
+                          <div class="text-xs text-amber-600 mt-1 truncate">不可办理: {item.actionHint}</div>
+                        )}
                         {item.status === '已复查' && (
                           <div class="text-xs text-slate-400 mt-1">已复查完成，不可操作</div>
                         )}

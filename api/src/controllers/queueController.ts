@@ -1,6 +1,11 @@
 import { Hono } from 'hono';
 import { getDb } from '../database/db.js';
 import { authMiddleware } from '../middleware/auth.js';
+import type { AuthUser } from '../middleware/auth.js';
+import {
+  getActionHint,
+  getDisabledReasons,
+} from '../utils/permissions.js';
 
 const queue = new Hono();
 
@@ -8,6 +13,7 @@ queue.use('/*', authMiddleware);
 
 queue.get('/', (c) => {
   const db = getDb();
+  const user = c.get('user') as AuthUser;
   const responsiblePerson = c.req.query('responsiblePerson');
   const month = c.req.query('month');
   const alertLevel = c.req.query('alertLevel');
@@ -34,7 +40,8 @@ queue.get('/', (c) => {
       (SELECT COUNT(*) FROM exception_reasons WHERE formId = cf.id) as exceptionCount,
       (SELECT reason FROM exception_reasons WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestExceptionReason,
       (SELECT note FROM audit_notes WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestAuditNote,
-      (SELECT content FROM process_records WHERE formId = cf.id AND action = '责任人变更' ORDER BY createdAt DESC LIMIT 1) as latestReassignContent
+      (SELECT content FROM process_records WHERE formId = cf.id AND action = '责任人变更' ORDER BY createdAt DESC LIMIT 1) as latestReassignContent,
+      (SELECT createdAt FROM process_records WHERE formId = cf.id AND action = '责任人变更' ORDER BY createdAt DESC LIMIT 1) as latestReassignAt
     FROM calibration_forms cf ${whereClause} ORDER BY cf.deadline ASC`
   ).all(...params) as any[];
 
@@ -58,6 +65,9 @@ queue.get('/', (c) => {
       latestExceptionReason: form.latestExceptionReason || null,
       latestAuditNote: form.latestAuditNote || null,
       latestReassignContent: form.latestReassignContent || null,
+      latestReassignAt: form.latestReassignAt || null,
+      actionHint: getActionHint(user.role, form.status, form.alertLevel),
+      disabledReasons: getDisabledReasons(user.role, form.status, form.alertLevel),
     };
   });
 

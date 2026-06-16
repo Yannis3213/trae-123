@@ -2,6 +2,16 @@ import { Hono } from 'hono';
 import { getDb } from '../database/db.js';
 import { authMiddleware } from '../middleware/auth.js';
 import type { AuthUser } from '../middleware/auth.js';
+import {
+  ACTION_TYPES,
+  SUPPLEMENTABLE_ALERT_LEVELS,
+  ROLE_TRANSITIONS,
+  CALIBRATION_MODIFY_ACTIONS,
+  getActionDisabledReason,
+  getDisabledReasons,
+  getActionHint,
+} from '../utils/permissions.js';
+import type { CalibrationStatus } from '../utils/permissions.js';
 
 const calibration = new Hono();
 
@@ -9,6 +19,7 @@ calibration.use('/*', authMiddleware);
 
 calibration.get('/', (c) => {
   const db = getDb();
+  const user = c.get('user') as AuthUser;
   const page = Math.max(1, parseInt(c.req.query('page') || '1', 10));
   const pageSize = Math.max(1, Math.min(100, parseInt(c.req.query('pageSize') || '10', 10)));
   const status = c.req.query('status');
@@ -53,14 +64,21 @@ calibration.get('/', (c) => {
     FROM calibration_forms cf LEFT JOIN users u ON cf.responsiblePersonId = u.id ${whereClause} ORDER BY cf.updatedAt DESC LIMIT ? OFFSET ?`
   ).all(...params, pageSize, offset) as any[];
 
+  const list = rows.map((row) => ({
+    ...row,
+    actionHint: getActionHint(user.role, row.status, row.alertLevel),
+    disabledReasons: getDisabledReasons(user.role, row.status, row.alertLevel),
+  }));
+
   return c.json({
-    list: rows,
+    list,
     total: countRow.total,
   });
 });
 
 calibration.get('/:id', (c) => {
   const db = getDb();
+  const user = c.get('user') as AuthUser;
   const id = parseInt(c.req.param('id'), 10);
 
   const form = db.prepare('SELECT * FROM calibration_forms WHERE id = ?').get(id) as any;
@@ -81,6 +99,7 @@ calibration.get('/:id', (c) => {
     auditNotes,
     exceptionReasons,
     usageRecords,
+    disabledReasons: getDisabledReasons(user.role, form.status, form.alertLevel),
   });
 });
 
@@ -89,8 +108,9 @@ calibration.post('/', async (c) => {
   const body = await c.req.json() as any;
   const user = c.get('user') as AuthUser;
 
-  if (user.role !== 'collector') {
-    return c.json({ error: '只有收样员可以创建校准单' }, 403);
+  const reason = getActionDisabledReason(user.role, '待确认', '正常', ACTION_TYPES.CREATE);
+  if (reason) {
+    return c.json({ error: reason }, 403);
   }
 
   const countRow = db.prepare("SELECT COUNT(*) as count FROM calibration_forms WHERE formNo LIKE 'EQ-2026-%'").get() as { count: number };
@@ -125,7 +145,7 @@ calibration.post('/', async (c) => {
 
   db.prepare(
     'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(newForm.id, '创建校准单', `创建校准单 ${nextNo}`, dbUser?.id || 1, dbUser?.name || '', user.role, '待确认', now);
+  ).run(newForm.id, ACTION_TYPES.CREATE, `创建校准单 ${nextNo}`, dbUser?.id || 1, dbUser?.name || '', user.role, '待确认', now);
 
   db.prepare(
     'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
@@ -144,27 +164,20 @@ calibration.put('/:id', async (c) => {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
-  if (user.role !== 'collector') {
-    return c.json({ error: '只有收样员可以修改校准单' }, 403);
-  }
-
-  if (form.status === '已复查') {
-    return c.json({ error: '已复查的校准单不能修改' }, 400);
-  }
-
-  if (!SUPPLEMENTABLE_ALERT_LEVELS.includes(form.alertLevel) && form.status !== '待确认') {
-    return c.json({ error: `当前预警等级"${form.alertLevel}"不允许修改，仅退回补正/缺材料/逾期状态可补正` }, 400);
-  }
-
   const body = await c.req.json() as any;
+  const action = body.action || ACTION_TYPES.MODIFY;
+
+  const reason = getActionDisabledReason(user.role, form.status, form.alertLevel, action);
+  if (reason) {
+    return c.json({ error: reason }, 400);
+  }
+
+  if (!CALIBRATION_MODIFY_ACTIONS.includes(action)) {
+    return c.json({ error: `无效的操作类型"${action}"，允许: ${CALIBRATION_MODIFY_ACTIONS.join('/')}` }, 400);
+  }
+
   const now = new Date().toISOString();
   const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
-
-  const action = body.action || ACTION_TYPES.MODIFY;
-  const allowedActions = [ACTION_TYPES.SUPPLEMENT, ACTION_TYPES.RESUBMIT, ACTION_TYPES.MODIFY];
-  if (!allowedActions.includes(action)) {
-    return c.json({ error: '无效的操作类型' }, 400);
-  }
 
   const fields: string[] = [];
   const params: any[] = [];
@@ -224,45 +237,6 @@ calibration.put('/:id', async (c) => {
   const updated = db.prepare('SELECT * FROM calibration_forms WHERE id = ?').get(id);
   return c.json(updated);
 });
-
-type CalibrationStatus = '待确认' | '异常' | '已复查';
-
-const ROLE_TRANSITIONS: Record<string, Record<CalibrationStatus, CalibrationStatus[]>> = {
-  collector: {
-    '待确认': ['异常'],
-    '异常': [],
-    '已复查': [],
-  },
-  engineer: {
-    '待确认': ['异常', '已复查'],
-    '异常': ['已复查'],
-    '已复查': [],
-  },
-  director: {
-    '待确认': ['异常', '已复查'],
-    '异常': ['待确认', '已复查'],
-    '已复查': [],
-  },
-};
-
-const ACTION_TYPES = {
-  CREATE: '创建校准单',
-  SUPPLEMENT: '补齐材料',
-  RESUBMIT: '重新提交',
-  MODIFY: '修改校准单',
-  START_PROCESS: '开始办理',
-  MARK_EXCEPTION: '标记异常',
-  SUBMIT_REVIEW: '提交复核',
-  CONFIRM_CLOSE: '确认收口',
-  MARK_REVIEWED: '标记已复查',
-  REASSIGN: '责任人变更',
-  RETURN: '退回补正',
-  ADD_USAGE: '添加使用记录',
-  ADD_EXCEPTION: '添加异常原因',
-  BATCH_EXCEPTION: '批量标记异常',
-} as const;
-
-const SUPPLEMENTABLE_ALERT_LEVELS: string[] = ['退回补正', '缺材料', '逾期'];
 
 calibration.put('/:id/status', async (c) => {
   const db = getDb();
@@ -335,6 +309,11 @@ calibration.put('/:id/return', async (c) => {
   const id = parseInt(c.req.param('id'), 10);
   const body = await c.req.json() as { returnTo: string; returnTarget: string; reason: string };
   const user = c.get('user') as AuthUser;
+
+  const reason = getActionDisabledReason(user.role, '', '', ACTION_TYPES.RETURN);
+  if (reason && user.role !== 'director') {
+    return c.json({ error: reason }, 403);
+  }
 
   if (user.role !== 'director') {
     return c.json({ error: '只有实验室主任可以退回校准单' }, 403);
@@ -411,8 +390,9 @@ calibration.post('/batch-exception', async (c) => {
   const { ids, reason, category } = await c.req.json() as { ids: number[]; reason: string; category: string };
   const user = c.get('user') as AuthUser;
 
-  if (user.role !== 'engineer' && user.role !== 'director') {
-    return c.json({ error: '只有检测工程师或实验室主任可以批量标记异常' }, 403);
+  const permReason = getActionDisabledReason(user.role, '', '', ACTION_TYPES.BATCH_EXCEPTION);
+  if (permReason) {
+    return c.json({ error: permReason }, 403);
   }
 
   if (!Array.isArray(ids) || ids.length === 0) {
@@ -453,7 +433,7 @@ calibration.post('/batch-exception', async (c) => {
 
         const alertLevel = form.alertLevel === '逾期' ? '逾期' : '缺材料';
         updateStatus.run('异常', alertLevel, now, id);
-        insertProcess.run(id, '批量标记异常', reason, dbUser?.id || 1, dbUser?.name || '', user.role, '异常', now);
+        insertProcess.run(id, ACTION_TYPES.BATCH_EXCEPTION, reason, dbUser?.id || 1, dbUser?.name || '', user.role, '异常', now);
         insertException.run(id, reason, category || '批量异常', dbUser?.name || '', now);
         insertAuditNote.run(id, `批量标记异常：${reason}`, '异常', dbUser?.name || '', now);
 

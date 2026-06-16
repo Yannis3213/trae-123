@@ -158,13 +158,16 @@ export function CalibrationList() {
                   {form.latestExceptionReason && (
                     <div class="text-xs text-red-500 mt-1 truncate">最新异常: {form.latestExceptionReason}</div>
                   )}
-                  {form.status === '已复查' && (
-                    <div class="text-xs text-slate-400 mt-1">已复查完成，不可操作</div>
-                  )}
                   {form.latestReassignContent && (
                     <div class="text-xs text-slate-500 mt-1 truncate">
                       责任流转: {form.latestReassignContent}
                     </div>
+                  )}
+                  {form.actionHint && (
+                    <div class="text-xs text-amber-600 mt-1 truncate">不可办理: {form.actionHint}</div>
+                  )}
+                  {form.status === '已复查' && (
+                    <div class="text-xs text-slate-400 mt-1">已复查完成，不可操作</div>
                   )}
                 </div>
                 <span class="text-slate-300">›</span>

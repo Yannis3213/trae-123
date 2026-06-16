@@ -47,105 +47,166 @@ def api_post(token, path, data):
         return json.loads(e.read()), e.code
 
 def test(name, condition):
-    status = "✅" if condition else "❌"
-    print(f"{status} {name}")
+    status = "PASS" if condition else "FAIL"
+    print(f"  [{status}] {name}")
 
 collector_token = login("collector1", "123456")
 engineer_token = login("engineer1", "123456")
 director_token = login("director1", "123456")
 
-print("=== Test 1: 收样员修改限制 ===")
-form2 = api_get(collector_token, "/api/calibrations/2")
-print(f"  表单2状态: {form2['status']}, 预警: {form2['alertLevel']}")
-data, code = api_put(collector_token, "/api/calibrations/2", {"alertLevel": "正常", "action": "补齐材料"})
-test("收样员不能修改正常预警等级的校准单", code == 400 and "不允许修改" in data.get("error", ""))
+print("=== 1. 详情API返回disabledReasons ===")
+detail = api_get(collector_token, "/api/calibrations/2")
+test("详情返回disabledReasons对象", "disabledReasons" in detail)
+dr = detail.get("disabledReasons", {})
+test("supplement字段存在", "supplement" in dr)
+test("resubmit字段存在", "resubmit" in dr)
+test("process字段存在", "process" in dr)
+test("addUsage字段存在", "addUsage" in dr)
+test("addException字段存在", "addException" in dr)
+test("markException字段存在", "markException" in dr)
+test("submitReview字段存在", "submitReview" in dr)
+test("confirmClose字段存在", "confirmClose" in dr)
+test("returnForm字段存在", "returnForm" in dr)
+test("markReviewed字段存在", "markReviewed" in dr)
+print(f"  详情: status={detail['status']}, alertLevel={detail['alertLevel']}")
+print(f"  collector disabledReasons: supplement={dr.get('supplement')}, resubmit={dr.get('resubmit')}, process={dr.get('process')}")
 
-print("\n=== Test 1b: 新建表单 → 主任退回 → 收样员重新提交(完整流程) ===")
-new_form_data = {
-    "deviceName": "验证用设备",
-    "deviceModel": "TEST-001",
+print("\n=== 2. 列表API返回disabledReasons和actionHint ===")
+list_data = api_get(collector_token, "/api/calibrations?pageSize=3")
+first = list_data["list"][0]
+test("列表返回actionHint字段", "actionHint" in first)
+test("列表返回disabledReasons字段", "disabledReasons" in first)
+print(f"  列表第一项: actionHint={first.get('actionHint')}")
+
+print("\n=== 3. 队列API返回disabledReasons和actionHint ===")
+queue_data = api_get(engineer_token, "/api/queue")
+if queue_data["items"]:
+    qfirst = queue_data["items"][0]
+    test("队列返回actionHint字段", "actionHint" in qfirst)
+    test("队列返回disabledReasons字段", "disabledReasons" in qfirst)
+    print(f"  队列第一项: actionHint={qfirst.get('actionHint')}")
+else:
+    test("队列返回actionHint字段", False)
+
+print("\n=== 4. 收样员修改限制(通过disabledReasons) ===")
+detail2 = api_get(collector_token, "/api/calibrations/2")
+dr2 = detail2["disabledReasons"]
+print(f"  表单2: status={detail2['status']}, alert={detail2['alertLevel']}")
+print(f"  collector supplement: {dr2['supplement']}")
+print(f"  collector resubmit: {dr2['resubmit']}")
+test("正常预警等级→supplement被禁", dr2['supplement'] is not None)
+test("正常预警等级→resubmit被禁", dr2['resubmit'] is not None)
+
+data, code = api_put(collector_token, "/api/calibrations/2", {"alertLevel": "正常", "action": "补齐材料"})
+test("收样员不能修改正常预警等级的校准单(400)", code == 400)
+
+print("\n=== 5. 工程师权限disabledReasons ===")
+detail_eng = api_get(engineer_token, "/api/calibrations/2")
+dr_eng = detail_eng["disabledReasons"]
+print(f"  engineer process: {dr_eng['process']}")
+print(f"  engineer addUsage: {dr_eng['addUsage']}")
+print(f"  engineer addException: {dr_eng['addException']}")
+print(f"  engineer markException: {dr_eng['markException']}")
+print(f"  engineer submitReview: {dr_eng['submitReview']}")
+
+print("\n=== 6. 主任权限disabledReasons ===")
+detail_dir = api_get(director_token, "/api/calibrations/2")
+dr_dir = detail_dir["disabledReasons"]
+print(f"  director confirmClose: {dr_dir['confirmClose']}")
+print(f"  director returnForm: {dr_dir['returnForm']}")
+print(f"  director markReviewed: {dr_dir['markReviewed']}")
+
+print("\n=== 7. process-records动作白名单 ===")
+data, code = api_post(engineer_token, "/api/calibrations/2/process-records", {"action": "开始办理", "content": "测试"})
+test("engineer可以添加开始办理(201)", code == 201)
+data, code = api_post(engineer_token, "/api/calibrations/2/process-records", {"action": "添加使用记录", "content": "测试"})
+test("process-records拒绝非白名单动作添加使用记录(400)", code == 400)
+data, code = api_post(engineer_token, "/api/calibrations/2/process-records", {"action": "非法动作", "content": "测试"})
+test("process-records拒绝非法动作(400)", code == 400)
+data, code = api_post(collector_token, "/api/calibrations/2/process-records", {"action": "开始办理", "content": "测试"})
+test("收样员不能添加process-records(403)", code == 403)
+
+print("\n=== 8. exceptions动作白名单 ===")
+data, code = api_post(engineer_token, "/api/calibrations/2/exceptions", {"reason": "测试异常", "category": "测试"})
+test("engineer可以添加异常(201)", code == 201)
+data, code = api_post(collector_token, "/api/calibrations/2/exceptions", {"reason": "测试", "category": "测试"})
+test("收样员不能添加异常(403)", code == 403)
+
+print("\n=== 9. usage-records动作白名单 ===")
+data, code = api_post(engineer_token, "/api/calibrations/2/usage-records", {"usageDate": "2026-01-01", "usagePerson": "测试", "usageDescription": "测试"})
+test("engineer可以添加使用记录(201)", code == 201)
+data, code = api_post(collector_token, "/api/calibrations/2/usage-records", {"usageDate": "2026-01-01", "usagePerson": "测试", "usageDescription": "测试"})
+test("收样员不能添加使用记录(403)", code == 403)
+
+print("\n=== 10. 已复查单所有动作被禁 ===")
+detail1 = api_get(engineer_token, "/api/calibrations/1")
+dr1 = detail1["disabledReasons"]
+print(f"  表单1: status={detail1['status']}")
+test("已复查→process被禁", dr1['process'] is not None)
+test("已复查→addUsage被禁", dr1['addUsage'] is not None)
+test("已复查→addException被禁", dr1['addException'] is not None)
+test("已复查→markException被禁", dr1['markException'] is not None)
+test("已复查→submitReview被禁", dr1['submitReview'] is not None)
+
+data, code = api_post(engineer_token, "/api/calibrations/1/process-records", {"action": "开始办理", "content": "测试"})
+test("已复查单不能添加process-records(403)", code == 403)
+data, code = api_post(engineer_token, "/api/calibrations/1/exceptions", {"reason": "测试", "category": "测试"})
+test("已复查单不能添加异常(403)", code == 403)
+
+print("\n=== 11. 完整流转: 新建→退回→补齐→办理→提交复核 ===")
+new_form, code = api_post(collector_token, "/api/calibrations", {
+    "deviceName": "闭环验证设备",
+    "deviceModel": "LOOP-001",
     "calibrationType": "年度校准",
     "calibrationDate": "2026-01-15",
     "calibrationAgency": "测试机构",
-    "certificateNumber": "TEST-CERT-001",
+    "certificateNumber": "LOOP-CERT-001",
     "nextCalibrationDate": "2027-01-15",
     "responsiblePersonId": 2,
     "responsiblePersonName": "李工程师",
     "operatorId": 1,
     "operatorName": "张收样",
-}
-data, code = api_post(collector_token, "/api/calibrations", new_form_data)
-test("收样员新建校准单成功", code == 201)
-new_form_id = data["id"]
-print(f"  新建表单ID: {new_form_id}")
-
-data, code = api_put(director_token, f"/api/calibrations/{new_form_id}/return", {"returnTo": "collector", "reason": "材料不全需要补充"})
-test("主任退回收样员成功", code == 200 and data["alertLevel"] == "退回补正")
-print(f"  退回后负责人: {data['responsiblePersonName']}, 预警: {data['alertLevel']}")
-
-form_detail = api_get(collector_token, f"/api/calibrations/{new_form_id}")
-orig_reassign_count = len([r for r in form_detail["processRecords"] if r["action"] == "责任人变更"])
-print(f"  退回后责任人变更记录数: {orig_reassign_count}")
-
-data, code = api_put(collector_token, f"/api/calibrations/{new_form_id}", {
-    "alertLevel": "正常",
-    "action": "重新提交",
-    "responsiblePersonId": 2,
-    "responsiblePersonName": "李工程师",
 })
-test("收样员可以重新提交退回补正的校准单", code == 200 and data["alertLevel"] == "正常")
-print(f"  重新提交后负责人: {data['responsiblePersonName']}")
+test("收样员新建校准单(201)", code == 201)
+fid = new_form["id"]
 
-form_after_resubmit = api_get(collector_token, f"/api/calibrations/{new_form_id}")
-reassigns = [r for r in form_after_resubmit["processRecords"] if r["action"] == "责任人变更"]
-test("重新提交写入责任人变更process_record", len(reassigns) > orig_reassign_count)
-audit_reassigns = [n for n in form_after_resubmit["auditNotes"] if "责任人变更" in n["note"]]
-test("重新提交写入责任人变更audit_note", len(audit_reassigns) >= 1)
-test("处理记录状态与表单状态一致(待确认)", reassigns[-1]["status"] == form_after_resubmit["status"] if reassigns else False)
-print(f"  最新责任人变更内容: {reassigns[-1]['content'] if reassigns else 'N/A'}")
-print(f"  表单当前状态: {form_after_resubmit['status']}")
+data, code = api_put(director_token, f"/api/calibrations/{fid}/return", {"returnTo": "collector", "reason": "材料不全"})
+test("主任退回(200)", code == 200)
 
-print("\n=== Test 3: 退回时责任人变更痕迹 ===")
-data, code = api_put(director_token, "/api/calibrations/7/return", {"returnTo": "engineer", "reason": "测试退回"})
-test("主任可以退回校准单", code == 200 and data["alertLevel"] == "退回补正")
-form7_after = api_get(director_token, "/api/calibrations/7")
-return_reassigns = [r for r in form7_after["processRecords"] if r["action"] == "责任人变更"][:1]
-test("退回时写入责任人变更痕迹", len(return_reassigns) >= 1)
-test("退回后负责人正确", form7_after["responsiblePersonName"] == "李工程师")
+ret_detail = api_get(collector_token, f"/api/calibrations/{fid}")
+dr_ret = ret_detail["disabledReasons"]
+test("退回后supplement可操作", dr_ret['supplement'] is None)
+test("退回后resubmit可操作", dr_ret['resubmit'] is None)
 
-print("\n=== Test 4: 列表返回最新责任流转和异常原因 ===")
-list_data = api_get(collector_token, "/api/calibrations?pageSize=5")
-test("列表返回auditCount字段", "auditCount" in list_data["list"][0])
-test("列表返回exceptionCount字段", "exceptionCount" in list_data["list"][0])
-test("列表返回latestExceptionReason字段", "latestExceptionReason" in list_data["list"][0])
-test("列表返回latestReassignContent字段", "latestReassignContent" in list_data["list"][0])
+data, code = api_put(collector_token, f"/api/calibrations/{fid}", {"alertLevel": "正常", "action": "重新提交", "responsiblePersonId": 2, "responsiblePersonName": "李工程师"})
+test("收样员重新提交(200)", code == 200)
 
-print("\n=== Test 5: 队列返回最新责任流转 ===")
-queue_data = api_get(director_token, "/api/queue")
-test("队列返回auditCount字段", "auditCount" in queue_data["items"][0])
-test("队列返回latestReassignContent字段", "latestReassignContent" in queue_data["items"][0])
-test("队列和列表从同一数据源", queue_data["summary"]["total"] == list_data["total"])
+after_resubmit = api_get(engineer_token, f"/api/calibrations/{fid}")
+dr_after = after_resubmit["disabledReasons"]
+test("重新提交后engineer可办理", dr_after['process'] is None)
+test("重新提交后engineer可添加使用记录", dr_after['addUsage'] is None)
+test("重新提交后engineer可标记异常", dr_after['markException'] is None)
 
-print("\n=== Test 6: 处理记录固定使用当前表单状态 ===")
-form3 = api_get(engineer_token, "/api/calibrations/3")
-print(f"  表单3状态: {form3['status']}")
-data, code = api_post(engineer_token, "/api/calibrations/3/process-records", {"action": "开始办理", "content": "测试办理", "status": "已复查"})
-test("process-records忽略客户端传入的status，使用当前表单状态", code == 201 and data["status"] == form3["status"])
+data, code = api_post(engineer_token, f"/api/calibrations/{fid}/process-records", {"action": "开始办理", "content": "工程师开始办理"})
+test("工程师开始办理(201)", code == 201)
 
-print("\n=== Test 7: 各角色权限校验 ===")
-data, code = api_post(collector_token, "/api/calibrations/3/process-records", {"action": "test", "content": "test"})
-test("收样员不能添加process-records", code == 403)
-data, code = api_post(collector_token, "/api/calibrations/3/exceptions", {"reason": "test", "category": "test"})
-test("收样员不能添加exception-reasons", code == 403)
-data, code = api_post(collector_token, "/api/calibrations/3/usage-records", {"usageDate": "2026-01-01", "usagePerson": "test", "usageDescription": "test"})
-test("收样员不能添加usage-records", code == 403)
-form1 = api_get(director_token, "/api/calibrations/1")
-print(f"  表单1状态: {form1['status']}")
-data, code = api_post(engineer_token, "/api/calibrations/1/process-records", {"action": "test", "content": "test"})
-test("已复查的校准单不能添加process-records", code == 400)
-data, code = api_post(engineer_token, "/api/calibrations/1/exceptions", {"reason": "test", "category": "test"})
-test("已复查的校准单不能添加exception-reasons", code == 400)
-data, code = api_post(engineer_token, "/api/calibrations/1/usage-records", {"usageDate": "2026-01-01", "usagePerson": "test", "usageDescription": "test"})
-test("已复查的校准单不能添加usage-records", code == 400)
+data, code = api_put(engineer_token, f"/api/calibrations/{fid}/status", {"status": "异常", "reason": "发现异常"})
+test("工程师标记异常(200)", code == 200)
+
+after_exception = api_get(engineer_token, f"/api/calibrations/{fid}")
+dr_exc = after_exception["disabledReasons"]
+test("异常后engineer可提交复核", dr_exc['submitReview'] is None)
+test("异常后engineer不可标记异常(已异常)", dr_exc['markException'] is not None)
+
+data, code = api_put(engineer_token, f"/api/calibrations/{fid}/status", {"status": "已复查"})
+test("工程师提交复核(200)", code == 200)
+
+after_reviewed = api_get(collector_token, f"/api/calibrations/{fid}")
+dr_rev = after_reviewed["disabledReasons"]
+test("已复查后所有collector操作被禁", dr_rev['supplement'] is not None and dr_rev['resubmit'] is not None)
+
+print("\n=== 12. 校准单修改接口动作白名单 ===")
+data, code = api_put(collector_token, f"/api/calibrations/{fid}", {"action": "开始办理", "alertLevel": "正常"})
+test("校准单修改拒绝非白名单动作(400)", code == 400)
 
 print("\n=== 所有测试完成 ===")

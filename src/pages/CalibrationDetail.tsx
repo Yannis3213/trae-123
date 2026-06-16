@@ -6,10 +6,19 @@ import { StatusBadge } from '../components/StatusBadge';
 import { AlertBadge } from '../components/AlertBadge';
 import { ReturnModal } from '../components/ReturnModal';
 import { AddUsageRecordModal } from '../components/AddUsageRecordModal';
-import type { CalibrationFormDetail, UserRole, AuditNote, ExceptionRecord } from '@shared/types';
+import type { CalibrationFormDetail, UserRole, AuditNote } from '@shared/types';
 import { ROLE_LABELS } from '@shared/types';
 
 type TabKey = 'calibration' | 'usage' | 'exception';
+
+function DisabledTooltip({ reason }: { reason: string | null }) {
+  if (!reason) return null;
+  return (
+    <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
+      {reason}
+    </div>
+  );
+}
 
 export function CalibrationDetail({ id }: { id: string }) {
   const { currentUser, role } = useAuth();
@@ -95,7 +104,6 @@ export function CalibrationDetail({ id }: { id: string }) {
       await apiPost(`/api/calibrations/${detail.id}/process-records`, {
         action: '开始办理',
         content: '检测工程师开始办理校准单',
-        status: detail.status,
       });
       await fetchDetail();
     } catch (err) {
@@ -156,39 +164,16 @@ export function CalibrationDetail({ id }: { id: string }) {
     return <div class="text-center py-12 text-slate-400">未找到该校准单</div>;
   }
 
+  const dr = detail.disabledReasons;
   const tabs: Array<{ key: TabKey; label: string }> = [
     { key: 'calibration', label: '设备校准' },
     { key: 'usage', label: '使用记录' },
     { key: 'exception', label: '异常维护' },
   ];
 
-  const canMarkException = role === 'engineer' && ROLE_TRANSITIONS.engineer?.[detail.status]?.includes('异常');
-  const canSubmitReview = role === 'engineer' && ROLE_TRANSITIONS.engineer?.[detail.status]?.includes('已复查');
-  const canConfirmClose = role === 'director' && ROLE_TRANSITIONS.director?.[detail.status]?.includes('已复查');
-  const canReturn = role === 'director' && detail.status !== '已复查';
-  const canProcess = role === 'engineer' && detail.status !== '已复查';
-  const canAddUsage = role === 'engineer' && detail.status !== '已复查';
-  const canAddException = (role === 'engineer' || role === 'director') && detail.status !== '已复查';
   const isReviewed = detail.status === '已复查';
-  const SUPPLEMENTABLE_LEVELS = ['退回补正', '缺材料', '逾期'];
-  const canSupplement = role === 'collector' && !isReviewed && SUPPLEMENTABLE_LEVELS.includes(detail.alertLevel);
-  const canResubmit = role === 'collector' && !isReviewed && SUPPLEMENTABLE_LEVELS.includes(detail.alertLevel);
-
-  function getSupplementDisabledReason(): string | null {
-    if (role !== 'collector') return '仅收样员可操作';
-    if (isReviewed) return '已复查的校准单不可修改';
-    if (detail && !SUPPLEMENTABLE_LEVELS.includes(detail.alertLevel)) return `当前预警等级"${detail.alertLevel}"无需补齐，仅退回补正/缺材料/逾期可补正`;
-    return null;
-  }
-
-  function getProcessDisabledReason(): string | null {
-    if (role !== 'engineer') return '仅检测工程师可操作';
-    if (isReviewed) return '已复查的校准单不可办理';
-    return null;
-  }
 
   const latestReassign = detail.processRecords.find((r) => r.action === '责任人变更');
-  const latestReassignNote = detail.auditNotes.find((n) => n.note.includes('责任人变更'));
 
   return (
     <div>
@@ -272,11 +257,16 @@ export function CalibrationDetail({ id }: { id: string }) {
             <div class="card-base p-5">
               <div class="flex items-center justify-between mb-4">
                 <h4 class="text-sm font-medium text-slate-700">使用记录</h4>
-                {role === 'engineer' && (
-                  <button class="btn-secondary text-xs" onClick={() => setShowUsageModal(true)}>
+                <div class="relative group">
+                  <button
+                    class="btn-secondary text-xs"
+                    disabled={actionLoading || (dr?.addUsage ?? true)}
+                    onClick={() => setShowUsageModal(true)}
+                  >
                     + 添加记录
                   </button>
-                )}
+                  <DisabledTooltip reason={dr?.addUsage ?? null} />
+                </div>
               </div>
               {detail.usageRecords.length === 0 ? (
                 <p class="text-xs text-slate-400">暂无使用记录</p>
@@ -326,11 +316,7 @@ export function CalibrationDetail({ id }: { id: string }) {
               <div class="border-t border-slate-100 pt-4">
                 <div class="flex items-center justify-between mb-2">
                   <p class="text-sm font-medium text-slate-700">添加异常原因</p>
-                  {!canAddException && (
-                    <span class="text-xs text-slate-400">
-                      {isReviewed ? '已复查单不可添加' : role === 'collector' ? '收样员不可添加' : ''}
-                    </span>
-                  )}
+                  <DisabledTooltip reason={dr?.addException ?? null} />
                 </div>
                 <div class="flex gap-2 mb-2">
                   <input
@@ -340,7 +326,7 @@ export function CalibrationDetail({ id }: { id: string }) {
                     placeholder="异常分类"
                     class="input-base text-sm"
                     style="max-width: 200px"
-                    disabled={!canAddException}
+                    disabled={dr?.addException !== null}
                   />
                   <input
                     type="text"
@@ -348,16 +334,21 @@ export function CalibrationDetail({ id }: { id: string }) {
                     onInput={(e) => setNewExceptionReason((e.target as HTMLInputElement).value)}
                     placeholder="异常原因描述"
                     class="input-base text-sm flex-1"
-                    disabled={!canAddException}
+                    disabled={dr?.addException !== null}
                   />
                 </div>
-                <button
-                  class="btn-warning text-xs"
-                  disabled={!newExceptionReason.trim() || !newExceptionCategory.trim() || actionLoading || !canAddException}
-                  onClick={handleAddException}
-                >
-                  添加
-                </button>
+                <div class="flex items-center gap-2">
+                  <button
+                    class="btn-warning text-xs"
+                    disabled={!newExceptionReason.trim() || !newExceptionCategory.trim() || actionLoading || dr?.addException !== null}
+                    onClick={handleAddException}
+                  >
+                    添加
+                  </button>
+                  {dr?.addException && (
+                    <span class="text-xs text-slate-400">{dr.addException}</span>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -417,117 +408,106 @@ export function CalibrationDetail({ id }: { id: string }) {
       <div class="card-base mt-6 p-4">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-sm text-slate-500 mr-2">操作:</span>
-          {role === 'collector' && (
+          {role === 'collector' && dr && (
             <>
               <div class="relative group">
                 <button
                   class="btn-secondary text-sm"
-                  disabled={actionLoading || !canSupplement}
+                  disabled={actionLoading || dr.supplement !== null}
                   onClick={handleCollectorSupplement}
                 >
                   补齐材料
                 </button>
-                {!canSupplement && getSupplementDisabledReason() && (
-                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
-                    {getSupplementDisabledReason()}
-                  </div>
-                )}
+                <DisabledTooltip reason={dr.supplement} />
               </div>
               <div class="relative group">
                 <button
                   class="btn-primary text-sm"
-                  disabled={actionLoading || !canResubmit}
+                  disabled={actionLoading || dr.resubmit !== null}
                   onClick={handleCollectorResubmit}
                 >
                   重新提交
                 </button>
-                {!canResubmit && getSupplementDisabledReason() && (
-                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
-                    {getSupplementDisabledReason()}
-                  </div>
-                )}
+                <DisabledTooltip reason={dr.resubmit} />
               </div>
             </>
           )}
-          {role === 'engineer' && (
+          {role === 'engineer' && dr && (
             <>
               <div class="relative group">
                 <button
                   class="btn-primary text-sm"
-                  disabled={actionLoading || !canProcess}
+                  disabled={actionLoading || dr.process !== null}
                   onClick={handleEngineerProcess}
                 >
                   办理
                 </button>
-                {!canProcess && getProcessDisabledReason() && (
-                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
-                    {getProcessDisabledReason()}
-                  </div>
-                )}
+                <DisabledTooltip reason={dr.process} />
               </div>
-              {canMarkException && (
+              <div class="relative group">
                 <button
                   class="btn-danger text-sm"
-                  disabled={actionLoading}
+                  disabled={actionLoading || dr.markException !== null}
                   onClick={() => handleStatusChange('异常', '检测工程师标记异常')}
                 >
                   标记异常
                 </button>
-              )}
-              {canSubmitReview && (
+                <DisabledTooltip reason={dr.markException} />
+              </div>
+              <div class="relative group">
                 <button
                   class="btn-warning text-sm"
-                  disabled={actionLoading}
+                  disabled={actionLoading || dr.submitReview !== null}
                   onClick={() => handleStatusChange('已复查')}
                 >
                   提交复核
                 </button>
-              )}
+                <DisabledTooltip reason={dr.submitReview} />
+              </div>
               <div class="relative group">
                 <button
                   class="btn-secondary text-sm"
-                  disabled={actionLoading || !canAddUsage}
+                  disabled={actionLoading || dr.addUsage !== null}
                   onClick={() => setShowUsageModal(true)}
                 >
                   添加使用记录
                 </button>
-                {!canAddUsage && (
-                  <div class="absolute bottom-full left-0 mb-2 px-3 py-2 bg-slate-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10">
-                    已复查单不可添加使用记录
-                  </div>
-                )}
+                <DisabledTooltip reason={dr.addUsage} />
               </div>
             </>
           )}
-          {role === 'director' && (
+          {role === 'director' && dr && (
             <>
-              {canConfirmClose && (
+              <div class="relative group">
                 <button
                   class="btn-primary text-sm"
-                  disabled={actionLoading}
+                  disabled={actionLoading || dr.confirmClose !== null}
                   onClick={handleDirectorConfirm}
                 >
                   确认收口
                 </button>
-              )}
-              {canReturn && (
+                <DisabledTooltip reason={dr.confirmClose} />
+              </div>
+              <div class="relative group">
                 <button
                   class="btn-secondary text-sm"
-                  disabled={actionLoading}
+                  disabled={actionLoading || dr.returnForm !== null}
                   onClick={() => setShowReturnModal(true)}
                 >
                   退回补正
                 </button>
-              )}
-              {detail.status === '异常' && ROLE_TRANSITIONS.director?.['异常']?.includes('已复查') && (
+                <DisabledTooltip reason={dr.returnForm} />
+              </div>
+              <div class="relative group">
                 <button
                   class="btn-primary text-sm"
-                  disabled={actionLoading}
+                  disabled={actionLoading || dr.markReviewed !== null}
                   onClick={handleDirectorMarkReviewed}
                 >
                   标记已复查
                 </button>
-              )}
+                <DisabledTooltip reason={dr.markReviewed} />
+              </div>
             </>
           )}
         </div>
@@ -556,24 +536,6 @@ export function CalibrationDetail({ id }: { id: string }) {
     </div>
   );
 }
-
-const ROLE_TRANSITIONS: Record<string, Record<string, string[]>> = {
-  collector: {
-    '待确认': ['异常'],
-    '异常': [],
-    '已复查': [],
-  },
-  engineer: {
-    '待确认': ['异常', '已复查'],
-    '异常': ['已复查'],
-    '已复查': [],
-  },
-  director: {
-    '待确认': ['异常', '已复查'],
-    '异常': ['待确认', '已复查'],
-    '已复查': [],
-  },
-};
 
 function InfoItem({ label, value }: { label: string; value: string }) {
   return (

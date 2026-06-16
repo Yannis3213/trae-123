@@ -2,6 +2,10 @@ import { Hono } from 'hono';
 import { getDb } from '../database/db.js';
 import { authMiddleware } from '../middleware/auth.js';
 import type { AuthUser } from '../middleware/auth.js';
+import {
+  ACTION_TYPES,
+  getActionDisabledReason,
+} from '../utils/permissions.js';
 
 const exceptions = new Hono();
 
@@ -18,12 +22,9 @@ exceptions.post('/:id/exceptions', async (c) => {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
-  if (user.role === 'collector') {
-    return c.json({ error: '收样员不能添加异常原因' }, 403);
-  }
-
-  if (form.status === '已复查') {
-    return c.json({ error: '已复查的校准单不能添加异常原因' }, 400);
+  const permReason = getActionDisabledReason(user.role, form.status, form.alertLevel, ACTION_TYPES.ADD_EXCEPTION);
+  if (permReason) {
+    return c.json({ error: permReason }, 403);
   }
 
   const now = new Date().toISOString();
@@ -37,7 +38,7 @@ exceptions.post('/:id/exceptions', async (c) => {
 
     db.prepare(
       'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(formId, '添加异常原因', `添加异常原因[${category}]：${body.reason}`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+    ).run(formId, ACTION_TYPES.ADD_EXCEPTION, `添加异常原因[${category}]：${body.reason}`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
 
     db.prepare(
       'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'

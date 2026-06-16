@@ -2,6 +2,10 @@ import { Hono } from 'hono';
 import { getDb } from '../database/db.js';
 import { authMiddleware } from '../middleware/auth.js';
 import type { AuthUser } from '../middleware/auth.js';
+import {
+  ACTION_TYPES,
+  getActionDisabledReason,
+} from '../utils/permissions.js';
 
 const usageRecords = new Hono();
 
@@ -13,21 +17,14 @@ usageRecords.post('/:id/usage-records', async (c) => {
   const body = await c.req.json() as { usageDate: string; usagePerson: string; usageDescription: string };
   const user = c.get('user') as AuthUser;
 
-  if (user.role !== 'engineer') {
-    return c.json({ error: '只有检测工程师可以添加使用记录' }, 403);
-  }
-
   const form = db.prepare('SELECT * FROM calibration_forms WHERE id = ?').get(formId) as any;
   if (!form) {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
-  if (form.status === '已复查') {
-    return c.json({ error: '已复查的校准单不能添加使用记录' }, 400);
-  }
-
-  if (form.status !== '待确认' && form.status !== '异常') {
-    return c.json({ error: '只能对待确认或异常状态的校准单添加使用记录' }, 400);
+  const permReason = getActionDisabledReason(user.role, form.status, form.alertLevel, ACTION_TYPES.ADD_USAGE);
+  if (permReason) {
+    return c.json({ error: permReason }, 403);
   }
 
   const now = new Date().toISOString();
@@ -40,7 +37,7 @@ usageRecords.post('/:id/usage-records', async (c) => {
 
     db.prepare(
       'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(formId, '添加使用记录', `${body.usagePerson} 于 ${body.usageDate} 使用设备：${body.usageDescription}`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+    ).run(formId, ACTION_TYPES.ADD_USAGE, `${body.usagePerson} 于 ${body.usageDate} 使用设备：${body.usageDescription}`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
 
     db.prepare(
       'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'

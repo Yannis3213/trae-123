@@ -2,6 +2,20 @@ export type CalibrationStatus = '待确认' | '异常' | '已复查';
 export type AlertLevel = '正常' | '缺材料' | '逾期' | '退回补正' | '状态冲突';
 export type UserRole = 'collector' | 'engineer' | 'director';
 
+export interface DisabledReasons {
+  supplement: string | null;
+  resubmit: string | null;
+  modify: string | null;
+  process: string | null;
+  addUsage: string | null;
+  addException: string | null;
+  markException: string | null;
+  submitReview: string | null;
+  confirmClose: string | null;
+  returnForm: string | null;
+  markReviewed: string | null;
+}
+
 export interface User {
   id: number;
   username: string;
@@ -29,6 +43,8 @@ export interface CalibrationForm {
   latestExceptionReason?: string | null;
   latestReassignContent?: string | null;
   latestReassignAt?: string | null;
+  actionHint?: string | null;
+  disabledReasons?: DisabledReasons;
 }
 
 export interface Attachment {
@@ -102,6 +118,9 @@ export interface QueueItem {
   latestExceptionReason: string | null;
   latestAuditNote: string | null;
   latestReassignContent: string | null;
+  latestReassignAt: string | null;
+  actionHint: string | null;
+  disabledReasons: DisabledReasons;
 }
 
 export interface BatchExceptionResult {
