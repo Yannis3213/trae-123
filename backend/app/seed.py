@@ -238,6 +238,13 @@ def seed_demo_data():
             "has_discrepancy": 1,
             "discrepancy_fields": json.dumps([
                 {
+                    "field_name": "reader_name",
+                    "field_label": "读者姓名",
+                    "online_value": "陈小明",
+                    "import_value": "钱慧敏",
+                    "data_source": "registrations"
+                },
+                {
                     "field_name": "reader_phone",
                     "field_label": "联系电话",
                     "online_value": "13800138001",
@@ -397,18 +404,34 @@ def seed_demo_data():
     database.execute(
         """INSERT INTO audit_notes (form_id, note_type, content, operator_id, operator_name)
            VALUES (?, ?, ?, ?, ?)""",
-        (form_ids[3], "correction", "系统检测到3处数据差异，请核实补正: 联系电话: 导入值='13900139005', 线上值='13800138001' (来源: registrations); 活动名称: 导入值='春季读书分享会', 线上值='2024年春季读书分享会' (来源: events); 活动日期: 导入值='2024-03-16', 线上值='2024-03-15 14:00' (来源: events)", user_ids[ROLE_REGISTRAR], "张登记"),
+        (form_ids[3], "correction", "系统检测到4处数据差异，请核实补正: 读者姓名: 导入值='钱慧敏', 线上值='陈小明' (来源: registrations); 联系电话: 导入值='13900139005', 线上值='13800138001' (来源: registrations); 活动名称: 导入值='春季读书分享会', 线上值='2024年春季读书分享会' (来源: events); 活动日期: 导入值='2024-03-16', 线上值='2024-03-15 14:00' (来源: events)", user_ids[ROLE_REGISTRAR], "张登记"),
     )
     database.execute(
         """INSERT INTO audit_notes (form_id, note_type, content, operator_id, operator_name)
            VALUES (?, ?, ?, ?, ?)""",
-        (form_ids[3], "review", "该证号 RD20240001 在系统中已存在报名记录，读者姓名为陈小明，请确认是否为同一人", user_ids[ROLE_SUPERVISOR], "李主管"),
+        (form_ids[3], "review", "该证号 RD20240001 在系统中已存在报名记录，读者姓名为陈小明，导入数据显示为钱慧敏，存在明显不一致，请联系读者确认身份并补正全部4处差异", user_ids[ROLE_SUPERVISOR], "李主管"),
     )
 
     database.execute(
         """INSERT INTO exception_reasons (form_id, reason_type, description, detail, resolved)
            VALUES (?, ?, ?, ?, ?)""",
-        (form_ids[3], "status_conflict", "导入数据与线上记录存在差异", "联系电话: 导入值='13900139005', 线上值='13800138001' (来源: registrations); 活动名称: 导入值='春季读书分享会', 线上值='2024年春季读书分享会' (来源: events); 活动日期: 导入值='2024-03-16', 线上值='2024-03-15 14:00' (来源: events)", 0),
+        (form_ids[3], "status_conflict", "导入数据与线上记录存在4处差异", "读者姓名: 导入值='钱慧敏', 线上值='陈小明' (来源: registrations); 联系电话: 导入值='13900139005', 线上值='13800138001' (来源: registrations); 活动名称: 导入值='春季读书分享会', 线上值='2024年春季读书分享会' (来源: events); 活动日期: 导入值='2024-03-16', 线上值='2024-03-15 14:00' (来源: events)", 0),
+    )
+
+    database.execute(
+        """INSERT INTO processing_records (form_id, action, operator_id, operator_name, remark, from_status, to_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (form_ids[3], "import", user_ids[ROLE_REGISTRAR], "张登记", "批量导入创建活动单，系统检测到4处数据差异", None, "correction_needed"),
+    )
+    database.execute(
+        """INSERT INTO processing_records (form_id, action, operator_id, operator_name, remark, from_status, to_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (form_ids[3], "auto_check", None, "系统", "自动比对线上报名记录与导入数据", None, None),
+    )
+    database.execute(
+        """INSERT INTO processing_records (form_id, action, operator_id, operator_name, remark, from_status, to_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (form_ids[3], "assign", user_ids[ROLE_SUPERVISOR], "李主管", "分配给登记员进行补正", "correction_needed", "correction_needed"),
     )
 
     database.execute(
@@ -437,11 +460,12 @@ def seed_demo_data():
     print("  1. 草稿状态 - 登记中 (王小朋 绘本阅读工作坊)")
     print("  2. 待审核 - 登记完成待主管审核 (陈小明 春季读书分享会)")
     print("  3. 已归档 - 完整流程走完 (赵大海 数字资源培训)")
-    print("  4. 待补正 - 批量导入有差异 (钱慧敏 春季读书分享会-导入, 3处差异: 电话/活动名/日期)")
+    print("  4. 待补正 - 批量导入有差异 (钱慧敏 春季读书分享会-导入, 4处差异: 姓名/电话/活动名/日期)")
     print("\n差异演示说明:")
     print("  - 钱慧敏的活动单关联了 RD20240001 证号")
     print("  - 线上报名记录显示该证号属于陈小明")
-    print("  - 导入数据与线上记录存在3处差异:")
+    print("  - 导入数据与线上记录存在4处差异:")
+    print("    * 读者姓名: 钱慧敏 vs 陈小明 (来源: registrations)")
     print("    * 联系电话: 13900139005 vs 13800138001 (来源: registrations)")
     print("    * 活动名称: 春季读书分享会 vs 2024年春季读书分享会 (来源: events)")
     print("    * 活动日期: 2024-03-16 vs 2024-03-15 14:00 (来源: events)")

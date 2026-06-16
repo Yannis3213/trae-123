@@ -35,6 +35,7 @@ const CheckinPanel = forwardRef<CheckinPanelRef, Props>(({ user, onCheckinComple
   const [success, setSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [selectedRegId, setSelectedRegId] = useState('');
+  const [expandedFormId, setExpandedFormId] = useState<number | null>(null);
 
   const canCheckin = user.role === 'registrar';
 
@@ -163,17 +164,78 @@ const CheckinPanel = forwardRef<CheckinPanelRef, Props>(({ user, onCheckinComple
                           {checkin.activity_form.has_discrepancy && (
                             <span className="tag tag-danger">有差异</span>
                           )}
+                          <button
+                            style={{
+                              background: 'none',
+                              border: '1px solid #d1d5db',
+                              borderRadius: '4px',
+                              padding: '2px 6px',
+                              fontSize: '10px',
+                              cursor: 'pointer',
+                              marginLeft: 'auto'
+                            }}
+                            onClick={() => setExpandedFormId(expandedFormId === checkin.activity_form!.id ? null : checkin.activity_form!.id)}
+                          >
+                            {expandedFormId === checkin.activity_form!.id ? '收起 ▲' : '详情 ▼'}
+                          </button>
                         </div>
                         <div style={{ fontSize: '11px', color: '#9ca3af', marginTop: '4px', fontFamily: 'monospace' }}>
                           {checkin.activity_form.form_no}
                         </div>
-                        {checkin.activity_form.discrepancies && checkin.activity_form.discrepancies.length > 0 && (
-                          <div style={{ marginTop: '6px', padding: '6px 8px', background: '#fef2f2', borderRadius: '4px', fontSize: '11px' }}>
-                            {checkin.activity_form.discrepancies.map((d, idx) => (
-                              <div key={idx} style={{ color: '#dc2626', lineHeight: '1.5' }}>
-                                • {d.field_label || d.field_name}: <span style={{ color: '#059669' }}>线上={d.online_value}</span> vs <span style={{ color: '#dc2626' }}>导入={d.import_value}</span>
+
+                        {expandedFormId === checkin.activity_form!.id && (
+                          <div style={{ marginTop: '8px', padding: '12px', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
+                            {checkin.activity_form.discrepancies && checkin.activity_form.discrepancies.length > 0 && (
+                              <div style={{ marginBottom: '12px' }}>
+                                <h4 style={{ fontSize: '12px', fontWeight: 600, marginBottom: '8px', color: '#dc2626' }}>
+                                  ⚠️ 数据差异 ({checkin.activity_form.discrepancies.length}处)
+                                </h4>
+                                {checkin.activity_form.discrepancies.map((d, idx) => (
+                                  <div key={idx} style={{ fontSize: '11px', color: '#374151', lineHeight: '1.6', marginBottom: '4px' }}>
+                                    • <strong>{d.field_label || d.field_name}</strong>
+                                    <span style={{ fontSize: '10px', color: '#6b7280', marginLeft: '4px' }}>
+                                      ({d.data_source === 'events' ? 'events表' : d.data_source === 'registrations' ? 'registrations表' : d.data_source})
+                                    </span>
+                                    <div style={{ marginLeft: '16px', marginTop: '2px' }}>
+                                      线上: <span style={{ color: '#059669', fontFamily: 'monospace' }}>{d.online_value}</span>
+                                      {' | '}
+                                      导入: <span style={{ color: '#dc2626', fontFamily: 'monospace' }}>{d.import_value}</span>
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
-                            ))}
+                            )}
+
+                            {checkin.activity_form.exception_reasons && checkin.activity_form.exception_reasons.length > 0 && (
+                              <div style={{ marginBottom: '12px' }}>
+                                <h4 style={{ fontSize: '12px', fontWeight: 600, marginBottom: '8px', color: '#ea580c' }}>
+                                  ❗ 异常原因 ({checkin.activity_form.exception_reasons.length}条)
+                                </h4>
+                                {checkin.activity_form.exception_reasons.map((e, idx) => (
+                                  <div key={idx} style={{ fontSize: '11px', lineHeight: '1.6', marginBottom: '6px' }}>
+                                    <span className={`tag ${e.resolved ? 'tag-success' : 'tag-danger'}`} style={{ marginRight: '6px' }}>
+                                      {e.resolved ? '已解决' : '未解决'}
+                                    </span>
+                                    <strong>{e.description}</strong>
+                                    {e.detail && <div style={{ color: '#6b7280', marginLeft: '24px', marginTop: '2px' }}>{e.detail}</div>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {checkin.activity_form.processing_records && checkin.activity_form.processing_records.length > 0 && (
+                              <div>
+                                <h4 style={{ fontSize: '12px', fontWeight: 600, marginBottom: '8px', color: '#0369a1' }}>
+                                  📋 处理记录 (最近{checkin.activity_form.processing_records.length}条)
+                                </h4>
+                                {checkin.activity_form.processing_records.map((r, idx) => (
+                                  <div key={idx} style={{ fontSize: '11px', lineHeight: '1.6', marginBottom: '4px', color: '#374151' }}>
+                                    • [{r.created_at.substring(5, 16)}] <strong>{r.operator_name}</strong>: {r.action}
+                                    {r.remark && <span style={{ color: '#6b7280' }}> - {r.remark}</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

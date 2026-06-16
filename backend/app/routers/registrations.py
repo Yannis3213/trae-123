@@ -12,6 +12,7 @@ from ..auth import (
     ROLE_SUPERVISOR,
     ROLE_REVIEWER,
 )
+from ..summary import get_form_summary_by_registration
 from ..schemas import RegistrationCreate, RegistrationResponse
 
 router = APIRouter()
@@ -37,21 +38,8 @@ async def list_registrations(
 
     if include_form:
         for reg in registrations:
-            form = database.query_one(
-                "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at, discrepancy_fields FROM reader_activity_forms WHERE registration_id = ?",
-                (reg["id"],),
-            )
-            if form:
-                form_dict = dict(form)
-                form_dict["has_discrepancy"] = bool(form_dict["has_discrepancy"])
-                if form_dict.get("discrepancy_fields"):
-                    try:
-                        form_dict["discrepancies"] = json.loads(form_dict["discrepancy_fields"])
-                    except (json.JSONDecodeError, TypeError):
-                        form_dict["discrepancies"] = []
-                reg["activity_form"] = form_dict
-            else:
-                reg["activity_form"] = None
+            summary = get_form_summary_by_registration(reg["id"], current_user.get("role"))
+            reg["activity_form"] = summary
 
     return registrations
 
@@ -70,21 +58,8 @@ async def get_registration(
         raise HTTPException(status_code=404, detail="报名记录不存在")
 
     if include_form:
-        form = database.query_one(
-            "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at, discrepancy_fields FROM reader_activity_forms WHERE registration_id = ?",
-            (reg_id,),
-        )
-        if form:
-            form_dict = dict(form)
-            form_dict["has_discrepancy"] = bool(form_dict["has_discrepancy"])
-            if form_dict.get("discrepancy_fields"):
-                try:
-                    form_dict["discrepancies"] = json.loads(form_dict["discrepancy_fields"])
-                except (json.JSONDecodeError, TypeError):
-                    form_dict["discrepancies"] = []
-            reg["activity_form"] = form_dict
-        else:
-            reg["activity_form"] = None
+        summary = get_form_summary_by_registration(reg_id, current_user.get("role"))
+        reg["activity_form"] = summary
 
     return reg
 
@@ -123,15 +98,9 @@ async def create_registration(
 
     new_reg = database.query_one("SELECT * FROM registrations WHERE id = ?", (reg_id,))
     if form_id:
-        form = database.query_one(
-            "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline FROM reader_activity_forms WHERE id = ?",
-            (form_id,),
-        )
-        if form:
-            new_reg["activity_form"] = {
-                **dict(form),
-                "has_discrepancy": bool(form["has_discrepancy"]),
-            }
+        from ..summary import get_form_summary
+        summary = get_form_summary(form_id, current_user.get("role"))
+        new_reg["activity_form"] = summary
     return new_reg
 
 
@@ -154,11 +123,9 @@ async def queue_registration(
 
     result = {"message": "已加入队列", "status": "queued"}
     if form_id:
-        form = database.query_one(
-            "SELECT id, form_no, form_status FROM reader_activity_forms WHERE id = ?",
-            (form_id,),
-        )
-        result["activity_form"] = dict(form) if form else None
+        from ..summary import get_form_summary
+        summary = get_form_summary(form_id, current_user.get("role"))
+        result["activity_form"] = summary
 
     return result
 

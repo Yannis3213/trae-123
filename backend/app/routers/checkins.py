@@ -9,7 +9,9 @@ from ..auth import (
     require_role,
     ROLE_REGISTRAR,
     ROLE_SUPERVISOR,
+    ROLE_REVIEWER,
 )
+from ..summary import get_form_summary_by_registration
 from ..schemas import CheckinCreate
 
 router = APIRouter()
@@ -43,21 +45,10 @@ async def list_checkins(
     if include_form:
         for c in checkins:
             if c.get("reg_id"):
-                form = database.query_one(
-                    "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at, discrepancy_fields FROM reader_activity_forms WHERE registration_id = ?",
-                    (c["reg_id"],),
-                )
-                if form:
-                    form_dict = dict(form)
-                    form_dict["has_discrepancy"] = bool(form_dict["has_discrepancy"])
-                    if form_dict.get("discrepancy_fields"):
-                        try:
-                            form_dict["discrepancies"] = json.loads(form_dict["discrepancy_fields"])
-                        except (json.JSONDecodeError, TypeError):
-                            form_dict["discrepancies"] = []
-                    c["activity_form"] = form_dict
-                else:
-                    c["activity_form"] = None
+                summary = get_form_summary_by_registration(c["reg_id"], current_user.get("role"))
+                c["activity_form"] = summary
+            else:
+                c["activity_form"] = None
 
     return checkins
 
@@ -97,15 +88,17 @@ async def create_checkin(
         (checkin.registration_id,),
     )
 
-    form_info = _sync_form_after_checkin(reg["id"], current_user)
+    form_id = _sync_form_after_checkin(reg["id"], current_user)
 
     result = {
         "id": checkin_id,
         "message": "签到成功",
         "registration_status": "checked_in",
     }
-    if form_info:
-        result["activity_form"] = form_info
+    if form_id:
+        from ..summary import get_form_summary
+        summary = get_form_summary(form_id, current_user.get("role"))
+        result["activity_form"] = summary
 
     return result
 
@@ -147,13 +140,7 @@ def _sync_form_after_checkin(registration_id: int, current_user):
             operator_name=operator_name,
         )
 
-        return {
-            "id": form["id"],
-            "form_no": form["form_no"],
-            "form_status": form["form_status"],
-            "has_discrepancy": bool(form["has_discrepancy"]),
-            "updated_at": form["updated_at"],
-        }
+        return form["id"]
     else:
         reg = database.query_one(
             "SELECT * FROM registrations WHERE id = ?",
@@ -175,14 +162,6 @@ def _sync_form_after_checkin(registration_id: int, current_user):
                     from_status=None,
                     to_status="draft",
                 )
-                form = database.query_one(
-                    "SELECT id, form_no, form_status, has_discrepancy FROM reader_activity_forms WHERE id = ?",
-                    (form_id,),
-                )
-                if form:
-                    return {
-                        **dict(form),
-                        "has_discrepancy": bool(form["has_discrepancy"]),
-                    }
+                return form_id
 
     return None

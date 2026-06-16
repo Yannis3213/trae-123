@@ -112,8 +112,45 @@ export interface DiscrepancyDetail {
   data_source?: string;
 }
 
+export interface ExceptionReason {
+  id: number;
+  form_id: number;
+  reason_type: string;
+  description: string;
+  detail?: string;
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface ProcessingRecord {
+  id: number;
+  form_id: number;
+  action: string;
+  operator_id?: number;
+  operator_name: string;
+  remark?: string;
+  from_status?: string;
+  to_status?: string;
+  created_at: string;
+}
+
+export interface AuditNote {
+  id: number;
+  form_id: number;
+  note_type: string;
+  content: string;
+  operator_id?: number;
+  operator_name: string;
+  created_at: string;
+}
+
 export interface ActivityFormWithDiscrepancies extends ActivityForm {
   discrepancies?: DiscrepancyDetail[];
+  exception_reasons?: ExceptionReason[];
+  processing_records?: ProcessingRecord[];
+  audit_notes?: AuditNote[];
+  source?: string;
+  deadline?: string;
 }
 
 export interface FormDetail extends ActivityForm {
