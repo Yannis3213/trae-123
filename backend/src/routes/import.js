@@ -8,6 +8,7 @@ const router = new Router();
 router.post('/requisitions', async (ctx) => {
   const userId = ctx.state.userId;
   const userRole = ctx.state.userRole;
+  const db = ctx.state.db;
 
   if (!userId || userRole !== 'teacher') {
     ctx.status = 403;
@@ -22,7 +23,7 @@ router.post('/requisitions', async (ctx) => {
     return;
   }
 
-  const user = await ctx.state.db.queryOne(
+  const user = await db.queryOne(
     'SELECT name, campus FROM users WHERE id = ?',
     [userId]
   );
@@ -52,11 +53,19 @@ router.post('/requisitions', async (ctx) => {
     String(dateNow.getMonth() + 1).padStart(2, '0') +
     String(Math.floor(Math.random() * 1000)).padStart(3, '0');
 
-  const batchResult = await ctx.state.db.execute(`
+  const batchResult = await db.execute(`
     INSERT INTO import_batches (batch_no, filename, total_count, imported_by, remark)
     VALUES (?, ?, ?, ?, ?)
   `, [batchNo, file.originalFilename || file.name, rows.length, userId, '导入处理中']);
   const batchId = batchResult.lastInsertRowid;
+
+  if (file.filepath || file.path) {
+    await db.execute(`
+      INSERT INTO attachments (requisition_id, type, filename, original_name, file_path, file_size, uploaded_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [null, 'import', batchNo + '.xlsx', file.originalFilename || file.name,
+      file.filepath || file.path, file.size || 0, userId]);
+  }
 
   let successCount = 0;
   let failCount = 0;
@@ -99,13 +108,13 @@ router.post('/requisitions', async (ctx) => {
 
         let textbook = null;
         if (isbn) {
-          textbook = await ctx.state.db.queryOne(
+          textbook = await db.queryOne(
             'SELECT * FROM textbooks WHERE isbn = ?',
             [isbn]
           );
         }
         if (!textbook && textbookName) {
-          textbook = await ctx.state.db.queryOne(
+          textbook = await db.queryOne(
             'SELECT * FROM textbooks WHERE name = ?',
             [textbookName]
           );
@@ -131,6 +140,27 @@ router.post('/requisitions', async (ctx) => {
               system_value: textbook.isbn
             });
           }
+          if (textbook.grade && textbook.grade !== grade && grade) {
+            diffFields.push({
+              field: 'grade',
+              label: '年级',
+              import_value: grade,
+              system_value: textbook.grade
+            });
+          }
+          if (textbook.subject && textbook.subject !== subject && subject) {
+            diffFields.push({
+              field: 'subject',
+              label: '科目',
+              import_value: subject,
+              system_value: textbook.subject
+            });
+          }
+        }
+
+        let failReason = null;
+        if (textbook && textbook.stock < quantity) {
+          failReason = '库存不足，当前库存' + textbook.stock + '本，申请' + quantity + '本';
         }
 
         items.push({
@@ -141,7 +171,8 @@ router.post('/requisitions', async (ctx) => {
           grade: grade,
           quantity: quantity,
           import_data: importData,
-          diff_fields: diffFields.length > 0 ? JSON.stringify(diffFields) : null
+          diff_fields: diffFields.length > 0 ? JSON.stringify(diffFields) : null,
+          fail_reason: failReason
         });
       }
 
@@ -151,55 +182,74 @@ router.post('/requisitions', async (ctx) => {
         continue;
       }
 
-      const reqResult = await ctx.state.db.execute(`
+      const hasDiff = items.some(i => i.diff_fields);
+      const hasFailure = items.some(i => i.fail_reason);
+      const diffSummary = items.filter(i => i.diff_fields).map(i => ({
+        item: i.textbook_name,
+        diffs: i.diff_fields ? JSON.parse(i.diff_fields) : []
+      }));
+
+      let reqAuditRemark = null;
+      if (hasDiff) {
+        reqAuditRemark = '导入数据与系统数据存在差异';
+      }
+      if (hasFailure) {
+        reqAuditRemark = (reqAuditRemark ? reqAuditRemark + '；' : '') + '部分教材库存不足';
+      }
+
+      const reqResult = await db.execute(`
         INSERT INTO requisitions (
           requisition_no, title, campus, grade, class_name, student_count,
           status, source, batch_no, submitter_id, submitter_name,
-          submit_time, total_quantity, import_source_data, remark
-        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'import', ?, ?, ?, ?, ?, ?, ?)
+          submit_time, total_quantity, import_source_data, remark,
+          diff_fields, audit_remark
+        ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'import', ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         reqNo, title, user.campus, grade, className, studentCount,
         batchNo, userId, user.name,
-        new Date().toISOString(), totalQty, importSource, '批量导入'
+        new Date().toISOString(), totalQty, importSource, '批量导入',
+        hasDiff ? JSON.stringify(diffSummary) : null,
+        reqAuditRemark
       ]);
 
       const reqId = reqResult.lastInsertRowid;
 
       for (const item of items) {
-        await ctx.state.db.execute(`
+        await db.execute(`
           INSERT INTO requisition_items (
             requisition_id, textbook_id, textbook_name, isbn, subject, grade,
-            quantity, status, import_data, diff_fields
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+            quantity, status, import_data, diff_fields, fail_reason
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
         `, [
           reqId, item.textbook_id, item.textbook_name,
           item.isbn, item.subject, item.grade,
-          item.quantity, item.import_data, item.diff_fields
+          item.quantity, item.import_data, item.diff_fields, item.fail_reason
         ]);
       }
 
-      await ctx.state.db.execute(`
+      const traceId = await db.execute(`
         INSERT INTO process_traces (
           requisition_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, comment
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `, [reqId, 'import', null, 'pending', userId, user.name, 'teacher', '批量导入生成领用单']);
+          operator_id, operator_name, operator_role, comment,
+          audit_remark
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [reqId, 'import', null, 'pending', userId, user.name, 'teacher', '批量导入生成领用单', reqAuditRemark]);
 
-      const hasDiff = items.some(i => i.diff_fields);
       if (hasDiff) {
-        await ctx.state.db.execute(`
-          INSERT INTO audit_notes (requisition_id, type, content, operator_id, operator_name)
-          VALUES (?, 'import_diff', ?, ?, ?)
-        `, [reqId, '导入数据与系统数据存在差异，请核对', userId, user.name]);
+        await db.execute(`
+          INSERT INTO audit_notes (requisition_id, trace_id, type, content, operator_id, operator_name)
+          VALUES (?, ?, 'import_diff', ?, ?, ?)
+        `, [reqId, traceId.lastInsertRowid, '导入数据与系统数据存在差异，请核对', userId, user.name]);
+      }
 
-        const diffSummary = items.filter(i => i.diff_fields).map(i => ({
-          item: i.textbook_name,
-          diffs: i.diff_fields ? JSON.parse(i.diff_fields) : []
-        }));
-
-        await ctx.state.db.execute(`
-          UPDATE requisitions SET diff_fields = ?, audit_remark = '导入数据存在差异' WHERE id = ?
-        `, [JSON.stringify(diffSummary), reqId]);
+      if (hasFailure) {
+        const failItems = items.filter(i => i.fail_reason);
+        await db.execute(`
+          INSERT INTO audit_notes (requisition_id, trace_id, type, content, operator_id, operator_name)
+          VALUES (?, ?, 'stock_shortage', ?, ?, ?)
+        `, [reqId, traceId.lastInsertRowid,
+          '库存不足: ' + failItems.map(i => i.textbook_name + '(' + i.fail_reason + ')').join('; '),
+          userId, user.name]);
       }
 
       successCount++;
@@ -210,7 +260,7 @@ router.post('/requisitions', async (ctx) => {
     }
   }
 
-  await ctx.state.db.execute(`
+  await db.execute(`
     UPDATE import_batches SET
       success_count = ?, fail_count = ?, remark = ?
     WHERE id = ?

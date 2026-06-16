@@ -189,7 +189,8 @@ router.post('/', async (ctx) => {
 
   const {
     title, campus, grade, class_name, student_count,
-    handler_id, due_date, items, remark, evidence, source = 'manual', batch_no = null
+    handler_id, due_date, items, remark, evidence, source = 'manual', batch_no = null,
+    attachments, diff_fields, audit_remark
   } = ctx.request.body;
 
   if (!items || items.length === 0) {
@@ -207,19 +208,42 @@ router.post('/', async (ctx) => {
 
   const totalQuantity = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
 
+  let reqDiffFields = diff_fields || null;
+  let reqAuditRemark = audit_remark || null;
+  const itemDiffSummaries = [];
+
+  for (const item of items) {
+    if (item.diff_fields && item.diff_fields.length > 0) {
+      itemDiffSummaries.push({
+        item: item.textbook_name || '',
+        diffs: item.diff_fields
+      });
+      if (!reqDiffFields) {
+        reqDiffFields = [];
+      }
+    }
+  }
+
+  if (itemDiffSummaries.length > 0) {
+    reqDiffFields = JSON.stringify(itemDiffSummaries);
+    if (!reqAuditRemark) {
+      reqAuditRemark = '教材信息与系统数据存在差异';
+    }
+  }
+
   const result = await db.execute(`
     INSERT INTO requisitions (
       requisition_no, title, campus, grade, class_name, student_count,
       status, source, batch_no, submitter_id, submitter_name,
       handler_id, handler_name, submit_time, due_date,
-      total_quantity, evidence, remark
-    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      total_quantity, evidence, remark, diff_fields, audit_remark
+    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     reqNo, title, campus, grade, class_name, student_count || 0,
     source, batch_no, userId, user.name,
     handler_id, handler ? handler.name : null,
     new Date().toISOString(), due_date,
-    totalQuantity, evidence, remark
+    totalQuantity, evidence || null, remark || null, reqDiffFields, reqAuditRemark
   ]);
 
   const requisitionId = result.lastInsertRowid;
@@ -229,11 +253,28 @@ router.post('/', async (ctx) => {
       ? await db.queryOne('SELECT * FROM textbooks WHERE id = ?', [item.textbook_id])
       : null;
 
+    let itemDiff = null;
+    if (item.diff_fields && item.diff_fields.length > 0) {
+      itemDiff = JSON.stringify(item.diff_fields);
+    } else if (textbook && item.textbook_name && textbook.name !== item.textbook_name) {
+      itemDiff = JSON.stringify([{
+        field: 'textbook_name',
+        label: '教材名称',
+        import_value: item.textbook_name,
+        system_value: textbook.name
+      }]);
+    }
+
+    let itemFailReason = item.fail_reason || null;
+    if (textbook && textbook.stock < (item.quantity || 0)) {
+      itemFailReason = '库存不足，当前库存' + textbook.stock + '本，申请' + item.quantity + '本';
+    }
+
     await db.execute(`
       INSERT INTO requisition_items (
         requisition_id, textbook_id, textbook_name, isbn, subject, grade,
-        quantity, status, remark, import_data
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+        quantity, status, remark, import_data, diff_fields, fail_reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
     `, [
       requisitionId,
       item.textbook_id || null,
@@ -243,15 +284,36 @@ router.post('/', async (ctx) => {
       item.grade || grade,
       item.quantity || 0,
       item.remark || '',
-      item.import_data ? JSON.stringify(item.import_data) : null
+      item.import_data ? JSON.stringify(item.import_data) : null,
+      itemDiff,
+      itemFailReason
     ]);
   }
 
-  await addProcessTrace(
+  if (attachments && Array.isArray(attachments)) {
+    for (const att of attachments) {
+      await db.execute(`
+        INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
+        VALUES (?, ?, ?, ?, ?)
+      `, [requisitionId, att.type || 'evidence', att.filename || att.name || '', att.original_name || att.name || '', userId]);
+    }
+  }
+
+  const traceId = await addProcessTrace(
     db, requisitionId, 'submit', null, 'pending',
     userId, user.name, 'teacher',
-    { comment: '教务老师提交领用申请' }
+    { comment: '教务老师提交领用申请', audit_remark: reqAuditRemark }
   );
+
+  if (itemDiffSummaries.length > 0) {
+    await addAuditNote(db, requisitionId, traceId, 'diff',
+      '教材信息与系统数据存在差异: ' + itemDiffSummaries.map(s => s.item).join(', '),
+      userId, user.name);
+  }
+
+  if (reqAuditRemark && itemDiffSummaries.length === 0) {
+    await addAuditNote(db, requisitionId, traceId, 'submit_note', reqAuditRemark, userId, user.name);
+  }
 
   ctx.body = {
     success: true,

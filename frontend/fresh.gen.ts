@@ -7,13 +7,15 @@ import * as $1 from "./routes/_app.tsx";
 import * as $2 from "./routes/index.tsx";
 import * as $3 from "./routes/requisitions/index.tsx";
 import * as $4 from "./routes/requisitions/[id].tsx";
-import * as $5 from "./routes/import/index.tsx";
-import * as $6 from "./routes/textbooks/index.tsx";
+import * as $5 from "./routes/requisitions/new.tsx";
+import * as $6 from "./routes/import/index.tsx";
+import * as $7 from "./routes/textbooks/index.tsx";
 import * as $$0 from "./islands/RequisitionList.tsx";
 import * as $$1 from "./islands/RequisitionDetail.tsx";
 import * as $$2 from "./islands/LoginForm.tsx";
 import * as $$3 from "./islands/ImportForm.tsx";
 import * as $$4 from "./islands/TextbookList.tsx";
+import * as $$5 from "./islands/RequisitionForm.tsx";
 
 const manifest = {
   routes: {
@@ -22,8 +24,9 @@ const manifest = {
     "./routes/index.tsx": $2,
     "./routes/requisitions/index.tsx": $3,
     "./routes/requisitions/[id].tsx": $4,
-    "./routes/import/index.tsx": $5,
-    "./routes/textbooks/index.tsx": $6,
+    "./routes/requisitions/new.tsx": $5,
+    "./routes/import/index.tsx": $6,
+    "./routes/textbooks/index.tsx": $7,
   },
   islands: {
     "./islands/RequisitionList.tsx": $$0,
@@ -31,6 +34,7 @@ const manifest = {
     "./islands/LoginForm.tsx": $$2,
     "./islands/ImportForm.tsx": $$3,
     "./islands/TextbookList.tsx": $$4,
+    "./islands/RequisitionForm.tsx": $$5,
   },
   baseUrl: import.meta.url,
 };

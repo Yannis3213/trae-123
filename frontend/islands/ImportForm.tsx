@@ -1,5 +1,5 @@
 import { useState, useEffect } from "preact/hooks";
-import { apiCall, getUser, clearUser, ROLE_MAP } from "../utils/api.ts";
+import { apiCall, API_BASE, getUser, clearUser, ROLE_MAP } from "../utils/api.ts";
 
 export default function ImportForm() {
   const [user, setUser] = useState<any>(null);
@@ -79,7 +79,7 @@ export default function ImportForm() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const response = await fetch(`${import.meta.env.VITE_API_BASE || "http://localhost:8009/api"}/import/requisitions`, {
+      const response = await fetch(`${API_BASE}/import/requisitions`, {
         method: "POST",
         headers: {
           "x-user-id": String(user.id),

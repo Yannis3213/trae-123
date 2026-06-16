@@ -207,93 +207,129 @@ const initDb = async () => {
   if (reqCount === 0) {
     const now = new Date().toISOString();
     const dueDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const overdueDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
 
     const insertReq = (
       requisition_no, title, campus, grade, class_name, student_count,
       status, source, batch_no, submitter_id, submitter_name,
       handler_id, handler_name, submit_time, handle_time, confirm_time, due_date,
-      total_quantity, received_quantity, abnormal_quantity, remark
+      total_quantity, received_quantity, abnormal_quantity, remark,
+      correction_reason, return_opinion, audit_remark, evidence
     ) => {
       const result = db.execute(`
         INSERT INTO requisitions (
           requisition_no, title, campus, grade, class_name, student_count,
           status, source, batch_no, submitter_id, submitter_name,
           handler_id, handler_name, submit_time, handle_time, confirm_time, due_date,
-          total_quantity, received_quantity, abnormal_quantity, remark
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          total_quantity, received_quantity, abnormal_quantity, remark,
+          correction_reason, return_opinion, audit_remark, evidence
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         requisition_no, title, campus, grade, class_name, student_count,
         status, source, batch_no, submitter_id, submitter_name,
         handler_id, handler_name, submit_time, handle_time, confirm_time, due_date,
-        total_quantity, received_quantity, abnormal_quantity, remark
+        total_quantity, received_quantity, abnormal_quantity, remark,
+        correction_reason, return_opinion, audit_remark, evidence
       ]);
       return result.lastInsertRowid;
     };
 
     const insertItem = (
       requisition_id, textbook_id, textbook_name, isbn, subject, grade,
-      quantity, received_quantity, abnormal_quantity, status, remark
+      quantity, received_quantity, abnormal_quantity, status, remark,
+      fail_reason, diff_fields, import_data
     ) => {
       const result = db.execute(`
         INSERT INTO requisition_items (
           requisition_id, textbook_id, textbook_name, isbn, subject, grade,
-          quantity, received_quantity, abnormal_quantity, status, remark
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          quantity, received_quantity, abnormal_quantity, status, remark,
+          fail_reason, diff_fields, import_data
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         requisition_id, textbook_id, textbook_name, isbn, subject, grade,
-        quantity, received_quantity, abnormal_quantity, status, remark
+        quantity, received_quantity, abnormal_quantity, status, remark,
+        fail_reason || null, diff_fields || null, import_data || null
       ]);
       return result.lastInsertRowid;
     };
 
     const insertTrace = (
       requisition_id, action, from_status, to_status,
-      operator_id, operator_name, operator_role, comment
+      operator_id, operator_name, operator_role, comment,
+      correction_reason, return_opinion, audit_remark
     ) => {
       db.execute(`
         INSERT INTO process_traces (
           requisition_id, action, from_status, to_status,
-          operator_id, operator_name, operator_role, comment
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          operator_id, operator_name, operator_role, comment,
+          correction_reason, return_opinion, audit_remark
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         requisition_id, action, from_status, to_status,
-        operator_id, operator_name, operator_role, comment
+        operator_id, operator_name, operator_role, comment,
+        correction_reason || null, return_opinion || null, audit_remark || null
       ]);
     };
 
+    const insertAuditNote = (requisition_id, type, content, operator_id, operator_name) => {
+      db.execute(`
+        INSERT INTO audit_notes (requisition_id, type, content, operator_id, operator_name)
+        VALUES (?, ?, ?, ?, ?)
+      `, [requisition_id, type, content, operator_id, operator_name]);
+    };
+
+    const insertAttachment = (requisition_id, type, filename, original_name, uploaded_by) => {
+      db.execute(`
+        INSERT INTO attachments (requisition_id, type, filename, original_name, uploaded_by)
+        VALUES (?, ?, ?, ?, ?)
+      `, [requisition_id, type, filename, original_name, uploaded_by]);
+    };
+
+    // REQ1: 手工登记 - 待签收（正常场景）
     const req1 = insertReq(
       'REQ2024001', '一年级1班秋季教材领用', '朝阳校区', '一年级', '1班', 45,
       'pending', 'manual', null, 1, '张老师',
       3, '王班主任', now, null, null, dueDate,
-      135, 0, 0, '开学季教材发放'
+      135, 0, 0, '开学季教材发放',
+      null, null, null, '领用申请表_一年级1班.pdf'
     );
-    insertItem(req1, 1, '小学语文一年级上册', '9787107123456', '语文', '一年级', 45, 0, 0, 'pending', '');
-    insertItem(req1, 2, '小学数学一年级上册', '9787107123457', '数学', '一年级', 45, 0, 0, 'pending', '');
-    insertItem(req1, 3, '小学英语一年级上册', '9787107123458', '英语', '一年级', 45, 0, 0, 'pending', '');
-    insertTrace(req1, 'submit', null, 'pending', 1, '张老师', 'teacher', '教务老师提交领用申请');
+    insertItem(req1, 1, '小学语文一年级上册', '9787107123456', '语文', '一年级', 45, 0, 0, 'pending', '', null, null, null);
+    insertItem(req1, 2, '小学数学一年级上册', '9787107123457', '数学', '一年级', 45, 0, 0, 'pending', '', null, null, null);
+    insertItem(req1, 3, '小学英语一年级上册', '9787107123458', '英语', '一年级', 45, 0, 0, 'pending', '', null, null, null);
+    insertTrace(req1, 'submit', null, 'pending', 1, '张老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertAttachment(req1, 'evidence', '领用申请表_一年级1班.pdf', '领用申请表_一年级1班.pdf', 1);
 
+    // REQ2: 批量导入 - 待签收（带差异字段）
     const req2 = insertReq(
       'REQ2024002', '二年级2班秋季教材领用', '朝阳校区', '二年级', '2班', 42,
       'pending', 'import', 'BATCH2024001', 1, '张老师',
       3, '王班主任', now, null, null, dueDate,
-      126, 0, 0, '批量导入'
+      126, 0, 0, '批量导入',
+      null, null, '导入数据与系统数据存在差异', null
     );
-    insertItem(req2, 4, '小学语文二年级上册', '9787107123459', '语文', '二年级', 42, 0, 0, 'pending', '');
-    insertItem(req2, 5, '小学数学二年级上册', '9787107123460', '数学', '二年级', 42, 0, 0, 'pending', '');
-    insertItem(req2, 6, '小学英语二年级上册', '9787107123461', '英语', '二年级', 42, 0, 0, 'pending', '');
-    insertTrace(req2, 'import', null, 'pending', 1, '张老师', 'teacher', '批量导入生成领用单');
+    const req2Item1 = insertItem(req2, 4, '小学语文二年级上册', '9787107123459', '语文', '二年级', 42, 0, 0, 'pending', '',
+      null, JSON.stringify([{ field: 'isbn', label: 'ISBN', import_value: '9787107123499', system_value: '9787107123459' }]),
+      JSON.stringify({ '年级': '二年级', '班级': '2班', '教材名称': '小学语文二年级上册', 'ISBN': '9787107123499', '数量': 42 })
+    );
+    insertItem(req2, 5, '小学数学二年级上册', '9787107123460', '数学', '二年级', 42, 0, 0, 'pending', '', null, null, null);
+    insertItem(req2, 6, '小学英语二年级上册', '9787107123461', '英语', '二年级', 42, 0, 0, 'pending', '', null, null, null);
+    insertTrace(req2, 'import', null, 'pending', 1, '张老师', 'teacher', '批量导入生成领用单', null, null, '导入数据与系统数据存在差异');
+    insertAuditNote(req2, 'import_diff', '导入数据与系统数据存在差异，请核对', 1, '张老师');
+    insertAttachment(req2, 'import', 'BATCH2024001.xlsx', '二年级教材导入.xlsx', 1);
 
+    // REQ3: 异常回传 - 缺货补发中（库存不足导致异常）
     const req3 = insertReq(
       'REQ2024003', '七年级1班秋季教材领用', '海淀校区', '七年级', '1班', 50,
       'abnormal', 'manual', null, 2, '李老师',
       4, '赵班主任', now, now, null, dueDate,
-      100, 85, 15, '存在缺货情况需要补发'
+      100, 85, 15, '存在缺货情况需要补发',
+      null, null, '异常回传：缺货15本', null
     );
-    insertItem(req3, 9, '初中语文七年级上册', '9787107123464', '语文', '七年级', 50, 50, 0, 'completed', '');
-    const item2Id = insertItem(req3, 10, '初中数学七年级上册', '9787107123465', '数学', '七年级', 50, 35, 15, 'backorder', '库存不足，缺15本');
-    insertTrace(req3, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请');
-    insertTrace(req3, 'handle', 'pending', 'abnormal', 4, '赵班主任', 'headteacher', '班主任核验，发现数学教材库存不足15本');
-
+    insertItem(req3, 9, '初中语文七年级上册', '9787107123464', '语文', '七年级', 50, 50, 0, 'completed', '', null, null, null);
+    const item2Id = insertItem(req3, 10, '初中数学七年级上册', '9787107123465', '数学', '七年级', 50, 35, 15, 'backorder', '库存不足，缺15本', '库存不足，当前库存90本，申请50本', null, null);
+    insertTrace(req3, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertTrace(req3, 'handle', 'pending', 'abnormal', 4, '赵班主任', 'headteacher', '班主任核验，发现数学教材库存不足15本', null, null, '异常回传：缺货15本');
+    insertAuditNote(req3, 'abnormal', '异常回传：异常0本，缺货15本', 4, '赵班主任');
     db.execute(`
       INSERT INTO backorders (
         requisition_id, item_id, textbook_name, quantity, status,
@@ -301,29 +337,98 @@ const initDb = async () => {
       ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
     `, [req3, item2Id, '初中数学七年级上册', 15, 4, '赵班主任', '等待补货']);
 
-    db.execute(`
-      INSERT INTO audit_notes (requisition_id, type, content, operator_id, operator_name)
-      VALUES (?, 'abnormal', ?, ?, ?)
-    `, [req3, '异常回传：异常0本，缺货15本', 4, '赵班主任']);
-
+    // REQ4: 签收完成 - 正常闭环
     const handleTime = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
     const confirmTime = new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString();
     const req4 = insertReq(
       'REQ2024004', '三年级1班秋季教材领用', '海淀校区', '三年级', '1班', 38,
       'completed', 'manual', null, 2, '李老师',
       4, '赵班主任', now, handleTime, confirmTime, dueDate,
-      76, 76, 0, '已完成签收'
+      76, 76, 0, '已完成签收',
+      null, null, null, '签收凭证_三年级1班.pdf'
     );
-    insertItem(req4, 7, '小学语文三年级上册', '9787107123462', '语文', '三年级', 38, 38, 0, 'completed', '');
-    insertItem(req4, 8, '小学数学三年级上册', '9787107123463', '数学', '三年级', 38, 38, 0, 'completed', '');
-    insertTrace(req4, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请');
-    insertTrace(req4, 'handle', 'pending', 'completed', 4, '赵班主任', 'headteacher', '班主任核验通过，全部签收');
-    insertTrace(req4, 'confirm', 'completed', 'completed', 6, '陈校长', 'principal', '校长确认归档');
+    insertItem(req4, 7, '小学语文三年级上册', '9787107123462', '语文', '三年级', 38, 38, 0, 'completed', '', null, null, null);
+    insertItem(req4, 8, '小学数学三年级上册', '9787107123463', '数学', '三年级', 38, 38, 0, 'completed', '', null, null, null);
+    insertTrace(req4, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertTrace(req4, 'handle', 'pending', 'completed', 4, '赵班主任', 'headteacher', '班主任核验通过，全部签收', null, null, null);
+    insertTrace(req4, 'confirm', 'completed', 'completed', 6, '陈校长', 'principal', '校长确认归档', null, null, null);
+    insertAttachment(req4, 'evidence', '签收凭证_三年级1班.pdf', '签收凭证_三年级1班.pdf', 4);
 
+    // REQ5: 缺证据异常 - 班主任处理但未提交证据，被校长退回
+    const req5 = insertReq(
+      'REQ2024005', '四年级2班秋季教材领用', '朝阳校区', '四年级', '2班', 40,
+      'abnormal', 'manual', null, 1, '张老师',
+      3, '王班主任', now, now, null, dueDate,
+      80, 40, 40, '班主任处理时缺少签收证据',
+      '补正签收证据', '缺少签收证据，请补充后重新提交', '缺证据被校长退回', null
+    );
+    insertItem(req5, 7, '小学语文三年级上册', '9787107123462', '语文', '四年级', 40, 20, 20, 'backorder', '部分签收', null, null, null);
+    insertItem(req5, 8, '小学数学三年级上册', '9787107123463', '数学', '四年级', 40, 20, 20, 'backorder', '部分签收', null, null, null);
+    insertTrace(req5, 'submit', null, 'pending', 1, '张老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertTrace(req5, 'handle', 'pending', 'abnormal', 3, '王班主任', 'headteacher', '班主任处理，部分教材未到，未提交证据', null, null, null);
+    insertTrace(req5, 'confirm', 'abnormal', 'abnormal', 5, '刘校长', 'principal', '校长退回：缺少签收证据，请补充后重新提交',
+      '补正签收证据', '缺少签收证据，请补充后重新提交', '缺证据被校长退回');
+    insertAuditNote(req5, 'return_principal', '校长退回：缺少签收证据，请补充后重新提交', 5, '刘校长');
+    insertAuditNote(req5, 'missing_evidence', '班主任处理时未提供签收证据', 3, '王班主任');
+
+    // REQ6: 逾期异常 - 超过到期日期未处理
+    const req6 = insertReq(
+      'REQ2024006', '五年级1班秋季教材领用', '海淀校区', '五年级', '1班', 36,
+      'pending', 'manual', null, 2, '李老师',
+      4, '赵班主任', new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+      null, null, overdueDate,
+      72, 0, 0, '已逾期3天未处理',
+      null, null, '逾期未处理，超过到期日期3天', null
+    );
+    insertItem(req6, 7, '小学语文三年级上册', '9787107123462', '语文', '五年级', 36, 0, 0, 'pending', '', null, null, null);
+    insertItem(req6, 8, '小学数学三年级上册', '9787107123463', '数学', '五年级', 36, 0, 0, 'pending', '', null, null, null);
+    insertTrace(req6, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertAuditNote(req6, 'overdue', '逾期未处理，超过到期日期3天', 2, '李老师');
+
+    // REQ7: 退回补正 - 班主任退回教务老师补正
+    const req7 = insertReq(
+      'REQ2024007', '二年级1班秋季教材领用', '朝阳校区', '二年级', '1班', 44,
+      'pending', 'manual', null, 1, '张老师',
+      3, '王班主任', now, null, null, dueDate,
+      132, 0, 0, '被班主任退回要求补正',
+      '学生人数有误，实际为42人', '学生人数与实际不符，请核实后重新提交', '退回补正', null
+    );
+    insertItem(req7, 4, '小学语文二年级上册', '9787107123459', '语文', '二年级', 44, 0, 0, 'pending', '', null, null, null);
+    insertItem(req7, 5, '小学数学二年级上册', '9787107123460', '数学', '二年级', 44, 0, 0, 'pending', '', null, null, null);
+    insertItem(req7, 6, '小学英语二年级上册', '9787107123461', '英语', '二年级', 44, 0, 0, 'pending', '', null, null, null);
+    insertTrace(req7, 'submit', null, 'pending', 1, '张老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertTrace(req7, 'return', 'pending', 'pending', 3, '王班主任', 'headteacher', '退回补正：学生人数与实际不符',
+      '学生人数有误，实际为42人', '学生人数与实际不符，请核实后重新提交', '退回补正');
+    insertAuditNote(req7, 'return', '退回补正：学生人数与实际不符，请核实后重新提交', 3, '王班主任');
+
+    // REQ8: 状态冲突 - 异常回传状态被校长退回，重新待班主任处理
+    const req8 = insertReq(
+      'REQ2024008', '八年级1班秋季教材领用', '海淀校区', '八年级', '1班', 48,
+      'abnormal', 'manual', null, 2, '李老师',
+      4, '赵班主任', now, now, null, dueDate,
+      96, 72, 24, '校长退回要求重新处理异常',
+      '重新核实签收数量', '异常处理不当，请重新核实后提交', '状态冲突：校长退回重处理', null
+    );
+    insertItem(req8, 9, '初中语文七年级上册', '9787107123464', '语文', '八年级', 48, 48, 0, 'completed', '', null, null, null);
+    const req8Item2 = insertItem(req8, 10, '初中数学七年级上册', '9787107123465', '数学', '八年级', 48, 24, 24, 'backorder', '异常处理', '库存不足，当前库存90本，申请48本', null, null);
+    insertTrace(req8, 'submit', null, 'pending', 2, '李老师', 'teacher', '教务老师提交领用申请', null, null, null);
+    insertTrace(req8, 'handle', 'pending', 'abnormal', 4, '赵班主任', 'headteacher', '班主任核验，数学教材缺24本', null, null, null);
+    insertTrace(req8, 'confirm', 'abnormal', 'abnormal', 6, '陈校长', 'principal', '校长退回：异常处理不当，请重新核实后提交',
+      '重新核实签收数量', '异常处理不当，请重新核实后提交', '状态冲突：校长退回重处理');
+    insertAuditNote(req8, 'return_principal', '校长退回：异常处理不当，请重新核实后提交', 6, '陈校长');
+    insertAuditNote(req8, 'status_conflict', '状态冲突：异常回传被校长退回，需重新处理', 6, '陈校长');
+    db.execute(`
+      INSERT INTO backorders (
+        requisition_id, item_id, textbook_name, quantity, status,
+        handler_id, handler_name, remark
+      ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
+    `, [req8, req8Item2, '初中数学七年级上册', 24, 4, '赵班主任', '等待重新核实']);
+
+    // 导入批次记录
     db.execute(`
       INSERT INTO import_batches (batch_no, filename, total_count, success_count, fail_count, imported_by, remark)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `, ['BATCH2024001', '二年级教材导入.xlsx', 1, 1, 0, 1, '导入成功']);
+    `, ['BATCH2024001', '二年级教材导入.xlsx', 1, 1, 0, 1, '导入成功，存在ISBN差异']);
   }
 
   await saveDatabase();
@@ -333,6 +438,16 @@ const initDb = async () => {
   console.log('  教务老师: teacher1 / 123456 (朝阳校区)');
   console.log('  班主任: headteacher1 / 123456 (朝阳校区)');
   console.log('  校区校长: principal1 / 123456 (朝阳校区)');
+  console.log('');
+  console.log('演示数据场景：');
+  console.log('  REQ2024001: 手工登记-待签收（正常场景）');
+  console.log('  REQ2024002: 批量导入-待签收（带差异字段）');
+  console.log('  REQ2024003: 异常回传-缺货补发中');
+  console.log('  REQ2024004: 签收完成-正常闭环');
+  console.log('  REQ2024005: 缺证据异常-被校长退回');
+  console.log('  REQ2024006: 逾期异常-超过到期日期');
+  console.log('  REQ2024007: 退回补正-班主任退回教务老师');
+  console.log('  REQ2024008: 状态冲突-校长退回重处理');
   process.exit(0);
 };
 
