@@ -53,6 +53,47 @@ def enrich_order_with_urgency(order):
     return order_dict
 
 
+def enrich_orders_with_audit(orders, db: Session):
+    if not orders:
+        return []
+    
+    order_ids = [o.id for o in orders]
+    
+    all_logs = db.query(models.AuditLog).filter(
+        models.AuditLog.order_id.in_(order_ids)
+    ).order_by(
+        models.AuditLog.order_id,
+        desc(models.AuditLog.created_at),
+        desc(models.AuditLog.id)
+    ).all()
+    
+    latest_audit = {}
+    for log in all_logs:
+        if log.order_id not in latest_audit:
+            latest_audit[log.order_id] = {
+                "last_audit_action": log.action,
+                "last_audit_time": log.created_at.isoformat() if log.created_at else "",
+                "last_audit_detail": log.detail,
+                "last_audit_operator": log.operator,
+                "last_audit_status_change": f"{log.previous_status}→{log.new_status}" if log.previous_status or log.new_status else ""
+            }
+    
+    enriched = []
+    for o in orders:
+        d = enrich_order_with_urgency(o)
+        audit_info = latest_audit.get(o.id, {
+            "last_audit_action": "",
+            "last_audit_time": "",
+            "last_audit_detail": "",
+            "last_audit_operator": "",
+            "last_audit_status_change": ""
+        })
+        d.update(audit_info)
+        enriched.append(d)
+    
+    return enriched
+
+
 def can_perform_action(role: str, action: str, current_status: str) -> bool:
     role_actions = {
         "素材审核登记员": ["创建", "发起补正", "继续补正", "编辑", "查看"],
@@ -129,7 +170,7 @@ def list_orders(
         .limit(page_size) \
         .all()
     
-    enriched_orders = [enrich_order_with_urgency(o) for o in orders]
+    enriched_orders = enrich_orders_with_audit(orders, db)
     
     if urgency:
         enriched_orders = [o for o in enriched_orders if o["urgency_status"] == urgency]
@@ -146,7 +187,7 @@ def list_orders(
 @app.get("/api/orders/grouped")
 def get_grouped_orders(db: Session = Depends(get_db)):
     orders = db.query(models.MaterialReviewOrder).order_by(desc(models.MaterialReviewOrder.created_at)).all()
-    enriched = [enrich_order_with_urgency(o) for o in orders]
+    enriched = enrich_orders_with_audit(orders, db)
     
     status_groups = {
         "待补正": [],
@@ -176,7 +217,8 @@ def get_order(order_id: int, db: Session = Depends(get_db)):
     order = db.query(models.MaterialReviewOrder).filter(models.MaterialReviewOrder.id == order_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="素材审核单不存在")
-    return enrich_order_with_urgency(order)
+    enriched = enrich_orders_with_audit([order], db)
+    return enriched[0] if enriched else enrich_order_with_urgency(order)
 
 
 @app.post("/api/orders", response_model=schemas.MaterialReviewOrderDetail)
@@ -202,7 +244,8 @@ def create_order(order: schemas.MaterialReviewOrderCreate, db: Session = Depends
         "", new_order.status.value
     )
     
-    return enrich_order_with_urgency(new_order)
+    enriched = enrich_orders_with_audit([new_order], db)
+    return enriched[0] if enriched else enrich_order_with_urgency(new_order)
 
 
 @app.put("/api/orders/{order_id}", response_model=schemas.MaterialReviewOrderDetail)
@@ -232,7 +275,8 @@ def update_order(order_id: int, update_data: schemas.MaterialReviewOrderUpdate,
         old_status, order.status.value
     )
     
-    return enrich_order_with_urgency(order)
+    enriched = enrich_orders_with_audit([order], db)
+    return enriched[0] if enriched else enrich_order_with_urgency(order)
 
 
 @app.post("/api/orders/{order_id}/status", response_model=schemas.MaterialReviewOrderDetail)
@@ -308,7 +352,8 @@ def update_status(order_id: int, request: schemas.StatusUpdateRequest,
         old_status, new_status_enum.value
     )
     
-    return enrich_order_with_urgency(order)
+    enriched = enrich_orders_with_audit([order], db)
+    return enriched[0] if enriched else enrich_order_with_urgency(order)
 
 
 @app.post("/api/orders/{order_id}/continue-correction", response_model=schemas.MaterialReviewOrderDetail)
@@ -355,7 +400,8 @@ def continue_correction(order_id: int, request: schemas.ContinueCorrectionReques
         "待补正", "待补正"
     )
     
-    return enrich_order_with_urgency(order)
+    enriched = enrich_orders_with_audit([order], db)
+    return enriched[0] if enriched else enrich_order_with_urgency(order)
 
 
 @app.post("/api/orders/batch-status")
@@ -659,7 +705,13 @@ def init_demo_data():
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
-                detail="继续补正（更新证据材料，补充异常说明: 已联系客户补充检测报告）",
+                detail="继续补正（更新证据材料）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料、更新异常说明）",
                 previous_status="待补正", new_status="待补正"
             ))
         
@@ -676,6 +728,12 @@ def init_demo_data():
                 detail="继续补正（更新证据材料）",
                 previous_status="待补正", new_status="待补正"
             ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料、更新异常说明）",
+                previous_status="待补正", new_status="待补正"
+            ))
         
         if o["status"].value == "待补正" and i == 6:
             db.add(models.AuditLog(
@@ -687,7 +745,7 @@ def init_demo_data():
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
-                detail="继续补正（更新证据材料，补充异常说明: 已添加安全免责声明）",
+                detail="继续补正（更新证据材料）",
                 previous_status="待补正", new_status="待补正"
             ))
             db.add(models.AuditLog(
@@ -695,6 +753,92 @@ def init_demo_data():
                 operator="系统", role="系统",
                 detail="登记员尝试将待补正审核单直接办结，被系统拒绝：待补正状态不可直接办结",
                 previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料、更新异常说明）",
+                previous_status="待补正", new_status="待补正"
+            ))
+        
+        if o["status"].value == "复核中" and i == 0:
+            db.add(models.AuditLog(
+                order_id=order.id, action="退回补正",
+                operator="李主管", role="素材审核主管",
+                detail="退回补正（异常原因: 品牌logo尺寸不符规范）",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料、更新异常说明）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="办理",
+                operator="李主管", role="素材审核主管",
+                detail="审核通过，品牌logo已修正（更新证据材料）",
+                previous_status="待补正", new_status="复核中"
+            ))
+        
+        if o["status"].value == "复核中" and i == 2:
+            db.add(models.AuditLog(
+                order_id=order.id, action="发起补正",
+                operator="张登记", role="素材审核登记员",
+                detail="发现问题: 价格信息缺少有效期限说明",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="办理",
+                operator="李主管", role="素材审核主管",
+                detail="审核通过，价格信息已补充",
+                previous_status="待补正", new_status="复核中"
+            ))
+        
+        if o["status"].value == "复核中" and i == 4:
+            db.add(models.AuditLog(
+                order_id=order.id, action="退回补正",
+                operator="李主管", role="素材审核主管",
+                detail="退回补正（异常原因: 模特授权书过期）",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料、更新异常说明）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="办理",
+                operator="李主管", role="素材审核主管",
+                detail="审核通过，模特授权书已更新",
+                previous_status="待补正", new_status="复核中"
+            ))
+        
+        if o["status"].value == "复核中" and i == 7:
+            db.add(models.AuditLog(
+                order_id=order.id, action="退回补正",
+                operator="李主管", role="素材审核主管",
+                detail="退回补正（异常原因: 配料表截图模糊需重新拍摄）",
+                previous_status="复核中", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="继续补正",
+                operator="张登记", role="素材审核登记员",
+                detail="继续补正（更新证据材料）",
+                previous_status="待补正", new_status="待补正"
+            ))
+            db.add(models.AuditLog(
+                order_id=order.id, action="办理",
+                operator="李主管", role="素材审核主管",
+                detail="审核通过，配料表截图已重新拍摄",
+                previous_status="待补正", new_status="复核中"
             ))
         
         if o["status"].value == "办结":
@@ -707,13 +851,13 @@ def init_demo_data():
             db.add(models.AuditLog(
                 order_id=order.id, action="继续补正",
                 operator="张登记", role="素材审核登记员",
-                detail="继续补正（更新证据材料，品牌色值已确认）",
+                detail="继续补正（更新证据材料、更新异常说明）",
                 previous_status="待补正", new_status="待补正"
             ))
             db.add(models.AuditLog(
                 order_id=order.id, action="办理",
                 operator="李主管", role="素材审核主管",
-                detail="审核通过，补正材料齐全（更新证据材料）",
+                detail="审核通过，补正材料齐全",
                 previous_status="待补正", new_status="复核中"
             ))
             db.add(models.AuditLog(

@@ -53,6 +53,14 @@ class MaterialReviewOrderDetail(MaterialReviewOrder):
     urgency_status: str
     is_overdue: bool
     is_approaching_deadline: bool
+    last_audit_action: str = ""
+    last_audit_time: str = ""
+    last_audit_detail: str = ""
+    last_audit_operator: str = ""
+    last_audit_status_change: str = ""
+
+    class Config:
+        from_attributes = True
 
 
 class AuditLogBase(BaseModel):

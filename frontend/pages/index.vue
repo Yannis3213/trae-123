@@ -146,6 +146,17 @@
                 <span>客户: {{ order.client_name }}</span>
                 <span>类型: {{ order.ad_type }}</span>
               </div>
+              <div class="order-card-meta" style="margin-top: 4px;">
+                <span style="color: #666;">证据: <span :title="order.evidence">{{ truncate(order.evidence, 30) || '暂无' }}</span></span>
+              </div>
+              <div v-if="order.anomaly_reason" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #f5222d;">异常: {{ truncate(order.anomaly_reason, 40) }}</span>
+              </div>
+              <div v-if="order.last_audit_action" class="order-card-meta" style="margin-top: 4px;">
+                <span class="status-tag status-reviewing" style="font-size: 11px;">{{ order.last_audit_action }}</span>
+                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ order.last_audit_operator }}</span>
+                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ truncate(order.last_audit_detail, 30) }}</span>
+              </div>
               <div class="order-card-tags">
                 <span class="status-tag status-pending">待补正</span>
                 <span 
@@ -181,6 +192,17 @@
                 <span>单号: {{ order.order_no }}</span>
                 <span>客户: {{ order.client_name }}</span>
                 <span>类型: {{ order.ad_type }}</span>
+              </div>
+              <div class="order-card-meta" style="margin-top: 4px;">
+                <span style="color: #666;">证据: <span :title="order.evidence">{{ truncate(order.evidence, 30) || '暂无' }}</span></span>
+              </div>
+              <div v-if="order.anomaly_reason" class="order-card-meta" style="margin-top: 2px;">
+                <span style="color: #f5222d;">异常: {{ truncate(order.anomaly_reason, 40) }}</span>
+              </div>
+              <div v-if="order.last_audit_action" class="order-card-meta" style="margin-top: 4px;">
+                <span class="status-tag status-reviewing" style="font-size: 11px;">{{ order.last_audit_action }}</span>
+                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ order.last_audit_operator }}</span>
+                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ truncate(order.last_audit_detail, 30) }}</span>
               </div>
               <div class="order-card-tags">
                 <span class="status-tag status-reviewing">复核中</span>
@@ -218,6 +240,13 @@
                 <span>客户: {{ order.client_name }}</span>
                 <span>类型: {{ order.ad_type }}</span>
               </div>
+              <div class="order-card-meta" style="margin-top: 4px;">
+                <span style="color: #666;">证据: <span :title="order.evidence">{{ truncate(order.evidence, 30) || '暂无' }}</span></span>
+              </div>
+              <div v-if="order.last_audit_action" class="order-card-meta" style="margin-top: 4px;">
+                <span class="status-tag status-completed" style="font-size: 11px;">{{ order.last_audit_action }}</span>
+                <span style="color: #999; font-size: 12px; margin-left: 4px;">{{ order.last_audit_operator }}</span>
+              </div>
               <div class="order-card-tags">
                 <span class="status-tag status-completed">办结</span>
                 <span 
@@ -250,6 +279,9 @@
               <th>广告类型</th>
               <th>状态</th>
               <th>紧急程度</th>
+              <th>证据材料</th>
+              <th>异常原因</th>
+              <th>最近审计</th>
               <th>截止时间</th>
               <th>操作</th>
             </tr>
@@ -291,6 +323,20 @@
                 >
                   {{ order.urgency_status }}
                 </span>
+              </td>
+              <td style="max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="order.evidence">
+                {{ order.evidence || '-' }}
+              </td>
+              <td style="max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="order.anomaly_reason">
+                <span :style="{ color: order.anomaly_reason ? '#f5222d' : '' }">{{ order.anomaly_reason || '-' }}</span>
+              </td>
+              <td style="max-width: 180px; font-size: 12px;">
+                <div v-if="order.last_audit_action">
+                  <span class="status-tag status-reviewing" style="margin-right: 4px;">{{ order.last_audit_action }}</span>
+                  <span style="color: #999;">{{ order.last_audit_operator }}</span>
+                  <div style="color: #666; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="order.last_audit_detail">{{ order.last_audit_detail }}</div>
+                </div>
+                <span v-else style="color: #999;">-</span>
               </td>
               <td>{{ formatDate(order.deadline) }}</td>
               <td>
@@ -600,6 +646,11 @@ const formatDate = (dateStr: string) => {
     hour: '2-digit',
     minute: '2-digit'
   })
+}
+
+const truncate = (str: string, len: number) => {
+  if (!str) return ''
+  return str.length > len ? str.slice(0, len) + '...' : str
 }
 
 const viewDetail = (id: number) => {
