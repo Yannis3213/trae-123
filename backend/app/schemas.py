@@ -135,9 +135,26 @@ class HouseholdRegistrationFormOut(BaseModel):
     evidences: List[EvidenceOut] = []
     operation_records: List[OperationRecordOut] = []
     queue_entry: Optional[MonthlyQueueOut] = None
+    allowed_transitions: List['AllowedTransitionOut'] = []
 
     class Config:
         from_attributes = True
+
+
+class SuggestedOwnerOut(BaseModel):
+    role: str
+    role_display: str
+    username: Optional[str] = None
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+
+
+class AllowedTransitionOut(BaseModel):
+    target_status: FormStatus
+    target_status_display: str
+    requires_exception_reason: bool = False
+    exception_hint: str = ''
+    suggested_owner: Optional[SuggestedOwnerOut] = None
 
 
 class HouseholdRegistrationFormCreate(BaseModel):

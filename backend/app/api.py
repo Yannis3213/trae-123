@@ -16,7 +16,8 @@ from .schemas import (
     HouseholdRegistrationFormOut, HouseholdRegistrationFormCreate,
     HouseholdRegistrationFormUpdate, StatusUpdateSchema,
     EvidenceOut, EvidenceCreate, EvidenceUpdate,
-    OperationRecordOut, MonthlyQueueOut, FormListResponse, ApiResponse
+    OperationRecordOut, MonthlyQueueOut, FormListResponse, ApiResponse,
+    AllowedTransitionOut, SuggestedOwnerOut,
 )
 
 
@@ -39,6 +40,50 @@ class AuthBearer(HttpBearer):
 
 
 auth = AuthBearer()
+
+
+STATUS_FLOW_MAP = {
+    (FormStatus.PENDING_ASSIGNMENT, FormStatus.PROCESSING): [UserRole.DISPATCHER, UserRole.REGISTRAR],
+    (FormStatus.PROCESSING, FormStatus.PENDING_REVIEW): [UserRole.OFFICER, UserRole.REVIEWER],
+    (FormStatus.PROCESSING, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.OFFICER, UserRole.REVIEWER],
+    (FormStatus.PROCESSING, FormStatus.MISSING_MATERIALS): [UserRole.OFFICER, UserRole.REVIEWER],
+    (FormStatus.PROCESSING, FormStatus.TIMEOUT): [UserRole.OFFICER, UserRole.REVIEWER],
+    (FormStatus.PROCESSING, FormStatus.STATUS_CONFLICT): [UserRole.OFFICER, UserRole.REVIEWER],
+    (FormStatus.MISSING_MATERIALS, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
+    (FormStatus.TIMEOUT, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
+    (FormStatus.RETURNED_FOR_CORRECTION, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
+    (FormStatus.PENDING_REVIEW, FormStatus.CLOSED): [UserRole.SUPERVISOR],
+    (FormStatus.PENDING_REVIEW, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.SUPERVISOR],
+    (FormStatus.PENDING_REVIEW, FormStatus.MISSING_MATERIALS): [UserRole.SUPERVISOR],
+    (FormStatus.PENDING_REVIEW, FormStatus.TIMEOUT): [UserRole.SUPERVISOR],
+    (FormStatus.PENDING_REVIEW, FormStatus.STATUS_CONFLICT): [UserRole.SUPERVISOR],
+    (FormStatus.STATUS_CONFLICT, FormStatus.PROCESSING): [UserRole.SUPERVISOR],
+    (FormStatus.STATUS_CONFLICT, FormStatus.CLOSED): [UserRole.SUPERVISOR],
+}
+
+EXCEPTION_STATUS_SET = {
+    FormStatus.RETURNED_FOR_CORRECTION,
+    FormStatus.MISSING_MATERIALS,
+    FormStatus.TIMEOUT,
+    FormStatus.STATUS_CONFLICT,
+}
+
+EXCEPTION_HINTS = {
+    FormStatus.RETURNED_FOR_CORRECTION: '请详细说明需要补正的具体材料、核验点或信息更正项，便于登记员逐项对照修正',
+    FormStatus.MISSING_MATERIALS: '请列出缺失的材料清单（如房产证明原件、结婚证核验件等）及补件期限',
+    FormStatus.TIMEOUT: '请说明超时原因（补充材料等待/申请人联系不畅/核验流程复杂等）及预计完成时间',
+    FormStatus.STATUS_CONFLICT: '请描述冲突来源（数据重复/多方审核意见不一致/系统异常等）及需负责人介入确认的具体事项',
+}
+
+SUGGESTED_OWNER_ROLES = {
+    FormStatus.PROCESSING: [UserRole.REVIEWER, UserRole.OFFICER],
+    FormStatus.PENDING_REVIEW: [UserRole.SUPERVISOR],
+    FormStatus.RETURNED_FOR_CORRECTION: [UserRole.REGISTRAR, UserRole.DISPATCHER],
+    FormStatus.MISSING_MATERIALS: [UserRole.REGISTRAR, UserRole.DISPATCHER],
+    FormStatus.TIMEOUT: [UserRole.REVIEWER, UserRole.OFFICER],
+    FormStatus.STATUS_CONFLICT: [UserRole.SUPERVISOR],
+    FormStatus.CLOSED: [],
+}
 
 
 def serialize_user(user):
@@ -111,12 +156,12 @@ def serialize_monthly_queue(entry):
     }
 
 
-def serialize_form(form):
+def serialize_form(form, current_user=None):
     evidences = Evidence.objects.filter(form=form)
     operation_records = OperationRecord.objects.filter(form=form).order_by('-created_at')
     queue_entry = MonthlyQueue.objects.filter(form=form).first()
 
-    return {
+    result = {
         'id': form.id,
         'form_no': form.form_no,
         'applicant_name': form.applicant_name,
@@ -143,7 +188,9 @@ def serialize_form(form):
         'evidences': [serialize_evidence(e) for e in evidences],
         'operation_records': [serialize_operation_record(r) for r in operation_records],
         'queue_entry': serialize_monthly_queue(queue_entry) if queue_entry else None,
+        'allowed_transitions': compute_allowed_transitions(form, current_user),
     }
+    return result
 
 
 def check_permission(user, allowed_roles):
@@ -152,6 +199,59 @@ def check_permission(user, allowed_roles):
     if user.role not in allowed_roles:
         return False, f'{user.get_role_display()}无此操作权限'
     return True, ''
+
+
+def get_display_label(enum_value, choices):
+    for v, label in choices:
+        if v == enum_value:
+            return label
+    return str(enum_value)
+
+
+def compute_allowed_transitions(form, current_user):
+    if not current_user or not current_user.role:
+        return []
+    current_status = form.status
+    user_role = current_user.role
+    transitions = []
+    for (from_status, to_status), roles in STATUS_FLOW_MAP.items():
+        if from_status != current_status:
+            continue
+        if user_role not in roles:
+            continue
+        suggested_owner = None
+        suggested_roles = SUGGESTED_OWNER_ROLES.get(to_status, [])
+        if suggested_roles:
+            first_role = suggested_roles[0]
+            suggested_user = (
+                form.reviewer if first_role == UserRole.REVIEWER and form.reviewer
+                else form.registrar if first_role == UserRole.REGISTRAR and form.registrar
+                else form.supervisor if first_role == UserRole.SUPERVISOR and form.supervisor
+                else User.objects.filter(role=first_role).first()
+            )
+            if suggested_user:
+                suggested_owner = {
+                    'role': suggested_user.role,
+                    'role_display': suggested_user.get_role_display(),
+                    'username': suggested_user.username,
+                    'first_name': suggested_user.first_name,
+                    'last_name': suggested_user.last_name,
+                }
+            else:
+                role_display = get_display_label(first_role, UserRole.choices)
+                suggested_owner = {
+                    'role': first_role,
+                    'role_display': role_display,
+                }
+        target_label = get_display_label(to_status, FormStatus.choices)
+        transitions.append({
+            'target_status': to_status,
+            'target_status_display': target_label,
+            'requires_exception_reason': to_status in EXCEPTION_STATUS_SET,
+            'exception_hint': EXCEPTION_HINTS.get(to_status, ''),
+            'suggested_owner': suggested_owner,
+        })
+    return transitions
 
 
 def generate_form_no():
@@ -279,7 +379,7 @@ def get_forms(
 @api.get('/forms/{form_id}', response=HouseholdRegistrationFormOut, auth=auth, summary='获取办理单详情')
 def get_form(request, form_id: int):
     form = HouseholdRegistrationForm.objects.get(id=form_id)
-    return serialize_form(form)
+    return serialize_form(form, current_user=request.auth)
 
 
 @api.post('/forms', response=HouseholdRegistrationFormOut, auth=auth, summary='创建办理单')
@@ -316,7 +416,7 @@ def create_form(request, payload: HouseholdRegistrationFormCreate):
         add_to_monthly_queue(form, user)
         update_queue_status(form)
 
-    return serialize_form(form)
+    return serialize_form(form, current_user=user)
 
 
 @api.put('/forms/{form_id}', response=HouseholdRegistrationFormOut, auth=auth, summary='更新办理单基本信息')
@@ -348,7 +448,7 @@ def update_form(request, form_id: int, payload: HouseholdRegistrationFormUpdate)
         notes=f'更新字段: {", ".join(payload.dict(exclude_unset=True).keys())}'
     )
 
-    return serialize_form(form)
+    return serialize_form(form, current_user=user)
 
 
 @api.post('/forms/{form_id}/status', response=HouseholdRegistrationFormOut, auth=auth, summary='变更办理单状态')
@@ -356,26 +456,7 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
     user = request.auth
     form = HouseholdRegistrationForm.objects.get(id=form_id)
 
-    status_flow_map = {
-        (FormStatus.PENDING_ASSIGNMENT, FormStatus.PROCESSING): [UserRole.DISPATCHER, UserRole.REGISTRAR],
-        (FormStatus.PROCESSING, FormStatus.PENDING_REVIEW): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PROCESSING, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PROCESSING, FormStatus.MISSING_MATERIALS): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PROCESSING, FormStatus.TIMEOUT): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.PROCESSING, FormStatus.STATUS_CONFLICT): [UserRole.OFFICER, UserRole.REVIEWER],
-        (FormStatus.MISSING_MATERIALS, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
-        (FormStatus.TIMEOUT, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
-        (FormStatus.RETURNED_FOR_CORRECTION, FormStatus.PROCESSING): [UserRole.REGISTRAR, UserRole.DISPATCHER],
-        (FormStatus.PENDING_REVIEW, FormStatus.CLOSED): [UserRole.SUPERVISOR],
-        (FormStatus.PENDING_REVIEW, FormStatus.RETURNED_FOR_CORRECTION): [UserRole.SUPERVISOR],
-        (FormStatus.PENDING_REVIEW, FormStatus.MISSING_MATERIALS): [UserRole.SUPERVISOR],
-        (FormStatus.PENDING_REVIEW, FormStatus.TIMEOUT): [UserRole.SUPERVISOR],
-        (FormStatus.PENDING_REVIEW, FormStatus.STATUS_CONFLICT): [UserRole.SUPERVISOR],
-        (FormStatus.STATUS_CONFLICT, FormStatus.PROCESSING): [UserRole.SUPERVISOR],
-        (FormStatus.STATUS_CONFLICT, FormStatus.CLOSED): [UserRole.SUPERVISOR],
-    }
-
-    allowed_roles = status_flow_map.get((form.status, payload.new_status))
+    allowed_roles = STATUS_FLOW_MAP.get((form.status, payload.new_status))
     if not allowed_roles:
         return api.create_response(
             request,
@@ -391,7 +472,18 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
     queue_responsible = None
 
     if payload.new_status == FormStatus.PROCESSING:
-        if user.role in [UserRole.OFFICER, UserRole.REVIEWER]:
+        if form.status == FormStatus.STATUS_CONFLICT:
+            suggested = (form.reviewer or User.objects.filter(role=UserRole.REVIEWER).first()
+                         or User.objects.filter(role=UserRole.OFFICER).first())
+            form.current_owner = suggested
+            queue_responsible = suggested
+            form.warning_level = WarningLevel.WARNING
+            notes = (notes or '') + '（状态冲突解除，责任人交回审核主管继续核验）'
+            if payload.exception_reason:
+                form.exception_reason = payload.exception_reason
+            else:
+                form.exception_reason = form.exception_reason
+        elif user.role in [UserRole.OFFICER, UserRole.REVIEWER]:
             form.reviewer = user if user.role == UserRole.REVIEWER else form.reviewer
             form.current_owner = user
             queue_responsible = user
@@ -410,9 +502,6 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
                 notes = notes or '登记员接收办理单'
             elif form.status == FormStatus.TIMEOUT:
                 notes = notes or '超时办理单恢复处理'
-                form.exception_reason = ''
-            elif form.status == FormStatus.STATUS_CONFLICT:
-                notes = notes or '负责人确认状态冲突已解决，继续处理'
                 form.exception_reason = ''
             form.current_owner = user
             queue_responsible = user
@@ -507,7 +596,7 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
                                    FormStatus.STATUS_CONFLICT, FormStatus.CLOSED]:
             add_to_monthly_queue(form, queue_responsible or user)
 
-    return serialize_form(form)
+    return serialize_form(form, current_user=user)
 
 
 @api.get('/forms/{form_id}/evidences', response=List[EvidenceOut], auth=auth, summary='获取办理单证据列表')

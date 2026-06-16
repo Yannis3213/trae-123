@@ -13,7 +13,8 @@
 		statusExceptionHints,
 		formatDate,
 		formatDateOnly,
-		maskIdCard
+		maskIdCard,
+		getStatusLabel
 	} from '$lib/api';
 
 	let form = null;
@@ -69,7 +70,22 @@
 	$: userRole = currentUser?.role || '';
 	$: permissions = rolePermissions[userRole] || {};
 
-	$: availableStatuses = statusFlowMap[form?.status] || [];
+	$: allowedTransitions = form?.allowed_transitions || [];
+	$: availableStatuses = allowedTransitions.length > 0
+		? allowedTransitions.map(t => t.target_status)
+		: (statusFlowMap[form?.status] || []);
+
+	$: transitionMap = {};
+	$: {
+		transitionMap = {};
+		for (const t of allowedTransitions) {
+			transitionMap[t.target_status] = t;
+		}
+	}
+
+	$: pendingReviewActionsForSupervisor = form?.status === 'pending_review' && permissions.canSupervise;
+	$: statusConflictActionsForSupervisor = form?.status === 'status_conflict' && permissions.canSupervise;
+	$: canOpenStatusModal = allowedTransitions.length > 0;
 
 	$: canEditRegistration =
 		permissions.canCreate ||
@@ -114,7 +130,12 @@
 			error = '请选择目标状态';
 			return;
 		}
-		if (statusRequiresException[statusAction.new_status] && !statusAction.exception_reason.trim()) {
+		const transitionInfo = transitionMap[statusAction.new_status];
+		const needException = transitionInfo
+			? transitionInfo.requires_exception_reason
+			: statusRequiresException[statusAction.new_status];
+
+		if (needException && !statusAction.exception_reason.trim()) {
 			error = '请填写异常原因';
 			return;
 		}
@@ -403,7 +424,7 @@
 								<button class="secondary-btn" on:click={openEvidenceModal}>
 									+ 添加证据材料
 								</button>
-								{#if availableStatuses.length > 0}
+								{#if canOpenStatusModal}
 									<button class="primary-btn" on:click={openStatusModal}>
 										变更状态
 									</button>
@@ -464,7 +485,7 @@
 				<div class="panel">
 					<div class="panel-header">
 						<h2>过程核验处理</h2>
-						{#if canEditVerification && availableStatuses.length > 0}
+						{#if canEditVerification && canOpenStatusModal}
 							<div class="panel-actions">
 								<button class="secondary-btn" on:click={openEvidenceModal}>
 									+ 补充材料
@@ -560,7 +581,7 @@
 				<div class="panel">
 					<div class="panel-header">
 						<h2>复核归档</h2>
-						{#if canEditReview && availableStatuses.length > 0}
+						{#if canEditReview && canOpenStatusModal}
 							<div class="panel-actions">
 								<button class="primary-btn" on:click={openStatusModal}>
 									完成复核
@@ -574,54 +595,85 @@
 							<div class="review-notice">
 								<div class="notice-icon">📋</div>
 								<div>
-									<div class="notice-title">待复核办理单</div>
-									<div class="notice-desc">
-										请仔细核验所有材料和审核过程，确认无误后办结归档。
-										如发现问题，请退回补正。
+									<div class="notice-title">
+										{form.status === 'status_conflict' ? '状态冲突待处置' : '待复核办理单'}
 									</div>
+									<div class="notice-desc">
+										{#if form.status === 'status_conflict'}
+											请先确认冲突来源，决定是否解除冲突继续处理，或直接办结归档。
+										{:else}
+											请仔细核验所有材料和审核过程，确认无误后办结归档。
+											如发现问题，请退回补正。
+										{/if}
+									</div>
+									{#if form.exception_reason}
+										<div class="notice-reason">
+											<strong>异常原因：</strong>{form.exception_reason}
+										</div>
+									{/if}
 								</div>
 							</div>
 						{/if}
 
-						{#if canEditReview}
+						{#if canEditReview && allowedTransitions.length > 0}
 							<div class="status-actions">
-								<h3>复核结论</h3>
+								<h3>复核结论（仅复核负责人可见）</h3>
 								<div class="action-grid">
-									{#if availableStatuses.includes('closed')}
+									{#each allowedTransitions as t}
+										{@const isClose = t.target_status === 'closed'}
+										{@const isReturn = t.target_status === 'returned_for_correction'}
+										{@const isMissing = t.target_status === 'missing_materials'}
+										{@const isTimeout = t.target_status === 'timeout'}
+										{@const isConflict = t.target_status === 'status_conflict'}
+										{@const isResolveProcessing = t.target_status === 'processing' && form.status === 'status_conflict'}
+
 										<button
-											class="action-btn success large"
+											class="action-btn large {isClose ? 'success' : isReturn || isMissing ? 'warning' : isConflict || isTimeout ? 'danger' : 'primary'}"
 											on:click={() => {
-												statusAction.new_status = 'closed';
-												statusAction.notes = '复核通过，材料齐全，准予归档';
+												statusAction.new_status = t.target_status;
+												statusAction.notes = isClose
+													? '复核通过，材料齐全，准予归档'
+													: isResolveProcessing
+														? '状态冲突已解决，继续处理'
+														: '';
 												showStatusModal = true;
 											}}
 										>
-											✅ 复核通过，办结归档
+											{#if isClose}
+												✅ {t.target_status_display}
+											{:else if isReturn}
+												↩ {t.target_status_display}
+											{:else if isMissing}
+												📎 {t.target_status_display}
+											{:else if isTimeout}
+												⏰ {t.target_status_display}
+											{:else if isConflict}
+												⚠️ {t.target_status_display}
+											{:else if isResolveProcessing}
+												🔄 {t.target_status_display}（解除冲突）
+											{:else}
+												➡️ {t.target_status_display}
+											{/if}
 										</button>
-									{/if}
-									{#if availableStatuses.includes('returned_for_correction')}
-										<button
-											class="action-btn warning large"
-											on:click={() => {
-												statusAction.new_status = 'returned_for_correction';
-												showStatusModal = true;
-											}}
-										>
-											↩ 退回补充材料
-										</button>
-									{/if}
-									{#if form.status === 'status_conflict' && availableStatuses.includes('processing')}
-										<button
-											class="action-btn primary large"
-											on:click={() => {
-												statusAction.new_status = 'processing';
-												statusAction.notes = '状态冲突已解决，继续处理';
-												showStatusModal = true;
-											}}
-										>
-											🔄 解除冲突，继续处理
-										</button>
-									{/if}
+									{/each}
+								</div>
+								{#if form.status === 'pending_review' || form.status === 'status_conflict'}
+									<div class="role-permission-hint">
+										ℹ️ 仅复核负责人（supervisor）可执行待复核阶段的归档、退回、缺料、超时、冲突处置操作
+									</div>
+								{/if}
+							</div>
+						{/if}
+
+						{#if !canEditReview && (form.status === 'pending_review' || form.status === 'status_conflict')}
+							<div class="no-permission-box">
+								<div class="lock-icon">🔒</div>
+								<div>
+									<div class="lock-title">待复核阶段</div>
+									<div class="lock-desc">
+										当前登录角色为「{currentUser?.role_display}」，
+										待复核阶段仅<strong>派出所复核负责人（supervisor）</strong>可执行退回、归档、冲突处置操作。
+									</div>
 								</div>
 							</div>
 						{/if}
@@ -679,28 +731,59 @@
 							<label>目标状态 *</label>
 							<select bind:value={statusAction.new_status} required>
 								<option value="">请选择目标状态</option>
-								{#each availableStatuses as statusVal}
-									<option value={statusVal}>{getStatusLabel(statusVal)}</option>
-								{/each}
+								{#if allowedTransitions && allowedTransitions.length > 0}
+									{#each allowedTransitions as t}
+										<option value={t.target_status}>{t.target_status_display}</option>
+									{/each}
+								{:else}
+									{#each availableStatuses as statusVal}
+										<option value={statusVal}>{getStatusLabel(statusVal)}</option>
+									{/each}
+								{/if}
 							</select>
 						</div>
-						{#if statusAction.new_status && statusRequiresException[statusAction.new_status]}
-							<div class="form-group">
-								<label>
-									异常原因 *
-									<span class="hint-star">必填</span>
-								</label>
-								<textarea
-									bind:value={statusAction.exception_reason}
-									placeholder={statusExceptionHints[statusAction.new_status]}
-									rows="3"
-									required
-								></textarea>
-								<div class="form-hint">
-									{statusExceptionHints[statusAction.new_status]}
+
+						{#if statusAction.new_status}
+							{@const t = transitionMap[statusAction.new_status]}
+							{@const needException = t ? t.requires_exception_reason : statusRequiresException[statusAction.new_status]}
+							{@const hint = t ? t.exception_hint : (statusExceptionHints[statusAction.new_status] || '')}
+							{@const suggested = t ? t.suggested_owner : null}
+
+							{#if suggested && suggested.role !== 'closed'}
+								<div class="suggested-owner-card">
+									<div class="owner-icon">→</div>
+									<div class="owner-body">
+										<div class="owner-title">流转后建议责任人</div>
+										<div class="owner-name">
+											{suggested.first_name || ''}{suggested.last_name || ''}
+											{#if suggested.username && !(suggested.first_name)}
+												（{suggested.username}）
+											{/if}
+										</div>
+										<div class="owner-role">{suggested.role_display}</div>
+									</div>
 								</div>
-							</div>
+							{/if}
+
+							{#if needException}
+								<div class="form-group">
+									<label>
+										异常原因 *
+										<span class="hint-star">必填</span>
+									</label>
+									<textarea
+										bind:value={statusAction.exception_reason}
+										placeholder={hint || '请详细说明异常原因...'}
+										rows="3"
+										required
+									></textarea>
+									{#if hint}
+										<div class="form-hint">{hint}</div>
+									{/if}
+								</div>
+							{/if}
 						{/if}
+
 						{#if statusAction.new_status === 'timeout' || statusAction.new_status === 'status_conflict'}
 							<div class="form-group">
 								<label>预警等级</label>
@@ -1637,6 +1720,103 @@
 		font-size: 12px;
 		color: #6b7280;
 		line-height: 1.5;
+	}
+
+	.suggested-owner-card {
+		display: flex;
+		align-items: stretch;
+		gap: 12px;
+		padding: 10px 12px;
+		margin-bottom: 16px;
+		background: #eff6ff;
+		border: 1px solid #bfdbfe;
+		border-radius: 6px;
+	}
+
+	.suggested-owner-card .owner-icon {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		font-size: 20px;
+		color: #3b82f6;
+		font-weight: bold;
+	}
+
+	.suggested-owner-card .owner-title {
+		font-size: 11px;
+		color: #6b7280;
+		margin-bottom: 2px;
+	}
+
+	.suggested-owner-card .owner-name {
+		font-size: 15px;
+		font-weight: 600;
+		color: #1e3a8a;
+	}
+
+	.suggested-owner-card .owner-role {
+		font-size: 12px;
+		color: #2563eb;
+		margin-top: 2px;
+	}
+
+	.notice-reason {
+		margin-top: 8px;
+		padding: 6px 10px;
+		background: #fef3c7;
+		border-left: 3px solid #f59e0b;
+		font-size: 13px;
+		color: #92400e;
+		line-height: 1.5;
+	}
+
+	.role-permission-hint {
+		margin-top: 12px;
+		padding: 8px 12px;
+		background: #f1f5f9;
+		color: #475569;
+		font-size: 12px;
+		border-radius: 4px;
+		line-height: 1.5;
+	}
+
+	.no-permission-box {
+		display: flex;
+		gap: 14px;
+		padding: 20px;
+		margin-top: 10px;
+		background: #fafafa;
+		border: 1px dashed #d1d5db;
+		border-radius: 8px;
+		align-items: flex-start;
+	}
+
+	.no-permission-box .lock-icon {
+		font-size: 28px;
+		flex-shrink: 0;
+	}
+
+	.no-permission-box .lock-title {
+		font-size: 14px;
+		font-weight: 600;
+		color: #374151;
+		margin-bottom: 4px;
+	}
+
+	.no-permission-box .lock-desc {
+		font-size: 13px;
+		color: #6b7280;
+		line-height: 1.6;
+	}
+
+	.status-actions h3 {
+		font-size: 14px;
+		font-weight: 600;
+		color: #374151;
+		margin-bottom: 12px;
+		padding-bottom: 8px;
+		border-bottom: 1px solid #e5e7eb;
 	}
 
 	.checkbox-group label {
