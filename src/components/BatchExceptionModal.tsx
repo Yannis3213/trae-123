@@ -24,11 +24,12 @@ export function BatchExceptionModal({ ids, onClose, onDone }: BatchExceptionModa
     setError('');
     setSubmitting(true);
     try {
-      const data = await apiPost<BatchExceptionResult[]>('/api/calibrations/batch-exception', {
+      const data = await apiPost<{ results: BatchExceptionResult[] }>('/api/calibrations/batch-exception', {
         ids,
         reason,
+        category: '批量异常',
       });
-      setResults(data);
+      setResults(data.results);
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败');
     } finally {
@@ -38,6 +39,7 @@ export function BatchExceptionModal({ ids, onClose, onDone }: BatchExceptionModa
 
   const hasFailure = results?.some((r) => !r.success);
   const allSuccess = results?.every((r) => r.success);
+  const successCount = results?.filter((r) => r.success).length || 0;
 
   return (
     <div class="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={onClose}>
@@ -50,16 +52,18 @@ export function BatchExceptionModal({ ids, onClose, onDone }: BatchExceptionModa
           {results ? (
             <div class="space-y-4">
               <div class={`p-3 rounded-md text-sm ${allSuccess ? 'bg-primary-50 text-primary-700' : 'bg-warning-50 text-warning-700'}`}>
-                {allSuccess ? '全部标记成功' : '部分标记失败，请查看详情'}
+                {allSuccess
+                  ? `全部 ${results.length} 项标记成功`
+                  : `${successCount}/${results.length} 项标记成功，部分标记失败`}
               </div>
               <ul class="space-y-2 max-h-60 overflow-y-auto">
                 {results.map((r) => (
-                  <li key={r.id} class="flex items-center justify-between text-sm p-2 rounded bg-slate-50">
-                    <span class="text-slate-700">ID: {r.id}</span>
+                  <li key={r.id} class={`flex items-center justify-between text-sm p-2 rounded ${r.success ? 'bg-primary-50' : 'bg-red-50'}`}>
+                    <span class="text-slate-700">校准单 ID: {r.id}</span>
                     {r.success ? (
-                      <span class="text-primary-600">成功</span>
+                      <span class="text-primary-600 font-medium">✓ 成功</span>
                     ) : (
-                      <span class="text-red-600">失败: {r.reason}</span>
+                      <span class="text-red-600 font-medium">✗ 失败: {r.reason}</span>
                     )}
                   </li>
                 ))}

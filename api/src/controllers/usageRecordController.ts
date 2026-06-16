@@ -22,6 +22,14 @@ usageRecords.post('/:id/usage-records', async (c) => {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
+  if (form.status === '已复查') {
+    return c.json({ error: '已复查的校准单不能添加使用记录' }, 400);
+  }
+
+  if (form.status !== '待确认' && form.status !== '异常') {
+    return c.json({ error: '只能对待确认或异常状态的校准单添加使用记录' }, 400);
+  }
+
   const now = new Date().toISOString();
   const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
 

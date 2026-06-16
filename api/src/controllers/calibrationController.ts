@@ -43,7 +43,12 @@ calibration.get('/', (c) => {
   ).get(...params) as { total: number };
 
   const rows = db.prepare(
-    `SELECT cf.* FROM calibration_forms cf LEFT JOIN users u ON cf.responsiblePersonId = u.id ${whereClause} ORDER BY cf.updatedAt DESC LIMIT ? OFFSET ?`
+    `SELECT cf.*,
+      (SELECT COUNT(*) FROM process_records WHERE formId = cf.id) as processCount,
+      (SELECT COUNT(*) FROM audit_notes WHERE formId = cf.id) as auditCount,
+      (SELECT COUNT(*) FROM exception_reasons WHERE formId = cf.id) as exceptionCount,
+      (SELECT reason FROM exception_reasons WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestExceptionReason
+    FROM calibration_forms cf LEFT JOIN users u ON cf.responsiblePersonId = u.id ${whereClause} ORDER BY cf.updatedAt DESC LIMIT ? OFFSET ?`
   ).all(...params, pageSize, offset) as any[];
 
   return c.json({
@@ -137,12 +142,20 @@ calibration.put('/:id', async (c) => {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
-  if (user.role !== 'collector' && form.alertLevel !== '退回补正') {
-    return c.json({ error: '只有收样员或退回补正状态可以修改' }, 403);
+  if (user.role !== 'collector') {
+    return c.json({ error: '只有收样员可以修改校准单' }, 403);
   }
 
   const body = await c.req.json() as any;
   const now = new Date().toISOString();
+  const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
+
+  const action = body.action || '修改校准单';
+  const actionContentMap: Record<string, string> = {
+    '补齐材料': `收样员补齐材料，预警等级从"${form.alertLevel}"变更为"正常"`,
+    '重新提交': `收样员重新提交，负责人变更为"${body.responsiblePersonName || form.responsiblePersonName}"，预警等级从"${form.alertLevel}"变更为"正常"`,
+    '修改校准单': '修改校准单信息',
+  };
 
   const fields: string[] = [];
   const params: any[] = [];
@@ -163,12 +176,20 @@ calibration.put('/:id', async (c) => {
   params.push(now);
   params.push(id);
 
-  db.prepare(`UPDATE calibration_forms SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+  const transaction = db.transaction(() => {
+    db.prepare(`UPDATE calibration_forms SET ${fields.join(', ')} WHERE id = ?`).run(...params);
 
-  const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
-  db.prepare(
-    'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(id, '修改校准单', `修改校准单信息`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+    const content = actionContentMap[action] || actionContentMap['修改校准单'];
+    db.prepare(
+      'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, action, content, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+
+    db.prepare(
+      'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
+    ).run(id, `${action}：${content}`, form.status, dbUser?.name || '', now);
+  });
+
+  transaction();
 
   const updated = db.prepare('SELECT * FROM calibration_forms WHERE id = ?').get(id);
   return c.json(updated);

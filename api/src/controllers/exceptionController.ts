@@ -18,12 +18,36 @@ exceptions.post('/:id/exceptions', async (c) => {
     return c.json({ error: '校准单不存在' }, 404);
   }
 
-  const now = new Date().toISOString();
-  const dbUser = db.prepare('SELECT name FROM users WHERE username = ?').get(user.username) as any;
+  if (user.role === 'collector') {
+    return c.json({ error: '收样员不能添加异常原因' }, 403);
+  }
 
-  db.prepare(
-    'INSERT INTO exception_reasons (formId, reason, category, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
-  ).run(formId, body.reason, body.category || '其他', dbUser?.name || '', now);
+  if (form.status === '已复查') {
+    return c.json({ error: '已复查的校准单不能添加异常原因' }, 400);
+  }
+
+  if (form.status !== '异常' && form.status !== '待确认') {
+    return c.json({ error: '只能对异常或待确认状态的校准单添加异常原因' }, 400);
+  }
+
+  const now = new Date().toISOString();
+  const dbUser = db.prepare('SELECT id, name FROM users WHERE username = ?').get(user.username) as any;
+
+  const transaction = db.transaction(() => {
+    db.prepare(
+      'INSERT INTO exception_reasons (formId, reason, category, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
+    ).run(formId, body.reason, body.category || '其他', dbUser?.name || '', now);
+
+    db.prepare(
+      'INSERT INTO process_records (formId, action, content, operatorId, operatorName, operatorRole, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(formId, '添加异常原因', `添加异常原因[${body.category || '其他'}]：${body.reason}`, dbUser?.id || 1, dbUser?.name || '', user.role, form.status, now);
+
+    db.prepare(
+      'INSERT INTO audit_notes (formId, note, status, createdBy, createdAt) VALUES (?, ?, ?, ?, ?)'
+    ).run(formId, `添加异常原因[${body.category || '其他'}]：${body.reason}`, form.status, dbUser?.name || '', now);
+  });
+
+  transaction();
 
   const newException = db.prepare('SELECT * FROM exception_reasons WHERE formId = ? ORDER BY createdAt DESC LIMIT 1').get(formId);
   return c.json(newException, 201);

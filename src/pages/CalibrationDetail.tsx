@@ -57,6 +57,7 @@ export function CalibrationDetail({ id }: { id: string }) {
     try {
       await apiPut(`/api/calibrations/${detail.id}`, {
         alertLevel: '正常',
+        action: '补齐材料',
       });
       await fetchDetail();
     } catch (err) {
@@ -76,6 +77,7 @@ export function CalibrationDetail({ id }: { id: string }) {
           responsiblePersonId: engineerUser[0].id,
           responsiblePersonName: engineerUser[0].name,
           alertLevel: '正常',
+          action: '重新提交',
         });
       }
       await fetchDetail();

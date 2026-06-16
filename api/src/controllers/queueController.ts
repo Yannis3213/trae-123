@@ -29,7 +29,12 @@ queue.get('/', (c) => {
   }
 
   const forms = db.prepare(
-    `SELECT * FROM calibration_forms ${whereClause} ORDER BY deadline ASC`
+    `SELECT cf.*,
+      (SELECT COUNT(*) FROM audit_notes WHERE formId = cf.id) as auditCount,
+      (SELECT COUNT(*) FROM exception_reasons WHERE formId = cf.id) as exceptionCount,
+      (SELECT reason FROM exception_reasons WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestExceptionReason,
+      (SELECT note FROM audit_notes WHERE formId = cf.id ORDER BY createdAt DESC LIMIT 1) as latestAuditNote
+    FROM calibration_forms cf ${whereClause} ORDER BY cf.deadline ASC`
   ).all(...params) as any[];
 
   const items = forms.map((form) => {
@@ -47,6 +52,10 @@ queue.get('/', (c) => {
       alertLevel: form.alertLevel,
       status: form.status,
       daysOverdue,
+      auditCount: form.auditCount || 0,
+      exceptionCount: form.exceptionCount || 0,
+      latestExceptionReason: form.latestExceptionReason || null,
+      latestAuditNote: form.latestAuditNote || null,
     };
   });
 

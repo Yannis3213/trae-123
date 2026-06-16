@@ -152,7 +152,12 @@ export function CalibrationList() {
                   <div class="flex items-center gap-4 mt-1 text-xs text-slate-400">
                     <span>负责人: {form.responsiblePersonName}</span>
                     <span>截止日期: {form.deadline}</span>
+                    {(form.auditCount ?? 0) > 0 && <span>审计: {form.auditCount}条</span>}
+                    {(form.exceptionCount ?? 0) > 0 && <span>异常: {form.exceptionCount}条</span>}
                   </div>
+                  {form.latestExceptionReason && (
+                    <div class="text-xs text-red-500 mt-1 truncate">最新异常: {form.latestExceptionReason}</div>
+                  )}
                 </div>
                 <span class="text-slate-300">›</span>
               </div>

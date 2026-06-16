@@ -133,6 +133,18 @@ export function MonthlyQueue() {
                             )}
                           </span>
                         </div>
+                        {item.latestExceptionReason && (
+                          <div class="text-xs text-red-500 mt-1 truncate">异常: {item.latestExceptionReason}</div>
+                        )}
+                        {item.latestAuditNote && (
+                          <div class="text-xs text-slate-400 mt-1 truncate">审计: {item.latestAuditNote}</div>
+                        )}
+                        {(item.auditCount > 0 || item.exceptionCount > 0) && (
+                          <div class="flex gap-2 mt-1">
+                            {item.auditCount > 0 && <span class="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-500">审计{item.auditCount}条</span>}
+                            {item.exceptionCount > 0 && <span class="text-xs bg-red-50 px-1.5 py-0.5 rounded text-red-500">异常{item.exceptionCount}条</span>}
+                          </div>
+                        )}
                       </div>
                     ))
                   )}

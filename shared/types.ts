@@ -23,6 +23,10 @@ export interface CalibrationForm {
   deadline: string;
   createdAt: string;
   updatedAt: string;
+  processCount?: number;
+  auditCount?: number;
+  exceptionCount?: number;
+  latestExceptionReason?: string | null;
 }
 
 export interface Attachment {
@@ -91,6 +95,10 @@ export interface QueueItem {
   alertLevel: AlertLevel;
   status: CalibrationStatus;
   daysOverdue: number;
+  auditCount: number;
+  exceptionCount: number;
+  latestExceptionReason: string | null;
+  latestAuditNote: string | null;
 }
 
 export interface BatchExceptionResult {
