@@ -1,6 +1,6 @@
 import { createSignal, createEffect, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
-import { api, statusMap } from '../api';
+import { api, statusMap, roleMap } from '../api';
 
 const TABS = [
   { key: 'pending_assignment', label: '待分派' },
@@ -17,8 +17,13 @@ export default function OrderList() {
   const [page, setPage] = createSignal(1);
   const [total, setTotal] = createSignal(0);
   const [pageSize] = createSignal(10);
+  const [user, setUser] = createSignal(null);
 
-  const user = JSON.parse(localStorage.getItem('user') || '{}');
+  createEffect(() => {
+    const u = localStorage.getItem('user');
+    if (u) setUser(JSON.parse(u));
+    loadOrders();
+  });
 
   const loadOrders = async () => {
     setLoading(true);
@@ -38,10 +43,6 @@ export default function OrderList() {
     }
   };
 
-  createEffect(() => {
-    loadOrders();
-  });
-
   const handleTabChange = (key) => {
     setActiveTab(key);
     setPage(1);
@@ -54,7 +55,7 @@ export default function OrderList() {
   };
 
   const handleCreate = () => {
-    alert('新建功能请使用批量导入');
+    navigate('/import');
   };
 
   const handleView = (id) => {
@@ -62,6 +63,14 @@ export default function OrderList() {
   };
 
   const totalPages = () => Math.ceil(total() / pageSize());
+
+  const renderCurrentHandler = (order) => {
+    const handler = order.current_handler;
+    const role = order.current_role;
+    if (handler) return handler;
+    if (role) return roleMap[role] || role;
+    return '-';
+  };
 
   return (
     <div>
@@ -79,7 +88,7 @@ export default function OrderList() {
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
             />
             <button class="btn btn-default" onClick={handleSearch}>搜索</button>
-            <button class="btn btn-primary" onClick={handleCreate}>新建服务单</button>
+            <button class="btn btn-primary" onClick={handleCreate}>批量导入</button>
           </div>
         </div>
 
@@ -114,14 +123,14 @@ export default function OrderList() {
                   <tr>
                     <td>{order.order_no}</td>
                     <td>{order.patient_name}</td>
-                    <td>{order.therapy_item}</td>
-                    <td>{order.schedule_date}</td>
+                    <td>{order.therapy_items || '-'}</td>
+                    <td>{order.schedule_date} {order.schedule_time}</td>
                     <td>
                       <span class={`status-tag status-${order.status}`}>
                         {statusMap[order.status]?.label || order.status}
                       </span>
                     </td>
-                    <td>{order.current_handler || '-'}</td>
+                    <td>{renderCurrentHandler(order)}</td>
                     <td>{order.created_at?.slice(0, 16)}</td>
                     <td>
                       <button class="btn-link" onClick={() => handleView(order.id)}>查看</button>

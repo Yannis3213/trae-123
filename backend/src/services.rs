@@ -2,7 +2,7 @@ use sqlx::SqlitePool;
 use crate::error::{AppError, AppResult};
 use crate::db::{
     User, UserDto, LoginRequest, LoginResponse,
-    TherapyServiceOrder, TherapyServiceOrderDetail,
+    TherapyServiceOrder, TherapyServiceOrderItem, TherapyServiceOrderDetail,
     AuditTrail, CreateOrderRequest, UpdateOrderRequest, ProcessOrderRequest,
     ImportBatch, ImportRecord, ImportResult,
     StatisticsResponse, PageQuery, PageResult, Notification, ConsultationRecord,
@@ -65,24 +65,24 @@ impl OrderService {
         query: PageQuery,
         user_role: &str,
         user_id: &str,
-    ) -> AppResult<PageResult<TherapyServiceOrder>> {
+    ) -> AppResult<PageResult<TherapyServiceOrderItem>> {
         let page = query.page.unwrap_or(1).max(1);
         let page_size = query.page_size.unwrap_or(20).min(100);
         let offset = (page - 1) * page_size;
 
         let mut where_clauses = vec![];
-        let mut params: Vec<&str> = vec![];
+        let mut params: Vec<String> = vec![];
 
         if let Some(ref status) = query.status {
             where_clauses.push("status = ?");
-            params.push(status);
+            params.push(status.clone());
         }
 
         if let Some(ref keyword) = query.keyword {
             where_clauses.push("(patient_name LIKE ? OR order_no LIKE ? OR diagnosis LIKE ?)");
-            params.push(keyword);
-            params.push(keyword);
-            params.push(keyword);
+            params.push(format!("%{}%", keyword));
+            params.push(format!("%{}%", keyword));
+            params.push(format!("%{}%", keyword));
         }
 
         if user_role == "registrar" {
@@ -91,6 +91,8 @@ impl OrderService {
             where_clauses.push("status = 'transferred'");
         } else if user_role == "reviewer" {
             where_clauses.push("status = 'visited' OR status = 'transferred'");
+        } else if user_role == "pharmacy" {
+            where_clauses.push("status = 'visited' OR status = 'archived'");
         }
 
         let where_sql = if where_clauses.is_empty() {
@@ -127,8 +129,63 @@ impl OrderService {
             q.fetch_all(pool).await?
         };
 
+        let mut list_items = Vec::new();
+        for order in items {
+            let registrar_name = if let Some(ref id) = order.registrar_id {
+                sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            } else {
+                None
+            };
+
+            let supervisor_name = if let Some(ref id) = order.supervisor_id {
+                sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            } else {
+                None
+            };
+
+            let reviewer_name = if let Some(ref id) = order.reviewer_id {
+                sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            } else {
+                None
+            };
+
+            let current_role = match order.status.as_str() {
+                "pending_assignment" => Some("registrar".to_string()),
+                "transferred" => Some("supervisor".to_string()),
+                "visited" => Some("reviewer".to_string()),
+                "archived" => None,
+                _ => None,
+            };
+
+            let current_handler = match order.status.as_str() {
+                "pending_assignment" => registrar_name.clone(),
+                "transferred" => supervisor_name.clone(),
+                "visited" => reviewer_name.clone(),
+                "archived" => None,
+                _ => None,
+            };
+
+            list_items.push(TherapyServiceOrderItem {
+                order,
+                registrar_name,
+                supervisor_name,
+                reviewer_name,
+                current_role,
+                current_handler,
+            });
+        }
+
         Ok(PageResult {
-            items,
+            items: list_items,
             total,
             page,
             page_size,
@@ -138,6 +195,7 @@ impl OrderService {
     pub async fn get_order_detail(
         pool: &SqlitePool,
         order_id: &str,
+        user_role: &str,
     ) -> AppResult<TherapyServiceOrderDetail> {
         let order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
             "SELECT * FROM therapy_service_orders WHERE id = ?"
@@ -153,12 +211,18 @@ impl OrderService {
         .fetch_all(pool)
         .await?;
 
-        let consultation_records: Vec<ConsultationRecord> = sqlx::query_as::<_, ConsultationRecord>(
-            "SELECT * FROM consultation_records WHERE order_id = ? ORDER BY created_at"
-        )
-        .bind(order_id)
-        .fetch_all(pool)
-        .await?;
+        let can_see_consultation = matches!(user_role, "supervisor" | "reviewer" | "pharmacy");
+
+        let consultation_records: Vec<ConsultationRecord> = if can_see_consultation {
+            sqlx::query_as::<_, ConsultationRecord>(
+                "SELECT * FROM consultation_records WHERE order_id = ? ORDER BY created_at"
+            )
+            .bind(order_id)
+            .fetch_all(pool)
+            .await?
+        } else {
+            Vec::new()
+        };
 
         let registrar_name = if let Some(ref id) = order.registrar_id {
             sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
@@ -191,16 +255,37 @@ impl OrderService {
             "pending_assignment" => Some("registrar".to_string()),
             "transferred" => Some("supervisor".to_string()),
             "visited" => Some("reviewer".to_string()),
-            "archived" => Some("reviewer".to_string()),
+            "archived" => None,
             _ => None,
         };
 
-        let available_actions: Vec<String> = match order.status.as_str() {
+        let current_handler = match order.status.as_str() {
+            "pending_assignment" => registrar_name.clone(),
+            "transferred" => supervisor_name.clone(),
+            "visited" => reviewer_name.clone(),
+            "archived" => None,
+            _ => None,
+        };
+
+        let all_actions: Vec<String> = match order.status.as_str() {
             "pending_assignment" => vec!["transfer".to_string()],
             "transferred" => vec!["visit".to_string(), "reject".to_string()],
             "visited" => vec!["archive".to_string()],
             _ => vec![],
         };
+
+        let available_actions: Vec<String> = all_actions
+            .into_iter()
+            .filter(|action| {
+                match (user_role, action.as_str()) {
+                    ("registrar", "transfer") => true,
+                    ("supervisor", "visit") => true,
+                    ("supervisor", "reject") => true,
+                    ("reviewer", "archive") => true,
+                    _ => false,
+                }
+            })
+            .collect();
 
         Ok(TherapyServiceOrderDetail {
             order,
@@ -210,6 +295,7 @@ impl OrderService {
             audit_trails,
             consultation_records,
             current_role,
+            current_handler,
             available_actions,
         }.into())
     }

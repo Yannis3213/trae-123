@@ -84,11 +84,13 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
     ];
 
     let mut order_ids = Vec::new();
+    let mut order_nos = Vec::new();
 
     for (i, (name, gender, age, diagnosis, items, date, time, status, rev_id)) in demo_orders.iter().enumerate() {
         let order_id = new_uuid();
         let order_no = format!("TSO-2024061{:04}-{}", i + 1, &order_id[..6]);
         order_ids.push(order_id.clone());
+        order_nos.push(order_no.clone());
 
         let sup_id = if *status == "transferred" || *status == "visited" || *status == "archived" {
             Some(supervisor_id.clone())
@@ -200,6 +202,19 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         }
     }
 
+    let import_raw_template = |name: &str, gender: &str, age: i32, diagnosis: &str, items: &str, date: &str, time: &str| -> String {
+        serde_json::json!({
+            "patient_name": name,
+            "patient_gender": gender,
+            "patient_age": age,
+            "diagnosis": diagnosis,
+            "therapy_items": items,
+            "schedule_date": date,
+            "schedule_time": time,
+            "remark": "导入创建"
+        }).to_string()
+    };
+
     let batch_id1 = new_uuid();
     let batch_no1 = "IMP-20240618001".to_string();
     sqlx::query(
@@ -217,26 +232,21 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
-    let success_raw = serde_json::json!({
-        "patient_name": "郑成功",
-        "patient_gender": "男",
-        "patient_age": 50,
-        "diagnosis": "腰肌劳损",
-        "therapy_items": "推拿、拔罐",
-        "schedule_date": "2024-06-23",
-        "schedule_time": "09:00",
-        "remark": Some("老患者")
-    }).to_string();
+    let batch1_records = vec![
+        ("success", 1, "郑成功", "男", 50, "腰肌劳损", "推拿、拔罐、红外线", "2024-06-23", "09:00", None::<String>, None::<String>),
+        ("success", 2, "王小虎", "男", 35, "颈椎病", "颈椎牵引、针灸", "2024-06-23", "10:00", None, None),
+        ("success", 3, "张大壮", "男", 42, "肩周炎", "针灸、电疗、热敷", "2024-06-23", "14:00", None, None),
+        ("failed", 4, "李二狗", "男", 0, "未知", "推拿", "2024-06-23", "15:00", Some("字段校验失败：患者年龄必须大于0".to_string()), None),
+        ("conflict", 5, "王大明", "男", 45, "腰椎间盘突出", "针灸、推拿、拔罐", "2024-06-18", "09:00", Some("冲突：同日期同时段已有相同患者的服务单".to_string()), Some(order_ids[0].clone())),
+    ];
 
-    for (i, (r_status, row, order_no_suffix, p_name, err, conf_id, raw)) in vec![
-        ("success", 1, "001", "郑成功", None::<String>, None::<String>, Some(success_raw.clone())),
-        ("success", 2, "002", "王小虎", None, None, Some(success_raw.clone())),
-        ("success", 3, "003", "张大壮", None, None, Some(success_raw.clone())),
-        ("failed", 4, "004", "李二狗", Some("字段校验失败：年龄必须大于0".to_string()), None, Some(success_raw.clone())),
-        ("conflict", 5, "005", "王大明", Some("存在相同排班的服务单".to_string()), Some(order_ids[0].clone()), Some(success_raw.clone())),
-    ].into_iter().enumerate() {
+    let mut batch1_import_order_ids = Vec::new();
+
+    for (idx, (status, row, name, gender, age, diagnosis, items, date, time, err, conf_id)) in batch1_records.into_iter().enumerate() {
         let rec_id = new_uuid();
-        let order_no = format!("TSO-IMP-20240618001-{:04}", i + 1);
+        let order_no = format!("TSO-IMP-18{:04}-{}", idx + 1, &rec_id[..6]);
+        let raw = import_raw_template(name, gender, age, diagnosis, items, date, time);
+
         sqlx::query(
             r#"
             INSERT INTO import_records
@@ -248,7 +258,7 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         .bind(&batch_id1)
         .bind(row)
         .bind(&order_no)
-        .bind(r_status)
+        .bind(status)
         .bind(&err)
         .bind(&conf_id)
         .bind(&raw)
@@ -256,6 +266,46 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         .bind(Utc::now())
         .execute(pool)
         .await?;
+
+        if status == "success" {
+            let new_order_id = new_uuid();
+            batch1_import_order_ids.push(new_order_id.clone());
+
+            sqlx::query(
+                r#"
+                INSERT INTO therapy_service_orders
+                (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
+                 therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assignment', '批量导入创建', ?, ?)
+                "#
+            )
+            .bind(&new_order_id)
+            .bind(&order_no)
+            .bind(name)
+            .bind(gender)
+            .bind(age)
+            .bind(diagnosis)
+            .bind(items)
+            .bind(date)
+            .bind(time)
+            .bind(&registrar_id)
+            .bind(Utc::now())
+            .bind(Utc::now())
+            .execute(pool)
+            .await?;
+
+            let audit_id = new_uuid();
+            sqlx::query(
+                "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import_create', ?, '张登记', 'registrar', ?, ?)"
+            )
+            .bind(&audit_id)
+            .bind(&new_order_id)
+            .bind(&registrar_id)
+            .bind(format!("批量导入创建，批次 IMP-20240618001 第{}行", row))
+            .bind(Utc::now())
+            .execute(pool)
+            .await?;
+        }
     }
 
     let batch_id2 = new_uuid();
@@ -265,7 +315,7 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         INSERT INTO import_batches
         (id, batch_no, total_count, success_count, failed_count, conflict_count,
          overwrite_count, new_count, operator_id, operator_name, status, created_at)
-        VALUES (?, ?, 3, 2, 0, 1, 1, 1, ?, '张登记', 'completed', ?)
+        VALUES (?, ?, 3, 2, 1, 1, 1, 1, ?, '张登记', 'completed', ?)
         "#
     )
     .bind(&batch_id2)
@@ -275,13 +325,20 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
-    for (i, (r_status, row, order_no_suffix, p_name, err, conf_id, retry, raw)) in vec![
-        ("success", 1, "001", "赵云飞", None::<String>, None::<String>, 0, Some(success_raw.clone())),
-        ("success", 2, "002", "钱多多", None, None, 0, Some(success_raw.clone())),
-        ("success", 3, "003", "王大明", None, Some(order_ids[0].clone()), 1, Some(success_raw)),
-    ].into_iter().enumerate() {
+    let failed_raw = import_raw_template("赵失败", "男", -1, "错误", "推拿", "2024-06-24", "09:00");
+    let new_raw = import_raw_template("赵云飞", "男", 48, "腰腿痛", "针灸、推拿、中频理疗", "2024-06-24", "10:00");
+    let overwrite_raw = import_raw_template("王大明", "男", 46, "腰椎间盘突出（复诊）", "针灸、推拿、拔罐、中药熏蒸", "2024-06-18", "09:00");
+
+    let batch2_records = vec![
+        ("success", 1, "赵云飞", "男", 48, None::<String>, None::<String>, 0, new_raw.clone(), true),
+        ("failed", 2, "赵失败", "男", -1, Some("字段校验失败：年龄不能为负数".to_string()), None, 0, failed_raw.clone(), false),
+        ("success", 3, "王大明（覆盖）", "男", 46, None, Some(order_ids[0].clone()), 1, overwrite_raw.clone(), false),
+    ];
+
+    for (idx, (status, row, name, gender, age, err, conf_id, retry, raw, is_new)) in batch2_records.into_iter().enumerate() {
         let rec_id = new_uuid();
-        let order_no = format!("TSO-IMP-20240619001-{:04}", i + 1);
+        let order_no = format!("TSO-IMP-19{:04}-{}", idx + 1, &rec_id[..6]);
+
         sqlx::query(
             r#"
             INSERT INTO import_records
@@ -293,7 +350,7 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         .bind(&batch_id2)
         .bind(row)
         .bind(&order_no)
-        .bind(r_status)
+        .bind(status)
         .bind(&err)
         .bind(&conf_id)
         .bind(retry)
@@ -303,17 +360,78 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         .execute(pool)
         .await?;
 
-        if retry > 0 {
-            let audit_id = new_uuid();
+        if is_new && status == "success" {
+            let new_order_id = new_uuid();
             sqlx::query(
-                "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'overwrite', ?, '张登记', 'registrar', '导入覆盖，来自批次 IMP-20240619001 行号 3', ?)"
+                r#"
+                INSERT INTO therapy_service_orders
+                (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
+                 therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assignment', '批量导入创建', ?, ?)
+                "#
             )
-            .bind(&audit_id)
-            .bind(order_ids[0].clone())
+            .bind(&new_order_id)
+            .bind(&order_no)
+            .bind(name)
+            .bind(gender)
+            .bind(age)
+            .bind("腰腿痛")
+            .bind("针灸、推拿、中频理疗")
+            .bind("2024-06-24")
+            .bind("10:00")
             .bind(&registrar_id)
+            .bind(Utc::now())
             .bind(Utc::now())
             .execute(pool)
             .await?;
+
+            let audit_id = new_uuid();
+            sqlx::query(
+                "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import_create', ?, '张登记', 'registrar', ?, ?)"
+            )
+            .bind(&audit_id)
+            .bind(&new_order_id)
+            .bind(&registrar_id)
+            .bind(format!("批量导入创建，批次 IMP-20240619001 第{}行", row))
+            .bind(Utc::now())
+            .execute(pool)
+            .await?;
+        }
+
+        if retry > 0 {
+            if let Some(ref conflict_order_id) = conf_id {
+                sqlx::query(
+                    r#"
+                    UPDATE therapy_service_orders SET
+                        patient_name = '王大明',
+                        patient_gender = '男',
+                        patient_age = 46,
+                        diagnosis = '腰椎间盘突出（复诊）',
+                        therapy_items = '针灸、推拿、拔罐、中药熏蒸',
+                        schedule_date = '2024-06-18',
+                        schedule_time = '09:00',
+                        remark = '导入覆盖更新',
+                        updated_at = ?
+                    WHERE id = ?
+                    "#
+                )
+                .bind(Utc::now())
+                .bind(conflict_order_id)
+                .execute(pool)
+                .await?;
+
+                let audit_id = new_uuid();
+                sqlx::query(
+                    "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'overwrite', ?, '张登记', 'registrar', ?, ?)"
+                )
+                .bind(&audit_id)
+                .bind(conflict_order_id)
+                .bind(&registrar_id)
+                .bind(format!("导入覆盖更新，来自批次 IMP-20240619001 第{}行，原服务单为首次登记，本次更新诊断和理疗项目", row))
+                .bind(Utc::now())
+                .execute(pool)
+                .await?;
+            }
         }
     }
 

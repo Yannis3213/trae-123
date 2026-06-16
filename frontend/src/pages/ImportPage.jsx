@@ -123,6 +123,7 @@ export default function ImportPage() {
     try {
       await api.retryImport(recordId, overwrite);
       alert('操作成功');
+      loadBatches();
       if (selectedBatchId()) {
         loadBatchRecords(selectedBatchId());
       }

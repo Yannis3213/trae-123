@@ -33,15 +33,7 @@ export default function OrderDetail() {
     const d = detail();
     if (!d) return false;
     if (!d.available_actions || !d.available_actions.includes(action)) return false;
-
-    if (action === 'transfer') return user.role === 'registrar';
-    if (action === 'visit') return user.role === 'supervisor';
-    if (action === 'archive') return user.role === 'reviewer';
-    if (action === 'reject') {
-      if (d.status === 'transferred') return user.role === 'supervisor';
-      if (d.status === 'visited') return user.role === 'reviewer';
-    }
-    return false;
+    return true;
   };
 
   const handleAction = async (action) => {
@@ -164,6 +156,10 @@ export default function OrderDetail() {
                 <div>
                   <div class="detail-label">当前处理角色</div>
                   <div class="detail-value">{roleMap[d.current_role] || d.current_role || '-'}</div>
+                </div>
+                <div>
+                  <div class="detail-label">当前处理人</div>
+                  <div class="detail-value">{d.current_handler || '-'}</div>
                 </div>
                 <div>
                   <div class="detail-label">患者姓名</div>

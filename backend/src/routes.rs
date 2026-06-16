@@ -9,7 +9,7 @@ use crate::error::AppResult;
 use crate::middleware::{AppState, AuthUser};
 use crate::db::{
     LoginRequest, LoginResponse, UserDto,
-    TherapyServiceOrder, TherapyServiceOrderDetail,
+    TherapyServiceOrder, TherapyServiceOrderItem, TherapyServiceOrderDetail,
     CreateOrderRequest, UpdateOrderRequest, ProcessOrderRequest,
     ImportBatch, ImportRecord, ImportResult,
     StatisticsResponse, PageQuery, PageResult, Notification, ConsultationRecord,
@@ -56,7 +56,7 @@ async fn list_orders(
     State(pool): State<SqlitePool>,
     auth: AuthUser,
     Query(query): Query<PageQuery>,
-) -> AppResult<PageResult<TherapyServiceOrder>> {
+) -> AppResult<PageResult<TherapyServiceOrderItem>> {
     OrderService::list_orders(&pool, query, &auth.role, &auth.user_id).await
 }
 
@@ -65,7 +65,7 @@ async fn get_order_detail(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> AppResult<TherapyServiceOrderDetail> {
-    OrderService::get_order_detail(&pool, &id).await
+    OrderService::get_order_detail(&pool, &id, &auth.role).await
 }
 
 async fn create_order(

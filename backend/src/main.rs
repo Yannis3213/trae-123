@@ -7,8 +7,9 @@ mod services;
 mod seed;
 
 use std::net::SocketAddr;
-use tower_http::cors::{CorsLayer, Any};
-use axum::http::Method;
+use tower_http::cors::{CorsLayer};
+use axum::http::{Method, HeaderValue};
+use axum::http::header::{ORIGIN, CONTENT_TYPE, AUTHORIZATION};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use db::init_db;
@@ -36,10 +37,18 @@ async fn main() -> anyhow::Result<()> {
 
     let state = AppState { pool };
 
+    let allowed_origins = [
+        "http://localhost:3009".parse::<HeaderValue>().unwrap(),
+        "http://127.0.0.1:3009".parse::<HeaderValue>().unwrap(),
+        "http://localhost:8009".parse::<HeaderValue>().unwrap(),
+        "http://127.0.0.1:8009".parse::<HeaderValue>().unwrap(),
+    ];
+
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(allowed_origins)
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
-        .allow_headers(Any);
+        .allow_headers([ORIGIN, CONTENT_TYPE, AUTHORIZATION])
+        .allow_credentials(true);
 
     let app = create_router(state).layer(cors);
 

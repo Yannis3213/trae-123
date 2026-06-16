@@ -5,9 +5,8 @@ import { api, statusMap, roleMap } from '../api';
 export default function Workbench() {
   const navigate = useNavigate();
   const [statistics, setStatistics] = createSignal(null);
-  const [recentOrders, setRecentOrders] = useState([]);
-  const [todaySchedule, setTodaySchedule] = useState([]);
-  const [user, setUser] = useState(null);
+  const [recentOrders, setRecentOrders] = createSignal([]);
+  const [user, setUser] = createSignal(null);
 
   createEffect(() => {
     const userStr = localStorage.getItem('user');
@@ -28,6 +27,14 @@ export default function Workbench() {
     } catch (e) {
       console.error(e);
     }
+  };
+
+  const renderCurrentHandler = (order) => {
+    const handler = order.current_handler;
+    const role = order.current_role;
+    if (handler) return handler;
+    if (role) return roleMap[role] || role;
+    return '-';
   };
 
   return (
@@ -77,8 +84,9 @@ export default function Workbench() {
                 <tr>
                   <th>服务单号</th>
                   <th>患者姓名</th>
-                  <th>诊断</th>
+                  <th>理疗项目</th>
                   <th>排班时间</th>
+                  <th>当前处理人</th>
                   <th>状态</th>
                 </tr>
               </thead>
@@ -87,10 +95,11 @@ export default function Workbench() {
                   <tr onClick={() => navigate(`/orders/${order.id}`)} style={{ cursor: 'pointer' }}>
                     <td style={{ fontSize: '12px', color: '#666' }}>{order.order_no}</td>
                     <td>{order.patient_name}</td>
-                    <td style={{ fontSize: '13px', color: '#666' }}>{order.diagnosis}</td>
+                    <td style={{ fontSize: '13px', color: '#666' }}>{order.therapy_items || '-'}</td>
                     <td style={{ fontSize: '13px' }}>
                       {order.schedule_date} {order.schedule_time}
                     </td>
+                    <td style={{ fontSize: '13px' }}>{renderCurrentHandler(order)}</td>
                     <td>
                       <span
                         class="status-tag"
@@ -103,7 +112,7 @@ export default function Workbench() {
                 ))}
                 {recentOrders().length === 0 && (
                   <tr>
-                    <td colspan="5" style={{ textAlign: 'center', color: '#999', padding: '40px' }}>
+                    <td colspan="6" style={{ textAlign: 'center', color: '#999', padding: '40px' }}>
                       暂无数据
                     </td>
                   </tr>
@@ -132,17 +141,17 @@ export default function Workbench() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <button
                 class="btn btn-primary"
-                onClick={() => navigate('/orders')}
-                style={{ width: '100%' }}
-              >
-                新建理疗服务单
-              </button>
-              <button
-                class="btn btn-default"
                 onClick={() => navigate('/import')}
                 style={{ width: '100%' }}
               >
                 批量导入
+              </button>
+              <button
+                class="btn btn-default"
+                onClick={() => navigate('/orders')}
+                style={{ width: '100%' }}
+              >
+                服务单列表
               </button>
               <button
                 class="btn btn-default"
@@ -188,9 +197,4 @@ export default function Workbench() {
       </div>
     </div>
   );
-}
-
-function useState(initial) {
-  const [s, setS] = createSignal(initial);
-  return [s, setS];
 }

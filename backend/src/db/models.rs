@@ -53,6 +53,17 @@ pub struct TherapyServiceOrder {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TherapyServiceOrderItem {
+    #[serde(flatten)]
+    pub order: TherapyServiceOrder,
+    pub registrar_name: Option<String>,
+    pub supervisor_name: Option<String>,
+    pub reviewer_name: Option<String>,
+    pub current_role: Option<String>,
+    pub current_handler: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TherapyServiceOrderDetail {
     #[serde(flatten)]
     pub order: TherapyServiceOrder,
@@ -62,6 +73,7 @@ pub struct TherapyServiceOrderDetail {
     pub audit_trails: Vec<AuditTrail>,
     pub consultation_records: Vec<ConsultationRecord>,
     pub current_role: Option<String>,
+    pub current_handler: Option<String>,
     pub available_actions: Vec<String>,
 }
 
