@@ -57,8 +57,17 @@
     </div>
 
     <div class="batch-bar" v-if="canUseBatchReturn && selectedIds.length > 0">
-      <span class="batch-text">已选 {{ selectedIds.length }} 项</span>
-      <button class="btn btn-danger btn-sm" @click="showBatchReturn = true">批量退回</button>
+      <span class="batch-text">
+        已选 {{ validSelectedIds.length }} 项
+        <span v-if="invalidSelectedIds.length > 0" style="color: #9ca3af; margin-left: 8px;">
+          ({{ invalidSelectedIds.length }} 项不可退回已自动过滤)
+        </span>
+      </span>
+      <button 
+        class="btn btn-danger btn-sm" 
+        @click="showBatchReturn = true"
+        :disabled="validSelectedIds.length === 0"
+      >批量退回</button>
       <button class="btn btn-sm" @click="clearSelection">取消选择</button>
     </div>
 
@@ -143,7 +152,10 @@
         <div class="modal-header">批量退回出库单</div>
         <div class="modal-body">
           <p style="margin-bottom: 16px; color: #6b7280;">
-            确认退回选中的 <strong>{{ selectedIds.length }}</strong> 张出库单？
+            确认退回选中的 <strong>{{ validSelectedIds.length }}</strong> 张出库单？
+            <span v-if="invalidSelectedIds.length > 0" style="color: #ef4444; display: block; margin-top: 8px;">
+              ⚠️ {{ invalidSelectedIds.length }} 张单据因状态或环节限制，将被自动跳过
+            </span>
           </p>
           <div class="form-item">
             <label>退回环节</label>
@@ -176,7 +188,11 @@
         </div>
         <div class="modal-footer">
           <button class="btn" @click="showBatchReturn = false">取消</button>
-          <button class="btn btn-danger" @click="confirmBatchReturn">确认退回</button>
+          <button 
+            class="btn btn-danger" 
+            @click="confirmBatchReturn"
+            :disabled="validSelectedIds.length === 0 || !batchReturnData.return_reason.trim()"
+          >确认退回</button>
         </div>
       </div>
     </div>
@@ -211,6 +227,24 @@ const batchReturnData = reactive({
   exception_reason: '',
   evidence_type: 'remark',
   evidence_value: '',
+})
+
+const validSelectedIds = computed(() => {
+  if (!orders.value.length) return []
+  const orderMap = new Map(orders.value.map(o => [o.id, o]))
+  return selectedIds.value.filter(id => {
+    const order = orderMap.get(id)
+    return order && canReturnOrder(order)
+  })
+})
+
+const invalidSelectedIds = computed(() => {
+  if (!orders.value.length) return []
+  const orderMap = new Map(orders.value.map(o => [o.id, o]))
+  return selectedIds.value.filter(id => {
+    const order = orderMap.get(id)
+    return !order || !canReturnOrder(order)
+  })
 })
 
 const statCards = [
@@ -303,6 +337,12 @@ const loadOrders = async () => {
       keyword: filters.keyword || undefined,
     }
     orders.value = await orderApi.list(params)
+    if (selectedIds.value.length > 0 && orders.value.length > 0) {
+      const validIds = validSelectedIds.value
+      if (validIds.length !== selectedIds.value.length) {
+        selectedIds.value = validIds
+      }
+    }
   } catch (e) {
     console.error('加载出库单失败', e)
   }
@@ -350,6 +390,10 @@ const goOperate = (order) => {
 }
 
 const confirmBatchReturn = async () => {
+  if (validSelectedIds.value.length === 0) {
+    alert('没有可退回的单据')
+    return
+  }
   if (!batchReturnData.return_reason.trim()) {
     alert('请输入退回原因')
     return
@@ -358,7 +402,7 @@ const confirmBatchReturn = async () => {
     const operator = currentUser.value?.username || 'warehouse_keeper_01'
     const res = await orderApi.batchReturn({
       operator,
-      order_ids: selectedIds.value,
+      order_ids: validSelectedIds.value,
       return_reason: batchReturnData.return_reason,
       current_stage: batchReturnData.current_stage,
       exception_reason: batchReturnData.exception_reason,

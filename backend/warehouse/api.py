@@ -400,6 +400,100 @@ def list_orders(
     return [_serialize_order(o) for o in qs]
 
 
+@api.post('/orders/batch-return', tags=['批量操作'])
+def batch_return(request, payload: BatchReturnIn):
+    results = []
+
+    user_role = _get_user_role(payload.operator)
+    operator_name = _get_user_name(payload.operator)
+
+    ok, msg = _check_permission(user_role, [Role.WAREHOUSE_SUPERVISOR, Role.OPERATION_MANAGER])
+    if not ok:
+        for order_id in payload.order_ids:
+            try:
+                order = OutboundOrder.objects.get(pk=order_id)
+                _add_operation_log(
+                    order, payload.current_stage, '权限拦截-批量退回',
+                    operator_name, user_role,
+                    f'尝试批量退回被拦截：{msg}'
+                )
+                results.append({'id': order_id, 'success': False, 'message': msg})
+            except:
+                results.append({'id': order_id, 'success': False, 'message': '单据不存在'})
+        return {'success': False, 'message': msg, 'results': results}
+
+    with transaction.atomic():
+        for order_id in payload.order_ids:
+            try:
+                order = OutboundOrder.objects.select_for_update().get(pk=order_id)
+
+                if order.status == OrderStatus.RETURNED:
+                    _add_operation_log(
+                        order, order.current_stage, '状态拦截-批量退回',
+                        operator_name, user_role,
+                        f'尝试批量退回被拦截：单据已处于退回状态'
+                    )
+                    results.append({'id': order_id, 'success': False, 'message': '单据已处于退回状态'})
+                    continue
+
+                if user_role == Role.WAREHOUSE_SUPERVISOR and order.current_stage == ProcessStage.OUTBOUND_HANDOVER:
+                    _add_operation_log(
+                        order, order.current_stage, '权限拦截-批量退回',
+                        operator_name, user_role,
+                        f'尝试批量退回被拦截：仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
+                    )
+                    results.append({
+                        'id': order_id,
+                        'success': False,
+                        'message': '仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
+                    })
+                    continue
+
+                old_status = order.status
+                old_stage = order.current_stage
+
+                order.status = OrderStatus.RETURNED
+                order.return_reason = payload.return_reason
+                order.return_operator = operator_name
+                order.current_stage = payload.current_stage
+                if payload.exception_reason:
+                    if order.exception_reason:
+                        order.exception_reason = order.exception_reason + '；' + payload.exception_reason
+                    else:
+                        order.exception_reason = payload.exception_reason
+
+                if payload.evidence_value:
+                    _add_evidence(
+                        order, payload.current_stage,
+                        payload.evidence_type, payload.evidence_value, operator_name
+                    )
+
+                _add_status_log(
+                    order, old_status, OrderStatus.RETURNED,
+                    old_stage, payload.current_stage,
+                    operator_name, user_role,
+                    payload.return_reason
+                )
+
+                _add_operation_log(
+                    order, payload.current_stage, '批量退回',
+                    operator_name, user_role,
+                    f'批量退回：{payload.return_reason}'
+                )
+
+                order.save()
+                results.append({'id': order_id, 'success': True})
+            except Exception as e:
+                results.append({'id': order_id, 'success': False, 'message': str(e)})
+
+    success_count = sum(1 for r in results if r['success'])
+    return {
+        'success': success_count > 0,
+        'message': f'成功退回 {success_count}/{len(results)} 张单据',
+        'results': results
+    }
+
+
 @api.get('/orders/{order_id}', response=OrderDetailOut, tags=['出库单'])
 def get_order(request, order_id: int):
     order = OutboundOrder.objects.get(pk=order_id)
@@ -798,101 +892,6 @@ def resubmit_order(request, order_id: int, payload: ResubmitIn):
         order.save()
 
     return {'success': True, 'order': _serialize_order(order)}
-
-
-@api.post('/orders/batch-return', tags=['批量操作'])
-def batch_return(request, payload: BatchReturnIn):
-    results = []
-
-    user_role = _get_user_role(payload.operator)
-    operator_name = _get_user_name(payload.operator)
-
-    ok, msg = _check_permission(user_role, [Role.WAREHOUSE_SUPERVISOR, Role.OPERATION_MANAGER])
-    if not ok:
-        for order_id in payload.order_ids:
-            try:
-                order = OutboundOrder.objects.get(pk=order_id)
-                _add_operation_log(
-                    order, payload.current_stage, '权限拦截-批量退回',
-                    operator_name, user_role,
-                    f'尝试批量退回被拦截：{msg}'
-                )
-                results.append({'id': order_id, 'success': False, 'message': msg})
-            except:
-                results.append({'id': order_id, 'success': False, 'message': '单据不存在'})
-        return {'success': False, 'message': msg, 'results': results}
-
-    with transaction.atomic():
-        for order_id in payload.order_ids:
-            try:
-                order = OutboundOrder.objects.select_for_update().get(pk=order_id)
-                order_stage_display = order.get_current_stage_display()
-
-                if order.status == OrderStatus.RETURNED:
-                    _add_operation_log(
-                        order, payload.current_stage, '状态拦截-批量退回',
-                        operator_name, user_role,
-                        f'尝试批量退回被拦截：单据已处于退回状态'
-                    )
-                    results.append({'id': order_id, 'success': False, 'message': '单据已处于退回状态'})
-                    continue
-
-                if user_role == Role.WAREHOUSE_SUPERVISOR and order.current_stage == ProcessStage.OUTBOUND_HANDOVER:
-                    _add_operation_log(
-                        order, payload.current_stage, '权限拦截-批量退回',
-                        operator_name, user_role,
-                        f'尝试批量退回被拦截：仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
-                    )
-                    results.append({
-                        'id': order_id,
-                        'success': False,
-                        'message': '仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
-                    })
-                    continue
-
-                old_status = order.status
-                old_stage = order.current_stage
-
-                order.status = OrderStatus.RETURNED
-                order.return_reason = payload.return_reason
-                order.return_operator = operator_name
-                order.current_stage = payload.current_stage
-                if payload.exception_reason:
-                    if order.exception_reason:
-                        order.exception_reason = order.exception_reason + '；' + payload.exception_reason
-                    else:
-                        order.exception_reason = payload.exception_reason
-
-                if payload.evidence_value:
-                    _add_evidence(
-                        order, payload.current_stage,
-                        payload.evidence_type, payload.evidence_value, operator_name
-                    )
-
-                _add_status_log(
-                    order, old_status, OrderStatus.RETURNED,
-                    old_stage, payload.current_stage,
-                    operator_name, user_role,
-                    payload.return_reason
-                )
-
-                _add_operation_log(
-                    order, payload.current_stage, '批量退回',
-                    operator_name, user_role,
-                    f'批量退回：{payload.return_reason}'
-                )
-
-                order.save()
-                results.append({'id': order_id, 'success': True})
-            except Exception as e:
-                results.append({'id': order_id, 'success': False, 'message': str(e)})
-
-    success_count = sum(1 for r in results if r['success'])
-    return {
-        'success': success_count > 0,
-        'message': f'成功退回 {success_count}/{len(results)} 张单据',
-        'results': results
-    }
 
 
 @api.get('/status-log/{order_id}', response=List[StatusLogOut], tags=['审计轨迹'])
