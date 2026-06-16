@@ -13,6 +13,7 @@ interface ModalState {
   error: string;
   selectedItems: number[];
   retrying: boolean;
+  expandedItems: number[];
 }
 
 export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
@@ -23,6 +24,7 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
     error: '',
     selectedItems: [],
     retrying: false,
+    expandedItems: [],
   });
 
   const handleFileChange = $((e: Event) => {
@@ -77,6 +79,15 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
       state.selectedItems = failedItems.map((item) => item.id);
     } else {
       state.selectedItems = [];
+    }
+  });
+
+  const toggleExpand = $((itemId: number) => {
+    const idx = state.expandedItems.indexOf(itemId);
+    if (idx > -1) {
+      state.expandedItems.splice(idx, 1);
+    } else {
+      state.expandedItems.push(itemId);
     }
   });
 
@@ -166,6 +177,7 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
                   <thead>
                     <tr>
                       {hasFailed && <th style={{ width: '40px' }}></th>}
+                      <th style={{ width: '40px' }}></th>
                       <th>行号</th>
                       <th>订舱号</th>
                       <th>结果</th>
@@ -182,37 +194,71 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
                           : item.result_type === 'conflict'
                           ? 'tag-orange'
                           : 'tag-red';
+                      const isExpanded = state.expandedItems.includes(item.id);
+                      const rawDataEntries = Object.entries(item.raw_data || {}).filter(
+                        ([k, v]) => v !== null && v !== ''
+                      );
 
                       return (
-                        <tr key={item.id}>
-                          {hasFailed && (
+                        <>
+                          <tr key={item.id}>
+                            {hasFailed && (
+                              <td>
+                                {isFailed && (
+                                  <input
+                                    type="checkbox"
+                                    checked={state.selectedItems.includes(item.id)}
+                                    onChange$={(e: any) => handleSelectItem(item.id, e.target.checked)}
+                                  />
+                                )}
+                              </td>
+                            )}
                             <td>
-                              {isFailed && (
-                                <input
-                                  type="checkbox"
-                                  checked={state.selectedItems.includes(item.id)}
-                                  onChange$={(e: any) => handleSelectItem(item.id, e.target.checked)}
-                                />
+                              <button
+                                class="btn btn-sm"
+                                style={{ padding: '2px 6px', fontSize: '12px' }}
+                                onClick$={() => toggleExpand(item.id)}
+                              >
+                                {isExpanded ? '−' : '+'}
+                              </button>
+                            </td>
+                            <td>{item.row_index}</td>
+                            <td>
+                              <strong>{item.booking_no}</strong>
+                            </td>
+                            <td>
+                              <span class={`tag ${resultClass}`}>{item.result_type_display}</span>
+                            </td>
+                            <td>
+                              {item.failure_reason_display || '-'}
+                              {item.failure_detail && (
+                                <div style={{ fontSize: '12px', color: '#999', marginTop: '2px' }}>
+                                  {item.failure_detail}
+                                </div>
                               )}
                             </td>
+                            <td>{item.retry_count}</td>
+                          </tr>
+                          {isExpanded && rawDataEntries.length > 0 && (
+                            <tr key={`${item.id}-raw`}>
+                              <td colSpan={hasFailed ? 7 : 6} style={{ backgroundColor: '#fafafa' }}>
+                                <div style={{ padding: '12px 16px' }}>
+                                  <div style={{ fontSize: '12px', color: '#666', marginBottom: '8px', fontWeight: 'bold' }}>
+                                    原始行数据
+                                  </div>
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px 16px', fontSize: '12px' }}>
+                                    {rawDataEntries.map(([key, value]) => (
+                                      <div key={key} style={{ display: 'flex', gap: '6px' }}>
+                                        <span style={{ color: '#999', minWidth: '80px' }}>{key}:</span>
+                                        <span style={{ color: '#333', wordBreak: 'break-all' }}>{String(value)}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
                           )}
-                          <td>{item.row_index}</td>
-                          <td>
-                            <strong>{item.booking_no}</strong>
-                          </td>
-                          <td>
-                            <span class={`tag ${resultClass}`}>{item.result_type_display}</span>
-                          </td>
-                          <td>
-                            {item.failure_reason_display || '-'}
-                            {item.failure_detail && (
-                              <div style={{ fontSize: '12px', color: '#999', marginTop: '2px' }}>
-                                {item.failure_detail}
-                              </div>
-                            )}
-                          </td>
-                          <td>{item.retry_count}</td>
-                        </tr>
+                        </>
                       );
                     })}
                   </tbody>

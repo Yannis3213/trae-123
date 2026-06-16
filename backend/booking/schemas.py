@@ -195,6 +195,7 @@ class BookingDetailOut(BookingApplicationOut):
 
 
 class CorrectionIn(BaseModel):
+    version: int = 1
     booking_data: BookingApplicationIn
     loading_data: Optional[LoadingConfirmationIn] = None
     opinion: str = ''
@@ -202,6 +203,7 @@ class CorrectionIn(BaseModel):
 
 
 class ReviewIn(BaseModel):
+    version: int = 1
     passed: bool
     opinion: str = ''
     remark: str = ''
@@ -209,6 +211,7 @@ class ReviewIn(BaseModel):
 
 
 class HandleIn(BaseModel):
+    version: int = 1
     action: str
     opinion: str = ''
     remark: str = ''
@@ -216,12 +219,14 @@ class HandleIn(BaseModel):
 
 
 class LoadingConfirmIn(BaseModel):
+    version: int = 1
     opinion: str = ''
     remark: str = ''
     evidence: str = ''
 
 
 class RegistrationIn(BaseModel):
+    version: int = 1
     so_no: str = ''
     carrier: str = ''
     booking_fee: float = 0

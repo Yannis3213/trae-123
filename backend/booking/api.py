@@ -321,6 +321,11 @@ def _auth_check(request, allowed_roles=None):
     return user
 
 
+def _version_check(booking, version: int):
+    if booking.version != version:
+        raise HttpError(409, f'版本冲突：当前版本为 {booking.version}，您提交的版本为 {version}，请刷新后重试')
+
+
 @api.get('/auth/me', response=UserOut, auth=None)
 def get_current_user(request):
     user = request.auth
@@ -503,29 +508,35 @@ def confirm_loading(request, booking_id: int, payload: LoadingConfirmIn):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
+    _version_check(booking, payload.version)
+
     if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION]:
         raise HttpError(400, '当前状态不允许确认装柜')
 
-    lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
-    lc.confirmed = True
-    lc.confirmed_by = user
-    lc.confirmed_at = timezone.now()
-    lc.opinion = payload.opinion
-    lc.evidence = payload.evidence
-    lc.remark = payload.remark
-    lc.save()
+    with transaction.atomic():
+        lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
+        lc.confirmed = True
+        lc.confirmed_by = user
+        lc.confirmed_at = timezone.now()
+        lc.opinion = payload.opinion
+        lc.evidence = payload.evidence
+        lc.remark = payload.remark
+        lc.save()
 
-    _add_op_record(
-        booking=booking,
-        action='confirm_loading',
-        action_display='确认装柜',
-        operator=user,
-        from_status=booking.status,
-        to_status=booking.status,
-        opinion=payload.opinion,
-        evidence=payload.evidence,
-        remark=payload.remark or '装柜确认完成',
-    )
+        booking.version += 1
+        booking.save()
+
+        _add_op_record(
+            booking=booking,
+            action='confirm_loading',
+            action_display='确认装柜',
+            operator=user,
+            from_status=booking.status,
+            to_status=booking.status,
+            opinion=payload.opinion,
+            evidence=payload.evidence,
+            remark=payload.remark or '装柜确认完成',
+        )
 
     return _loading_to_out(lc)
 
@@ -564,41 +575,47 @@ def register_booking(request, booking_id: int, payload: RegistrationIn):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
+    _version_check(booking, payload.version)
+
     if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION]:
         raise HttpError(400, '当前状态不允许办理订舱登记')
 
-    reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
+    with transaction.atomic():
+        reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
 
-    if payload.so_no:
-        reg.so_no = payload.so_no
-    if payload.carrier:
-        reg.carrier = payload.carrier
-    if payload.booking_fee:
-        reg.booking_fee = payload.booking_fee
-    if payload.ocean_freight:
-        reg.ocean_freight = payload.ocean_freight
-    if payload.currency:
-        reg.currency = payload.currency
+        if payload.so_no:
+            reg.so_no = payload.so_no
+        if payload.carrier:
+            reg.carrier = payload.carrier
+        if payload.booking_fee:
+            reg.booking_fee = payload.booking_fee
+        if payload.ocean_freight:
+            reg.ocean_freight = payload.ocean_freight
+        if payload.currency:
+            reg.currency = payload.currency
 
-    reg.registered = True
-    reg.registered_by = user
-    reg.registered_at = timezone.now()
-    reg.opinion = payload.opinion
-    reg.evidence = payload.evidence
-    reg.remark = payload.remark
-    reg.save()
+        reg.registered = True
+        reg.registered_by = user
+        reg.registered_at = timezone.now()
+        reg.opinion = payload.opinion
+        reg.evidence = payload.evidence
+        reg.remark = payload.remark
+        reg.save()
 
-    _add_op_record(
-        booking=booking,
-        action='register',
-        action_display='完成订舱登记',
-        operator=user,
-        from_status=booking.status,
-        to_status=booking.status,
-        opinion=payload.opinion,
-        evidence=payload.evidence,
-        remark=payload.remark or '订舱登记完成',
-    )
+        booking.version += 1
+        booking.save()
+
+        _add_op_record(
+            booking=booking,
+            action='register',
+            action_display='完成订舱登记',
+            operator=user,
+            from_status=booking.status,
+            to_status=booking.status,
+            opinion=payload.opinion,
+            evidence=payload.evidence,
+            remark=payload.remark or '订舱登记完成',
+        )
 
     return _registration_to_out(reg)
 
@@ -610,6 +627,11 @@ def correct_booking(request, booking_id: int, payload: CorrectionIn):
         booking = BookingApplication.objects.get(id=booking_id)
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
+
+    _version_check(booking, payload.version)
+
+    if booking.status not in [BookingStatus.NEEDS_CORRECTION, BookingStatus.REJECTED]:
+        raise HttpError(400, '当前状态不允许补正')
 
     old_status = booking.status
 
@@ -651,6 +673,11 @@ def review_booking(request, booking_id: int, payload: ReviewIn):
         booking = BookingApplication.objects.get(id=booking_id)
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
+
+    _version_check(booking, payload.version)
+
+    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION]:
+        raise HttpError(400, '当前状态不允许审核')
 
     old_status = booking.status
 
@@ -695,6 +722,8 @@ def handle_booking(request, booking_id: int, payload: HandleIn):
         booking = BookingApplication.objects.get(id=booking_id)
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
+
+    _version_check(booking, payload.version)
 
     old_status = booking.status
 
@@ -1127,6 +1156,7 @@ def retry_import_items(request, import_id: int, payload: BatchRetryIn):
             failure_detail = item.failure_detail
 
             try:
+                raw_data = item.raw_data or {}
                 existing = BookingApplication.objects.filter(booking_no=item.booking_no).first()
 
                 if existing:
@@ -1138,6 +1168,10 @@ def retry_import_items(request, import_id: int, payload: BatchRetryIn):
                         failure_detail = f'当前状态为{existing.get_status_display()}，无法覆盖'
                     else:
                         old_status = existing.status
+                        for key, val in raw_data.items():
+                            if hasattr(existing, key) and key not in ['id', 'booking_no', 'version', 'status']:
+                                if val is not None and val != '':
+                                    setattr(existing, key, val)
                         existing.version += 1
                         existing.save()
                         _add_op_record(
@@ -1156,9 +1190,14 @@ def retry_import_items(request, import_id: int, payload: BatchRetryIn):
                         failure_detail = ''
                         item.booking = existing
                 else:
+                    valid_data = {}
+                    for key, val in raw_data.items():
+                        if hasattr(BookingApplication, key) and val is not None and val != '':
+                            valid_data[key] = val
+                    if 'booking_no' not in valid_data:
+                        valid_data['booking_no'] = item.booking_no
                     new_booking = BookingApplication.objects.create(
-                        booking_no=item.booking_no,
-                        customer_name=f'导入客户_{item.booking_no}',
+                        **valid_data,
                         status=BookingStatus.PENDING_REVIEW,
                         version=1,
                         sales_person=user,

@@ -175,7 +175,7 @@ export default component$(() => {
 
     state.loadingConfirming = true;
     try {
-      await bookingApi.confirmLoading(state.booking.id, opinion || '', evidence || '');
+      await bookingApi.confirmLoading(state.booking.id, state.booking.version, opinion || '', evidence || '');
       await loadData();
       alert('装柜已确认');
     } catch (err: any) {
@@ -214,7 +214,7 @@ export default component$(() => {
 
     state.regProcessing = true;
     try {
-      await bookingApi.registerBooking(state.booking.id, {
+      await bookingApi.registerBooking(state.booking.id, state.booking.version, {
         so_no: regForm.so_no,
         carrier: regForm.carrier,
         booking_fee: Number(regForm.booking_fee),

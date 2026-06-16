@@ -154,9 +154,11 @@ export interface BatchImportResult {
 const API_BASE = '/api';
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const defaultHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+  const isFormData = options.body instanceof FormData;
+  const defaultHeaders: Record<string, string> = {};
+  if (!isFormData) {
+    defaultHeaders['Content-Type'] = 'application/json';
+  }
 
   const res = await fetch(`${API_BASE}${url}`, {
     ...options,
@@ -231,10 +233,10 @@ export const bookingApi = {
       body: JSON.stringify(data),
     }),
 
-  confirmLoading: (id: number, opinion = '', evidence = '', remark = '') =>
+  confirmLoading: (id: number, version: number, opinion = '', evidence = '', remark = '') =>
     request<LoadingConfirmation>(`/bookings/${id}/loading/confirm`, {
       method: 'POST',
-      body: JSON.stringify({ opinion, evidence, remark }),
+      body: JSON.stringify({ version, opinion, evidence, remark }),
     }),
 
   updateRegistration: (id: number, data: any) =>
@@ -243,28 +245,28 @@ export const bookingApi = {
       body: JSON.stringify(data),
     }),
 
-  registerBooking: (id: number, data: { so_no?: string; carrier?: string; booking_fee?: number; ocean_freight?: number; currency?: string; opinion?: string; remark?: string; evidence?: string }) =>
+  registerBooking: (id: number, version: number, data: { so_no?: string; carrier?: string; booking_fee?: number; ocean_freight?: number; currency?: string; opinion?: string; remark?: string; evidence?: string }) =>
     request<BookingRegistration>(`/bookings/${id}/registration/register`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ version, ...data }),
     }),
 
-  correct: (id: number, data: any) =>
+  correct: (id: number, version: number, data: any) =>
     request<BookingDetail>(`/bookings/${id}/correction`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ version, ...data }),
     }),
 
-  review: (id: number, data: { passed: boolean; opinion?: string; remark?: string; evidence?: string }) =>
+  review: (id: number, version: number, data: { passed: boolean; opinion?: string; remark?: string; evidence?: string }) =>
     request<BookingDetail>(`/bookings/${id}/review`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ version, ...data }),
     }),
 
-  handle: (id: number, data: { action: string; opinion?: string; remark?: string; evidence?: string }) =>
+  handle: (id: number, version: number, data: { action: string; opinion?: string; remark?: string; evidence?: string }) =>
     request<BookingDetail>(`/bookings/${id}/handle`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ version, ...data }),
     }),
 
   listAttachments: (id: number) => request<Attachment[]>(`/bookings/${id}/attachments`),
@@ -275,8 +277,7 @@ export const bookingApi = {
     formData.append('remark', remark);
     return request<Attachment>(`/bookings/${id}/attachments`, {
       method: 'POST',
-      body: formData as any,
-      headers: {},
+      body: formData,
     });
   },
 };
@@ -287,8 +288,7 @@ export const batchApi = {
     formData.append('file', file);
     return request<BatchImportResult>('/batch/import', {
       method: 'POST',
-      body: formData as any,
-      headers: {},
+      body: formData,
     });
   },
 

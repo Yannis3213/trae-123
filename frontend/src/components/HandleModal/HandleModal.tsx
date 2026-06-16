@@ -50,7 +50,7 @@ export default component$<Props>(({ booking, action, onClose$, onSuccess$ }) => 
     state.error = '';
 
     try {
-      await bookingApi.handle(booking.id, {
+      await bookingApi.handle(booking.id, booking.version, {
         action,
         opinion: state.opinion,
         remark: state.remark,

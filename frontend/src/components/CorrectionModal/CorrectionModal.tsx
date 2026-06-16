@@ -105,7 +105,7 @@ export default component$<Props>(({ booking, onClose$, onSuccess$ }) => {
         commercial_invoice_attached: state.commercial_invoice_attached,
       };
 
-      await bookingApi.correct(booking.id, {
+      await bookingApi.correct(booking.id, booking.version, {
         booking_data: bookingData,
         loading_data: loadingData,
         opinion: state.opinion,

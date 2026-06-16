@@ -31,7 +31,7 @@ export default component$<Props>(({ booking, onClose$, onSuccess$ }) => {
     state.error = '';
 
     try {
-      await bookingApi.review(booking.id, {
+      await bookingApi.review(booking.id, booking.version, {
         passed: state.passed,
         opinion: state.opinion,
         remark: state.remark,
