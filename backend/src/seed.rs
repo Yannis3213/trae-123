@@ -1,3 +1,16 @@
+//! SQLite 种子数据初始化
+//!
+//! 包含以下演示数据：
+//! - 4 个用户（登记员/审核主管/复核负责人/药房管理员）
+//! - 13 条理疗服务单（覆盖全部状态流转）
+//! - 8 条接诊记录（含接诊助理、坐诊医师、完整四诊信息）
+//! - 完整审计轨迹（每条服务单的 create/transfer/visit/archive 全流程）
+//! - 2 个导入批次（8 条导入记录，含成功/失败/冲突/覆盖场景）
+//! - 3 条通知数据
+//!
+//! 状态流转：pending_assignment → transferred → visited → archived
+//! 其中 archived 仅在详情和审计中显示，不在列表标签中展示
+
 use anyhow::Result;
 use sqlx::SqlitePool;
 use crate::auth::{hash_password, new_uuid};

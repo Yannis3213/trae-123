@@ -3,6 +3,123 @@ use sqlx::FromRow;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderStatus {
+    #[serde(rename = "pending_assignment")]
+    PendingAssignment,
+    #[serde(rename = "transferred")]
+    Transferred,
+    #[serde(rename = "visited")]
+    Visited,
+    #[serde(rename = "archived")]
+    Archived,
+}
+
+impl OrderStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            OrderStatus::PendingAssignment => "pending_assignment",
+            OrderStatus::Transferred => "transferred",
+            OrderStatus::Visited => "visited",
+            OrderStatus::Archived => "archived",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            OrderStatus::PendingAssignment => "待分派",
+            OrderStatus::Transferred => "已转办",
+            OrderStatus::Visited => "已回访",
+            OrderStatus::Archived => "已归档",
+        }
+    }
+
+    pub fn is_list_tab(&self) -> bool {
+        matches!(self, OrderStatus::PendingAssignment | OrderStatus::Transferred | OrderStatus::Visited)
+    }
+}
+
+impl std::fmt::Display for OrderStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for OrderStatus {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "pending_assignment" => Ok(OrderStatus::PendingAssignment),
+            "transferred" => Ok(OrderStatus::Transferred),
+            "visited" => Ok(OrderStatus::Visited),
+            "archived" => Ok(OrderStatus::Archived),
+            _ => Err(format!("无效状态: {}", s)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UserRole {
+    #[serde(rename = "registrar")]
+    Registrar,
+    #[serde(rename = "supervisor")]
+    Supervisor,
+    #[serde(rename = "reviewer")]
+    Reviewer,
+    #[serde(rename = "pharmacy")]
+    Pharmacy,
+}
+
+impl UserRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            UserRole::Registrar => "registrar",
+            UserRole::Supervisor => "supervisor",
+            UserRole::Reviewer => "reviewer",
+            UserRole::Pharmacy => "pharmacy",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            UserRole::Registrar => "理疗服务登记员",
+            UserRole::Supervisor => "理疗服务审核主管",
+            UserRole::Reviewer => "中医馆复核负责人",
+            UserRole::Pharmacy => "药房管理员",
+        }
+    }
+
+    pub fn allowed_statuses(&self) -> Vec<OrderStatus> {
+        match self {
+            UserRole::Registrar => vec![OrderStatus::PendingAssignment],
+            UserRole::Supervisor => vec![OrderStatus::Transferred],
+            UserRole::Reviewer => vec![OrderStatus::Visited],
+            UserRole::Pharmacy => vec![OrderStatus::Visited, OrderStatus::Archived],
+        }
+    }
+}
+
+impl std::fmt::Display for UserRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for UserRole {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "registrar" => Ok(UserRole::Registrar),
+            "supervisor" => Ok(UserRole::Supervisor),
+            "reviewer" => Ok(UserRole::Reviewer),
+            "pharmacy" => Ok(UserRole::Pharmacy),
+            _ => Err(format!("无效角色: {}", s)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct User {
     pub id: String,

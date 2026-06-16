@@ -6,6 +6,7 @@ use crate::db::{
     AuditTrail, CreateOrderRequest, UpdateOrderRequest, ProcessOrderRequest,
     ImportBatch, ImportRecord, ImportResult,
     StatisticsResponse, PageQuery, PageResult, Notification, ConsultationRecord,
+    OrderStatus, UserRole,
 };
 use crate::auth::{verify_password, generate_token, new_uuid, generate_order_no, generate_batch_no};
 use chrono::{Utc, Duration};
@@ -70,29 +71,42 @@ impl OrderService {
         let page_size = query.page_size.unwrap_or(20).min(100);
         let offset = (page - 1) * page_size;
 
-        let mut where_clauses = vec![];
+        let role = user_role.parse::<UserRole>().unwrap_or(UserRole::Registrar);
+        let allowed_statuses = role.allowed_statuses();
+
+        let effective_status = if let Some(ref req_status) = query.status {
+            if let Ok(req_order_status) = req_status.parse::<OrderStatus>() {
+                if allowed_statuses.contains(&req_order_status) {
+                    Some(req_order_status)
+                } else {
+                    allowed_statuses.first().copied()
+                }
+            } else {
+                allowed_statuses.first().copied()
+            }
+        } else {
+            allowed_statuses.first().copied()
+        };
+
+        let mut where_clauses: Vec<String> = vec![];
         let mut params: Vec<String> = vec![];
 
-        if let Some(ref status) = query.status {
-            where_clauses.push("status = ?");
-            params.push(status.clone());
+        if let Some(status) = effective_status {
+            where_clauses.push("status = ?".to_string());
+            params.push(status.as_str().to_string());
+        } else if !allowed_statuses.is_empty() {
+            let placeholders: Vec<&str> = allowed_statuses.iter().map(|_| "?").collect();
+            where_clauses.push(format!("status IN ({})", placeholders.join(", ")));
+            for s in &allowed_statuses {
+                params.push(s.as_str().to_string());
+            }
         }
 
         if let Some(ref keyword) = query.keyword {
-            where_clauses.push("(patient_name LIKE ? OR order_no LIKE ? OR diagnosis LIKE ?)");
+            where_clauses.push("(patient_name LIKE ? OR order_no LIKE ? OR diagnosis LIKE ?)".to_string());
             params.push(format!("%{}%", keyword));
             params.push(format!("%{}%", keyword));
             params.push(format!("%{}%", keyword));
-        }
-
-        if user_role == "registrar" {
-            where_clauses.push("status = 'pending_assignment'");
-        } else if user_role == "supervisor" {
-            where_clauses.push("status = 'transferred'");
-        } else if user_role == "reviewer" {
-            where_clauses.push("status = 'visited' OR status = 'transferred'");
-        } else if user_role == "pharmacy" {
-            where_clauses.push("status = 'visited' OR status = 'archived'");
         }
 
         let where_sql = if where_clauses.is_empty() {
