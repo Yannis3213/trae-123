@@ -131,6 +131,33 @@ fn seed_demo_data(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
         seed_order_history(conn, order_id, status, &now, *i)?;
     }
 
+    let mut ts = now - Duration::minutes(60);
+    let forbidden_records = vec![
+        (2, "inquiry_supervisor", "李审核", "【越权拦截链路】审核主管尝试访问复核归档订单(id=11)，被责任链拦截"),
+        (2, "inquiry_supervisor", "李审核", "【越权拦截链路】审核主管尝试查看已退回订单(id=15)详情，被责任链拦截"),
+        (1, "inquiry_registrar", "张登记", "【越权拦截链路】登记员尝试访问复核中订单(id=10)状态历史，被责任链拦截"),
+        (1, "inquiry_registrar", "张登记", "【越权拦截链路】登记员尝试执行批量办理操作，被角色权限拦截"),
+        (2, "inquiry_supervisor", "李审核", "【越权拦截链路】审核主管尝试创建询价单，被角色权限拦截"),
+    ];
+    for (user_id, user_role, user_name, detail) in forbidden_records {
+        ts = ts + Duration::minutes(5);
+        conn.execute(
+            r#"INSERT INTO audit_trails
+            (user_id, user_role, user_name, action, target_type, target_id, detail, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![
+                user_id,
+                user_role,
+                user_name,
+                "forbidden_access",
+                "permission_denied",
+                0,
+                Some(detail),
+                ts.to_rfc3339(),
+            ],
+        )?;
+    }
+
     Ok(())
 }
 
@@ -220,6 +247,15 @@ fn seed_order_history(
         ],
     };
 
+    let (tag_type, _tag_name) = match (current_status, seq) {
+        ("archived", _) => ("【复核归档链路】", "归档通过"),
+        ("returned", _) => ("【退回补正链路】", "复核退回"),
+        ("correction", 8) => ("【退回补正链路】", "办理退回"),
+        ("review", _) => ("【复核归档链路】", "待复核"),
+        ("handling", 13) => ("【越权拦截链路】", "并发冲突拦截"),
+        _ => ("", ""),
+    };
+
     for (idx, (from_status, to_status, (op_id, op_role, op_name), action, remark)) in history_steps.iter().enumerate() {
         let ts = *now - Duration::minutes((history_steps.len() - idx) as i64 * 30);
         conn.execute(
@@ -240,13 +276,13 @@ fn seed_order_history(
         )?;
 
         let action_detail = match *action {
-            "create" => format!("创建询价单"),
-            "correct" => format!("补正询价单"),
-            "handle" => format!("办理询价单"),
-            "review_pass" => format!("复核通过"),
-            "review_reject" => format!("复核退回"),
-            "return" => format!("退回补正"),
-            _ => action.to_string(),
+            "create" => format!("{}创建询价单", tag_type),
+            "correct" => format!("{}补正询价单", tag_type),
+            "handle" => format!("{}办理询价单：{}", tag_type, remark),
+            "review_pass" => format!("{}复核通过，订单归档", tag_type),
+            "review_reject" => format!("{}复核退回：{}", tag_type, remark),
+            "return" => format!("{}退回补正：{}", tag_type, remark),
+            _ => format!("{}{}", tag_type, action),
         };
 
         conn.execute(
@@ -859,9 +895,6 @@ pub fn add_batch_audit_trail(
 }
 
 pub fn can_view_order(conn: &Connection, order_id: i64, _user_id: i64, user_role: &str) -> bool {
-    if user_role == "b2b_reviewer" {
-        return true;
-    }
     let result: Result<bool, _> = conn.query_row(
         "SELECT current_role FROM inquiry_orders WHERE id = ?1",
         params![order_id],

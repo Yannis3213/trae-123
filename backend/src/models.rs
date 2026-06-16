@@ -360,6 +360,7 @@ pub fn get_action_name(action: &str) -> &str {
         "batch_handle" => "批量办理",
         "batch_review" => "批量复核",
         "login" => "登录",
+        "forbidden_access" => "越权访问拦截",
         _ => action,
     }
 }

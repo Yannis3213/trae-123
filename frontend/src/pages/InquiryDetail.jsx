@@ -11,6 +11,8 @@ export default function InquiryDetail({ id }) {
   const [history, setHistory] = useState([])
   const [exceptions, setExceptions] = useState([])
   const [loading, setLoading] = useState(true)
+  const [forbidden, setForbidden] = useState(false)
+  const [forbiddenMsg, setForbiddenMsg] = useState('')
   const [activeTab, setActiveTab] = useState('info')
   const [showActionModal, setShowActionModal] = useState(false)
   const [currentAction, setCurrentAction] = useState('')
@@ -34,8 +36,17 @@ export default function InquiryDetail({ id }) {
 
   const loadOrder = async () => {
     setLoading(true)
-    const [orderRes, historyRes, excRes] = await Promise.all([
-      api.getInquiryOrder(id),
+    setForbidden(false)
+    const orderRes = await api.getInquiryOrder(id)
+
+    if (orderRes.http_status === 403 || orderRes.code === -1 && orderRes.message?.includes('无权限')) {
+      setForbidden(true)
+      setForbiddenMsg(orderRes.message || '您无权限查看此询价单')
+      setLoading(false)
+      return
+    }
+
+    const [historyRes, excRes] = await Promise.all([
       api.getOrderHistory(id),
       api.getOrderExceptions(id),
     ])
@@ -54,10 +65,10 @@ export default function InquiryDetail({ id }) {
         evidence_files: orderRes.data.evidence_files || '',
       }))
     }
-    if (historyRes.code === 0) {
+    if (historyRes.code === 0 && historyRes.http_status !== 403) {
       setHistory(historyRes.data)
     }
-    if (excRes.code === 0) {
+    if (excRes.code === 0 && excRes.http_status !== 403) {
       setExceptions(excRes.data)
     }
     setLoading(false)
@@ -174,17 +185,30 @@ export default function InquiryDetail({ id }) {
     { key: 'exceptions', label: `异常记录 (${exceptions.filter(e => !e.resolved).length})` },
   ]
 
-  if (loading) {
-    return <div style={{ padding: '40px', textAlign: 'center' }}>加载中...</div>
-  }
-
-  if (!order) {
-    return <div style={{ padding: '40px', textAlign: 'center' }}>询价单不存在</div>
-  }
-
   return (
     <div className="inquiry-detail">
-      {isReturned && canCorrect && (
+      {loading && (
+        <div className="loading-state">
+          <div className="loading-spinner"></div>
+          <p>加载中...</p>
+        </div>
+      )}
+
+      {!loading && forbidden && (
+        <div className="forbidden-state">
+          <div className="forbidden-icon">🔒</div>
+          <h3>无权限访问</h3>
+          <p className="forbidden-msg">{forbiddenMsg}</p>
+          <p className="forbidden-hint">该询价单不在您的责任链处理范围内，请联系相关角色或返回列表</p>
+          <Link href="/inquiry-orders" className="btn btn-primary">
+            返回询价单列表
+          </Link>
+        </div>
+      )}
+
+      {!loading && !forbidden && order && (
+        <>
+          {isReturned && canCorrect && (
         <div className="returned-alert">
           <div className="alert-content">
             <span className="alert-icon">⚠️</span>
@@ -488,11 +512,62 @@ export default function InquiryDetail({ id }) {
         </div>
       )}
 
+        </>
+      )}
+
       <style jsx>{`
         .inquiry-detail {
           display: flex;
           flex-direction: column;
           gap: 16px;
+        }
+        .loading-state {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 80px 20px;
+          color: #6b7280;
+        }
+        .loading-spinner {
+          width: 40px;
+          height: 40px;
+          border: 3px solid #e5e7eb;
+          border-top-color: #1890ff;
+          border-radius: 50%;
+          animation: spin 0.8s linear infinite;
+          margin-bottom: 16px;
+        }
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
+        .forbidden-state {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 80px 20px;
+          text-align: center;
+        }
+        .forbidden-icon {
+          font-size: 64px;
+          margin-bottom: 16px;
+        }
+        .forbidden-state h3 {
+          font-size: 20px;
+          color: #1f2937;
+          margin-bottom: 8px;
+        }
+        .forbidden-msg {
+          font-size: 14px;
+          color: #ef4444;
+          margin-bottom: 8px;
+          font-weight: 500;
+        }
+        .forbidden-hint {
+          font-size: 13px;
+          color: #6b7280;
+          margin-bottom: 24px;
         }
         .returned-alert {
           background: linear-gradient(135deg, #fff1f0 0%, #ffccc7 100%);

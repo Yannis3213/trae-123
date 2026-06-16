@@ -428,11 +428,7 @@ pub async fn list_audit_trails(
     let state = state.lock().await;
     let page = query.page.unwrap_or(1);
     let page_size = query.page_size.unwrap_or(20);
-    let filter_user_id = if claims.role == "b2b_reviewer" {
-        None
-    } else {
-        Some(claims.user_id)
-    };
+    let filter_user_id = Some(claims.user_id);
     let (items, total) = db::list_audit_trails(&state.conn, page, page_size, filter_user_id);
 
     let resp = PaginatedResponse {
