@@ -1,34 +1,24 @@
-import { createRoute } from '@tanstack/react-router';
-import { Route as rootRoute } from './__root';
-import { useState } from 'react';
+import React, { useState } from 'react';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useAuth } from '../lib/auth';
-import { useRouter } from '@tanstack/react-router';
-import { roleLabelMap } from '../types';
 
-export const Route = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/',
-  component: LoginPage,
+export const Route = createFileRoute('/')({
+  component: IndexPage,
 });
 
-const demoAccounts = [
-  { username: 'optometrist1', password: '123456', role: 'optometrist', name: '张验光师' },
-  { username: 'doctor1', password: '123456', role: 'doctor', name: '李医生' },
-  { username: 'supervisor1', password: '123456', role: 'supervisor', name: '王主管' },
-];
-
-function LoginPage() {
-  const { login, user } = useAuth();
-  const router = useRouter();
+function IndexPage() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  if (user) {
-    router.navigate({ to: '/dashboard' });
-    return null;
-  }
+  const demoAccounts = [
+    { username: 'optometrist1', name: '张验光师', role: '验光师' },
+    { username: 'doctor1', name: '李医生', role: '眼科医生' },
+    { username: 'supervisor1', name: '王主管', role: '运营主管' },
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,7 +26,7 @@ function LoginPage() {
     setLoading(true);
     try {
       await login(username, password);
-      router.navigate({ to: '/dashboard' });
+      navigate({ to: '/dashboard' });
     } catch (err: any) {
       setError(err.message || '登录失败');
     } finally {
@@ -44,12 +34,12 @@ function LoginPage() {
     }
   };
 
-  const handleDemoLogin = async (account: typeof demoAccounts[0]) => {
+  const quickLogin = async (uname: string) => {
     setError('');
     setLoading(true);
     try {
-      await login(account.username, account.password);
-      router.navigate({ to: '/dashboard' });
+      await login(uname, '123456');
+      navigate({ to: '/dashboard' });
     } catch (err: any) {
       setError(err.message || '登录失败');
     } finally {
@@ -73,6 +63,7 @@ function LoginPage() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="请输入用户名"
+              required
             />
           </div>
           <div className="form-group">
@@ -82,10 +73,16 @@ function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="请输入密码"
+              required
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? '登录中...' : '登录'}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: '100%' }}
+            disabled={loading}
+          >
+            {loading ? '登录中...' : '登 录'}
           </button>
         </form>
 
@@ -95,10 +92,10 @@ function LoginPage() {
             <div
               key={acc.username}
               className="demo-account-item"
-              onClick={() => handleDemoLogin(acc)}
+              onClick={() => quickLogin(acc.username)}
             >
-              <span className="role">{roleLabelMap[acc.role]}</span>
-              {acc.name} ({acc.username})
+              <span className="role">{acc.role}</span>
+              {acc.name}（{acc.username}）
             </div>
           ))}
         </div>

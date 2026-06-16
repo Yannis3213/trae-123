@@ -39,11 +39,8 @@ export interface AuditLog {
   operator_id: number;
   operator_name: string;
   operator_role: string;
-  operator_role_label: string;
   from_status: string | null;
-  from_status_label: string | null;
   to_status: string | null;
-  to_status_label: string | null;
   version: number | null;
   remark: string | null;
   created_at: string;
@@ -55,6 +52,7 @@ export interface Requisition {
   status: RequisitionStatus;
   status_label: string;
   current_handler: string | null;
+  current_handler_role: string | null;
   version: number;
   created_by: number;
   creator_name: string;
@@ -63,10 +61,9 @@ export interface Requisition {
   due_date: string | null;
   import_source: string | null;
   import_batch_no: string | null;
-  import_data_parsed: Record<string, any> | null;
   remark: string | null;
   is_overdue: number;
-  has_diff: boolean;
+  has_diff: number;
   items?: RequisitionItem[];
   audit_logs?: AuditLog[];
 }
@@ -105,4 +102,16 @@ export const statusColorMap: Record<string, string> = {
   returned_for_correction: '#f97316',
   supervisor_reviewed: '#8b5cf6',
   verification_completed: '#22c55e',
+};
+
+export type StatusGroup = 'pending' | 'failed' | 'completed';
+
+export const statusGroupMap: Record<string, StatusGroup> = {
+  draft: 'pending',
+  pending_verification: 'pending',
+  returned_for_correction: 'pending',
+  doctor_verified: 'pending',
+  supervisor_reviewed: 'pending',
+  verification_failed: 'failed',
+  verification_completed: 'completed',
 };

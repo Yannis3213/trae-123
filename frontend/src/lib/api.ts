@@ -1,18 +1,23 @@
 const API_BASE = '/api';
 
 function getToken(): string | null {
+  if (typeof window === 'undefined') return null;
   return localStorage.getItem('token');
 }
 
 export function setToken(token: string) {
-  localStorage.setItem('token', token);
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('token', token);
+  }
 }
 
 export function clearToken() {
-  localStorage.removeItem('token');
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('token');
+  }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -84,16 +89,22 @@ export const api = {
       body: JSON.stringify({ pass, remark, items }),
     }),
 
-  returnRequisition: (id: string | number, remark?: string, items?: any[]) =>
+  returnRequisition: (id: string | number, remark?: string) =>
     request(`/requisitions/${id}/return`, {
       method: 'POST',
-      body: JSON.stringify({ remark, items }),
+      body: JSON.stringify({ remark }),
     }),
 
   supervisorConfirm: (id: string | number, remark?: string) =>
     request(`/requisitions/${id}/supervisor-confirm`, {
       method: 'POST',
       body: JSON.stringify({ remark }),
+    }),
+
+  resubmitRequisition: (id: string | number, remark?: string, items?: any[]) =>
+    request(`/requisitions/${id}/resubmit`, {
+      method: 'POST',
+      body: JSON.stringify({ remark, items }),
     }),
 
   getEvidence: (id: string | number, type: 'requisition' | 'inventory' | 'exception') =>

@@ -16,11 +16,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     if (token) {
       api.getMe()
         .then((data) => setUser(data as User))
-        .catch(() => clearToken())
+        .catch(() => {
+          clearToken();
+          setUser(null);
+        })
         .finally(() => setLoading(false));
     } else {
       setLoading(false);

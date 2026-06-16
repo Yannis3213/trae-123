@@ -8,9 +8,6 @@ import './styles.css';
 const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
-  context: {
-    auth: undefined!,
-  },
 });
 
 declare module '@tanstack/react-router' {
@@ -19,10 +16,14 @@ declare module '@tanstack/react-router' {
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <AuthProvider>
-      <RouterProvider router={router} />
-    </AuthProvider>
-  </React.StrictMode>
-);
+const rootElement = document.getElementById('root')!;
+if (!rootElement.innerHTML) {
+  const root = ReactDOM.createRoot(rootElement);
+  root.render(
+    <React.StrictMode>
+      <AuthProvider>
+        <RouterProvider router={router} />
+      </AuthProvider>
+    </React.StrictMode>
+  );
+}

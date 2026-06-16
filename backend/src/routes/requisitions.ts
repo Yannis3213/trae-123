@@ -315,6 +315,96 @@ export async function requisitionRoutes(fastify: FastifyInstance) {
     return { success: true, status: 'returned_for_correction' };
   });
 
+  fastify.post('/api/requisitions/:id/resubmit', async (request, reply) => {
+    const user = await getCurrentUser(request);
+    if (!user || user.role !== 'optometrist') {
+      return reply.status(403).send({ error: '只有验光师可以重新提交申领单' });
+    }
+
+    const { id } = request.params as { id: string };
+    const { remark, items } = request.body as any;
+
+    const req = await queryOne('SELECT * FROM requisitions WHERE id = ?', [id]) as Requisition;
+    if (!req) {
+      return reply.status(404).send({ error: '申领单不存在' });
+    }
+
+    if (req.status !== 'returned_for_correction') {
+      return reply.status(400).send({ error: '只有退回补正状态的申领单可以重新提交' });
+    }
+
+    const doctorLog = await queryOne(`
+      SELECT * FROM audit_logs 
+      WHERE requisition_id = ? AND action = '退回补正' 
+      ORDER BY created_at DESC LIMIT 1
+    `, [id]);
+    if (!doctorLog) {
+      return reply.status(400).send({ error: '未找到眼科医生的退回记录，无法重新提交' });
+    }
+
+    const newVersion = req.version + 1;
+
+    if (items && items.length > 0) {
+      for (const item of items) {
+        const existing = await queryOne('SELECT * FROM requisition_items WHERE id = ? AND requisition_id = ?', [item.id, id]);
+        if (!existing) continue;
+
+        let diffFields = existing.diff_fields ? JSON.parse(existing.diff_fields) : {};
+
+        if (item.requested_qty !== undefined && item.requested_qty !== existing.requested_qty) {
+          diffFields.requested_qty = {
+            import: diffFields.requested_qty?.import || existing.requested_qty,
+            online: item.requested_qty,
+            remark: '补正后重新提交',
+          };
+        }
+        if (item.specification && item.specification !== existing.specification) {
+          diffFields.specification = {
+            import: diffFields.specification?.import || existing.specification,
+            online: item.specification,
+          };
+        }
+
+        await runExec(
+          `UPDATE requisition_items 
+           SET item_name = ?, specification = ?, unit = ?, requested_qty = ?, remark = ?, diff_fields = ?
+           WHERE id = ? AND requisition_id = ?`,
+          [
+            item.item_name || existing.item_name,
+            item.specification || existing.specification,
+            item.unit || existing.unit,
+            item.requested_qty ?? existing.requested_qty,
+            item.remark || existing.remark,
+            Object.keys(diffFields).length > 0 ? JSON.stringify(diffFields) : null,
+            item.id,
+            id,
+          ]
+        );
+      }
+    }
+
+    await runExec(`
+      UPDATE requisitions 
+      SET status = 'pending_verification', 
+          current_handler = 'doctor', 
+          version = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [newVersion, id]);
+
+    await addAuditLog(
+      req.id,
+      '重新提交核验',
+      user,
+      'returned_for_correction',
+      'pending_verification',
+      newVersion,
+      remark || '补正完成，重新提交医生核验'
+    );
+
+    return { success: true, status: 'pending_verification', version: newVersion };
+  });
+
   fastify.post('/api/requisitions/:id/supervisor-confirm', async (request, reply) => {
     const user = await getCurrentUser(request);
     if (!user || user.role !== 'supervisor') {
