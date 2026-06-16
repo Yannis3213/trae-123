@@ -1,5 +1,5 @@
 import { component$, useStore, $ } from '@builder.io/qwik';
-import { batchApi, type BatchImportResult, type BatchImportItem } from '~/api';
+import { batchApi, type BatchImportResult, type BatchImportItem, parseActionError } from '~/api';
 
 interface ImportModalProps {
   onClose$: () => void;
@@ -14,6 +14,7 @@ interface ModalState {
   selectedItems: number[];
   retrying: boolean;
   expandedItems: number[];
+  everHadSuccess: boolean;
 }
 
 export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
@@ -25,6 +26,7 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
     selectedItems: [],
     retrying: false,
     expandedItems: [],
+    everHadSuccess: false,
   });
 
   const handleFileChange = $((e: Event) => {
@@ -48,8 +50,11 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
     try {
       const result = await batchApi.import(state.file);
       state.result = result;
+      if (result.success > 0) {
+        state.everHadSuccess = true;
+      }
     } catch (err: any) {
-      state.error = err.message || '导入失败';
+      state.error = parseActionError(err.message || '导入失败');
     } finally {
       state.importing = false;
     }
@@ -101,9 +106,12 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
       const result = await batchApi.retry(state.result.import_id, state.selectedItems);
       state.result = result;
       state.selectedItems = [];
+      if (result.success > 0) {
+        state.everHadSuccess = true;
+      }
       onSuccess$();
     } catch (err: any) {
-      state.error = err.message || '重试失败';
+      state.error = parseActionError(err.message || '重试失败');
     } finally {
       state.retrying = false;
     }
@@ -113,14 +121,18 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
     (item) => item.result_type === 'conflict' || item.result_type === 'failed'
   ) || [];
 
-  const hasSuccess = state.result ? state.result.success > 0 : false;
+  const hasFailed = failedItems.length > 0;
 
   const handleClose = $(() => {
-    if (hasSuccess) {
+    if (state.everHadSuccess) {
       onSuccess$();
     } else {
       onClose$();
     }
+  });
+
+  const handleDone = $(() => {
+    onSuccess$();
   });
 
   return (
@@ -290,15 +302,22 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
               {state.importing ? '导入中...' : '开始导入'}
             </button>
           ) : hasFailed ? (
-            <button
-              class="btn btn-primary"
-              onClick$={handleRetry}
-              disabled={state.retrying || state.selectedItems.length === 0}
-            >
-              {state.retrying ? '重试中...' : `重试选中 (${state.selectedItems.length})`}
-            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {state.everHadSuccess && (
+                <button class="btn" onClick$={handleDone}>
+                  完成
+                </button>
+              )}
+              <button
+                class="btn btn-primary"
+                onClick$={handleRetry}
+                disabled={state.retrying || state.selectedItems.length === 0}
+              >
+                {state.retrying ? '重试中...' : `重试选中 (${state.selectedItems.length})`}
+              </button>
+            </div>
           ) : (
-            <button class="btn btn-primary" onClick$={onSuccess$}>
+            <button class="btn btn-primary" onClick$={handleDone}>
               完成
             </button>
           )}

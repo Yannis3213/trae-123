@@ -8,6 +8,7 @@ import {
   getStatusTagClass,
   formatDate,
   formatDateTime,
+  parseActionError,
 } from '~/api';
 import CorrectionModal from '~/components/CorrectionModal/CorrectionModal';
 import ReviewModal from '~/components/ReviewModal/ReviewModal';
@@ -93,7 +94,7 @@ export default component$(() => {
         Object.assign(regForm, data.registration);
       }
     } catch (err: any) {
-      alert(err.message || '加载失败');
+      alert(parseActionError(err.message || '加载失败'));
       nav('/');
     } finally {
       state.loading = false;
@@ -117,7 +118,7 @@ export default component$(() => {
       await bookingApi.uploadAttachment(state.booking.id, file);
       await loadData();
     } catch (err: any) {
-      alert(err.message || '上传失败');
+      alert(parseActionError(err.message || '上传失败'));
     } finally {
       state.uploading = false;
       target.value = '';
@@ -160,7 +161,7 @@ export default component$(() => {
       await loadData();
       alert('装柜信息已保存');
     } catch (err: any) {
-      alert(err.message || '保存失败');
+      alert(parseActionError(err.message || '保存失败'));
     } finally {
       state.loadingSaving = false;
     }
@@ -179,7 +180,7 @@ export default component$(() => {
       await loadData();
       alert('装柜已确认');
     } catch (err: any) {
-      alert(err.message || '确认失败');
+      alert(parseActionError(err.message || '确认失败'));
     } finally {
       state.loadingConfirming = false;
     }
@@ -199,7 +200,7 @@ export default component$(() => {
       await loadData();
       alert('订舱登记信息已保存');
     } catch (err: any) {
-      alert(err.message || '保存失败');
+      alert(parseActionError(err.message || '保存失败'));
     } finally {
       state.regSaving = false;
     }
@@ -226,7 +227,7 @@ export default component$(() => {
       await loadData();
       alert('订舱已登记');
     } catch (err: any) {
-      alert(err.message || '登记失败');
+      alert(parseActionError(err.message || '登记失败'));
     } finally {
       state.regProcessing = false;
     }

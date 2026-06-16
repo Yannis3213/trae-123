@@ -1,5 +1,5 @@
 import { component$, useStore, $ } from '@builder.io/qwik';
-import { bookingApi, type BookingDetail, type LoadingConfirmation } from '~/api';
+import { bookingApi, type BookingDetail, type LoadingConfirmation, parseActionError } from '~/api';
 
 interface Props {
   booking: BookingDetail;
@@ -114,7 +114,7 @@ export default component$<Props>(({ booking, onClose$, onSuccess$ }) => {
 
       onSuccess$();
     } catch (err: any) {
-      state.error = err.message || '补正失败';
+      state.error = parseActionError(err.message || '补正失败');
     } finally {
       state.submitting = false;
     }

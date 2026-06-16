@@ -153,6 +153,25 @@ export interface BatchImportResult {
 
 const API_BASE = '/api';
 
+const FAILURE_REASON_MAP: Record<string, string> = {
+  old_version: '版本冲突',
+  unauthorized: '越权操作',
+  status_conflict: '状态冲突',
+  missing_evidence: '缺少证据',
+  validation_error: '校验错误',
+};
+
+export function parseActionError(msg: string): string {
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed.failure_reason) {
+      const reason = FAILURE_REASON_MAP[parsed.failure_reason] || parsed.failure_reason;
+      return `${reason}：${parsed.failure_detail || ''}`;
+    }
+  } catch {}
+  return msg;
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const isFormData = options.body instanceof FormData;
   const defaultHeaders: Record<string, string> = {};
@@ -174,7 +193,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     try {
       const data = await res.json();
       if (data.detail) {
-        msg = data.detail;
+        msg = parseActionError(data.detail);
       }
     } catch {}
     throw new Error(msg);

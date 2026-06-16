@@ -132,6 +132,52 @@ def _add_op_record(booking, action, action_display, operator, from_status='', to
     )
 
 
+ACTION_RULES = {
+    'correct': {
+        'roles': [Role.SALES, Role.MANAGER],
+        'from_statuses': [BookingStatus.NEEDS_CORRECTION, BookingStatus.REJECTED],
+        'to_status': BookingStatus.PENDING_REVIEW,
+        'display': '补正订舱申请',
+    },
+    'review_pass': {
+        'roles': [Role.DOC_SUPERVISOR, Role.MANAGER],
+        'from_statuses': [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION],
+        'to_status': BookingStatus.REVIEW_PASSED,
+        'display': '审核通过',
+    },
+    'review_reject': {
+        'roles': [Role.DOC_SUPERVISOR, Role.MANAGER],
+        'from_statuses': [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION],
+        'to_status': BookingStatus.NEEDS_CORRECTION,
+        'display': '审核驳回（待补正）',
+    },
+    'sync': {
+        'roles': [Role.MANAGER],
+        'from_statuses': [BookingStatus.REVIEW_PASSED],
+        'to_status': BookingStatus.SYNCED,
+        'display': '同步完成',
+    },
+    'reject': {
+        'roles': [Role.MANAGER],
+        'from_statuses': [BookingStatus.REVIEW_PASSED],
+        'to_status': BookingStatus.REJECTED,
+        'display': '驳回收口',
+    },
+    'confirm_loading': {
+        'roles': [Role.DOC_SUPERVISOR, Role.MANAGER],
+        'from_statuses': [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED],
+        'to_status': None,
+        'display': '确认装柜',
+    },
+    'register_booking': {
+        'roles': [Role.DOC_SUPERVISOR, Role.MANAGER],
+        'from_statuses': [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED],
+        'to_status': None,
+        'display': '完成订舱登记',
+    },
+}
+
+
 def _get_allowed_actions(booking, user):
     profile = _get_user_profile(user)
     role = profile.role
@@ -147,38 +193,23 @@ def _get_allowed_actions(booking, user):
     if is_editable:
         actions.extend(['update_booking', 'update_loading', 'update_registration'])
 
-    if status == BookingStatus.PENDING_REVIEW:
-        if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
-            actions.append('review')
-            actions.append('confirm_loading')
-            actions.append('register_booking')
-
-    elif status == BookingStatus.NEEDS_CORRECTION:
-        if role in [Role.SALES, Role.MANAGER]:
-            actions.append('correction')
-        if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
-            actions.append('review')
-            actions.append('confirm_loading')
-            actions.append('register_booking')
-
-    elif status == BookingStatus.REVIEW_PASSED:
-        if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
-            actions.append('confirm_loading')
-            actions.append('register_booking')
-        if role == Role.MANAGER:
-            actions.append('sync')
-            actions.append('reject')
-            actions.append('handle_process')
-
-    elif status == BookingStatus.SYNCED:
-        if role == Role.MANAGER:
-            actions.append('view_only')
-
-    elif status == BookingStatus.REJECTED:
-        if role in [Role.SALES, Role.MANAGER]:
-            actions.append('correction')
-        if role == Role.MANAGER:
-            actions.append('view_only')
+    for action_name, rule in ACTION_RULES.items():
+        if role in rule['roles'] and status in rule['from_statuses']:
+            if action_name == 'review_pass' or action_name == 'review_reject':
+                if 'review' not in actions:
+                    actions.append('review')
+            elif action_name == 'confirm_loading':
+                if 'confirm_loading' not in actions:
+                    actions.append('confirm_loading')
+            elif action_name == 'register_booking':
+                if 'register_booking' not in actions:
+                    actions.append('register_booking')
+            elif action_name == 'correct':
+                if 'correction' not in actions:
+                    actions.append('correction')
+            else:
+                if action_name not in actions:
+                    actions.append(action_name)
 
     actions.append('upload_attachment')
     actions.append('view_records')
@@ -318,13 +349,22 @@ def _auth_check(request, allowed_roles=None):
     if allowed_roles:
         profile = _get_user_profile(user)
         if profile.role not in allowed_roles:
-            raise HttpError(403, '权限不足')
+            raise HttpError(403, '{"failure_reason":"unauthorized","failure_detail":"权限不足：当前角色不允许执行此操作"}')
     return user
 
 
 def _version_check(booking, version: int):
     if booking.version != version:
-        raise HttpError(409, f'版本冲突：当前版本为 {booking.version}，您提交的版本为 {version}，请刷新后重试')
+        raise HttpError(409, '{"failure_reason":"old_version","failure_detail":'
+                            f'"版本冲突：当前版本为{booking.version}，您提交的版本为{version}，请刷新后重试"}}')
+
+
+def _status_check(booking, allowed_statuses, action_display=''):
+    if booking.status not in allowed_statuses:
+        allowed = '、'.join(_get_status_display(s) for s in allowed_statuses)
+        current = _get_status_display(booking.status)
+        raise HttpError(400, '{"failure_reason":"status_conflict","failure_detail":'
+                            f'"状态冲突：{action_display}要求状态为{allowed}，当前状态为{current}"}}')
 
 
 @api.get('/auth/me', response=UserOut, auth=None)
@@ -452,8 +492,7 @@ def update_booking(request, booking_id: int, payload: BookingApplicationIn):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED]:
-        raise HttpError(400, '当前状态不允许修改订舱信息')
+    _status_check(booking, [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED], '修改订舱信息')
 
     if booking.booking_no != payload.booking_no:
         if BookingApplication.objects.filter(booking_no=payload.booking_no).exists():
@@ -487,8 +526,7 @@ def update_loading(request, booking_id: int, payload: LoadingConfirmationIn):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED]:
-        raise HttpError(400, '当前状态不允许修改装柜信息')
+    _status_check(booking, [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED], '修改装柜信息')
 
     with transaction.atomic():
         lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
@@ -522,8 +560,7 @@ def confirm_loading(request, booking_id: int, payload: LoadingConfirmIn):
 
     _version_check(booking, payload.version)
 
-    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION]:
-        raise HttpError(400, '当前状态不允许确认装柜')
+    _status_check(booking, [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION], '确认装柜')
 
     with transaction.atomic():
         lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
@@ -561,8 +598,7 @@ def update_registration(request, booking_id: int, payload: BookingRegistrationIn
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED]:
-        raise HttpError(400, '当前状态不允许修改登记信息')
+    _status_check(booking, [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED], '修改登记信息')
 
     with transaction.atomic():
         reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
@@ -596,8 +632,7 @@ def register_booking(request, booking_id: int, payload: RegistrationIn):
 
     _version_check(booking, payload.version)
 
-    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION]:
-        raise HttpError(400, '当前状态不允许办理订舱登记')
+    _status_check(booking, [BookingStatus.PENDING_REVIEW, BookingStatus.REVIEW_PASSED, BookingStatus.NEEDS_CORRECTION], '办理订舱登记')
 
     with transaction.atomic():
         reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
@@ -649,8 +684,7 @@ def correct_booking(request, booking_id: int, payload: CorrectionIn):
 
     _version_check(booking, payload.version)
 
-    if booking.status not in [BookingStatus.NEEDS_CORRECTION, BookingStatus.REJECTED]:
-        raise HttpError(400, '当前状态不允许补正')
+    _status_check(booking, [BookingStatus.NEEDS_CORRECTION, BookingStatus.REJECTED], '补正')
 
     old_status = booking.status
 
@@ -695,8 +729,7 @@ def review_booking(request, booking_id: int, payload: ReviewIn):
 
     _version_check(booking, payload.version)
 
-    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION]:
-        raise HttpError(400, '当前状态不允许审核')
+    _status_check(booking, [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION], '审核')
 
     old_status = booking.status
 
@@ -744,22 +777,26 @@ def handle_booking(request, booking_id: int, payload: HandleIn):
 
     _version_check(booking, payload.version)
 
+    handle_rules = {
+        'sync': ACTION_RULES['sync'],
+        'reject': ACTION_RULES['reject'],
+    }
+
+    if payload.action not in handle_rules:
+        raise HttpError(400, '{"failure_reason":"validation_error","failure_detail":"无效的操作类型"}')
+
+    rule = handle_rules[payload.action]
+
+    if profile.role not in rule['roles']:
+        raise HttpError(403, '{"failure_reason":"unauthorized","failure_detail":'
+                            f'"权限不足：{rule["display"]}需要角色为{"、".join(_get_role_display(r) for r in rule["roles"])}，当前角色为{_get_role_display(profile.role)}"}}')
+
+    _status_check(booking, rule['from_statuses'], rule['display'])
+
     old_status = booking.status
+    new_status = rule['to_status']
 
     with transaction.atomic():
-        action_map = {
-            'sync': (BookingStatus.SYNCED, '同步完成', [Role.MANAGER]),
-            'reject': (BookingStatus.REJECTED, '驳回收口', [Role.MANAGER]),
-            'process': (BookingStatus.REVIEW_PASSED, '办理中', [Role.DOC_SUPERVISOR, Role.MANAGER]),
-        }
-
-        if payload.action not in action_map:
-            raise HttpError(400, '无效的操作类型')
-
-        new_status, action_display, allowed_roles = action_map[payload.action]
-        if profile.role not in allowed_roles:
-            raise HttpError(403, '权限不足')
-
         booking.last_handler = booking.handler
         booking.last_opinion = payload.opinion
         booking.handler = user
@@ -774,7 +811,7 @@ def handle_booking(request, booking_id: int, payload: HandleIn):
         _add_op_record(
             booking=booking,
             action=payload.action,
-            action_display=action_display,
+            action_display=rule['display'],
             operator=user,
             from_status=old_status,
             to_status=new_status,
