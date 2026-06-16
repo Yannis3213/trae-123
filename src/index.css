@@ -1,0 +1,129 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #cbd5e1;
+    border-radius: 3px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #94a3b8;
+  }
+}
+
+@layer components {
+  .status-badge {
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border;
+  }
+
+  .alert-dot {
+    @apply inline-flex items-center gap-1.5 text-xs;
+  }
+
+  .alert-dot::before {
+    content: '';
+    @apply w-2 h-2 rounded-full flex-shrink-0;
+  }
+
+  .alert-dot-正常::before {
+    @apply bg-primary-500;
+  }
+
+  .alert-dot-缺材料::before {
+    @apply bg-warning-500;
+  }
+
+  .alert-dot-逾期::before {
+    @apply bg-red-500;
+  }
+
+  .alert-dot-退回补正::before {
+    @apply bg-orange-500;
+  }
+
+  .alert-dot-状态冲突::before {
+    @apply bg-purple-500;
+  }
+
+  .timeline-item {
+    @apply relative pl-6 pb-6;
+  }
+
+  .timeline-item::before {
+    content: '';
+    @apply absolute left-[7px] top-2 bottom-0 w-px bg-slate-200;
+  }
+
+  .timeline-item:last-child::before {
+    @apply hidden;
+  }
+
+  .timeline-item::after {
+    content: '';
+    @apply absolute left-0 top-2 w-[15px] h-[15px] rounded-full border-2 border-primary-500 bg-white;
+  }
+
+  .timeline-item-status-待确认::after {
+    @apply border-warning-500;
+  }
+
+  .timeline-item-status-异常::after {
+    @apply border-red-500;
+  }
+
+  .timeline-item-status-已复查::after {
+    @apply border-primary-500;
+  }
+
+  .card-base {
+    @apply bg-white rounded-lg border border-slate-200 shadow-sm;
+  }
+
+  .btn-primary {
+    @apply px-4 py-2 bg-primary-700 text-white rounded-md hover:bg-primary-800 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply px-4 py-2 bg-white text-slate-700 border border-slate-300 rounded-md hover:bg-slate-50 transition-colors text-sm font-medium;
+  }
+
+  .btn-danger {
+    @apply px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 transition-colors text-sm font-medium;
+  }
+
+  .btn-warning {
+    @apply px-4 py-2 bg-warning-600 text-white rounded-md hover:bg-warning-700 transition-colors text-sm font-medium;
+  }
+
+  .input-base {
+    @apply w-full px-3 py-2 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500;
+  }
+
+  .select-base {
+    @apply px-3 py-2 border border-slate-300 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500;
+  }
+
+  .tab-active {
+    @apply border-b-2 border-primary-700 text-primary-700 font-medium;
+  }
+
+  .tab-inactive {
+    @apply border-b-2 border-transparent text-slate-500 hover:text-slate-700;
+  }
+}
