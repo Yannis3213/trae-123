@@ -1,6 +1,6 @@
 import { A, useNavigate } from "@solidjs/router";
 import { createSignal, onMount, For } from "solid-js";
-import { apiGet, apiPost, ColdchainForm, getCurrentUser, roleLabel, statusBadge, stageBadge, User } from "~/lib/api";
+import { apiGet, apiPost, availableActions, ColdchainForm, getCurrentUser, roleLabel, statusBadge, stageBadge, User } from "~/lib/api";
 
 export default function FormList() {
   const nav = useNavigate();
@@ -169,11 +169,12 @@ export default function FormList() {
               <th>办理阶段</th>
               <th>当前处理人</th>
               <th>下一处理人</th>
+              <th>可办动作</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            <For each={forms()} fallback={<tr><td colspan="11" class="text-center text-slate-400 py-6">暂无数据</td></tr>}>
+            <For each={forms()} fallback={<tr><td colspan="12" class="text-center text-slate-400 py-6">暂无数据</td></tr>}>
               {(f) => (
                 <tr>
                   <td class="font-mono text-xs">{f.form_no}</td>
@@ -196,6 +197,15 @@ export default function FormList() {
                   </td>
                   <td class="text-sm">{f.current_handler_name || f.current_handler}</td>
                   <td class="text-sm text-slate-500">{f.next_handler_name || f.next_handler || "-"}</td>
+                  <td>
+                    <div class="flex flex-wrap gap-1">
+                      <For each={user ? availableActions(f.status, f.stage, user.role) : []}>
+                        {(a) => (
+                          <span class="badge badge-processed text-xs">{a}</span>
+                        )}
+                      </For>
+                    </div>
+                  </td>
                   <td>
                     <A href={`/forms/${f.id}`} class="text-cyan-600 hover:underline text-sm">办理/详情</A>
                   </td>

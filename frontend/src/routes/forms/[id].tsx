@@ -4,6 +4,7 @@ import {
   apiGet,
   apiPost,
   Attachment,
+  availableActions,
   ExceptionReason,
   FormDetail,
   getCurrentUser,
@@ -50,33 +51,10 @@ export default function FormDetail() {
     }
   }
 
-  function availableActions(): string[] {
+  function availableActionList(): string[] {
     const f = form();
     if (!f || !user) return [];
-    const s = f.stage;
-    const r = user.role;
-    const map: Record<string, Record<string, string[]>> = {
-      待办理: {
-        pharmacist: ["退回补正", "办理"],
-        inspector: ["退回补正", "补正", "办理"],
-      },
-      已办理: {
-        regional_manager: ["复核"],
-        inspector: ["复核"],
-      },
-      已复核: {
-        regional_manager: ["归档"],
-        inspector: ["归档"],
-      },
-    };
-    const baseActions = map[s]?.[r] || [];
-    if (f.status === "已退回" && r === "store_clerk") {
-      baseActions.push("补正");
-    }
-    if ((f.status === "待提交" || f.status === "重新提交") && r === "pharmacist") {
-      if (!baseActions.includes("退回补正")) baseActions.push("退回补正");
-    }
-    return baseActions;
+    return availableActions(f.status, f.stage, user.role);
   }
 
   async function handleAction() {
@@ -238,7 +216,7 @@ export default function FormDetail() {
         </div>
       )}
 
-      {availableActions().length > 0 && (
+      {availableActionList().length > 0 && (
         <div class="card border-cyan-300 bg-cyan-50">
           <h3 class="font-bold mb-3">办理动作</h3>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -246,7 +224,7 @@ export default function FormDetail() {
               <label class="label">选择操作</label>
               <select class="input" value={action()} onInput={(e) => setAction(e.target.value)}>
                 <option value="">-- 请选择 --</option>
-                <For each={availableActions()}>{(a) => <option value={a}>{a}</option>}</For>
+                <For each={availableActionList()}>{(a) => <option value={a}>{a}</option>}</For>
               </select>
             </div>
             {(action() === "办理") && (

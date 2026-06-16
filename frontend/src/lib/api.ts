@@ -184,3 +184,32 @@ export function getCurrentUser(): User | null {
     return null;
   }
 }
+
+export function availableActions(status: string, stage: string, role: string): string[] {
+  const map: Record<string, Record<string, string[]>> = {
+    待办理: {
+      store_clerk: status === "已退回" ? ["补正"] : [],
+      pharmacist: ["退回补正", "办理"],
+      inspector: (status === "待提交" || status === "重新提交")
+        ? ["退回补正", "办理"]
+        : status === "已退回"
+        ? ["补正"]
+        : [],
+    },
+    已办理: {
+      regional_manager: ["复核"],
+      inspector: ["复核"],
+    },
+    已复核: {
+      regional_manager: ["归档"],
+      inspector: ["归档"],
+    },
+    已归档: {
+      store_clerk: [],
+      pharmacist: [],
+      regional_manager: [],
+      inspector: [],
+    },
+  };
+  return map[stage]?.[role] || [];
+}

@@ -34,16 +34,28 @@ const (
 )
 
 func getFormStage(formID string) string {
+	return getFormStageByDB(db.DB, formID)
+}
+
+func getFormStageTx(tx *sql.Tx, formID string) string {
+	return getFormStageByDB(tx, formID)
+}
+
+type queryable interface {
+	QueryRow(query string, args ...interface{}) *sql.Row
+}
+
+func getFormStageByDB(q queryable, formID string) string {
 	var hasArchived, hasReviewed, hasProcessed int
-	db.DB.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='归档'`, formID).Scan(&hasArchived)
+	q.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='归档'`, formID).Scan(&hasArchived)
 	if hasArchived > 0 {
 		return StageArchived
 	}
-	db.DB.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='复核'`, formID).Scan(&hasReviewed)
+	q.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='复核'`, formID).Scan(&hasReviewed)
 	if hasReviewed > 0 {
 		return StageReviewed
 	}
-	db.DB.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='办理'`, formID).Scan(&hasProcessed)
+	q.QueryRow(`SELECT COUNT(*) FROM process_records WHERE form_id=? AND action='办理'`, formID).Scan(&hasProcessed)
 	if hasProcessed > 0 {
 		return StageProcessed
 	}
@@ -303,7 +315,6 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			},
 			RoleInspector: {
 				"退回补正": StatusReturned,
-				"补正":     StatusPending,
 				"办理":     StatusPending,
 				"复核":     StatusPending,
 				"归档":     StatusPending,
@@ -318,14 +329,11 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			},
 			RoleManager: {
 				"办理": "",
-				"复核":     StatusReturned,
-				"归档":     StatusReturned,
+				"复核":     "",
+				"归档":     "",
 			},
 			RoleInspector: {
-				"补正":     StatusResubmit,
-				"办理":     StatusReturned,
-				"复核":     StatusReturned,
-				"归档":     StatusReturned,
+				"补正": StatusResubmit,
 			},
 		},
 		StatusResubmit: {
@@ -344,7 +352,6 @@ func validateTransition(role, currentStatus, action string) (string, error) {
 			},
 			RoleInspector: {
 				"退回补正": StatusReturned,
-				"补正":     StatusResubmit,
 				"办理":     StatusResubmit,
 				"复核":     StatusResubmit,
 				"归档":     StatusResubmit,
@@ -548,19 +555,11 @@ func HandleAction(c echo.Context) error {
 		}
 	}
 
-	var afterStage string
-	switch req.Action {
-	case "归档":
-		afterStage = StageArchived
-	case "复核":
-		afterStage = StageReviewed
-	case "办理":
-		afterStage = StageProcessed
-	default:
-		afterStage = StageTodo
-	}
-
-	autoNote := fmt.Sprintf("%s完成%s操作，状态：%s，阶段：%s", userNameByID(userID), req.Action, currentStatus, afterStage)
+	autoNote := fmt.Sprintf("%s完成%s操作，状态：%s→%s，阶段：%s→%s，下一处理人：%s",
+		userNameByID(userID), req.Action,
+		currentStatus, updateStatus,
+		stage, getFormStageTx(tx, id),
+		userNameByID(newNextHandler))
 	if req.Remark != "" {
 		autoNote += "，备注：" + req.Remark
 	}
@@ -570,6 +569,8 @@ func HandleAction(c echo.Context) error {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
+
+	afterStage := getFormStageTx(tx, id)
 
 	tx.Commit()
 
