@@ -58,6 +58,11 @@ func createTables() {
 			stored_amount REAL DEFAULT 0,
 			consumed_amount REAL DEFAULT 0,
 			status TEXT NOT NULL DEFAULT 'pending_import',
+			previous_status TEXT DEFAULT '',
+			status_changed_by TEXT DEFAULT '',
+			status_changed_at DATETIME DEFAULT '',
+			status_change_reason TEXT DEFAULT '',
+			correct_role TEXT DEFAULT '',
 			source TEXT,
 			import_batch_no TEXT,
 			responsible TEXT,
@@ -113,6 +118,21 @@ func createTables() {
 			raw_data TEXT,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS batch_advance_failures (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			service_order_id INTEGER NOT NULL,
+			order_no TEXT NOT NULL,
+			target_status TEXT NOT NULL,
+			operator TEXT NOT NULL,
+			operator_role TEXT NOT NULL,
+			error_reason TEXT NOT NULL,
+			missing_fields TEXT DEFAULT '',
+			correct_role TEXT DEFAULT '',
+			preserved INTEGER DEFAULT 0,
+			previous_status TEXT DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (service_order_id) REFERENCES service_orders(id)
+		)`,
 		`CREATE TABLE IF NOT EXISTS stored_value_records (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			service_order_id INTEGER,
@@ -152,8 +172,11 @@ func createTables() {
 		`CREATE INDEX IF NOT EXISTS idx_service_orders_status ON service_orders(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_service_orders_clinic ON service_orders(clinic)`,
 		`CREATE INDEX IF NOT EXISTS idx_service_orders_member ON service_orders(member_no)`,
+		`CREATE INDEX IF NOT EXISTS idx_service_orders_prev_status ON service_orders(previous_status)`,
 		`CREATE INDEX IF NOT EXISTS idx_process_tracks_order ON process_tracks(service_order_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_import_failures_batch ON import_failures(batch_no)`,
+		`CREATE INDEX IF NOT EXISTS idx_batch_advance_failures_order ON batch_advance_failures(service_order_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_batch_advance_failures_operator ON batch_advance_failures(operator_role)`,
 	}
 
 	for _, stmt := range statements {
@@ -161,5 +184,20 @@ func createTables() {
 		if err != nil {
 			log.Printf("Failed to execute SQL: %s, error: %v", stmt, err)
 		}
+	}
+
+	migrateSchema()
+}
+
+func migrateSchema() {
+	migrations := []string{
+		`ALTER TABLE service_orders ADD COLUMN previous_status TEXT DEFAULT ''`,
+		`ALTER TABLE service_orders ADD COLUMN status_changed_by TEXT DEFAULT ''`,
+		`ALTER TABLE service_orders ADD COLUMN status_changed_at DATETIME DEFAULT ''`,
+		`ALTER TABLE service_orders ADD COLUMN status_change_reason TEXT DEFAULT ''`,
+		`ALTER TABLE service_orders ADD COLUMN correct_role TEXT DEFAULT ''`,
+	}
+	for _, m := range migrations {
+		_, _ = DB.Exec(m)
 	}
 }

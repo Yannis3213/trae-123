@@ -21,6 +21,10 @@ const statusLabelMap = {
 }
 
 export default function OrderDetail({ id }) {
+  const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
+  const userRole = currentUser.role || ''
+  const requiresAudit = userRole === 'finance' || userRole === 'auditor'
+
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('basic')
@@ -29,6 +33,7 @@ export default function OrderDetail({ id }) {
   const [showStatusModal, setShowStatusModal] = useState(false)
   const [targetStatus, setTargetStatus] = useState('')
   const [statusRemark, setStatusRemark] = useState('')
+  const [statusAuditRemark, setStatusAuditRemark] = useState('')
   const [statusError, setStatusError] = useState('')
   const [statusResult, setStatusResult] = useState(null)
   const [statusLoading, setStatusLoading] = useState(false)
@@ -39,9 +44,14 @@ export default function OrderDetail({ id }) {
 
   useEffect(() => {
     loadDetail()
-    loadOptions()
     loadConflict()
   }, [id])
+
+  useEffect(() => {
+    if (data?.order?.status) {
+      loadOptions()
+    }
+  }, [data?.order?.status])
 
   const loadDetail = async () => {
     setLoading(true)
@@ -66,7 +76,7 @@ export default function OrderDetail({ id }) {
 
   const loadOptions = async () => {
     try {
-      const opts = await api.getStatusOptions()
+      const opts = await api.getStatusOptions(data?.order?.status || '')
       setStatusOptions(opts)
     } catch (e) {}
   }
@@ -83,7 +93,7 @@ export default function OrderDetail({ id }) {
     setStatusError('')
     setStatusResult(null)
     try {
-      const res = await api.updateOrderStatus(id, { targetStatus, remark: statusRemark, force })
+      const res = await api.updateOrderStatus(id, { targetStatus, remark: statusRemark, auditRemark: statusAuditRemark, force })
       setStatusResult(res)
       loadDetail()
     } catch (e) {
@@ -92,7 +102,7 @@ export default function OrderDetail({ id }) {
           const note = prompt('状态冲突！保留原值。\n是否强制变更？请填写冲突处理说明：', e.data.needCorrectBy || '')
           if (note !== null) {
             try {
-              const res2 = await api.updateOrderStatus(id, { targetStatus, remark: statusRemark, force: true, conflictNote: note })
+              const res2 = await api.updateOrderStatus(id, { targetStatus, remark: statusRemark, auditRemark: statusAuditRemark, force: true, conflictNote: note })
               setStatusResult(res2)
               loadDetail()
             } catch (e2) {
@@ -102,7 +112,9 @@ export default function OrderDetail({ id }) {
             setStatusError(e.message)
           }
         } else if (e.data.missing) {
-          alert('需要先补全信息:\n\n缺少字段: ' + (e.data.missing || []).join('、') + '\n\n' + (e.data.hint || ''))
+          const missingText = (e.data.missing || []).join('、')
+          const correctRoleText = e.data.correctRole ? '\n\n需要角色：' + e.data.correctRole + ' 补正' : ''
+          alert('需要先补全信息:\n\n缺少字段: ' + missingText + correctRoleText + '\n\n' + (e.data.hint || ''))
         } else if (e.data.needRole) {
           alert('角色权限不足：' + e.message + '\n\n需要角色: ' + e.data.needRole)
         } else {
@@ -182,7 +194,7 @@ export default function OrderDetail({ id }) {
           <div style={{ display: 'flex', gap: 8 }}>
             <button class="btn" onClick={() => setEditMode(!editMode)}>{editMode ? '取消编辑' : '✏️ 编辑信息'}</button>
             <button class="btn btn-primary" onClick={() => {
-              setStatusResult(null); setTargetStatus(''); setStatusRemark(''); setStatusError(''); setShowStatusModal(true)
+              setStatusResult(null); setTargetStatus(''); setStatusRemark(''); setStatusAuditRemark(''); setStatusError(''); setShowStatusModal(true)
             }}>🚀 推进状态</button>
           </div>
         </div>
@@ -227,7 +239,14 @@ export default function OrderDetail({ id }) {
                   <FormEdit label="处理意见 *" type="textarea" value={editForm.processOpinion} onChange={(v) => setEditForm({ ...editForm, processOpinion: v })} />
                 </div>
                 <div style={{ marginTop: 12 }}>
-                  <FormEdit label="审计备注" type="textarea" value={editForm.auditRemark} onChange={(v) => setEditForm({ ...editForm, auditRemark: v })} />
+                  <FormEdit
+                    label={requiresAudit ? <span>审计备注 <span style={{ color: '#ff4d4f' }}>*</span></span> : '审计备注'}
+                    type="textarea"
+                    value={editForm.auditRemark}
+                    onChange={(v) => setEditForm({ ...editForm, auditRemark: v })}
+                    borderColor={requiresAudit ? '#ff4d4f' : undefined}
+                  />
+                  {requiresAudit && <div style={{ fontSize: 11, color: '#ff4d4f', marginTop: 2 }}>财务/审计角色必填</div>}
                 </div>
                 <div style={{ marginTop: 16, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                   <button class="btn" onClick={() => setEditMode(false)} disabled={editLoading}>取消</button>
@@ -255,6 +274,10 @@ export default function OrderDetail({ id }) {
                   } highlight={order.isOverdue || !order.deadline} />
                   <InfoRow label="处理意见" value={order.processOpinion || <span class="text-danger">未填写</span>} highlight={!order.processOpinion} />
                   <InfoRow label="审计备注" value={order.auditRemark || <span class="text-tertiary">无</span>} />
+                  <InfoRow label="原状态" value={order.previousStatus ? <span class="tag tag-default">{statusLabelMap[order.previousStatus]}</span> : <span class="text-tertiary">无</span>} />
+                  <InfoRow label="变更人" value={order.statusChangedBy || <span class="text-tertiary">-</span>} />
+                  <InfoRow label="变更时间" value={order.statusChangedAt || <span class="text-tertiary">-</span>} />
+                  <InfoRow label="补正角色" value={order.correctRole ? <span class="tag tag-danger">{order.correctRole}</span> : <span class="text-tertiary">-</span>} highlight={!!order.correctRole} />
                   <InfoRow label="导入备注" value={order.importNote || <span class="text-tertiary">无</span>} />
                 </tbody>
               </table>
@@ -275,13 +298,16 @@ export default function OrderDetail({ id }) {
               <div style={{ fontSize: 12, lineHeight: 1.8 }}>
                 {conflict?.rules?.map((r) => {
                   const vm = { responsible: order.responsible, deadline: order.deadline, processOpinion: order.processOpinion, auditRemark: order.auditRemark }
-                  const ok = !!vm[r.field]
+                  const isRequiredForMe = r.required || (r.field === 'auditRemark' && requiresAudit)
+                  const ok = isRequiredForMe ? !!vm[r.field] : true
                   return (
                     <div key={r.field} style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
-                      <span style={{ color: r.required ? (ok ? '#52c41a' : '#ff4d4f') : '#8c8c8c', fontWeight: 600 }}>
-                        {r.required ? (ok ? '✓' : '✗') : '○'}
+                      <span style={{ color: isRequiredForMe ? (ok ? '#52c41a' : '#ff4d4f') : '#8c8c8c', fontWeight: 600 }}>
+                        {isRequiredForMe ? (ok ? '✓' : '✗') : '○'}
                       </span>
-                      <span><strong>{r.label}</strong> <span class="text-primary">[{r.role}]</span></span>
+                      <span><strong>{r.label}</strong> <span class="text-primary">[{r.role}]</span>
+                        {r.field === 'auditRemark' && requiresAudit && <span class="text-danger" style={{ fontSize: 11 }}> (当前角色必填)</span>}
+                      </span>
                     </div>
                   )
                 })}
@@ -442,13 +468,16 @@ export default function OrderDetail({ id }) {
                     <div class="conflict-box-title">⚠️ 推进前核验</div>
                     <div style={{ fontSize: 13, lineHeight: 2 }}>
                       <div>当前状态: <span class={'tag ' + statusColors[order.status]}>{order.statusLabel}</span></div>
-                      {conflict?.rules?.filter((r) => r.required).map((r) => {
-                        const vm = { responsible: order.responsible, deadline: order.deadline, processOpinion: order.processOpinion }
-                        const ok = !!vm[r.field]
+                      {conflict?.rules?.filter((r) => r.required || (r.field === 'auditRemark' && requiresAudit)).map((r) => {
+                        const vm = { responsible: order.responsible, deadline: order.deadline, processOpinion: order.processOpinion, auditRemark: order.auditRemark }
+                        const isRequiredForMe = r.required || (r.field === 'auditRemark' && requiresAudit)
+                        const ok = isRequiredForMe ? !!vm[r.field] : true
                         return (
                           <div key={r.field} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <span style={{ color: ok ? '#52c41a' : '#ff4d4f', fontWeight: 600 }}>{ok ? '✓' : '✗'}</span>
-                            <span>{r.label}: {ok ? '已核验' : '未核验'} <span class="text-tertiary">(需要：{r.role})</span></span>
+                            <span>{r.label}: {ok ? '已核验' : '未核验'} <span class="text-tertiary">(需要：{r.role})</span>
+                              {r.field === 'auditRemark' && requiresAudit && <span class="text-danger" style={{ fontSize: 11 }}> (当前角色必填)</span>}
+                            </span>
                           </div>
                         )
                       })}
@@ -466,6 +495,12 @@ export default function OrderDetail({ id }) {
                     <div class="form-item mb-3">
                       <label>推进备注</label>
                       <textarea class="form-input" rows={3} placeholder="请填写推进原因或说明..." value={statusRemark} onInput={(e) => setStatusRemark(e.target.value)} />
+                    </div>
+                    <div class="form-item mb-3">
+                      <label>审计备注 {requiresAudit && <span class="text-danger">*</span>}</label>
+                      <textarea class="form-input" rows={2} placeholder={requiresAudit ? '财务/审计角色必填，请填写审计意见' : '可选，填写审计意见...'}
+                        value={statusAuditRemark} onInput={(e) => setStatusAuditRemark(e.target.value)} />
+                      {requiresAudit && <div style={{ fontSize: 11, color: '#ff4d4f', marginTop: 2 }}>当前角色必须填写审计备注</div>}
                     </div>
                   </div>
                 </div>
@@ -495,8 +530,8 @@ function InfoRow({ label, value, highlight }) {
   )
 }
 
-function FormEdit({ label, type = 'text', value, onChange, disabled, placeholder }) {
-  const style = { width: '100%', padding: '6px 12px', border: '1px solid #d9d9d9', borderRadius: 4, fontSize: 14, background: disabled ? '#f5f5f5' : '#fff', outline: 'none' }
+function FormEdit({ label, type = 'text', value, onChange, disabled, placeholder, borderColor }) {
+  const style = { width: '100%', padding: '6px 12px', border: '1px solid ' + (borderColor || '#d9d9d9'), borderRadius: 4, fontSize: 14, background: disabled ? '#f5f5f5' : '#fff', outline: 'none' }
   return (
     <div style={{ marginBottom: 12 }}>
       <label style={{ display: 'block', marginBottom: 4, fontSize: 13, fontWeight: 500, color: '#595959' }}>{label}</label>

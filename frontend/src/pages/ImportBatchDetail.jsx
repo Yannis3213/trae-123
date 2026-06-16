@@ -151,6 +151,8 @@ export default function ImportBatchDetail({ user, batchNo }) {
                       <th style={{ padding: '10px 12px', textAlign: 'left' }}>责任人</th>
                       <th style={{ padding: '10px 12px', textAlign: 'left' }}>截止时间</th>
                       <th style={{ padding: '10px 12px', textAlign: 'left' }}>状态</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left' }}>审计备注</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left' }}>补正角色</th>
                       <th style={{ padding: '10px 12px', textAlign: 'left' }}>操作</th>
                     </tr>
                   </thead>
@@ -176,6 +178,12 @@ export default function ImportBatchDetail({ user, batchNo }) {
                           }`}>
                             {o.statusLabel}
                           </span>
+                        </td>
+                        <td style={{ padding: '10px 12px' }}>
+                          {o.auditRemark ? (o.auditRemark.length > 20 ? o.auditRemark.slice(0, 20) + '...' : o.auditRemark) : <span class="text-tertiary">-</span>}
+                        </td>
+                        <td style={{ padding: '10px 12px' }}>
+                          {o.correctRole ? <span class="tag tag-danger">{o.correctRole}</span> : <span class="text-tertiary">-</span>}
                         </td>
                         <td style={{ padding: '10px 12px' }}>
                           <button class="link-btn" onClick={() => window.location.hash = `/orders/${o.id}`}>详情/核验</button>

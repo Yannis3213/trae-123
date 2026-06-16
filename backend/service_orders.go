@@ -28,12 +28,96 @@ var serviceTypeMap = map[string]bool{
 	"种植牙": true, "美白服务": true, "根管治疗": true, "儿童齿科": true,
 }
 
-var roleStatusRules = map[string][]string{
-	"nurse":          {"pending_import", "pending_verify", "pending_followup", "processing"},
-	"finance":        {"pending_verify", "pending_audit", "pending_process"},
-	"clinic_manager": {"pending_audit", "pending_process", "pending_followup", "conflict"},
-	"auditor":        {"pending_audit", "conflict", "completed", "rejected"},
-	"admin":          {"pending_import", "pending_verify", "pending_audit", "pending_process", "processing", "pending_followup", "completed", "rejected", "conflict"},
+var roleStatusTransitions = map[string]map[string][]string{
+	"nurse": {
+		"pending_import":   {"pending_verify"},
+		"processing":       {"pending_followup"},
+		"pending_followup": {"completed"},
+	},
+	"finance": {
+		"pending_verify": {"pending_audit"},
+		"pending_audit":  {"pending_process"},
+	},
+	"clinic_manager": {
+		"pending_audit":    {"pending_process"},
+		"pending_process":  {"processing"},
+		"pending_followup": {"completed"},
+		"conflict":         {"pending_verify", "pending_audit", "pending_process"},
+	},
+	"auditor": {
+		"pending_audit": {"pending_process", "rejected"},
+		"conflict":      {"pending_verify", "pending_audit", "completed", "rejected"},
+		"completed":     {"pending_verify"},
+		"rejected":      {"pending_verify"},
+	},
+	"admin": {
+		"pending_import":   {"pending_verify"},
+		"pending_verify":   {"pending_audit"},
+		"pending_audit":    {"pending_process", "rejected"},
+		"pending_process":  {"processing"},
+		"processing":       {"pending_followup"},
+		"pending_followup": {"completed"},
+		"conflict":         {"pending_verify", "pending_audit", "completed", "rejected"},
+		"completed":        {"pending_verify"},
+		"rejected":         {"pending_verify"},
+	},
+}
+
+var roleStatusRules map[string][]string
+
+func init() {
+	roleStatusRules = make(map[string][]string)
+	for role, transitions := range roleStatusTransitions {
+		statusSet := make(map[string]bool)
+		for from, tos := range transitions {
+			statusSet[from] = true
+			for _, to := range tos {
+				statusSet[to] = true
+			}
+		}
+		for s := range statusSet {
+			roleStatusRules[role] = append(roleStatusRules[role], s)
+		}
+	}
+}
+
+func canTransition(role, fromStatus, toStatus string) bool {
+	transitions, ok := roleStatusTransitions[role]
+	if !ok {
+		return false
+	}
+	allowedTargets, ok := transitions[fromStatus]
+	if !ok {
+		return false
+	}
+	for _, t := range allowedTargets {
+		if t == toStatus {
+			return true
+		}
+	}
+	return false
+}
+
+func requiresAuditRemark(role string) bool {
+	return role == "finance" || role == "auditor"
+}
+
+func getCorrectRoleForTransition(role, currentStatus, targetStatus string) string {
+	if !canTransition(role, currentStatus, targetStatus) {
+		for r, transitions := range roleStatusTransitions {
+			if r == role {
+				continue
+			}
+			if targets, ok := transitions[currentStatus]; ok {
+				for _, t := range targets {
+					if t == targetStatus {
+						return r
+					}
+				}
+			}
+		}
+	}
+	return role
 }
 
 func ServiceOrderRoutes(r *gin.RouterGroup) {
@@ -50,6 +134,7 @@ func ServiceOrderRoutes(r *gin.RouterGroup) {
 		orders.GET("/:id/check-conflict", checkConflictHandler)
 		orders.GET("/status-options", getStatusOptionsHandler)
 		orders.GET("/service-types", getServiceTypesHandler)
+		orders.GET("/batch-advance-failures", listBatchAdvanceFailuresHandler)
 	}
 }
 
@@ -73,11 +158,12 @@ func listServiceOrdersHandler(c *gin.Context) {
 	sortOrder := c.DefaultQuery("sortOrder", "desc")
 
 	query := `
-		SELECT 
+		SELECT
 			so.id, so.order_no, so.member_id, so.member_no, so.member_name,
 			so.clinic, so.service_type, so.amount, so.stored_amount, so.consumed_amount,
 			so.status, so.source, so.import_batch_no, so.responsible, so.deadline,
 			so.process_opinion, so.audit_remark, so.created_by, so.created_at, so.updated_at,
+			so.previous_status, so.status_changed_by, so.status_changed_at, so.correct_role,
 			(SELECT COUNT(*) FROM attachments a WHERE a.service_order_id = so.id) as attachment_count,
 			(SELECT COUNT(*) FROM process_tracks pt WHERE pt.service_order_id = so.id) as track_count,
 			(SELECT COUNT(*) FROM import_failures if2 WHERE if2.batch_no = so.import_batch_no AND if2.order_no = so.order_no) as fail_count
@@ -203,6 +289,10 @@ func listServiceOrdersHandler(c *gin.Context) {
 			createdBy       sql.NullString
 			createdAt       string
 			updatedAt       string
+			previousStatus  sql.NullString
+			statusChangedBy sql.NullString
+			statusChangedAt sql.NullString
+			correctRole     sql.NullString
 			attachCount     int
 			trackCount      int
 			failCount       int
@@ -211,6 +301,7 @@ func listServiceOrdersHandler(c *gin.Context) {
 			&id, &orderNo, &memberID, &memberNo, &memberName, &clinicName, &serviceTypeVal,
 			&amount, &storedAmount, &consumedAmount, &statusVal, &sourceVal, &batchNo, &resp,
 			&deadline, &processOpinion, &auditRemark, &createdBy, &createdAt, &updatedAt,
+			&previousStatus, &statusChangedBy, &statusChangedAt, &correctRole,
 			&attachCount, &trackCount, &failCount,
 		)
 
@@ -245,6 +336,10 @@ func listServiceOrdersHandler(c *gin.Context) {
 			"createdBy":       createdBy.String,
 			"createdAt":       formatTime(createdAt),
 			"updatedAt":       formatTime(updatedAt),
+			"previousStatus":  previousStatus.String,
+			"statusChangedBy": statusChangedBy.String,
+			"statusChangedAt": formatTime(statusChangedAt.String),
+			"correctRole":     correctRole.String,
 			"attachmentCount": attachCount,
 			"trackCount":      trackCount,
 			"failCount":       failCount,
@@ -254,7 +349,7 @@ func listServiceOrdersHandler(c *gin.Context) {
 
 	statusStats := getStatusStats()
 	statsQuery := `
-		SELECT 
+		SELECT
 			COUNT(*) as total,
 			COALESCE(SUM(CASE WHEN source='batch_import' THEN 1 ELSE 0 END),0) as batch_count,
 			COALESCE(SUM(CASE WHEN status='conflict' THEN 1 ELSE 0 END),0) as conflict_count,
@@ -282,9 +377,9 @@ func listServiceOrdersHandler(c *gin.Context) {
 
 func getStatusStats() []gin.H {
 	rows, _ := DB.Query(`
-		SELECT status, COUNT(*) as cnt 
-		FROM service_orders 
-		GROUP BY status 
+		SELECT status, COUNT(*) as cnt
+		FROM service_orders
+		GROUP BY status
 		ORDER BY cnt DESC
 	`)
 	defer rows.Close()
@@ -327,43 +422,50 @@ func getServiceOrderHandler(c *gin.Context) {
 	id := c.Param("id")
 
 	row := DB.QueryRow(`
-		SELECT 
+		SELECT
 			so.id, so.order_no, so.member_id, so.member_no, so.member_name,
 			so.clinic, so.service_type, so.amount, so.stored_amount, so.consumed_amount,
 			so.status, so.source, so.import_batch_no, so.responsible, so.deadline,
-			so.process_opinion, so.audit_remark, so.import_note, so.created_by, so.created_at, so.updated_at
+			so.process_opinion, so.audit_remark, so.import_note, so.created_by, so.created_at, so.updated_at,
+			so.previous_status, so.status_changed_by, so.status_changed_at, so.status_change_reason, so.correct_role
 		FROM service_orders so
 		WHERE so.id = ?
 	`, id)
 
 	var (
-		soID           int64
-		orderNo        string
-		memberID       int64
-		memberNo       string
-		memberName     string
-		clinicName     string
-		serviceTypeVal string
-		amount         float64
-		storedAmount   float64
-		consumedAmount float64
-		statusVal      string
-		sourceVal      string
-		batchNo        sql.NullString
-		resp           sql.NullString
-		deadline       sql.NullString
-		processOpinion sql.NullString
-		auditRemark    sql.NullString
-		importNote     sql.NullString
-		createdBy      sql.NullString
-		createdAt      string
-		updatedAt      string
+		soID               int64
+		orderNo            string
+		memberID           int64
+		memberNo           string
+		memberName         string
+		clinicName         string
+		serviceTypeVal     string
+		amount             float64
+		storedAmount       float64
+		consumedAmount     float64
+		statusVal          string
+		sourceVal          string
+		batchNo            sql.NullString
+		resp               sql.NullString
+		deadline           sql.NullString
+		processOpinion     sql.NullString
+		auditRemark        sql.NullString
+		importNote         sql.NullString
+		createdBy          sql.NullString
+		createdAt          string
+		updatedAt          string
+		previousStatus     sql.NullString
+		statusChangedBy    sql.NullString
+		statusChangedAt    sql.NullString
+		statusChangeReason sql.NullString
+		correctRole        sql.NullString
 	)
 
 	err := row.Scan(
 		&soID, &orderNo, &memberID, &memberNo, &memberName, &clinicName, &serviceTypeVal,
 		&amount, &storedAmount, &consumedAmount, &statusVal, &sourceVal, &batchNo, &resp,
 		&deadline, &processOpinion, &auditRemark, &importNote, &createdBy, &createdAt, &updatedAt,
+		&previousStatus, &statusChangedBy, &statusChangedAt, &statusChangeReason, &correctRole,
 	)
 	if err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "服务单不存在"})
@@ -380,29 +482,34 @@ func getServiceOrderHandler(c *gin.Context) {
 	}
 
 	order := gin.H{
-		"id":             soID,
-		"orderNo":        orderNo,
-		"memberId":       memberID,
-		"memberNo":       memberNo,
-		"memberName":     memberName,
-		"clinic":         clinicName,
-		"serviceType":    serviceTypeVal,
-		"amount":         amount,
-		"storedAmount":   storedAmount,
-		"consumedAmount": consumedAmount,
-		"status":         statusVal,
-		"statusLabel":    statusMap[statusVal],
-		"source":         sourceVal,
-		"sourceLabel":    map[bool]string{true: "批量导入", false: "手工录入"}[sourceVal == "batch_import"],
-		"importBatchNo":  batchNo.String,
-		"responsible":    resp.String,
-		"deadline":       deadlineVal,
-		"processOpinion": processOpinion.String,
-		"auditRemark":    auditRemark.String,
-		"importNote":     importNote.String,
-		"createdBy":      createdBy.String,
-		"createdAt":      formatTime(createdAt),
-		"updatedAt":      formatTime(updatedAt),
+		"id":                soID,
+		"orderNo":           orderNo,
+		"memberId":          memberID,
+		"memberNo":          memberNo,
+		"memberName":        memberName,
+		"clinic":            clinicName,
+		"serviceType":       serviceTypeVal,
+		"amount":            amount,
+		"storedAmount":      storedAmount,
+		"consumedAmount":    consumedAmount,
+		"status":            statusVal,
+		"statusLabel":       statusMap[statusVal],
+		"source":            sourceVal,
+		"sourceLabel":       map[bool]string{true: "批量导入", false: "手工录入"}[sourceVal == "batch_import"],
+		"importBatchNo":     batchNo.String,
+		"responsible":       resp.String,
+		"deadline":          deadlineVal,
+		"processOpinion":    processOpinion.String,
+		"auditRemark":       auditRemark.String,
+		"importNote":        importNote.String,
+		"createdBy":         createdBy.String,
+		"createdAt":         formatTime(createdAt),
+		"updatedAt":         formatTime(updatedAt),
+		"previousStatus":    previousStatus.String,
+		"statusChangedBy":   statusChangedBy.String,
+		"statusChangedAt":   formatTime(statusChangedAt.String),
+		"statusChangeReason": statusChangeReason.String,
+		"correctRole":       correctRole.String,
 	}
 
 	attachments := getAttachmentsByOrderID(soID)
@@ -413,20 +520,20 @@ func getServiceOrderHandler(c *gin.Context) {
 	failures := getFailuresByOrder(orderNo, batchNo.String)
 
 	c.JSON(http.StatusOK, gin.H{
-		"order":          order,
-		"attachments":    attachments,
-		"tracks":         tracks,
-		"storedRecords":  storedRecords,
-		"consumeRecords": consumeRecords,
+		"order":           order,
+		"attachments":     attachments,
+		"tracks":          tracks,
+		"storedRecords":   storedRecords,
+		"consumeRecords":  consumeRecords,
 		"followupRecords": followupRecords,
-		"failures":       failures,
+		"failures":        failures,
 		"evidenceSummary": gin.H{
-			"storedCount":   len(storedRecords),
-			"consumeCount":  len(consumeRecords),
-			"followupCount": len(followupRecords),
+			"storedCount":    len(storedRecords),
+			"consumeCount":   len(consumeRecords),
+			"followupCount":  len(followupRecords),
 			"attachmentCount": len(attachments),
-			"trackCount":    len(tracks),
-			"failureCount":  len(failures),
+			"trackCount":     len(tracks),
+			"failureCount":   len(failures),
 		},
 	})
 }
@@ -503,10 +610,10 @@ func updateServiceOrderHandler(c *gin.Context) {
 	id := c.Param("id")
 
 	var req struct {
-		Responsible    string `json:"responsible"`
-		Deadline       string `json:"deadline"`
-		ProcessOpinion string `json:"processOpinion"`
-		AuditRemark    string `json:"auditRemark"`
+		Responsible    string   `json:"responsible"`
+		Deadline       string   `json:"deadline"`
+		ProcessOpinion string   `json:"processOpinion"`
+		AuditRemark    string   `json:"auditRemark"`
 		Amount         *float64 `json:"amount"`
 		StoredAmount   *float64 `json:"storedAmount"`
 		ConsumedAmount *float64 `json:"consumedAmount"`
@@ -514,6 +621,15 @@ func updateServiceOrderHandler(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if requiresAuditRemark(currentUser.Role) && req.AuditRemark == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":    "审计备注为必填项",
+			"missing":  []string{"auditRemark"},
+			"requiredForRole": currentUser.Role,
+		})
 		return
 	}
 
@@ -539,7 +655,7 @@ func updateServiceOrderHandler(c *gin.Context) {
 		return
 	}
 
-	query := `UPDATE service_orders SET 
+	query := `UPDATE service_orders SET
 		responsible = ?, deadline = ?, process_opinion = ?, audit_remark = ?,
 		updated_at = ?
 	`
@@ -584,6 +700,7 @@ func updateStatusHandler(c *gin.Context) {
 		Remark       string `json:"remark"`
 		Force        bool   `json:"force"`
 		ConflictNote string `json:"conflictNote"`
+		AuditRemark  string `json:"auditRemark"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -591,8 +708,7 @@ func updateStatusHandler(c *gin.Context) {
 		return
 	}
 
-	var currentStatus, responsible, deadline, processOpinion, auditRemark string
-	var orderNo string
+	var currentStatus, responsible, deadline, processOpinion, auditRemark, orderNo string
 	err := DB.QueryRow(`
 		SELECT status, COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,''), COALESCE(audit_remark,''), order_no
 		FROM service_orders WHERE id = ?
@@ -603,17 +719,12 @@ func updateStatusHandler(c *gin.Context) {
 		return
 	}
 
-	allowed := false
-	for _, s := range roleStatusRules[currentUser.Role] {
-		if s == req.TargetStatus {
-			allowed = true
-			break
-		}
-	}
-	if !allowed && currentUser.Role != "admin" {
+	if !canTransition(currentUser.Role, currentStatus, req.TargetStatus) {
 		c.JSON(http.StatusForbidden, gin.H{
-			"error":    fmt.Sprintf("当前角色[%s]无权推进到此状态", currentUser.Role),
-			"needRole": getRoleForStatus(req.TargetStatus),
+			"error":       fmt.Sprintf("当前角色[%s]无权从[%s]推进到[%s]", currentUser.Role, statusMap[currentStatus], statusMap[req.TargetStatus]),
+			"needRole":    getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus),
+			"fromStatus":  currentStatus,
+			"targetStatus": req.TargetStatus,
 		})
 		return
 	}
@@ -633,30 +744,52 @@ func updateStatusHandler(c *gin.Context) {
 		}
 	}
 
+	if requiresAuditRemark(currentUser.Role) && req.TargetStatus != "rejected" && req.TargetStatus != "conflict" {
+		if req.AuditRemark == "" {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":    "审计备注为必填项",
+				"missing":  []string{"auditRemark"},
+				"requiredForRole": currentUser.Role,
+			})
+			return
+		}
+	}
+
 	if currentStatus == req.TargetStatus && !req.Force {
+		correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
+		DB.Exec("UPDATE service_orders SET correct_role = ? WHERE id = ?", correctRole, id)
 		c.JSON(http.StatusConflict, gin.H{
-			"error":       "状态冲突：目标状态与当前状态相同，保留原值",
-			"current":     currentStatus,
+			"error":        "状态冲突：目标状态与当前状态相同，保留原值",
+			"current":      currentStatus,
 			"currentLabel": statusMap[currentStatus],
-			"target":      req.TargetStatus,
-			"preserved":   true,
-			"needCorrectBy": "请由当前责任人或上级确认是否真正需要变更",
+			"target":       req.TargetStatus,
+			"preserved":    true,
+			"correctRole":  correctRole,
+			"needCorrectBy": fmt.Sprintf("请由%s确认是否真正需要变更", correctRole),
 		})
 		return
 	}
 
-	_, err = DB.Exec("UPDATE service_orders SET status = ?, updated_at = ? WHERE id = ?",
-		req.TargetStatus, time.Now().Format("2006-01-02 15:04:05"), id)
+	now := time.Now().Format("2006-01-02 15:04:05")
+	remark := req.Remark
+	if req.AuditRemark != "" {
+		remark += " 审计备注：" + req.AuditRemark
+	}
+	if req.ConflictNote != "" {
+		remark += " 冲突处理：" + req.ConflictNote
+	}
+
+	_, err = DB.Exec(`UPDATE service_orders SET
+		status = ?, previous_status = ?, status_changed_by = ?, status_changed_at = ?,
+		status_change_reason = ?, correct_role = '', updated_at = ?
+		WHERE id = ?`,
+		req.TargetStatus, currentStatus, currentUser.RealName, now, remark, now, id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	action := fmt.Sprintf("状态变更[%s→%s]", statusMap[currentStatus], statusMap[req.TargetStatus])
-	remark := req.Remark
-	if req.ConflictNote != "" {
-		remark += " 冲突处理：" + req.ConflictNote
-	}
 	addTrack(strToInt64(id), action, currentStatus, req.TargetStatus, currentUser.RealName, currentUser.Role, remark)
 
 	c.JSON(http.StatusOK, gin.H{
@@ -674,6 +807,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 		IDs          []int64 `json:"ids"`
 		TargetStatus string  `json:"targetStatus"`
 		Remark       string  `json:"remark"`
+		AuditRemark  string  `json:"auditRemark"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -685,40 +819,69 @@ func batchUpdateStatusHandler(c *gin.Context) {
 		return
 	}
 
-	allowed := false
-	for _, s := range roleStatusRules[currentUser.Role] {
-		if s == req.TargetStatus {
-			allowed = true
-			break
+	if requiresAuditRemark(currentUser.Role) && req.TargetStatus != "rejected" && req.TargetStatus != "conflict" {
+		if req.AuditRemark == "" {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":    "审计备注为必填项",
+				"missing":  []string{"auditRemark"},
+				"requiredForRole": currentUser.Role,
+			})
+			return
 		}
-	}
-	if !allowed && currentUser.Role != "admin" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "当前角色无权推进到此状态"})
-		return
 	}
 
 	successIDs := []int64{}
 	failList := []gin.H{}
 
 	for _, id := range req.IDs {
-		var currentStatus, responsible, deadline, processOpinion string
+		var currentStatus, responsible, deadline, processOpinion, orderNo string
 		err := DB.QueryRow(`
-			SELECT status, COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,'')
+			SELECT status, COALESCE(responsible,''), COALESCE(deadline,''), COALESCE(process_opinion,''), COALESCE(order_no,'')
 			FROM service_orders WHERE id = ?
-		`, id).Scan(&currentStatus, &responsible, &deadline, &processOpinion)
+		`, id).Scan(&currentStatus, &responsible, &deadline, &processOpinion, &orderNo)
 
 		if err != nil {
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
+				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '')`,
+				id, "", req.TargetStatus, currentUser.RealName, currentUser.Role, "记录不存在")
 			failList = append(failList, gin.H{"id": id, "error": "记录不存在"})
 			continue
 		}
 
-		if currentStatus == req.TargetStatus {
+		if !canTransition(currentUser.Role, currentStatus, req.TargetStatus) {
+			correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
+				fmt.Sprintf("角色[%s]无权从[%s]推进到[%s]", currentUser.Role, statusMap[currentStatus], statusMap[req.TargetStatus]),
+				correctRole, currentStatus)
 			failList = append(failList, gin.H{
-				"id":          id,
-				"error":       "状态冲突，保留原值",
-				"current":     currentStatus,
+				"id":           id,
+				"error":        fmt.Sprintf("角色无权从[%s]推进到[%s]", statusMap[currentStatus], statusMap[req.TargetStatus]),
+				"current":      currentStatus,
 				"currentLabel": statusMap[currentStatus],
-				"preserved":   true,
+				"correctRole":  correctRole,
+			})
+			continue
+		}
+
+		if currentStatus == req.TargetStatus {
+			correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
+				"状态冲突，保留原值", correctRole, currentStatus)
+			DB.Exec("UPDATE service_orders SET correct_role = ? WHERE id = ?", correctRole, id)
+			failList = append(failList, gin.H{
+				"id":           id,
+				"error":        "状态冲突，保留原值",
+				"current":      currentStatus,
+				"currentLabel": statusMap[currentStatus],
+				"preserved":    true,
+				"correctRole":  correctRole,
 			})
 			continue
 		}
@@ -728,33 +891,53 @@ func batchUpdateStatusHandler(c *gin.Context) {
 			if responsible == "" { missing = append(missing, "责任人") }
 			if deadline == "" { missing = append(missing, "截止时间") }
 			if processOpinion == "" { missing = append(missing, "处理意见") }
+			correctRole := getRoleForField("responsible")
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
+				"信息不完整，无法推进", strings.Join(missing, ","), correctRole, currentStatus)
 			failList = append(failList, gin.H{
-				"id":        id,
-				"error":     "信息不完整，无法推进",
-				"missing":   missing,
-				"needBy":    getRoleForField("responsible"),
+				"id":          id,
+				"error":       "信息不完整，无法推进",
+				"missing":     missing,
+				"needBy":      correctRole,
+				"correctRole": correctRole,
 			})
 			continue
 		}
 
-		_, err = DB.Exec("UPDATE service_orders SET status = ?, updated_at = ? WHERE id = ?",
-			req.TargetStatus, time.Now().Format("2006-01-02 15:04:05"), id)
+		now := time.Now().Format("2006-01-02 15:04:05")
+		remark := req.Remark
+		if req.AuditRemark != "" {
+			remark += " 审计备注：" + req.AuditRemark
+		}
+
+		_, err = DB.Exec(`UPDATE service_orders SET
+			status = ?, previous_status = ?, status_changed_by = ?, status_changed_at = ?,
+			status_change_reason = ?, correct_role = '', updated_at = ?
+			WHERE id = ?`,
+			req.TargetStatus, currentStatus, currentUser.RealName, now, remark, now, id)
 		if err != nil {
+			DB.Exec(`INSERT INTO batch_advance_failures
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status)
+				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, ?)`,
+				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role, err.Error(), currentStatus)
 			failList = append(failList, gin.H{"id": id, "error": err.Error()})
 			continue
 		}
 
 		action := fmt.Sprintf("批量状态变更[%s→%s]", statusMap[currentStatus], statusMap[req.TargetStatus])
-		addTrack(id, action, currentStatus, req.TargetStatus, currentUser.RealName, currentUser.Role, req.Remark)
+		addTrack(id, action, currentStatus, req.TargetStatus, currentUser.RealName, currentUser.Role, remark)
 		successIDs = append(successIDs, id)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message":    fmt.Sprintf("批量推进完成：成功%d条，失败%d条", len(successIDs), len(failList)),
-		"successIds": successIDs,
+		"message":     fmt.Sprintf("批量推进完成：成功%d条，失败%d条", len(successIDs), len(failList)),
+		"successIds":  successIDs,
 		"successCount": len(successIDs),
-		"failures":   failList,
-		"failCount":  len(failList),
+		"failures":    failList,
+		"failCount":   len(failList),
 	})
 }
 
@@ -775,43 +958,160 @@ func deleteServiceOrderHandler(c *gin.Context) {
 }
 
 func checkConflictHandler(c *gin.Context) {
-	id := c.Param("id")
-	_ = id
+	user, _ := c.Get("user")
+	currentUser := user.(*UserInfo)
+
+	auditRemarkRequired := requiresAuditRemark(currentUser.Role)
+
+	statusFlow := []gin.H{}
+	for role, transitions := range roleStatusTransitions {
+		for from, tos := range transitions {
+			for _, to := range tos {
+				statusFlow = append(statusFlow, gin.H{
+					"from": from,
+					"to":   to,
+					"by":   role,
+				})
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"rules": []gin.H{
 			{"field": "responsible", "required": true, "role": "门店经理/系统管理员", "label": "责任人"},
 			{"field": "deadline", "required": true, "role": "门店经理/责任人", "label": "截止时间"},
 			{"field": "processOpinion", "required": true, "role": "处理人", "label": "处理意见"},
-			{"field": "auditRemark", "required": false, "role": "审计/财务", "label": "审计备注"},
+			{"field": "auditRemark", "required": auditRemarkRequired, "role": "审计/财务", "label": "审计备注", "requiredForRole": func() []string {
+				if auditRemarkRequired {
+					return []string{"finance", "auditor"}
+				}
+				return []string{}
+			}()},
 		},
-		"statusFlow": []gin.H{
-			{"from": "pending_import", "to": "pending_verify", "by": "nurse/导诊护士"},
-			{"from": "pending_verify", "to": "pending_audit", "by": "finance/财务"},
-			{"from": "pending_audit", "to": "pending_process", "by": "auditor/审计员"},
-			{"from": "pending_process", "to": "processing", "by": "clinic_manager/门店经理"},
-			{"from": "processing", "to": "pending_followup", "by": "nurse/导诊护士"},
-			{"from": "pending_followup", "to": "completed", "by": "nurse/门店经理"},
-			{"from": "*", "to": "rejected", "by": "auditor/admin"},
-			{"from": "*", "to": "conflict", "by": "auditor/admin"},
-		},
+		"statusFlow": statusFlow,
 	})
 }
 
 func getStatusOptionsHandler(c *gin.Context) {
 	user, _ := c.Get("user")
 	currentUser := user.(*UserInfo)
-	allowed := roleStatusRules[currentUser.Role]
-	if currentUser.Role == "admin" {
-		allowed = []string{
-			"pending_import", "pending_verify", "pending_audit", "pending_process",
-			"processing", "pending_followup", "completed", "rejected", "conflict",
+	currentStatus := c.Query("currentStatus")
+
+	options := []gin.H{}
+
+	if currentStatus != "" {
+		transitions, ok := roleStatusTransitions[currentUser.Role]
+		if ok {
+			targets, ok2 := transitions[currentStatus]
+			if ok2 {
+				for _, t := range targets {
+					options = append(options, gin.H{"value": t, "label": statusMap[t]})
+				}
+			}
+		}
+	} else {
+		allowed := roleStatusRules[currentUser.Role]
+		if currentUser.Role == "admin" {
+			allowed = []string{
+				"pending_import", "pending_verify", "pending_audit", "pending_process",
+				"processing", "pending_followup", "completed", "rejected", "conflict",
+			}
+		}
+		for _, s := range allowed {
+			options = append(options, gin.H{"value": s, "label": statusMap[s]})
 		}
 	}
-	options := []gin.H{}
-	for _, s := range allowed {
-		options = append(options, gin.H{"value": s, "label": statusMap[s]})
-	}
+
 	c.JSON(http.StatusOK, options)
+}
+
+func listBatchAdvanceFailuresHandler(c *gin.Context) {
+	user, _ := c.Get("user")
+	currentUser := user.(*UserInfo)
+
+	if currentUser.Role != "admin" && currentUser.Role != "auditor" && currentUser.Role != "finance" && currentUser.Role != "clinic_manager" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权查看批量推进失败记录"})
+		return
+	}
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+	roleFilter := c.Query("role")
+	orderFilter := c.Query("orderNo")
+
+	query := `SELECT id, service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, created_at
+		FROM batch_advance_failures WHERE 1=1`
+	countQuery := `SELECT COUNT(*) FROM batch_advance_failures WHERE 1=1`
+	var args []interface{}
+
+	if roleFilter != "" {
+		query += " AND operator_role = ?"
+		countQuery += " AND operator_role = ?"
+		args = append(args, roleFilter)
+	}
+	if orderFilter != "" {
+		query += " AND order_no LIKE ?"
+		countQuery += " AND order_no LIKE ?"
+		args = append(args, "%"+orderFilter+"%")
+	}
+
+	var total int
+	countArgs := append([]interface{}(nil), args...)
+	DB.QueryRow(countQuery, countArgs...).Scan(&total)
+
+	query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+	offset := (page - 1) * pageSize
+	args = append(args, pageSize, offset)
+
+	rows, err := DB.Query(query, args...)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	list := []gin.H{}
+	for rows.Next() {
+		var (
+			fID            int64
+			serviceOrderID int64
+			orderNo        string
+			targetStatus   string
+			operator       string
+			operatorRole   string
+			errorReason    string
+			missingFields  sql.NullString
+			correctRole    sql.NullString
+			preserved      int
+			previousStatus sql.NullString
+			createdAt      string
+		)
+		rows.Scan(&fID, &serviceOrderID, &orderNo, &targetStatus, &operator, &operatorRole,
+			&errorReason, &missingFields, &correctRole, &preserved, &previousStatus, &createdAt)
+
+		list = append(list, gin.H{
+			"id":             fID,
+			"serviceOrderId": serviceOrderID,
+			"orderNo":        orderNo,
+			"targetStatus":   targetStatus,
+			"targetLabel":    statusMap[targetStatus],
+			"operator":       operator,
+			"operatorRole":   operatorRole,
+			"errorReason":    errorReason,
+			"missingFields":  missingFields.String,
+			"correctRole":    correctRole.String,
+			"preserved":      preserved == 1,
+			"previousStatus": previousStatus.String,
+			"createdAt":      formatTime(createdAt),
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"list":     list,
+		"total":    total,
+		"page":     page,
+		"pageSize": pageSize,
+	})
 }
 
 func getServiceTypesHandler(c *gin.Context) {

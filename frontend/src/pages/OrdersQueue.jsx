@@ -15,6 +15,10 @@ const statusColors = {
 }
 
 export default function OrdersQueue({ user }) {
+  const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
+  const userRole = currentUser.role || ''
+  const requiresAudit = userRole === 'finance' || userRole === 'auditor'
+
   const [list, setList] = useState([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -39,6 +43,7 @@ export default function OrdersQueue({ user }) {
   const [showBatchModal, setShowBatchModal] = useState(false)
   const [batchTarget, setBatchTarget] = useState('')
   const [batchRemark, setBatchRemark] = useState('')
+  const [batchAuditRemark, setBatchAuditRemark] = useState('')
   const [batchLoading, setBatchLoading] = useState(false)
   const [batchResult, setBatchResult] = useState(null)
   const [statusOptions, setStatusOptions] = useState([])
@@ -118,6 +123,7 @@ export default function OrdersQueue({ user }) {
         ids: Array.from(selected),
         targetStatus: batchTarget,
         remark: batchRemark,
+        auditRemark: batchAuditRemark,
       })
       setBatchResult(res)
       if (res.successCount > 0) {
@@ -168,6 +174,7 @@ export default function OrdersQueue({ user }) {
             disabled={selected.size === 0}
             onClick={() => {
               setBatchResult(null)
+              setBatchAuditRemark('')
               setShowBatchModal(true)
             }}
           >
@@ -344,15 +351,17 @@ export default function OrdersQueue({ user }) {
                 <th>责任人</th>
                 <th>截止时间</th>
                 <th>核验标记</th>
+                <th>审计备注</th>
+                <th>补正角色</th>
                 <th>来源</th>
                 <th style={{ width: 160 }}>操作</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colspan="12" class="empty">加载中...</td></tr>
+                <tr><td colspan="14" class="empty">加载中...</td></tr>
               ) : list.length === 0 ? (
-                <tr><td colspan="12" class="empty">暂无数据</td></tr>
+                <tr><td colspan="14" class="empty">暂无数据</td></tr>
               ) : list.map((order) => (
                 <tr key={order.id} style={{
                   background: order.isOverdue ? '#fff7e6' : (order.status === 'conflict' ? '#fff2f0' : ''),
@@ -406,6 +415,18 @@ export default function OrdersQueue({ user }) {
                     </div>
                   </td>
                   <td>
+                    {order.auditRemark
+                      ? (order.auditRemark.length > 20
+                        ? <span title={order.auditRemark}>{order.auditRemark.slice(0, 20)}...</span>
+                        : order.auditRemark)
+                      : <span class="text-tertiary">-</span>}
+                  </td>
+                  <td>
+                    {order.correctRole
+                      ? <span class="tag tag-danger">{order.correctRole}</span>
+                      : <span class="text-tertiary">-</span>}
+                  </td>
+                  <td>
                     <span class={`tag ${order.source === 'batch_import' ? 'tag-orange' : 'tag-default'}`}>
                       {order.sourceLabel}
                     </span>
@@ -424,6 +445,7 @@ export default function OrdersQueue({ user }) {
                       onClick={() => {
                         setSelected(new Set([order.id]))
                         setBatchResult(null)
+                        setBatchAuditRemark('')
                         setShowBatchModal(true)
                       }}
                     >推进</button>
@@ -512,7 +534,8 @@ export default function OrdersQueue({ user }) {
                             <tr style={{ background: '#fafafa' }}>
                               <th style={{ padding: '8px 12px', textAlign: 'left' }}>订单ID</th>
                               <th style={{ padding: '8px 12px', textAlign: 'left' }}>错误原因</th>
-                              <th style={{ padding: '8px 12px', textAlign: 'left' }}>谁来补正</th>
+                              <th style={{ padding: '8px 12px', textAlign: 'left' }}>补正角色</th>
+                              <th style={{ padding: '8px 12px', textAlign: 'left' }}>审计备注</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -534,7 +557,10 @@ export default function OrdersQueue({ user }) {
                                   )}
                                 </td>
                                 <td style={{ padding: '8px 12px', color: '#1890ff', fontSize: 12 }}>
-                                  {f.needBy || f.needCorrectBy || '请联系上级'}
+                                  {f.correctRole || f.needBy || f.needCorrectBy || '请联系上级'}
+                                </td>
+                                <td style={{ padding: '8px 12px', fontSize: 12 }}>
+                                  {f.auditRemark || '-'}
                                 </td>
                               </tr>
                             ))}
@@ -549,6 +575,7 @@ export default function OrdersQueue({ user }) {
                       onClick={() => {
                         setShowBatchModal(false)
                         setBatchResult(null)
+                        setBatchAuditRemark('')
                       }}
                     >关闭</button>
                   </div>
@@ -561,7 +588,7 @@ export default function OrdersQueue({ user }) {
                     </div>
                     <ul style={{ fontSize: 13, lineHeight: 1.8, margin: 0, paddingLeft: 20 }}>
                       <li>必须核验：<strong>责任人</strong>（门店经理分配）、<strong>截止时间</strong>（责任人设定）、<strong>处理意见</strong>（处理人填写）</li>
-                      <li>可选核验：<strong>审计备注</strong>（财务/审计填写）</li>
+                      <li>角色必填：<strong>审计备注</strong>（财务/审计角色推进时必填）</li>
                       <li>状态冲突：保留原值，并提示需要谁补正</li>
                       <li>已完成订单：仅系统管理员可修改</li>
                     </ul>
@@ -589,6 +616,17 @@ export default function OrdersQueue({ user }) {
                       value={batchRemark}
                       onInput={(e) => setBatchRemark(e.target.value)}
                     />
+                  </div>
+                  <div class="form-item mb-4">
+                    <label>审计备注 {requiresAudit && <span class="text-danger">*</span>}</label>
+                    <textarea
+                      class="form-input"
+                      rows={2}
+                      placeholder={requiresAudit ? "财务/审计角色必填" : "可选，填写审计意见..."}
+                      value={batchAuditRemark}
+                      onInput={(e) => setBatchAuditRemark(e.target.value)}
+                    />
+                    {requiresAudit && <div style={{fontSize:11,color:'#ff4d4f',marginTop:2}}>当前角色必须填写审计备注</div>}
                   </div>
                 </div>
               )}

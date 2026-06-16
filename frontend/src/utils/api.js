@@ -75,8 +75,15 @@ export const api = {
   batchUpdateStatus: (data) => request('/service-orders/batch-status', { method: 'PATCH', body: JSON.stringify(data) }),
   deleteOrder: (id) => request(`/service-orders/${id}`, { method: 'DELETE' }),
   checkConflict: (id) => request(`/service-orders/${id}/check-conflict`),
-  getStatusOptions: () => request('/service-orders/status-options'),
+  getStatusOptions: (currentStatus) => {
+    const q = currentStatus ? `?currentStatus=${encodeURIComponent(currentStatus)}` : ''
+    return request(`/service-orders/status-options${q}`)
+  },
   getServiceTypes: () => request('/service-orders/service-types'),
+  listBatchAdvanceFailures: (params = {}) => {
+    const q = new URLSearchParams(params).toString()
+    return request(`/service-orders/batch-advance-failures${q ? '?' + q : ''}`)
+  },
 
   // 会员
   listMembers: (params = {}) => {
