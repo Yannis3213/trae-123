@@ -118,12 +118,8 @@ export default function OrderDetail() {
   const canAudit = user.role === "audit_supervisor" && order?.status === "pending_dispatch";
   const canReview =
     user.role === "review_leader" &&
-    (order?.status === "processing" || order?.status === "reviewing") &&
-    !(order?.is_overdue === 1);
-  const canReviewOverdue =
-    user.role === "review_leader" &&
-    (order?.status === "processing" || order?.status === "reviewing") &&
-    order?.is_overdue === 1;
+    (order?.status === "processing" || order?.status === "reviewing");
+  const isOverdueOrder = order?.is_overdue === 1;
   const canCorrect =
     user.role === "registrar" &&
     order?.status === "returned_for_correction" &&
@@ -387,15 +383,6 @@ export default function OrderDetail() {
               <button className="btn btn-success" onClick={() => setShowReviewModal(true)}>
                 📦 复核归档
               </button>
-            )}
-            {canReviewOverdue && (
-              <span
-                className="btn btn-disabled"
-                title="逾期订单不能直接复核通过，需先处理逾期问题"
-                style={{ cursor: "not-allowed" }}
-              >
-                ⚠️ 已逾期，无法直接复核
-              </span>
             )}
             {canCorrect && (
               <button className="btn btn-primary" onClick={() => setShowCorrectModal(true)}>

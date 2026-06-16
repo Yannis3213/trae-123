@@ -133,14 +133,32 @@ export async function apiRequest<T = any>(
 }
 
 export async function login(username: string, password: string) {
-  return apiRequest<{ token: string; user: UserInfo }>("/auth/login", {
+  const res = await apiRequest<{ token: string; user: UserInfo }>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
+  if (res.success) {
+    const token = (res.data?.token) || (res as any).token;
+    const user = (res.data?.user) || (res as any).user;
+    if (token) setToken(token);
+    if (user && typeof window !== "undefined") {
+      localStorage.setItem("user", JSON.stringify(user));
+    }
+    return { ...res, _token: token, _user: user };
+  }
+  return res;
 }
 
 export async function getCurrentUser() {
-  return apiRequest<UserInfo>("/auth/me");
+  const res = await apiRequest<UserInfo>("/auth/me");
+  if (res.success) {
+    const user = res.data || (res as any).user;
+    if (user && typeof window !== "undefined") {
+      localStorage.setItem("user", JSON.stringify(user));
+    }
+    return { ...res, _user: user };
+  }
+  return res;
 }
 
 export async function getOrders(params: {
