@@ -32,6 +32,7 @@ func main() {
 	api := e.Group("/api")
 	{
 		api.POST("/login", handlers.Login)
+		api.GET("/export", handlers.ExportForms)
 
 		authorized := api.Group("")
 		authorized.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -52,7 +53,6 @@ func main() {
 		authorized.POST("/forms/:id/action", handlers.HandleAction)
 		authorized.POST("/forms/:id/notes", handlers.AddAuditNote)
 		authorized.GET("/stats", handlers.GetStats)
-		authorized.GET("/export", handlers.ExportForms)
 
 		authorized.POST("/upload", handlers.UploadAttachment)
 

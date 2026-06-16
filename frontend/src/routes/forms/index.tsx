@@ -64,7 +64,15 @@ export default function FormList() {
     try {
       const uid = localStorage.getItem("cc_user_id") || "";
       const role = localStorage.getItem("cc_user_role") || "";
-      window.open(`http://localhost:8006/api/export?X-User-ID=${uid}&X-User-Role=${role}`, "_blank");
+      const res = await fetch(`http://localhost:8006/api/export?uid=${uid}&role=${role}`);
+      if (!res.ok) throw new Error("导出失败");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "coldchain_export.csv";
+      a.click();
+      URL.revokeObjectURL(url);
     } catch (e: any) {
       setError(e?.message || "导出失败");
     }

@@ -252,6 +252,10 @@ func seedDemoData() error {
 		{"a1", "f1", "温控记录_20260616.pdf", "application/pdf", "./uploads/a1.pdf", "temperature_record", "clerk01"},
 		{"a2", "f1", "冷链药品台账.xlsx", "application/vnd.ms-excel", "./uploads/a2.xlsx", "drug_record", "clerk01"},
 		{"a3", "f4", "温控记录_20260616.pdf", "application/pdf", "./uploads/a3.pdf", "temperature_record", "clerk01"},
+		{"a4", "f5", "温控记录_20260614.pdf", "application/pdf", "./uploads/a4.pdf", "temperature_record", "clerk02"},
+		{"a5", "f5", "冷链药品台账.xlsx", "application/vnd.ms-excel", "./uploads/a5.xlsx", "drug_record", "clerk02"},
+		{"a6", "f3", "温控记录_20260610.pdf", "application/pdf", "./uploads/a6.pdf", "temperature_record", "clerk02"},
+		{"a7", "f3", "冷链药品台账.xlsx", "application/vnd.ms-excel", "./uploads/a7.xlsx", "drug_record", "clerk02"},
 	}
 	for _, a := range attachments {
 		_, err := DB.Exec(`INSERT INTO attachments(id,form_id,file_name,file_type,file_path,category,uploaded_by) VALUES(?,?,?,?,?,?,?)`,

@@ -90,7 +90,10 @@ export default function FormDetail() {
         remark: remark(),
         next_handler: nextHandler() || undefined,
       });
-      setInfo(`操作成功，状态已变更为「${(res as any).status}」`);
+      const handlerInfo = (res as any).next_handler_name
+        ? `，下一处理人：${(res as any).next_handler_name}`
+        : "";
+      setInfo(`操作成功，状态已变更为「${(res as any).status}」${handlerInfo}`);
       setAction("");
       setRemark("");
       setNextHandler("");

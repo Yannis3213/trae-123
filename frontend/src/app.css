@@ -243,6 +243,8 @@ a.text-link:hover, .text-link:hover {
 .text-cyan-700 { color: #0e7490; }
 .text-cyan-800 { color: #155e75; }
 .text-orange-600 { color: #ea580c; }
+.text-emerald-600 { color: #059669; }
+.text-blue-600 { color: #2563eb; }
 
 .bg-slate-50 { background: #f8fafc; }
 .bg-slate-100 { background: #f1f5f9; }

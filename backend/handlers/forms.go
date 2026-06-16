@@ -304,7 +304,11 @@ func HandleAction(c echo.Context) error {
 
 	nextStatus, err := validateTransition(role, currentStatus, req.Action)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, models.ApiError{Type: "状态", Message: err.Error()})
+		errType := "状态"
+		if strings.Contains(err.Error(), "权限不足") {
+			errType = "权限"
+		}
+		return c.JSON(http.StatusBadRequest, models.ApiError{Type: errType, Message: err.Error()})
 	}
 
 	if role != RoleInspector {
@@ -322,6 +326,10 @@ func HandleAction(c echo.Context) error {
 		if !allowed {
 			return c.JSON(http.StatusForbidden, models.ApiError{Type: "权限", Message: "当前处理人不是您，或无权在此状态下操作"})
 		}
+	}
+
+	if req.Action == "退回补正" && strings.TrimSpace(req.Remark) == "" {
+		return c.JSON(http.StatusBadRequest, models.ApiError{Type: "材料", Message: "退回补正时必须填写退回原因"})
 	}
 
 	if req.Action == "办理" || req.Action == "复核" || req.Action == "归档" {
@@ -356,21 +364,18 @@ func HandleAction(c echo.Context) error {
 			db.DB.QueryRow(`SELECT username FROM users WHERE store=? AND role='pharmacist' LIMIT 1`, store).Scan(&newNextHandler)
 		}
 	case "补正":
-		newCurrentHandler = nextHandler
-		if newCurrentHandler == "" {
-			db.DB.QueryRow(`SELECT username FROM users WHERE store=? AND role='pharmacist' LIMIT 1`, store).Scan(&newCurrentHandler)
-		}
-		db.DB.QueryRow(`SELECT username FROM users WHERE role='regional_manager' LIMIT 1`).Scan(&newNextHandler)
-	case "办理":
-		if req.NextHandler != "" {
-			newCurrentHandler = req.NextHandler
-		} else {
-			db.DB.QueryRow(`SELECT username FROM users WHERE role='regional_manager' LIMIT 1`).Scan(&newCurrentHandler)
-		}
-		newNextHandler = newCurrentHandler
-	case "复核":
 		newCurrentHandler = currentHandler
-		newNextHandler = currentHandler
+		newNextHandler = nextHandler
+	case "办理":
+		newCurrentHandler = userID
+		if req.NextHandler != "" {
+			newNextHandler = req.NextHandler
+		} else {
+			db.DB.QueryRow(`SELECT username FROM users WHERE role='regional_manager' LIMIT 1`).Scan(&newNextHandler)
+		}
+	case "复核":
+		newCurrentHandler = userID
+		newNextHandler = userID
 	case "归档":
 		newCurrentHandler = ""
 		newNextHandler = ""
@@ -388,8 +393,15 @@ func HandleAction(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
 
+	remarkWithHandler := req.Remark
+	if newNextHandler != "" {
+		remarkWithHandler += fmt.Sprintf(" [下一处理人：%s]", userNameByID(newNextHandler))
+	}
+	if remarkWithHandler == "" {
+		remarkWithHandler = "-"
+	}
 	_, err = tx.Exec(`INSERT INTO process_records(id,form_id,action,from_status,to_status,operator,operator_role,remark) VALUES(?,?,?,?,?,?,?,?)`,
-		uuid.New().String(), id, req.Action, currentStatus, nextStatus, userID, role, req.Remark)
+		uuid.New().String(), id, req.Action, currentStatus, nextStatus, userID, role, remarkWithHandler)
 	if err != nil {
 		tx.Rollback()
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
@@ -404,9 +416,29 @@ func HandleAction(c echo.Context) error {
 		}
 	}
 
+	if req.Action == "复核" || req.Action == "归档" {
+		autoNote := fmt.Sprintf("%s完成%s操作，状态：%s→%s", userNameByID(userID), req.Action, currentStatus, nextStatus)
+		if req.Remark != "" {
+			autoNote += "，备注：" + req.Remark
+		}
+		_, err = tx.Exec(`INSERT INTO audit_notes(id,form_id,note,author,author_role) VALUES(?,?,?,?,?)`,
+			uuid.New().String(), id, autoNote, userID, role)
+		if err != nil {
+			tx.Rollback()
+			return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
+		}
+	}
+
 	tx.Commit()
 
-	return c.JSON(http.StatusOK, map[string]string{"status": nextStatus, "message": "操作成功"})
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"status":               nextStatus,
+		"message":              "操作成功",
+		"current_handler":      newCurrentHandler,
+		"current_handler_name": userNameByID(newCurrentHandler),
+		"next_handler":         newNextHandler,
+		"next_handler_name":    userNameByID(newNextHandler),
+	})
 }
 
 func CreateForm(c echo.Context) error {
@@ -734,7 +766,20 @@ func GetStats(c echo.Context) error {
 }
 
 func ExportForms(c echo.Context) error {
-	rows, err := db.DB.Query(`SELECT form_no, store, inspection_date, drug_name, drug_batch, temperature, status, is_overdue, is_abnormal, created_at FROM coldchain_forms ORDER BY created_at DESC`)
+	uid := c.QueryParam("uid")
+	role := c.QueryParam("role")
+	if uid == "" {
+		uid = c.Request().Header.Get("X-User-ID")
+	}
+	if role == "" {
+		role = c.Request().Header.Get("X-User-Role")
+	}
+	if uid == "" {
+		return c.JSON(http.StatusUnauthorized, models.ApiError{Type: "权限", Message: "未登录"})
+	}
+
+	rows, err := db.DB.Query(`SELECT form_no, store, inspection_date, drug_name, drug_batch, temperature, humidity, status,
+		current_handler, next_handler, is_overdue, is_abnormal, created_at FROM coldchain_forms ORDER BY created_at DESC`)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, models.ApiError{Type: "状态", Message: err.Error()})
 	}
@@ -743,14 +788,15 @@ func ExportForms(c echo.Context) error {
 	c.Response().Header().Set(echo.HeaderContentType, "text/csv; charset=utf-8")
 	c.Response().Header().Set(echo.HeaderContentDisposition, "attachment; filename=coldchain_export.csv")
 	w := csv.NewWriter(c.Response().Writer)
-	w.Write([]string{"巡检单号", "门店", "巡检日期", "药品名称", "药品批次", "温度(℃)", "状态", "是否逾期", "是否异常", "创建时间"})
+	w.Write([]string{"巡检单号", "门店", "巡检日期", "药品名称", "药品批次", "温度(℃)", "湿度(%)", "状态", "当前处理人", "下一处理人", "是否逾期", "是否异常", "创建时间"})
 
 	for rows.Next() {
-		var formNo, store, date, drug, batch, status, createdAt string
-		var temp float64
+		var formNo, store, date, drug, batch, status, createdAt, handler, nextH string
+		var temp, humid float64
 		var overdue, abnormal int
-		rows.Scan(&formNo, &store, &date, &drug, &batch, &temp, &status, &overdue, &abnormal, &createdAt)
-		w.Write([]string{formNo, store, date, drug, batch, fmt.Sprintf("%.1f", temp), status,
+		rows.Scan(&formNo, &store, &date, &drug, &batch, &temp, &humid, &status, &handler, &nextH, &overdue, &abnormal, &createdAt)
+		w.Write([]string{formNo, store, date, drug, batch, fmt.Sprintf("%.1f", temp), fmt.Sprintf("%.1f", humid), status,
+			userNameByID(handler), userNameByID(nextH),
 			map[bool]string{true: "是", false: "否"}[overdue == 1],
 			map[bool]string{true: "是", false: "否"}[abnormal == 1],
 			createdAt})
