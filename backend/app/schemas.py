@@ -100,6 +100,7 @@ class MonthlyQueueOut(BaseModel):
     warning_level_display: str
     form_status: FormStatus
     form_status_display: str
+    exception_reason: str
     position: int
     added_at: datetime
 

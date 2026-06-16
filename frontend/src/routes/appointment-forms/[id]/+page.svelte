@@ -256,6 +256,17 @@
 
 			<div class="info-card">
 				<h3>办理责任链</h3>
+				<div class="current-owner-bar">
+					<span class="owner-label">当前处理人</span>
+					{#if form.current_owner}
+						<span class="owner-value">
+							{form.current_owner.first_name}{form.current_owner.last_name}
+							<span class="owner-role">({form.current_owner.role_display})</span>
+						</span>
+					{:else}
+						<span class="owner-value none">暂无 / 等待分配</span>
+					{/if}
+				</div>
 				<div class="responsibility-chain">
 					<div class="chain-item {form.registrar ? 'completed' : ''}">
 						<span class="chain-role">登记员</span>
@@ -430,7 +441,7 @@
 							<div class="guide-item">
 								<span class="guide-icon">1️⃣</span>
 								<div>
-									<div class="guide-title核验申请材料</div>
+									<div class="guide-title">核验申请材料</div>
 									<div class="guide-desc">检查身份证、户口簿及相关证明材料是否齐全有效</div>
 								</div>
 							</div>
@@ -903,6 +914,41 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
+	}
+
+	.current-owner-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 10px 12px;
+		background: #eff6ff;
+		border-radius: 6px;
+		margin-bottom: 12px;
+		border: 1px solid #bfdbfe;
+	}
+
+	.owner-label {
+		font-size: 12px;
+		color: #6b7280;
+		white-space: nowrap;
+	}
+
+	.owner-value {
+		font-size: 14px;
+		font-weight: 600;
+		color: #1e3a5f;
+	}
+
+	.owner-value.none {
+		color: #9ca3af;
+		font-weight: 400;
+	}
+
+	.owner-role {
+		font-weight: 400;
+		font-size: 12px;
+		color: #6b7280;
+		margin-left: 4px;
 	}
 
 	.chain-item {

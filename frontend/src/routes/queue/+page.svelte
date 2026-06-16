@@ -240,6 +240,14 @@
 									{item.warning_level_display}
 								</span>
 							</div>
+							{#if item.exception_reason}
+								<div class="meta-item">
+									<span class="meta-label">异常原因</span>
+									<span class="meta-value exception-value" title={item.exception_reason}>
+										{item.exception_reason.length > 30 ? item.exception_reason.slice(0, 30) + '...' : item.exception_reason}
+									</span>
+								</div>
+							{/if}
 						</div>
 					</div>
 
@@ -547,6 +555,12 @@
 	.text-danger {
 		color: #dc2626;
 		font-weight: 500;
+	}
+
+	.exception-value {
+		color: #c2410c;
+		font-size: 13px;
+		cursor: help;
 	}
 
 	.queue-footer {

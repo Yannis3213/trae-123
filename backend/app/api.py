@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from typing import List, Optional
+from django.db import models
 from django.http import HttpRequest
 from django.contrib.auth import authenticate, login, logout
 from django.utils import timezone
@@ -104,6 +105,7 @@ def serialize_monthly_queue(entry):
         'warning_level_display': entry.get_warning_level_display(),
         'form_status': entry.form_status,
         'form_status_display': entry.get_form_status_display(),
+        'exception_reason': entry.form.exception_reason,
         'position': entry.position,
         'added_at': entry.added_at,
     }
@@ -172,6 +174,13 @@ def add_to_monthly_queue(form, operator):
 
     position = MonthlyQueue.objects.filter(queue_month=queue_month).count()
 
+    existing_position = None
+    try:
+        existing_entry = MonthlyQueue.objects.get(form=form)
+        existing_position = existing_entry.position
+    except MonthlyQueue.DoesNotExist:
+        pass
+
     queue_entry, created = MonthlyQueue.objects.update_or_create(
         form=form,
         defaults={
@@ -180,17 +189,19 @@ def add_to_monthly_queue(form, operator):
             'deadline': deadline,
             'warning_level': form.warning_level,
             'form_status': form.status,
-            'position': position if created else form.queue_entry.position if hasattr(form, 'queue_entry') else position,
+            'position': existing_position if existing_position is not None else position,
         }
     )
     return queue_entry
 
 
-def update_queue_status(form):
+def update_queue_status(form, responsible_person=None):
     try:
-        queue_entry = form.queue_entry
+        queue_entry = MonthlyQueue.objects.get(form=form)
         queue_entry.form_status = form.status
         queue_entry.warning_level = form.warning_level
+        if responsible_person:
+            queue_entry.responsible_person = responsible_person
         queue_entry.save()
     except MonthlyQueue.DoesNotExist:
         pass
@@ -295,7 +306,7 @@ def create_form(request, payload: HouseholdRegistrationFormCreate):
         form=form,
         operator=user,
         action='创建办理单',
-        old_status='',
+        old_status=None,
         new_status=FormStatus.PENDING_ASSIGNMENT,
         notes='接警员创建办理单'
     )
@@ -372,11 +383,13 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         return api.create_response(request, {'success': False, 'message': msg}, status=403)
 
     notes = payload.notes
+    queue_responsible = None
 
     if payload.new_status == FormStatus.PROCESSING:
         if user.role in [UserRole.OFFICER, UserRole.REVIEWER]:
             form.reviewer = user if user.role == UserRole.REVIEWER else form.reviewer
             form.current_owner = user
+            queue_responsible = user
             notes = notes or '民警开始处理办理单'
         elif user.role in [UserRole.REGISTRAR, UserRole.DISPATCHER]:
             if form.status == FormStatus.RETURNED_FOR_CORRECTION:
@@ -386,11 +399,20 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
                 notes = notes or '材料补全，继续处理'
             elif form.status == FormStatus.PENDING_ASSIGNMENT:
                 form.registrar = user
-                form.current_owner = user
                 notes = notes or '登记员接收办理单'
+            elif form.status == FormStatus.TIMEOUT:
+                notes = notes or '超时办理单恢复处理'
+            elif form.status == FormStatus.STATUS_CONFLICT:
+                notes = notes or '状态冲突已解决，继续处理'
+            form.current_owner = user
+            queue_responsible = user
+            if not form.registrar:
+                form.registrar = user
 
     elif payload.new_status == FormStatus.PENDING_REVIEW:
         form.reviewer = user
+        form.current_owner = None
+        queue_responsible = user
         notes = notes or '民警审核通过，提交复核'
 
     elif payload.new_status == FormStatus.RETURNED_FOR_CORRECTION:
@@ -398,20 +420,30 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
             notes = notes or '审核不通过，退回补正'
         elif user.role == UserRole.SUPERVISOR:
             notes = notes or '复核不通过，退回补正'
+        form.current_owner = form.registrar
+        queue_responsible = form.registrar
 
     elif payload.new_status == FormStatus.MISSING_MATERIALS:
         notes = notes or '材料缺失，等待补充'
+        form.current_owner = form.registrar
+        queue_responsible = form.registrar
 
     elif payload.new_status == FormStatus.TIMEOUT:
         notes = notes or '办理超时'
         form.warning_level = WarningLevel.CRITICAL
+        queue_responsible = form.current_owner
 
     elif payload.new_status == FormStatus.CLOSED:
         form.supervisor = user
+        form.current_owner = None
+        queue_responsible = user
         notes = notes or '复核通过，办结归档'
 
     if payload.warning_level:
         form.warning_level = payload.warning_level
+
+    if payload.exception_reason:
+        form.exception_reason = payload.exception_reason
 
     form.update_status(
         payload.new_status,
@@ -420,10 +452,12 @@ def update_form_status(request, form_id: int, payload: StatusUpdateSchema):
         exception_reason=payload.exception_reason
     )
 
-    if payload.new_status in [FormStatus.PROCESSING, FormStatus.PENDING_REVIEW]:
-        if not hasattr(form, 'queue_entry') or not form.queue_entry:
-            add_to_monthly_queue(form, user)
-    update_queue_status(form)
+    try:
+        MonthlyQueue.objects.get(form=form)
+        update_queue_status(form, queue_responsible)
+    except MonthlyQueue.DoesNotExist:
+        if payload.new_status in [FormStatus.PROCESSING, FormStatus.PENDING_REVIEW]:
+            add_to_monthly_queue(form, queue_responsible or user)
 
     return serialize_form(form)
 
@@ -542,5 +576,3 @@ def get_constants(request):
         ],
     }
 
-
-from django.db import models

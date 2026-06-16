@@ -163,6 +163,7 @@
 						<th>当前状态</th>
 						<th>预警等级</th>
 						<th>当前处理人</th>
+						<th>异常原因</th>
 						<th>创建时间</th>
 						<th>操作</th>
 					</tr>
@@ -190,6 +191,15 @@
 								{#if form.current_owner}
 									{form.current_owner.first_name}{form.current_owner.last_name}
 									<div class="sub-text">{form.current_owner.role_display}</div>
+								{:else}
+									-
+								{/if}
+							</td>
+							<td>
+								{#if form.exception_reason}
+									<span class="exception-text" title={form.exception_reason}>
+										{form.exception_reason.length > 20 ? form.exception_reason.slice(0, 20) + '...' : form.exception_reason}
+									</span>
 								{:else}
 									-
 								{/if}
@@ -405,5 +415,11 @@
 
 	.link-btn:hover {
 		background: #eff6ff;
+	}
+
+	.exception-text {
+		color: #c2410c;
+		font-size: 12px;
+		cursor: help;
 	}
 </style>
