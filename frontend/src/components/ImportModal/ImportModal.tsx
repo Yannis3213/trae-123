@@ -113,14 +113,22 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
     (item) => item.result_type === 'conflict' || item.result_type === 'failed'
   ) || [];
 
-  const hasFailed = failedItems.length > 0;
+  const hasSuccess = state.result ? state.result.success > 0 : false;
+
+  const handleClose = $(() => {
+    if (hasSuccess) {
+      onSuccess$();
+    } else {
+      onClose$();
+    }
+  });
 
   return (
-    <div class="modal-mask" onClick$={onClose$}>
+    <div class="modal-mask" onClick$={handleClose}>
       <div class="modal" onClick$={(e) => e.stopPropagation()} style={{ maxWidth: '900px' }}>
         <div class="modal-header">
           <div class="modal-title">批量导入订舱申请</div>
-          <button class="modal-close" onClick$={onClose$}>×</button>
+          <button class="modal-close" onClick$={handleClose}>×</button>
         </div>
         <div class="modal-body">
           {!state.result ? (
@@ -270,7 +278,7 @@ export default component$<ImportModalProps>(({ onClose$, onSuccess$ }) => {
           )}
         </div>
         <div class="modal-footer">
-          <button class="btn" onClick$={onClose$}>
+          <button class="btn" onClick$={handleClose}>
             {state.result ? '关闭' : '取消'}
           </button>
           {!state.result ? (

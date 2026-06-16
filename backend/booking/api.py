@@ -138,44 +138,45 @@ def _get_allowed_actions(booking, user):
     status = booking.status
     actions = []
 
+    is_editable = status in [
+        BookingStatus.PENDING_REVIEW,
+        BookingStatus.NEEDS_CORRECTION,
+        BookingStatus.REVIEW_PASSED,
+    ]
+
+    if is_editable:
+        actions.extend(['update_booking', 'update_loading', 'update_registration'])
+
     if status == BookingStatus.PENDING_REVIEW:
-        if role in [Role.SALES, Role.MANAGER]:
-            actions.append('correction')
-            actions.append('update_booking')
-            actions.append('update_loading')
-            actions.append('update_registration')
         if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
             actions.append('review')
             actions.append('confirm_loading')
             actions.append('register_booking')
-            actions.append('update_loading')
-            actions.append('update_registration')
 
     elif status == BookingStatus.NEEDS_CORRECTION:
         if role in [Role.SALES, Role.MANAGER]:
             actions.append('correction')
-            actions.append('update_booking')
-            actions.append('update_loading')
-            actions.append('update_registration')
         if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
             actions.append('review')
+            actions.append('confirm_loading')
+            actions.append('register_booking')
 
     elif status == BookingStatus.REVIEW_PASSED:
         if role in [Role.DOC_SUPERVISOR, Role.MANAGER]:
-            actions.append('update_booking')
-            actions.append('update_loading')
-            actions.append('update_registration')
             actions.append('confirm_loading')
             actions.append('register_booking')
         if role == Role.MANAGER:
             actions.append('sync')
             actions.append('reject')
+            actions.append('handle_process')
 
     elif status == BookingStatus.SYNCED:
         if role == Role.MANAGER:
             actions.append('view_only')
 
     elif status == BookingStatus.REJECTED:
+        if role in [Role.SALES, Role.MANAGER]:
+            actions.append('correction')
         if role == Role.MANAGER:
             actions.append('view_only')
 
@@ -451,25 +452,29 @@ def update_booking(request, booking_id: int, payload: BookingApplicationIn):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
+    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED]:
+        raise HttpError(400, '当前状态不允许修改订舱信息')
+
     if booking.booking_no != payload.booking_no:
         if BookingApplication.objects.filter(booking_no=payload.booking_no).exists():
             raise HttpError(400, '订舱号已存在')
 
-    old_status = booking.status
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(booking, field, value)
-    booking.version += 1
-    booking.save()
+    with transaction.atomic():
+        old_status = booking.status
+        for field, value in payload.model_dump(exclude_unset=True).items():
+            setattr(booking, field, value)
+        booking.version += 1
+        booking.save()
 
-    _add_op_record(
-        booking=booking,
-        action='update',
-        action_display='更新订舱申请',
-        operator=user,
-        from_status=old_status,
-        to_status=booking.status,
-        remark='更新订舱基本信息',
-    )
+        _add_op_record(
+            booking=booking,
+            action='update',
+            action_display='更新订舱申请',
+            operator=user,
+            from_status=old_status,
+            to_status=booking.status,
+            remark='更新订舱基本信息',
+        )
 
     return _booking_to_out(booking)
 
@@ -482,20 +487,27 @@ def update_loading(request, booking_id: int, payload: LoadingConfirmationIn):
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(lc, field, value)
-    lc.save()
+    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED]:
+        raise HttpError(400, '当前状态不允许修改装柜信息')
 
-    _add_op_record(
-        booking=booking,
-        action='update_loading',
-        action_display='更新装柜确认信息',
-        operator=user,
-        from_status=booking.status,
-        to_status=booking.status,
-        remark='更新装柜确认信息',
-    )
+    with transaction.atomic():
+        lc, _ = LoadingConfirmation.objects.get_or_create(booking=booking)
+        for field, value in payload.model_dump(exclude_unset=True).items():
+            setattr(lc, field, value)
+        lc.save()
+
+        booking.version += 1
+        booking.save()
+
+        _add_op_record(
+            booking=booking,
+            action='update_loading',
+            action_display='更新装柜确认信息',
+            operator=user,
+            from_status=booking.status,
+            to_status=booking.status,
+            remark='更新装柜确认信息',
+        )
 
     return _loading_to_out(lc)
 
@@ -549,20 +561,27 @@ def update_registration(request, booking_id: int, payload: BookingRegistrationIn
     except BookingApplication.DoesNotExist:
         raise HttpError(404, '订舱申请不存在')
 
-    reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(reg, field, value)
-    reg.save()
+    if booking.status not in [BookingStatus.PENDING_REVIEW, BookingStatus.NEEDS_CORRECTION, BookingStatus.REVIEW_PASSED]:
+        raise HttpError(400, '当前状态不允许修改登记信息')
 
-    _add_op_record(
-        booking=booking,
-        action='update_registration',
-        action_display='更新订舱登记信息',
-        operator=user,
-        from_status=booking.status,
-        to_status=booking.status,
-        remark='更新订舱登记信息',
-    )
+    with transaction.atomic():
+        reg, _ = BookingRegistration.objects.get_or_create(booking=booking)
+        for field, value in payload.model_dump(exclude_unset=True).items():
+            setattr(reg, field, value)
+        reg.save()
+
+        booking.version += 1
+        booking.save()
+
+        _add_op_record(
+            booking=booking,
+            action='update_registration',
+            action_display='更新订舱登记信息',
+            operator=user,
+            from_status=booking.status,
+            to_status=booking.status,
+            remark='更新订舱登记信息',
+        )
 
     return _registration_to_out(reg)
 
@@ -790,27 +809,31 @@ def upload_attachment(request, booking_id: int, file: UploadedFile = File(...), 
     saved_name = f'{uuid.uuid4().hex}{ext}'
     saved_path = ATTACHMENT_DIR / saved_name
 
-    with open(saved_path, 'wb') as f:
-        f.write(file.read())
+    with transaction.atomic():
+        with open(saved_path, 'wb') as f:
+            f.write(file.read())
 
-    att = Attachment.objects.create(
-        booking=booking,
-        file_name=file.name,
-        file_path=f'attachments/{saved_name}',
-        file_size=file.size,
-        file_type=file.content_type or '',
-        uploaded_by=user,
-    )
+        att = Attachment.objects.create(
+            booking=booking,
+            file_name=file.name,
+            file_path=f'attachments/{saved_name}',
+            file_size=file.size,
+            file_type=file.content_type or '',
+            uploaded_by=user,
+        )
 
-    _add_op_record(
-        booking=booking,
-        action='upload_attachment',
-        action_display='上传附件',
-        operator=user,
-        from_status=booking.status,
-        to_status=booking.status,
-        remark=f'上传附件: {file.name}',
-    )
+        booking.version += 1
+        booking.save()
+
+        _add_op_record(
+            booking=booking,
+            action='upload_attachment',
+            action_display='上传附件',
+            operator=user,
+            from_status=booking.status,
+            to_status=booking.status,
+            remark=f'上传附件: {file.name}',
+        )
 
     return _attachment_to_out(att)
 
