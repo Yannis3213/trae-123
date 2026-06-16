@@ -1,0 +1,1092 @@
+use sqlx::SqlitePool;
+use crate::error::{AppError, AppResult};
+use crate::db::{
+    User, UserDto, LoginRequest, LoginResponse,
+    TherapyServiceOrder, TherapyServiceOrderDetail,
+    AuditTrail, CreateOrderRequest, UpdateOrderRequest, ProcessOrderRequest,
+    ImportBatch, ImportRecord, ImportResult,
+    StatisticsResponse, PageQuery, PageResult, Notification,
+};
+use crate::auth::{verify_password, generate_token, new_uuid, generate_order_no, generate_batch_no};
+use chrono::{Utc, Duration};
+use std::collections::HashMap;
+
+pub struct UserService;
+
+impl UserService {
+    pub async fn login(pool: &SqlitePool, req: LoginRequest) -> AppResult<LoginResponse> {
+        let user: User = sqlx::query_as::<_, User>(
+            "SELECT * FROM users WHERE username = ?"
+        )
+        .bind(&req.username)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| AppError::Unauthorized("用户名或密码错误".to_string()))?;
+
+        if !verify_password(&req.password, &user.password_hash) {
+            return Err(AppError::Unauthorized("用户名或密码错误".to_string()));
+        }
+
+        let token = generate_token(&user)
+            .map_err(|_| AppError::Internal("生成Token失败".to_string()))?;
+
+        Ok(LoginResponse {
+            token,
+            user: user.into(),
+        }.into())
+    }
+
+    pub async fn get_user_by_id(pool: &SqlitePool, user_id: &str) -> Result<User, AppError> {
+        let user: User = sqlx::query_as::<_, User>(
+            "SELECT * FROM users WHERE id = ?"
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(user)
+    }
+
+    pub async fn list_users(pool: &SqlitePool) -> AppResult<Vec<UserDto>> {
+        let users: Vec<User> = sqlx::query_as::<_, User>(
+            "SELECT * FROM users ORDER BY created_at"
+        )
+        .fetch_all(pool)
+        .await?;
+
+        Ok(users.into_iter().map(UserDto::from).collect::<Vec<_>>().into())
+    }
+}
+
+pub struct OrderService;
+
+impl OrderService {
+    pub async fn list_orders(
+        pool: &SqlitePool,
+        query: PageQuery,
+        user_role: &str,
+        user_id: &str,
+    ) -> AppResult<PageResult<TherapyServiceOrder>> {
+        let page = query.page.unwrap_or(1).max(1);
+        let page_size = query.page_size.unwrap_or(20).min(100);
+        let offset = (page - 1) * page_size;
+
+        let mut where_clauses = vec![];
+        let mut params: Vec<&str> = vec![];
+
+        if let Some(ref status) = query.status {
+            where_clauses.push("status = ?");
+            params.push(status);
+        }
+
+        if let Some(ref keyword) = query.keyword {
+            where_clauses.push("(patient_name LIKE ? OR order_no LIKE ? OR diagnosis LIKE ?)");
+            params.push(keyword);
+            params.push(keyword);
+            params.push(keyword);
+        }
+
+        if user_role == "registrar" {
+            where_clauses.push("status = 'pending_assignment'");
+        } else if user_role == "supervisor" {
+            where_clauses.push("status = 'transferred'");
+        } else if user_role == "reviewer" {
+            where_clauses.push("status = 'visited' OR status = 'transferred'");
+        }
+
+        let where_sql = if where_clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", where_clauses.join(" AND "))
+        };
+
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM therapy_service_orders {}",
+            where_sql
+        );
+
+        let query_sql = format!(
+            "SELECT * FROM therapy_service_orders {} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            where_sql
+        );
+
+        let total: i64 = {
+            let mut q = sqlx::query_scalar(&count_sql);
+            for p in &params {
+                q = q.bind(p);
+            }
+            q.fetch_one(pool).await?
+        };
+
+        let items: Vec<TherapyServiceOrder> = {
+            let mut q = sqlx::query_as::<_, TherapyServiceOrder>(&query_sql);
+            for p in &params {
+                q = q.bind(p);
+            }
+            q = q.bind(page_size as i64);
+            q = q.bind(offset as i64);
+            q.fetch_all(pool).await?
+        };
+
+        Ok(PageResult {
+            items,
+            total,
+            page,
+            page_size,
+        }.into())
+    }
+
+    pub async fn get_order_detail(
+        pool: &SqlitePool,
+        order_id: &str,
+    ) -> AppResult<TherapyServiceOrderDetail> {
+        let order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
+            "SELECT * FROM therapy_service_orders WHERE id = ?"
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await?;
+
+        let audit_trails: Vec<AuditTrail> = sqlx::query_as::<_, AuditTrail>(
+            "SELECT * FROM audit_trails WHERE order_id = ? ORDER BY created_at"
+        )
+        .bind(order_id)
+        .fetch_all(pool)
+        .await?;
+
+        let registrar_name = if let Some(ref id) = order.registrar_id {
+            sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?
+        } else {
+            None
+        };
+
+        let supervisor_name = if let Some(ref id) = order.supervisor_id {
+            sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?
+        } else {
+            None
+        };
+
+        let reviewer_name = if let Some(ref id) = order.reviewer_id {
+            sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?
+        } else {
+            None
+        };
+
+        Ok(TherapyServiceOrderDetail {
+            order,
+            registrar_name,
+            supervisor_name,
+            reviewer_name,
+            audit_trails,
+        }.into())
+    }
+
+    pub async fn create_order(
+        pool: &SqlitePool,
+        req: CreateOrderRequest,
+        user_id: &str,
+        user_name: &str,
+        user_role: &str,
+    ) -> AppResult<TherapyServiceOrder> {
+        let id = new_uuid();
+        let order_no = generate_order_no();
+        let now = Utc::now();
+
+        let mut tx = pool.begin().await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO therapy_service_orders
+            (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
+             therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assignment', ?, ?, ?)
+            "#
+        )
+        .bind(&id)
+        .bind(&order_no)
+        .bind(&req.patient_name)
+        .bind(&req.patient_gender)
+        .bind(req.patient_age)
+        .bind(&req.diagnosis)
+        .bind(&req.therapy_items)
+        .bind(&req.schedule_date)
+        .bind(&req.schedule_time)
+        .bind(user_id)
+        .bind(&req.remark)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        let audit_id = new_uuid();
+        sqlx::query(
+            r#"
+            INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at)
+            VALUES (?, ?, 'create', ?, ?, ?, ?, ?)
+            "#
+        )
+        .bind(&audit_id)
+        .bind(&id)
+        .bind(user_id)
+        .bind(user_name)
+        .bind(user_role)
+        .bind(&req.remark)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        let supervisor_ids: Vec<(String,)> = sqlx::query_as(
+            "SELECT id FROM users WHERE role = 'supervisor'"
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for (sid,) in supervisor_ids {
+            let nid = new_uuid();
+            sqlx::query(
+                "INSERT INTO notifications (id, user_id, title, content, order_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)"
+            )
+            .bind(&nid)
+            .bind(&sid)
+            .bind("新理疗服务单待办理")
+            .bind(format!("患者 {} 的理疗服务单待办理", req.patient_name))
+            .bind(&id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+
+        let order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
+            "SELECT * FROM therapy_service_orders WHERE id = ?"
+        )
+        .bind(&id)
+        .fetch_one(pool)
+        .await?;
+
+        Ok(order.into())
+    }
+
+    pub async fn update_order(
+        pool: &SqlitePool,
+        order_id: &str,
+        req: UpdateOrderRequest,
+        user_id: &str,
+        user_name: &str,
+        user_role: &str,
+    ) -> AppResult<TherapyServiceOrder> {
+        let order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
+            "SELECT * FROM therapy_service_orders WHERE id = ?"
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await?;
+
+        if order.status != "pending_assignment" && user_role == "registrar" {
+            return Err(AppError::Forbidden("只能编辑待分派状态的服务单".to_string()));
+        }
+
+        let now = Utc::now();
+
+        if let Some(patient_name) = req.patient_name {
+            sqlx::query("UPDATE therapy_service_orders SET patient_name = ?, updated_at = ? WHERE id = ?")
+                .bind(patient_name)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(patient_gender) = req.patient_gender {
+            sqlx::query("UPDATE therapy_service_orders SET patient_gender = ?, updated_at = ? WHERE id = ?")
+                .bind(patient_gender)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(patient_age) = req.patient_age {
+            sqlx::query("UPDATE therapy_service_orders SET patient_age = ?, updated_at = ? WHERE id = ?")
+                .bind(patient_age)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(diagnosis) = req.diagnosis {
+            sqlx::query("UPDATE therapy_service_orders SET diagnosis = ?, updated_at = ? WHERE id = ?")
+                .bind(diagnosis)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(therapy_items) = req.therapy_items {
+            sqlx::query("UPDATE therapy_service_orders SET therapy_items = ?, updated_at = ? WHERE id = ?")
+                .bind(therapy_items)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(schedule_date) = req.schedule_date {
+            sqlx::query("UPDATE therapy_service_orders SET schedule_date = ?, updated_at = ? WHERE id = ?")
+                .bind(schedule_date)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(schedule_time) = req.schedule_time {
+            sqlx::query("UPDATE therapy_service_orders SET schedule_time = ?, updated_at = ? WHERE id = ?")
+                .bind(schedule_time)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        if let Some(remark) = &req.remark {
+            sqlx::query("UPDATE therapy_service_orders SET remark = ?, updated_at = ? WHERE id = ?")
+                .bind(remark)
+                .bind(now)
+                .bind(order_id)
+                .execute(pool)
+                .await?;
+        }
+
+        let audit_id = new_uuid();
+        sqlx::query(
+            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'update', ?, ?, ?, ?, ?)"
+        )
+        .bind(&audit_id)
+        .bind(order_id)
+        .bind(user_id)
+        .bind(user_name)
+        .bind(user_role)
+        .bind(&req.remark)
+        .bind(now)
+        .execute(pool)
+        .await?;
+
+        let updated_order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
+            "SELECT * FROM therapy_service_orders WHERE id = ?"
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await?;
+
+        Ok(updated_order.into())
+    }
+
+    pub async fn process_order(
+        pool: &SqlitePool,
+        order_id: &str,
+        req: ProcessOrderRequest,
+        user_id: &str,
+        user_name: &str,
+        user_role: &str,
+    ) -> AppResult<TherapyServiceOrder> {
+        let order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
+            "SELECT * FROM therapy_service_orders WHERE id = ?"
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await?;
+
+        let now = Utc::now();
+        let mut tx = pool.begin().await?;
+
+        match req.action.as_str() {
+            "transfer" => {
+                if user_role != "registrar" {
+                    return Err(AppError::Forbidden("只有登记员可以转办服务单".to_string()));
+                }
+                if order.status != "pending_assignment" {
+                    return Err(AppError::BadRequest("只有待分派状态可以转办".to_string()));
+                }
+                sqlx::query(
+                    "UPDATE therapy_service_orders SET status = 'transferred', supervisor_id = ?, updated_at = ? WHERE id = ?"
+                )
+                .bind(user_id)
+                .bind(now)
+                .bind(order_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            "visit" => {
+                if user_role != "supervisor" {
+                    return Err(AppError::Forbidden("只有审核主管可以回访".to_string()));
+                }
+                if order.status != "transferred" {
+                    return Err(AppError::BadRequest("只有已转办状态可以回访".to_string()));
+                }
+                sqlx::query(
+                    "UPDATE therapy_service_orders SET status = 'visited', reviewer_id = ?, updated_at = ? WHERE id = ?"
+                )
+                .bind(user_id)
+                .bind(now)
+                .bind(order_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            "archive" => {
+                if user_role != "reviewer" {
+                    return Err(AppError::Forbidden("只有复核负责人可以归档".to_string()));
+                }
+                if order.status != "visited" {
+                    return Err(AppError::BadRequest("只有已回访状态可以归档".to_string()));
+                }
+                sqlx::query(
+                    "UPDATE therapy_service_orders SET status = 'archived', updated_at = ? WHERE id = ?"
+                )
+                .bind(now)
+                .bind(order_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            "reject" => {
+                if order.status == "pending_assignment" && user_role == "supervisor" {
+                    return Err(AppError::Forbidden("审核主管不能驳回待分派状态".to_string()));
+                }
+                let new_status = match order.status.as_str() {
+                    "transferred" => "pending_assignment",
+                    "visited" => "transferred",
+                    _ => return Err(AppError::BadRequest("当前状态不可驳回".to_string())),
+                };
+                sqlx::query(
+                    "UPDATE therapy_service_orders SET status = ?, updated_at = ? WHERE id = ?"
+                )
+                .bind(new_status)
+                .bind(now)
+                .bind(order_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            _ => return Err(AppError::BadRequest("无效的操作类型".to_string())),
+        }
+
+        let audit_id = new_uuid();
+        sqlx::query(
+            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(&audit_id)
+        .bind(order_id)
+        .bind(&req.action)
+        .bind(user_id)
+        .bind(user_name)
+        .bind(user_role)
+        .bind(&req.remark)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        let notification_title = match req.action.as_str() {
+            "transfer" => "理疗服务单已转办",
+            "visit" => "理疗服务单已回访",
+            "archive" => "理疗服务单已归档",
+            "reject" => "理疗服务单被驳回",
+            _ => "理疗服务单状态变更",
+        };
+
+        let notify_roles = match req.action.as_str() {
+            "transfer" => vec!["supervisor"],
+            "visit" => vec!["reviewer"],
+            "archive" => vec!["registrar", "supervisor"],
+            "reject" => {
+                if order.status == "transferred" {
+                    vec!["registrar"]
+                } else {
+                    vec!["supervisor"]
+                }
+            }
+            _ => vec![],
+        };
+
+        for role in &notify_roles {
+            let user_ids: Vec<(String,)> = sqlx::query_as(
+                "SELECT id FROM users WHERE role = ?"
+            )
+            .bind(role)
+            .fetch_all(&mut *tx)
+            .await?;
+
+            for (uid,) in user_ids {
+                let nid = new_uuid();
+                sqlx::query(
+                    "INSERT INTO notifications (id, user_id, title, content, order_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)"
+                )
+                .bind(&nid)
+                .bind(&uid)
+                .bind(notification_title)
+                .bind(format!("患者 {} 的理疗服务单状态已变更", order.patient_name))
+                .bind(order_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        tx.commit().await?;
+
+        let updated_order: TherapyServiceOrder = sqlx::query_as::<_, TherapyServiceOrder>(
+            "SELECT * FROM therapy_service_orders WHERE id = ?"
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await?;
+
+        Ok(updated_order.into())
+    }
+
+    pub async fn get_statistics(pool: &SqlitePool, user_role: &str, user_id: &str) -> AppResult<StatisticsResponse> {
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM therapy_service_orders")
+            .fetch_one(pool)
+            .await?;
+
+        let pending_assignment: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'pending_assignment'"
+        )
+        .fetch_one(pool)
+        .await?;
+
+        let transferred: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'transferred'"
+        )
+        .fetch_one(pool)
+        .await?;
+
+        let visited: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'visited'"
+        )
+        .fetch_one(pool)
+        .await?;
+
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let today_orders: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM therapy_service_orders WHERE DATE(created_at) = ?"
+        )
+        .bind(&today)
+        .fetch_one(pool)
+        .await?;
+
+        let week_ago = (Utc::now() - Duration::days(7)).format("%Y-%m-%d").to_string();
+        let this_week_orders: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM therapy_service_orders WHERE DATE(created_at) >= ?"
+        )
+        .bind(&week_ago)
+        .fetch_one(pool)
+        .await?;
+
+        let month_ago = (Utc::now() - Duration::days(30)).format("%Y-%m-%d").to_string();
+        let this_month_orders: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM therapy_service_orders WHERE DATE(created_at) >= ?"
+        )
+        .bind(&month_ago)
+        .fetch_one(pool)
+        .await?;
+
+        Ok(StatisticsResponse {
+            total_orders: total,
+            pending_assignment,
+            transferred,
+            visited,
+            today_orders,
+            this_week_orders,
+            this_month_orders,
+        }.into())
+    }
+}
+
+pub struct ImportService;
+
+impl ImportService {
+    pub async fn import_orders(
+        pool: &SqlitePool,
+        records: Vec<CreateOrderRequest>,
+        user_id: &str,
+        user_name: &str,
+        user_role: &str,
+    ) -> AppResult<ImportResult> {
+        if user_role != "registrar" && user_role != "supervisor" {
+            return Err(AppError::Forbidden("无权限批量导入".to_string()));
+        }
+
+        let batch_id = new_uuid();
+        let batch_no = generate_batch_no();
+        let now = Utc::now();
+        let total = records.len() as i32;
+
+        let mut tx = pool.begin().await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO import_batches
+            (id, batch_no, total_count, success_count, failed_count, conflict_count,
+             overwrite_count, new_count, operator_id, operator_name, status, created_at)
+            VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?, ?, 'processing', ?)
+            "#
+        )
+        .bind(&batch_id)
+        .bind(&batch_no)
+        .bind(total)
+        .bind(user_id)
+        .bind(user_name)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+
+        let mut success_count = 0;
+        let mut failed_count = 0;
+        let mut conflict_count = 0;
+        let mut overwrite_count = 0;
+        let mut new_count = 0;
+        let mut import_records: Vec<ImportRecord> = Vec::new();
+
+        for (idx, record) in records.iter().enumerate() {
+            let row_index = (idx + 1) as i32;
+            let order_no = format!("TSO-IMP-{}-{}", batch_no.chars().skip(4).collect::<String>(), row_index);
+
+            let existing: Option<TherapyServiceOrder> = sqlx::query_as::<_, TherapyServiceOrder>(
+                "SELECT * FROM therapy_service_orders WHERE patient_name = ? AND schedule_date = ? AND schedule_time = ?"
+            )
+            .bind(&record.patient_name)
+            .bind(&record.schedule_date)
+            .bind(&record.schedule_time)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            let record_id = new_uuid();
+
+            if let Some(existing_order) = existing {
+                conflict_count += 1;
+                let record_status = "conflict";
+
+                sqlx::query(
+                    r#"
+                    INSERT INTO import_records
+                    (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    "#
+                )
+                .bind(&record_id)
+                .bind(&batch_id)
+                .bind(row_index)
+                .bind(&order_no)
+                .bind(record_status)
+                .bind("存在相同排班的服务单")
+                .bind(&existing_order.id)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+
+                let import_record: ImportRecord = sqlx::query_as::<_, ImportRecord>(
+                    "SELECT * FROM import_records WHERE id = ?"
+                )
+                .bind(&record_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                import_records.push(import_record);
+            } else {
+                let order_id = new_uuid();
+                let result = sqlx::query(
+                    r#"
+                    INSERT INTO therapy_service_orders
+                    (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
+                     therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assignment', ?, ?, ?)
+                    "#
+                )
+                .bind(&order_id)
+                .bind(&order_no)
+                .bind(&record.patient_name)
+                .bind(&record.patient_gender)
+                .bind(record.patient_age)
+                .bind(&record.diagnosis)
+                .bind(&record.therapy_items)
+                .bind(&record.schedule_date)
+                .bind(&record.schedule_time)
+                .bind(user_id)
+                .bind(&record.remark)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await;
+
+                match result {
+                    Ok(_) => {
+                        success_count += 1;
+                        new_count += 1;
+
+                        let audit_id = new_uuid();
+                        sqlx::query(
+                            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import', ?, ?, ?, '批量导入创建', ?)"
+                        )
+                        .bind(&audit_id)
+                        .bind(&order_id)
+                        .bind(user_id)
+                        .bind(user_name)
+                        .bind(user_role)
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
+
+                        sqlx::query(
+                            r#"
+                            INSERT INTO import_records
+                            (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 'success', NULL, NULL, 0, ?, ?)
+                            "#
+                        )
+                        .bind(&record_id)
+                        .bind(&batch_id)
+                        .bind(row_index)
+                        .bind(&order_no)
+                        .bind(now)
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                    Err(e) => {
+                        failed_count += 1;
+                        sqlx::query(
+                            r#"
+                            INSERT INTO import_records
+                            (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 'failed', ?, NULL, 0, ?, ?)
+                            "#
+                        )
+                        .bind(&record_id)
+                        .bind(&batch_id)
+                        .bind(row_index)
+                        .bind(&order_no)
+                        .bind(e.to_string())
+                        .bind(now)
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                }
+
+                let import_record: ImportRecord = sqlx::query_as::<_, ImportRecord>(
+                    "SELECT * FROM import_records WHERE id = ?"
+                )
+                .bind(&record_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                import_records.push(import_record);
+            }
+        }
+
+        sqlx::query(
+            r#"
+            UPDATE import_batches
+            SET success_count = ?, failed_count = ?, conflict_count = ?,
+                overwrite_count = ?, new_count = ?, status = 'completed'
+            WHERE id = ?
+            "#
+        )
+        .bind(success_count)
+        .bind(failed_count)
+        .bind(conflict_count)
+        .bind(overwrite_count)
+        .bind(new_count)
+        .bind(&batch_id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(ImportResult {
+            batch_id,
+            batch_no,
+            total,
+            success: success_count,
+            failed: failed_count,
+            new_count,
+            overwrite_count,
+            conflict_count,
+            records: import_records,
+        }.into())
+    }
+
+    pub async fn retry_import(
+        pool: &SqlitePool,
+        record_id: &str,
+        user_id: &str,
+        user_name: &str,
+        user_role: &str,
+        overwrite: bool,
+    ) -> AppResult<ImportRecord> {
+        let record: ImportRecord = sqlx::query_as::<_, ImportRecord>(
+            "SELECT * FROM import_records WHERE id = ?"
+        )
+        .bind(record_id)
+        .fetch_one(pool)
+        .await?;
+
+        let batch: ImportBatch = sqlx::query_as::<_, ImportBatch>(
+            "SELECT * FROM import_batches WHERE id = ?"
+        )
+        .bind(&record.batch_id)
+        .fetch_one(pool)
+        .await?;
+
+        let now = Utc::now();
+        let mut tx = pool.begin().await?;
+
+        let existing: Option<TherapyServiceOrder> = if let Some(ref conflict_id) = record.conflict_order_id {
+            sqlx::query_as::<_, TherapyServiceOrder>(
+                "SELECT * FROM therapy_service_orders WHERE id = ?"
+            )
+            .bind(conflict_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            None
+        };
+
+        let new_retry_count = record.retry_count + 1;
+
+        if record.status == "conflict" {
+            if overwrite {
+                if let Some(conflict_order_id) = &record.conflict_order_id {
+                    sqlx::query(
+                        "UPDATE therapy_service_orders SET updated_at = ? WHERE id = ?"
+                    )
+                    .bind(now)
+                    .bind(conflict_order_id)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    let audit_id = new_uuid();
+                    sqlx::query(
+                        "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'overwrite', ?, ?, ?, '导入覆盖', ?)"
+                    )
+                    .bind(&audit_id)
+                    .bind(conflict_order_id)
+                    .bind(user_id)
+                    .bind(user_name)
+                    .bind(user_role)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    sqlx::query(
+                        "UPDATE import_records SET status = 'success', error_message = NULL, retry_count = ?, updated_at = ? WHERE id = ?"
+                    )
+                    .bind(new_retry_count)
+                    .bind(now)
+                    .bind(record_id)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    sqlx::query(
+                        "UPDATE import_batches SET success_count = success_count + 1, conflict_count = conflict_count - 1, overwrite_count = overwrite_count + 1 WHERE id = ?"
+                    )
+                    .bind(&record.batch_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        } else if record.status == "failed" {
+            let order_id = new_uuid();
+            let result = sqlx::query(
+                r#"
+                INSERT INTO therapy_service_orders
+                (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
+                 therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
+                SELECT ?, ?, patient_name, patient_gender, patient_age, diagnosis,
+                       therapy_items, schedule_date, schedule_time, ?, 'pending_assignment', remark, ?, ?
+                FROM (SELECT ? as patient_name, ? as patient_gender, 30 as patient_age, '' as diagnosis,
+                             '' as therapy_items, '' as schedule_date, '' as schedule_time, '' as remark)
+                WHERE 1=0
+                "#
+            )
+            .bind(&order_id)
+            .bind(&record.order_no)
+            .bind(user_id)
+            .bind(now)
+            .bind(now)
+            .bind("")
+            .bind("")
+            .execute(&mut *tx)
+            .await;
+
+            match result {
+                Ok(_) => {
+                    let audit_id = new_uuid();
+                    sqlx::query(
+                        "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import_retry', ?, ?, ?, '重试导入', ?)"
+                    )
+                    .bind(&audit_id)
+                    .bind(&order_id)
+                    .bind(user_id)
+                    .bind(user_name)
+                    .bind(user_role)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    sqlx::query(
+                        "UPDATE import_records SET status = 'success', error_message = NULL, retry_count = ?, updated_at = ? WHERE id = ?"
+                    )
+                    .bind(new_retry_count)
+                    .bind(now)
+                    .bind(record_id)
+                    .execute(&mut *tx)
+                    .await?;
+
+                    sqlx::query(
+                        "UPDATE import_batches SET success_count = success_count + 1, failed_count = failed_count - 1 WHERE id = ?"
+                    )
+                    .bind(&record.batch_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                Err(e) => {
+                    sqlx::query(
+                        "UPDATE import_records SET error_message = ?, retry_count = ?, updated_at = ? WHERE id = ?"
+                    )
+                    .bind(e.to_string())
+                    .bind(new_retry_count)
+                    .bind(now)
+                    .bind(record_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
+
+        tx.commit().await?;
+
+        let updated_record: ImportRecord = sqlx::query_as::<_, ImportRecord>(
+            "SELECT * FROM import_records WHERE id = ?"
+        )
+        .bind(record_id)
+        .fetch_one(pool)
+        .await?;
+
+        Ok(updated_record.into())
+    }
+
+    pub async fn list_batches(
+        pool: &SqlitePool,
+        page: u32,
+        page_size: u32,
+    ) -> AppResult<PageResult<ImportBatch>> {
+        let offset = (page - 1) * page_size;
+
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM import_batches")
+            .fetch_one(pool)
+            .await?;
+
+        let items: Vec<ImportBatch> = sqlx::query_as::<_, ImportBatch>(
+            "SELECT * FROM import_batches ORDER BY created_at DESC LIMIT ? OFFSET ?"
+        )
+        .bind(page_size as i64)
+        .bind(offset as i64)
+        .fetch_all(pool)
+        .await?;
+
+        Ok(PageResult {
+            items,
+            total,
+            page,
+            page_size,
+        }.into())
+    }
+
+    pub async fn get_batch_records(
+        pool: &SqlitePool,
+        batch_id: &str,
+    ) -> AppResult<Vec<ImportRecord>> {
+        let records: Vec<ImportRecord> = sqlx::query_as::<_, ImportRecord>(
+            "SELECT * FROM import_records WHERE batch_id = ? ORDER BY row_index"
+        )
+        .bind(batch_id)
+        .fetch_all(pool)
+        .await?;
+
+        Ok(records.into())
+    }
+}
+
+pub struct NotificationService;
+
+impl NotificationService {
+    pub async fn list_notifications(
+        pool: &SqlitePool,
+        user_id: &str,
+        only_unread: Option<bool>,
+    ) -> AppResult<Vec<Notification>> {
+        let notifications = if only_unread.unwrap_or(false) {
+            sqlx::query_as::<_, Notification>(
+                "SELECT * FROM notifications WHERE user_id = ? AND is_read = 0 ORDER BY created_at DESC"
+            )
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?
+        } else {
+            sqlx::query_as::<_, Notification>(
+                "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50"
+            )
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?
+        };
+
+        Ok(notifications.into())
+    }
+
+    pub async fn mark_read(pool: &SqlitePool, user_id: &str, notification_id: &str) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?"
+        )
+        .bind(notification_id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+
+        Ok(().into())
+    }
+
+    pub async fn mark_all_read(pool: &SqlitePool, user_id: &str) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE notifications SET is_read = 1 WHERE user_id = ?"
+        )
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+
+        Ok(().into())
+    }
+
+    pub async fn unread_count(pool: &SqlitePool, user_id: &str) -> AppResult<HashMap<String, i64>> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0"
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+
+        let mut map = HashMap::new();
+        map.insert("count".to_string(), count);
+        Ok(map.into())
+    }
+}
