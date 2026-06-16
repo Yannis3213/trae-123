@@ -5,7 +5,7 @@ use crate::db::{
     TherapyServiceOrder, TherapyServiceOrderDetail,
     AuditTrail, CreateOrderRequest, UpdateOrderRequest, ProcessOrderRequest,
     ImportBatch, ImportRecord, ImportResult,
-    StatisticsResponse, PageQuery, PageResult, Notification,
+    StatisticsResponse, PageQuery, PageResult, Notification, ConsultationRecord,
 };
 use crate::auth::{verify_password, generate_token, new_uuid, generate_order_no, generate_batch_no};
 use chrono::{Utc, Duration};
@@ -153,6 +153,13 @@ impl OrderService {
         .fetch_all(pool)
         .await?;
 
+        let consultation_records: Vec<ConsultationRecord> = sqlx::query_as::<_, ConsultationRecord>(
+            "SELECT * FROM consultation_records WHERE order_id = ? ORDER BY created_at"
+        )
+        .bind(order_id)
+        .fetch_all(pool)
+        .await?;
+
         let registrar_name = if let Some(ref id) = order.registrar_id {
             sqlx::query_scalar::<_, String>("SELECT real_name FROM users WHERE id = ?")
                 .bind(id)
@@ -180,12 +187,30 @@ impl OrderService {
             None
         };
 
+        let current_role = match order.status.as_str() {
+            "pending_assignment" => Some("registrar".to_string()),
+            "transferred" => Some("supervisor".to_string()),
+            "visited" => Some("reviewer".to_string()),
+            "archived" => Some("reviewer".to_string()),
+            _ => None,
+        };
+
+        let available_actions: Vec<String> = match order.status.as_str() {
+            "pending_assignment" => vec!["transfer".to_string()],
+            "transferred" => vec!["visit".to_string(), "reject".to_string()],
+            "visited" => vec!["archive".to_string()],
+            _ => vec![],
+        };
+
         Ok(TherapyServiceOrderDetail {
             order,
             registrar_name,
             supervisor_name,
             reviewer_name,
             audit_trails,
+            consultation_records,
+            current_role,
+            available_actions,
         }.into())
     }
 
@@ -661,6 +686,8 @@ impl ImportService {
             let row_index = (idx + 1) as i32;
             let order_no = format!("TSO-IMP-{}-{}", batch_no.chars().skip(4).collect::<String>(), row_index);
 
+            let raw_data = serde_json::to_string(record).ok();
+
             let existing: Option<TherapyServiceOrder> = sqlx::query_as::<_, TherapyServiceOrder>(
                 "SELECT * FROM therapy_service_orders WHERE patient_name = ? AND schedule_date = ? AND schedule_time = ?"
             )
@@ -679,8 +706,8 @@ impl ImportService {
                 sqlx::query(
                     r#"
                     INSERT INTO import_records
-                    (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, raw_data, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                     "#
                 )
                 .bind(&record_id)
@@ -690,6 +717,7 @@ impl ImportService {
                 .bind(record_status)
                 .bind("存在相同排班的服务单")
                 .bind(&existing_order.id)
+                .bind(&raw_data)
                 .bind(now)
                 .bind(now)
                 .execute(&mut *tx)
@@ -735,13 +763,14 @@ impl ImportService {
 
                         let audit_id = new_uuid();
                         sqlx::query(
-                            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import', ?, ?, ?, '批量导入创建', ?)"
+                            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import', ?, ?, ?, ?, ?)"
                         )
                         .bind(&audit_id)
                         .bind(&order_id)
                         .bind(user_id)
                         .bind(user_name)
                         .bind(user_role)
+                        .bind(format!("批量导入创建，批次号：{}", batch_no))
                         .bind(now)
                         .execute(&mut *tx)
                         .await?;
@@ -749,14 +778,15 @@ impl ImportService {
                         sqlx::query(
                             r#"
                             INSERT INTO import_records
-                            (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, 'success', NULL, NULL, 0, ?, ?)
+                            (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, raw_data, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 'success', NULL, NULL, 0, ?, ?, ?)
                             "#
                         )
                         .bind(&record_id)
                         .bind(&batch_id)
                         .bind(row_index)
                         .bind(&order_no)
+                        .bind(&raw_data)
                         .bind(now)
                         .bind(now)
                         .execute(&mut *tx)
@@ -767,8 +797,8 @@ impl ImportService {
                         sqlx::query(
                             r#"
                             INSERT INTO import_records
-                            (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, 'failed', ?, NULL, 0, ?, ?)
+                            (id, batch_id, row_index, order_no, status, error_message, conflict_order_id, retry_count, raw_data, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 'failed', ?, NULL, 0, ?, ?, ?)
                             "#
                         )
                         .bind(&record_id)
@@ -776,6 +806,7 @@ impl ImportService {
                         .bind(row_index)
                         .bind(&order_no)
                         .bind(e.to_string())
+                        .bind(&raw_data)
                         .bind(now)
                         .bind(now)
                         .execute(&mut *tx)
@@ -840,136 +871,155 @@ impl ImportService {
         .fetch_one(pool)
         .await?;
 
-        let batch: ImportBatch = sqlx::query_as::<_, ImportBatch>(
-            "SELECT * FROM import_batches WHERE id = ?"
-        )
-        .bind(&record.batch_id)
-        .fetch_one(pool)
-        .await?;
-
         let now = Utc::now();
         let mut tx = pool.begin().await?;
 
-        let existing: Option<TherapyServiceOrder> = if let Some(ref conflict_id) = record.conflict_order_id {
-            sqlx::query_as::<_, TherapyServiceOrder>(
-                "SELECT * FROM therapy_service_orders WHERE id = ?"
-            )
-            .bind(conflict_id)
-            .fetch_optional(&mut *tx)
-            .await?
-        } else {
-            None
-        };
-
         let new_retry_count = record.retry_count + 1;
+
+        let raw_record: Option<CreateOrderRequest> = record
+            .raw_data
+            .as_ref()
+            .and_then(|s| serde_json::from_str(s).ok());
 
         if record.status == "conflict" {
             if overwrite {
                 if let Some(conflict_order_id) = &record.conflict_order_id {
-                    sqlx::query(
-                        "UPDATE therapy_service_orders SET updated_at = ? WHERE id = ?"
-                    )
-                    .bind(now)
-                    .bind(conflict_order_id)
-                    .execute(&mut *tx)
-                    .await?;
+                    if let Some(r) = &raw_record {
+                        sqlx::query(
+                            r#"
+                            UPDATE therapy_service_orders
+                            SET patient_name = ?, patient_gender = ?, patient_age = ?,
+                                diagnosis = ?, therapy_items = ?, schedule_date = ?,
+                                schedule_time = ?, remark = ?, updated_at = ?
+                            WHERE id = ?
+                            "#
+                        )
+                        .bind(&r.patient_name)
+                        .bind(&r.patient_gender)
+                        .bind(r.patient_age)
+                        .bind(&r.diagnosis)
+                        .bind(&r.therapy_items)
+                        .bind(&r.schedule_date)
+                        .bind(&r.schedule_time)
+                        .bind(&r.remark)
+                        .bind(now)
+                        .bind(conflict_order_id)
+                        .execute(&mut *tx)
+                        .await?;
 
-                    let audit_id = new_uuid();
-                    sqlx::query(
-                        "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'overwrite', ?, ?, ?, '导入覆盖', ?)"
-                    )
-                    .bind(&audit_id)
-                    .bind(conflict_order_id)
-                    .bind(user_id)
-                    .bind(user_name)
-                    .bind(user_role)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await?;
+                        let audit_id = new_uuid();
+                        sqlx::query(
+                            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'overwrite', ?, ?, ?, ?, ?)"
+                        )
+                        .bind(&audit_id)
+                        .bind(conflict_order_id)
+                        .bind(user_id)
+                        .bind(user_name)
+                        .bind(user_role)
+                        .bind(format!("导入覆盖，导入记录行号：{}", record.row_index))
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
 
-                    sqlx::query(
-                        "UPDATE import_records SET status = 'success', error_message = NULL, retry_count = ?, updated_at = ? WHERE id = ?"
-                    )
-                    .bind(new_retry_count)
-                    .bind(now)
-                    .bind(record_id)
-                    .execute(&mut *tx)
-                    .await?;
+                        sqlx::query(
+                            "UPDATE import_records SET status = 'success', error_message = NULL, retry_count = ?, updated_at = ? WHERE id = ?"
+                        )
+                        .bind(new_retry_count)
+                        .bind(now)
+                        .bind(record_id)
+                        .execute(&mut *tx)
+                        .await?;
 
-                    sqlx::query(
-                        "UPDATE import_batches SET success_count = success_count + 1, conflict_count = conflict_count - 1, overwrite_count = overwrite_count + 1 WHERE id = ?"
-                    )
-                    .bind(&record.batch_id)
-                    .execute(&mut *tx)
-                    .await?;
+                        sqlx::query(
+                            "UPDATE import_batches SET success_count = success_count + 1, conflict_count = conflict_count - 1, overwrite_count = overwrite_count + 1 WHERE id = ?"
+                        )
+                        .bind(&record.batch_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
                 }
             }
         } else if record.status == "failed" {
-            let order_id = new_uuid();
-            let result = sqlx::query(
-                r#"
-                INSERT INTO therapy_service_orders
-                (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
-                 therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
-                SELECT ?, ?, patient_name, patient_gender, patient_age, diagnosis,
-                       therapy_items, schedule_date, schedule_time, ?, 'pending_assignment', remark, ?, ?
-                FROM (SELECT ? as patient_name, ? as patient_gender, 30 as patient_age, '' as diagnosis,
-                             '' as therapy_items, '' as schedule_date, '' as schedule_time, '' as remark)
-                WHERE 1=0
-                "#
-            )
-            .bind(&order_id)
-            .bind(&record.order_no)
-            .bind(user_id)
-            .bind(now)
-            .bind(now)
-            .bind("")
-            .bind("")
-            .execute(&mut *tx)
-            .await;
+            if let Some(r) = raw_record {
+                let order_id = new_uuid();
+                let order_no = record.order_no.clone();
+                let result = sqlx::query(
+                    r#"
+                    INSERT INTO therapy_service_orders
+                    (id, order_no, patient_name, patient_gender, patient_age, diagnosis,
+                     therapy_items, schedule_date, schedule_time, registrar_id, status, remark, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_assignment', ?, ?, ?)
+                    "#
+                )
+                .bind(&order_id)
+                .bind(&order_no)
+                .bind(&r.patient_name)
+                .bind(&r.patient_gender)
+                .bind(r.patient_age)
+                .bind(&r.diagnosis)
+                .bind(&r.therapy_items)
+                .bind(&r.schedule_date)
+                .bind(&r.schedule_time)
+                .bind(user_id)
+                .bind(&r.remark)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await;
 
-            match result {
-                Ok(_) => {
-                    let audit_id = new_uuid();
-                    sqlx::query(
-                        "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import_retry', ?, ?, ?, '重试导入', ?)"
-                    )
-                    .bind(&audit_id)
-                    .bind(&order_id)
-                    .bind(user_id)
-                    .bind(user_name)
-                    .bind(user_role)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await?;
+                match result {
+                    Ok(_) => {
+                        let audit_id = new_uuid();
+                        sqlx::query(
+                            "INSERT INTO audit_trails (id, order_id, action, operator_id, operator_name, operator_role, remark, created_at) VALUES (?, ?, 'import_retry', ?, ?, ?, ?, ?)"
+                        )
+                        .bind(&audit_id)
+                        .bind(&order_id)
+                        .bind(user_id)
+                        .bind(user_name)
+                        .bind(user_role)
+                        .bind(format!("重试导入成功，重试次数：{}", new_retry_count))
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
 
-                    sqlx::query(
-                        "UPDATE import_records SET status = 'success', error_message = NULL, retry_count = ?, updated_at = ? WHERE id = ?"
-                    )
-                    .bind(new_retry_count)
-                    .bind(now)
-                    .bind(record_id)
-                    .execute(&mut *tx)
-                    .await?;
+                        sqlx::query(
+                            "UPDATE import_records SET status = 'success', error_message = NULL, retry_count = ?, updated_at = ? WHERE id = ?"
+                        )
+                        .bind(new_retry_count)
+                        .bind(now)
+                        .bind(record_id)
+                        .execute(&mut *tx)
+                        .await?;
 
-                    sqlx::query(
-                        "UPDATE import_batches SET success_count = success_count + 1, failed_count = failed_count - 1 WHERE id = ?"
-                    )
-                    .bind(&record.batch_id)
-                    .execute(&mut *tx)
-                    .await?;
+                        sqlx::query(
+                            "UPDATE import_batches SET success_count = success_count + 1, failed_count = failed_count - 1 WHERE id = ?"
+                        )
+                        .bind(&record.batch_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                    Err(e) => {
+                        sqlx::query(
+                            "UPDATE import_records SET error_message = ?, retry_count = ?, updated_at = ? WHERE id = ?"
+                        )
+                        .bind(e.to_string())
+                        .bind(new_retry_count)
+                        .bind(now)
+                        .bind(record_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
                 }
-                Err(e) => {
-                    sqlx::query(
-                        "UPDATE import_records SET error_message = ?, retry_count = ?, updated_at = ? WHERE id = ?"
-                    )
-                    .bind(e.to_string())
-                    .bind(new_retry_count)
-                    .bind(now)
-                    .bind(record_id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
+            } else {
+                sqlx::query(
+                    "UPDATE import_records SET error_message = '原始数据丢失，无法重试', retry_count = ?, updated_at = ? WHERE id = ?"
+                )
+                .bind(new_retry_count)
+                .bind(now)
+                .bind(record_id)
+                .execute(&mut *tx)
+                .await?;
             }
         }
 

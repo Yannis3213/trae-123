@@ -141,5 +141,41 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS consultation_records (
+            id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            assistant_name TEXT NOT NULL,
+            physician_name TEXT NOT NULL,
+            chief_complaint TEXT,
+            present_illness TEXT,
+            tongue_condition TEXT,
+            pulse_condition TEXT,
+            treatment_plan TEXT,
+            prescription TEXT,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (order_id) REFERENCES therapy_service_orders(id)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_consultation_order ON consultation_records(order_id)"
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        ALTER TABLE import_records ADD COLUMN raw_data TEXT
+        "#,
+    )
+    .execute(pool)
+    .await
+    .ok();
+
     Ok(())
 }

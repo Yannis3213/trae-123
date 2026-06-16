@@ -12,7 +12,7 @@ use crate::db::{
     TherapyServiceOrder, TherapyServiceOrderDetail,
     CreateOrderRequest, UpdateOrderRequest, ProcessOrderRequest,
     ImportBatch, ImportRecord, ImportResult,
-    StatisticsResponse, PageQuery, PageResult, Notification,
+    StatisticsResponse, PageQuery, PageResult, Notification, ConsultationRecord,
 };
 use crate::services::{UserService, OrderService, ImportService, NotificationService};
 

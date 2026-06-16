@@ -60,6 +60,9 @@ pub struct TherapyServiceOrderDetail {
     pub supervisor_name: Option<String>,
     pub reviewer_name: Option<String>,
     pub audit_trails: Vec<AuditTrail>,
+    pub consultation_records: Vec<ConsultationRecord>,
+    pub current_role: Option<String>,
+    pub available_actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -100,8 +103,24 @@ pub struct ImportRecord {
     pub error_message: Option<String>,
     pub conflict_order_id: Option<String>,
     pub retry_count: i32,
+    pub raw_data: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct ConsultationRecord {
+    pub id: String,
+    pub order_id: String,
+    pub assistant_name: String,
+    pub physician_name: String,
+    pub chief_complaint: Option<String>,
+    pub present_illness: Option<String>,
+    pub tongue_condition: Option<String>,
+    pub pulse_condition: Option<String>,
+    pub treatment_plan: Option<String>,
+    pub prescription: Option<String>,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

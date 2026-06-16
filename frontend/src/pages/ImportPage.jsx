@@ -1,362 +1,466 @@
-import { createSignal, createEffect, Show } from 'solid-js';
-import { api } from '../api';
+import { createSignal, createEffect, Show, For } from 'solid-js';
+import { api, statusMap } from '../api';
+
+const IMPORT_STATUS_MAP = {
+  success: { label: '成功', color: '#52c41a' },
+  failed: { label: '失败', color: '#f5222d' },
+  conflict: { label: '冲突', color: '#faad14' },
+};
 
 export default function ImportPage() {
-  const [activeTab, setActiveTab] = useState('import');
-  const [importResult, setImportResult] = useState(null);
-  const [batches, setBatches] = useState([]);
-  const [selectedBatch, setSelectedBatch] = useState(null);
-  const [batchRecords, setBatchRecords] = useState([]);
-  const [showBatchDetail, setShowBatchDetail] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [demoData, setDemoData] = useState([
-    { patient_name: '测试患者一', patient_gender: '男', patient_age: 45, diagnosis: '腰椎间盘突出', therapy_items: '针灸、推拿', schedule_date: '2024-06-25', schedule_time: '09:00', remark: '' },
-    { patient_name: '测试患者二', patient_gender: '女', patient_age: 55, diagnosis: '颈椎病', therapy_items: '颈椎牵引', schedule_date: '2024-06-25', schedule_time: '10:30', remark: '首次治疗' },
-    { patient_name: '测试患者三', patient_gender: '男', patient_age: 60, diagnosis: '肩周炎', therapy_items: '针灸、电疗', schedule_date: '2024-06-26', schedule_time: '14:00', remark: '' },
-    { patient_name: '王大明', patient_gender: '男', patient_age: 45, diagnosis: '腰椎间盘突出', therapy_items: '针灸、推拿、拔罐', schedule_date: '2024-06-18', schedule_time: '09:00', remark: '重复数据，用于测试冲突' },
+  const [activeTab, setActiveTab] = createSignal('import');
+  const [batches, setBatches] = createSignal([]);
+  const [batchRecords, setBatchRecords] = createSignal([]);
+  const [selectedBatchId, setSelectedBatchId] = createSignal(null);
+  const [loading, setLoading] = createSignal(false);
+  const [actioningId, setActioningId] = createSignal(null);
+
+  const [importForm, setImportForm] = createSignal([
+    {
+      patient_name: '',
+      patient_gender: '男',
+      patient_age: 30,
+      diagnosis: '',
+      therapy_items: '',
+      schedule_date: new Date().toISOString().slice(0, 10),
+      schedule_time: '09:00',
+      remark: '',
+    },
   ]);
-  const [user, setUser] = useState(null);
-
-  const tabs = [
-    { key: 'import', label: '批量导入' },
-    { key: 'history', label: '导入记录' },
-    { key: 'correction', label: '补正处理' },
-  ];
-
-  createEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
-    loadBatches();
-  });
 
   const loadBatches = async () => {
+    setLoading(true);
     try {
       const data = await api.getImportBatches({ page: 1, page_size: 20 });
       setBatches(data.items || []);
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleImport = async () => {
-    setLoading(true);
-    try {
-      const result = await api.importOrders(demoData());
-      setImportResult(result);
-      loadBatches();
-    } catch (e) {
-      alert(e.message);
+    } catch (err) {
+      console.error('加载批次失败:', err);
     } finally {
       setLoading(false);
     }
   };
 
-  const loadBatchDetail = async (batch) => {
-    setSelectedBatch(batch);
+  const loadBatchRecords = async (batchId) => {
+    setSelectedBatchId(batchId);
     try {
-      const records = await api.getBatchRecords(batch.id);
-      setBatchRecords(records);
-      setShowBatchDetail(true);
-    } catch (e) {
-      console.error(e);
+      const records = await api.getBatchRecords(batchId);
+      setBatchRecords(records || []);
+    } catch (err) {
+      alert('加载导入记录失败：' + err.message);
     }
   };
 
-  const handleRetry = async (record, overwrite = false) => {
-    try {
-      await api.retryImport(record.id, overwrite);
-      loadBatchDetail(selectedBatch());
+  createEffect(() => {
+    if (activeTab() === 'history' || activeTab() === 'fix') {
       loadBatches();
-    } catch (e) {
-      alert(e.message);
+    }
+  });
+
+  const parseRawData = (raw) => {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
     }
   };
 
-  const statusColors = {
-    success: '#52c41a',
-    failed: '#ff4d4f',
-    conflict: '#faad14',
+  const addImportRow = () => {
+    setImportForm([
+      ...importForm(),
+      {
+        patient_name: '',
+        patient_gender: '男',
+        patient_age: 30,
+        diagnosis: '',
+        therapy_items: '',
+        schedule_date: new Date().toISOString().slice(0, 10),
+        schedule_time: '09:00',
+        remark: '',
+      },
+    ]);
   };
 
-  const statusLabels = {
-    success: '成功',
-    failed: '失败',
-    conflict: '冲突',
+  const removeImportRow = (idx) => {
+    const arr = [...importForm()];
+    arr.splice(idx, 1);
+    setImportForm(arr);
   };
 
-  const failedAndConflictRecords = () => {
-    return batchRecords().filter(r => r.status === 'failed' || r.status === 'conflict');
+  const updateImportRow = (idx, field, value) => {
+    const arr = [...importForm()];
+    arr[idx][field] = field === 'patient_age' ? parseInt(value) || 0 : value;
+    setImportForm(arr);
+  };
+
+  const handleImport = async () => {
+    const valid = importForm().filter(r => r.patient_name.trim() && r.therapy_items.trim());
+    if (valid.length === 0) {
+      alert('请至少填写一条有效的导入数据（患者姓名和理疗项目必填）');
+      return;
+    }
+
+    if (!confirm(`确认导入 ${valid.length} 条数据？`)) return;
+
+    setLoading(true);
+    try {
+      const result = await api.importOrders(valid);
+      alert(`导入完成！共${result.total}条，成功${result.success}条，失败${result.failed}条，冲突${result.conflict_count}条`);
+      setActiveTab('history');
+      loadBatches();
+    } catch (err) {
+      alert('导入失败：' + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRetry = async (recordId, overwrite = false) => {
+    if (overwrite) {
+      if (!confirm('确认覆盖冲突的服务单？此操作将更新已有服务单的数据。')) return;
+    }
+    setActioningId(recordId);
+    try {
+      await api.retryImport(recordId, overwrite);
+      alert('操作成功');
+      if (selectedBatchId()) {
+        loadBatchRecords(selectedBatchId());
+      }
+    } catch (err) {
+      alert('操作失败：' + err.message);
+    } finally {
+      setActioningId(null);
+    }
   };
 
   return (
     <div>
       <div class="card">
-        <h2 class="card-title">批量导入理疗服务单</h2>
-
-        <div class="tabs">
-          {tabs.map(tab => (
-            <div
-              class={`tab-item ${activeTab() === tab.key ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.key)}
-            >
-              {tab.label}
-            </div>
-          ))}
+        <div class="card-header">
+          <h2 class="card-title">批量导入管理</h2>
         </div>
 
-        <Show when={activeTab() === 'import'}>
-          <div class="mb-16">
-            <h3 style={{ fontSize: '15px', marginBottom: '12px' }}>📝 待导入数据预览</h3>
-            <table class="table">
-              <thead>
-                <tr>
-                  <th>序号</th>
-                  <th>患者姓名</th>
-                  <th>性别</th>
-                  <th>年龄</th>
-                  <th>诊断</th>
-                  <th>理疗项目</th>
-                  <th>排班日期</th>
-                  <th>排班时间</th>
-                  <th>备注</th>
-                </tr>
-              </thead>
-              <tbody>
-                {demoData().map((item, idx) => (
-                  <tr>
-                    <td>{idx + 1}</td>
-                    <td>{item.patient_name}</td>
-                    <td>{item.patient_gender}</td>
-                    <td>{item.patient_age}</td>
-                    <td>{item.diagnosis}</td>
-                    <td>{item.therapy_items}</td>
-                    <td>{item.schedule_date}</td>
-                    <td>{item.schedule_time}</td>
-                    <td style={{ fontSize: '12px', color: '#888' }}>{item.remark || '-'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <div class="tabs">
+          <button
+            class={`tab-item ${activeTab() === 'import' ? 'active' : ''}`}
+            onClick={() => setActiveTab('import')}
+          >
+            导入
+          </button>
+          <button
+            class={`tab-item ${activeTab() === 'history' ? 'active' : ''}`}
+            onClick={() => setActiveTab('history')}
+          >
+            导入历史
+          </button>
+          <button
+            class={`tab-item ${activeTab() === 'fix' ? 'active' : ''}`}
+            onClick={() => setActiveTab('fix')}
+          >
+            补正处理
+          </button>
+        </div>
 
-          <div class="mb-16" style={{ padding: '16px', background: '#f6ffed', borderRadius: '4px' }}>
-            <p style={{ color: '#52c41a', fontSize: '13px', marginBottom: '8px' }}>💡 导入说明：</p>
-            <ul style={{ color: '#666', fontSize: '13px', paddingLeft: '20px' }}>
-              <li>系统会根据「患者姓名 + 排班日期 + 排班时间」判断是否重复</li>
-              <li>新增：无重复的记录直接创建</li>
-              <li>冲突：存在重复的记录标记为冲突，可选择覆盖</li>
-              <li>失败记录会保留，支持重试</li>
-            </ul>
-          </div>
-
-          <div class="flex justify-between items-center">
-            <span style={{ color: '#888', fontSize: '13px' }}>
-              共 {demoData().length} 条待导入数据
-            </span>
-            <button
-              class="btn btn-primary"
-              onClick={handleImport}
-              disabled={loading()}
-            >
-              {loading() ? '导入中...' : '开始批量导入'}
-            </button>
-          </div>
-
-          <Show when={importResult()}>
-            <div style={{ marginTop: '24px', padding: '20px', background: '#f5f5f5', borderRadius: '8px' }}>
-              <h4 style={{ marginBottom: '16px' }}>✅ 导入结果</h4>
-              <div class="import-result">
-                <div class="import-stat">
-                  <div class="num">{importResult().total}</div>
-                  <div class="label">总计</div>
-                </div>
-                <div class="import-stat success">
-                  <div class="num">{importResult().success}</div>
-                  <div class="label">成功(新增)</div>
-                </div>
-                <div class="import-stat conflict">
-                  <div class="num">{importResult().conflict_count}</div>
-                  <div class="label">冲突</div>
-                </div>
-                <div class="import-stat failed">
-                  <div class="num">{importResult().failed}</div>
-                  <div class="label">失败</div>
-                </div>
+        <div style="padding: 20px;">
+          <Show when={activeTab() === 'import'}>
+            <div>
+              <div style="marginBottom: 16px; display: flex; justifyContent: space-between; alignItems: center;">
+                <p style="color: #666; margin: 0;">请填写要导入的理疗服务单数据</p>
+                <button class="btn btn-default" onClick={addImportRow}>+ 添加一行</button>
               </div>
-              <div style={{ textAlign: 'right' }}>
-                <button class="btn btn-default" onClick={() => setActiveTab('history')}>
-                  查看导入记录 →
+
+              <div class="table-container">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>患者姓名</th>
+                      <th>性别</th>
+                      <th>年龄</th>
+                      <th>诊断</th>
+                      <th>理疗项目</th>
+                      <th>排班日期</th>
+                      <th>排班时间</th>
+                      <th>备注</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={importForm()}>
+                      {(row, idx) => (
+                        <tr>
+                          <td>
+                            <input class="form-input" style="width: 100px;" value={row.patient_name} onInput={(e) => updateImportRow(idx(), 'patient_name', e.target.value)} placeholder="必填" />
+                          </td>
+                          <td>
+                            <select class="form-input" style="width: 70px;" value={row.patient_gender} onChange={(e) => updateImportRow(idx(), 'patient_gender', e.target.value)}>
+                              <option value="男">男</option>
+                              <option value="女">女</option>
+                            </select>
+                          </td>
+                          <td>
+                            <input class="form-input" type="number" style="width: 70px;" value={row.patient_age} onInput={(e) => updateImportRow(idx(), 'patient_age', e.target.value)} />
+                          </td>
+                          <td>
+                            <input class="form-input" style="width: 140px;" value={row.diagnosis} onInput={(e) => updateImportRow(idx(), 'diagnosis', e.target.value)} placeholder="诊断" />
+                          </td>
+                          <td>
+                            <input class="form-input" style="width: 160px;" value={row.therapy_items} onInput={(e) => updateImportRow(idx(), 'therapy_items', e.target.value)} placeholder="必填" />
+                          </td>
+                          <td>
+                            <input class="form-input" type="date" style="width: 140px;" value={row.schedule_date} onInput={(e) => updateImportRow(idx(), 'schedule_date', e.target.value)} />
+                          </td>
+                          <td>
+                            <input class="form-input" type="time" style="width: 120px;" value={row.schedule_time} onInput={(e) => updateImportRow(idx(), 'schedule_time', e.target.value)} />
+                          </td>
+                          <td>
+                            <input class="form-input" style="width: 120px;" value={row.remark || ''} onInput={(e) => updateImportRow(idx(), 'remark', e.target.value)} placeholder="可选" />
+                          </td>
+                          <td>
+                            <button
+                              class="btn-link"
+                              disabled={importForm().length <= 1}
+                              onClick={() => removeImportRow(idx())}
+                            >
+                              删除
+                            </button>
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+
+              <div style="marginTop: 16px; textAlign: right;">
+                <button class="btn btn-primary" disabled={loading()} onClick={handleImport}>
+                  {loading() ? '导入中...' : '开始导入'}
                 </button>
               </div>
             </div>
           </Show>
-        </Show>
 
-        <Show when={activeTab() === 'history'}>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>批次号</th>
-                <th>总计</th>
-                <th>成功</th>
-                <th>失败</th>
-                <th>冲突</th>
-                <th>覆盖</th>
-                <th>操作人</th>
-                <th>状态</th>
-                <th>导入时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {batches().map(batch => (
-                <tr>
-                  <td style={{ fontSize: '12px', color: '#666' }}>{batch.batch_no}</td>
-                  <td>{batch.total_count}</td>
-                  <td style={{ color: '#52c41a' }}>{batch.success_count}</td>
-                  <td style={{ color: '#ff4d4f' }}>{batch.failed_count}</td>
-                  <td style={{ color: '#faad14' }}>{batch.conflict_count}</td>
-                  <td>{batch.overwrite_count}</td>
-                  <td>{batch.operator_name}</td>
-                  <td>
-                    <span
-                      class="status-tag"
-                      style={{ background: batch.status === 'completed' ? '#52c41a' : '#faad14' }}
-                    >
-                      {batch.status === 'completed' ? '完成' : '处理中'}
-                    </span>
-                  </td>
-                  <td style={{ fontSize: '12px' }}>
-                    {new Date(batch.created_at).toLocaleString('zh-CN')}
-                  </td>
-                  <td>
-                    <span class="link" onClick={() => loadBatchDetail(batch)}>查看详情</span>
-                  </td>
-                </tr>
-              ))}
-              {batches().length === 0 && (
-                <tr>
-                  <td colspan="10" style={{ textAlign: 'center', color: '#999', padding: '40px' }}>
-                    暂无导入记录
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </Show>
+          <Show when={activeTab() === 'history'}>
+            <div>
+              <Show when={loading()}>
+                <p>加载中...</p>
+              </Show>
+              <Show when={!loading() && batches().length === 0}>
+                <p style="color: #999; textAlign: center; padding: 40px;">暂无导入批次</p>
+              </Show>
+              <Show when={!loading() && batches().length > 0}>
+                <div class="table-container">
+                  <table class="table">
+                    <thead>
+                      <tr>
+                        <th>批次号</th>
+                        <th>总数</th>
+                        <th>成功</th>
+                        <th>失败</th>
+                        <th>冲突</th>
+                        <th>覆盖</th>
+                        <th>新增</th>
+                        <th>操作人</th>
+                        <th>状态</th>
+                        <th>时间</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <For each={batches()}>
+                        {(batch) => (
+                          <tr>
+                            <td style="font-family: monospace;">{batch.batch_no}</td>
+                            <td>{batch.total_count}</td>
+                            <td style="color: #52c41a;">{batch.success_count}</td>
+                            <td style="color: #f5222d;">{batch.failed_count}</td>
+                            <td style="color: #faad14;">{batch.conflict_count}</td>
+                            <td>{batch.overwrite_count}</td>
+                            <td>{batch.new_count}</td>
+                            <td>{batch.operator_name}</td>
+                            <td>{batch.status === 'completed' ? '已完成' : batch.status}</td>
+                            <td>{batch.created_at?.slice(0, 19).replace('T', ' ')}</td>
+                            <td>
+                              <button class="btn-link" onClick={() => loadBatchRecords(batch.id)}>查看记录</button>
+                            </td>
+                          </tr>
+                        )}
+                      </For>
+                    </tbody>
+                  </table>
+                </div>
 
-        <Show when={activeTab() === 'correction'}>
-          <h3 style={{ fontSize: '15px', marginBottom: '12px' }}>🔧 补正处理</h3>
-          <p style={{ color: '#666', marginBottom: '16px', fontSize: '13px' }}>
-            处理导入失败和冲突的记录，支持重试和覆盖操作
-          </p>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-            {batches().filter(b => b.failed_count > 0 || b.conflict_count > 0).length > 0 ? (
-              batches()
-                .filter(b => b.failed_count > 0 || b.conflict_count > 0)
-                .map(batch => (
-                  <div
-                    style={{
-                      padding: '16px',
-                      border: '1px solid #e8e8e8',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => loadBatchDetail(batch)}
-                  >
-                    <div style={{ fontWeight: '500', marginBottom: '8px' }}>
-                      {batch.batch_no}
-                    </div>
-                    <div style={{ fontSize: '13px', color: '#666', marginBottom: '8px' }}>
-                      失败：{batch.failed_count} 条，冲突：{batch.conflict_count} 条
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#999' }}>
-                      {new Date(batch.created_at).toLocaleString('zh-CN')}
+                <Show when={selectedBatchId() && batchRecords().length > 0}>
+                  <div style="marginTop: 24px;">
+                    <h3 style="fontSize: 16px; marginBottom: 12px;">批次 {batches().find(b => b.id === selectedBatchId())?.batch_no} 导入明细</h3>
+                    <div class="table-container">
+                      <table class="table">
+                        <thead>
+                          <tr>
+                            <th>行号</th>
+                            <th>临时单号</th>
+                            <th>状态</th>
+                            <th>错误信息</th>
+                            <th>重试次数</th>
+                            <th>原始数据</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={batchRecords()}>
+                            {(rec) => {
+                              const raw = parseRawData(rec.raw_data);
+                              return (
+                                <tr>
+                                  <td>{rec.row_index}</td>
+                                  <td style="fontFamily: monospace; fontSize: 12px;">{rec.order_no}</td>
+                                  <td>
+                                    <span style={{
+                                      color: IMPORT_STATUS_MAP[rec.status]?.color || '#333',
+                                      fontWeight: 500,
+                                    }}>
+                                      {IMPORT_STATUS_MAP[rec.status]?.label || rec.status}
+                                    </span>
+                                  </td>
+                                  <td style="color: #f5222d; fontSize: 12px;">{rec.error_message || '-'}</td>
+                                  <td>{rec.retry_count}</td>
+                                  <td style="fontSize: 12px; color: #666;">
+                                    {raw ? `${raw.patient_name} / ${raw.schedule_date} ${raw.schedule_time}` : '-'}
+                                  </td>
+                                </tr>
+                              );
+                            }}
+                          </For>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
-                ))
-            ) : (
-              <div style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#999', padding: '40px' }}>
-                暂无需要补正的记录
-              </div>
-            )}
-          </div>
-        </Show>
-      </div>
+                </Show>
+              </Show>
+            </div>
+          </Show>
 
-      <Show when={showBatchDetail() && selectedBatch()}>
-        <div class="modal-overlay" onClick={() => setShowBatchDetail(false)}>
-          <div class="modal" style={{ width: '800px' }} onClick={(e) => e.stopPropagation()}>
-            <div class="modal-header">
-              <span class="modal-title">导入批次详情 - {selectedBatch().batch_no}</span>
-              <span class="modal-close" onClick={() => setShowBatchDetail(false)}>×</span>
+          <Show when={activeTab() === 'fix'}>
+            <div>
+              <div style="marginBottom: 16px;">
+                <p style="color: #666; margin: 0;">选择批次查看需要补正的失败和冲突记录</p>
+              </div>
+
+              <Show when={loading()}>
+                <p>加载中...</p>
+              </Show>
+
+              <Show when={!loading() && batches().length === 0}>
+                <p style="color: #999; textAlign: center; padding: 40px;">暂无导入数据</p>
+              </Show>
+
+              <Show when={!loading() && batches().length > 0}>
+                <div style="marginBottom: 12px;">
+                  <label style="marginRight: 8px;">选择批次：</label>
+                  <select
+                    class="form-input"
+                    style="width: 260px;"
+                    value={selectedBatchId() || ''}
+                    onChange={(e) => e.target.value && loadBatchRecords(e.target.value)}
+                  >
+                    <option value="">-- 请选择 --</option>
+                    <For each={batches()}>
+                      {(batch) => (
+                        <option value={batch.id}>
+                          {batch.batch_no} (失败{batch.failed_count}/冲突{batch.conflict_count})
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                </div>
+
+                <Show when={selectedBatchId()}>
+                  {(() => {
+                    const fixRecords = batchRecords().filter(r => r.status === 'failed' || r.status === 'conflict');
+                    return (
+                      <div>
+                        <Show when={fixRecords.length === 0}>
+                          <p style="color: #52c41a; padding: 20px;">该批次没有需要补正的记录</p>
+                        </Show>
+                        <Show when={fixRecords.length > 0}>
+                          <div class="table-container">
+                            <table class="table">
+                              <thead>
+                                <tr>
+                                  <th>行号</th>
+                                  <th>患者</th>
+                                  <th>状态</th>
+                                  <th>错误/冲突信息</th>
+                                  <th>重试次数</th>
+                                  <th>原始数据</th>
+                                  <th>操作</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <For each={fixRecords}>
+                                  {(rec) => {
+                                    const raw = parseRawData(rec.raw_data);
+                                    return (
+                                      <tr>
+                                        <td>{rec.row_index}</td>
+                                        <td>{raw?.patient_name || rec.order_no}</td>
+                                        <td>
+                                          <span style={{
+                                            color: IMPORT_STATUS_MAP[rec.status]?.color || '#333',
+                                            fontWeight: 500,
+                                          }}>
+                                            {IMPORT_STATUS_MAP[rec.status]?.label || rec.status}
+                                          </span>
+                                        </td>
+                                        <td style="color: #f5222d; fontSize: 12px;">{rec.error_message || '-'}</td>
+                                        <td>{rec.retry_count}</td>
+                                        <td style="fontSize: 12px; color: #666;">
+                                          {raw ? (
+                                            <div>
+                                              <div>{raw.patient_name} ({raw.patient_gender} {raw.patient_age}岁)</div>
+                                              <div>诊断：{raw.diagnosis}</div>
+                                              <div>项目：{raw.therapy_items}</div>
+                                              <div>排班：{raw.schedule_date} {raw.schedule_time}</div>
+                                            </div>
+                                          ) : '无原始数据'}
+                                        </td>
+                                        <td>
+                                          <div style="display: flex; gap: 8px;">
+                                            <Show when={rec.status === 'failed'}>
+                                              <button
+                                                class="btn btn-primary btn-sm"
+                                                disabled={actioningId() === rec.id}
+                                                onClick={() => handleRetry(rec.id, false)}
+                                              >
+                                                {actioningId() === rec.id ? '处理中...' : '重试'}
+                                              </button>
+                                            </Show>
+                                            <Show when={rec.status === 'conflict'}>
+                                              <button
+                                                class="btn btn-primary btn-sm"
+                                                disabled={actioningId() === rec.id}
+                                                onClick={() => handleRetry(rec.id, true)}
+                                              >
+                                                {actioningId() === rec.id ? '处理中...' : '覆盖导入'}
+                                              </button>
+                                            </Show>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    );
+                                  }}
+                                </For>
+                              </tbody>
+                            </table>
+                          </div>
+                        </Show>
+                      </div>
+                    );
+                  })()}
+                </Show>
+              </Show>
             </div>
-            <div class="modal-body">
-              <table class="table">
-                <thead>
-                  <tr>
-                    <th>行号</th>
-                    <th>服务单号</th>
-                    <th>状态</th>
-                    <th>重试次数</th>
-                    <th>错误信息</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {batchRecords().map(record => (
-                    <tr>
-                      <td>{record.row_index}</td>
-                      <td style={{ fontSize: '12px', color: '#666' }}>{record.order_no}</td>
-                      <td>
-                        <span
-                          class="status-tag"
-                          style={{ background: statusColors[record.status] || '#999' }}
-                        >
-                          {statusLabels[record.status] || record.status}
-                        </span>
-                      </td>
-                      <td>{record.retry_count}</td>
-                      <td style={{ fontSize: '12px', color: '#ff4d4f' }}>
-                        {record.error_message || '-'}
-                      </td>
-                      <td>
-                        {record.status === 'failed' && (
-                          <button
-                            class="btn btn-primary btn-sm"
-                            onClick={() => handleRetry(record)}
-                          >
-                            重试
-                          </button>
-                        )}
-                        {record.status === 'conflict' && (
-                          <button
-                            class="btn btn-success btn-sm"
-                            onClick={() => handleRetry(record, true)}
-                          >
-                            覆盖导入
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div class="modal-footer">
-              <button class="btn btn-default" onClick={() => setShowBatchDetail(false)}>关闭</button>
-            </div>
-          </div>
+          </Show>
         </div>
-      </Show>
+      </div>
     </div>
   );
-}
-
-function useState(initial) {
-  const [s, setS] = createSignal(initial);
-  return [s, setS];
 }
