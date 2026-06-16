@@ -2,14 +2,20 @@
 //!
 //! 包含以下演示数据：
 //! - 4 个用户（登记员/审核主管/复核负责人/药房管理员）
-//! - 13 条理疗服务单（覆盖全部状态流转）
-//! - 8 条接诊记录（含接诊助理、坐诊医师、完整四诊信息）
+//! - 14 条理疗服务单（10 条自建 + 4 条导入创建，覆盖全部状态流转）
+//! - 7 条接诊记录（含接诊助理、坐诊医师、完整四诊信息）
 //! - 完整审计轨迹（每条服务单的 create/transfer/visit/archive 全流程）
 //! - 2 个导入批次（8 条导入记录，含成功/失败/冲突/覆盖场景）
 //! - 3 条通知数据
 //!
 //! 状态流转：pending_assignment → transferred → visited → archived
 //! 其中 archived 仅在详情和审计中显示，不在列表标签中展示
+//!
+//! 状态分布：
+//! - pending_assignment: 7 条（登记员可见）
+//! - transferred: 3 条（审核主管可见）
+//! - visited: 2 条（复核负责人、药房管理员可见）
+//! - archived: 2 条（药房管理员可见）
 
 use anyhow::Result;
 use sqlx::SqlitePool;
@@ -87,11 +93,11 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
         ("王大明", "男", 45, "腰椎间盘突出", "针灸、推拿、拔罐", "2024-06-18", "09:00", "pending_assignment", None),
         ("李秀英", "女", 58, "颈椎病", "颈椎牵引、中频理疗", "2024-06-18", "10:30", "transferred", Some(supervisor_id.clone())),
         ("张建国", "男", 62, "肩周炎", "针灸、电疗、热敷", "2024-06-19", "14:00", "pending_assignment", None),
-        ("陈玉兰", "女", 50, "膝关节骨性关节炎", "艾灸、推拿、穴位注射", "2024-06-19", "15:30", "visited", Some(supervisor_id.clone())),
+        ("陈玉兰", "女", 50, "膝关节骨性关节炎", "艾灸、推拿、穴位注射", "2024-06-19", "15:30", "visited", Some(reviewer_id.clone())),
         ("刘志强", "男", 38, "腰肌劳损", "推拿、拔罐、红外线", "2024-06-20", "08:30", "transferred", Some(supervisor_id.clone())),
         ("赵美华", "女", 55, "偏头痛", "针灸、头部按摩", "2024-06-20", "11:00", "pending_assignment", None),
-        ("孙德厚", "男", 70, "中风后遗症", "康复训练、针灸、推拿", "2024-06-21", "09:30", "pending_assignment", None),
-        ("周小芳", "女", 32, "痛经", "艾灸、暖宫理疗", "2024-06-21", "16:00", "visited", Some(supervisor_id.clone())),
+        ("孙德厚", "男", 70, "中风后遗症", "康复训练、针灸、推拿", "2024-06-21", "09:30", "transferred", Some(supervisor_id.clone())),
+        ("周小芳", "女", 32, "痛经", "艾灸、暖宫理疗", "2024-06-21", "16:00", "visited", Some(reviewer_id.clone())),
         ("钱海洋", "男", 28, "颈椎病", "颈椎牵引、针灸", "2024-06-22", "09:00", "archived", Some(reviewer_id.clone())),
         ("吴丽娟", "女", 42, "腰椎间盘突出", "推拿、拔罐、针灸", "2024-06-22", "10:00", "archived", Some(reviewer_id.clone())),
     ];
@@ -111,7 +117,7 @@ pub async fn seed_database(pool: &SqlitePool) -> Result<()> {
             None
         };
 
-        let rev_final = if *status == "archived" { rev_id.clone() } else { None };
+        let rev_final = if *status == "archived" || *status == "visited" { rev_id.clone() } else { None };
 
         sqlx::query(
             r#"

@@ -74,24 +74,26 @@ impl OrderService {
         let role = user_role.parse::<UserRole>().unwrap_or(UserRole::Registrar);
         let allowed_statuses = role.allowed_statuses();
 
-        let effective_status = if let Some(ref req_status) = query.status {
+        let (effective_status, requested_invalid_status) = if let Some(ref req_status) = query.status {
             if let Ok(req_order_status) = req_status.parse::<OrderStatus>() {
                 if allowed_statuses.contains(&req_order_status) {
-                    Some(req_order_status)
+                    (Some(req_order_status), false)
                 } else {
-                    allowed_statuses.first().copied()
+                    (None, true)
                 }
             } else {
-                allowed_statuses.first().copied()
+                (None, true)
             }
         } else {
-            allowed_statuses.first().copied()
+            (allowed_statuses.first().copied(), false)
         };
 
         let mut where_clauses: Vec<String> = vec![];
         let mut params: Vec<String> = vec![];
 
-        if let Some(status) = effective_status {
+        if requested_invalid_status {
+            where_clauses.push("1 = 0".to_string());
+        } else if let Some(status) = effective_status {
             where_clauses.push("status = ?".to_string());
             params.push(status.as_str().to_string());
         } else if !allowed_statuses.is_empty() {
@@ -679,27 +681,45 @@ impl OrderService {
     }
 
     pub async fn get_statistics(pool: &SqlitePool, user_role: &str, user_id: &str) -> AppResult<StatisticsResponse> {
-        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM therapy_service_orders")
-            .fetch_one(pool)
-            .await?;
+        let role = user_role.parse::<UserRole>().unwrap_or(UserRole::Registrar);
+        let allowed_statuses = role.allowed_statuses();
+        let status_strs: Vec<&str> = allowed_statuses.iter().map(|s| s.as_str()).collect();
 
-        let pending_assignment: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'pending_assignment'"
-        )
-        .fetch_one(pool)
-        .await?;
+        let total: i64 = if !status_strs.is_empty() {
+            let placeholders: Vec<&str> = status_strs.iter().map(|_| "?").collect();
+            let sql = format!("SELECT COUNT(*) FROM therapy_service_orders WHERE status IN ({})", placeholders.join(", "));
+            let mut q = sqlx::query_scalar(&sql);
+            for s in &status_strs {
+                q = q.bind(*s);
+            }
+            q.fetch_one(pool).await?
+        } else {
+            0
+        };
 
-        let transferred: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'transferred'"
-        )
-        .fetch_one(pool)
-        .await?;
+        let pending_assignment: i64 = if status_strs.contains(&"pending_assignment") {
+            sqlx::query_scalar("SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'pending_assignment'")
+                .fetch_one(pool)
+                .await?
+        } else {
+            0
+        };
 
-        let visited: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'visited'"
-        )
-        .fetch_one(pool)
-        .await?;
+        let transferred: i64 = if status_strs.contains(&"transferred") {
+            sqlx::query_scalar("SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'transferred'")
+                .fetch_one(pool)
+                .await?
+        } else {
+            0
+        };
+
+        let visited: i64 = if status_strs.contains(&"visited") {
+            sqlx::query_scalar("SELECT COUNT(*) FROM therapy_service_orders WHERE status = 'visited'")
+                .fetch_one(pool)
+                .await?
+        } else {
+            0
+        };
 
         let today = Utc::now().format("%Y-%m-%d").to_string();
         let today_orders: i64 = sqlx::query_scalar(

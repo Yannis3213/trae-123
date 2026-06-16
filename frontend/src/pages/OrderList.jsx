@@ -2,10 +2,10 @@ import { createSignal, createEffect, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { api, statusMap, roleMap } from '../api';
 
-const TABS = [
-  { key: 'pending_assignment', label: '待分派' },
-  { key: 'transferred', label: '已转办' },
-  { key: 'visited', label: '已回访' },
+const ALL_TABS = [
+  { key: 'pending_assignment', label: '待分派', roles: ['registrar'] },
+  { key: 'transferred', label: '已转办', roles: ['supervisor'] },
+  { key: 'visited', label: '已回访', roles: ['reviewer', 'pharmacy'] },
 ];
 
 export default function OrderList() {
@@ -21,9 +21,21 @@ export default function OrderList() {
 
   createEffect(() => {
     const u = localStorage.getItem('user');
-    if (u) setUser(JSON.parse(u));
+    if (u) {
+      const userData = JSON.parse(u);
+      setUser(userData);
+      const defaultTab = ALL_TABS.find(t => t.roles.includes(userData.role));
+      if (defaultTab) {
+        setActiveTab(defaultTab.key);
+      }
+    }
     loadOrders();
   });
+
+  const visibleTabs = () => {
+    if (!user()) return ALL_TABS;
+    return ALL_TABS.filter(t => t.roles.includes(user().role));
+  };
 
   const loadOrders = async () => {
     setLoading(true);
@@ -93,7 +105,7 @@ export default function OrderList() {
         </div>
 
         <div class="tabs">
-          {TABS.map(tab => (
+          {visibleTabs().map(tab => (
             <button
               class={`tab-item ${activeTab() === tab.key ? 'active' : ''}`}
               onClick={() => handleTabChange(tab.key)}
