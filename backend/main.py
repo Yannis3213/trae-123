@@ -442,9 +442,17 @@ async def get_report_attachments(
             message="报告单不存在",
             error_code="NOT_FOUND"
         )
-    
+
+    role_config = ROLE_PERMISSIONS.get(current_user.role, {})
+    if not role_config.get("can_view_all", False) and report.creator_id != current_user.id and report.current_handler_id != current_user.id:
+        return ApiResponse(
+            success=False,
+            message="【权限不足】您无权查看此报告单的附件",
+            error_code="PERMISSION_DENIED"
+        )
+
     attachments = db.query(Attachment).filter(Attachment.report_id == report_id).all()
-    
+
     return ApiResponse(
         success=True,
         message="获取成功",
@@ -466,26 +474,57 @@ async def add_attachment(
             message="报告单不存在",
             error_code="NOT_FOUND"
         )
-    
-    attachment = Attachment(
-        report_id=report_id,
-        file_name=request.file_name,
-        file_path=request.file_path,
-        file_type=request.file_type,
-        file_size=request.file_size,
-        uploaded_by=current_user.id,
-        description=request.description
-    )
-    
-    db.add(attachment)
-    db.commit()
-    db.refresh(attachment)
-    
-    return ApiResponse(
-        success=True,
-        message="附件上传成功",
-        data=AttachmentResponse.model_validate(attachment)
-    )
+
+    perm_ok, perm_msg = check_attachment_permission(current_user, report, "upload")
+    if not perm_ok:
+        return ApiResponse(
+            success=False,
+            message=f"【权限不足】{perm_msg}",
+            error_code="PERMISSION_DENIED"
+        )
+
+    try:
+        attachment = Attachment(
+            report_id=report_id,
+            file_name=request.file_name,
+            file_path=request.file_path,
+            file_type=request.file_type,
+            file_size=request.file_size,
+            uploaded_by=current_user.id,
+            description=request.description
+        )
+        db.add(attachment)
+        db.flush()
+
+        trace = ProcessTrace(
+            report_id=report_id,
+            operator_id=current_user.id,
+            action="上传附件",
+            from_status=report.status,
+            to_status=report.status,
+            stage=None,
+            remarks=f"上传附件: {request.file_name}",
+            fail_reason=None,
+            correction_content=None
+        )
+        db.add(trace)
+
+        report.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(attachment)
+
+        return ApiResponse(
+            success=True,
+            message="附件上传成功",
+            data=AttachmentResponse.model_validate(attachment)
+        )
+    except Exception as e:
+        db.rollback()
+        return ApiResponse(
+            success=False,
+            message=f"附件上传失败: {str(e)}",
+            error_code="UPLOAD_ERROR"
+        )
 
 
 @app.delete("/api/reports/{report_id}/attachments/{attachment_id}", response_model=ApiResponse)
@@ -524,33 +563,46 @@ async def delete_attachment(
         )
 
     file_full_path = os.path.join(UPLOAD_DIR, os.path.basename(attachment.file_path))
+    file_removed = False
     if os.path.exists(file_full_path):
         try:
             os.remove(file_full_path)
-        except:
-            pass
+            file_removed = True
+        except Exception as e:
+            return ApiResponse(
+                success=False,
+                message=f"文件删除失败: {str(e)}",
+                error_code="FILE_DELETE_ERROR"
+            )
 
-    trace = ProcessTrace(
-        report_id=report_id,
-        operator_id=current_user.id,
-        action="删除附件",
-        from_status=report.status,
-        to_status=report.status,
-        stage=None,
-        remarks=f"删除附件: {attachment.file_name}",
-        fail_reason=None,
-        correction_content=None
-    )
-    db.add(trace)
+    try:
+        trace = ProcessTrace(
+            report_id=report_id,
+            operator_id=current_user.id,
+            action="删除附件",
+            from_status=report.status,
+            to_status=report.status,
+            stage=None,
+            remarks=f"删除附件: {attachment.file_name}",
+            fail_reason=None,
+            correction_content=None
+        )
+        db.add(trace)
+        db.delete(attachment)
+        report.updated_at = datetime.utcnow()
+        db.commit()
 
-    db.delete(attachment)
-    report.updated_at = datetime.utcnow()
-    db.commit()
-
-    return ApiResponse(
-        success=True,
-        message="删除成功"
-    )
+        return ApiResponse(
+            success=True,
+            message="删除成功"
+        )
+    except Exception as e:
+        db.rollback()
+        return ApiResponse(
+            success=False,
+            message=f"删除失败: {str(e)}",
+            error_code="DELETE_ERROR"
+        )
 
 
 @app.get("/api/statistics/dashboard", response_model=ApiResponse)
@@ -577,34 +629,39 @@ async def upload_file(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    report = None
+    if report_id:
+        report = db.query(TestReport).filter(TestReport.id == report_id).first()
+        if not report:
+            return ApiResponse(
+                success=False,
+                message="报告单不存在",
+                error_code="NOT_FOUND"
+            )
+
+        perm_ok, perm_msg = check_attachment_permission(current_user, report, "upload")
+        if not perm_ok:
+            return ApiResponse(
+                success=False,
+                message=f"【权限不足】{perm_msg}",
+                error_code="PERMISSION_DENIED"
+            )
+
+    saved_file_path = None
+    saved_filename = None
+    file_saved = False
+
     try:
-        report = None
-        if report_id:
-            report = db.query(TestReport).filter(TestReport.id == report_id).first()
-            if not report:
-                return ApiResponse(
-                    success=False,
-                    message="报告单不存在",
-                    error_code="NOT_FOUND"
-                )
-
-            perm_ok, perm_msg = check_attachment_permission(current_user, report, "upload")
-            if not perm_ok:
-                return ApiResponse(
-                    success=False,
-                    message=f"【权限不足】{perm_msg}",
-                    error_code="PERMISSION_DENIED"
-                )
-
         file_extension = os.path.splitext(file.filename)[1] if file.filename else ""
         file_uuid = str(uuid.uuid4())
         saved_filename = f"{file_uuid}{file_extension}"
-        file_path = os.path.join(UPLOAD_DIR, saved_filename)
+        saved_file_path = os.path.join(UPLOAD_DIR, saved_filename)
 
-        with open(file_path, "wb") as buffer:
+        with open(saved_file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        file_size = os.path.getsize(file_path)
+        file_saved = True
+        file_size = os.path.getsize(saved_file_path)
 
         attachment = Attachment(
             report_id=report_id,
@@ -615,8 +672,8 @@ async def upload_file(
             uploaded_by=current_user.id,
             description=description
         )
-
         db.add(attachment)
+        db.flush()
 
         if report:
             trace = ProcessTrace(
@@ -643,6 +700,11 @@ async def upload_file(
         )
     except Exception as e:
         db.rollback()
+        if file_saved and saved_file_path and os.path.exists(saved_file_path):
+            try:
+                os.remove(saved_file_path)
+            except:
+                pass
         return ApiResponse(
             success=False,
             message=f"文件上传失败: {str(e)}",

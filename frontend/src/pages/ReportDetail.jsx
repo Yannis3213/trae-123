@@ -299,6 +299,36 @@ export default function ReportDetail() {
     data: {
       report_id: id
     },
+    customRequest: async ({ file, onSuccess, onError }) => {
+      try {
+        const formData = new FormData()
+        formData.append('file', file)
+        formData.append('report_id', id)
+        formData.append('description', file.name)
+
+        const response = await fetch('/api/upload', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${getToken()}`
+          },
+          body: formData
+        })
+
+        const result = await response.json()
+
+        if (result.success) {
+          onSuccess(result, file)
+        } else {
+          const errorCode = result.error_code || 'UNKNOWN'
+          const errorMessage = result.message || '上传失败'
+          const error = new Error(errorMessage)
+          error.error_code = errorCode
+          onError(error)
+        }
+      } catch (err) {
+        onError(err)
+      }
+    },
     onChange(info) {
       const { status } = info.file
       if (status === 'uploading') {
@@ -310,8 +340,16 @@ export default function ReportDetail() {
         loadReport()
         triggerRefresh()
       } else if (status === 'error') {
-        message.error(`${info.file.name} 上传失败`)
         setUploadLoading(false)
+        const err = info.file.error
+        const errorCode = err?.error_code
+        if (errorCode === 'PERMISSION_DENIED') {
+          message.error(`${info.file.name} 上传被拒绝：${err.message || '权限不足'}`)
+        } else if (errorCode === 'NOT_FOUND') {
+          message.error(`${info.file.name} 上传失败：${err.message || '报告单不存在'}`)
+        } else {
+          message.error(`${info.file.name} 上传错误：${err?.message || '未知错误，请重试'}`)
+        }
       }
     },
   }
@@ -326,6 +364,14 @@ export default function ReportDetail() {
       }
     } catch (error) {
       console.error('Delete attachment failed:', error)
+      const errorCode = error?.error_code
+      if (errorCode === 'PERMISSION_DENIED') {
+        message.error(`删除被拒绝：${error.message || '权限不足'}`)
+      } else if (errorCode === 'NOT_FOUND') {
+        message.error(`删除失败：${error.message || '附件或报告单不存在'}`)
+      } else {
+        message.error(`删除错误：${error?.message || '未知错误，请重试'}`)
+      }
     }
   }
 

@@ -231,6 +231,9 @@ def check_attachment_permission(
     current_stage = get_current_stage(report)
 
     if action == "upload":
+        if user.role in ["supervisor", "reviewer"]:
+            return True, ""
+
         if user.role == "sampler":
             if report.status == "待派发":
                 return True, ""
@@ -238,21 +241,24 @@ def check_attachment_permission(
 
         if user.role == "tester":
             if current_stage == "实验检测" or report.evidence_missing:
+                if report.current_handler_id and report.current_handler_id != user.id:
+                    return False, f"当前报告单处理人为他人，您无权上传附件"
                 return True, ""
             return False, "实验检测员只能在实验检测阶段上传附件"
 
         if user.role == "checker":
             if current_stage == "数据复核":
+                if report.current_handler_id and report.current_handler_id != user.id:
+                    return False, f"当前报告单处理人为他人，您无权上传附件"
                 return True, ""
             return False, "数据复核员只能在数据复核阶段上传附件"
 
         if user.role == "issuer":
             if current_stage == "报告出具":
+                if report.current_handler_id and report.current_handler_id != user.id:
+                    return False, f"当前报告单处理人为他人，您无权上传附件"
                 return True, ""
             return False, "报告出具员只能在报告出具阶段上传附件"
-
-        if user.role in ["supervisor", "reviewer"]:
-            return True, ""
 
         return False, "当前角色无附件上传权限"
 
