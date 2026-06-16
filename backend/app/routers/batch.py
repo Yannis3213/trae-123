@@ -134,12 +134,17 @@ async def batch_import(
         try:
             form_no = item.form_no or f"RAF{datetime.now().strftime('%Y%m%d')}{uuid.uuid4().hex[:4].upper()}"
 
+            registration_id = None
+            event_id = None
+            import_data = {}
+            online_data = {}
             has_discrepancy = 0
             discrepancy_fields = []
+            discrepancy_details = []
 
             if item.reader_card_no:
                 reg = database.query_one(
-                    """SELECT r.*, e.title as event_title, e.event_date
+                    """SELECT r.*, e.title as event_title, e.event_date as event_date_real
                        FROM registrations r
                        LEFT JOIN events e ON r.event_id = e.id
                        WHERE r.reader_card_no = ?
@@ -147,15 +152,54 @@ async def batch_import(
                     (item.reader_card_no,),
                 )
                 if reg:
-                    if item.reader_phone and reg.get("reader_phone") and item.reader_phone != reg["reader_phone"]:
-                        has_discrepancy = 1
-                        discrepancy_fields.append("reader_phone")
-                    if item.activity_date and reg.get("event_date") and item.activity_date != reg["event_date"]:
-                        has_discrepancy = 1
-                        discrepancy_fields.append("activity_date")
-                    if item.activity_title and reg.get("event_title") and item.activity_title != reg["event_title"]:
-                        has_discrepancy = 1
-                        discrepancy_fields.append("activity_title")
+                    registration_id = reg["id"]
+                    event_id = reg["event_id"]
+
+                    online_data = {
+                        "reader_name": reg["reader_name"],
+                        "reader_card_no": reg["reader_card_no"],
+                        "reader_phone": reg.get("reader_phone"),
+                        "activity_title": reg.get("event_title"),
+                        "activity_date": reg.get("event_date_real"),
+                    }
+
+                    import_data = {
+                        "reader_name": item.reader_name,
+                        "reader_card_no": item.reader_card_no,
+                        "reader_phone": item.reader_phone,
+                        "activity_title": item.activity_title,
+                        "activity_date": item.activity_date,
+                    }
+
+                    field_labels = {
+                        "reader_name": "读者姓名",
+                        "reader_card_no": "读者证号",
+                        "reader_phone": "联系电话",
+                        "activity_title": "活动名称",
+                        "activity_date": "活动日期",
+                    }
+
+                    field_sources = {
+                        "reader_name": "registrations",
+                        "reader_card_no": "registrations",
+                        "reader_phone": "registrations",
+                        "activity_title": "events",
+                        "activity_date": "events",
+                    }
+
+                    for field in ["reader_name", "reader_card_no", "reader_phone", "activity_title", "activity_date"]:
+                        import_val = import_data.get(field)
+                        online_val = online_data.get(field)
+                        if import_val and online_val and import_val != online_val:
+                            has_discrepancy = 1
+                            discrepancy_fields.append(field)
+                            discrepancy_details.append({
+                                "field_name": field,
+                                "field_label": field_labels[field],
+                                "online_value": online_val,
+                                "import_value": import_val,
+                                "data_source": field_sources[field],
+                            })
 
             deadline = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -165,12 +209,14 @@ async def batch_import(
 
             form_id = database.execute(
                 """INSERT INTO reader_activity_forms
-                   (form_no, reader_name, reader_card_no, reader_phone,
+                   (form_no, registration_id, event_id, reader_name, reader_card_no, reader_phone,
                     activity_title, activity_date, form_status, source, import_batch_id,
-                    has_discrepancy, discrepancy_fields, deadline, created_by, current_handler)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'import', ?, ?, ?, ?, ?, ?)""",
+                    has_discrepancy, discrepancy_fields, import_data, online_data, deadline, created_by, current_handler)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     form_no,
+                    registration_id,
+                    event_id,
                     item.reader_name,
                     item.reader_card_no,
                     item.reader_phone,
@@ -179,7 +225,9 @@ async def batch_import(
                     form_status,
                     batch_id,
                     has_discrepancy,
-                    json.dumps(discrepancy_fields, ensure_ascii=False) if discrepancy_fields else None,
+                    json.dumps(discrepancy_details, ensure_ascii=False) if discrepancy_details else None,
+                    json.dumps(import_data, ensure_ascii=False) if import_data else None,
+                    json.dumps(online_data, ensure_ascii=False) if online_data else None,
                     deadline,
                     current_user["id"],
                     current_user["id"],
@@ -193,10 +241,20 @@ async def batch_import(
             )
 
             if has_discrepancy:
+                discrepancy_desc = "; ".join([
+                    f"{d['field_label']}: 导入值='{d['import_value']}', 线上值='{d['online_value']}' (来源: {d['data_source']})"
+                    for d in discrepancy_details
+                ])
                 database.execute(
                     """INSERT INTO exception_reasons (form_id, reason_type, description, detail)
                        VALUES (?, 'status_conflict', '导入数据与线上记录存在差异', ?)""",
-                    (form_id, f"差异字段: {', '.join(discrepancy_fields)}"),
+                    (form_id, discrepancy_desc),
+                )
+                database.execute(
+                    """INSERT INTO audit_notes (form_id, note_type, content, operator_id, operator_name)
+                       VALUES (?, 'correction', ?, ?, ?)""",
+                    (form_id, f"系统检测到{len(discrepancy_details)}处数据差异，请核实补正: {discrepancy_desc}",
+                     current_user["id"], current_user["real_name"]),
                 )
 
             new_form = database.query_one(

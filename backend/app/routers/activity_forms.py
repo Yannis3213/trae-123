@@ -282,24 +282,38 @@ async def get_form_detail(
         except (json.JSONDecodeError, TypeError):
             fields = []
 
-        for field in fields:
-            online_val = None
-            import_val = None
+        if isinstance(fields, list) and len(fields) > 0 and isinstance(fields[0], dict):
+            for d in fields:
+                if registration_info and d.get("field_name") in registration_info:
+                    d["online_value"] = str(registration_info[d["field_name"]])
+                if event_info:
+                    if d.get("field_name") == "activity_title":
+                        d["online_value"] = event_info["title"]
+                    elif d.get("field_name") == "activity_date":
+                        d["online_value"] = event_info["event_date"]
 
-            if registration_info and field in registration_info:
-                online_val = str(registration_info[field])
-            elif field in form:
-                online_val = str(form[field])
+                discrepancies.append(DiscrepancyDetail(**d))
+        else:
+            for field in fields:
+                online_val = None
+                import_val = None
 
-            import_val = _get_import_value(form, field)
+                if registration_info and field in registration_info:
+                    online_val = str(registration_info[field])
+                elif field in form:
+                    online_val = str(form[field])
 
-            discrepancies.append(
-                DiscrepancyDetail(
-                    field_name=field,
-                    online_value=online_val,
-                    import_value=import_val,
+                import_val = _get_import_value(form, field)
+
+                discrepancies.append(
+                    DiscrepancyDetail(
+                        field_name=field,
+                        field_label=field,
+                        online_value=online_val,
+                        import_value=import_val,
+                        data_source="unknown",
+                    )
                 )
-            )
 
     form_resp = _form_to_response(form)
     return FormDetailResponse(
@@ -333,34 +347,82 @@ async def create_form(
 
     deadline = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S")
 
+    registration_id = form_data.registration_id
+    event_id = form_data.event_id
+    import_data = {}
+    online_data = {}
     has_discrepancy = 0
-    discrepancy_fields = None
+    discrepancy_details = []
 
-    if form_data.registration_id:
-        reg = database.query_one(
-            "SELECT * FROM registrations WHERE id = ?",
-            (form_data.registration_id,),
-        )
-        if reg:
-            diff_fields = []
-            if form_data.reader_phone and reg.get("reader_phone") and form_data.reader_phone != reg["reader_phone"]:
-                diff_fields.append("reader_phone")
-            if form_data.activity_date and reg.get("event_date") and form_data.activity_date != reg["event_date"]:
-                diff_fields.append("activity_date")
-            if diff_fields:
+    field_labels = {
+        "reader_name": "读者姓名",
+        "reader_card_no": "读者证号",
+        "reader_phone": "联系电话",
+        "activity_title": "活动名称",
+        "activity_date": "活动日期",
+    }
+
+    field_sources = {
+        "reader_name": "registrations",
+        "reader_card_no": "registrations",
+        "reader_phone": "registrations",
+        "activity_title": "events",
+        "activity_date": "events",
+    }
+
+    form_data_dict = form_data.model_dump()
+    import_data = {k: form_data_dict.get(k) for k in field_labels.keys()}
+
+    if registration_id or event_id:
+        online_data = {}
+        reg = None
+        evt = None
+
+        if registration_id:
+            reg = database.query_one(
+                "SELECT * FROM registrations WHERE id = ?",
+                (registration_id,),
+            )
+            if reg:
+                online_data["reader_name"] = reg["reader_name"]
+                online_data["reader_card_no"] = reg["reader_card_no"]
+                online_data["reader_phone"] = reg.get("reader_phone")
+                if not event_id:
+                    event_id = reg.get("event_id")
+
+        if event_id:
+            evt = database.query_one(
+                "SELECT * FROM events WHERE id = ?",
+                (event_id,),
+            )
+            if evt:
+                online_data["activity_title"] = evt["title"]
+                online_data["activity_date"] = evt["event_date"]
+
+        for field in field_labels.keys():
+            import_val = import_data.get(field)
+            online_val = online_data.get(field)
+            if import_val and online_val and str(import_val) != str(online_val):
                 has_discrepancy = 1
-                discrepancy_fields = json.dumps(diff_fields, ensure_ascii=False)
+                discrepancy_details.append({
+                    "field_name": field,
+                    "field_label": field_labels[field],
+                    "online_value": str(online_val),
+                    "import_value": str(import_val),
+                    "data_source": field_sources[field],
+                })
 
     form_id = database.execute(
         """INSERT INTO reader_activity_forms
            (form_no, registration_id, event_id, reader_name, reader_card_no, reader_phone,
             activity_title, activity_date, form_status, source, import_batch_id,
-            has_discrepancy, discrepancy_fields, deadline, created_by, current_handler, version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, 1)""",
+            has_discrepancy, discrepancy_fields, import_data, online_data,
+            deadline, created_by, current_handler, version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
         (
             form_no,
-            form_data.registration_id,
-            form_data.event_id,
+            registration_id,
+            event_id,
             form_data.reader_name,
             form_data.reader_card_no,
             form_data.reader_phone,
@@ -369,7 +431,9 @@ async def create_form(
             form_data.source or "online",
             form_data.import_batch_id,
             has_discrepancy,
-            discrepancy_fields,
+            json.dumps(discrepancy_details, ensure_ascii=False) if discrepancy_details else None,
+            json.dumps(import_data, ensure_ascii=False) if import_data else None,
+            json.dumps(online_data, ensure_ascii=False) if online_data else None,
             deadline,
             current_user["id"],
             current_user["id"],
@@ -387,11 +451,22 @@ async def create_form(
     )
 
     if has_discrepancy:
+        discrepancy_desc = "; ".join([
+            f"{d['field_label']}: 输入值='{d['import_value']}', 线上值='{d['online_value']}' (来源: {d['data_source']})"
+            for d in discrepancy_details
+        ])
         _record_exception(
             form_id=form_id,
             reason_type="status_conflict",
             description="发起时检测到数据差异",
-            detail=f"差异字段: {discrepancy_fields}",
+            detail=discrepancy_desc,
+        )
+        _record_audit_note(
+            form_id=form_id,
+            note_type="correction",
+            content=f"系统检测到{len(discrepancy_details)}处数据差异，请核实补正: {discrepancy_desc}",
+            operator_id=current_user["id"],
+            operator_name=current_user["real_name"],
         )
 
     new_form = database.query_one("SELECT * FROM reader_activity_forms WHERE id = ?", (form_id,))

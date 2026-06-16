@@ -1,4 +1,5 @@
 import uuid
+import json
 from datetime import datetime, timedelta
 
 from . import database
@@ -141,9 +142,23 @@ def seed_demo_data():
             "reader_card_no": "RD20240001",
             "reader_phone": "13800138001",
             "activity_title": "2024年春季读书分享会",
-            "activity_date": "2024-03-15",
+            "activity_date": "2024-03-15 14:00",
             "form_status": "pending_review",
             "source": "online",
+            "import_data": json.dumps({
+                "reader_name": "陈小明",
+                "reader_card_no": "RD20240001",
+                "reader_phone": "13800138001",
+                "activity_title": "2024年春季读书分享会",
+                "activity_date": "2024-03-15 14:00",
+            }, ensure_ascii=False),
+            "online_data": json.dumps({
+                "reader_name": "陈小明",
+                "reader_card_no": "RD20240001",
+                "reader_phone": "13800138001",
+                "activity_title": "2024年春季读书分享会",
+                "activity_date": "2024-03-15 14:00",
+            }, ensure_ascii=False),
             "created_by": user_ids[ROLE_REGISTRAR],
             "current_handler": user_ids[ROLE_SUPERVISOR],
             "deadline": (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"),
@@ -157,9 +172,23 @@ def seed_demo_data():
             "reader_card_no": "RD20240003",
             "reader_phone": "13800138003",
             "activity_title": "少儿绘本阅读工作坊",
-            "activity_date": "2024-03-20",
+            "activity_date": "2024-03-20 10:00",
             "form_status": "draft",
             "source": "online",
+            "import_data": json.dumps({
+                "reader_name": "王小朋",
+                "reader_card_no": "RD20240003",
+                "reader_phone": "13800138003",
+                "activity_title": "少儿绘本阅读工作坊",
+                "activity_date": "2024-03-20 10:00",
+            }, ensure_ascii=False),
+            "online_data": json.dumps({
+                "reader_name": "王小朋",
+                "reader_card_no": "RD20240003",
+                "reader_phone": "13800138003",
+                "activity_title": "少儿绘本阅读工作坊",
+                "activity_date": "2024-03-20 10:00",
+            }, ensure_ascii=False),
             "created_by": user_ids[ROLE_REGISTRAR],
             "current_handler": user_ids[ROLE_REGISTRAR],
             "deadline": (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"),
@@ -173,9 +202,23 @@ def seed_demo_data():
             "reader_card_no": "RD20240004",
             "reader_phone": "13800138004",
             "activity_title": "数字资源使用培训",
-            "activity_date": "2024-03-25",
+            "activity_date": "2024-03-25 15:00",
             "form_status": "archived",
             "source": "online",
+            "import_data": json.dumps({
+                "reader_name": "赵大海",
+                "reader_card_no": "RD20240004",
+                "reader_phone": "13800138004",
+                "activity_title": "数字资源使用培训",
+                "activity_date": "2024-03-25 15:00",
+            }, ensure_ascii=False),
+            "online_data": json.dumps({
+                "reader_name": "赵大海",
+                "reader_card_no": "RD20240004",
+                "reader_phone": "13800138004",
+                "activity_title": "数字资源使用培训",
+                "activity_date": "2024-03-25 15:00",
+            }, ensure_ascii=False),
             "created_by": user_ids[ROLE_REGISTRAR],
             "current_handler": None,
             "deadline": (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"),
@@ -183,17 +226,53 @@ def seed_demo_data():
         },
         {
             "form_no": f"RAF{datetime.now().strftime('%Y%m%d')}004",
-            "registration_id": None,
+            "registration_id": reg_ids[0],
             "event_id": event_ids[0],
             "reader_name": "钱慧敏",
-            "reader_card_no": "RD20240005",
-            "reader_phone": "13800138005",
-            "activity_title": "2024年春季读书分享会",
-            "activity_date": "2024-03-15",
+            "reader_card_no": "RD20240001",
+            "reader_phone": "13900139005",
+            "activity_title": "春季读书分享会",
+            "activity_date": "2024-03-16",
             "form_status": "correction_needed",
             "source": "import",
             "has_discrepancy": 1,
-            "discrepancy_fields": '["reader_phone","activity_date"]',
+            "discrepancy_fields": json.dumps([
+                {
+                    "field_name": "reader_phone",
+                    "field_label": "联系电话",
+                    "online_value": "13800138001",
+                    "import_value": "13900139005",
+                    "data_source": "registrations"
+                },
+                {
+                    "field_name": "activity_title",
+                    "field_label": "活动名称",
+                    "online_value": "2024年春季读书分享会",
+                    "import_value": "春季读书分享会",
+                    "data_source": "events"
+                },
+                {
+                    "field_name": "activity_date",
+                    "field_label": "活动日期",
+                    "online_value": "2024-03-15 14:00",
+                    "import_value": "2024-03-16",
+                    "data_source": "events"
+                }
+            ], ensure_ascii=False),
+            "import_data": json.dumps({
+                "reader_name": "钱慧敏",
+                "reader_card_no": "RD20240001",
+                "reader_phone": "13900139005",
+                "activity_title": "春季读书分享会",
+                "activity_date": "2024-03-16",
+            }, ensure_ascii=False),
+            "online_data": json.dumps({
+                "reader_name": "陈小明",
+                "reader_card_no": "RD20240001",
+                "reader_phone": "13800138001",
+                "activity_title": "2024年春季读书分享会",
+                "activity_date": "2024-03-15 14:00",
+            }, ensure_ascii=False),
             "import_batch_id": "BATCH20240301",
             "created_by": user_ids[ROLE_REGISTRAR],
             "current_handler": user_ids[ROLE_REGISTRAR],
@@ -208,9 +287,23 @@ def seed_demo_data():
             "reader_card_no": "RD20240006",
             "reader_phone": "13800138006",
             "activity_title": "2024年春季读书分享会",
-            "activity_date": "2024-03-15",
+            "activity_date": "2024-03-15 14:00",
             "form_status": "reviewing",
             "source": "import",
+            "import_data": json.dumps({
+                "reader_name": "孙志强",
+                "reader_card_no": "RD20240006",
+                "reader_phone": "13800138006",
+                "activity_title": "2024年春季读书分享会",
+                "activity_date": "2024-03-15 14:00",
+            }, ensure_ascii=False),
+            "online_data": json.dumps({
+                "reader_name": "孙志强",
+                "reader_card_no": "RD20240006",
+                "reader_phone": "13800138006",
+                "activity_title": "2024年春季读书分享会",
+                "activity_date": "2024-03-15 14:00",
+            }, ensure_ascii=False),
             "import_batch_id": "BATCH20240301",
             "created_by": user_ids[ROLE_REGISTRAR],
             "current_handler": user_ids[ROLE_REVIEWER],
@@ -225,8 +318,9 @@ def seed_demo_data():
             """INSERT INTO reader_activity_forms
                (form_no, registration_id, event_id, reader_name, reader_card_no, reader_phone,
                 activity_title, activity_date, form_status, source, import_batch_id,
-                has_discrepancy, discrepancy_fields, deadline, created_by, current_handler, version)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                has_discrepancy, discrepancy_fields, import_data, online_data,
+                deadline, created_by, current_handler, version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 fd["form_no"],
                 fd["registration_id"],
@@ -241,6 +335,8 @@ def seed_demo_data():
                 fd.get("import_batch_id"),
                 fd.get("has_discrepancy", 0),
                 fd.get("discrepancy_fields"),
+                fd.get("import_data"),
+                fd.get("online_data"),
                 fd["deadline"],
                 fd["created_by"],
                 fd["current_handler"],
@@ -301,13 +397,18 @@ def seed_demo_data():
     database.execute(
         """INSERT INTO audit_notes (form_id, note_type, content, operator_id, operator_name)
            VALUES (?, ?, ?, ?, ?)""",
-        (form_ids[3], "correction", "读者手机号与导入记录不一致，需补正", user_ids[ROLE_REGISTRAR], "张登记"),
+        (form_ids[3], "correction", "系统检测到3处数据差异，请核实补正: 联系电话: 导入值='13900139005', 线上值='13800138001' (来源: registrations); 活动名称: 导入值='春季读书分享会', 线上值='2024年春季读书分享会' (来源: events); 活动日期: 导入值='2024-03-16', 线上值='2024-03-15 14:00' (来源: events)", user_ids[ROLE_REGISTRAR], "张登记"),
+    )
+    database.execute(
+        """INSERT INTO audit_notes (form_id, note_type, content, operator_id, operator_name)
+           VALUES (?, ?, ?, ?, ?)""",
+        (form_ids[3], "review", "该证号 RD20240001 在系统中已存在报名记录，读者姓名为陈小明，请确认是否为同一人", user_ids[ROLE_SUPERVISOR], "李主管"),
     )
 
     database.execute(
         """INSERT INTO exception_reasons (form_id, reason_type, description, detail, resolved)
            VALUES (?, ?, ?, ?, ?)""",
-        (form_ids[3], "missing_evidence", "缺少读者签到场次证明", "导入记录中未包含签到凭证，需补充", 0),
+        (form_ids[3], "status_conflict", "导入数据与线上记录存在差异", "联系电话: 导入值='13900139005', 线上值='13800138001' (来源: registrations); 活动名称: 导入值='春季读书分享会', 线上值='2024年春季读书分享会' (来源: events); 活动日期: 导入值='2024-03-16', 线上值='2024-03-15 14:00' (来源: events)", 0),
     )
 
     database.execute(
@@ -336,7 +437,14 @@ def seed_demo_data():
     print("  1. 草稿状态 - 登记中 (王小朋 绘本阅读工作坊)")
     print("  2. 待审核 - 登记完成待主管审核 (陈小明 春季读书分享会)")
     print("  3. 已归档 - 完整流程走完 (赵大海 数字资源培训)")
-    print("  4. 待补正 - 批量导入有差异 (钱慧敏 春季读书分享会-导入)")
+    print("  4. 待补正 - 批量导入有差异 (钱慧敏 春季读书分享会-导入, 3处差异: 电话/活动名/日期)")
+    print("\n差异演示说明:")
+    print("  - 钱慧敏的活动单关联了 RD20240001 证号")
+    print("  - 线上报名记录显示该证号属于陈小明")
+    print("  - 导入数据与线上记录存在3处差异:")
+    print("    * 联系电话: 13900139005 vs 13800138001 (来源: registrations)")
+    print("    * 活动名称: 春季读书分享会 vs 2024年春季读书分享会 (来源: events)")
+    print("    * 活动日期: 2024-03-16 vs 2024-03-15 14:00 (来源: events)")
 
 
 if __name__ == "__main__":

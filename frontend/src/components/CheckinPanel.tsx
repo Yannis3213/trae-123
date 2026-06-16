@@ -1,6 +1,6 @@
 import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import { apiRequest, createCheckin, getRegistrations } from '../utils/api';
-import type { User, ActivityForm } from '../types';
+import type { User, ActivityFormWithDiscrepancies } from '../types';
 import { STATUS_LABELS, STATUS_COLORS } from '../types';
 
 interface CheckinRecord {
@@ -15,7 +15,7 @@ interface CheckinRecord {
   event_title: string;
   reg_id: number;
   reg_status: string;
-  activity_form?: ActivityForm;
+  activity_form?: ActivityFormWithDiscrepancies;
 }
 
 interface Props {
@@ -153,18 +153,29 @@ const CheckinPanel = forwardRef<CheckinPanelRef, Props>(({ user, onCheckinComple
                   <td>
                     {checkin.activity_form ? (
                       <div>
-                        <span
-                          className="status-badge"
-                          style={{ backgroundColor: STATUS_COLORS[checkin.activity_form.form_status] || '#6b7280' }}
-                        >
-                          {STATUS_LABELS[checkin.activity_form.form_status] || checkin.activity_form.form_status}
-                        </span>
-                        {checkin.activity_form.has_discrepancy && (
-                          <span className="tag tag-danger" style={{ marginLeft: '4px' }}>有差异</span>
-                        )}
-                        <div style={{ fontSize: '11px', color: '#9ca3af', marginTop: '2px', fontFamily: 'monospace' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                          <span
+                            className="status-badge"
+                            style={{ backgroundColor: STATUS_COLORS[checkin.activity_form.form_status] || '#6b7280' }}
+                          >
+                            {STATUS_LABELS[checkin.activity_form.form_status] || checkin.activity_form.form_status}
+                          </span>
+                          {checkin.activity_form.has_discrepancy && (
+                            <span className="tag tag-danger">有差异</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#9ca3af', marginTop: '4px', fontFamily: 'monospace' }}>
                           {checkin.activity_form.form_no}
                         </div>
+                        {checkin.activity_form.discrepancies && checkin.activity_form.discrepancies.length > 0 && (
+                          <div style={{ marginTop: '6px', padding: '6px 8px', background: '#fef2f2', borderRadius: '4px', fontSize: '11px' }}>
+                            {checkin.activity_form.discrepancies.map((d, idx) => (
+                              <div key={idx} style={{ color: '#dc2626', lineHeight: '1.5' }}>
+                                • {d.field_label || d.field_name}: <span style={{ color: '#059669' }}>线上={d.online_value}</span> vs <span style={{ color: '#dc2626' }}>导入={d.import_value}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <span className="tag tag-warning">待生成</span>

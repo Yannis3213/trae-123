@@ -106,8 +106,14 @@ export interface ExceptionReason {
 
 export interface DiscrepancyDetail {
   field_name: string;
+  field_label: string;
   online_value?: string;
   import_value?: string;
+  data_source?: string;
+}
+
+export interface ActivityFormWithDiscrepancies extends ActivityForm {
+  discrepancies?: DiscrepancyDetail[];
 }
 
 export interface FormDetail extends ActivityForm {

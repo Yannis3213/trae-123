@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from typing import List, Optional
 from datetime import datetime, timedelta
 import uuid
+import json
 
 from .. import database
 from ..auth import (
@@ -37,14 +38,18 @@ async def list_registrations(
     if include_form:
         for reg in registrations:
             form = database.query_one(
-                "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at FROM reader_activity_forms WHERE registration_id = ?",
+                "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at, discrepancy_fields FROM reader_activity_forms WHERE registration_id = ?",
                 (reg["id"],),
             )
             if form:
-                reg["activity_form"] = {
-                    **dict(form),
-                    "has_discrepancy": bool(form["has_discrepancy"]),
-                }
+                form_dict = dict(form)
+                form_dict["has_discrepancy"] = bool(form_dict["has_discrepancy"])
+                if form_dict.get("discrepancy_fields"):
+                    try:
+                        form_dict["discrepancies"] = json.loads(form_dict["discrepancy_fields"])
+                    except (json.JSONDecodeError, TypeError):
+                        form_dict["discrepancies"] = []
+                reg["activity_form"] = form_dict
             else:
                 reg["activity_form"] = None
 
@@ -66,14 +71,18 @@ async def get_registration(
 
     if include_form:
         form = database.query_one(
-            "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at FROM reader_activity_forms WHERE registration_id = ?",
+            "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at, discrepancy_fields FROM reader_activity_forms WHERE registration_id = ?",
             (reg_id,),
         )
         if form:
-            reg["activity_form"] = {
-                **dict(form),
-                "has_discrepancy": bool(form["has_discrepancy"]),
-            }
+            form_dict = dict(form)
+            form_dict["has_discrepancy"] = bool(form_dict["has_discrepancy"])
+            if form_dict.get("discrepancy_fields"):
+                try:
+                    form_dict["discrepancies"] = json.loads(form_dict["discrepancy_fields"])
+                except (json.JSONDecodeError, TypeError):
+                    form_dict["discrepancies"] = []
+            reg["activity_form"] = form_dict
         else:
             reg["activity_form"] = None
 
@@ -175,11 +184,27 @@ def _sync_form_status_from_registration(
 
     if not form:
         form_no = f"RAF{datetime.now().strftime('%Y%m%d')}{uuid.uuid4().hex[:4].upper()}"
+
+        import_data = {}
+        online_data = {}
+        has_discrepancy = 0
+        discrepancy_details = []
+
+        if reg and event:
+            online_data = {
+                "reader_name": reg["reader_name"],
+                "reader_card_no": reg["reader_card_no"],
+                "reader_phone": reg.get("reader_phone"),
+                "activity_title": event["title"],
+                "activity_date": event["event_date"],
+            }
+
         form_id = database.execute(
             """INSERT INTO reader_activity_forms
                (form_no, registration_id, event_id, reader_name, reader_card_no, reader_phone,
-                activity_title, activity_date, form_status, source, deadline, created_by, current_handler, version)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, 1)""",
+                activity_title, activity_date, form_status, source, has_discrepancy, discrepancy_fields,
+                import_data, online_data, deadline, created_by, current_handler, version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
             (
                 form_no,
                 reg_id,
@@ -190,6 +215,10 @@ def _sync_form_status_from_registration(
                 event["title"] if event else None,
                 event["event_date"] if event else None,
                 "online",
+                0,
+                None,
+                json.dumps(import_data, ensure_ascii=False) if import_data else None,
+                json.dumps(online_data, ensure_ascii=False) if online_data else None,
                 deadline,
                 current_user["id"] if current_user else None,
                 current_user["id"] if current_user else None,

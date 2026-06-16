@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from typing import List, Optional
 from datetime import datetime
+import json
 
 from .. import database
 from ..auth import (
@@ -43,14 +44,18 @@ async def list_checkins(
         for c in checkins:
             if c.get("reg_id"):
                 form = database.query_one(
-                    "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at FROM reader_activity_forms WHERE registration_id = ?",
+                    "SELECT id, form_no, form_status, has_discrepancy, current_handler, deadline, updated_at, discrepancy_fields FROM reader_activity_forms WHERE registration_id = ?",
                     (c["reg_id"],),
                 )
                 if form:
-                    c["activity_form"] = {
-                        **dict(form),
-                        "has_discrepancy": bool(form["has_discrepancy"]),
-                    }
+                    form_dict = dict(form)
+                    form_dict["has_discrepancy"] = bool(form_dict["has_discrepancy"])
+                    if form_dict.get("discrepancy_fields"):
+                        try:
+                            form_dict["discrepancies"] = json.loads(form_dict["discrepancy_fields"])
+                        except (json.JSONDecodeError, TypeError):
+                            form_dict["discrepancies"] = []
+                    c["activity_form"] = form_dict
                 else:
                     c["activity_form"] = None
 

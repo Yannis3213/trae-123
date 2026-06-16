@@ -247,26 +247,36 @@ export default function FormDetailView({ form, user, onBack, onRefresh }: Props)
       {form.has_discrepancy && form.discrepancies.length > 0 && (
         <div className="card" style={{ marginBottom: '20px' }}>
           <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '16px', color: '#dc2626' }}>
-            ⚠️ 数据差异对比
+            ⚠️ 数据差异对比（共 {form.discrepancies.length} 处）
           </h3>
           <p style={{ fontSize: '13px', color: '#6b7280', marginBottom: '12px' }}>
-            线上记录与导入来源不一致的字段：
+            线上记录（来自 events/registrations 表）与输入/导入数据不一致的字段：
           </p>
           <table>
             <thead>
               <tr>
                 <th>字段名称</th>
-                <th>线上记录值</th>
-                <th>导入数据值</th>
-                <th>差异说明</th>
+                <th>数据来源</th>
+                <th>线上记录值（真实）</th>
+                <th>输入/导入值</th>
+                <th>状态</th>
               </tr>
             </thead>
             <tbody>
               {form.discrepancies.map((d) => (
                 <tr key={d.field_name}>
-                  <td style={{ fontWeight: 500 }}>{d.field_name}</td>
-                  <td style={{ color: '#059669' }}>{d.online_value || '-'}</td>
-                  <td style={{ color: '#dc2626' }}>{d.import_value || '-'}</td>
+                  <td style={{ fontWeight: 500 }}>{d.field_label || d.field_name}</td>
+                  <td>
+                    <span className="tag" style={{ fontSize: '11px' }}>
+                      {d.data_source === 'events' ? 'events 表' : d.data_source === 'registrations' ? 'registrations 表' : d.data_source || '未知'}
+                    </span>
+                  </td>
+                  <td style={{ color: '#059669', fontFamily: 'monospace', fontSize: '12px' }}>
+                    {d.online_value || '-'}
+                  </td>
+                  <td style={{ color: '#dc2626', fontFamily: 'monospace', fontSize: '12px' }}>
+                    {d.import_value || '-'}
+                  </td>
                   <td>
                     <span className="tag tag-danger">不一致</span>
                   </td>
@@ -274,6 +284,9 @@ export default function FormDetailView({ form, user, onBack, onRefresh }: Props)
               ))}
             </tbody>
           </table>
+          <div style={{ marginTop: '12px', padding: '10px', background: '#fef3c7', borderRadius: '6px', fontSize: '12px', color: '#92400e' }}>
+            💡 请根据线上真实值核实数据，如需修改请点击「✏️ 编辑/补正」按钮
+          </div>
         </div>
       )}
 

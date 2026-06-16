@@ -114,6 +114,8 @@ def init_db():
         import_batch_id TEXT,
         has_discrepancy INTEGER DEFAULT 0,
         discrepancy_fields TEXT,
+        import_data TEXT,
+        online_data TEXT,
         deadline TEXT,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),

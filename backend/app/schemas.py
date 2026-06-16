@@ -197,8 +197,10 @@ class ExceptionReasonResponse(BaseModel):
 
 class DiscrepancyDetail(BaseModel):
     field_name: str
+    field_label: str
     online_value: Optional[str] = None
     import_value: Optional[str] = None
+    data_source: Optional[str] = None
 
 
 class FormDetailResponse(ActivityFormResponse):
