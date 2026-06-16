@@ -169,6 +169,11 @@ func BatchImport(c *fiber.Ctx) error {
 			detailID, _ = res.LastInsertId()
 		}
 
+		_, _ = database.DB.Exec(
+			"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			detailID, batchID, o.OrderNo, detailStatus, errorMessage, importType, fromStatus, toStatus, req.Operator, req.OperatorRole, string(originalData),
+		)
+
 		detail := models.ImportDetail{
 			ID:           int(detailID),
 			BatchID:      int(batchID),

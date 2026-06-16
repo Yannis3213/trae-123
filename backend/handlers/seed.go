@@ -150,14 +150,28 @@ func SeedData(c *fiber.Ctx) error {
 		{"CC20240101008", "新增", "成功", "", 0, `{"order_no":"CC20240101008","delivery_date":"2024-01-04","route_name":"路线A"}`},
 	}
 
-	for _, d := range batch1Details {
-		_, err := database.DB.Exec(
+	for i, d := range batch1Details {
+		res, err := database.DB.Exec(
 			"INSERT INTO import_details (batch_id, order_no, import_type, status, error_message, retry_count, original_data) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			batchID1, d.orderNo, d.importType, d.status, d.errMsg, d.retryCount, d.origData,
 		)
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": fmt.Sprintf("创建导入明细失败: %v", err)})
 		}
+		detailID, _ := res.LastInsertId()
+		var fromStatus, toStatus string
+		if d.importType == "新增" {
+			fromStatus = ""
+			toStatus = "草稿"
+		} else if d.importType == "覆盖" {
+			fromStatus = "草稿"
+			toStatus = "草稿"
+		}
+		_, _ = database.DB.Exec(
+			"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			detailID, batchID1, d.orderNo, d.status, d.errMsg, d.importType, fromStatus, toStatus, "李履约", "履约专员", d.origData, "2024-01-05 09:30:00",
+		)
+		_ = i
 	}
 
 	_, err = database.DB.Exec(
@@ -198,8 +212,31 @@ func SeedData(c *fiber.Ctx) error {
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": fmt.Sprintf("创建导入明细失败: %v", err)})
 		}
+		detailID, _ := res.LastInsertId()
 		if i == 1 {
-			detailID10, _ = res.LastInsertId()
+			detailID10 = detailID
+		}
+
+		var fromStatus, toStatus string
+		if d.orderNo == "CC20240101010" {
+			fromStatus = "待复核"
+			toStatus = "待复核"
+			_, _ = database.DB.Exec(
+				"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				detailID, batchID2, d.orderNo, "失败", "订单状态为待复核，无法覆盖", "冲突", fromStatus, toStatus, "李履约", "履约专员", d.origData, "2024-01-05 14:20:00",
+			)
+		} else {
+			if d.importType == "新增" {
+				fromStatus = ""
+				toStatus = "草稿"
+			} else if d.importType == "冲突" {
+				fromStatus = "待复核"
+				toStatus = "待复核"
+			}
+			_, _ = database.DB.Exec(
+				"INSERT INTO retry_records (import_detail_id, batch_id, order_no, result, error_message, import_type, from_status, to_status, operator, operator_role, original_data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				detailID, batchID2, d.orderNo, d.status, d.errMsg, d.importType, fromStatus, toStatus, "李履约", "履约专员", d.origData, "2024-01-05 14:20:00",
+			)
 		}
 	}
 

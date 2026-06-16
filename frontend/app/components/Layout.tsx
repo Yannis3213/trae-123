@@ -5,7 +5,7 @@ import type { User } from "~/utils/api";
 
 const allNavItems = [
   { label: "冷链配送单", to: "/orders", roles: ["履约专员", "城市经理", "团长运营"] },
-  { label: "批量导入", to: "/batch/import", roles: ["履约专员", "城市经理"] },
+  { label: "批量导入", to: "/batch/import", roles: ["履约专员"] },
   { label: "导入记录", to: "/batch", roles: ["履约专员", "城市经理", "团长运营"] },
   { label: "审计日志", to: "/audit", roles: ["履约专员", "城市经理", "团长运营"] },
 ];

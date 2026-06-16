@@ -62,7 +62,7 @@ export default function BatchImportPage() {
     }
   })();
 
-  const canImport = userRole === "履约专员" || userRole === "城市经理";
+  const canImport = userRole === "履约专员";
 
   const addForm = () => {
     setForms([...forms, { ...emptyForm }]);

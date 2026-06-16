@@ -9,6 +9,7 @@ export default function OrderDetailPage() {
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [retryRecords, setRetryRecords] = useState<RetryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
