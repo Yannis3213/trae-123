@@ -1,0 +1,29 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import LoginForm from '../components/LoginForm.tsx';
+---
+
+<BaseLayout>
+  <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%);">
+    <div style="background: white; padding: 40px; border-radius: 12px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1); width: 100%; max-width: 400px;">
+      <div style="text-align: center; margin-bottom: 30px;">
+        <div style="width: 60px; height: 60px; background: #3b82f6; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 16px;">
+          <span style="color: white; font-size: 28px;">📚</span>
+        </div>
+        <h1 style="font-size: 22px; font-weight: 600; color: #1f2937; margin-bottom: 8px;">图书馆读者活动单系统</h1>
+        <p style="color: #6b7280; font-size: 14px;">批量导入后校验 · 办理时限追踪</p>
+      </div>
+
+      <LoginForm client:load />
+
+      <div style="margin-top: 24px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
+        <p style="font-size: 12px; color: #9ca3af; margin-bottom: 10px;">演示账号：</p>
+        <div style="font-size: 12px; color: #6b7280; line-height: 1.8;">
+          <div>读者活动登记员：registrar / registrar123</div>
+          <div>读者活动审核主管：supervisor / supervisor123</div>
+          <div>图书馆复核负责人：reviewer / reviewer123</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

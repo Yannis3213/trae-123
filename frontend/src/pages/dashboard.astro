@@ -1,0 +1,10 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import DashboardApp from '../components/DashboardApp.tsx';
+---
+
+<BaseLayout>
+  <div>
+    <DashboardApp client:load />
+  </div>
+</BaseLayout>
