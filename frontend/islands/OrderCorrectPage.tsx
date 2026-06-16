@@ -9,13 +9,14 @@ import {
   CreateCustomsInfoRequest,
   AuditTrailRequest,
 } from "../utils/types.ts";
+import PageLayout from "../components/PageLayout.tsx";
 
 interface OrderCorrectPageProps {
   orderId: number;
-  user: UserInfo;
 }
 
-export default function OrderCorrectPage({ orderId, user }: OrderCorrectPageProps) {
+export default function OrderCorrectPage({ orderId }: OrderCorrectPageProps) {
+  const [user, setUser] = useState<UserInfo | null>(null);
   const [detail, setDetail] = useState<OrderDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -47,7 +48,24 @@ export default function OrderCorrectPage({ orderId, user }: OrderCorrectPageProp
   const [auditRemarks, setAuditRemarks] = useState("");
 
   useEffect(() => {
-    loadDetail();
+    const userStr = localStorage.getItem("user");
+    const token = localStorage.getItem("token");
+
+    if (!token || !userStr) {
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      const userData = JSON.parse(userStr);
+      setUser(userData);
+      loadDetail();
+    } catch {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      window.location.href = "/login";
+      return;
+    }
   }, [orderId]);
 
   const loadDetail = async () => {
@@ -221,24 +239,33 @@ export default function OrderCorrectPage({ orderId, user }: OrderCorrectPageProp
     }
   };
 
-  if (loading) {
-    return <div class="text-center py-12 text-gray-500">加载中...</div>;
-  }
+  const handleLogout = (e: Event) => {
+    e.preventDefault();
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    window.location.href = "/login";
+  };
 
-  if (error && !detail) {
+  if (!user) {
     return (
-      <div class="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
-        {error}
+      <div class="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div class="text-gray-500">加载中...</div>
       </div>
     );
   }
 
-  if (!detail) {
-    return null;
-  }
-
   return (
-    <div>
+    <PageLayout user={user} currentPage="orders-initiate" onLogout={handleLogout}>
+      {loading ? (
+        <div class="bg-white rounded-lg shadow-sm p-12 text-center text-gray-500">
+          加载中...
+        </div>
+      ) : error && !detail ? (
+        <div class="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
+          {error}
+        </div>
+      ) : detail ? (
+        <div>
       <div class="mb-6">
         <a href={`/orders/${orderId}`} class="text-sm text-primary-600 hover:text-primary-800">
           ← 返回详情
@@ -637,6 +664,8 @@ export default function OrderCorrectPage({ orderId, user }: OrderCorrectPageProp
           </button>
         </div>
       </form>
-    </div>
+        </div>
+      ) : null}
+    </PageLayout>
   );
 }

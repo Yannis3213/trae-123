@@ -1,5 +1,5 @@
-use crate::models::{Claims, DashboardStatistics, UserRole};
-use crate::utils::{AppError, AppResult};
+use crate::models::{DashboardStatistics, UserRole};
+use crate::utils::{AppError, AppResult, Claims};
 use chrono::{Duration, Utc};
 use sqlx::SqlitePool;
 

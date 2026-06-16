@@ -1,15 +1,17 @@
-use std::future::{ready, Ready};
+use std::future::{ready, Ready, Future};
+use std::pin::Pin;
+use std::rc::Rc;
 
 use actix_web::{
     dev::{forward_ready, Service, ServiceRequest, ServiceResponse, Transform},
     Error,
     HttpMessage,
 };
-use futures_util::future::LocalBoxFuture;
 
 use crate::models::UserRole;
-use crate::utils::{AppError, verify_token};
+use crate::utils::{AppError, verify_token, Claims};
 
+#[derive(Clone)]
 pub struct AuthMiddleware {
     required_roles: Option<Vec<UserRole>>,
 }
@@ -42,14 +44,14 @@ where
 
     fn new_transform(&self, service: S) -> Self::Future {
         ready(Ok(AuthMiddlewareService {
-            service,
+            service: Rc::new(service),
             required_roles: self.required_roles.clone(),
         }))
     }
 }
 
 pub struct AuthMiddlewareService<S> {
-    service: S,
+    service: Rc<S>,
     required_roles: Option<Vec<UserRole>>,
 }
 
@@ -61,43 +63,46 @@ where
 {
     type Response = ServiceResponse<B>;
     type Error = Error;
-    type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>>>>;
 
     forward_ready!(service);
 
     fn call(&self, req: ServiceRequest) -> Self::Future {
-        let auth_header = req.headers().get("Authorization").cloned();
+        let service = self.service.clone();
         let required_roles = self.required_roles.clone();
 
-        let fut = self.service.call(req);
-
         Box::pin(async move {
+            let auth_header = req.headers().get("Authorization").cloned();
+
             let claims = match auth_header {
                 Some(auth) => {
-                    let auth_str = auth.to_str().map_err(|_| AppError::AuthenticationError("无效的认证头".to_string()))?;
+                    let auth_str = auth.to_str()
+                        .map_err(|_| AppError::AuthenticationError("无效的认证头".to_string()))?;
                     if !auth_str.starts_with("Bearer ") {
                         return Err(AppError::AuthenticationError("认证格式错误，请使用 Bearer token".to_string()).into());
                     }
                     let token = &auth_str[7..];
-                    verify_token(token).map_err(|e| AppError::AuthenticationError(format!("Token 验证失败: {}", e)))?
+                    verify_token(token)
+                        .map_err(|e| AppError::AuthenticationError(format!("Token 验证失败: {}", e)))?
                 }
                 None => {
                     return Err(AppError::AuthenticationError("未提供认证 token".to_string()).into());
                 }
             };
 
-            if let Some(roles) = required_roles {
+            if let Some(roles) = &required_roles {
                 if !roles.contains(&claims.role) {
                     return Err(AppError::AuthorizationError(
-                        format!("角色权限不足，需要: {:?}，当前: {:?}", roles, claims.role)
+                        format!("角色权限不足")
                     ).into());
                 }
             }
 
-            let req = fut.await?;
-            req.request().extensions_mut().insert(claims);
+            req.extensions_mut().insert(claims);
 
-            Ok(req)
+            let res = service.call(req).await?;
+
+            Ok(res)
         })
     }
 }

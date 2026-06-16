@@ -76,10 +76,11 @@ pub struct UserInfo {
 
 impl From<User> for UserInfo {
     fn from(user: User) -> Self {
+        let role = user.role_enum();
         UserInfo {
             id: user.id,
             username: user.username,
-            role: user.role_enum(),
+            role,
             real_name: user.real_name,
         }
     }
@@ -91,8 +92,8 @@ pub enum OrderStatus {
     Draft,
     #[serde(rename = "submitted")]
     Submitted,
-    #[serde(rename = "rejected")]
-    Rejected,
+    #[serde(rename = "returned")]
+    Returned,
     #[serde(rename = "corrected")]
     Corrected,
     #[serde(rename = "approved")]
@@ -101,8 +102,6 @@ pub enum OrderStatus {
     Reviewed,
     #[serde(rename = "archived")]
     Archived,
-    #[serde(rename = "returned")]
-    Returned,
 }
 
 impl std::fmt::Display for OrderStatus {
@@ -110,12 +109,11 @@ impl std::fmt::Display for OrderStatus {
         match self {
             OrderStatus::Draft => write!(f, "draft"),
             OrderStatus::Submitted => write!(f, "submitted"),
-            OrderStatus::Rejected => write!(f, "rejected"),
+            OrderStatus::Returned => write!(f, "returned"),
             OrderStatus::Corrected => write!(f, "corrected"),
             OrderStatus::Approved => write!(f, "approved"),
             OrderStatus::Reviewed => write!(f, "reviewed"),
             OrderStatus::Archived => write!(f, "archived"),
-            OrderStatus::Returned => write!(f, "returned"),
         }
     }
 }
@@ -126,12 +124,11 @@ impl std::str::FromStr for OrderStatus {
         match s.to_lowercase().as_str() {
             "draft" => Ok(OrderStatus::Draft),
             "submitted" => Ok(OrderStatus::Submitted),
-            "rejected" => Ok(OrderStatus::Rejected),
+            "returned" => Ok(OrderStatus::Returned),
             "corrected" => Ok(OrderStatus::Corrected),
             "approved" => Ok(OrderStatus::Approved),
             "reviewed" => Ok(OrderStatus::Reviewed),
             "archived" => Ok(OrderStatus::Archived),
-            "returned" => Ok(OrderStatus::Returned),
             _ => Err(format!("Invalid status: {}", s)),
         }
     }

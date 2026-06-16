@@ -12,7 +12,7 @@ export interface LoginResponse {
   user: UserInfo;
 }
 
-export type OrderStatus = "draft" | "submitted" | "rejected" | "corrected" | "approved" | "reviewed" | "archived" | "returned";
+export type OrderStatus = "draft" | "submitted" | "returned" | "corrected" | "approved" | "reviewed" | "archived";
 
 export interface ReplenishmentOrder {
   id: number;
@@ -29,6 +29,8 @@ export interface ReplenishmentOrder {
   created_at?: string;
   updated_at?: string;
   submitted_at?: string;
+  returned_at?: string;
+  corrected_at?: string;
   approved_at?: string;
   reviewed_at?: string;
   archived_at?: string;
@@ -106,6 +108,7 @@ export interface OrderDetailResponse {
   overseas_info?: OverseasWarehouseInfo;
   customs_info?: CustomsDocument;
   audit_trails: AuditTrail[];
+  offline_ledger?: OfflineLedger;
 }
 
 export interface DashboardStatistics {
@@ -115,6 +118,8 @@ export interface DashboardStatistics {
   approved_count: number;
   archived_count: number;
   returned_count: number;
+  corrected_count: number;
+  reviewed_count: number;
   pending_review_count: number;
   today_import_count: number;
 }
@@ -124,6 +129,7 @@ export interface BatchImport {
   batch_no: string;
   source: string;
   file_name: string;
+  file_size?: number;
   total_count: number;
   success_count: number;
   failed_count: number;
@@ -141,6 +147,22 @@ export interface ImportError {
   error_message: string;
   field_name?: string;
   field_value?: string;
+  created_at?: string;
+}
+
+export interface OfflineLedger {
+  id: number;
+  replenishment_order_id: number;
+  batch_no: string;
+  source: string;
+  original_data: string;
+  current_data?: string;
+  diff_data?: string;
+  is_duplicate: number;
+  duplicate_order_no?: string;
+  diff_amount?: number;
+  diff_quantity?: number;
+  version: number;
   created_at?: string;
 }
 
@@ -163,26 +185,30 @@ export interface ApiResponse<T> {
   data?: T;
 }
 
+export interface AuditTrailRequest {
+  evidence?: string;
+  exception_reason?: string;
+  remarks?: string;
+}
+
 export const STATUS_LABELS: Record<OrderStatus, string> = {
   draft: "待提交",
   submitted: "待审核",
-  rejected: "已驳回",
+  returned: "已退回",
   corrected: "已补正",
   approved: "审核通过",
   reviewed: "已复核",
   archived: "已归档",
-  returned: "已退回",
 };
 
 export const STATUS_COLORS: Record<OrderStatus, string> = {
   draft: "bg-gray-100 text-gray-800",
   submitted: "bg-blue-100 text-blue-800",
-  rejected: "bg-red-100 text-red-800",
+  returned: "bg-red-100 text-red-800",
   corrected: "bg-yellow-100 text-yellow-800",
   approved: "bg-green-100 text-green-800",
   reviewed: "bg-purple-100 text-purple-800",
-  archived: "bg-gray-100 text-gray-600",
-  returned: "bg-orange-100 text-orange-800",
+  archived: "bg-gray-200 text-gray-600",
 };
 
 export const ROLE_LABELS: Record<string, string> = {

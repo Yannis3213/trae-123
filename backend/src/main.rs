@@ -26,8 +26,11 @@ async fn main() -> std::io::Result<()> {
         let cors = Cors::default()
             .allowed_origin(&frontend_url)
             .allowed_origin("http://localhost:3009")
-            .allowed_methods(vec!["GET", "POST", "PUT", "DELETE", "OPTIONS"])
-            .allowed_headers(vec!["Content-Type", "Authorization"])
+            .allowed_origin("http://127.0.0.1:3009")
+            .allowed_methods(vec!["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"])
+            .allowed_headers(vec!["Content-Type", "Authorization", "Accept"])
+            .expose_headers(vec!["Content-Type", "Authorization"])
+            .supports_credentials()
             .max_age(3600);
 
         App::new()
@@ -40,9 +43,9 @@ async fn main() -> std::io::Result<()> {
                     .service(
                         web::scope("")
                             .wrap(AuthMiddleware::new())
+                            .configure(statistics_routes)
                             .configure(order_routes)
                             .configure(import_routes)
-                            .configure(statistics_routes)
                     )
             )
             .route("/health", web::get().to(|| async { "OK" }))

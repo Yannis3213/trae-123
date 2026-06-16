@@ -10,7 +10,6 @@ export default function App({ Component }: AppProps) {
       </head>
       <body>
         <Component />
-        <script type="module" src="/static/client.ts"></script>
       </body>
     </html>
   );

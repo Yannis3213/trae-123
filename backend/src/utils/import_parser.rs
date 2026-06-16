@@ -1,6 +1,6 @@
 use crate::models::{CreateOrderRequest, CreateOrderItemRequest, CreateOverseasInfoRequest, CreateCustomsInfoRequest};
 use crate::utils::{AppError, AppResult};
-use calamine::{Reader, Xlsx, open_workbook_auto};
+use calamine::{Reader, open_workbook_auto, Sheets};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -63,36 +63,40 @@ pub fn parse_csv(file_path: &str) -> AppResult<Vec<ImportRow>> {
 }
 
 pub fn parse_excel(file_path: &str) -> AppResult<Vec<ImportRow>> {
-    let mut workbook: Xlsx<_> = open_workbook_auto(file_path)?;
+    let mut workbook = open_workbook_auto(file_path)?;
     let mut rows = Vec::new();
 
-    if let Some(Ok(sheet)) = workbook.worksheets().next() {
-        if sheet.is_empty() {
-            return Err(AppError::BatchImportError("Excel 文件为空".to_string()));
-        }
+    let sheets = workbook.worksheets();
+    if sheets.is_empty() {
+        return Err(AppError::BatchImportError("Excel 文件为空".to_string()));
+    }
 
-        let headers: Vec<String> = sheet.rows().next()
-            .ok_or_else(|| AppError::BatchImportError("Excel 文件没有表头行".to_string()))?
-            .iter()
-            .map(|c| c.to_string().trim().to_string())
-            .collect();
+    let (_, sheet) = &sheets[0];
+    if sheet.is_empty() {
+        return Err(AppError::BatchImportError("Excel 文件为空".to_string()));
+    }
 
-        for (row_idx, row) in sheet.rows().enumerate().skip(1) {
-            let mut data = HashMap::new();
-            for (col_idx, cell) in row.iter().enumerate() {
-                if let Some(header) = headers.get(col_idx) {
-                    data.insert(header.clone(), cell.to_string().trim().to_string());
-                }
+    let headers: Vec<String> = sheet.rows().next()
+        .ok_or_else(|| AppError::BatchImportError("Excel 文件没有表头行".to_string()))?
+        .iter()
+        .map(|c| c.to_string().trim().to_string())
+        .collect();
+
+    for (row_idx, row) in sheet.rows().enumerate().skip(1) {
+        let mut data = HashMap::new();
+        for (col_idx, cell) in row.iter().enumerate() {
+            if let Some(header) = headers.get(col_idx) {
+                data.insert(header.clone(), cell.to_string().trim().to_string());
             }
-
-            let order_no = data.get("补货计划单号").or_else(|| data.get("order_no")).cloned();
-
-            rows.push(ImportRow {
-                row_number: (row_idx + 1) as i64,
-                order_no,
-                data,
-            });
         }
+
+        let order_no = data.get("补货计划单号").or_else(|| data.get("order_no")).cloned();
+
+        rows.push(ImportRow {
+            row_number: (row_idx + 1) as i64,
+            order_no,
+            data,
+        });
     }
 
     Ok(rows)

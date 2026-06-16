@@ -337,7 +337,7 @@ impl OrderService {
             return Err(AppError::AuthorizationError("只能提交自己创建的补货计划单".to_string()));
         }
 
-        if !matches!(order.status_enum(), OrderStatus::Draft | OrderStatus::Corrected | OrderStatus::Returned) {
+        if !matches!(order.status_enum(), OrderStatus::Draft) {
             return Err(AppError::StatusConflictError(
                 format!("当前状态 [{}] 不允许提交", order.status)
             ));
@@ -690,12 +690,13 @@ impl OrderService {
 
         let diff_data = serde_json::to_string(&req)?;
         let (diff_amount, diff_quantity) = if let Some(orig) = original_data {
-            if let Ok(orig_order): Result<CreateOrderRequest, _> = serde_json::from_str(&orig) {
-                let orig_total: f64 = orig_order.items.iter().map(|i| i.unit_price * i.quantity as f64).sum();
-                let orig_qty: i64 = orig_order.items.iter().map(|i| i.quantity).sum();
-                (total_amount - orig_total, total_quantity - orig_qty)
-            } else {
-                (0.0, 0)
+            match serde_json::from_str::<CreateOrderRequest>(&orig) {
+                Ok(orig_order) => {
+                    let orig_total: f64 = orig_order.items.iter().map(|i| i.unit_price * i.quantity as f64).sum();
+                    let orig_qty: i64 = orig_order.items.iter().map(|i| i.quantity).sum();
+                    (total_amount - orig_total, total_quantity - orig_qty)
+                }
+                Err(_) => (0.0, 0),
             }
         } else {
             (0.0, 0)

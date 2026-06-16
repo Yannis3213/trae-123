@@ -1,4 +1,5 @@
-use actix_web::{web, HttpResponse, HttpRequest};
+use actix_web::{web, HttpResponse, HttpRequest, HttpMessage};
+use validator::Validate;
 use crate::models::*;
 use crate::services::AuthService;
 use crate::utils::{AppResult, Claims, DbPool};

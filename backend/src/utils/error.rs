@@ -96,4 +96,16 @@ impl From<validator::ValidationErrors> for AppError {
     }
 }
 
+impl From<serde_json::Error> for AppError {
+    fn from(err: serde_json::Error) -> Self {
+        AppError::InternalError(format!("JSON 序列化错误: {}", err))
+    }
+}
+
+impl From<actix_multipart::MultipartError> for AppError {
+    fn from(err: actix_multipart::MultipartError) -> Self {
+        AppError::FileError(format!("文件上传错误: {}", err))
+    }
+}
+
 pub type AppResult<T> = Result<T, AppError>;
