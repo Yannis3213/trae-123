@@ -15,7 +15,7 @@
           @click="showReturnModal = true"
         >退回</button>
         <button 
-          v-if="order?.status === 'returned'" 
+          v-if="canResubmit" 
           class="btn btn-sm btn-primary" 
           @click="showResubmitModal = true"
         >重新提交</button>

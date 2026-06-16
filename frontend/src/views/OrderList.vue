@@ -56,7 +56,7 @@
       </div>
     </div>
 
-    <div class="batch-bar" v-if="selectedIds.length > 0">
+    <div class="batch-bar" v-if="canUseBatchReturn && selectedIds.length > 0">
       <span class="batch-text">已选 {{ selectedIds.length }} 项</span>
       <button class="btn btn-danger btn-sm" @click="showBatchReturn = true">批量退回</button>
       <button class="btn btn-sm" @click="clearSelection">取消选择</button>
@@ -70,7 +70,7 @@
       <table>
         <thead>
           <tr>
-            <th style="width: 40px;">
+            <th style="width: 40px;" v-if="canUseBatchReturn">
               <input type="checkbox" v-model="selectAll" @change="toggleSelectAll" />
             </th>
             <th>出库单号</th>
@@ -85,8 +85,14 @@
         </thead>
         <tbody>
           <tr v-for="order in orders" :key="order.id">
-            <td>
-              <input type="checkbox" :value="order.id" v-model="selectedIds" />
+            <td v-if="canUseBatchReturn">
+              <input 
+                type="checkbox" 
+                :value="order.id" 
+                v-model="selectedIds" 
+                :disabled="!canReturnOrder(order)"
+                :title="canReturnOrder(order) ? '' : '当前角色无权退回此单据'"
+              />
             </td>
             <td>
               <router-link :to="'/orders/' + order.id" class="order-no">
@@ -148,8 +154,24 @@
             </select>
           </div>
           <div class="form-item">
-            <label>退回原因</label>
+            <label>退回原因 *</label>
             <textarea v-model="batchReturnData.return_reason" placeholder="请输入退回原因"></textarea>
+          </div>
+          <div class="form-item">
+            <label>异常原因</label>
+            <textarea v-model="batchReturnData.exception_reason" placeholder="请输入异常原因（可选）"></textarea>
+          </div>
+          <div class="form-item">
+            <label>证据类型</label>
+            <select v-model="batchReturnData.evidence_type">
+              <option value="remark">备注说明</option>
+              <option value="photo">照片</option>
+              <option value="document">文档</option>
+            </select>
+          </div>
+          <div class="form-item">
+            <label>证据内容</label>
+            <input type="text" v-model="batchReturnData.evidence_value" placeholder="请输入证据值（可选）" />
           </div>
         </div>
         <div class="modal-footer">
@@ -186,6 +208,9 @@ const filters = reactive({
 const batchReturnData = reactive({
   return_reason: '',
   current_stage: 'picking',
+  exception_reason: '',
+  evidence_type: 'remark',
+  evidence_value: '',
 })
 
 const statCards = [
@@ -197,11 +222,33 @@ const statCards = [
   { key: 'warning_overdue', label: '已逾期' },
 ]
 
+const canReturnOrder = (order) => {
+  if (!currentUser.value) return false
+  if (order.status === 'returned') return false
+  const role = currentUser.value.role
+  if (role === 'warehouse_keeper') return false
+  if (role === 'warehouse_supervisor') {
+    return order.current_stage !== 'outbound_handover'
+  }
+  if (role === 'operation_manager') return true
+  return false
+}
+
+const canUseBatchReturn = computed(() => {
+  if (!currentUser.value) return false
+  const role = currentUser.value.role
+  return role === 'warehouse_supervisor' || role === 'operation_manager'
+})
+
+const selectableOrders = computed(() => {
+  return orders.value.filter(o => canReturnOrder(o))
+})
+
 const selectAll = computed({
-  get: () => orders.value.length > 0 && selectedIds.value.length === orders.value.length,
+  get: () => selectableOrders.value.length > 0 && selectedIds.value.length === selectableOrders.value.length,
   set: (val) => {
     if (val) {
-      selectedIds.value = orders.value.map(o => o.id)
+      selectedIds.value = selectableOrders.value.map(o => o.id)
     } else {
       selectedIds.value = []
     }
@@ -286,7 +333,7 @@ const toggleSelectAll = () => {
   if (selectAll.value) {
     selectedIds.value = []
   } else {
-    selectedIds.value = orders.value.map(o => o.id)
+    selectedIds.value = selectableOrders.value.map(o => o.id)
   }
 }
 
@@ -314,13 +361,25 @@ const confirmBatchReturn = async () => {
       order_ids: selectedIds.value,
       return_reason: batchReturnData.return_reason,
       current_stage: batchReturnData.current_stage,
+      exception_reason: batchReturnData.exception_reason,
+      evidence_type: batchReturnData.evidence_type,
+      evidence_value: batchReturnData.evidence_value,
     })
-    if (res.success) {
-      showBatchReturn.value = false
-      clearSelection()
-      refresh()
-      batchReturnData.return_reason = ''
+    if (res.results) {
+      const success = res.results.filter(r => r.success).length
+      const failed = res.results.filter(r => !r.success).length
+      alert(res.message || `批量退回完成：成功 ${success} 张，失败 ${failed} 张`)
+    } else if (res.success) {
+      alert('批量退回成功')
+    } else {
+      alert(res.message || '批量退回失败')
     }
+    showBatchReturn.value = false
+    clearSelection()
+    refresh()
+    batchReturnData.return_reason = ''
+    batchReturnData.exception_reason = ''
+    batchReturnData.evidence_value = ''
   } catch (e) {
     console.error('批量退回失败', e)
     alert('批量退回失败')

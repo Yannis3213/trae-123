@@ -561,6 +561,133 @@ def init_database():
     )
     print("  ✓ CK20260601010 已补充重新提交场景完整记录")
 
+    print("\n[4.6/5] 补充批量退回和跨环节操作样例...")
+
+    order_003 = OutboundOrder.objects.get(order_no='CK20260601003')
+    OperationLog.objects.create(
+        order=order_003,
+        stage=ProcessStage.REVIEW_PACKING,
+        action='权限拦截-批量退回',
+        operator=keeper1.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='尝试批量退回被拦截：权限不足，只有 仓储主管/运营经理 可以执行此操作',
+        created_at=now - timedelta(hours=6),
+    )
+    order_009 = OutboundOrder.objects.get(order_no='CK20260601009')
+    OperationLog.objects.create(
+        order=order_009,
+        stage=ProcessStage.PICKING,
+        action='权限拦截-批量退回',
+        operator=keeper1.name,
+        operator_role=Role.WAREHOUSE_KEEPER,
+        detail='尝试批量退回被拦截：权限不足，只有 仓储主管/运营经理 可以执行此操作',
+        created_at=now - timedelta(hours=6),
+    )
+    print("  ✓ 库管员批量退回拦截记录已补充（CK20260601003、CK20260601009）")
+
+    order_011 = OutboundOrder.objects.get(order_no='CK20260601011')
+    OperationLog.objects.create(
+        order=order_011,
+        stage=ProcessStage.OUTBOUND_HANDOVER,
+        action='权限拦截-批量退回',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='尝试批量退回被拦截：仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理',
+        created_at=now - timedelta(hours=5),
+    )
+    print("  ✓ 仓储主管交接环节批量退回拦截记录已补充（CK20260601011）")
+
+    OperationLog.objects.create(
+        order=order_011,
+        stage=ProcessStage.OUTBOUND_HANDOVER,
+        action='权限拦截-退回',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='尝试单条退回被拦截：仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理',
+        created_at=now - timedelta(hours=5, minutes=10),
+    )
+    print("  ✓ 仓储主管交接环节单条退回拦截记录已补充（CK20260601011）")
+
+    Evidence.objects.create(
+        order=order_011,
+        stage=ProcessStage.OUTBOUND_HANDOVER,
+        evidence_type='remark',
+        evidence_value='张主管尝试退回出库交接环节单据被拦截记录',
+        operator=supervisor.name,
+        created_at=now - timedelta(hours=5),
+    )
+
+    OperationLog.objects.create(
+        order=order_011,
+        stage=ProcessStage.OUTBOUND_HANDOVER,
+        action='批量退回',
+        operator=manager.name,
+        operator_role=Role.OPERATION_MANAGER,
+        detail='批量退回：月底出库交接凭证不完整，含异常说明：司机未签收回执、配送单与系统数量不一致',
+        created_at=now - timedelta(hours=3),
+    )
+    StatusLog.objects.create(
+        order=order_011,
+        from_status='pending_submit',
+        to_status='returned',
+        from_stage='outbound_handover',
+        to_stage='outbound_handover',
+        operator=manager.name,
+        operator_role=Role.OPERATION_MANAGER,
+        remark='月底出库交接凭证不完整',
+        created_at=now - timedelta(hours=3),
+    )
+    Evidence.objects.create(
+        order=order_011,
+        stage=ProcessStage.OUTBOUND_HANDOVER,
+        evidence_type='document',
+        evidence_value='BATCH-RETURN-20260616-001 运营经理批量退回交接环节单据',
+        operator=manager.name,
+        created_at=now - timedelta(hours=3),
+    )
+    order_011.status = OrderStatus.RETURNED
+    order_011.return_reason = '月底出库交接凭证不完整'
+    order_011.return_operator = manager.name
+    order_011.exception_reason = '司机未签收回执、配送单与系统数量不一致'
+    order_011.save()
+    print("  ✓ 运营经理交接环节批量退回成功记录已补充（CK20260601011）")
+
+    order_003_again = OutboundOrder.objects.get(order_no='CK20260601003')
+    OperationLog.objects.create(
+        order=order_003_again,
+        stage=ProcessStage.REVIEW_PACKING,
+        action='批量退回',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        detail='批量退回：复核环节发现包装破损，整批退回重新打包',
+        created_at=now - timedelta(hours=2),
+    )
+    StatusLog.objects.create(
+        order=order_003_again,
+        from_status='pending_submit',
+        to_status='returned',
+        from_stage='review_packing',
+        to_stage='review_packing',
+        operator=supervisor.name,
+        operator_role=Role.WAREHOUSE_SUPERVISOR,
+        remark='复核环节发现包装破损，整批退回重新打包',
+        created_at=now - timedelta(hours=2),
+    )
+    Evidence.objects.create(
+        order=order_003_again,
+        stage=ProcessStage.REVIEW_PACKING,
+        evidence_type='photo',
+        evidence_value='PHOTO-20260616-007 外包装破损现场照片',
+        operator=supervisor.name,
+        created_at=now - timedelta(hours=2),
+    )
+    order_003_again.status = OrderStatus.RETURNED
+    order_003_again.return_reason = '复核环节发现包装破损，整批退回重新打包'
+    order_003_again.return_operator = supervisor.name
+    order_003_again.exception_reason = '3件外箱挤压变形、封箱胶带开裂'
+    order_003_again.save()
+    print("  ✓ 仓储主管复核环节批量退回成功记录已补充（CK20260601003）")
+
     print("\n[5/5] 验证数据...")
     print(f"  ✓ 用户数: {User.objects.count()}")
     print(f"  ✓ 出库单数: {OutboundOrder.objects.count()}")
@@ -606,6 +733,11 @@ def init_database():
     print("     - CK20260601004：库管员尝试退回被拦截")
     print("     - CK20260601005：主管尝试重新提交被拦截、跳环节交接被拦截")
     print("     - CK20260601008：仓储主管在交接环节退回被拦截")
+    print("     - CK20260601003、CK20260601009：库管员批量退回被拦截")
+    print("     - CK20260601011：主管交接环节批量/单条退回被拦截、运营经理交接批量退回成功")
+    print("  8. 批量退回成功场景：")
+    print("     - CK20260601011：运营经理交接环节批量退回成功")
+    print("     - CK20260601003：主管复核环节批量退回成功")
 
     print("\n=== 角色职责 ===")
     print("  库管员：拣货、复核、交接操作")

@@ -164,6 +164,9 @@ class BatchReturnIn(Schema):
     order_ids: List[int]
     return_reason: str
     current_stage: str
+    exception_reason: Optional[str] = ''
+    evidence_type: Optional[str] = 'remark'
+    evidence_value: Optional[str] = ''
 
 
 def _format_time(dt):
@@ -806,21 +809,45 @@ def batch_return(request, payload: BatchReturnIn):
 
     ok, msg = _check_permission(user_role, [Role.WAREHOUSE_SUPERVISOR, Role.OPERATION_MANAGER])
     if not ok:
-        return {'success': False, 'message': msg}
-
-    if user_role == Role.WAREHOUSE_SUPERVISOR and payload.current_stage == ProcessStage.OUTBOUND_HANDOVER:
-        return {
-            'success': False,
-            'message': '仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
-        }
+        for order_id in payload.order_ids:
+            try:
+                order = OutboundOrder.objects.get(pk=order_id)
+                _add_operation_log(
+                    order, payload.current_stage, '权限拦截-批量退回',
+                    operator_name, user_role,
+                    f'尝试批量退回被拦截：{msg}'
+                )
+                results.append({'id': order_id, 'success': False, 'message': msg})
+            except:
+                results.append({'id': order_id, 'success': False, 'message': '单据不存在'})
+        return {'success': False, 'message': msg, 'results': results}
 
     with transaction.atomic():
         for order_id in payload.order_ids:
             try:
                 order = OutboundOrder.objects.select_for_update().get(pk=order_id)
+                order_stage_display = order.get_current_stage_display()
 
                 if order.status == OrderStatus.RETURNED:
+                    _add_operation_log(
+                        order, payload.current_stage, '状态拦截-批量退回',
+                        operator_name, user_role,
+                        f'尝试批量退回被拦截：单据已处于退回状态'
+                    )
                     results.append({'id': order_id, 'success': False, 'message': '单据已处于退回状态'})
+                    continue
+
+                if user_role == Role.WAREHOUSE_SUPERVISOR and order.current_stage == ProcessStage.OUTBOUND_HANDOVER:
+                    _add_operation_log(
+                        order, payload.current_stage, '权限拦截-批量退回',
+                        operator_name, user_role,
+                        f'尝试批量退回被拦截：仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
+                    )
+                    results.append({
+                        'id': order_id,
+                        'success': False,
+                        'message': '仓储主管只能在拣货或复核环节退回，出库交接环节请联系运营经理'
+                    })
                     continue
 
                 old_status = order.status
@@ -830,6 +857,17 @@ def batch_return(request, payload: BatchReturnIn):
                 order.return_reason = payload.return_reason
                 order.return_operator = operator_name
                 order.current_stage = payload.current_stage
+                if payload.exception_reason:
+                    if order.exception_reason:
+                        order.exception_reason = order.exception_reason + '；' + payload.exception_reason
+                    else:
+                        order.exception_reason = payload.exception_reason
+
+                if payload.evidence_value:
+                    _add_evidence(
+                        order, payload.current_stage,
+                        payload.evidence_type, payload.evidence_value, operator_name
+                    )
 
                 _add_status_log(
                     order, old_status, OrderStatus.RETURNED,
@@ -849,7 +887,12 @@ def batch_return(request, payload: BatchReturnIn):
             except Exception as e:
                 results.append({'id': order_id, 'success': False, 'message': str(e)})
 
-    return {'success': True, 'results': results}
+    success_count = sum(1 for r in results if r['success'])
+    return {
+        'success': success_count > 0,
+        'message': f'成功退回 {success_count}/{len(results)} 张单据',
+        'results': results
+    }
 
 
 @api.get('/status-log/{order_id}', response=List[StatusLogOut], tags=['审计轨迹'])
