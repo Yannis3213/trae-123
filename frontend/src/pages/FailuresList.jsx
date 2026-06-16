@@ -1,6 +1,6 @@
 import { h } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
-import api from '../utils/api.js'
+import api, { statusMap } from '../utils/api.js'
 
 export default function FailuresList() {
   const [list, setList] = useState([])
@@ -18,6 +18,33 @@ export default function FailuresList() {
     batchNo: '',
     keyword: '',
   })
+
+  const [advanceFilters, setAdvanceFilters] = useState({
+    reasonType: '',
+    correctRole: '',
+    orderNo: '',
+  })
+
+  const statusLabelMap = statusMap
+  const reasonTypeMap = {
+    status_conflict: { label: '状态冲突', color: '#d46b08' },
+    clinic_restrict: { label: '跨门店拒绝', color: '#cf1322' },
+    role_restrict: { label: '角色权限不足', color: '#722ed1' },
+    missing_fields: { label: '信息不完整', color: '#096dd9' },
+    not_found: { label: '记录不存在', color: '#595959' },
+    db_error: { label: '数据库错误', color: '#a8071a' },
+    other: { label: '其他', color: '#8c8c8c' },
+  }
+  const correctRoleList = ['', 'admin', 'clinic_manager', 'finance', 'auditor', 'nurse', 'doctor']
+  const correctRoleMap = {
+    '': '全部补正角色',
+    admin: '系统管理员',
+    clinic_manager: '门店经理',
+    finance: '财务专员',
+    auditor: '审计专员',
+    nurse: '护士/前台',
+    doctor: '主治医师',
+  }
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
@@ -51,7 +78,9 @@ export default function FailuresList() {
   const loadAdvanceFailures = async () => {
     setAdvanceLoading(true)
     try {
-      const res = await api.listBatchAdvanceFailures({ page: advancePage, pageSize })
+      const params = { page: advancePage, pageSize, ...advanceFilters }
+      Object.keys(params).forEach((k) => { if (!params[k]) delete params[k] })
+      const res = await api.listBatchAdvanceFailures(params)
       setAdvanceFailures(res.list || [])
       setAdvanceTotal(res.total || 0)
     } catch (e) {
@@ -63,7 +92,7 @@ export default function FailuresList() {
 
   useEffect(() => {
     if (activeTab === 'advance') loadAdvanceFailures()
-  }, [advancePage, activeTab])
+  }, [advancePage, activeTab, advanceFilters])
 
   return (
     <div>
@@ -268,31 +297,97 @@ export default function FailuresList() {
           </div>
 
           <div class="grid grid-cols-4 gap-3 mb-4">
-            <div class="stat-card" style={{ background: '#fff2f0' }}>
+            <div class="stat-card" style={{ background: '#fff2f0', cursor: 'pointer' }}
+              onClick={() => { setAdvanceFilters(f => ({...f, reasonType: 'status_conflict'})); setAdvancePage(1) }}>
               <div class="stat-label" style={{ color: '#cf1322' }}>状态冲突</div>
               <div class="stat-value" style={{ color: '#cf1322' }}>
-                {advanceFailures.filter(f => f.preserved).length}
+                {advanceFailures.filter(f => f.reasonType === 'status_conflict').length}
               </div>
             </div>
-            <div class="stat-card" style={{ background: '#fff7e6' }}>
+            <div class="stat-card" style={{ background: '#fff7e6', cursor: 'pointer' }}
+              onClick={() => { setAdvanceFilters(f => ({...f, reasonType: 'clinic_restrict'})); setAdvancePage(1) }}>
               <div class="stat-label" style={{ color: '#d46b08' }}>跨门店/角色限制</div>
               <div class="stat-value" style={{ color: '#d46b08' }}>
-                {advanceFailures.filter(f => !f.preserved && (f.errorReason.includes('门店限制') || f.errorReason.includes('无权'))).length}
+                {advanceFailures.filter(f => f.reasonType === 'clinic_restrict' || f.reasonType === 'role_restrict').length}
               </div>
             </div>
-            <div class="stat-card" style={{ background: '#e6f7ff' }}>
+            <div class="stat-card" style={{ background: '#e6f7ff', cursor: 'pointer' }}
+              onClick={() => { setAdvanceFilters(f => ({...f, reasonType: 'missing_fields'})); setAdvancePage(1) }}>
               <div class="stat-label" style={{ color: '#096dd9' }}>信息不完整</div>
               <div class="stat-value" style={{ color: '#096dd9' }}>
-                {advanceFailures.filter(f => !f.preserved && f.missingFields).length}
+                {advanceFailures.filter(f => f.reasonType === 'missing_fields').length}
               </div>
             </div>
-            <div class="stat-card">
+            <div class="stat-card" style={{ cursor: 'pointer' }}
+              onClick={() => { setAdvanceFilters({ reasonType: '', correctRole: '', orderNo: '' }); setAdvancePage(1) }}>
               <div class="stat-label">合计失败</div>
               <div class="stat-value">{advanceFailures.length}</div>
             </div>
           </div>
 
+          <div class="card mb-4">
+            <div class="grid grid-cols-4 gap-4" style={{ alignItems: 'flex-end' }}>
+              <div class="form-item">
+                <label>失败归因</label>
+                <select
+                  class="form-input"
+                  value={advanceFilters.reasonType}
+                  onChange={(e) => setAdvanceFilters((f) => ({ ...f, reasonType: e.target.value }))}
+                >
+                  <option value="">全部归因</option>
+                  <option value="status_conflict">状态冲突</option>
+                  <option value="clinic_restrict">跨门店拒绝</option>
+                  <option value="role_restrict">角色权限不足</option>
+                  <option value="missing_fields">信息不完整</option>
+                </select>
+              </div>
+              <div class="form-item">
+                <label>补正角色</label>
+                <select
+                  class="form-input"
+                  value={advanceFilters.correctRole}
+                  onChange={(e) => setAdvanceFilters((f) => ({ ...f, correctRole: e.target.value }))}
+                >
+                  {correctRoleList.map((r) => (
+                    <option key={r} value={r}>{correctRoleMap[r]}</option>
+                  ))}
+                </select>
+              </div>
+              <div class="form-item">
+                <label>订单号</label>
+                <input
+                  class="form-input"
+                  placeholder="输入订单号模糊搜索"
+                  value={advanceFilters.orderNo}
+                  onInput={(e) => setAdvanceFilters((f) => ({ ...f, orderNo: e.target.value }))}
+                  onKeyDown={(e) => e.key === 'Enter' && setAdvancePage(1)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  class="btn"
+                  onClick={() => {
+                    setAdvanceFilters({ reasonType: '', correctRole: '', orderNo: '' })
+                    setAdvancePage(1)
+                  }}
+                >重置</button>
+                <button class="btn btn-primary" onClick={() => setAdvancePage(1)}>🔍 查询</button>
+              </div>
+            </div>
+          </div>
+
           <div class="table-wrapper">
+            {(advanceFilters.reasonType || advanceFilters.correctRole || advanceFilters.orderNo) && (
+              <div class="alert alert-warning mb-3" style={{ padding: '8px 12px', fontSize: 12 }}>
+                <span>🔍</span>
+                <span>当前筛选：
+                  {advanceFilters.reasonType && <span class="tag tag-warning" style={{margin:'0 4px'}}>{reasonTypeMap[advanceFilters.reasonType]?.label}</span>}
+                  {advanceFilters.correctRole && <span class="tag tag-danger" style={{margin:'0 4px'}}>{correctRoleMap[advanceFilters.correctRole]}</span>}
+                  {advanceFilters.orderNo && <span class="tag tag-default" style={{margin:'0 4px'}}>订单: {advanceFilters.orderNo}</span>}
+                </span>
+              </div>
+            )}
+
             {advanceLoading ? <div class="empty">加载中...</div> : advanceFailures.length === 0 ? <div class="empty">暂无批量推进失败记录</div> : (
               <table style={{ fontSize: 13 }}>
                 <thead>
@@ -310,15 +405,20 @@ export default function FailuresList() {
                 </thead>
                 <tbody>
                   {advanceFailures.map((f) => {
-                    const isConflict = f.preserved
-                    const isLimit = !isConflict && (f.errorReason.includes('门店限制') || f.errorReason.includes('无权'))
-                    const isMissing = !isConflict && !!f.missingFields
+                    const isConflict = f.reasonType === 'status_conflict'
+                    const isLimit = f.reasonType === 'clinic_restrict' || f.reasonType === 'role_restrict'
+                    const isMissing = f.reasonType === 'missing_fields'
                     let reasonTag = null
                     if (isConflict) reasonTag = <span class="tag tag-warning">状态冲突保留原值</span>
                     else if (isLimit) reasonTag = <span class="tag tag-default">权限限制</span>
                     else if (isMissing) reasonTag = <span class="tag tag-danger">信息不完整</span>
+                    let rowBg = '#fffbfb'
+                    if (f.reasonType === 'status_conflict') rowBg = '#fffbe6'
+                    else if (f.reasonType === 'clinic_restrict') rowBg = '#fff1f0'
+                    else if (f.reasonType === 'role_restrict') rowBg = '#f9f0ff'
+                    else if (f.reasonType === 'missing_fields') rowBg = '#e6f7ff'
                     return (
-                      <tr key={f.id} style={{ borderBottom: '1px solid #fff2f0', background: isConflict ? '#fffbe6' : '#fffbfb' }}>
+                      <tr key={f.id} style={{ borderBottom: '1px solid #fff2f0', background: rowBg }}>
                         <td style={{ padding: '12px 16px' }}>
                           <span class="text-primary cursor-pointer" onClick={() => window.location.hash = `/orders/${f.serviceOrderId}`}>
                             {f.orderNo}
@@ -335,9 +435,21 @@ export default function FailuresList() {
                           <span class="tag tag-warning">{f.targetLabel || f.targetStatus}</span>
                         </td>
                         <td style={{ padding: '12px 16px', fontWeight: 500 }}>
-                          <div style={{ marginBottom: 4 }}>{reasonTag}</div>
-                          <div style={{ color: isConflict ? '#d46b08' : (isMissing ? '#ff4d4f' : '#595959'), fontSize: 12 }}>
+                          <div style={{ marginBottom: 4 }}>
+                            {f.reasonType ? (
+                              <span class="tag" style={{
+                                background: reasonTypeMap[f.reasonType]?.color + '15',
+                                color: reasonTypeMap[f.reasonType]?.color,
+                                border: `1px solid ${reasonTypeMap[f.reasonType]?.color}50`,
+                                marginRight: 4
+                              }}>{reasonTypeMap[f.reasonType]?.label}</span>
+                            ) : reasonTag}
+                          </div>
+                          <div style={{ color: f.preserved ? '#d46b08' : ((isMissing && '#ff4d4f') || (isLimit && '#722ed1') || '#595959'), fontSize: 12 }}>
                             {f.errorReason}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#8c8c8c', marginTop: 2 }}>
+                            by: <span class="text-primary">{f.operator}</span>
                           </div>
                         </td>
                         <td style={{ padding: '12px 16px' }}>
@@ -348,7 +460,7 @@ export default function FailuresList() {
                           ) : <span class="text-tertiary">-</span>}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
-                          {f.correctRole ? <span class="tag tag-danger">{f.correctRole}</span> : <span class="text-tertiary">-</span>}
+                          {f.correctRole ? <span class="tag tag-danger">{correctRoleMap[f.correctRole] || f.correctRole}</span> : <span class="text-tertiary">-</span>}
                         </td>
                         <td style={{ padding: '12px 16px', fontSize: 12 }}>
                           {f.auditRemark ? (

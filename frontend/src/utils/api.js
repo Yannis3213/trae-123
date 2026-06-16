@@ -1,5 +1,17 @@
 const API_BASE = '/api'
 
+export const statusMap = {
+  pending_import: '待导入',
+  pending_verify: '待核验',
+  pending_audit: '待审计',
+  pending_process: '待处理',
+  processing: '处理中',
+  pending_followup: '待回访',
+  completed: '已完成',
+  rejected: '已驳回',
+  conflict: '状态冲突',
+}
+
 async function request(url, options = {}) {
   const token = localStorage.getItem('token')
   const headers = {

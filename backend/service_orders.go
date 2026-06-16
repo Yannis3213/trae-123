@@ -884,8 +884,8 @@ func batchUpdateStatusHandler(c *gin.Context) {
 
 		if err != nil {
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, reason_type)
+				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', ?, 'not_found')`,
 				id, "", req.TargetStatus, currentUser.RealName, currentUser.Role, "记录不存在", req.AuditRemark)
 			failList = append(failList, gin.H{
 				"id":             id,
@@ -894,6 +894,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"previousStatus": "",
 				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
+				"reasonType":     "not_found",
 			})
 			continue
 		}
@@ -901,8 +902,8 @@ func batchUpdateStatusHandler(c *gin.Context) {
 		if currentStatus == req.TargetStatus {
 			correctRole := getCorrectRoleForConflict(currentUser.Role, currentStatus)
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, reason_type)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 1, ?, ?, 'status_conflict')`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
 				"状态冲突，目标状态与当前状态相同，保留原值", correctRole, currentStatus, req.AuditRemark)
 			DB.Exec("UPDATE service_orders SET previous_status = ?, correct_role = ?, status_changed_by = ?, status_change_reason = ?, updated_at = ? WHERE id = ?",
@@ -916,14 +917,15 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"correctRole":    correctRole,
 				"previousStatus": currentStatus,
 				"auditRemark":    req.AuditRemark,
+				"reasonType":     "status_conflict",
 			})
 			continue
 		}
 
 		if isClinicBoundRole(currentUser.Role) && currentUser.Clinic != currentClinic {
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, '', 'admin', 0, ?, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, reason_type)
+				VALUES (?, ?, ?, ?, ?, ?, '', 'admin', 0, ?, ?, 'clinic_restrict')`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
 				fmt.Sprintf("门店限制：仅能处理[%s]门店，该订单属于[%s]", currentUser.Clinic, currentClinic),
 				currentStatus, req.AuditRemark)
@@ -934,6 +936,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"previousStatus": currentStatus,
 				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
+				"reasonType":     "clinic_restrict",
 			})
 			continue
 		}
@@ -941,8 +944,8 @@ func batchUpdateStatusHandler(c *gin.Context) {
 		if !canTransition(currentUser.Role, currentStatus, req.TargetStatus) {
 			correctRole := getCorrectRoleForTransition(currentUser.Role, currentStatus, req.TargetStatus)
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, reason_type)
+				VALUES (?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, 'role_restrict')`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
 				fmt.Sprintf("角色[%s]无权从[%s]推进到[%s]", currentUser.Role, statusMap[currentStatus], statusMap[req.TargetStatus]),
 				correctRole, currentStatus, req.AuditRemark)
@@ -955,6 +958,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"previousStatus": currentStatus,
 				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
+				"reasonType":     "role_restrict",
 			})
 			continue
 		}
@@ -966,8 +970,8 @@ func batchUpdateStatusHandler(c *gin.Context) {
 			if processOpinion == "" { missing = append(missing, "处理意见") }
 			correctRole := getRoleForField("responsible")
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, reason_type)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'missing_fields')`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role,
 				"信息不完整，无法推进", strings.Join(missing, ","), correctRole, currentStatus, req.AuditRemark)
 			failList = append(failList, gin.H{
@@ -979,6 +983,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"previousStatus": currentStatus,
 				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
+				"reasonType":     "missing_fields",
 			})
 			continue
 		}
@@ -996,8 +1001,8 @@ func batchUpdateStatusHandler(c *gin.Context) {
 			req.TargetStatus, currentStatus, currentUser.RealName, now, remark, req.AuditRemark, now, id)
 		if err != nil {
 			DB.Exec(`INSERT INTO batch_advance_failures
-				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark)
-				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, ?, ?)`,
+				(service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, reason_type)
+				VALUES (?, ?, ?, ?, ?, ?, '', '', 0, ?, ?, 'db_error')`,
 				id, orderNo, req.TargetStatus, currentUser.RealName, currentUser.Role, err.Error(), currentStatus, req.AuditRemark)
 			failList = append(failList, gin.H{
 				"id":             id,
@@ -1006,6 +1011,7 @@ func batchUpdateStatusHandler(c *gin.Context) {
 				"previousStatus": currentStatus,
 				"preserved":      false,
 				"auditRemark":    req.AuditRemark,
+				"reasonType":     "db_error",
 			})
 			continue
 		}
@@ -1108,6 +1114,25 @@ func getStatusOptionsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, options)
 }
 
+func inferReasonType(preserved int, errorReason string) string {
+	if preserved == 1 {
+		return "status_conflict"
+	}
+	if strings.Contains(errorReason, "门店限制") {
+		return "clinic_restrict"
+	}
+	if strings.Contains(errorReason, "无权") {
+		return "role_restrict"
+	}
+	if strings.Contains(errorReason, "不完整") || strings.Contains(errorReason, "缺少") {
+		return "missing_fields"
+	}
+	if strings.Contains(errorReason, "不存在") {
+		return "not_found"
+	}
+	return "other"
+}
+
 func listBatchAdvanceFailuresHandler(c *gin.Context) {
 	user, _ := c.Get("user")
 	currentUser := user.(*UserInfo)
@@ -1121,8 +1146,10 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	roleFilter := c.Query("role")
 	orderFilter := c.Query("orderNo")
+	reasonTypeFilter := c.Query("reasonType")
+	correctRoleFilter := c.Query("correctRole")
 
-	query := `SELECT id, service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, created_at
+	query := `SELECT id, service_order_id, order_no, target_status, operator, operator_role, error_reason, missing_fields, correct_role, preserved, previous_status, audit_remark, COALESCE(reason_type,''), created_at
 		FROM batch_advance_failures WHERE 1=1`
 	countQuery := `SELECT COUNT(*) FROM batch_advance_failures WHERE 1=1`
 	var args []interface{}
@@ -1136,6 +1163,30 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 		query += " AND order_no LIKE ?"
 		countQuery += " AND order_no LIKE ?"
 		args = append(args, "%"+orderFilter+"%")
+	}
+	if reasonTypeFilter != "" {
+		if reasonTypeFilter == "role_restrict" {
+			query += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND error_reason LIKE '%无权%'))"
+			countQuery += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND error_reason LIKE '%无权%'))"
+		} else if reasonTypeFilter == "clinic_restrict" {
+			query += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND error_reason LIKE '%门店%'))"
+			countQuery += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND error_reason LIKE '%门店%'))"
+		} else if reasonTypeFilter == "status_conflict" {
+			query += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND preserved = 1))"
+			countQuery += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND preserved = 1))"
+		} else if reasonTypeFilter == "missing_fields" {
+			query += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND (error_reason LIKE '%不完整%' OR error_reason LIKE '%缺少%')))"
+			countQuery += " AND (COALESCE(reason_type,'') = ? OR (COALESCE(reason_type,'') = '' AND (error_reason LIKE '%不完整%' OR error_reason LIKE '%缺少%')))"
+		} else {
+			query += " AND COALESCE(reason_type,'') = ?"
+			countQuery += " AND COALESCE(reason_type,'') = ?"
+		}
+		args = append(args, reasonTypeFilter)
+	}
+	if correctRoleFilter != "" {
+		query += " AND correct_role = ?"
+		countQuery += " AND correct_role = ?"
+		args = append(args, correctRoleFilter)
 	}
 
 	var total int
@@ -1168,10 +1219,16 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 			preserved      int
 			previousStatus sql.NullString
 			auditRemarkVal sql.NullString
+			reasonTypeVal  sql.NullString
 			createdAt      string
 		)
 		rows.Scan(&fID, &serviceOrderID, &orderNo, &targetStatus, &operator, &operatorRole,
-			&errorReason, &missingFields, &correctRole, &preserved, &previousStatus, &auditRemarkVal, &createdAt)
+			&errorReason, &missingFields, &correctRole, &preserved, &previousStatus, &auditRemarkVal, &reasonTypeVal, &createdAt)
+
+		rt := reasonTypeVal.String
+		if rt == "" {
+			rt = inferReasonType(preserved, errorReason)
+		}
 
 		list = append(list, gin.H{
 			"id":             fID,
@@ -1187,6 +1244,7 @@ func listBatchAdvanceFailuresHandler(c *gin.Context) {
 			"preserved":      preserved == 1,
 			"previousStatus": previousStatus.String,
 			"auditRemark":    auditRemarkVal.String,
+			"reasonType":     rt,
 			"createdAt":      formatTime(createdAt),
 		})
 	}

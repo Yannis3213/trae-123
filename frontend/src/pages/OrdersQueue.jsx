@@ -14,6 +14,27 @@ const statusColors = {
   conflict: 'tag-danger',
 }
 
+const reasonTypeMap = {
+  status_conflict: '状态冲突',
+  clinic_restrict: '跨门店拒绝',
+  role_restrict: '角色权限不足',
+  missing_fields: '信息不完整',
+  not_found: '记录不存在',
+}
+const correctRoleMap = {
+  admin: '管理员', clinic_manager: '门店经理', finance: '财务',
+  auditor: '审计员', nurse: '护士', doctor: '医生',
+}
+
+const reasonTypeTagColors = {
+  status_conflict: 'tag-warning',
+  clinic_restrict: 'tag-orange',
+  role_restrict: 'tag-purple',
+  missing_fields: 'tag-danger',
+  not_found: 'tag-default',
+  other: 'tag-info',
+}
+
 export default function OrdersQueue({ user }) {
   const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
   const userRole = currentUser.role || ''
@@ -46,6 +67,7 @@ export default function OrdersQueue({ user }) {
   const [batchAuditRemark, setBatchAuditRemark] = useState('')
   const [batchLoading, setBatchLoading] = useState(false)
   const [batchResult, setBatchResult] = useState(null)
+  const [batchFilter, setBatchFilter] = useState({ reasonType: '', correctRole: '' })
   const [statusOptions, setStatusOptions] = useState([])
 
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -118,6 +140,7 @@ export default function OrdersQueue({ user }) {
     if (!batchTarget) return
     setBatchLoading(true)
     setBatchResult(null)
+    setBatchFilter({ reasonType: '', correctRole: '' })
     try {
       const res = await api.batchUpdateStatus({
         ids: Array.from(selected),
@@ -155,6 +178,24 @@ export default function OrdersQueue({ user }) {
     }
   }
 
+  const filteredFailures = useMemo(() => {
+    const failures = (batchResult?.failures || []).map(f => {
+      if (!f.reasonType) {
+        const inferred = f.preserved ? 'status_conflict' :
+          f.error?.includes('门店') ? 'clinic_restrict' :
+          f.error?.includes('无权') ? 'role_restrict' :
+          f.missing?.length ? 'missing_fields' : 'other'
+        return { ...f, reasonType: inferred }
+      }
+      return f
+    })
+    return failures.filter(f => {
+      if (batchFilter.reasonType && f.reasonType !== batchFilter.reasonType) return false
+      if (batchFilter.correctRole && f.correctRole !== batchFilter.correctRole) return false
+      return true
+    })
+  }, [batchResult, batchFilter])
+
   return (
     <div>
       <div class="breadcrumb">
@@ -175,6 +216,7 @@ export default function OrdersQueue({ user }) {
             onClick={() => {
               setBatchResult(null)
               setBatchAuditRemark('')
+              setBatchFilter({ reasonType: '', correctRole: '' })
               setShowBatchModal(true)
             }}
           >
@@ -446,6 +488,7 @@ export default function OrdersQueue({ user }) {
                         setSelected(new Set([order.id]))
                         setBatchResult(null)
                         setBatchAuditRemark('')
+                        setBatchFilter({ reasonType: '', correctRole: '' })
                         setShowBatchModal(true)
                       }}
                     >推进</button>
@@ -527,7 +570,44 @@ export default function OrdersQueue({ user }) {
                   </div>
                   {batchResult.failures && batchResult.failures.length > 0 && (
                     <div>
-                      <div class="font-bold mb-2 text-danger">⚠️ 失败明细（{batchResult.failCount}条）</div>
+                      <div class="grid grid-cols-3 gap-3 mb-3" style={{ alignItems: 'flex-end' }}>
+                        <div class="form-item" style={{ marginBottom: 0 }}>
+                          <label style={{ fontSize: 12 }}>失败归因</label>
+                          <select
+                            class="form-input"
+                            style={{ fontSize: 12 }}
+                            value={batchFilter.reasonType}
+                            onChange={(e) => setBatchFilter((f) => ({ ...f, reasonType: e.target.value }))}
+                          >
+                            <option value="">全部归因</option>
+                            {Object.keys(reasonTypeMap).map((k) => (
+                              <option key={k} value={k}>{reasonTypeMap[k]}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div class="form-item" style={{ marginBottom: 0 }}>
+                          <label style={{ fontSize: 12 }}>补正角色</label>
+                          <select
+                            class="form-input"
+                            style={{ fontSize: 12 }}
+                            value={batchFilter.correctRole}
+                            onChange={(e) => setBatchFilter((f) => ({ ...f, correctRole: e.target.value }))}
+                          >
+                            <option value="">全部角色</option>
+                            {Object.keys(correctRoleMap).map((k) => (
+                              <option key={k} value={k}>{correctRoleMap[k]}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <button
+                            class="btn"
+                            style={{ fontSize: 12 }}
+                            onClick={() => setBatchFilter({ reasonType: '', correctRole: '' })}
+                          >重置</button>
+                        </div>
+                      </div>
+                      <div class="font-bold mb-2 text-danger">⚠️ 失败明细（共 {filteredFailures.length} / {batchResult.failCount} 条筛选结果）</div>
                       <div style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 8 }}>
                         <table style={{ fontSize: 12 }}>
                           <thead>
@@ -540,10 +620,15 @@ export default function OrdersQueue({ user }) {
                             </tr>
                           </thead>
                           <tbody>
-                            {batchResult.failures.map((f, i) => (
+                            {filteredFailures.map((f, i) => (
                               <tr key={i} style={{ borderBottom: '1px solid #f0f0f0' }}>
                                 <td style={{ padding: '8px 12px' }}>#{f.id}</td>
                                 <td style={{ padding: '8px 12px' }}>
+                                  <div style={{ marginBottom: 4 }}>
+                                    <span class={`tag ${reasonTypeTagColors[f.reasonType] || 'tag-default'}`}>
+                                      {reasonTypeMap[f.reasonType] || '其他'}
+                                    </span>
+                                  </div>
                                   {f.preserved ? (
                                     <span class="tag tag-warning">
                                       {f.currentLabel} → 保留原值 · {f.error}
@@ -580,6 +665,7 @@ export default function OrdersQueue({ user }) {
                         setShowBatchModal(false)
                         setBatchResult(null)
                         setBatchAuditRemark('')
+                        setBatchFilter({ reasonType: '', correctRole: '' })
                       }}
                     >关闭</button>
                   </div>
