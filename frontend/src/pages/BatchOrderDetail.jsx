@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { getBatchOrder, listProcessingRecords, listSampleArchives, listAuditTrail } from '../api/client'
+import {
+  getBatchOrder,
+  listAuditTrail,
+  createProcessingRecord,
+  createSampleArchive,
+} from '../api/client'
 import './BatchOrderDetail.css'
 
 const STATUS_MAP = {
@@ -19,24 +24,74 @@ export default function BatchOrderDetail() {
   const [samples, setSamples] = useState([])
   const [auditTrail, setAuditTrail] = useState([])
   const [loading, setLoading] = useState(true)
+  const [showRecordForm, setShowRecordForm] = useState(false)
+  const [showSampleForm, setShowSampleForm] = useState(false)
+  const [recordForm, setRecordForm] = useState({})
+  const [sampleForm, setSampleForm] = useState({})
+  const [formError, setFormError] = useState('')
 
-  useEffect(() => {
+  function loadData() {
     setLoading(true)
     Promise.all([
       getBatchOrder(id),
-      listProcessingRecords(id),
-      listSampleArchives(id),
       listAuditTrail(id),
     ])
-      .then(([o, r, s, a]) => {
-        setOrder(o)
-        setRecords(r || [])
-        setSamples(s || [])
-        setAuditTrail(a || [])
+      .then(([detail, audit]) => {
+        setOrder(detail.order)
+        setRecords(detail.processing_records || [])
+        setSamples(detail.sample_archives || [])
+        setAuditTrail(audit || [])
       })
       .catch(() => {})
       .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    loadData()
   }, [id])
+
+  async function handleAddRecord() {
+    setFormError('')
+    if (!recordForm.action) {
+      setFormError('请输入操作名称')
+      return
+    }
+    try {
+      await createProcessingRecord({
+        order_id: Number(id),
+        action: recordForm.action,
+        opinion: recordForm.opinion || '',
+        remark: recordForm.remark || '',
+      })
+      setShowRecordForm(false)
+      setRecordForm({})
+      loadData()
+    } catch (err) {
+      setFormError(err.message)
+    }
+  }
+
+  async function handleAddSample() {
+    setFormError('')
+    if (!sampleForm.sample_name) {
+      setFormError('请输入样品名称')
+      return
+    }
+    try {
+      await createSampleArchive({
+        order_id: Number(id),
+        sample_no: sampleForm.sample_no || '',
+        sample_name: sampleForm.sample_name,
+        archive_location: sampleForm.archive_location || '',
+        remark: sampleForm.remark || '',
+      })
+      setShowSampleForm(false)
+      setSampleForm({})
+      loadData()
+    } catch (err) {
+      setFormError(err.message)
+    }
+  }
 
   if (loading) return <div className="loading">加载中...</div>
   if (!order) return <div className="empty-state">未找到该加工单</div>
@@ -54,7 +109,7 @@ export default function BatchOrderDetail() {
           </div>
           <div className="detail-item">
             <span className="detail-label">原料批次号</span>
-            <span className="detail-value">{order.material_batch_no}</span>
+            <span className="detail-value">{order.batch_no}</span>
           </div>
           <div className="detail-item">
             <span className="detail-label">原料名称</span>
@@ -94,7 +149,12 @@ export default function BatchOrderDetail() {
       </div>
 
       <div className="detail-section">
-        <h3>加工记录</h3>
+        <div className="section-header">
+          <h3>加工记录</h3>
+          <button className="btn btn-sm btn-primary" onClick={() => { setShowRecordForm(true); setFormError(''); setRecordForm({}); }}>
+            新增加工记录
+          </button>
+        </div>
         <div className="card">
           {records.length === 0 ? (
             <div className="empty-state">暂无加工记录</div>
@@ -103,7 +163,11 @@ export default function BatchOrderDetail() {
               {records.map((r) => (
                 <div key={r.id} className="timeline-item">
                   <div className="tl-time">{r.created_at}</div>
-                  <div className="tl-content">{r.content || r.description}</div>
+                  <div className="tl-content">
+                    <div className="tl-action"><strong>{r.action}</strong> - {r.operator_name}</div>
+                    {r.opinion && <div className="tl-opinion">意见：{r.opinion}</div>}
+                    {r.remark && <div className="tl-remark">备注：{r.remark}</div>}
+                  </div>
                 </div>
               ))}
             </div>
@@ -112,16 +176,23 @@ export default function BatchOrderDetail() {
       </div>
 
       <div className="detail-section">
-        <h3>留样记录</h3>
+        <div className="section-header">
+          <h3>留样记录</h3>
+          <button className="btn btn-sm btn-primary" onClick={() => { setShowSampleForm(true); setFormError(''); setSampleForm({}); }}>
+            新增留样
+          </button>
+        </div>
         <div className="card">
           {samples.length === 0 ? (
             <div className="empty-state">暂无留样记录</div>
           ) : (
             samples.map((s) => (
               <div key={s.id} className="sample-item">
-                <strong>{s.sample_name || s.name}</strong>
-                {s.sample_spec && <span style={{ color: '#888', marginLeft: 8 }}>{s.sample_spec}</span>}
-                <span style={{ color: '#999', marginLeft: 8, fontSize: 12 }}>{s.created_at}</span>
+                <strong>{s.sample_name}</strong>
+                {s.sample_no && <span style={{ color: '#888', marginLeft: 8 }}>编号：{s.sample_no}</span>}
+                {s.archive_location && <span style={{ color: '#888', marginLeft: 8 }}>位置：{s.archive_location}</span>}
+                {s.remark && <div style={{ color: '#666', fontSize: 13, marginTop: 4 }}>备注：{s.remark}</div>}
+                <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>{s.archived_at}</div>
               </div>
             ))
           )}
@@ -138,18 +209,77 @@ export default function BatchOrderDetail() {
               {auditTrail.map((a) => (
                 <li key={a.id} className="audit-item">
                   <div className="audit-status">
-                    <span className="from">{STATUS_MAP[a.old_status] || a.old_status || '-'}</span>
-                    <span className="arrow">→</span>
-                    <span className="to">{STATUS_MAP[a.new_status] || a.new_status}</span>
+                    <span className="from">{a.from_status ? (STATUS_MAP[a.from_status] || a.from_status) : '-'}</span>
+                    {a.from_status && a.to_status && <span className="arrow">→</span>}
+                    <span className="to">{STATUS_MAP[a.to_status] || a.to_status}</span>
                   </div>
-                  <span className="audit-operator">{a.operator || a.username}</span>
-                  <span className="audit-time">{a.created_at}</span>
+                  <div className="audit-detail">
+                    <span className="audit-action">{a.action}</span>
+                    <span className="audit-operator">{a.operator_name}</span>
+                    <span className="audit-time">{a.created_at}</span>
+                  </div>
+                  {a.detail && <div className="audit-detail-text">{a.detail}</div>}
+                  {a.exception_reason && <div className="audit-exception">异常原因：{a.exception_reason}</div>}
                 </li>
               ))}
             </ul>
           )}
         </div>
       </div>
+
+      {showRecordForm && (
+        <div className="modal-overlay" onClick={() => setShowRecordForm(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>新增加工记录</h3>
+            {formError && <div className="error-msg">{formError}</div>}
+            <div className="form-group">
+              <label>操作 *</label>
+              <input value={recordForm.action || ''} onChange={(e) => setRecordForm({ ...recordForm, action: e.target.value })} placeholder="如：投料、搅拌、分装" />
+            </div>
+            <div className="form-group">
+              <label>意见</label>
+              <textarea value={recordForm.opinion || ''} onChange={(e) => setRecordForm({ ...recordForm, opinion: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>备注</label>
+              <textarea value={recordForm.remark || ''} onChange={(e) => setRecordForm({ ...recordForm, remark: e.target.value })} />
+            </div>
+            <div className="modal-actions">
+              <button className="btn btn-secondary" onClick={() => setShowRecordForm(false)}>取消</button>
+              <button className="btn btn-primary" onClick={handleAddRecord}>提交</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSampleForm && (
+        <div className="modal-overlay" onClick={() => setShowSampleForm(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>新增留样</h3>
+            {formError && <div className="error-msg">{formError}</div>}
+            <div className="form-group">
+              <label>样品编号</label>
+              <input value={sampleForm.sample_no || ''} onChange={(e) => setSampleForm({ ...sampleForm, sample_no: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>样品名称 *</label>
+              <input value={sampleForm.sample_name || ''} onChange={(e) => setSampleForm({ ...sampleForm, sample_name: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>存档位置</label>
+              <input value={sampleForm.archive_location || ''} onChange={(e) => setSampleForm({ ...sampleForm, archive_location: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>备注</label>
+              <textarea value={sampleForm.remark || ''} onChange={(e) => setSampleForm({ ...sampleForm, remark: e.target.value })} />
+            </div>
+            <div className="modal-actions">
+              <button className="btn btn-secondary" onClick={() => setShowSampleForm(false)}>取消</button>
+              <button className="btn btn-primary" onClick={handleAddSample}>提交</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

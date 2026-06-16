@@ -40,7 +40,7 @@ export default function ManagerWorkbench() {
 
   const totalCount = orders.length
   const pendingArchiveCount = orders.filter((o) => o.status === 'pending_review').length
-  const overdueCount = orders.filter((o) => isOverdue(o.deadline)).length
+  const overdueCount = orders.filter((o) => o.is_overdue).length
   const archivedCount = orders.filter((o) => o.status === 'archived').length
 
   function toggleSelect(id) {
@@ -77,7 +77,7 @@ export default function ManagerWorkbench() {
     }
     const hasOverdue = orders
       .filter((o) => selectedIds.includes(o.id))
-      .some((o) => isOverdue(o.deadline))
+      .some((o) => o.is_overdue)
     if (hasOverdue) {
       setError('逾期单据不能整批放行')
       return
@@ -173,7 +173,7 @@ export default function ManagerWorkbench() {
                     {order.order_no}
                   </span>
                 </td>
-                <td>{order.material_batch_no}</td>
+                <td>{order.batch_no}</td>
                 <td>{order.material_name}</td>
                 <td>{order.quantity}{order.unit ? ` ${order.unit}` : ''}</td>
                 <td>{order.responsible_person}</td>

@@ -25,14 +25,17 @@ async function request(method, path, body) {
     window.location.href = '/login'
     throw new Error('未授权，请重新登录')
   }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: '请求失败' }))
-    throw new Error(err.message || err.error || '请求失败')
-  }
   if (res.headers.get('content-type')?.includes('text/csv')) {
+    if (!res.ok) {
+      throw new Error('导出失败')
+    }
     return res
   }
-  return res.json()
+  const json = await res.json().catch(() => ({ success: false, error: '请求失败' }))
+  if (!json.success) {
+    throw new Error(json.error || '请求失败')
+  }
+  return json.data
 }
 
 export function login(username, password) {

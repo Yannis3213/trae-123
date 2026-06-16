@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -110,6 +111,7 @@ func (h *Handler) ReviewBatchOrder(w http.ResponseWriter, r *http.Request) {
 	username, _ := h.getContextUser(r)
 	displayName := h.getUserDisplayName(username)
 	h.addAuditTrail(id, "review", "pending_review", "pending_review", username, "qc_supervisor", displayName+"审核了加工单，意见："+req.ProcessingOpinion, "")
+	h.addProcessingRecord(id, "品控办理", username, req.ProcessingOpinion, req.AuditRemark)
 
 	var createdBy int64
 	h.DB.QueryRow("SELECT created_by FROM batch_orders WHERE id = ?", id).Scan(&createdBy)
@@ -149,6 +151,12 @@ func (h *Handler) ArchiveBatchOrder(w http.ResponseWriter, r *http.Request) {
 	username, _ := h.getContextUser(r)
 	displayName := h.getUserDisplayName(username)
 	h.addAuditTrail(id, "archive", "pending_review", "archived", username, "production_manager", displayName+"归档了加工单", "")
+	h.addProcessingRecord(id, "生产归档", username, "已完成归档", req.AuditRemark)
+
+	var batchNo, materialName string
+	h.DB.QueryRow("SELECT batch_no, material_name FROM batch_orders WHERE id = ?", id).Scan(&batchNo, &materialName)
+	sampleNo := fmt.Sprintf("S-%s", batchNo)
+	h.addSampleArchive(id, sampleNo, materialName+"留样", "中央厨房冷库A区", username, "月底集中归档留样")
 
 	var createdBy int64
 	h.DB.QueryRow("SELECT created_by FROM batch_orders WHERE id = ?", id).Scan(&createdBy)
@@ -242,6 +250,7 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.addAuditTrail(oid, "batch_"+req.Action, currentStatus, currentStatus, username, role, displayName+"批量操作："+req.Action, "")
+		h.addProcessingRecord(oid, "批量处理-"+req.Action, username, req.ProcessingOpinion, req.AuditRemark)
 	}
 
 	h.jsonOK(w, map[string]interface{}{"affected": len(req.OrderIDs)})

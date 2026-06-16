@@ -39,7 +39,7 @@ export default function QCWorkbench() {
 
   const pendingCount = orders.filter((o) => o.status === 'pending_review').length
   const reviewedToday = 0
-  const overdueCount = orders.filter((o) => isOverdue(o.deadline)).length
+  const overdueCount = orders.filter((o) => o.is_overdue).length
 
   async function handleReview() {
     setError('')
@@ -124,7 +124,7 @@ export default function QCWorkbench() {
                     {order.order_no}
                   </span>
                 </td>
-                <td>{order.material_batch_no}</td>
+                <td>{order.batch_no}</td>
                 <td>{order.material_name}</td>
                 <td>{order.quantity}{order.unit ? ` ${order.unit}` : ''}</td>
                 <td>{order.responsible_person}</td>

@@ -57,12 +57,30 @@ func (h *Handler) getUserDisplayName(username string) string {
 	return name
 }
 
-func (h *Handler) addAuditTrail(orderID int64, action, fromStatus, toStatus, operatorName, operatorRole, detail, exceptionReason string) {
-	operatorID := h.getUserID(operatorName)
+func (h *Handler) addAuditTrail(orderID int64, action, fromStatus, toStatus, username, operatorRole, detail, exceptionReason string) {
+	operatorID := h.getUserID(username)
+	displayName := h.getUserDisplayName(username)
 	h.DB.Exec(
 		`INSERT INTO audit_trail (order_id, action, from_status, to_status, operator_id, operator_name, operator_role, detail, exception_reason)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		orderID, action, fromStatus, toStatus, operatorID, operatorName, operatorRole, detail, exceptionReason,
+		orderID, action, fromStatus, toStatus, operatorID, displayName, operatorRole, detail, exceptionReason,
+	)
+}
+
+func (h *Handler) addProcessingRecord(orderID int64, action, username, opinion, remark string) {
+	operatorID := h.getUserID(username)
+	displayName := h.getUserDisplayName(username)
+	h.DB.Exec(
+		"INSERT INTO processing_records (order_id, action, operator_id, operator_name, opinion, remark) VALUES (?, ?, ?, ?, ?, ?)",
+		orderID, action, operatorID, displayName, opinion, remark,
+	)
+}
+
+func (h *Handler) addSampleArchive(orderID int64, sampleNo, sampleName, archiveLocation, username, remark string) {
+	operatorID := h.getUserID(username)
+	h.DB.Exec(
+		"INSERT INTO sample_archives (order_id, sample_no, sample_name, archive_location, archived_by, remark) VALUES (?, ?, ?, ?, ?, ?)",
+		orderID, sampleNo, sampleName, archiveLocation, operatorID, remark,
 	)
 }
 

@@ -33,7 +33,7 @@ export default function Statistics() {
 
   if (loading) return <div className="loading">加载中...</div>
 
-  const totalOrders = overview.total_orders || 0
+  const totalOrders = overview.total || 0
   const maxStatus = Math.max(...byStatus.map((s) => s.count), 1)
   const maxMonth = Math.max(...byMonth.map((m) => m.count), 1)
 
@@ -43,7 +43,7 @@ export default function Statistics() {
 
       <div className="stats-overview">
         <div className="stat-card">
-          <div className="stat-value">{overview.total_orders || 0}</div>
+          <div className="stat-value">{overview.total || 0}</div>
           <div className="stat-label">加工单总数</div>
         </div>
         <div className="stat-card">

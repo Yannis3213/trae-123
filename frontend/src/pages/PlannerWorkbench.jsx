@@ -38,8 +38,8 @@ export default function PlannerWorkbench() {
   }, [statusFilter])
 
   const draftCount = orders.filter((o) => o.status === 'draft').length
-  const pendingSuppCount = orders.filter((o) => o.status === 'draft' && o.needs_supplement).length
-  const overdueCount = orders.filter((o) => isOverdue(o.deadline)).length
+  const pendingSuppCount = orders.filter((o) => o.status === 'draft' && !o.material_spec).length
+  const overdueCount = orders.filter((o) => o.is_overdue).length
 
   async function handleCreate() {
     setError('')
@@ -133,7 +133,7 @@ export default function PlannerWorkbench() {
                     {order.order_no}
                   </span>
                 </td>
-                <td>{order.material_batch_no}</td>
+                <td>{order.batch_no}</td>
                 <td>{order.material_name}</td>
                 <td>{order.quantity}{order.unit ? ` ${order.unit}` : ''}</td>
                 <td>{order.responsible_person}</td>
@@ -180,7 +180,7 @@ export default function PlannerWorkbench() {
             {error && <div className="error-msg">{error}</div>}
             <div className="form-group">
               <label>原料批次号</label>
-              <input value={form.material_batch_no || ''} onChange={(e) => setForm({ ...form, material_batch_no: e.target.value })} />
+              <input value={form.batch_no || ''} onChange={(e) => setForm({ ...form, batch_no: e.target.value })} />
             </div>
             <div className="form-group">
               <label>原料名称</label>
