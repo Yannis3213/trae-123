@@ -1,5 +1,6 @@
 const { getDB } = require('../lib/db');
 const { authHook, requireRole } = require('../lib/auth');
+const { getVisibilityClause, canViewComplaint } = require('../lib/visibility');
 
 function addAudit(db, complaintId, user, action, oldStatus, newStatus, detail) {
   db.prepare(`
@@ -41,16 +42,9 @@ async function complaintRoutes(fastify, options) {
       params.push(kw, kw, kw, kw);
     }
 
-    if (request.user.role === 'registrar') {
-      where.push('(registrar_id = ? OR registrar_id IS NULL)');
-      params.push(request.user.id);
-    } else if (request.user.role === 'supervisor') {
-      where.push('status IN (?, ?)');
-      params.push('待分派', '已转办');
-    } else if (request.user.role === 'reviewer') {
-      where.push('status IN (?, ?)');
-      params.push('已转办', '已回访');
-    }
+    const vis = getVisibilityClause(request.user.role, request.user.id);
+    where.push(vis.clause);
+    params.push(...vis.params);
 
     if (is_overdue !== undefined) {
       where.push('is_overdue = ?');
@@ -88,19 +82,9 @@ async function complaintRoutes(fastify, options) {
 
   fastify.get('/api/complaints/stats', async (request, reply) => {
     const baseSQL = 'SELECT status, COUNT(*) as cnt FROM complaints';
-    let whereClause = '';
-    const params = [];
-
-    if (request.user.role === 'registrar') {
-      whereClause = 'WHERE registrar_id = ? OR registrar_id IS NULL';
-      params.push(request.user.id);
-    } else if (request.user.role === 'supervisor') {
-      whereClause = 'WHERE status IN (?, ?)';
-      params.push('待分派', '已转办');
-    } else if (request.user.role === 'reviewer') {
-      whereClause = 'WHERE status IN (?, ?)';
-      params.push('已转办', '已回访');
-    }
+    const vis = getVisibilityClause(request.user.role, request.user.id);
+    const whereClause = 'WHERE ' + vis.clause;
+    const params = [...vis.params];
 
     const byStatus = db.prepare(`${baseSQL} ${whereClause} GROUP BY status`).all(...params);
     const extraStats = db.prepare(`
@@ -134,6 +118,9 @@ async function complaintRoutes(fastify, options) {
     const complaint = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id);
     if (!complaint) {
       return reply.status(404).send({ error: '投诉工单不存在' });
+    }
+    if (!canViewComplaint(complaint, request.user.role, request.user.id)) {
+      return reply.status(403).send({ error: '无权限查看此投诉工单' });
     }
     const audits = db.prepare(`
       SELECT * FROM audit_trails
@@ -262,6 +249,13 @@ async function complaintRoutes(fastify, options) {
 
   fastify.get('/api/complaints/:id/audits', async (request, reply) => {
     const id = parseInt(request.params.id);
+    const complaint = db.prepare('SELECT * FROM complaints WHERE id = ?').get(id);
+    if (!complaint) {
+      return reply.status(404).send({ error: '投诉工单不存在' });
+    }
+    if (!canViewComplaint(complaint, request.user.role, request.user.id)) {
+      return reply.status(403).send({ error: '无权限查看此投诉工单的审计记录' });
+    }
     const audits = db.prepare(`
       SELECT * FROM audit_trails WHERE complaint_id = ? ORDER BY created_at DESC
     `).all(id);
