@@ -88,13 +88,41 @@ def get_form_summary(form_id: int, user_role: Optional[str] = None) -> Optional[
     }
 
 
+def _calculate_business_priority(form: Dict[str, Any]) -> int:
+    priority = 0
+    if form.get("has_discrepancy") and form.get("source") == "import":
+        priority += 100
+    if form.get("form_status") == "correction_needed":
+        priority += 50
+    if form.get("has_discrepancy"):
+        priority += 25
+    if form.get("source") == "import":
+        priority += 10
+    return priority
+
+
 def get_form_summary_by_registration(
     registration_id: int, user_role: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
-    form = database.query_one(
-        "SELECT id FROM reader_activity_forms WHERE registration_id = ? ORDER BY created_at DESC LIMIT 1",
+    forms = database.query_all(
+        """SELECT id, has_discrepancy, source, form_status, business_priority, created_at
+           FROM reader_activity_forms WHERE registration_id = ?""",
         (registration_id,),
     )
-    if not form:
+    if not forms:
         return None
-    return get_form_summary(form["id"], user_role)
+
+    best_form = None
+    best_score = -1
+
+    for form in forms:
+        score = _calculate_business_priority(form)
+        score += form.get("business_priority", 0)
+        if score > best_score:
+            best_score = score
+            best_form = form
+        elif score == best_score:
+            if form["created_at"] > best_form["created_at"]:
+                best_form = form
+
+    return get_form_summary(best_form["id"], user_role)

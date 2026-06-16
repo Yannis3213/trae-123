@@ -224,7 +224,7 @@ const CheckinPanel = forwardRef<CheckinPanelRef, Props>(({ user, onCheckinComple
                             )}
 
                             {checkin.activity_form.processing_records && checkin.activity_form.processing_records.length > 0 && (
-                              <div>
+                              <div style={{ marginBottom: '12px' }}>
                                 <h4 style={{ fontSize: '12px', fontWeight: 600, marginBottom: '8px', color: '#0369a1' }}>
                                   📋 处理记录 (最近{checkin.activity_form.processing_records.length}条)
                                 </h4>
@@ -232,6 +232,24 @@ const CheckinPanel = forwardRef<CheckinPanelRef, Props>(({ user, onCheckinComple
                                   <div key={idx} style={{ fontSize: '11px', lineHeight: '1.6', marginBottom: '4px', color: '#374151' }}>
                                     • [{r.created_at.substring(5, 16)}] <strong>{r.operator_name}</strong>: {r.action}
                                     {r.remark && <span style={{ color: '#6b7280' }}> - {r.remark}</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {checkin.activity_form.audit_notes && checkin.activity_form.audit_notes.length > 0 && (
+                              <div>
+                                <h4 style={{ fontSize: '12px', fontWeight: 600, marginBottom: '8px', color: '#7c3aed' }}>
+                                  📝 审计备注 (最近{checkin.activity_form.audit_notes.length}条)
+                                </h4>
+                                {checkin.activity_form.audit_notes.map((n, idx) => (
+                                  <div key={idx} style={{ fontSize: '11px', lineHeight: '1.6', marginBottom: '6px' }}>
+                                    <span className={`tag ${n.note_type === 'correction' ? 'tag-warning' : n.note_type === 'review' ? 'tag-info' : 'tag'}`} style={{ marginRight: '6px' }}>
+                                      {n.note_type === 'correction' ? '补正' : n.note_type === 'review' ? '审核' : n.note_type}
+                                    </span>
+                                    <strong>{n.operator_name}</strong>
+                                    <span style={{ color: '#6b7280', fontSize: '10px', marginLeft: '4px' }}>[{n.created_at.substring(5, 16)}]</span>
+                                    <div style={{ marginLeft: '24px', marginTop: '2px', color: '#374151' }}>{n.content}</div>
                                   </div>
                                 ))}
                               </div>

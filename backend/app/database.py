@@ -116,6 +116,7 @@ def init_db():
         discrepancy_fields TEXT,
         import_data TEXT,
         online_data TEXT,
+        business_priority INTEGER DEFAULT 0,
         deadline TEXT,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),

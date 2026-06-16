@@ -412,13 +412,19 @@ async def create_form(
                     "data_source": field_sources[field],
                 })
 
+    business_priority = 0
+    if has_discrepancy and form_data.source == "import":
+        business_priority = 100
+    elif has_discrepancy:
+        business_priority = 50
+
     form_id = database.execute(
         """INSERT INTO reader_activity_forms
            (form_no, registration_id, event_id, reader_name, reader_card_no, reader_phone,
             activity_title, activity_date, form_status, source, import_batch_id,
             has_discrepancy, discrepancy_fields, import_data, online_data,
-            deadline, created_by, current_handler, version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+            business_priority, deadline, created_by, current_handler, version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
         (
             form_no,
             registration_id,
@@ -434,6 +440,7 @@ async def create_form(
             json.dumps(discrepancy_details, ensure_ascii=False) if discrepancy_details else None,
             json.dumps(import_data, ensure_ascii=False) if import_data else None,
             json.dumps(online_data, ensure_ascii=False) if online_data else None,
+            business_priority,
             deadline,
             current_user["id"],
             current_user["id"],
