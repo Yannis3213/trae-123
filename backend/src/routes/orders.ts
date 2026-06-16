@@ -5,6 +5,15 @@ import { logOperation, updateOrderTimestamp, generateOrderNo } from '../utils/or
 import { buildOrderPermissionFilter, canAccessOrder, roleQueueNames } from '../utils/permission.js';
 import type { Role, OrderStatus, OrderCategory, ExceptionType } from '../types.js';
 
+const roleLabels: Record<Role, string> = {
+  registrar: '家政登记员',
+  audit_supervisor: '家政审核主管',
+  review_leader: '复核负责人',
+  dispatch_customer_service: '派单客服',
+  service_supervisor: '服务督导',
+  city_manager: '城市经理',
+};
+
 export const ordersRouter = new Hono();
 
 ordersRouter.use('*', authMiddleware());
@@ -341,34 +350,44 @@ ordersRouter.post('/:id/audit', roleMiddleware(['audit_supervisor']), async (c) 
   }
 
   if (order.status !== 'pending_dispatch') {
-    return c.json({ success: false, message: '订单状态不允许审核' }, 400);
+    return c.json({ success: false, message: `订单状态不允许审核，当前状态：${order.status}` }, 400);
+  }
+
+  if (body.pass === false) {
+    const opinion = (body.opinion || '').trim();
+    if (!opinion) {
+      return c.json({ success: false, message: '审核退回必须填写退回原因' }, 400);
+    }
   }
 
   const newStatus: OrderStatus = body.pass ? 'processing' : 'returned_for_correction';
+  const opinion = (body.opinion || '').trim() || null;
 
   db.prepare(`
     UPDATE orders
     SET status = ?, audit_supervisor_id = ?, review_opinion = ?
     WHERE id = ?
-  `).run(newStatus, user.userId, body.opinion || null, id);
+  `).run(newStatus, user.userId, opinion, id);
 
   updateOrderTimestamp(id);
 
-  const opinionText = body.opinion ? `，意见：${body.opinion}` : '';
+  const opinionText = opinion ? `，意见：${opinion}` : '';
+  const description = body.pass
+    ? `审核主管[${user.name}]审核通过，责任人已更新${opinionText}`
+    : `审核主管[${user.name}]审核退回，失败原因：${opinion || '未填写原因'}`;
+
   logOperation({
     orderId: id,
     userId: user.userId,
     userName: user.name,
     userRole: user.role,
     action: body.pass ? 'audit_pass' : 'audit_reject',
-    description: body.pass
-      ? `审核主管[${user.name}]审核通过${opinionText}`
-      : `审核主管[${user.name}]审核退回${opinionText}`,
+    description,
     fromStatus: order.status,
     toStatus: newStatus,
   });
 
-  return c.json({ success: true, message: body.pass ? '审核通过' : '已退回' });
+  return c.json({ success: true, message: body.pass ? '审核通过' : '已退回，原因已记录' });
 });
 
 ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) => {
@@ -386,17 +405,26 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
   }
 
   if (order.status !== 'processing' && order.status !== 'reviewing') {
-    return c.json({ success: false, message: '订单状态不允许复核' }, 400);
+    return c.json({ success: false, message: `订单状态不允许复核，当前状态：${order.status}` }, 400);
   }
 
-  const opinionText = body.opinion ? `，意见：${body.opinion}` : '';
+  const opinion = (body.opinion || '').trim();
+  if (!opinion) {
+    return c.json({ success: false, message: '复核必须填写复核意见' }, 400);
+  }
+
+  if (body.pass && order.is_overdue === 1) {
+    return c.json({ success: false, message: '逾期订单不能直接复核通过，需先处理逾期问题' }, 400);
+  }
+
+  const newStatus: OrderStatus = body.pass ? 'closed' : 'returned_for_correction';
 
   if (body.pass) {
     db.prepare(`
       UPDATE orders
       SET status = 'closed', review_leader_id = ?, review_opinion = ?, closed_at = datetime('now', 'localtime')
       WHERE id = ?
-    `).run(user.userId, body.opinion || null, id);
+    `).run(user.userId, opinion, id);
 
     logOperation({
       orderId: id,
@@ -404,7 +432,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
       userName: user.name,
       userRole: user.role,
       action: 'review_pass',
-      description: `复核负责人[${user.name}]复核通过，订单归档${opinionText}`,
+      description: `复核负责人[${user.name}]复核通过，责任人已更新，归档意见：${opinion}`,
       fromStatus: order.status,
       toStatus: 'closed',
     });
@@ -413,7 +441,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
       UPDATE orders
       SET status = 'returned_for_correction', review_leader_id = ?, review_opinion = ?
       WHERE id = ?
-    `).run(user.userId, body.opinion || null, id);
+    `).run(user.userId, opinion, id);
 
     logOperation({
       orderId: id,
@@ -421,7 +449,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
       userName: user.name,
       userRole: user.role,
       action: 'review_return',
-      description: `复核负责人[${user.name}]退回补正${opinionText}`,
+      description: `复核负责人[${user.name}]退回补正，失败原因：${opinion}`,
       fromStatus: order.status,
       toStatus: 'returned_for_correction',
     });
@@ -429,7 +457,7 @@ ordersRouter.post('/:id/review', roleMiddleware(['review_leader']), async (c) =>
 
   updateOrderTimestamp(id);
 
-  return c.json({ success: true, message: body.pass ? '复核通过，已归档' : '已退回补正' });
+  return c.json({ success: true, message: body.pass ? '复核通过，已归档' : '已退回补正，原因已记录' });
 });
 
 ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
@@ -447,7 +475,12 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
   }
 
   if (order.status !== 'returned_for_correction') {
-    return c.json({ success: false, message: '订单状态不允许补正' }, 400);
+    return c.json({ success: false, message: `订单状态不允许补正，当前状态：${order.status}` }, 400);
+  }
+
+  const correctionNote = (body.correction_note || '').trim();
+  if (!correctionNote) {
+    return c.json({ success: false, message: '补正必须填写补正说明' }, 400);
   }
 
   const updateFields: string[] = [];
@@ -491,7 +524,7 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
   }
 
   updateFields.push('correction_note = ?');
-  updateParams.push(body.correction_note || '');
+  updateParams.push(correctionNote);
   updateFields.push('status = ?');
   updateParams.push('pending_dispatch');
 
@@ -502,7 +535,7 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
   updateOrderTimestamp(id);
 
   const changeText = changedFields.length > 0 ? `，修改项：${changedFields.join('；')}` : '';
-  const noteText = body.correction_note ? `，补正说明：${body.correction_note}` : '';
+  const description = `登记员[${user.name}]提交补正，补正说明：${correctionNote}${changeText}`;
 
   logOperation({
     orderId: id,
@@ -510,7 +543,7 @@ ordersRouter.post('/:id/correct', roleMiddleware(['registrar']), async (c) => {
     userName: user.name,
     userRole: user.role,
     action: 'correction_submit',
-    description: `登记员[${user.name}]提交补正${changeText}${noteText}`,
+    description,
     fromStatus: 'returned_for_correction',
     toStatus: 'pending_dispatch',
   });
@@ -532,6 +565,15 @@ ordersRouter.post('/:id/report-exception', roleMiddleware(['service_supervisor',
     return c.json({ success: false, message: '权限不足' }, 403);
   }
 
+  if (order.status !== 'processing') {
+    return c.json({ success: false, message: `只能上报处理中订单的异常，当前状态：${order.status}` }, 400);
+  }
+
+  const exceptionReason = (body.exception_reason || '').trim();
+  if (!exceptionReason) {
+    return c.json({ success: false, message: '异常上报必须填写异常原因' }, 400);
+  }
+
   const previousException = order.exception_type;
   const previousReason = order.exception_reason;
 
@@ -539,7 +581,7 @@ ordersRouter.post('/:id/report-exception', roleMiddleware(['service_supervisor',
     UPDATE orders
     SET exception_type = ?, exception_reason = ?
     WHERE id = ?
-  `).run(body.exception_type, body.exception_reason, id);
+  `).run(body.exception_type, exceptionReason, id);
 
   updateOrderTimestamp(id);
 
@@ -547,16 +589,18 @@ ordersRouter.post('/:id/report-exception', roleMiddleware(['service_supervisor',
     ? `（原异常：${previousException} - ${previousReason || '无'}）`
     : '';
 
+  const description = `${roleLabels[user.role as Role]}[${user.name}]上报异常 [${body.exception_type}]，失败原因：${exceptionReason}${previousText}`;
+
   logOperation({
     orderId: id,
     userId: user.userId,
     userName: user.name,
     userRole: user.role,
     action: 'report_exception',
-    description: `[${user.name}]上报异常 [${body.exception_type}]：${body.exception_reason}${previousText}`,
+    description,
   });
 
-  return c.json({ success: true, message: '异常已上报' });
+  return c.json({ success: true, message: '异常已上报，原因已记录' });
 });
 
 ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service']), async (c) => {
@@ -573,7 +617,7 @@ ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service'])
   }
 
   if (order.status !== 'pending_dispatch') {
-    return c.json({ success: false, message: '订单状态不允许派单' }, 400);
+    return c.json({ success: false, message: `订单状态不允许派单，当前状态：${order.status}` }, 400);
   }
 
   db.prepare(`
@@ -590,7 +634,7 @@ ordersRouter.post('/:id/dispatch', roleMiddleware(['dispatch_customer_service'])
     userName: user.name,
     userRole: user.role,
     action: 'dispatch',
-    description: `派单客服[${user.name}]已派发服务人员，订单进入处理中`,
+    description: `${roleLabels[user.role as Role]}[${user.name}]确认派单，责任人已更新，订单进入处理中`,
     fromStatus: 'pending_dispatch',
     toStatus: 'processing',
   });
@@ -651,18 +695,24 @@ ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_man
           failedOrders.push({ id: order.id, order_no: order.order_no, reason: '订单已关闭' });
           continue;
         }
+        if (order.status !== 'processing' && order.status !== 'reviewing') {
+          failCount++;
+          failedOrders.push({ id: order.id, order_no: order.order_no, reason: `状态不允许关闭，当前状态：${order.status}` });
+          continue;
+        }
+
+        const reviewLeaderId = user.role === 'review_leader' ? user.userId : order.review_leader_id;
+        const cityManagerId = user.role === 'city_manager' ? user.userId : order.city_manager_id;
+        const closeReason = reason || '月底集中处理结案';
 
         db.prepare(`
           UPDATE orders
           SET status = 'closed', review_leader_id = ?, city_manager_id = ?,
               review_opinion = ?, closed_at = datetime('now', 'localtime')
           WHERE id = ?
-        `).run(
-          user.role === 'review_leader' ? user.userId : order.review_leader_id,
-          user.role === 'city_manager' ? user.userId : order.city_manager_id,
-          reason || '月底集中处理结案',
-          order.id
-        );
+        `).run(reviewLeaderId, cityManagerId, closeReason, order.id);
+
+        const description = `月底批量处理 - ${roleLabels[user.role as Role]}[${user.name}]关闭归档，责任人已更新，关闭原因：${closeReason}`;
 
         logOperation({
           orderId: order.id,
@@ -670,13 +720,27 @@ ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_man
           userName: user.name,
           userRole: user.role,
           action: 'month_end_batch_close',
-          description: `月底批量处理 - [${user.name}]关闭归档：${reason || '正常结案'}`,
+          description,
           fromStatus: order.status,
           toStatus: 'closed',
         });
         successCount++;
       } else if (action === 'batch_mark_overdue') {
+        if (order.status === 'closed') {
+          failCount++;
+          failedOrders.push({ id: order.id, order_no: order.order_no, reason: '已关闭订单不能标记逾期' });
+          continue;
+        }
+        if (order.is_overdue === 1) {
+          failCount++;
+          failedOrders.push({ id: order.id, order_no: order.order_no, reason: '订单已标记逾期' });
+          continue;
+        }
+
         db.prepare('UPDATE orders SET is_overdue = 1 WHERE id = ?').run(order.id);
+
+        const markReason = reason || '月底检查标记逾期';
+        const description = `月底批量处理 - ${roleLabels[user.role as Role]}[${user.name}]标记逾期，原因：${markReason}`;
 
         logOperation({
           orderId: order.id,
@@ -684,9 +748,12 @@ ordersRouter.post('/month-end-batch', roleMiddleware(['review_leader', 'city_man
           userName: user.name,
           userRole: user.role,
           action: 'mark_overdue',
-          description: `月底批量处理 - [${user.name}]标记逾期：${reason || '月底检查标记逾期'}`,
+          description,
         });
         successCount++;
+      } else {
+        failCount++;
+        failedOrders.push({ id: order.id, order_no: order.order_no, reason: `不支持的操作：${action}` });
       }
     } catch (e: any) {
       failCount++;

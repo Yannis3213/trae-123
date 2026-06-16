@@ -95,10 +95,41 @@ export default function OrderDetail() {
     setTimeout(() => setMessage(null), 4000);
   };
 
+  const canViewOrder = (() => {
+    if (!order) return false;
+    switch (user.role) {
+      case "registrar":
+        return order.registrar_id === user.id;
+      case "audit_supervisor":
+        return order.status === "pending_dispatch" || order.status === "returned_for_correction";
+      case "review_leader":
+        return order.status === "processing" || order.status === "reviewing" || order.status === "closed";
+      case "dispatch_customer_service":
+        return order.status === "pending_dispatch" || order.status === "processing" || order.status === "returned_for_correction";
+      case "service_supervisor":
+        return order.status === "processing" || order.status === "reviewing";
+      case "city_manager":
+        return order.city === (user.city || "");
+      default:
+        return false;
+    }
+  })();
+
   const canAudit = user.role === "audit_supervisor" && order?.status === "pending_dispatch";
-  const canReview = user.role === "review_leader" && (order?.status === "processing" || order?.status === "reviewing");
-  const canCorrect = user.role === "registrar" && order?.status === "returned_for_correction" && order?.registrar_id === user.id;
-  const canDispatch = user.role === "dispatch_customer_service" && order?.status === "pending_dispatch";
+  const canReview =
+    user.role === "review_leader" &&
+    (order?.status === "processing" || order?.status === "reviewing") &&
+    !(order?.is_overdue === 1);
+  const canReviewOverdue =
+    user.role === "review_leader" &&
+    (order?.status === "processing" || order?.status === "reviewing") &&
+    order?.is_overdue === 1;
+  const canCorrect =
+    user.role === "registrar" &&
+    order?.status === "returned_for_correction" &&
+    order?.registrar_id === user.id;
+  const canDispatch =
+    user.role === "dispatch_customer_service" && order?.status === "pending_dispatch";
   const canReportException =
     (user.role === "service_supervisor" || user.role === "dispatch_customer_service") &&
     order?.status === "processing";
@@ -267,6 +298,33 @@ export default function OrderDetail() {
     return <div style={{ padding: 40, textAlign: "center" }}>订单不存在</div>;
   }
 
+  if (!canViewOrder) {
+    return (
+      <div>
+        <div style={{ display: "flex", alignItems: "center", marginBottom: 20 }}>
+          <button
+            className="btn btn-default btn-sm"
+            onClick={() => navigate("/")}
+            style={{ marginRight: 12 }}
+          >
+            ← 返回列表
+          </button>
+        </div>
+        <div className="alert alert-error" style={{ maxWidth: 600, margin: "40px auto" }}>
+          <div style={{ fontSize: 16, marginBottom: 8 }}>🔒 访问被拒绝</div>
+          <div>
+            您的角色（{roleLabels[user.role]}）无权查看此订单（{order.order_no}）。
+            <br />
+            订单当前状态：{statusLabels[order.status]}，所在城市：{order.city}
+          </div>
+          <div style={{ marginTop: 8, fontSize: 13, color: "#999" }}>
+            您的可见队列：{roleQueueNames[user.role]}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
       <div style={{ display: "flex", alignItems: "center", marginBottom: 20, justifyContent: "space-between" }}>
@@ -330,6 +388,15 @@ export default function OrderDetail() {
                 📦 复核归档
               </button>
             )}
+            {canReviewOverdue && (
+              <span
+                className="btn btn-disabled"
+                title="逾期订单不能直接复核通过，需先处理逾期问题"
+                style={{ cursor: "not-allowed" }}
+              >
+                ⚠️ 已逾期，无法直接复核
+              </span>
+            )}
             {canCorrect && (
               <button className="btn btn-primary" onClick={() => setShowCorrectModal(true)}>
                 📝 补正提交
@@ -340,11 +407,24 @@ export default function OrderDetail() {
                 ⚠️ 上报异常
               </button>
             )}
-            {!canAudit && !canReview && !canCorrect && !canDispatch && !canReportException && (
-              <span style={{ color: "#999", fontSize: 13, padding: "6px 12px", background: "#fafafa", borderRadius: 4 }}>
-                当前角色（{roleLabels[user.role]}）对此订单无操作权限
-              </span>
-            )}
+            {!canAudit &&
+              !canReview &&
+              !canReviewOverdue &&
+              !canCorrect &&
+              !canDispatch &&
+              !canReportException && (
+                <span
+                  style={{
+                    color: "#999",
+                    fontSize: 13,
+                    padding: "6px 12px",
+                    background: "#fafafa",
+                    borderRadius: 4,
+                  }}
+                >
+                  当前角色（{roleLabels[user.role]}）对此订单无操作权限
+                </span>
+              )}
           </div>
         </div>
       </div>

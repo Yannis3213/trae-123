@@ -21,6 +21,12 @@ export default function MonthEnd() {
   const [loading, setLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [message, setMessage] = useState<{ type: "success" | "error" | "warning"; text: string } | null>(null);
+  const [batchResult, setBatchResult] = useState<{
+    show: boolean;
+    successCount: number;
+    failCount: number;
+    failedOrders: { id: number; order_no: string; reason: string }[];
+  } | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -78,14 +84,16 @@ export default function MonthEnd() {
     if (!canBatchClose) return;
     try {
       const res = await monthEndBatchClose(selectedIds);
-      if (res.success) {
-        showMsg(
-          "success",
-          `批量关闭成功：成功 ${res.data?.success_count || 0} 条，失败 ${res.data?.failed_count || 0} 条`,
-        );
-        if (res.data?.failed_ids && res.data.failed_ids.length > 0) {
-          console.warn("批量关闭失败订单ID:", res.data.failed_ids);
-          console.warn("失败详情:", res.data.fail_details);
+      if (res.success && res.data) {
+        const { successCount, failCount, failedOrders } = res.data as any;
+        if (failCount > 0) {
+          setBatchResult({ show: true, successCount, failCount, failedOrders });
+          showMsg(
+            "warning",
+            `批量处理完成：成功 ${successCount} 条，失败 ${failCount} 条，点击查看详情`,
+          );
+        } else {
+          showMsg("success", `批量关闭成功：${successCount} 条订单已归档`);
         }
         setSelectedIds([]);
         setRefreshKey((k) => k + 1);
@@ -248,7 +256,11 @@ export default function MonthEnd() {
               <button
                 key={f.value}
                 className={statusFilter === f.value ? "btn btn-primary btn-sm" : "btn btn-default btn-sm"}
-                onClick={() => setStatusFilter(f.value)}
+                onClick={() => {
+                  setStatusFilter(f.value);
+                  setSelectedIds([]);
+                  setBatchResult(null);
+                }}
               >
                 {f.label}
               </button>
@@ -256,7 +268,11 @@ export default function MonthEnd() {
             {(user.role === "registrar") && (
               <button
                 className={statusFilter === "returned_for_correction" ? "btn btn-danger btn-sm" : "btn btn-default btn-sm"}
-                onClick={() => setStatusFilter("returned_for_correction")}
+                onClick={() => {
+                  setStatusFilter("returned_for_correction");
+                  setSelectedIds([]);
+                  setBatchResult(null);
+                }}
                 style={{ marginLeft: 8 }}
               >
                 🔴 我的待补正
@@ -265,7 +281,11 @@ export default function MonthEnd() {
             {user.role === "audit_supervisor" && (
               <button
                 className={statusFilter === "pending_dispatch" ? "btn btn-warning btn-sm" : "btn btn-default btn-sm"}
-                onClick={() => setStatusFilter("pending_dispatch")}
+                onClick={() => {
+                  setStatusFilter("pending_dispatch");
+                  setSelectedIds([]);
+                  setBatchResult(null);
+                }}
                 style={{ marginLeft: 8 }}
               >
                 🟡 我的待审核
@@ -274,7 +294,11 @@ export default function MonthEnd() {
             {user.role === "review_leader" && (
               <button
                 className={statusFilter === "reviewing" ? "btn btn-purple btn-sm" : "btn btn-default btn-sm"}
-                onClick={() => setStatusFilter("reviewing")}
+                onClick={() => {
+                  setStatusFilter("reviewing");
+                  setSelectedIds([]);
+                  setBatchResult(null);
+                }}
                 style={{ marginLeft: 8 }}
               >
                 🟣 我的待复核
@@ -283,7 +307,11 @@ export default function MonthEnd() {
             {user.role === "dispatch_customer_service" && (
               <button
                 className={statusFilter === "pending_dispatch" ? "btn btn-warning btn-sm" : "btn btn-default btn-sm"}
-                onClick={() => setStatusFilter("pending_dispatch")}
+                onClick={() => {
+                  setStatusFilter("pending_dispatch");
+                  setSelectedIds([]);
+                  setBatchResult(null);
+                }}
                 style={{ marginLeft: 8 }}
               >
                 🚚 待派单
@@ -447,6 +475,120 @@ export default function MonthEnd() {
           </table>
         )}
       </div>
+
+      {batchResult?.show && (
+        <div className="modal-overlay" onClick={() => setBatchResult(null)}>
+          <div
+            className="modal"
+            style={{ width: 600 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <span>📊 批量处理结果</span>
+              <button className="modal-close" onClick={() => setBatchResult(null)}>
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 16,
+                  marginBottom: 20,
+                }}
+              >
+                <div
+                  style={{
+                    padding: 16,
+                    textAlign: "center",
+                    background: "#f6ffed",
+                    borderRadius: 8,
+                    border: "1px solid #b7eb8f",
+                  }}
+                >
+                  <div style={{ fontSize: 32, color: "#52c41a", fontWeight: "bold" }}>
+                    {batchResult.successCount}
+                  </div>
+                  <div style={{ color: "#389e0d", fontSize: 13 }}>成功关闭</div>
+                </div>
+                <div
+                  style={{
+                    padding: 16,
+                    textAlign: "center",
+                    background: "#fff2f0",
+                    borderRadius: 8,
+                    border: "1px solid #ffccc7",
+                  }}
+                >
+                  <div style={{ fontSize: 32, color: "#ff4d4f", fontWeight: "bold" }}>
+                    {batchResult.failCount}
+                  </div>
+                  <div style={{ color: "#cf1322", fontSize: 13 }}>处理失败</div>
+                </div>
+              </div>
+
+              {batchResult.failedOrders.length > 0 && (
+                <div>
+                  <div style={{ marginBottom: 8, fontWeight: 500, color: "#cf1322" }}>
+                    失败订单列表：
+                  </div>
+                  <div
+                    style={{
+                      maxHeight: 250,
+                      overflowY: "auto",
+                      border: "1px solid #f0f0f0",
+                      borderRadius: 6,
+                    }}
+                  >
+                    <table className="table" style={{ margin: 0 }}>
+                      <thead>
+                        <tr>
+                          <th style={{ padding: "8px 12px" }}>订单编号</th>
+                          <th style={{ padding: "8px 12px" }}>失败原因</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {batchResult.failedOrders.map((o) => (
+                          <tr key={o.id}>
+                            <td style={{ padding: "8px 12px" }}>
+                              <a
+                                href="#"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  navigate(`/orders/${o.id}`);
+                                  setBatchResult(null);
+                                }}
+                                style={{ color: "#1890ff" }}
+                              >
+                                {o.order_no}
+                              </a>
+                            </td>
+                            <td style={{ padding: "8px 12px", color: "#ff4d4f" }}>
+                              {o.reason}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#999" }}>
+                    请点击订单号进入详情页单独处理这些订单。
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button
+                className="btn btn-primary"
+                onClick={() => setBatchResult(null)}
+              >
+                确定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
