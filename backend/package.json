@@ -1,0 +1,25 @@
+{
+  "name": "clinic-consumable-backend",
+  "version": "1.0.0",
+  "description": "眼科诊所-批量导入后校验耗材申领单系统 - 后端",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "seed": "tsx src/seed.ts",
+    "db:init": "tsx src/db/init.ts"
+  },
+  "dependencies": {
+    "fastify": "^4.28.0",
+    "@fastify/cors": "^9.0.1",
+    "sql.js": "^1.11.0",
+    "bcryptjs": "^2.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/bcryptjs": "^2.4.6",
+    "typescript": "^5.4.5",
+    "tsx": "^4.15.0"
+  }
+}

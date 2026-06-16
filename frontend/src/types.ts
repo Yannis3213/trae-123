@@ -1,0 +1,108 @@
+export type UserRole = 'optometrist' | 'doctor' | 'supervisor';
+
+export interface User {
+  id: number;
+  username: string;
+  role: UserRole;
+  name: string;
+  created_at: string;
+}
+
+export type RequisitionStatus =
+  | 'draft'
+  | 'pending_verification'
+  | 'doctor_verified'
+  | 'verification_failed'
+  | 'returned_for_correction'
+  | 'supervisor_reviewed'
+  | 'verification_completed';
+
+export interface RequisitionItem {
+  id: number;
+  requisition_id: number;
+  item_code: string;
+  item_name: string;
+  specification: string;
+  unit: string;
+  requested_qty: number;
+  approved_qty: number | null;
+  inventory_before: number | null;
+  inventory_after: number | null;
+  diff_fields: Record<string, any> | null;
+  remark: string | null;
+}
+
+export interface AuditLog {
+  id: number;
+  requisition_id: number;
+  action: string;
+  operator_id: number;
+  operator_name: string;
+  operator_role: string;
+  operator_role_label: string;
+  from_status: string | null;
+  from_status_label: string | null;
+  to_status: string | null;
+  to_status_label: string | null;
+  version: number | null;
+  remark: string | null;
+  created_at: string;
+}
+
+export interface Requisition {
+  id: number;
+  requisition_no: string;
+  status: RequisitionStatus;
+  status_label: string;
+  current_handler: string | null;
+  version: number;
+  created_by: number;
+  creator_name: string;
+  created_at: string;
+  updated_at: string;
+  due_date: string | null;
+  import_source: string | null;
+  import_batch_no: string | null;
+  import_data_parsed: Record<string, any> | null;
+  remark: string | null;
+  is_overdue: number;
+  has_diff: boolean;
+  items?: RequisitionItem[];
+  audit_logs?: AuditLog[];
+}
+
+export interface RequisitionListResponse {
+  items: Requisition[];
+  total: number;
+  counts: {
+    pending: number;
+    failed: number;
+    completed: number;
+  };
+}
+
+export const statusLabelMap: Record<string, string> = {
+  draft: '草稿',
+  pending_verification: '待核验',
+  doctor_verified: '医生已核验',
+  verification_failed: '核验失败',
+  returned_for_correction: '退回补正',
+  supervisor_reviewed: '主管已复核',
+  verification_completed: '核验完成',
+};
+
+export const roleLabelMap: Record<string, string> = {
+  optometrist: '验光师',
+  doctor: '眼科医生',
+  supervisor: '运营主管',
+};
+
+export const statusColorMap: Record<string, string> = {
+  draft: '#9ca3af',
+  pending_verification: '#f59e0b',
+  doctor_verified: '#3b82f6',
+  verification_failed: '#ef4444',
+  returned_for_correction: '#f97316',
+  supervisor_reviewed: '#8b5cf6',
+  verification_completed: '#22c55e',
+};
