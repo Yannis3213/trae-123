@@ -3,11 +3,11 @@ import type { Plugin } from 'vite';
 const GLOBAL_SAFE_STRINGIFY_INJECTION = `
 <script>
 (function() {
-  if ((window as any).__SAFE_STRINGIFY_INSTALLED__) return;
-  (window as any).__SAFE_STRINGIFY_INSTALLED__ = true;
-  const _origStringify = JSON.stringify;
-  let _guard = false;
-  const BLOCKED_KEYS = new Set([
+  if (window.__SAFE_STRINGIFY_INSTALLED__) return;
+  window.__SAFE_STRINGIFY_INSTALLED__ = true;
+  var _origStringify = JSON.stringify;
+  var _guard = false;
+  var BLOCKED_KEYS = [
     'socket','parser','_httpMessage','_httpAgent','_events','_eventsCount',
     '_maxListeners','client','_consuming','_dumped','req','res',
     'connection','readable','writable','server','domain','_readableState',
@@ -15,33 +15,37 @@ const GLOBAL_SAFE_STRINGIFY_INJECTION = `
     'rawHeaders','rawTrailers','joinDuplicateHeaders','aborted',
     'upgrade','clientConn','sharedMap','originalUrl','_parsedUrl',
     'statusCode','statusMessage','loadedRoute','node','_qContext','_qObj'
-  ]);
-  const BLOCKED_TYPES = new Set([
+  ];
+  var BLOCKED_TYPES = [
     'Socket','Server','HTTPParser','IncomingMessage','ServerResponse',
     'Transform','Readable','Writable','Duplex','Domain','TLSSocket'
-  ]);
+  ];
+  var blockedKeysSet = {};
+  for (var i = 0; i < BLOCKED_KEYS.length; i++) blockedKeysSet[BLOCKED_KEYS[i]] = true;
+  var blockedTypesSet = {};
+  for (var i = 0; i < BLOCKED_TYPES.length; i++) blockedTypesSet[BLOCKED_TYPES[i]] = true;
   JSON.stringify = function(obj, replacer, space) {
     if (_guard || obj === null || typeof obj !== 'object') {
       return _origStringify.call(this, obj, replacer, space);
     }
     _guard = true;
     try {
-      const seen = new WeakSet();
-      const wrappedReplacer = function(key, val) {
-        let v = val;
+      var seen = [];
+      var wrappedReplacer = function(key, val) {
+        var v = val;
         if (typeof replacer === 'function') {
           v = replacer.call(this, key, v);
         } else if (Array.isArray(replacer)) {
-          if (key !== '' && !replacer.includes(key)) return undefined;
+          if (key !== '' && replacer.indexOf(key) === -1) return undefined;
         }
-        if (key !== '' && BLOCKED_KEYS.has(key)) {
+        if (key !== '' && blockedKeysSet[key]) {
           return '[' + (typeof v) + ']';
         }
         if (v !== null && typeof v === 'object') {
-          const cn = v.constructor && v.constructor.name;
-          if (cn && BLOCKED_TYPES.has(cn)) return '[' + cn + ']';
-          if (seen.has(v)) return '[Circular Reference]';
-          seen.add(v);
+          var cn = v.constructor && v.constructor.name;
+          if (cn && blockedTypesSet[cn]) return '[' + cn + ']';
+          if (seen.indexOf(v) !== -1) return '[Circular Reference]';
+          seen.push(v);
         }
         return v;
       };

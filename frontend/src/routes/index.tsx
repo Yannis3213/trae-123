@@ -223,7 +223,7 @@ export default component$(() => {
             <tbody class="divide-y divide-neutral-200">
               {loading.value ? (
                 <tr>
-                  <td colspan="9" class="px-6 py-12 text-center text-neutral-500">
+                  <td colSpan="9" class="px-6 py-12 text-center text-neutral-500">
                     <div class="flex items-center justify-center gap-2">
                       <svg class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
                         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth={4}></circle>
@@ -235,7 +235,7 @@ export default component$(() => {
                 </tr>
               ) : reviews.value.length === 0 ? (
                 <tr>
-                  <td colspan="9" class="px-6 py-12 text-center text-neutral-500">
+                  <td colSpan="9" class="px-6 py-12 text-center text-neutral-500">
                     暂无数据
                   </td>
                 </tr>

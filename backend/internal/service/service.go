@@ -1018,11 +1018,13 @@ func (s *AuditService) GetLogs(query *dto.AuditLogQuery, username, role string) 
 			ID:           l.ID,
 			ReviewID:     l.ReviewID,
 			Operator:     l.Operator,
+			OperatorRole: l.OperatorRole,
 			Operation:    l.Operation,
 			OldStatus:    l.OldStatus,
 			NewStatus:    l.NewStatus,
 			Remark:       l.Remark,
 			CreatedAt:    l.CreatedAt.Format("2006-01-02 15:04:05"),
+			IPAddress:    l.IPAddress,
 		}
 		if review != nil {
 			detail.OrderNo = review.OrderNo

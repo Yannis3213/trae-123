@@ -41,6 +41,7 @@ export interface ReviewItem {
   responsiblePerson: string;
   exceptionTags: string[];
   createdAt: string;
+  version: number;
   batchId?: number;
   batchNo?: string;
   processingResult?: string;

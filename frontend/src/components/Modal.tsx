@@ -23,7 +23,7 @@ export const Modal = component$<ModalProps>(({ show, onClose$, title, width = 'm
             class="p-1 rounded-md hover:bg-neutral-100 transition-colors"
           >
             <svg class="w-5 h-5 text-neutral-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>

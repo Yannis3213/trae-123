@@ -1,18 +1,6 @@
-import { component$ } from '@builder.io/qwik';
-import { QwikCityProvider, RouterOutlet } from '@builder.io/qwik-city';
-import { RouterHead } from './components/router-head';
-import './global.css';
+import { render } from '@builder.io/qwik';
+import Root from './root';
 
-export default component$(() => {
-  return (
-    <QwikCityProvider>
-      <head>
-        <meta charSet="utf-8" />
-        <RouterHead />
-      </head>
-      <body lang="zh-CN">
-        <RouterOutlet />
-      </body>
-    </QwikCityProvider>
-  );
-});
+export default (() => {
+  return render(document, <Root />);
+})();
