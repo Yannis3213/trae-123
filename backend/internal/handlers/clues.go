@@ -139,14 +139,14 @@ func GetClue(c *gin.Context) {
 
 	var trails []models.AuditTrail
 	rows4, _ := database.DB.Query(`SELECT id, COALESCE(form_id,0), related_type, related_id, operation, COALESCE(status_from,''), COALESCE(status_to,''),
-		operator_id, COALESCE(operator_name,''), COALESCE(operator_role,''), COALESCE(remark,''), created_at
+		operator_id, COALESCE(operator_name,''), COALESCE(operator_role,''), COALESCE(remark,''), COALESCE(source_page,'list'), created_at
 		FROM audit_trails WHERE related_type = 'clue' AND related_id = ? ORDER BY created_at DESC`, id)
 	if rows4 != nil {
 		defer rows4.Close()
 		for rows4.Next() {
 			var t models.AuditTrail
 			rows4.Scan(&t.ID, &t.FormID, &t.RelatedType, &t.RelatedID, &t.Operation, &t.StatusFrom, &t.StatusTo,
-				&t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.CreatedAt)
+				&t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.SourcePage, &t.CreatedAt)
 			trails = append(trails, t)
 		}
 	}

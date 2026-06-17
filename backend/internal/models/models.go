@@ -112,12 +112,14 @@ type ProcessDisposalRequest struct {
 	AbnormalReason string `json:"abnormal_reason"`
 	ReasonType     string `json:"reason_type"`
 	ReasonDetail   string `json:"reason_detail"`
+	SourcePage     string `json:"source_page"`
 }
 
 type BatchOperationRequest struct {
-	FormIDs []int  `json:"form_ids" binding:"required"`
-	Action  string `json:"action" binding:"required"`
-	Remark  string `json:"remark"`
+	FormIDs    []int  `json:"form_ids" binding:"required"`
+	Action     string `json:"action" binding:"required"`
+	Remark     string `json:"remark"`
+	SourcePage string `json:"source_page"`
 }
 
 type AuditTrail struct {
@@ -134,6 +136,7 @@ type AuditTrail struct {
 	OperatorName string `json:"operator_name"`
 	OperatorRole string `json:"operator_role"`
 	Remark       string `json:"remark"`
+	SourcePage   string `json:"source_page"`
 	CreatedAt    string `json:"created_at"`
 }
 

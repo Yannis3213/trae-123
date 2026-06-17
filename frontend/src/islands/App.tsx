@@ -7,6 +7,14 @@ const ROLE_MAP = {
   reviewer: { name: '公关传播团队复核负责人', color: 'badge-role-reviewer' },
 };
 
+const SOURCE_PAGE_MAP: any = {
+  list:           { name: '处置单列表', color: '#2563eb' },
+  detail:         { name: '处置单详情', color: '#7c3aed' },
+  month_end_queue:{ name: '月底集中队列', color: '#db2777' },
+  clues:          { name: '舆情线索页', color: '#059669' },
+  judgments:      { name: '研判分级页', color: '#d97706' },
+};
+
 const STATUS_TEXT = {
   draft: '草稿', submitted: '已提交', processing: '办理中',
   supplementing: '补正中', completed: '已完成', archived: '已归档', abnormal: '异常',
@@ -846,22 +854,52 @@ function FormDetailView({ form, user, onClose, onAction, onUpdate, showToast }) 
           <div className="detail-section-title">八、审计轨迹（全状态变更）</div>
           <div className="sub-card">
             <div className="audit-timeline">
-              {trails.map(t => (
-                <div key={t.id} className="audit-item">
-                  <div className="audit-time">{formatDate(t.created_at)}</div>
-                  <div className="audit-user">
-                    {t.operator_name}
-                    <span className={`badge ${ROLE_MAP[t.operator_role]?.color}`} style={{ marginLeft: 8, fontSize: 10 }}>
-                      {ROLE_MAP[t.operator_role]?.name || t.operator_role}
-                    </span>
+              {trails.map(t => {
+                const src = SOURCE_PAGE_MAP[t.source_page] || { name: t.source_page, color: '#6b7280' };
+                return (
+                  <div key={t.id} className="audit-item">
+                    <div className="audit-time">{formatDate(t.created_at)}</div>
+                    <div className="audit-user">
+                      {t.operator_name}
+                      <span className={`badge ${ROLE_MAP[t.operator_role]?.color}`} style={{ marginLeft: 8, fontSize: 10 }}>
+                        {ROLE_MAP[t.operator_role]?.name || t.operator_role}
+                      </span>
+                      <span className="badge" style={{
+                        marginLeft: 8,
+                        fontSize: 10,
+                        background: src.color + '15',
+                        color: src.color,
+                        border: `1px solid ${src.color}50`,
+                      }}>
+                        📍 {src.name}
+                      </span>
+                    </div>
+                    <div className="audit-detail">
+                      <span style={{ fontWeight: 600 }}>{t.operation}</span>
+                      {t.status_from && t.status_to && (
+                        <span style={{ marginLeft: 8 }}>
+                          <StatusBadge status={t.status_from} />
+                          <span style={{ margin: '0 6px' }}>→</span>
+                          <StatusBadge status={t.status_to} />
+                        </span>
+                      )}
+                    </div>
+                    {t.remark && (
+                      <div style={{
+                        marginTop: 6,
+                        padding: '8px 12px',
+                        background: '#f8fafc',
+                        borderRadius: 6,
+                        fontSize: 12,
+                        color: '#374151',
+                        borderLeft: '3px solid #cbd5e1',
+                      }}>
+                        💬 <strong>操作备注：</strong>{t.remark}
+                      </div>
+                    )}
                   </div>
-                  <div className="audit-detail">
-                    {t.operation}
-                    {t.status_from && t.status_to && `：${STATUS_TEXT[t.status_from] || t.status_from} → ${STATUS_TEXT[t.status_to] || t.status_to}`}
-                    {t.remark && `（${t.remark}）`}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1084,6 +1122,7 @@ function MonthEndQueue({ user, showToast }) {
   const [person, setPerson] = useState('');
   const [risk, setRisk] = useState('');
   const [detail, setDetail] = useState(null);
+  const [processModal, setProcessModal] = useState(null);
 
   const load = () => {
     setLoading(true);
@@ -1202,38 +1241,72 @@ function AuditTrailView({ user }) {
             </div>
           ) : (
             <div className="audit-timeline">
-              {list.map(t => (
-                <div key={t.id} className="audit-item">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div>
-                      <div className="audit-time">{formatDate(t.created_at)}</div>
-                      <div className="audit-user">
-                        {t.operator_name}
-                        {t.operator_role && (
-                          <span className={`badge ${ROLE_MAP[t.operator_role]?.color}`} style={{ marginLeft: 8, fontSize: 10 }}>
-                            {ROLE_MAP[t.operator_role]?.name || t.operator_role}
+              {list.map(t => {
+                const src = SOURCE_PAGE_MAP[t.source_page] || { name: t.source_page, color: '#6b7280' };
+                return (
+                  <div key={t.id} className="audit-item">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                      <div style={{ flex: 1 }}>
+                        <div className="audit-time">{formatDate(t.created_at)}</div>
+                        <div className="audit-user">
+                          {t.operator_name}
+                          {t.operator_role && (
+                            <span className={`badge ${ROLE_MAP[t.operator_role]?.color}`} style={{ marginLeft: 8, fontSize: 10 }}>
+                              {ROLE_MAP[t.operator_role]?.name || t.operator_role}
+                            </span>
+                          )}
+                          <span className="badge" style={{
+                            marginLeft: 8,
+                            fontSize: 10,
+                            background: src.color + '15',
+                            color: src.color,
+                            border: `1px solid ${src.color}50`,
+                          }}>
+                            📍 {src.name}
                           </span>
+                        </div>
+                        <div className="audit-detail" style={{ marginTop: 4 }}>
+                          <span className="badge badge-status-submitted" style={{ fontSize: 11 }}>{t.related_type}</span>
+                          <span style={{ marginLeft: 6, fontWeight: 600 }}>
+                            {t.operation}
+                          </span>
+                          {t.status_from && t.status_to && (
+                            <span style={{ marginLeft: 8 }}>
+                              <StatusBadge status={t.status_from} />
+                              <span style={{ margin: '0 6px' }}>→</span>
+                              <StatusBadge status={t.status_to} />
+                            </span>
+                          )}
+                          {t.old_value && t.new_value && (
+                            <span style={{ marginLeft: 8, fontSize: 12, color: '#6b7280' }}>
+                              [{t.old_value} → {t.new_value}]
+                            </span>
+                          )}
+                        </div>
+                        {t.remark && (
+                          <div style={{
+                            marginTop: 8,
+                            padding: '8px 12px',
+                            background: '#f8fafc',
+                            borderRadius: 6,
+                            fontSize: 12,
+                            color: '#374151',
+                            borderLeft: '3px solid #cbd5e1',
+                          }}>
+                            💬 <strong>操作备注：</strong>{t.remark}
+                          </div>
                         )}
                       </div>
-                      <div className="audit-detail" style={{ marginTop: 4 }}>
-                        <span className="badge badge-status-submitted" style={{ fontSize: 11 }}>{t.related_type}</span>
-                        <span style={{ marginLeft: 6 }}>
-                          {t.operation}
-                          {t.status_from && t.status_to && `：${STATUS_TEXT[t.status_from] || t.status_from} → ${STATUS_TEXT[t.status_to] || t.status_to}`}
-                          {t.old_value && t.new_value && ` [${t.old_value} → ${t.new_value}]`}
-                          {t.remark && `（${t.remark}）`}
-                        </span>
+                      <div style={{ textAlign: 'right' }}>
+                        {t.form_id > 0 && (
+                          <div style={{ fontSize: 12, color: '#2563eb', marginBottom: 4 }}>处置单 #{t.form_id}</div>
+                        )}
+                        <div style={{ fontSize: 11, color: '#9ca3af' }}>关联 {t.related_type} #{t.related_id}</div>
                       </div>
                     </div>
-                    <div style={{ textAlign: 'right' }}>
-                      {t.form_id > 0 && (
-                        <div style={{ fontSize: 12, color: '#2563eb', marginBottom: 4 }}>处置单 #{t.form_id}</div>
-                      )}
-                      <div style={{ fontSize: 11, color: '#9ca3af' }}>关联 {t.related_type} #{t.related_id}</div>
-                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )
         )}

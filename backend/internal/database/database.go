@@ -144,6 +144,7 @@ func createTables() error {
 			operator_name TEXT,
 			operator_role TEXT,
 			remark TEXT,
+			source_page TEXT DEFAULT 'list',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE TABLE IF NOT EXISTS abnormal_reasons (
@@ -227,9 +228,48 @@ func seedDemoClues() error {
 		{"CL-2025-06-002", "行业媒体发布竞品对比文章", "行业媒体", "https://media.example.com/2", "文章中对我司产品存在不实描述", "assessing"},
 		{"CL-2025-06-003", "内部员工在论坛讨论公司制度", "内部论坛", "", "疑似员工匿名讨论薪酬制度问题", "pending"},
 		{"CL-2025-06-004", "短视频平台出现负面测评视频", "抖音", "https://douyin.com/demo/4", "测评视频播放量已超10万，评论区负面情绪明显", "transferred"},
+		{"CL-2025-06-005", "某电商平台出现批量差评", "淘宝", "https://taobao.com/demo/5", "3天内新增200+差评，集中反映物流破损问题", "transferred"},
+		{"CL-2025-06-006", "合作方在公开场合发表不当言论", "线下发布会", "", "合作方高管在发布会上提及我司信息与事实不符", "transferred"},
 	}
 
-	for i, c := range clues {
+	disposalCases := []struct {
+		clueIdx        int
+		judgeIdx       int
+		formNo         string
+		riskLevel      string
+		respPerson     string
+		status         string
+		deadlineOffset string
+		processedBy    int
+		abnormalReason string
+		disposalPlan   string
+		disposalResult string
+		evidenceLinks  string
+		isMonthEnd     int
+	}{
+		{0, 0, "DF-2025-06-001", "high", "张明", "submitted", "+3 days", 0, "",
+			"1.联系发帖人核实；2.准备官方回应；3.协调法务评估", "", "", 1},
+		{3, 1, "DF-2025-06-002", "medium", "李华", "processing", "+2 days", 2, "",
+			"1.联系视频博主沟通；2.准备澄清声明；3.监测评论", "", "", 1},
+		{4, 2, "DF-2025-06-003", "critical", "王芳", "supplementing", "-1 days", 2, "材料不完整，缺少物流凭证",
+			"1.联系物流商调取凭证；2.逐个回复受影响用户；3.公开致歉声明", "", "", 1},
+		{4, 3, "DF-2025-06-004", "high", "张明", "completed", "-3 days", 2, "",
+			"1.联系物流商；2.补偿受影响用户；3.发布处理公告",
+			"已联系物流商，对受影响用户给予50元优惠券补偿，物流商公开致歉",
+			"https://example.com/statement/4", 1},
+		{5, 4, "DF-2025-06-005", "high", "李华", "abnormal", "+5 days", 2, "合作方拒绝沟通",
+			"1.联系合作方法务；2.准备律师函；3.发布独立声明",
+			"", "", 1},
+		{1, 5, "DF-2025-06-006", "medium", "王芳", "completed", "-7 days", 2, "",
+			"1.联系媒体编辑部；2.提供事实数据；3.要求更正",
+			"媒体已发布更正声明并置顶，不实信息已撤除",
+			"https://example.com/statement/6", 1},
+		{2, 6, "DF-2025-06-007", "low", "张明", "draft", "+14 days", 0, "",
+			"1.核实发帖人身份；2.沟通了解详情；3.内部调查", "", "", 0},
+	}
+
+	_ = judgmentNo
+	for _, c := range clues {
 		r, err := DB.Exec(
 			"INSERT INTO sentiment_clues (clue_no, title, source_platform, source_url, summary, clue_status, reported_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			c.clueNo, c.title, c.platform, c.url, c.summary, c.status, 1,
@@ -238,35 +278,211 @@ func seedDemoClues() error {
 			return err
 		}
 		clueID, _ := r.LastInsertId()
+		_ = clueID
+	}
 
-		if i == 0 || i == 3 {
-			levels := []string{"high", "medium"}
-			for j := 0; j < 1; j++ {
-				judgmentNo := fmt.Sprintf("RJ-2025-06-%03d", i+1)
-				_, err := DB.Exec(
-					"INSERT INTO risk_judgments (judgment_no, clue_id, risk_level, involved_department, impact_scope, judgment_opinion, judgment_status, judged_by, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-					judgmentNo, clueID, levels[j], "公关传播部", "已覆盖5个主流社交平台，影响用户约50万", "建议立即启动处置流程，同时监测后续传播", "confirmed", 2,
-				)
-				if err != nil {
-					return err
-				}
+	for _, dc := range disposalCases {
+		clueID := dc.clueIdx + 1
+		judgmentNo := fmt.Sprintf("RJ-2025-06-%03d", dc.judgeIdx+1)
+		_, err := DB.Exec(
+			"INSERT INTO risk_judgments (judgment_no, clue_id, risk_level, involved_department, impact_scope, judgment_opinion, judgment_status, judged_by, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-2 days'))",
+			judgmentNo, clueID, dc.riskLevel,
+			[]string{"公关传播部", "客服中心", "法务部"}[dc.judgeIdx%3],
+			"涉及用户数约"+fmt.Sprintf("%d", 1000*(dc.judgeIdx+1))+"人",
+			getJudgmentOpinion(dc.riskLevel), "confirmed", 2,
+		)
+		if err != nil {
+			return err
+		}
+		judgmentID, _ := DB.Exec("SELECT last_insert_rowid()")
+		_ = judgmentID
 
-				disposalNo := fmt.Sprintf("DF-2025-06-%03d", i+1)
-				_, err = DB.Exec(
-					`INSERT INTO disposal_forms (form_no, clue_id, judgment_id, title, risk_level, responsible_person, deadline, disposal_status, disposal_plan, registered_by, is_month_end_queue)
-					 VALUES (?, ?, (SELECT last_insert_rowid()), ?, ?, ?, datetime('now','+7 days'), ?, ?, ?, 1)`,
-					disposalNo, clueID, c.title, levels[j],
-					[]string{"张明", "李华"}[i%2], "submitted",
-					"1.联系发帖人核实情况；2.准备官方回应；3.协调法务评估；4.监测舆情变化", 1,
-				)
-				if err != nil {
-					return err
-				}
-			}
+		var jid int64
+		DB.QueryRow("SELECT last_insert_rowid()").Scan(&jid)
+
+		_, err = DB.Exec(
+			`INSERT INTO disposal_forms (form_no, clue_id, judgment_id, title, risk_level, responsible_person, deadline,
+				disposal_status, disposal_plan, disposal_result, evidence_links, abnormal_reason,
+				registered_by, processed_by, is_month_end_queue, registered_at, processed_at, reviewed_at, archived_at)
+			 VALUES (?, ?, ?, ?, ?, ?, datetime('now',?), ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','-5 days'),
+				CASE WHEN ? > 0 THEN datetime('now','-3 days') ELSE NULL END,
+				CASE WHEN ? = 'completed' THEN datetime('now','-1 day') ELSE NULL END,
+				CASE WHEN ? = 'archived' THEN datetime('now','-1 hour') ELSE NULL END)`,
+			dc.formNo, clueID, jid,
+			clues[dc.clueIdx].title, dc.riskLevel, dc.respPerson, dc.deadlineOffset,
+			dc.status, dc.disposalPlan, dc.disposalResult, dc.evidenceLinks, dc.abnormalReason,
+			1, dc.processedBy, dc.isMonthEnd,
+			dc.processedBy, dc.status, dc.status,
+		)
+		if err != nil {
+			return err
+		}
+
+		var formID int64
+		DB.QueryRow("SELECT last_insert_rowid()").Scan(&formID)
+
+		if dc.status != "draft" {
+			seedDisposalHistory(formID, dc.status, dc.respPerson, dc.disposalResult, dc.abnormalReason, dc.riskLevel)
 		}
 	}
 
 	return nil
+}
+
+var judgmentNo = ""
+
+func getJudgmentOpinion(level string) string {
+	switch level {
+	case "critical":
+		return "该事件性质严重，影响范围大，建议启动一级响应机制，成立专项处置小组，24小时内必须给出初步回应"
+	case "high":
+		return "风险等级较高，建议立即启动处置流程，由专人负责跟进，每日通报进度，同时密切监测舆情走向"
+	case "medium":
+		return "存在一定舆情风险，建议纳入本周重点关注，与涉事部门沟通协调，3个工作日内给出处理方案"
+	default:
+		return "风险较低，可按常规流程处理，持续观察事态发展，如有升级迹象及时响应"
+	}
+}
+
+func seedDisposalHistory(formID int64, finalStatus, respPerson, result, abnormalReason, riskLevel string) {
+	actions := map[string][]string{
+		"draft":         {"创建处置单"},
+		"submitted":     {"提交处置单"},
+		"processing":    {"开始办理"},
+		"supplementing": {"退回补正"},
+		"completed":     {"完成办理"},
+		"abnormal":      {"标记异常"},
+		"archived":      {"复核归档"},
+	}
+
+	seq := []string{"draft", "submitted"}
+	if finalStatus == "processing" || finalStatus == "completed" || finalStatus == "archived" || finalStatus == "supplementing" || finalStatus == "abnormal" {
+		seq = append(seq, "processing")
+	}
+	if finalStatus == "supplementing" {
+		seq = append(seq, "supplementing")
+	}
+	if finalStatus == "completed" || finalStatus == "archived" {
+		seq = append(seq, "completed")
+	}
+	if finalStatus == "archived" {
+		seq = append(seq, "archived")
+	}
+	if finalStatus == "abnormal" {
+		seq = []string{"draft", "submitted", "processing", "abnormal"}
+	}
+
+	for i := 1; i < len(seq); i++ {
+		from := seq[i-1]
+		to := seq[i]
+		action := actions[to][0]
+		operatorID := 1
+		operatorName := "张明-登记员"
+		operatorRole := "registrar"
+		sourcePage := "list"
+
+		switch to {
+		case "submitted":
+			operatorID = 1
+			operatorName = "张明-登记员"
+			operatorRole = "registrar"
+			sourcePage = "list"
+		case "processing":
+			operatorID = 2
+			operatorName = "李华-审核主管"
+			operatorRole = "auditor"
+			sourcePage = "month_end_queue"
+		case "supplementing":
+			operatorID = 2
+			operatorName = "李华-审核主管"
+			operatorRole = "auditor"
+			sourcePage = "detail"
+		case "completed":
+			operatorID = 2
+			operatorName = "李华-审核主管"
+			operatorRole = "auditor"
+			sourcePage = "month_end_queue"
+		case "archived":
+			operatorID = 3
+			operatorName = "王芳-复核负责人"
+			operatorRole = "reviewer"
+			sourcePage = "list"
+		case "abnormal":
+			operatorID = 2
+			operatorName = "李华-审核主管"
+			operatorRole = "auditor"
+			sourcePage = "detail"
+		}
+
+		DB.Exec(`INSERT INTO audit_trails
+			(form_id, related_type, related_id, operation, status_from, status_to, operator_id, operator_name, operator_role, remark, source_page, created_at)
+			VALUES (?, 'form', ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now',?))`,
+			formID, formID, action, from, to, operatorID, operatorName, operatorRole,
+			getRemarkForAction(to, result, abnormalReason, riskLevel), sourcePage,
+			fmt.Sprintf("-%d hours", (len(seq)-i)*8),
+		)
+
+		DB.Exec(`INSERT INTO processing_records
+			(form_id, action, action_detail, processed_by, from_status, to_status, processed_at)
+			VALUES (?, ?, ?, ?, ?, ?, datetime('now',?))`,
+			formID, action, getRemarkForAction(to, result, abnormalReason, riskLevel),
+			operatorID, from, to, fmt.Sprintf("-%d hours", (len(seq)-i)*8+1),
+		)
+	}
+
+	if finalStatus == "abnormal" {
+		DB.Exec(`INSERT INTO abnormal_reasons (form_id, reason_type, reason_detail, reported_by, reported_at)
+			VALUES (?, 'other', ?, 2, datetime('now','-6 hours'))`,
+			formID, abnormalReason,
+		)
+	}
+
+	if finalStatus == "completed" || finalStatus == "archived" {
+		DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by, remarked_at)
+			VALUES (?, ?, 2, datetime('now','-4 hours'))`,
+			formID, "办理过程规范，证据链完整，建议复核归档",
+		)
+	}
+
+	if finalStatus == "supplementing" {
+		DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by, remarked_at)
+			VALUES (?, ?, 2, datetime('now','-2 hours'))`,
+			formID, "请补充物流破损凭证和用户沟通记录截图，补齐后重新提交",
+		)
+	}
+
+	// 每个表单加2个演示附件
+	DB.Exec(`INSERT INTO attachments (form_id, related_type, related_id, file_name, file_path, file_size, file_type, uploaded_by, created_at)
+		VALUES (?, 'form', ?, '舆情处置方案.pdf', '/uploads/disposal-plan-1.pdf', 2048000, 'application/pdf', 1, datetime('now','-3 days'))`,
+		formID, formID)
+	DB.Exec(`INSERT INTO attachments (form_id, related_type, related_id, file_name, file_path, file_size, file_type, uploaded_by, created_at)
+		VALUES (?, 'form', ?, '沟通记录截图.png', '/uploads/chat-1.png', 1536000, 'image/png', 2, datetime('now','-2 days'))`,
+		formID, formID)
+
+	if finalStatus == "completed" || finalStatus == "archived" {
+		DB.Exec(`INSERT INTO attachments (form_id, related_type, related_id, file_name, file_path, file_size, file_type, uploaded_by, created_at)
+			VALUES (?, 'form', ?, '处置结果报告.docx', '/uploads/report-1.docx', 819200, 'application/docx', 2, datetime('now','-1 day'))`,
+			formID, formID)
+	}
+}
+
+func getRemarkForAction(status, result, abnormalReason, riskLevel string) string {
+	switch status {
+	case "submitted":
+		return "已按要求填写完整信息，包含风险评估和处置计划，请审核"
+	case "processing":
+		return "已收到，开始办理。将按预警等级" + riskLevel + "级响应"
+	case "supplementing":
+		return "材料不完整：" + abnormalReason + "，请在3个工作日内补齐"
+	case "completed":
+		return "已完成处置，结果：" + result
+	case "archived":
+		return "复核通过，同意归档。此次处置流程规范，可作为后续案例参考"
+	case "abnormal":
+		return "因「" + abnormalReason + "」标记为异常，已同步至相关部门跟进"
+	default:
+		return ""
+	}
 }
 
 func CloseDB() {

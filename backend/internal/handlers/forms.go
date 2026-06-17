@@ -124,7 +124,7 @@ func GetDisposalForm(c *gin.Context) {
 		COALESCE(old_value, ''), COALESCE(new_value, ''),
 		COALESCE(status_from, ''), COALESCE(status_to, ''),
 		COALESCE(operator_id, 0), COALESCE(operator_name, ''), COALESCE(operator_role, ''),
-		COALESCE(remark, ''), created_at
+		COALESCE(remark, ''), COALESCE(source_page, 'list'), created_at
 		FROM audit_trails WHERE form_id = ? OR (related_type = 'form' AND related_id = ?)
 		ORDER BY created_at DESC`, f.ID, f.ID)
 	if trailRows != nil {
@@ -132,7 +132,7 @@ func GetDisposalForm(c *gin.Context) {
 		for trailRows.Next() {
 			var t models.AuditTrail
 			trailRows.Scan(&t.ID, &t.FormID, &t.RelatedType, &t.RelatedID, &t.Operation, &t.OldValue, &t.NewValue,
-				&t.StatusFrom, &t.StatusTo, &t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.CreatedAt)
+				&t.StatusFrom, &t.StatusTo, &t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.SourcePage, &t.CreatedAt)
 			trails = append(trails, t)
 		}
 	}
@@ -255,12 +255,16 @@ func CreateDisposalForm(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": id, "form_no": formNo})
 }
 
-func logFormAudit(formID int64, relatedType string, relatedID int, operation, fromStatus, toStatus, oldVal, newVal string, user *middleware.UserContext, remark string) {
+func logFormAudit(formID int64, relatedType string, relatedID int, operation, fromStatus, toStatus, oldVal, newVal string, user *middleware.UserContext, remark string, sourcePage ...string) {
+	sp := "list"
+	if len(sourcePage) > 0 && sourcePage[0] != "" {
+		sp = sourcePage[0]
+	}
 	database.DB.Exec(`INSERT INTO audit_trails
-		(form_id, related_type, related_id, operation, old_value, new_value, status_from, status_to, operator_id, operator_name, operator_role, remark)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(form_id, related_type, related_id, operation, old_value, new_value, status_from, status_to, operator_id, operator_name, operator_role, remark, source_page)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		formID, relatedType, relatedID, operation, oldVal, newVal, fromStatus, toStatus,
-		user.UserID, user.RealName, user.Role, remark)
+		user.UserID, user.RealName, user.Role, remark, sp)
 }
 
 func logProcessingRecord(formID int64, action, detail, fromStatus, toStatus string, user *middleware.UserContext) {
@@ -411,15 +415,31 @@ func ProcessDisposalForm(c *gin.Context) {
 	}
 
 	formID64 := int64(req.FormID)
-	logFormAudit(formID64, "form", req.FormID, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark)
+	logFormAudit(formID64, "form", req.FormID, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark, req.SourcePage)
 	logProcessingRecord(formID64, req.Action, req.Remark, oldStatus, newStatus, user)
 
+	var remarkID int64
 	if req.Remark != "" {
-		database.DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by) VALUES (?, ?, ?)`,
+		res, _ := database.DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by) VALUES (?, ?, ?)`,
 			req.FormID, req.Remark, user.UserID)
+		remarkID, _ = res.LastInsertId()
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "处理成功", "new_status": newStatus, "action": req.Action, "label": rule.Label})
+	c.JSON(http.StatusOK, gin.H{
+		"status":          "success",
+		"form_id":         req.FormID,
+		"new_status":      newStatus,
+		"old_status":      oldStatus,
+		"action":          req.Action,
+		"label":           rule.Label,
+		"source_page":     req.SourcePage,
+		"fail_reason":     nil,
+		"audit_remark":    req.Remark,
+		"audit_remark_id": remarkID,
+		"operator_name":   user.RealName,
+		"operator_role":   user.Role,
+		"message":         "处理成功",
+	})
 }
 
 func BatchProcessForms(c *gin.Context) {
@@ -447,6 +467,7 @@ func BatchProcessForms(c *gin.Context) {
 
 	successCount := 0
 	failList := []map[string]interface{}{}
+	results := make([]map[string]interface{}, 0)
 
 	for _, fid := range req.FormIDs {
 		var oldStatus string
@@ -459,15 +480,29 @@ func BatchProcessForms(c *gin.Context) {
 		if req.Action == "mark_month_end" {
 			database.DB.Exec("UPDATE disposal_forms SET is_month_end_queue = 1 WHERE id = ?", fid)
 			formID64 := int64(fid)
-			logFormAudit(formID64, "form", fid, "mark_month_end", oldStatus, oldStatus, "", "1", user, req.Remark)
+			logFormAudit(formID64, "form", fid, "mark_month_end", oldStatus, oldStatus, "", "1", user, req.Remark, req.SourcePage)
 			logProcessingRecord(formID64, "mark_month_end", req.Remark, oldStatus, oldStatus, user)
 			successCount++
+			results = append(results, map[string]interface{}{
+				"form_id":     fid,
+				"status":      "success",
+				"new_status":  oldStatus,
+				"old_status":  oldStatus,
+				"fail_reason": nil,
+				"label":       "加入月底队列",
+			})
 			continue
 		}
 
 		newStatus := rule.ToStatus
 		if !containsStr(oldStatus, rule.AllowedFrom) {
-			failList = append(failList, map[string]interface{}{"id": fid, "current_status": oldStatus, "error": fmt.Sprintf("状态「%s」不允许此操作", oldStatus)})
+			results = append(results, map[string]interface{}{
+				"form_id":     fid,
+				"status":      "failed",
+				"new_status":  oldStatus,
+				"old_status":  oldStatus,
+				"fail_reason": fmt.Sprintf("当前状态「%s」不允许执行此操作", oldStatus),
+			})
 			continue
 		}
 
@@ -485,25 +520,43 @@ func BatchProcessForms(c *gin.Context) {
 		}
 
 		if err != nil {
-			failList = append(failList, map[string]interface{}{"id": fid, "error": err.Error()})
+			results = append(results, map[string]interface{}{
+				"form_id":     fid,
+				"status":      "failed",
+				"new_status":  oldStatus,
+				"old_status":  oldStatus,
+				"fail_reason": err.Error(),
+			})
 			continue
 		}
 
 		formID64 := int64(fid)
-		logFormAudit(formID64, "form", fid, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark)
+		logFormAudit(formID64, "form", fid, req.Action, oldStatus, newStatus, oldStatus, newStatus, user, req.Remark, req.SourcePage)
 		logProcessingRecord(formID64, req.Action, req.Remark, oldStatus, newStatus, user)
 		if req.Remark != "" {
 			database.DB.Exec(`INSERT INTO audit_remarks (form_id, remark, remarked_by) VALUES (?, ?, ?)`,
 				fid, req.Remark, user.UserID)
 		}
 		successCount++
+		results = append(results, map[string]interface{}{
+			"form_id":      fid,
+			"status":       "success",
+			"new_status":   newStatus,
+			"old_status":   oldStatus,
+			"fail_reason":  nil,
+			"audit_remark": req.Remark,
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"success":      successCount,
-		"failed":       len(failList),
-		"fail_details": failList,
-		"action":       req.Action,
+		"status":        "ok",
+		"action":        req.Action,
+		"source_page":   req.SourcePage,
+		"success_count": successCount,
+		"failed_count":  len(failList),
+		"results":       results,
+		"operator_name": user.RealName,
+		"operator_role": user.Role,
 	})
 }
 
@@ -613,7 +666,7 @@ func ListAuditTrails(c *gin.Context) {
 		COALESCE(old_value, ''), COALESCE(new_value, ''),
 		COALESCE(status_from, ''), COALESCE(status_to, ''),
 		COALESCE(operator_id, 0), COALESCE(operator_name, ''), COALESCE(operator_role, ''),
-		COALESCE(remark, ''), created_at
+		COALESCE(remark, ''), COALESCE(source_page, 'list'), created_at
 		FROM audit_trails WHERE 1=1`
 	args := []interface{}{}
 	if formID != "" {
@@ -633,7 +686,7 @@ func ListAuditTrails(c *gin.Context) {
 	for rows.Next() {
 		var t models.AuditTrail
 		rows.Scan(&t.ID, &t.FormID, &t.RelatedType, &t.RelatedID, &t.Operation, &t.OldValue, &t.NewValue,
-			&t.StatusFrom, &t.StatusTo, &t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.CreatedAt)
+			&t.StatusFrom, &t.StatusTo, &t.OperatorID, &t.OperatorName, &t.OperatorRole, &t.Remark, &t.SourcePage, &t.CreatedAt)
 		list = append(list, t)
 	}
 	c.JSON(http.StatusOK, gin.H{"data": ifNil(list), "total": len(list)})
