@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { api, ROLE, getAuth, BATCH_STATUS_CLASS, fmtDT, fmtD, STATUS_COLOR_CLASS } from '../lib/api';
+import { api, ROLE, getAuth, BATCH_STATUS_CLASS, ORDER_STATUS_CLASS, fmtDT, fmtD } from '../lib/api';
 
 const DEMO_CSV = `order_no,style_no,style_name,fabric_type,total_qty,tail_qty,unit_price,tail_reason,process_deadline
 WH-NEW-9001,FZ-9001,批量演示-男士T恤,纯棉,400,25,¥58.00,尾料裁制成品,2025-01-31
@@ -170,10 +170,10 @@ export default function BatchImportIsland() {
           {importError && <div className="alert alert-danger mt-2" style={{ marginBottom: 0 }}>{importError}</div>}
           <div className="divider-row">导入说明</div>
           <ul style={{ fontSize: 13, color: '#4b5563', lineHeight: 1.8, margin: 0, paddingLeft: 18 }}>
-            <li><span className="badge" style={BATCH_STATUS_CLASS['新增']}>新增</span> 尾货处理单号不存在时，创建新单（状态：待登记）</li>
-            <li><span className="badge" style={BATCH_STATUS_CLASS['覆盖']}>覆盖</span> 单号存在且未归档时，更新字段（保留审计轨迹）</li>
-            <li><span className="badge" style={BATCH_STATUS_CLASS['冲突']}>冲突</span> 单号存在且已归档/复核通过，无法覆盖（可在列表中查看原因）</li>
-            <li><span className="badge" style={BATCH_STATUS_CLASS['失败']}>失败</span> 字段校验错误等；失败记录不会丢失，可在下方勾选后「重试」</li>
+            <li><span className={'badge ' + BATCH_STATUS_CLASS['新增']}>新增</span> 尾货处理单号不存在时，创建新单（状态：待登记）</li>
+            <li><span className={'badge ' + BATCH_STATUS_CLASS['覆盖']}>覆盖</span> 单号存在且未归档时，更新字段（保留审计轨迹）</li>
+            <li><span className={'badge ' + BATCH_STATUS_CLASS['冲突']}>冲突</span> 单号存在且已归档/复核通过，无法覆盖（可点击单号查看被冲突单据）</li>
+            <li><span className={'badge ' + BATCH_STATUS_CLASS['失败']}>失败</span> 字段校验错误等；失败记录不会丢失，勾选后可重试</li>
           </ul>
         </div>
       </div>
@@ -298,7 +298,7 @@ export default function BatchImportIsland() {
                       </td>
                       <td>
                         {linkedOrder ? (
-                          <span className={'badge ' + (STATUS_COLOR_CLASS[linkedOrder.status] || '')} style={{ fontSize: 11 }}>{linkedOrder.status}</span>
+                          <span className={'badge ' + (ORDER_STATUS_CLASS[linkedOrder.status] || 'bg-gray-100 text-gray-700 border-gray-200')} style={{ fontSize: 11 }}>{linkedOrder.status}</span>
                         ) : (
                           <span className="text-muted" style={{ fontSize: 12 }}>{needCheck ? '未关联' : '-'}</span>
                         )}

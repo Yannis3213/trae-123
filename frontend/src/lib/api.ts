@@ -111,6 +111,19 @@ export const STATUS_COLOR_CLASS: Record<string, string> = {
   rose: 'bg-rose-50 text-rose-700 border-rose-200'
 };
 
+export const ORDER_STATUS_CLASS: Record<string, string> = {
+  '待登记': 'bg-gray-100 text-gray-700 border-gray-200',
+  '待核验': 'bg-blue-50 text-blue-700 border-blue-200',
+  '缺材料': 'bg-orange-50 text-orange-700 border-orange-200',
+  '逾期': 'bg-rose-50 text-rose-700 border-rose-200',
+  '退回': 'bg-purple-50 text-purple-700 border-purple-200',
+  '核验通过': 'bg-teal-50 text-teal-700 border-teal-200',
+  '待复核': 'bg-cyan-50 text-cyan-700 border-cyan-200',
+  '复核通过': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  '已归档': 'bg-green-50 text-green-700 border-green-200',
+  '并发冲突': 'bg-red-50 text-red-700 border-red-200'
+};
+
 export const BATCH_STATUS_CLASS: Record<string, string> = {
   '新增': 'bg-green-50 text-green-700 border-green-200',
   '覆盖': 'bg-blue-50 text-blue-700 border-blue-200',

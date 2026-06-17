@@ -501,6 +501,7 @@ def seed():
                     order_id=o1_ref.id if o1_ref else None,
                     detail="单号 WH-2024-0001 已归档，不可覆盖，需先解除归档",
                     last_error="单号 WH-2024-0001 已归档，不可覆盖，需先解除归档",
+                    retry_count=1,
                     raw_data=json.dumps({"order_no":"WH-2024-0001","style_no":"OVER","style_name":"覆盖失败-已归档"}, ensure_ascii=False)),
                 BatchImportItem(
                     batch_import_id=demo_batch.id, row_index=4,
@@ -530,18 +531,71 @@ def seed():
                 BatchImportItem(
                     batch_import_id=demo_batch.id, row_index=8,
                     order_no="ROW8", status=BatchItemStatus.FAILED,
-                    detail="缺少必填字段: order_no", last_error="缺少必填字段: order_no",
-                    retry_count=0,
+                    detail="缺少必填字段: order_no",
+                    last_error="缺少尾货处理单号（order_no），无法创建单据",
+                    retry_count=1,
                     raw_data=json.dumps({"style_no":"BZ-005","style_name":"缺少单号的行"}, ensure_ascii=False)),
             ]
             for item in batch_items_demo:
                 db.add(item)
+            db.flush()
+
+            retry_batch = BatchImport(
+                batch_no="B" + datetime.now().strftime("%Y%m%d") + "001001" + "-R1",
+                file_name="尾货处理单-12月第3周导入.xlsx.csv (重试)",
+                total_count=3, success_count=1, fail_count=1,
+                conflict_count=1, new_count=0, overwrite_count=1,
+                status="部分完成", imported_at=today - timedelta(days=1),
+                imported_by_id=user_reg.id, retry_parent_id=demo_batch.id
+            )
+            db.add(retry_batch); db.flush()
+
+            retry_items = [
+                BatchImportItem(
+                    batch_import_id=retry_batch.id, row_index=3,
+                    order_no="WH-2024-0001", status=BatchItemStatus.CONFLICT,
+                    order_id=o1_ref.id if o1_ref else None,
+                    retry_count=1,
+                    detail="重试冲突：单据已归档，不可覆盖",
+                    last_error="重试冲突：单据已归档，不可覆盖，需先解除归档",
+                    raw_data=json.dumps({"order_no":"WH-2024-0001","style_no":"OVER","style_name":"覆盖失败-已归档"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=retry_batch.id, row_index=7,
+                    order_no="WH-BATCH-004", status=BatchItemStatus.RETRIED,
+                    order_id=ob4_ref.id if ob4_ref else None,
+                    retry_count=1,
+                    detail="重试覆盖成功，已更新单据（待登记）",
+                    raw_data=json.dumps({"order_no":"WH-BATCH-004","style_no":"BZ-004","style_name":"批量-牛皮腰带","fabric_type":"皮革","total_qty":400,"tail_qty":22,"tail_reason":"重试覆盖更新"}, ensure_ascii=False)),
+                BatchImportItem(
+                    batch_import_id=retry_batch.id, row_index=8,
+                    order_no="ROW8", status=BatchItemStatus.FAILED,
+                    order_id=None,
+                    retry_count=1,
+                    detail="单号缺失或为占位号，重试仍无法创建尾货处理单",
+                    last_error="重试失败：缺少合法尾货处理单号，禁止创建单据。缺少尾货处理单号（order_no），无法创建单据",
+                    raw_data=json.dumps({"style_no":"BZ-005","style_name":"缺少单号的行"}, ensure_ascii=False)),
+            ]
+            for ri in retry_items:
+                db.add(ri)
             db.commit()
-            print("  已创建1个批量导入演示批次，含新增/覆盖/冲突/失败 各类情况")
+
+            if ob4_ref is not None:
+                make_trail(db, ob4_ref, user_reg, "批量重试覆盖更新",
+                           OrderStatus.DRAFT, OrderStatus.DRAFT,
+                           remark=f"重试批次 {retry_batch.batch_no} 覆盖更新",
+                           created_at_val=today - timedelta(days=1))
+                db.commit()
+
+            print("  已创建 2 个批量导入演示批次（含 1 个重试批次）")
+            print("  【原始批次 Bxxx001001】:")
             print("  - 新增 3 条: WH-BATCH-001/002/003（均已创建真实单据，order_id 关联）")
             print("  - 覆盖 2 条: WH-2024-0041、WH-BATCH-004（均已关联 order_id）")
             print("  - 冲突 2 条: WH-2024-0001(已归档)、WH-2024-0018(复核通过)（均关联 order_id 可查看）")
-            print("  - 失败 1 条: 缺少 order_no 必填字段")
+            print("  - 失败 1 条: ROW8 缺少尾货处理单号，占位号禁止创建单据（retry_count=1）")
+            print("  【重试批次 Bxxx001001-R1】retry_parent_id 关联原始批次:")
+            print("  - 重试冲突 1 条: WH-2024-0001 已归档 → 仍冲突，不污染订单列表")
+            print("  - 重试成功 1 条: WH-BATCH-004 覆盖更新 → 写入审计轨迹，order_id 关联")
+            print("  - 重试失败 1 条: ROW8 → 明确说明缺少合法单号，禁止创建，不创建 order_id，不污染订单列表")
 
         print("\n" + "=" * 60)
         print("Seed 数据初始化完成！")

@@ -353,7 +353,20 @@ def batch_import_orders(
                 order_no=f"ROW{idx}",
                 status=BatchItemStatus.FAILED,
                 detail="缺少必填字段: order_no",
-                last_error="缺少单号",
+                last_error="缺少尾货处理单号（order_no），无法创建单据",
+                raw_data=json.dumps(row, ensure_ascii=False)
+            )
+            db.add(item)
+            continue
+        if order_no.upper().startswith("ROW"):
+            fail += 1
+            item = models.BatchImportItem(
+                batch_import_id=batch.id,
+                row_index=idx,
+                order_no=order_no,
+                status=BatchItemStatus.FAILED,
+                detail=f"单号格式非法: {order_no}（占位号禁止创建真实单据）",
+                last_error=f"占位号 {order_no} 不是合法尾货处理单号，禁止创建。请在 CSV 中使用 WH- 开头的规范单号。",
                 raw_data=json.dumps(row, ensure_ascii=False)
             )
             db.add(item)
@@ -560,7 +573,24 @@ def retry_batch_items(
         orig_item.retry_count = (orig_item.retry_count or 0) + 1
         try:
             row = json.loads(orig_item.raw_data or "{}")
-            order_no = orig_item.order_no
+            order_no = (orig_item.order_no or "").strip()
+
+            if not order_no or order_no.upper().startswith("ROW"):
+                fail += 1
+                prev_err = orig_item.last_error or ""
+                new_err = f"重试失败：缺少合法尾货处理单号，禁止创建单据。{prev_err}".strip()
+                item = models.BatchImportItem(
+                    batch_import_id=new_batch.id,
+                    row_index=orig_item.row_index,
+                    order_no=order_no or f"ROW{orig_item.row_index}",
+                    status=BatchItemStatus.FAILED,
+                    retry_count=orig_item.retry_count,
+                    detail="单号缺失或为占位号，重试仍无法创建尾货处理单",
+                    last_error=new_err,
+                    raw_data=orig_item.raw_data
+                )
+                db.add(item)
+                continue
 
             existing = db.query(models.TailGoodsOrder).filter(
                 models.TailGoodsOrder.order_no == order_no
