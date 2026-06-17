@@ -453,6 +453,38 @@ textarea.form-input {
   color: #1a73e8;
 }
 
+.summary-detail {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.summary-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #333;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.summary-link {
+  text-decoration: none;
+  transition: background 0.15s;
+}
+
+.summary-link:hover {
+  background: #e8f0fe;
+}
+
+.summary-qty {
+  font-weight: 600;
+  color: #1a73e8;
+}
+
 .action-btn {
   padding: 4px 10px;
   border-radius: 4px;

@@ -62,7 +62,14 @@ func (h *ImportHandler) BatchImport(w http.ResponseWriter, r *http.Request) {
 
 	for _, item := range req.Items {
 		rowData, _ := json.Marshal(item)
-		newID, importErr := h.processImportItem(importID, req.Mode, item, user.ID)
+		newID, skipped, importErr := h.processImportItem(importID, req.Mode, item, user.ID)
+		if skipped {
+			h.DB.Exec(
+				`INSERT INTO import_audit_logs (import_record_id, requisition_id, requisition_no, action, detail, actor_id) VALUES (?, 0, ?, 'conflict_skip', ?, ?)`,
+				importID, item.RequisitionNo, fmt.Sprintf("领用单号 %s 已存在，冲突模式跳过", item.RequisitionNo), user.ID,
+			)
+			continue
+		}
 		if importErr != nil {
 			failCount++
 			h.DB.Exec(
@@ -76,7 +83,7 @@ func (h *ImportHandler) BatchImport(w http.ResponseWriter, r *http.Request) {
 		} else {
 			successCount++
 			action := "create"
-			if req.Mode == "overwrite" {
+			if req.Mode == "overwrite" && newID != 0 {
 				action = "overwrite"
 			}
 			h.DB.Exec(
@@ -105,10 +112,10 @@ func (h *ImportHandler) BatchImport(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-func (h *ImportHandler) processImportItem(importID int64, mode string, item models.SparePartRequisitionInput, userID int) (int64, error) {
+func (h *ImportHandler) processImportItem(importID int64, mode string, item models.SparePartRequisitionInput, userID int) (int64, bool, error) {
 	tx, err := h.DB.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("开启事务失败")
+		return 0, false, fmt.Errorf("开启事务失败")
 	}
 	defer tx.Rollback()
 
@@ -125,7 +132,7 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 	switch mode {
 	case "create":
 		if err == nil {
-			return 0, fmt.Errorf("领用单号 %s 已存在，创建模式不允许重复", item.RequisitionNo)
+			return 0, false, fmt.Errorf("领用单号 %s 已存在，创建模式不允许重复", item.RequisitionNo)
 		}
 		result, err := tx.Exec(
 			`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency, scenario)
@@ -134,7 +141,7 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 			item.SparePartName, item.SparePartCode, item.Quantity, item.Purpose, item.Urgency, item.Scenario,
 		)
 		if err != nil {
-			return 0, fmt.Errorf("插入领用单 %s 失败: %v", item.RequisitionNo, err)
+			return 0, false, fmt.Errorf("插入领用单 %s 失败: %v", item.RequisitionNo, err)
 		}
 		newID, _ := result.LastInsertId()
 		tx.Exec(
@@ -142,9 +149,9 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 			newID, userID, "system",
 		)
 		if err := tx.Commit(); err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return newID, nil
+		return newID, false, nil
 
 	case "overwrite":
 		if err == nil {
@@ -153,16 +160,16 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 				item.SparePartName, item.SparePartCode, item.Quantity, item.Purpose, item.Urgency, item.Scenario, existingID,
 			)
 			if err != nil {
-				return 0, fmt.Errorf("更新领用单 %s 失败: %v", item.RequisitionNo, err)
+				return 0, false, fmt.Errorf("更新领用单 %s 失败: %v", item.RequisitionNo, err)
 			}
 			tx.Exec(
 				`INSERT INTO requisition_tracks (requisition_id, action, actor_id, actor_role, remark) VALUES (?, 'correct', ?, ?, '批量导入覆盖更新')`,
 				existingID, userID, "system",
 			)
 			if err := tx.Commit(); err != nil {
-				return 0, err
+				return 0, false, err
 			}
-			return int64(existingID), nil
+			return int64(existingID), false, nil
 		}
 		result, err := tx.Exec(
 			`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency, scenario)
@@ -171,7 +178,7 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 			item.SparePartName, item.SparePartCode, item.Quantity, item.Purpose, item.Urgency, item.Scenario,
 		)
 		if err != nil {
-			return 0, fmt.Errorf("插入领用单 %s 失败: %v", item.RequisitionNo, err)
+			return 0, false, fmt.Errorf("插入领用单 %s 失败: %v", item.RequisitionNo, err)
 		}
 		newID, _ := result.LastInsertId()
 		tx.Exec(
@@ -179,13 +186,13 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 			newID, userID, "system",
 		)
 		if err := tx.Commit(); err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return newID, nil
+		return newID, false, nil
 
 	case "conflict":
 		if err == nil {
-			return 0, fmt.Errorf("领用单号 %s 已存在，冲突模式跳过", item.RequisitionNo)
+			return 0, true, nil
 		}
 		result, err := tx.Exec(
 			`INSERT INTO spare_part_requisitions (requisition_no, station_id, applicant_id, status, spare_part_name, spare_part_code, quantity, purpose, urgency, scenario)
@@ -194,7 +201,7 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 			item.SparePartName, item.SparePartCode, item.Quantity, item.Purpose, item.Urgency, item.Scenario,
 		)
 		if err != nil {
-			return 0, fmt.Errorf("插入领用单 %s 失败: %v", item.RequisitionNo, err)
+			return 0, false, fmt.Errorf("插入领用单 %s 失败: %v", item.RequisitionNo, err)
 		}
 		newID, _ := result.LastInsertId()
 		tx.Exec(
@@ -202,12 +209,12 @@ func (h *ImportHandler) processImportItem(importID int64, mode string, item mode
 			newID, userID, "system",
 		)
 		if err := tx.Commit(); err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return newID, nil
+		return newID, false, nil
 	}
 
-	return 0, fmt.Errorf("未知导入模式")
+	return 0, false, fmt.Errorf("未知导入模式")
 }
 
 func (h *ImportHandler) ListImports(w http.ResponseWriter, r *http.Request) {
@@ -348,7 +355,16 @@ func (h *ImportHandler) RetryRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newID, importErr := h.processImportItem(int64(retry.ImportRecordID), "create", item, user.ID)
+	newID, skipped, importErr := h.processImportItem(int64(retry.ImportRecordID), "create", item, user.ID)
+	if skipped {
+		h.DB.Exec(
+			`INSERT INTO import_audit_logs (import_record_id, requisition_id, requisition_no, action, detail, actor_id) VALUES (?, 0, ?, 'conflict_skip', ?, ?)`,
+			retry.ImportRecordID, item.RequisitionNo, fmt.Sprintf("领用单号 %s 已存在，冲突模式跳过", item.RequisitionNo), user.ID,
+		)
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]string{"error": "领用单号已存在，无需重试"})
+		return
+	}
 	if importErr != nil {
 		newRetryCount := retry.RetryCount + 1
 		newStatus := "pending"
