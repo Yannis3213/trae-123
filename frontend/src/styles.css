@@ -1,0 +1,14 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  background-color: #f5f7fa;
+  color: #1f2937;
+}
+
+.timeline-dot {
+  box-shadow: 0 0 0 4px #fff, 0 0 0 5px #e5e7eb;
+}
