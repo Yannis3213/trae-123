@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Layout, Menu, Avatar, Select, Dropdown, Space, Typography, Badge } from 'antd';
+import { Layout, Menu, Avatar, Select, Dropdown, Space, Typography, Badge, Spin, message } from 'antd';
 import {
   DashboardOutlined,
   InboxOutlined,
@@ -23,9 +23,10 @@ const MainLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const [roleSwitching, setRoleSwitching] = useState(false);
   const userInfo = useUserStore((state) => state.userInfo);
   const activeRole = useUserStore((state) => state.activeRole);
-  const setActiveRole = useUserStore((state) => state.setActiveRole);
+  const switchActiveRole = useUserStore((state) => state.switchActiveRole);
   const logout = useUserStore((state) => state.logout);
 
   const selectedKeys = useMemo(() => {
@@ -104,6 +105,21 @@ const MainLayout: React.FC = () => {
   ];
 
   const roleOptions = getRoleOptions(getAllRoles());
+
+  const handleRoleChange = async (value: UserRole) => {
+    if (value === activeRole) return;
+    setRoleSwitching(true);
+    try {
+      await switchActiveRole(value);
+      const currentState = useUserStore.getState();
+      const realName = currentState.userInfo?.realName || currentState.userInfo?.username || '用户';
+      message.success(`已切换到：${realName}（${getRoleName(value)}）`);
+    } catch (error: any) {
+      message.error(error.message || '角色切换失败');
+    } finally {
+      setRoleSwitching(false);
+    }
+  };
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -188,14 +204,17 @@ const MainLayout: React.FC = () => {
             )}
           </Space>
           <Space size="middle">
-            <Select
-              value={activeRole}
-              style={{ width: 140 }}
-              placeholder="切换角色"
-              options={roleOptions}
-              onChange={(value: UserRole) => setActiveRole(value)}
-              suffixIcon={<SwapOutlined />}
-            />
+            <Spin spinning={roleSwitching} size="small">
+              <Select
+                value={activeRole}
+                style={{ width: 140 }}
+                placeholder="切换角色"
+                options={roleOptions}
+                disabled={roleSwitching}
+                onChange={handleRoleChange}
+                suffixIcon={<SwapOutlined />}
+              />
+            </Spin>
             <Dropdown
               menu={{ items: userMenuItems }}
               placement="bottomRight"

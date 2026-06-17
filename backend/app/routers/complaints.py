@@ -1,4 +1,4 @@
-from typing import Annotated, Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any, Tuple
 from litestar import Router, post, get, put
 from litestar.connection import Request
 from litestar.datastructures import State
@@ -24,9 +24,41 @@ from app.schemas import (
     StatResponse,
     RoleStats,
     StatItem,
+    BatchActionResponse,
+    BatchResultItem,
 )
 from app.routers.auth import get_current_user
 from datetime import datetime
+
+
+ALLOWED_TRANSITIONS = {
+    ("待提交", "agent", "upgrade"): "待质检",
+    ("重新提交", "agent", "upgrade"): "待质检",
+    ("待质检", "supervisor", "transfer"): "待复核",
+    ("待质检", "supervisor", "reject"): "已退回",
+    ("待复核", "manager", "confirm"): "已完成",
+    ("待复核", "manager", "reject"): "主管退回",
+    ("已退回", "agent", "resubmit"): "重新提交",
+    ("主管退回", "supervisor", "resubmit"): "待复核",
+}
+
+
+ACTION_NAMES = {
+    "upgrade": "发起升级",
+    "transfer": "责任转派",
+    "confirm": "赔付确认",
+    "reject": "退回",
+    "resubmit": "重新提交",
+    "batch-upgrade": "批量升级",
+    "batch-transfer": "批量转派",
+    "batch-confirm": "批量确认",
+    "batch-reject": "批量退回",
+}
+
+
+def validate_transition(current_status: str, user_role: str, action: str) -> Optional[str]:
+    key = (current_status, user_role, action)
+    return ALLOWED_TRANSITIONS.get(key)
 
 
 def build_complaint_response(db: Session, c: UpgradeComplaint) -> UpgradeComplaintResponse:
@@ -242,18 +274,21 @@ async def upgrade_complaint(
     data: Annotated[UpgradePayload, Body()],
 ) -> UpgradeComplaintResponse:
     current_user = await get_current_user(request, state)
-    if current_user.role != "agent":
-        raise HTTPException(status_code=403, detail="只有客服坐席可以发起投诉升级")
     db: Session = next(get_db())
     c = db.query(UpgradeComplaint).filter(UpgradeComplaint.id == complaint_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="投诉单不存在")
-    if c.status not in ["待提交", "重新提交"]:
-        raise HTTPException(status_code=400, detail="当前状态不可升级")
+
+    new_status = validate_transition(c.status, current_user.role, "upgrade")
+    if new_status is None:
+        raise HTTPException(
+            status_code=403,
+            detail=f"状态流转不允许：当前状态【{c.status}】，角色【{current_user.role}】无法执行【发起升级】操作"
+        )
 
     from_status = c.status
     c.last_status = c.status
-    c.status = "待质检"
+    c.status = new_status
     c.agent_submit_by = current_user.id
     c.agent_submit_at = datetime.now()
     c.agent_remark = data.remark
@@ -267,7 +302,7 @@ async def upgrade_complaint(
         operator_role=current_user.role,
         action="发起升级",
         from_status=from_status,
-        to_status="待质检",
+        to_status=new_status,
         remark=data.remark,
         evidence_ref=refs,
     )
@@ -285,18 +320,21 @@ async def transfer_complaint(
     data: Annotated[TransferPayload, Body()],
 ) -> UpgradeComplaintResponse:
     current_user = await get_current_user(request, state)
-    if current_user.role != "supervisor":
-        raise HTTPException(status_code=403, detail="只有质检主管可以责任转派")
     db: Session = next(get_db())
     c = db.query(UpgradeComplaint).filter(UpgradeComplaint.id == complaint_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="投诉单不存在")
-    if c.status not in ["待质检", "待复核", "重新提交"]:
-        raise HTTPException(status_code=400, detail="当前状态不可转派")
+
+    new_status = validate_transition(c.status, current_user.role, "transfer")
+    if new_status is None:
+        raise HTTPException(
+            status_code=403,
+            detail=f"状态流转不允许：当前状态【{c.status}】，角色【{current_user.role}】无法执行【责任转派】操作"
+        )
 
     from_status = c.status
     c.last_status = c.status
-    c.status = "待复核"
+    c.status = new_status
     c.supervisor_handle_by = current_user.id
     c.supervisor_handle_at = datetime.now()
     c.supervisor_result = data.result
@@ -314,7 +352,7 @@ async def transfer_complaint(
         operator_role=current_user.role,
         action="责任转派",
         from_status=from_status,
-        to_status="待复核",
+        to_status=new_status,
         remark=data.remark,
         exception_reason=data.exception_reason,
         evidence_ref=refs,
@@ -338,20 +376,23 @@ async def confirm_complaint(
     data: Annotated[ConfirmPayload, Body()],
 ) -> UpgradeComplaintResponse:
     current_user = await get_current_user(request, state)
-    if current_user.role != "manager":
-        raise HTTPException(status_code=403, detail="只有客服经理可以赔付确认")
     db: Session = next(get_db())
     c = db.query(UpgradeComplaint).filter(UpgradeComplaint.id == complaint_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="投诉单不存在")
-    if c.status != "待复核":
-        raise HTTPException(status_code=400, detail="当前状态不可确认")
+
+    new_status = validate_transition(c.status, current_user.role, "confirm")
+    if new_status is None:
+        raise HTTPException(
+            status_code=403,
+            detail=f"状态流转不允许：当前状态【{c.status}】，角色【{current_user.role}】无法执行【赔付确认】操作"
+        )
 
     from_status = c.status
     c.last_status = c.status
     result = data.result
     if result == "赔付通过":
-        c.status = "已完成"
+        c.status = new_status
     else:
         c.status = "主管退回"
     c.manager_confirm_by = current_user.id
@@ -398,21 +439,18 @@ async def reject_complaint(
     if not c:
         raise HTTPException(status_code=404, detail="投诉单不存在")
 
+    new_status = validate_transition(c.status, current_user.role, "reject")
+    if new_status is None:
+        raise HTTPException(
+            status_code=403,
+            detail=f"状态流转不允许：当前状态【{c.status}】，角色【{current_user.role}】无法执行【退回】操作"
+        )
+
     from_status = c.status
     c.last_status = c.status
+    c.status = new_status
 
-    if current_user.role == "supervisor":
-        if c.status not in ["待质检"]:
-            raise HTTPException(status_code=400, detail="当前状态主管不可退回")
-        c.status = "已退回"
-        action = "退回坐席"
-    elif current_user.role == "manager":
-        if c.status not in ["待复核"]:
-            raise HTTPException(status_code=400, detail="当前状态经理不可退回")
-        c.status = "主管退回"
-        action = "退回主管"
-    else:
-        raise HTTPException(status_code=403, detail="无权退回")
+    action = "退回坐席" if current_user.role == "supervisor" else "退回主管"
 
     refs = add_evidences(db, c.id, current_user.id, data.evidences)
 
@@ -422,7 +460,7 @@ async def reject_complaint(
         operator_role=current_user.role,
         action=action,
         from_status=from_status,
-        to_status=c.status,
+        to_status=new_status,
         remark=data.remark,
         evidence_ref=refs,
     )
@@ -445,20 +483,18 @@ async def resubmit_complaint(
     if not c:
         raise HTTPException(status_code=404, detail="投诉单不存在")
 
+    new_status = validate_transition(c.status, current_user.role, "resubmit")
+    if new_status is None:
+        raise HTTPException(
+            status_code=403,
+            detail=f"状态流转不允许：当前状态【{c.status}】，角色【{current_user.role}】无法执行【重新提交】操作"
+        )
+
     from_status = c.status
     c.last_status = c.status
-
+    c.status = new_status
     if current_user.role == "agent":
-        if c.status not in ["已退回"]:
-            raise HTTPException(status_code=400, detail="坐席仅可重新提交已退回的投诉单")
-        c.status = "重新提交"
         c.resubmit_count = (c.resubmit_count or 0) + 1
-    elif current_user.role == "supervisor":
-        if c.status not in ["主管退回"]:
-            raise HTTPException(status_code=400, detail="主管仅可重新提交主管退回的投诉单")
-        c.status = "待复核"
-    else:
-        raise HTTPException(status_code=403, detail="无权重新提交")
 
     refs = add_evidences(db, c.id, current_user.id, data.evidences)
 
@@ -468,7 +504,7 @@ async def resubmit_complaint(
         operator_role=current_user.role,
         action="重新提交",
         from_status=from_status,
-        to_status=c.status,
+        to_status=new_status,
         remark=data.remark,
         evidence_ref=refs,
     )
@@ -512,10 +548,8 @@ async def batch_upgrade(
     request: Request,
     state: State,
     data: Annotated[BatchActionRequest, Body()],
-) -> Dict[str, Any]:
+) -> BatchActionResponse:
     current_user = await get_current_user(request, state)
-    if current_user.role != "agent":
-        raise HTTPException(status_code=403, detail="只有客服坐席可以批量升级")
     db: Session = next(get_db())
     items = process_batch_ids(db, data.ids)
     payload = data.payload or {}
@@ -523,15 +557,32 @@ async def batch_upgrade(
     ev_list_payload = payload.get("evidences", [])
     ev_list = [EvidenceCreate(**e) for e in ev_list_payload]
 
-    success = 0
-    failed = 0
-    for c in items:
-        if c.status not in ["待提交", "重新提交"]:
-            failed += 1
+    items_map = {c.id: c for c in items}
+    result_items: List[BatchResultItem] = []
+
+    for cid in data.ids:
+        c = items_map.get(cid)
+        if c is None:
+            result_items.append(BatchResultItem(
+                id=cid,
+                success=False,
+                reason="投诉单不存在",
+            ))
             continue
+
+        new_status = validate_transition(c.status, current_user.role, "upgrade")
+        if new_status is None:
+            result_items.append(BatchResultItem(
+                id=c.id,
+                complaint_no=c.complaint_no,
+                success=False,
+                reason=f"状态流转不允许：当前状态【{c.status}】无法执行批量升级",
+            ))
+            continue
+
         from_status = c.status
         c.last_status = c.status
-        c.status = "待质检"
+        c.status = new_status
         c.agent_submit_by = current_user.id
         c.agent_submit_at = datetime.now()
         c.agent_remark = remark
@@ -543,13 +594,27 @@ async def batch_upgrade(
             operator_role=current_user.role,
             action="批量升级",
             from_status=from_status,
-            to_status="待质检",
+            to_status=new_status,
             remark=remark,
             evidence_ref=refs,
         ))
-        success += 1
+        result_items.append(BatchResultItem(
+            id=c.id,
+            complaint_no=c.complaint_no,
+            success=True,
+            new_status=new_status,
+        ))
+
     db.commit()
-    return {"success": success, "failed": failed, "total": len(items)}
+    success_count = sum(1 for it in result_items if it.success)
+    fail_count = len(result_items) - success_count
+    return BatchActionResponse(
+        action="batch-upgrade",
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(data.ids),
+        items=result_items,
+    )
 
 
 @post("/batch-transfer")
@@ -557,10 +622,8 @@ async def batch_transfer(
     request: Request,
     state: State,
     data: Annotated[BatchActionRequest, Body()],
-) -> Dict[str, Any]:
+) -> BatchActionResponse:
     current_user = await get_current_user(request, state)
-    if current_user.role != "supervisor":
-        raise HTTPException(status_code=403, detail="只有质检主管可以批量转派")
     db: Session = next(get_db())
     items = process_batch_ids(db, data.ids)
     payload = data.payload or {}
@@ -572,15 +635,32 @@ async def batch_transfer(
     ev_list_payload = payload.get("evidences", [])
     ev_list = [EvidenceCreate(**e) for e in ev_list_payload]
 
-    success = 0
-    failed = 0
-    for c in items:
-        if c.status not in ["待质检", "待复核", "重新提交"]:
-            failed += 1
+    items_map = {c.id: c for c in items}
+    result_items: List[BatchResultItem] = []
+
+    for cid in data.ids:
+        c = items_map.get(cid)
+        if c is None:
+            result_items.append(BatchResultItem(
+                id=cid,
+                success=False,
+                reason="投诉单不存在",
+            ))
             continue
+
+        new_status = validate_transition(c.status, current_user.role, "transfer")
+        if new_status is None:
+            result_items.append(BatchResultItem(
+                id=c.id,
+                complaint_no=c.complaint_no,
+                success=False,
+                reason=f"状态流转不允许：当前状态【{c.status}】无法执行批量转派",
+            ))
+            continue
+
         from_status = c.status
         c.last_status = c.status
-        c.status = "待复核"
+        c.status = new_status
         c.supervisor_handle_by = current_user.id
         c.supervisor_handle_at = datetime.now()
         c.supervisor_result = result
@@ -596,15 +676,29 @@ async def batch_transfer(
             operator_role=current_user.role,
             action="批量转派",
             from_status=from_status,
-            to_status="待复核",
+            to_status=new_status,
             remark=remark,
             exception_reason=exception_reason,
             evidence_ref=refs,
             extra_data={"assignedDept": assigned_dept, "assignedHandler": assigned_handler, "result": result},
         ))
-        success += 1
+        result_items.append(BatchResultItem(
+            id=c.id,
+            complaint_no=c.complaint_no,
+            success=True,
+            new_status=new_status,
+        ))
+
     db.commit()
-    return {"success": success, "failed": failed, "total": len(items)}
+    success_count = sum(1 for it in result_items if it.success)
+    fail_count = len(result_items) - success_count
+    return BatchActionResponse(
+        action="batch-transfer",
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(data.ids),
+        items=result_items,
+    )
 
 
 @post("/batch-confirm")
@@ -612,10 +706,8 @@ async def batch_confirm(
     request: Request,
     state: State,
     data: Annotated[BatchActionRequest, Body()],
-) -> Dict[str, Any]:
+) -> BatchActionResponse:
     current_user = await get_current_user(request, state)
-    if current_user.role != "manager":
-        raise HTTPException(status_code=403, detail="只有客服经理可以批量确认")
     db: Session = next(get_db())
     items = process_batch_ids(db, data.ids)
     payload = data.payload or {}
@@ -626,15 +718,33 @@ async def batch_confirm(
     ev_list_payload = payload.get("evidences", [])
     ev_list = [EvidenceCreate(**e) for e in ev_list_payload]
 
-    success = 0
-    failed = 0
-    for c in items:
-        if c.status != "待复核":
-            failed += 1
+    items_map = {c.id: c for c in items}
+    result_items: List[BatchResultItem] = []
+
+    for cid in data.ids:
+        c = items_map.get(cid)
+        if c is None:
+            result_items.append(BatchResultItem(
+                id=cid,
+                success=False,
+                reason="投诉单不存在",
+            ))
             continue
+
+        expected_status = validate_transition(c.status, current_user.role, "confirm")
+        if expected_status is None:
+            result_items.append(BatchResultItem(
+                id=c.id,
+                complaint_no=c.complaint_no,
+                success=False,
+                reason=f"状态流转不允许：当前状态【{c.status}】无法执行批量确认",
+            ))
+            continue
+
         from_status = c.status
         c.last_status = c.status
-        c.status = "已完成" if result == "赔付通过" else "主管退回"
+        new_status = "已完成" if result == "赔付通过" else "主管退回"
+        c.status = new_status
         c.manager_confirm_by = current_user.id
         c.manager_confirm_at = datetime.now()
         c.manager_result = result
@@ -649,14 +759,28 @@ async def batch_confirm(
             operator_role=current_user.role,
             action="批量确认",
             from_status=from_status,
-            to_status=c.status,
+            to_status=new_status,
             remark=remark,
             evidence_ref=refs,
             extra_data={"compensationAmount": compensation_amount, "compensationMethod": compensation_method, "result": result},
         ))
-        success += 1
+        result_items.append(BatchResultItem(
+            id=c.id,
+            complaint_no=c.complaint_no,
+            success=True,
+            new_status=new_status,
+        ))
+
     db.commit()
-    return {"success": success, "failed": failed, "total": len(items)}
+    success_count = sum(1 for it in result_items if it.success)
+    fail_count = len(result_items) - success_count
+    return BatchActionResponse(
+        action="batch-confirm",
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(data.ids),
+        items=result_items,
+    )
 
 
 @post("/batch-reject")
@@ -664,7 +788,7 @@ async def batch_reject(
     request: Request,
     state: State,
     data: Annotated[BatchActionRequest, Body()],
-) -> Dict[str, Any]:
+) -> BatchActionResponse:
     current_user = await get_current_user(request, state)
     db: Session = next(get_db())
     items = process_batch_ids(db, data.ids)
@@ -673,26 +797,33 @@ async def batch_reject(
     ev_list_payload = payload.get("evidences", [])
     ev_list = [EvidenceCreate(**e) for e in ev_list_payload]
 
-    success = 0
-    failed = 0
-    for c in items:
+    items_map = {c.id: c for c in items}
+    result_items: List[BatchResultItem] = []
+
+    for cid in data.ids:
+        c = items_map.get(cid)
+        if c is None:
+            result_items.append(BatchResultItem(
+                id=cid,
+                success=False,
+                reason="投诉单不存在",
+            ))
+            continue
+
+        new_status = validate_transition(c.status, current_user.role, "reject")
+        if new_status is None:
+            result_items.append(BatchResultItem(
+                id=c.id,
+                complaint_no=c.complaint_no,
+                success=False,
+                reason=f"状态流转不允许：当前状态【{c.status}】无法执行批量退回",
+            ))
+            continue
+
         from_status = c.status
         c.last_status = c.status
-        action = None
-        if current_user.role == "supervisor":
-            if c.status not in ["待质检"]:
-                failed += 1
-                continue
-            c.status = "已退回"
-            action = "批量退回坐席"
-        elif current_user.role == "manager":
-            if c.status not in ["待复核"]:
-                failed += 1
-                continue
-            c.status = "主管退回"
-            action = "批量退回主管"
-        else:
-            raise HTTPException(status_code=403, detail="无权批量退回")
+        c.status = new_status
+        action = "批量退回坐席" if current_user.role == "supervisor" else "批量退回主管"
         refs = add_evidences(db, c.id, current_user.id, ev_list)
         db.add(OperationLog(
             complaint_id=c.id,
@@ -700,13 +831,27 @@ async def batch_reject(
             operator_role=current_user.role,
             action=action,
             from_status=from_status,
-            to_status=c.status,
+            to_status=new_status,
             remark=remark,
             evidence_ref=refs,
         ))
-        success += 1
+        result_items.append(BatchResultItem(
+            id=c.id,
+            complaint_no=c.complaint_no,
+            success=True,
+            new_status=new_status,
+        ))
+
     db.commit()
-    return {"success": success, "failed": failed, "total": len(items)}
+    success_count = sum(1 for it in result_items if it.success)
+    fail_count = len(result_items) - success_count
+    return BatchActionResponse(
+        action="batch-reject",
+        success_count=success_count,
+        fail_count=fail_count,
+        total=len(data.ids),
+        items=result_items,
+    )
 
 
 complaints_router = Router(

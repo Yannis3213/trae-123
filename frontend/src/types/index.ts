@@ -221,3 +221,35 @@ export interface ComplaintQueryParams {
   page?: number;
   pageSize?: number;
 }
+
+export interface BatchActionItem {
+  id: number;
+  complaintNo?: string;
+  success: boolean;
+  reason?: string;
+  newStatus?: ComplaintStatus;
+}
+
+export interface BatchActionResult {
+  successCount: number;
+  failCount: number;
+  items: BatchActionItem[];
+}
+
+export interface LedgerRecord {
+  id: number;
+  complaintNo?: string;
+  batchNo?: string;
+  source?: string;
+  customerName?: string;
+  customerPhone?: string;
+  isDuplicate?: boolean;
+  duplicateOf?: number;
+  duplicateComplaintNo?: string;
+  hasDifference?: boolean;
+  differenceDetail?: string;
+  importStatus?: 'success' | 'duplicate' | 'difference' | 'failed';
+  originalContent?: string;
+  upgradeComplaint?: Partial<UpgradeComplaint>;
+  createdAt?: string;
+}

@@ -11,7 +11,7 @@ from litestar.types import ASGIApp, Scope, Receive, Send, Message
 from camel_converter import to_camel, to_snake
 from app.config import settings
 from app.routers.auth import auth_router
-from app.routers.batches import batches_router
+from app.routers.batches import batches_router, ledgers_router
 from app.routers.complaints import complaints_router
 from app.seed import init_db
 import json
@@ -71,6 +71,18 @@ class CaseConverterMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        content_type = b""
+        for name, val in scope.get("headers", []):
+            if name.lower() == b"content-type":
+                content_type = val.lower()
+                break
+        is_json_request = b"application/json" in content_type
+
+        if not is_json_request:
+            # 非 JSON 请求（multipart/form-data, form-urlencoded 等）直接透传
             await self.app(scope, receive, send)
             return
 
@@ -157,7 +169,7 @@ def on_startup() -> None:
 
 
 app = Litestar(
-    route_handlers=[auth_router, batches_router, complaints_router],
+    route_handlers=[auth_router, batches_router, complaints_router, ledgers_router],
     cors_config=cors_config,
     csrf_config=None,
     exception_handlers={

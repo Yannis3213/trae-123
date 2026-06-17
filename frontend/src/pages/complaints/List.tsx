@@ -18,6 +18,8 @@ import {
   Tooltip,
   Typography,
   Alert,
+  Result,
+  Descriptions,
 } from 'antd';
 import {
   SearchOutlined,
@@ -39,6 +41,8 @@ import {
   UserRole,
   ComplaintListGrouped,
   EvidencePayload,
+  BatchActionResult,
+  BatchActionItem,
 } from '@/types';
 import { useUserStore, getRoleName } from '@/store/user';
 import StatusTag, { getStatusLabel } from '@/components/StatusTag';
@@ -59,6 +63,7 @@ const SOURCE_OPTIONS: { value: string; label: string }[] = [
 interface RoleTabsConfig {
   role: UserRole;
   tabs: { key: ComplaintStatus; label: string }[];
+  defaultTab: ComplaintStatus;
 }
 
 const ROLE_TABS_CONFIG: RoleTabsConfig[] = [
@@ -69,6 +74,7 @@ const ROLE_TABS_CONFIG: RoleTabsConfig[] = [
       { key: '已退回', label: '已退回' },
       { key: '重新提交', label: '重新提交' },
     ],
+    defaultTab: '待提交',
   },
   {
     role: 'supervisor',
@@ -77,12 +83,14 @@ const ROLE_TABS_CONFIG: RoleTabsConfig[] = [
       { key: '重新提交', label: '重新提交' },
       { key: '主管退回', label: '主管退回' },
     ],
+    defaultTab: '待质检',
   },
   {
     role: 'manager',
     tabs: [
       { key: '待复核', label: '待复核' },
     ],
+    defaultTab: '待复核',
   },
 ];
 
@@ -110,6 +118,7 @@ const ComplaintList: React.FC = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const activeRole = useUserStore((state) => state.activeRole);
+  const refreshVersion = useUserStore((state) => state.refreshVersion);
 
   const urlTab = searchParams.get('tab') as ComplaintStatus;
 
@@ -119,8 +128,14 @@ const ComplaintList: React.FC = () => {
     return config ? config.tabs : ALL_TABS;
   }, [activeRole]);
 
+  const getDefaultTabForRole = (role: UserRole | null): ComplaintStatus => {
+    if (!role) return '待提交';
+    const config = ROLE_TABS_CONFIG.find((c) => c.role === role);
+    return config ? config.defaultTab : '待提交';
+  };
+
   const [activeTab, setActiveTab] = useState<ComplaintStatus>(
-    urlTab || (currentTabs[0]?.key as ComplaintStatus) || '待提交',
+    urlTab || getDefaultTabForRole(activeRole),
   );
 
   const [batchModal, setBatchModal] = useState<{
@@ -128,6 +143,7 @@ const ComplaintList: React.FC = () => {
     action: BatchActionType | null;
   }>({ visible: false, action: null });
   const [actionLoading, setActionLoading] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchActionResult | null>(null);
   const [form] = Form.useForm();
   const [fileList, setFileList] = useState<any[]>([]);
 
@@ -138,8 +154,16 @@ const ComplaintList: React.FC = () => {
   }, [urlTab]);
 
   useEffect(() => {
+    const defaultTab = getDefaultTabForRole(activeRole);
+    setActiveTab(defaultTab);
+    setSearchParams({ tab: defaultTab });
+    setPage(1);
+    setSelectedRowKeys([]);
+  }, [activeRole, refreshVersion]);
+
+  useEffect(() => {
     fetchList();
-  }, [activeTab, keyword, source, batchId, page, pageSize]);
+  }, [activeTab, keyword, source, batchId, page, pageSize, refreshVersion]);
 
   useEffect(() => {
     setSelectedRowKeys([]);
@@ -243,6 +267,7 @@ const ComplaintList: React.FC = () => {
       return;
     }
     setBatchModal({ visible: true, action });
+    setBatchResult(null);
     form.resetFields();
     setFileList([]);
   };
@@ -273,74 +298,59 @@ const ComplaintList: React.FC = () => {
     try {
       const values = await form.validateFields();
       setActionLoading(true);
+      setBatchResult(null);
 
       const evidences = buildEvidencePayload();
+      const ids = selectedRowKeys.map(Number);
+      const payload: any = { ...values, evidences };
+      if (values.transferTo) {
+        payload.assignedHandler = String(values.transferTo);
+      }
+      if (values.exceptionReason) {
+        payload.remark = values.exceptionReason;
+      }
+
+      let result: BatchActionResult;
 
       switch (batchModal.action) {
         case 'submit':
-          for (const id of selectedRowKeys.map(Number)) {
-            try { await complaintApi.upgrade(id, { remark: values.remark, evidences }); } catch {}
-          }
+          result = await complaintApi.batchUpgrade({ ids, payload });
           break;
         case 'resubmit':
-          for (const id of selectedRowKeys.map(Number)) {
-            try { await complaintApi.resubmit(id, { remark: values.remark, evidences }); } catch {}
-          }
+          result = await complaintApi.batchResubmit({ ids, payload });
           break;
         case 'qc_reject':
-          for (const id of selectedRowKeys.map(Number)) {
-            try { await complaintApi.reject(id, { remark: values.exceptionReason || values.remark, evidences }); } catch {}
-          }
+        case 'reject':
+          result = await complaintApi.batchReject({ ids, payload });
           break;
         case 'qc_pass':
-          for (const id of selectedRowKeys.map(Number)) {
-            try {
-              await complaintApi.transfer(id, {
-                result: 'pass',
-                assignedDept: values.assignedDept,
-                assignedHandler: values.transferTo ? String(values.transferTo) : undefined,
-                remark: values.remark,
-                evidences,
-              });
-            } catch {}
-          }
-          break;
         case 'transfer':
-          for (const id of selectedRowKeys.map(Number)) {
-            try {
-              await complaintApi.transfer(id, {
-                result: 'transfer',
-                assignedDept: values.assignedDept,
-                assignedHandler: values.transferTo ? String(values.transferTo) : undefined,
-                remark: values.remark,
-                evidences,
-              });
-            } catch {}
+          if (batchModal.action === 'qc_pass') {
+            payload.result = 'pass';
           }
+          result = await complaintApi.batchTransfer({ ids, payload });
           break;
         case 'confirm':
-          for (const id of selectedRowKeys.map(Number)) {
-            try {
-              await complaintApi.confirm(id, {
-                result: 'confirm',
-                remark: values.remark,
-                evidences,
-              });
-            } catch {}
-          }
+          payload.result = 'confirm';
+          result = await complaintApi.batchConfirm({ ids, payload });
           break;
-        case 'reject':
-          for (const id of selectedRowKeys.map(Number)) {
-            try { await complaintApi.reject(id, { remark: values.exceptionReason || values.remark, evidences }); } catch {}
-          }
-          break;
+        default:
+          result = { successCount: 0, failCount: ids.length, items: ids.map((id) => ({ id, success: false, reason: '未知操作' })) };
       }
 
-      message.success(`${getActionTitle(batchModal.action!)}成功，共处理 ${selectedRowKeys.length} 条`);
-      setBatchModal({ visible: false, action: null });
-      setSelectedRowKeys([]);
+      if (!result || typeof result.successCount !== 'number') {
+        result = {
+          successCount: ids.length,
+          failCount: 0,
+          items: ids.map((id) => ({ id, success: true })),
+        };
+      }
+
+      setBatchResult(result);
+      message.success(`${getActionTitle(batchModal.action!)}完成：成功 ${result.successCount} 条，失败 ${result.failCount} 条`);
       fetchList();
     } catch (error: any) {
+      console.error('批量操作失败:', error);
       message.error(error.message || '操作失败');
     } finally {
       setActionLoading(false);
@@ -453,6 +463,38 @@ const ComplaintList: React.FC = () => {
 
   const needExceptionReason = batchModal.action === 'qc_reject' || batchModal.action === 'reject';
   const needTransferTo = batchModal.action === 'qc_pass' || batchModal.action === 'transfer';
+
+  const renderBatchResult = () => {
+    if (!batchResult) return null;
+    const successItems = batchResult.items.filter((i) => i.success);
+    const failItems = batchResult.items.filter((i) => !i.success);
+    const isAllSuccess = batchResult.failCount === 0;
+    const isAllFail = batchResult.successCount === 0;
+
+    return (
+      <div style={{ marginTop: 16 }}>
+        <Result
+          status={isAllSuccess ? 'success' : isAllFail ? 'error' : 'warning'}
+          title={`${getActionTitle(batchModal.action!)}完成`}
+          subTitle={`成功 ${batchResult.successCount} 条，失败 ${batchResult.failCount} 条`}
+        />
+        {failItems.length > 0 && (
+          <Card title="失败详情" size="small" style={{ marginTop: 16 }}>
+            <Descriptions column={1} bordered size="small">
+              {failItems.map((item: BatchActionItem, idx: number) => (
+                <Descriptions.Item
+                  key={idx}
+                  label={`#${idx + 1} - ID: ${item.id}${item.complaintNo ? ` (${item.complaintNo})` : ''}`}
+                >
+                  <Text type="danger">{item.reason || '未知错误'}</Text>
+                </Descriptions.Item>
+              ))}
+            </Descriptions>
+          </Card>
+        )}
+      </div>
+    );
+  };
 
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
@@ -582,80 +624,86 @@ const ComplaintList: React.FC = () => {
       <Modal
         title={batchModal.action ? getActionTitle(batchModal.action) : ''}
         open={batchModal.visible}
-        onOk={handleBatchSubmit}
-        onCancel={() => setBatchModal({ visible: false, action: null })}
+        onOk={batchResult ? () => { setBatchModal({ visible: false, action: null }); setSelectedRowKeys([]); } : handleBatchSubmit}
+        onCancel={() => !actionLoading && setBatchModal({ visible: false, action: null })}
         confirmLoading={actionLoading}
-        width={600}
-        okText="确认提交"
+        width={680}
+        okText={batchResult ? '关闭' : '确认提交'}
         cancelText="取消"
       >
-        <Alert
-          type="info"
-          showIcon
-          message={`将对选中的 ${selectedRowKeys.length} 条投诉单执行操作`}
-          style={{ marginBottom: 16 }}
-        />
-        <Form form={form} layout="vertical">
-          {needExceptionReason && (
-            <Form.Item
-              label="异常原因"
-              name="exceptionReason"
-              rules={[{ required: true, message: '请填写异常原因' }]}
-            >
-              <Input.TextArea
-                rows={3}
-                placeholder="请填写退回/异常原因，便于坐席补充材料"
-                maxLength={500}
-                showCount
-              />
-            </Form.Item>
-          )}
-          {needTransferTo && (
-            <Form.Item
-              label="转派给（可选）"
-              name="transferTo"
-            >
-              <Select
-                placeholder="选择转派对象，不选则按默认流程流转"
-                allowClear
-                options={[
-                  { value: 4, label: '产品部 - 赵六' },
-                  { value: 5, label: '技术部 - 孙七' },
-                  { value: 6, label: '运营部 - 周八' },
-                ]}
-              />
-            </Form.Item>
-          )}
-          <Form.Item
-            label="证据上传（可选）"
-            name="evidences"
-          >
-            <Upload
-              multiple
-              fileList={fileList}
-              beforeUpload={(file) => {
-                setFileList((prev) => [...prev, file]);
-                return false;
-              }}
-              onRemove={(file) => {
-                setFileList((prev) => prev.filter((f) => f.uid !== file.uid));
-              }}
-            >
-              <Button icon={<UploadOutlined />}>上传文件</Button>
-            </Upload>
-          </Form.Item>
-          <Form.Item
-            label="备注（可选）"
-            name="remark"
-          >
-            <Input.TextArea
-              rows={2}
-              placeholder="填写备注信息"
-              maxLength={200}
-              showCount
+        {!batchResult ? (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              message={`将对选中的 ${selectedRowKeys.length} 条投诉单执行操作`}
+              style={{ marginBottom: 16 }}
             />
-          </Form.Item>
-        </Form>
+            <Form form={form} layout="vertical">
+              {needExceptionReason && (
+                <Form.Item
+                  label="异常原因"
+                  name="exceptionReason"
+                  rules={[{ required: true, message: '请填写异常原因' }]}
+                >
+                  <Input.TextArea
+                    rows={3}
+                    placeholder="请填写退回/异常原因，便于坐席补充材料"
+                    maxLength={500}
+                    showCount
+                  />
+                </Form.Item>
+              )}
+              {needTransferTo && (
+                <Form.Item
+                  label="转派给（可选）"
+                  name="transferTo"
+                >
+                  <Select
+                    placeholder="选择转派对象，不选则按默认流程流转"
+                    allowClear
+                    options={[
+                      { value: 4, label: '产品部 - 赵六' },
+                      { value: 5, label: '技术部 - 孙七' },
+                      { value: 6, label: '运营部 - 周八' },
+                    ]}
+                  />
+                </Form.Item>
+              )}
+              <Form.Item
+                label="证据上传（可选）"
+                name="evidences"
+              >
+                <Upload
+                  multiple
+                  fileList={fileList}
+                  beforeUpload={(file) => {
+                    setFileList((prev) => [...prev, file]);
+                    return false;
+                  }}
+                  onRemove={(file) => {
+                    setFileList((prev) => prev.filter((f) => f.uid !== file.uid));
+                  }}
+                >
+                  <Button icon={<UploadOutlined />}>上传文件</Button>
+                </Upload>
+              </Form.Item>
+              <Form.Item
+                label="备注（可选）"
+                name="remark"
+              >
+                <Input.TextArea
+                  rows={2}
+                  placeholder="填写备注信息"
+                  maxLength={200}
+                  showCount
+                />
+              </Form.Item>
+            </Form>
+          </>
+        ) : (
+          renderBatchResult()
+        )}
       </Modal>
     </Space>
   );

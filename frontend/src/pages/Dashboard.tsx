@@ -58,6 +58,7 @@ const Dashboard: React.FC = () => {
   const [operations, setOperations] = useState<OperationLog[]>([]);
   const activeRole = useUserStore((state) => state.activeRole);
   const userInfo = useUserStore((state) => state.userInfo);
+  const refreshVersion = useUserStore((state) => state.refreshVersion);
 
   const fetchData = async () => {
     setLoading(true);
@@ -176,7 +177,7 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => {
     fetchData();
-  }, [activeRole]);
+  }, [activeRole, refreshVersion]);
 
   const statCards = [
     {

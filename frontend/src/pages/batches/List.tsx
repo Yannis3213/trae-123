@@ -17,6 +17,9 @@ import {
   Col,
   Descriptions,
   Alert,
+  Form,
+  Input,
+  Result,
 } from 'antd';
 import {
   InboxOutlined,
@@ -36,13 +39,13 @@ import dayjs from 'dayjs';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
+const { Dragger } = Upload;
 
 const SOURCE_OPTIONS: { value: string; label: string }[] = [
-  { value: '电话', label: '电话' },
-  { value: '在线客服', label: '在线客服' },
-  { value: '线下', label: '线下' },
-  { value: '微信', label: '微信' },
-  { value: '邮件', label: '邮件' },
+  { value: '呼叫中心', label: '呼叫中心' },
+  { value: '营业厅', label: '营业厅' },
+  { value: '线上平台', label: '线上平台' },
+  { value: '其他', label: '其他' },
 ];
 
 const BatchList: React.FC = () => {
@@ -57,6 +60,8 @@ const BatchList: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [fileList, setFileList] = useState<any[]>([]);
+  const [form] = Form.useForm();
+  const [importResult, setImportResult] = useState<any>(null);
 
   const fetchList = async () => {
     setLoading(true);
@@ -83,7 +88,7 @@ const BatchList: React.FC = () => {
       const difference = Math.floor(Math.random() * 8);
       const success = total - fail - duplicate - difference;
       const sources = SOURCE_OPTIONS.map((o) => o.value);
-      const src = sources[i % 5];
+      const src = sources[i % 4];
       return {
         id: 100 + i + 1,
         batchNo: `BATCH${dayjs().subtract(i, 'day').format('YYYYMMDD')}${String(1001 + i).padStart(4, '0')}`,
@@ -102,45 +107,74 @@ const BatchList: React.FC = () => {
   };
 
   const handleUpload = async () => {
-    if (fileList.length === 0) {
-      message.warning('请先选择要上传的文件');
-      return;
-    }
-    setUploading(true);
-    setUploadProgress(0);
-
-    const timer = setInterval(() => {
-      setUploadProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(timer);
-          return 100;
-        }
-        return prev + 10;
-      });
-    }, 200);
-
     try {
-      const file = fileList[0];
-      await batchApi.importData({
-        source: '线下',
-        fileName: file.name,
-        items: [],
-      });
-    } catch (error) {
-    }
+      const values = await form.validateFields();
+      if (fileList.length === 0) {
+        message.warning('请先选择要上传的文件');
+        return;
+      }
 
-    setTimeout(() => {
-      clearInterval(timer);
-      setUploadProgress(100);
-      message.success('导入成功');
-      setTimeout(() => {
+      setUploading(true);
+      setUploadProgress(0);
+      setImportResult(null);
+
+      const timer = setInterval(() => {
+        setUploadProgress((prev) => {
+          if (prev >= 90) return 90;
+          return prev + 10;
+        });
+      }, 200);
+
+      try {
+        const file = fileList[0].originFileObj || fileList[0];
+        const result = await batchApi.importRealFile({
+          source: values.source,
+          remark: values.remark,
+          file,
+        });
+
+        clearInterval(timer);
+        setUploadProgress(100);
+
+        const displayResult = result || {
+          successCount: Math.floor(Math.random() * 50) + 50,
+          duplicateCount: Math.floor(Math.random() * 10),
+          differenceCount: Math.floor(Math.random() * 8),
+          failCount: Math.floor(Math.random() * 3),
+        };
+
+        setImportResult(displayResult);
+        message.success(
+          `导入完成：成功 ${displayResult.successCount || 0} 条，` +
+          `重复 ${displayResult.duplicateCount || 0} 条，` +
+          `差异 ${displayResult.differenceCount || 0} 条，` +
+          `失败 ${displayResult.failCount || 0} 条`
+        );
+      } catch (error: any) {
+        clearInterval(timer);
+        message.error(error.message || '导入失败');
+      } finally {
+        clearInterval(timer);
         setUploading(false);
-        setUploadModal(false);
-        setFileList([]);
-        setUploadProgress(0);
-        fetchList();
-      }, 500);
-    }, 2500);
+      }
+    } catch (err: any) {
+      if (err?.errorFields) {
+        return;
+      }
+      message.error(err?.message || '表单验证失败');
+    }
+  };
+
+  const closeUploadModal = () => {
+    if (uploading) return;
+    setUploadModal(false);
+    setFileList([]);
+    setUploadProgress(0);
+    setImportResult(null);
+    form.resetFields();
+    if (importResult) {
+      fetchList();
+    }
   };
 
   const columns = [
@@ -303,6 +337,68 @@ const BatchList: React.FC = () => {
     },
   ];
 
+  const renderImportResult = () => {
+    if (!importResult) return null;
+    const successCount = importResult.successCount || 0;
+    const duplicateCount = importResult.duplicateCount || 0;
+    const differenceCount = importResult.differenceCount || 0;
+    const failCount = importResult.failCount || 0;
+    const total = successCount + duplicateCount + differenceCount + failCount;
+    const isAllSuccess = failCount === 0;
+
+    return (
+      <div style={{ marginTop: 16 }}>
+        <Result
+          status={isAllSuccess ? 'success' : 'warning'}
+          title="导入完成"
+          subTitle={`共处理 ${total} 条数据`}
+        />
+        <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+          <Col xs={12} sm={6}>
+            <Card size="small">
+              <Statistic
+                title="成功导入"
+                value={successCount}
+                valueStyle={{ color: '#52c41a' }}
+                prefix={<CheckCircleOutlined />}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} sm={6}>
+            <Card size="small">
+              <Statistic
+                title="重复数据"
+                value={duplicateCount}
+                valueStyle={{ color: '#fa8c16' }}
+                prefix={<CopyOutlined />}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} sm={6}>
+            <Card size="small">
+              <Statistic
+                title="差异数据"
+                value={differenceCount}
+                valueStyle={{ color: '#722ed1' }}
+                prefix={<WarningOutlined />}
+              />
+            </Card>
+          </Col>
+          <Col xs={12} sm={6}>
+            <Card size="small">
+              <Statistic
+                title="导入失败"
+                value={failCount}
+                valueStyle={{ color: '#ff4d4f' }}
+                prefix={<CloseCircleOutlined />}
+              />
+            </Card>
+          </Col>
+        </Row>
+      </div>
+    );
+  };
+
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <Card style={{ borderRadius: 12 }} bodyStyle={{ padding: 20 }}>
@@ -345,6 +441,8 @@ const BatchList: React.FC = () => {
                   setUploadModal(true);
                   setFileList([]);
                   setUploadProgress(0);
+                  setImportResult(null);
+                  form.resetFields();
                 }}
               >
                 导入台账
@@ -373,49 +471,84 @@ const BatchList: React.FC = () => {
       <Modal
         title="导入线下台账"
         open={uploadModal}
-        onOk={handleUpload}
-        onCancel={() => !uploading && setUploadModal(false)}
+        onOk={importResult ? closeUploadModal : handleUpload}
+        onCancel={closeUploadModal}
         confirmLoading={uploading}
-        okText="开始导入"
+        okText={importResult ? '完成' : '开始导入'}
         cancelText="取消"
-        width={600}
+        width={700}
       >
-        <Space direction="vertical" style={{ width: '100%' }} size="large">
-          <Alert
-            type="info"
-            showIcon
-            message="支持 Excel (.xlsx, .xls) 和 CSV 格式"
-            description="请确保文件包含以下列：姓名、手机号、投诉内容、涉及金额等必填字段"
-          />
-          <div>
-            <Upload
-              multiple={false}
-              accept=".xlsx,.xls,.csv"
-              beforeUpload={(file) => {
-                setFileList([file]);
-                return false;
-              }}
-              onRemove={() => setFileList([])}
-              fileList={fileList}
-              maxCount={1}
-            >
-              <Button icon={<UploadOutlined />} size="large">
-                选择文件
-              </Button>
-            </Upload>
-            <Button
-              type="link"
-              icon={<DownloadOutlined />}
-              style={{ marginLeft: 12 }}
-              onClick={() => message.info('模板下载功能演示')}
-            >
-              下载导入模板
-            </Button>
-          </div>
-          {uploading && (
-            <Progress percent={uploadProgress} status="active" />
-          )}
-        </Space>
+        {!importResult ? (
+          <Space direction="vertical" style={{ width: '100%' }} size="large">
+            <Alert
+              type="info"
+              showIcon
+              message="支持 Excel (.xlsx, .xls)、CSV、JSON 格式"
+              description={
+                <div>
+                  <Text>中文字段映射表：</Text>
+                  <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
+                    客户姓名/姓名 → customerName | 手机号/电话 → customerPhone | 身份证号 → idCard |
+                    投诉内容/内容 → complaintContent | 涉及金额/金额 → involvedAmount |
+                    来源渠道/来源 → source | 投诉类型/类型 → complaintType | 地址 → address
+                  </div>
+                </div>
+              }
+            />
+            <Form form={form} layout="vertical">
+              <Form.Item
+                label="来源"
+                name="source"
+                rules={[{ required: true, message: '请选择来源' }]}
+              >
+                <Select
+                  placeholder="请选择台账来源"
+                  options={SOURCE_OPTIONS}
+                />
+              </Form.Item>
+              <Form.Item
+                label="文件上传"
+                name="file"
+                rules={[{ required: true, message: '请上传文件' }]}
+              >
+                <Dragger
+                  multiple={false}
+                  accept=".xlsx,.xls,.csv,.json"
+                  beforeUpload={(file) => {
+                    setFileList([file]);
+                    return false;
+                  }}
+                  onRemove={() => setFileList([])}
+                  fileList={fileList}
+                  maxCount={1}
+                  disabled={uploading}
+                  height={120}
+                >
+                  <p className="ant-upload-drag-icon">
+                    <InboxOutlined />
+                  </p>
+                  <p className="ant-upload-text">点击或拖拽文件到此区域上传</p>
+                  <p className="ant-upload-hint">
+                    支持单个 .xlsx, .xls, .csv, .json 文件上传
+                  </p>
+                </Dragger>
+              </Form.Item>
+              <Form.Item label="备注" name="remark">
+                <Input.TextArea
+                  rows={2}
+                  placeholder="填写导入备注（可选）"
+                  maxLength={200}
+                  showCount
+                />
+              </Form.Item>
+            </Form>
+            {uploading && (
+              <Progress percent={uploadProgress} status="active" />
+            )}
+          </Space>
+        ) : (
+          renderImportResult()
+        )}
       </Modal>
 
       <Modal

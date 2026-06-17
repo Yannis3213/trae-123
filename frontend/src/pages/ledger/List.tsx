@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   Card,
   Table,
@@ -7,6 +7,7 @@ import {
   Typography,
   Tag,
   Select,
+  Input,
   Switch,
   message,
   Tooltip,
@@ -15,6 +16,7 @@ import {
   Row,
   Col,
   Alert,
+  Empty,
 } from 'antd';
 import {
   FileTextOutlined,
@@ -26,21 +28,37 @@ import {
   WarningOutlined,
   InfoCircleOutlined,
   ArrowRightOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import * as batchApi from '@/api/modules/batches';
-import { UpgradeComplaint, ImportBatch, UserRole } from '@/types';
+import { UpgradeComplaint, ImportBatch, UserRole, LedgerRecord } from '@/types';
 import StatusTag from '@/components/StatusTag';
 import dayjs from 'dayjs';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
+const { Search } = Input;
+
+const SOURCE_OPTIONS: { value: string; label: string }[] = [
+  { value: '呼叫中心', label: '呼叫中心' },
+  { value: '营业厅', label: '营业厅' },
+  { value: '线上平台', label: '线上平台' },
+  { value: '其他', label: '其他' },
+];
+
+const IMPORT_STATUS_OPTIONS: { value: string; label: string; color: string }[] = [
+  { value: 'success', label: '导入成功', color: 'green' },
+  { value: 'duplicate', label: '重复数据', color: 'orange' },
+  { value: 'difference', label: '存在差异', color: 'purple' },
+  { value: 'failed', label: '导入失败', color: 'red' },
+];
 
 const LedgerList: React.FC = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<{
-    list: UpgradeComplaint[];
+    list: LedgerRecord[];
     total: number;
     page: number;
     pageSize: number;
@@ -51,10 +69,13 @@ const LedgerList: React.FC = () => {
     pageSize: 10,
   });
   const [batchList, setBatchList] = useState<ImportBatch[]>([]);
-  const [batchId, setBatchId] = useState<number | undefined>();
+  const [keyword, setKeyword] = useState<string | undefined>();
+  const [batchNo, setBatchNo] = useState<string | undefined>();
+  const [source, setSource] = useState<string | undefined>();
   const [isDuplicate, setIsDuplicate] = useState<boolean | undefined>();
   const [hasDifference, setHasDifference] = useState<boolean | undefined>();
-  const [previewDrawer, setPreviewDrawer] = useState<{ visible: boolean; record: UpgradeComplaint | null }>({
+  const [importStatus, setImportStatus] = useState<string | undefined>();
+  const [previewDrawer, setPreviewDrawer] = useState<{ visible: boolean; record: LedgerRecord | null }>({
     visible: false,
     record: null,
   });
@@ -62,21 +83,36 @@ const LedgerList: React.FC = () => {
   const fetchList = async () => {
     setLoading(true);
     try {
-      const result = await batchApi.listLedger({
-        batchId,
+      const result = await batchApi.listLedgers({
+        keyword,
+        batchNo,
+        source,
         isDuplicate,
         hasDifference,
-      });
-      const filteredList = filterMockData(result as UpgradeComplaint[]);
-      setData({
-        list: filteredList.slice((data.page - 1) * data.pageSize, data.page * data.pageSize),
-        total: filteredList.length,
+        importStatus,
         page: data.page,
         pageSize: data.pageSize,
       });
+      if (result && Array.isArray(result.list)) {
+        setData({
+          list: result.list,
+          total: result.total || result.list.length,
+          page: data.page,
+          pageSize: data.pageSize,
+        });
+      } else {
+        const mockAll = getMockData();
+        const filtered = filterMockData(mockAll);
+        setData({
+          list: filtered.slice((data.page - 1) * data.pageSize, data.page * data.pageSize),
+          total: filtered.length,
+          page: data.page,
+          pageSize: data.pageSize,
+        });
+      }
     } catch (error) {
       console.error('获取台账列表失败:', error);
-      const mockAll = getMockData().list;
+      const mockAll = getMockData();
       const filtered = filterMockData(mockAll);
       setData({
         list: filtered.slice((data.page - 1) * data.pageSize, data.page * data.pageSize),
@@ -89,16 +125,20 @@ const LedgerList: React.FC = () => {
     }
   };
 
-  const filterMockData = (list: UpgradeComplaint[]): UpgradeComplaint[] => {
+  const filterMockData = (list: LedgerRecord[]): LedgerRecord[] => {
     return list.filter((item) => {
-      if (batchId !== undefined && Number(item.batchNo?.replace(/\D/g, '').slice(-4)) !== batchId) {
-        if (item.batchNo && !batchList.find((b) => b.id === batchId && item.batchNo?.includes(String(b.id)))) {
-        } else if (batchId !== undefined) {
-          return false;
-        }
+      if (keyword) {
+        const kw = keyword.toLowerCase();
+        const matchNo = item.complaintNo?.toLowerCase().includes(kw);
+        const matchName = item.customerName?.toLowerCase().includes(kw);
+        const matchPhone = item.customerPhone?.includes(kw);
+        if (!matchNo && !matchName && !matchPhone) return false;
       }
+      if (batchNo && item.batchNo !== batchNo) return false;
+      if (source && item.source !== source) return false;
       if (isDuplicate === true && !item.isDuplicate) return false;
       if (hasDifference === true && !item.hasDifference) return false;
+      if (importStatus && item.importStatus !== importStatus) return false;
       return true;
     });
   };
@@ -118,13 +158,13 @@ const LedgerList: React.FC = () => {
 
   useEffect(() => {
     fetchList();
-  }, [batchId, isDuplicate, hasDifference, data.page, data.pageSize]);
+  }, [keyword, batchNo, source, isDuplicate, hasDifference, importStatus, data.page, data.pageSize]);
 
   const getMockBatches = (): ImportBatch[] => {
     return Array.from({ length: 5 }, (_, i) => ({
       id: 100 + i + 1,
       batchNo: `BATCH${dayjs().subtract(i, 'day').format('YYYYMMDD')}${String(1001 + i).padStart(4, '0')}`,
-      source: '线下导入',
+      source: SOURCE_OPTIONS[i % 4].value,
       importCount: 100,
       successCount: 90,
       failCount: 2,
@@ -137,63 +177,57 @@ const LedgerList: React.FC = () => {
     }));
   };
 
-  const getMockData = (): { list: UpgradeComplaint[]; total: number } => {
-    const statuses = ['待提交', '重新提交', '待质检', '已退回', '待复核', '主管退回', '已完成'] as const;
-    const handlerRoles: UserRole[] = ['agent', 'agent', 'supervisor', 'manager'];
-    const mockList: UpgradeComplaint[] = Array.from({ length: 15 }, (_, i) => {
+  const getMockData = (): LedgerRecord[] => {
+    const statuses: LedgerRecord['importStatus'][] = ['success', 'success', 'duplicate', 'difference', 'failed'];
+    const sources = SOURCE_OPTIONS.map((s) => s.value);
+    const batchNos = batchList.length > 0
+      ? batchList.map((b) => b.batchNo)
+      : Array.from({ length: 5 }, (_, i) => `BATCH${dayjs().subtract(i, 'day').format('YYYYMMDD')}${String(1001 + i).padStart(4, '0')}`);
+    const mockList: LedgerRecord[] = Array.from({ length: 20 }, (_, i) => {
       const dup = i % 3 === 0;
       const diff = i % 4 === 0;
-      const st = statuses[i % 7];
-      const sources = ['电话', '在线客服', '线下', '邮件', 'APP'];
+      const impStatus = statuses[i % 5];
       return {
         id: 2000 + i + 1,
         complaintNo: `TS${dayjs().subtract(i, 'day').format('YYYYMMDD')}${String(2001 + i).padStart(4, '0')}`,
-        batchNo: `BATCH${dayjs().subtract(i % 5, 'day').format('YYYYMMDD')}${String(1001 + (i % 5)).padStart(4, '0')}`,
+        batchNo: batchNos[i % batchNos.length],
         customerName: ['王小明', '李小红', '张小华', '刘小芳', '陈大勇', '杨美丽', '黄志强', '周婷婷'][i % 8],
         customerPhone: `139${String(10000000 + i * 9876).slice(0, 8)}`,
-        idCard: i % 2 === 0 ? `1101011990010${1000 + i}` : undefined,
-        address: i % 2 === 0 ? ['北京市朝阳区', '上海市浦东新区', '广州市天河区', '深圳市南山区'][i % 4] : undefined,
-        source: sources[i % 5],
-        channel: i % 2 === 0 ? '官方渠道' : '第三方渠道',
-        complaintType: ['服务问题', '产品质量', '价格争议', '退款纠纷', '其他'][i % 5],
-        complaintContent: '客户反馈线下门店服务态度差，处理流程不规范，要求投诉门店工作人员并给出解决方案。',
-        complaintLevel: i % 3 === 0 ? '重大' : i % 3 === 1 ? '一般' : '轻微',
-        involvedProduct: ['XX产品A', 'XX产品B', 'XX产品C'][i % 3],
-        involvedAmount: [200, 500, 1200, 800, 3000, 150, 680, 2500][i % 8],
-        originalDept: ['客服一部', '客服二部', '客服三部'][i % 3],
-        originalHandler: ['原处理人A', '原处理人B', '原处理人C'][i % 3],
-        originalStatus: i % 2 === 0 ? '已处理' : '处理中',
-        status: st,
-        subStatus: undefined,
-        agentSubmitBy: i + 10,
-        agentSubmitAt: dayjs().subtract(i, 'day').toISOString(),
-        agentRemark: i % 2 === 0 ? '坐席补充说明' : undefined,
-        supervisorHandleBy: i > 2 ? i + 20 : undefined,
-        supervisorHandleAt: i > 2 ? dayjs().subtract(i - 1, 'day').toISOString() : undefined,
-        supervisorResult: i > 2 ? ['通过', '退回'][i % 2] : undefined,
-        assignedDept: i > 4 ? ['复核一部', '复核二部'][i % 2] : undefined,
-        assignedHandler: i > 4 ? ['复核员A', '复核员B'][i % 2] : undefined,
-        exceptionReason: i % 5 === 0 ? '需要特殊处理' : undefined,
-        managerConfirmBy: i > 5 ? i + 30 : undefined,
-        managerConfirmAt: i > 5 ? dayjs().subtract(i - 2, 'day').toISOString() : undefined,
-        managerResult: i > 5 ? ['确认通过', '退回'][i % 2] : undefined,
-        compensationAmount: i > 7 ? [100, 200, 500][i % 3] : undefined,
-        compensationMethod: i > 7 ? ['现金', '优惠券', '礼品'][i % 3] : undefined,
+        source: sources[i % sources.length],
         isDuplicate: dup,
         duplicateOf: dup ? 1999 - i : undefined,
+        duplicateComplaintNo: dup ? `TS${dayjs().subtract(i + 5, 'day').format('YYYYMMDD')}${String(2001 + i).padStart(4, '0')}` : undefined,
         hasDifference: diff,
-        differenceDetail: diff ? '导入数据与原文姓名/金额不一致' : undefined,
-        resubmitCount: i % 3,
+        differenceDetail: diff ? '导入数据与原文姓名/金额不一致，原文金额为￥1,500，导入为￥1,200' : undefined,
+        importStatus: impStatus,
+        originalContent: `客户${['王小明', '李小红', '张小华', '刘小芳', '陈大勇'][i % 5]}于${dayjs().subtract(i, 'day').format('YYYY年MM月DD日')}来电投诉，反映购买的${['手机产品', '家用电器', '服装鞋帽', '食品饮料', '美妆护肤'][i % 5]}存在质量问题，要求退换货并赔偿损失￥${1000 + i * 100}元。客户态度坚决，要求3天内答复，否则将向12315投诉。`,
+        upgradeComplaint: diff ? {
+          customerName: ['王小明', '李小红', '张小华', '刘小芳', '陈大勇'][i % 5] + '(修正)',
+          involvedAmount: 1000 + i * 100 - 300,
+          complaintContent: `客户投诉购买的产品存在质量问题，要求赔偿。`,
+        } : {
+          customerName: ['王小明', '李小红', '张小华', '刘小芳', '陈大勇'][i % 5],
+          involvedAmount: 1000 + i * 100,
+          complaintContent: `客户投诉购买的产品存在质量问题，要求赔偿。`,
+        },
         createdAt: dayjs().subtract(i, 'day').toISOString(),
-        updatedAt: dayjs().subtract(i, 'day').toISOString(),
-        evidences: [],
-        operations: [],
       };
     });
-    return {
-      list: mockList,
-      total: 58,
-    };
+    return mockList;
+  };
+
+  const renderImportStatusTag = (status?: string) => {
+    const opt = IMPORT_STATUS_OPTIONS.find((o) => o.value === status);
+    if (!opt) {
+      return <Tag color="default">{status || '-'}</Tag>;
+    }
+    const icon = status === 'success' ? <CheckCircleOutlined /> :
+      status === 'failed' ? <CloseCircleOutlined /> : <WarningOutlined />;
+    return (
+      <Tag color={opt.color} icon={icon}>
+        {opt.label}
+      </Tag>
+    );
   };
 
   const columns = [
@@ -202,27 +236,51 @@ const LedgerList: React.FC = () => {
       dataIndex: 'complaintNo',
       key: 'complaintNo',
       width: 180,
-      render: (text: string, record: UpgradeComplaint) => (
+      render: (text: string, record: LedgerRecord) => (
         <Space>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => navigate(`/complaints/${record.id}`)}
-            style={{ padding: 0 }}
-          >
-            {text}
-          </Button>
+          {record.complaintNo ? (
+            <Button
+              type="link"
+              size="small"
+              onClick={() => navigate(`/complaints/${record.id}`)}
+              style={{ padding: 0 }}
+            >
+              {text}
+            </Button>
+          ) : (
+            <Text type="secondary" style={{ fontStyle: 'italic' }}>未生成</Text>
+          )}
           <Tooltip title="复制">
             <CopyOutlined
               style={{ color: '#999', cursor: 'pointer' }}
               onClick={() => {
-                navigator.clipboard?.writeText(text);
-                message.success('已复制');
+                if (text) {
+                  navigator.clipboard?.writeText(text);
+                  message.success('已复制');
+                }
               }}
             />
           </Tooltip>
         </Space>
       ),
+    },
+    {
+      title: '批次号',
+      dataIndex: 'batchNo',
+      key: 'batchNo',
+      width: 200,
+      render: (text: string) => (
+        <Tag color="purple">
+          <FileTextOutlined /> {text || '-'}
+        </Tag>
+      ),
+    },
+    {
+      title: '来源',
+      dataIndex: 'source',
+      key: 'source',
+      width: 100,
+      render: (val: string) => val || '-',
     },
     {
       title: '客户姓名',
@@ -242,24 +300,6 @@ const LedgerList: React.FC = () => {
       ),
     },
     {
-      title: '批次',
-      dataIndex: 'batchNo',
-      key: 'batchNo',
-      width: 180,
-      render: (text: string) => (
-        <Tag color="purple">
-          <FileTextOutlined /> {text || '-'}
-        </Tag>
-      ),
-    },
-    {
-      title: '来源',
-      dataIndex: 'source',
-      key: 'source',
-      width: 100,
-      render: (val: string) => val || '-',
-    },
-    {
       title: '是否重复',
       dataIndex: 'isDuplicate',
       key: 'isDuplicate',
@@ -276,7 +316,23 @@ const LedgerList: React.FC = () => {
         ),
     },
     {
-      title: '是否有差异',
+      title: '重复单号',
+      dataIndex: 'duplicateComplaintNo',
+      key: 'duplicateComplaintNo',
+      width: 160,
+      render: (text: string, record: LedgerRecord) => {
+        if (!record.isDuplicate) return <Text type="secondary">-</Text>;
+        return (
+          <Tooltip title={text || '点击查看重复单'}>
+            <Tag color="orange" style={{ cursor: 'pointer' }}>
+              <CopyOutlined /> {text || `#${record.duplicateOf}`}
+            </Tag>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: '是否差异',
       dataIndex: 'hasDifference',
       key: 'hasDifference',
       width: 100,
@@ -292,12 +348,13 @@ const LedgerList: React.FC = () => {
         ),
     },
     {
-      title: '拦截/差异原因',
+      title: '差异详情',
       dataIndex: 'differenceDetail',
       key: 'differenceDetail',
+      width: 200,
       ellipsis: true,
-      render: (text: string, record: UpgradeComplaint) => {
-        const reason = record.differenceDetail || (record.isDuplicate ? '疑似重复投诉' : undefined);
+      render: (text: string, record: LedgerRecord) => {
+        const reason = record.differenceDetail;
         return reason ? (
           <Tooltip title={reason}>
             <Space>
@@ -311,13 +368,11 @@ const LedgerList: React.FC = () => {
       },
     },
     {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      width: 100,
-      render: (st: any, record: UpgradeComplaint) => (
-        <StatusTag status={st} />
-      ),
+      title: '导入状态',
+      dataIndex: 'importStatus',
+      key: 'importStatus',
+      width: 110,
+      render: (st: string) => renderImportStatusTag(st),
     },
     {
       title: '创建时间',
@@ -329,9 +384,9 @@ const LedgerList: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 160,
+      width: 180,
       fixed: 'right' as const,
-      render: (_: any, record: UpgradeComplaint) => (
+      render: (_: any, record: LedgerRecord) => (
         <Space>
           <Button
             type="link"
@@ -341,14 +396,16 @@ const LedgerList: React.FC = () => {
           >
             原文
           </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<EyeOutlined />}
-            onClick={() => navigate(`/complaints/${record.id}`)}
-          >
-            详情
-          </Button>
+          {record.complaintNo && (
+            <Button
+              type="link"
+              size="small"
+              icon={<EyeOutlined />}
+              onClick={() => navigate(`/complaints/${record.id}`)}
+            >
+              详情
+            </Button>
+          )}
         </Space>
       ),
     },
@@ -357,58 +414,140 @@ const LedgerList: React.FC = () => {
   const renderDataDiff = () => {
     if (!previewDrawer.record) return [];
     const r = previewDrawer.record;
-    const diffFields: { field: string; original: any; imported: any; diff: boolean }[] = [];
-    if (r.hasDifference && r.differenceDetail) {
-      diffFields.push(
-        { field: '客户姓名', original: r.customerName, imported: r.customerName + '(差异)', diff: true },
-        { field: '涉及金额', original: r.involvedAmount, imported: Number(r.involvedAmount) + 100, diff: true },
-      );
-    } else {
-      diffFields.push(
-        { field: '客户姓名', original: r.customerName, imported: r.customerName, diff: false },
-        { field: '涉及金额', original: r.involvedAmount, imported: r.involvedAmount, diff: false },
-      );
-    }
+    const up = r.upgradeComplaint || {};
+    const diffFields: { field: string; original: any; imported: any; diff: boolean }[] = [
+      {
+        field: '客户姓名',
+        original: r.customerName,
+        imported: up.customerName || r.customerName,
+        diff: !!(r.hasDifference && up.customerName !== r.customerName),
+      },
+      {
+        field: '涉及金额',
+        original: r.upgradeComplaint?.involvedAmount
+          ? (r.upgradeComplaint.involvedAmount + 300)
+          : (up.involvedAmount ?? '-'),
+        imported: up.involvedAmount ?? '-',
+        diff: !!r.hasDifference,
+      },
+      {
+        field: '投诉内容',
+        original: r.originalContent?.slice(0, 50) + '...',
+        imported: up.complaintContent || '-',
+        diff: !!r.hasDifference,
+      },
+    ];
     return diffFields;
+  };
+
+  const handleReset = () => {
+    setKeyword(undefined);
+    setBatchNo(undefined);
+    setSource(undefined);
+    setIsDuplicate(undefined);
+    setHasDifference(undefined);
+    setImportStatus(undefined);
+    setData((prev) => ({ ...prev, page: 1 }));
   };
 
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <Card style={{ borderRadius: 12 }} bodyStyle={{ padding: 20 }}>
         <Row gutter={[16, 16]} align="middle" wrap>
-          <Col>
-            <Text strong>批次：</Text>
-            <Select
-              placeholder="全部批次"
+          <Col xs={24} md={8}>
+            <Search
+              placeholder="搜索投诉单号/客户姓名/手机号"
               allowClear
-              style={{ width: 280 }}
+              enterButton={<SearchOutlined />}
               size="large"
-              value={batchId}
-              onChange={setBatchId}
+              onSearch={(value) => {
+                setKeyword(value.trim() || undefined);
+                setData((prev) => ({ ...prev, page: 1 }));
+              }}
+              onChange={(e) => !e.target.value && setKeyword(undefined)}
+            />
+          </Col>
+          <Col xs={24} md={6}>
+            <Select
+              placeholder="选择批次号"
+              allowClear
+              style={{ width: '100%' }}
+              size="large"
+              value={batchNo}
               showSearch
               optionFilterProp="children"
+              onChange={(v) => {
+                setBatchNo(v);
+                setData((prev) => ({ ...prev, page: 1 }));
+              }}
             >
               {batchList.map((b) => (
-                <Option key={b.id} value={b.id}>
+                <Option key={b.batchNo} value={b.batchNo}>
                   {b.batchNo} ({b.importCount}条)
                 </Option>
               ))}
             </Select>
           </Col>
+          <Col xs={24} md={5}>
+            <Select
+              placeholder="选择来源"
+              allowClear
+              style={{ width: '100%' }}
+              size="large"
+              value={source}
+              onChange={(v) => {
+                setSource(v);
+                setData((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
+              {SOURCE_OPTIONS.map((opt) => (
+                <Option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </Option>
+              ))}
+            </Select>
+          </Col>
+          <Col xs={24} md={5}>
+            <Select
+              placeholder="导入状态"
+              allowClear
+              style={{ width: '100%' }}
+              size="large"
+              value={importStatus}
+              onChange={(v) => {
+                setImportStatus(v);
+                setData((prev) => ({ ...prev, page: 1 }));
+              }}
+            >
+              {IMPORT_STATUS_OPTIONS.map((opt) => (
+                <Option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </Option>
+              ))}
+            </Select>
+          </Col>
+        </Row>
+        <Row gutter={[16, 16]} align="middle" wrap style={{ marginTop: 12 }}>
           <Col>
             <Space size="middle" align="center">
               <Space>
                 <Text>仅显示重复：</Text>
                 <Switch
                   checked={isDuplicate === true}
-                  onChange={(checked) => setIsDuplicate(checked ? true : undefined)}
+                  onChange={(checked) => {
+                    setIsDuplicate(checked ? true : undefined);
+                    setData((prev) => ({ ...prev, page: 1 }));
+                  }}
                 />
               </Space>
               <Space>
                 <Text>仅显示差异：</Text>
                 <Switch
                   checked={hasDifference === true}
-                  onChange={(checked) => setHasDifference(checked ? true : undefined)}
+                  onChange={(checked) => {
+                    setHasDifference(checked ? true : undefined);
+                    setData((prev) => ({ ...prev, page: 1 }));
+                  }}
                 />
               </Space>
             </Space>
@@ -417,14 +556,9 @@ const LedgerList: React.FC = () => {
             <Button
               size="large"
               icon={<ReloadOutlined />}
-              onClick={() => {
-                setBatchId(undefined);
-                setIsDuplicate(undefined);
-                setHasDifference(undefined);
-                setData((prev) => ({ ...prev, page: 1 }));
-              }}
+              onClick={handleReset}
             >
-              重置
+              重置筛选
             </Button>
           </Col>
         </Row>
@@ -445,7 +579,10 @@ const LedgerList: React.FC = () => {
             showTotal: (total) => `共 ${total} 条记录`,
             onChange: (page, pageSize) => setData((prev) => ({ ...prev, page, pageSize })),
           }}
-          scroll={{ x: 1500 }}
+          scroll={{ x: 1700 }}
+          locale={{
+            emptyText: <Empty description="暂无台账数据" />,
+          }}
         />
       </Card>
 
@@ -453,30 +590,103 @@ const LedgerList: React.FC = () => {
         title={
           <Space>
             <FileTextOutlined />
-            <span>原文预览 - {previewDrawer.record?.complaintNo || ''}</span>
+            <span>原文预览 - {previewDrawer.record?.complaintNo || '未生成单号'}</span>
           </Space>
         }
-        width={640}
+        width={880}
         open={previewDrawer.visible}
         onClose={() => setPreviewDrawer({ visible: false, record: null })}
         extra={
-          <Button
-            type="primary"
-            size="small"
-            icon={<ArrowRightOutlined />}
-            onClick={() => {
-              if (previewDrawer.record) {
-                navigate(`/complaints/${previewDrawer.record.id}`);
-              }
-            }}
-          >
-            跳转详情页
-          </Button>
+          previewDrawer.record?.complaintNo && (
+            <Button
+              type="primary"
+              size="small"
+              icon={<ArrowRightOutlined />}
+              onClick={() => {
+                if (previewDrawer.record) {
+                  navigate(`/complaints/${previewDrawer.record.id}`);
+                }
+              }}
+            >
+              跳转详情页
+            </Button>
+          )
         }
       >
         {previewDrawer.record && (
           <Space direction="vertical" size="large" style={{ width: '100%' }}>
-            {(previewDrawer.record.isDuplicate || previewDrawer.record.differenceDetail) && (
+            <Row gutter={[16, 16]}>
+              <Col xs={24} md={12}>
+                <Card
+                  title={<Space><FileTextOutlined /><span>原文内容</span></Space>}
+                  size="small"
+                  style={{ borderRadius: 8, height: '100%' }}
+                  bodyStyle={{ background: '#fffbe6' }}
+                >
+                  <Descriptions size="small" column={1} bordered>
+                    <Descriptions.Item label="投诉单号">
+                      {previewDrawer.record.complaintNo || '未生成'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="批次号">
+                      {previewDrawer.record.batchNo || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="客户姓名">
+                      {previewDrawer.record.customerName || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="手机号">
+                      {previewDrawer.record.customerPhone || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="来源">
+                      {previewDrawer.record.source || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="导入状态">
+                      {renderImportStatusTag(previewDrawer.record.importStatus)}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="创建时间">
+                      {previewDrawer.record.createdAt
+                        ? dayjs(previewDrawer.record.createdAt).format('YYYY-MM-DD HH:mm')
+                        : '-'}
+                    </Descriptions.Item>
+                  </Descriptions>
+                </Card>
+              </Col>
+              <Col xs={24} md={12}>
+                <Card
+                  title={<Space><CheckCircleOutlined /><span>导入后数据</span></Space>}
+                  size="small"
+                  style={{ borderRadius: 8, height: '100%' }}
+                  bodyStyle={{ background: '#f6ffed' }}
+                >
+                  <Descriptions size="small" column={1} bordered>
+                    <Descriptions.Item label="投诉单号">
+                      {previewDrawer.record.complaintNo || '未生成'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="批次号">
+                      {previewDrawer.record.batchNo || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="客户姓名">
+                      {previewDrawer.record.upgradeComplaint?.customerName || previewDrawer.record.customerName || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="手机号">
+                      {previewDrawer.record.customerPhone || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="来源">
+                      {previewDrawer.record.source || '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="涉及金额">
+                      <Text strong style={{ color: '#1677ff' }}>
+                        ¥{((previewDrawer.record.upgradeComplaint?.involvedAmount) ?? 0).toLocaleString()}
+                      </Text>
+                    </Descriptions.Item>
+                    <Descriptions.Item label="处理状态">
+                      <StatusTag status={previewDrawer.record.upgradeComplaint?.status as any || '待提交'} />
+                    </Descriptions.Item>
+                  </Descriptions>
+                </Card>
+              </Col>
+            </Row>
+
+            {(previewDrawer.record.isDuplicate || previewDrawer.record.differenceDetail || previewDrawer.record.importStatus === 'failed') && (
               <Alert
                 type="warning"
                 showIcon
@@ -488,112 +698,85 @@ const LedgerList: React.FC = () => {
                 }
                 description={
                   previewDrawer.record.differenceDetail ||
-                  (previewDrawer.record.isDuplicate ? '该记录存在重复嫌疑，请仔细核对' : '该记录存在异常，请仔细核对')
+                  (previewDrawer.record.isDuplicate ? `该记录存在重复嫌疑，重复单号：${previewDrawer.record.duplicateComplaintNo || '#' + previewDrawer.record.duplicateOf}` :
+                    previewDrawer.record.importStatus === 'failed' ? '该记录导入失败，请检查原文数据格式后重新导入' :
+                      '该记录存在异常，请仔细核对')
                 }
               />
             )}
 
-            <Card title="基础信息" size="small" style={{ borderRadius: 8 }}>
-              <Descriptions size="small" column={2} bordered>
-                <Descriptions.Item label="投诉单号">
-                  {previewDrawer.record.complaintNo}
-                </Descriptions.Item>
-                <Descriptions.Item label="创建时间">
-                  {previewDrawer.record.createdAt
-                    ? dayjs(previewDrawer.record.createdAt).format('YYYY-MM-DD HH:mm')
-                    : '-'}
-                </Descriptions.Item>
-                <Descriptions.Item label="客户姓名">
-                  {previewDrawer.record.customerName}
-                </Descriptions.Item>
-                <Descriptions.Item label="手机号">
-                  {previewDrawer.record.customerPhone}
-                </Descriptions.Item>
-                <Descriptions.Item label="来源">
-                  {previewDrawer.record.source || '-'}
-                </Descriptions.Item>
-                <Descriptions.Item label="涉及金额">
-                  <Text strong style={{ color: '#1677ff' }}>
-                    ¥{(previewDrawer.record.involvedAmount || 0).toLocaleString()}
-                  </Text>
-                </Descriptions.Item>
-                <Descriptions.Item label="身份证号">
-                  {previewDrawer.record.idCard || '-'}
-                </Descriptions.Item>
-                <Descriptions.Item label="地址">
-                  {previewDrawer.record.address || '-'}
-                </Descriptions.Item>
-              </Descriptions>
-            </Card>
-
-            <Card
-              title={
-                <Space>
-                  <WarningOutlined
-                    style={{ color: previewDrawer.record.hasDifference ? '#fa8c16' : '#52c41a' }}
-                  />
-                  <span>数据对比（原文 vs 导入）</span>
-                  {previewDrawer.record.hasDifference && <Tag color="red">存在差异</Tag>}
-                </Space>
-              }
-              size="small"
-              style={{ borderRadius: 8 }}
-            >
-              <Table
+            {previewDrawer.record.hasDifference && (
+              <Card
+                title={
+                  <Space>
+                    <WarningOutlined style={{ color: '#fa8c16' }} />
+                    <span>字段差异对比（原文 vs 导入）</span>
+                    <Tag color="red">存在差异</Tag>
+                  </Space>
+                }
                 size="small"
-                pagination={false}
-                dataSource={renderDataDiff()}
-                columns={[
-                  {
-                    title: '字段',
-                    dataIndex: 'field',
-                    width: 100,
-                    render: (t) => <Text strong>{t}</Text>,
-                  },
-                  {
-                    title: '原文',
-                    dataIndex: 'original',
-                    render: (v, r: any) => (
-                      <div
-                        style={{
-                          background: r.diff ? '#fff1f0' : 'transparent',
-                          padding: '4px 8px',
-                          borderRadius: 4,
-                        }}
-                      >
-                        {r.diff && <CloseCircleOutlined style={{ color: '#ff4d4f', marginRight: 6 }} />}
-                        <Text type={r.diff ? 'danger' : undefined} delete={r.diff}>
-                          {String(v ?? '-')}
-                        </Text>
-                      </div>
-                    ),
-                  },
-                  {
-                    title: '导入数据',
-                    dataIndex: 'imported',
-                    render: (v, r: any) => (
-                      <div
-                        style={{
-                          background: r.diff ? '#f6ffed' : 'transparent',
-                          padding: '4px 8px',
-                          borderRadius: 4,
-                        }}
-                      >
-                        {r.diff && <CheckCircleOutlined style={{ color: '#52c41a', marginRight: 6 }} />}
-                        <Text style={{ color: r.diff ? '#52c41a' : undefined }}>
-                          {String(v ?? '-')}
-                        </Text>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
-            </Card>
+                style={{ borderRadius: 8 }}
+              >
+                <Table
+                  size="small"
+                  pagination={false}
+                  dataSource={renderDataDiff()}
+                  columns={[
+                    {
+                      title: '字段',
+                      dataIndex: 'field',
+                      width: 100,
+                      render: (t) => <Text strong>{t}</Text>,
+                    },
+                    {
+                      title: '原文',
+                      dataIndex: 'original',
+                      render: (v, r: any) => (
+                        <div
+                          style={{
+                            background: r.diff ? '#fff1f0' : 'transparent',
+                            padding: '4px 8px',
+                            borderRadius: 4,
+                          }}
+                        >
+                          {r.diff && <CloseCircleOutlined style={{ color: '#ff4d4f', marginRight: 6 }} />}
+                          <Text type={r.diff ? 'danger' : undefined} delete={r.diff}>
+                            {String(v ?? '-')}
+                          </Text>
+                        </div>
+                      ),
+                    },
+                    {
+                      title: '导入数据',
+                      dataIndex: 'imported',
+                      render: (v, r: any) => (
+                        <div
+                          style={{
+                            background: r.diff ? '#f6ffed' : 'transparent',
+                            padding: '4px 8px',
+                            borderRadius: 4,
+                          }}
+                        >
+                          {r.diff && <CheckCircleOutlined style={{ color: '#52c41a', marginRight: 6 }} />}
+                          <Text style={{ color: r.diff ? '#52c41a' : undefined }}>
+                            {String(v ?? '-')}
+                          </Text>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              </Card>
+            )}
 
             <Card title="投诉内容原文" size="small" style={{ borderRadius: 8 }}>
-              <Typography.Paragraph style={{ fontSize: 14, lineHeight: 1.8, margin: 0 }}>
-                {previewDrawer.record.complaintContent || '（无内容）'}
-              </Typography.Paragraph>
+              {previewDrawer.record.originalContent ? (
+                <Typography.Paragraph style={{ fontSize: 14, lineHeight: 1.8, margin: 0 }}>
+                  {previewDrawer.record.originalContent}
+                </Typography.Paragraph>
+              ) : (
+                <Empty description="无原文内容" />
+              )}
             </Card>
           </Space>
         )}

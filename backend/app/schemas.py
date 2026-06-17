@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List, Dict, Any, Generic, TypeVar
+from typing import Optional, List, Dict, Any, Generic, TypeVar, Literal
 from pydantic import BaseModel, Field, ConfigDict
 from camel_converter import to_camel
 
@@ -102,6 +102,8 @@ class OfflineLedgerResponse(BaseSchema):
     intercept_reason: Optional[str] = None
     import_status: str = "待处理"
     created_at: Optional[datetime] = None
+    original_parsed: Dict[str, Any] = Field(default_factory=dict)
+    related_complaint_status: Optional[str] = None
 
 
 class OperationLogCreate(BaseSchema):
@@ -317,3 +319,31 @@ class StatResponse(BaseSchema):
     supervisor: RoleStats
     manager: RoleStats
     overall: Dict[str, Any] = Field(default_factory=dict)
+
+
+class BatchResultItem(BaseSchema):
+    id: int
+    complaint_no: Optional[str] = None
+    success: bool
+    reason: Optional[str] = None
+    new_status: Optional[str] = None
+
+
+class BatchActionResponse(BaseSchema):
+    action: str
+    success_count: int
+    fail_count: int
+    total: int
+    items: List[BatchResultItem]
+
+
+class SwitchRolePayload(BaseSchema):
+    target_role: Literal["agent", "supervisor", "manager"]
+
+
+class AvailableRoleItem(BaseSchema):
+    id: int
+    username: str
+    real_name: str
+    role: str
+    available: bool = True

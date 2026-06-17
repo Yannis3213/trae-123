@@ -11,6 +11,7 @@ import {
   BatchActionRequest,
   StatResponse,
   OperationLog,
+  BatchActionResult,
 } from '@/types';
 
 export const list = (
@@ -85,32 +86,40 @@ export const resubmit = (id: number, payload: ResubmitPayload): Promise<void> =>
   });
 };
 
-export const batchUpgrade = (data: BatchActionRequest): Promise<void> => {
-  return request<void>({
+export const batchUpgrade = (data: BatchActionRequest): Promise<BatchActionResult> => {
+  return request<BatchActionResult>({
     url: '/complaints/batch-upgrade',
     method: 'POST',
     data,
   });
 };
 
-export const batchTransfer = (data: BatchActionRequest): Promise<void> => {
-  return request<void>({
+export const batchResubmit = (data: BatchActionRequest): Promise<BatchActionResult> => {
+  return request<BatchActionResult>({
+    url: '/complaints/batch-resubmit',
+    method: 'POST',
+    data,
+  });
+};
+
+export const batchTransfer = (data: BatchActionRequest): Promise<BatchActionResult> => {
+  return request<BatchActionResult>({
     url: '/complaints/batch-transfer',
     method: 'POST',
     data,
   });
 };
 
-export const batchConfirm = (data: BatchActionRequest): Promise<void> => {
-  return request<void>({
+export const batchConfirm = (data: BatchActionRequest): Promise<BatchActionResult> => {
+  return request<BatchActionResult>({
     url: '/complaints/batch-confirm',
     method: 'POST',
     data,
   });
 };
 
-export const batchReject = (data: BatchActionRequest): Promise<void> => {
-  return request<void>({
+export const batchReject = (data: BatchActionRequest): Promise<BatchActionResult> => {
+  return request<BatchActionResult>({
     url: '/complaints/batch-reject',
     method: 'POST',
     data,

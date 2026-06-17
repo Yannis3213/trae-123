@@ -83,6 +83,7 @@ const ComplaintDetail: React.FC = () => {
   const [form] = Form.useForm();
   const [fileList, setFileList] = useState<any[]>([]);
   const activeRole = useUserStore((state) => state.activeRole);
+  const refreshVersion = useUserStore((state) => state.refreshVersion);
 
   const fetchDetail = async () => {
     if (!id) return;
@@ -110,7 +111,7 @@ const ComplaintDetail: React.FC = () => {
 
   useEffect(() => {
     fetchDetail();
-  }, [id]);
+  }, [id, refreshVersion]);
 
   const getMockDetail = (): UpgradeComplaint => {
     const statusMap: Record<UserRole, ComplaintStatus> = {
@@ -190,39 +191,110 @@ const ComplaintDetail: React.FC = () => {
     return 'wait';
   };
 
-  const getAvailableActions = (): { key: ActionType; label: string; icon: React.ReactNode; danger?: boolean; type?: 'primary' | 'default' | 'dashed' }[] => {
+  const canAgentOperate = (status: ComplaintStatus): ActionType[] => {
+    if (status === '待提交') return ['submit'];
+    if (status === '已退回' || status === '重新提交') return ['resubmit'];
+    return [];
+  };
+
+  const canSupervisorOperate = (status: ComplaintStatus): ActionType[] => {
+    if (status === '待质检' || status === '重新提交') return ['qc_pass', 'qc_reject', 'transfer'];
+    if (status === '主管退回') return ['qc_pass', 'qc_reject', 'transfer'];
+    return [];
+  };
+
+  const canManagerOperate = (status: ComplaintStatus): ActionType[] => {
+    if (status === '待复核') return ['confirm', 'reject'];
+    return [];
+  };
+
+  const getAvailableActions = (): { key: ActionType; label: string; icon: React.ReactNode; danger?: boolean; type?: 'primary' | 'default' | 'dashed'; disabled?: boolean; disabledReason?: string }[] => {
     if (!detail || !activeRole) return [];
     const actions: any[] = [];
     const status = detail.status;
 
+    let allowedActions: ActionType[] = [];
     if (activeRole === 'agent') {
-      if (status === '待提交') {
-        actions.push({ key: 'submit', label: '提交升级', icon: <ArrowUpOutlined />, type: 'primary' as const });
-      }
-      if (status === '已退回' || status === '重新提交' || status === '主管退回') {
-        actions.push({ key: 'resubmit', label: '重新提交', icon: <ReloadOutlined />, type: 'primary' as const });
-      }
+      allowedActions = canAgentOperate(status);
+    } else if (activeRole === 'supervisor') {
+      allowedActions = canSupervisorOperate(status);
+    } else if (activeRole === 'manager') {
+      allowedActions = canManagerOperate(status);
+    }
+
+    if (activeRole === 'agent') {
+      actions.push({
+        key: 'submit',
+        label: '提交升级',
+        icon: <ArrowUpOutlined />,
+        type: 'primary' as const,
+        disabled: !allowedActions.includes('submit'),
+        disabledReason: allowedActions.includes('submit') ? undefined : `当前状态「${status}」下坐席不可提交升级`,
+      });
+      actions.push({
+        key: 'resubmit',
+        label: '重新提交',
+        icon: <ReloadOutlined />,
+        type: 'primary' as const,
+        disabled: !allowedActions.includes('resubmit'),
+        disabledReason: allowedActions.includes('resubmit') ? undefined : `当前状态「${status}」下坐席不可重新提交`,
+      });
     }
 
     if (activeRole === 'supervisor') {
-      if (status === '待质检' || status === '重新提交') {
-        actions.push({ key: 'qc_pass', label: '质检通过', icon: <CheckCircleOutlined />, type: 'primary' as const });
-        actions.push({ key: 'qc_reject', label: '质检退回', icon: <CloseCircleOutlined />, danger: true });
-        actions.push({ key: 'transfer', label: '责任转派', icon: <SwapOutlined /> });
-      }
+      actions.push({
+        key: 'qc_pass',
+        label: '质检通过',
+        icon: <CheckCircleOutlined />,
+        type: 'primary' as const,
+        disabled: !allowedActions.includes('qc_pass'),
+        disabledReason: allowedActions.includes('qc_pass') ? undefined : `当前状态「${status}」下主管不可质检通过`,
+      });
+      actions.push({
+        key: 'qc_reject',
+        label: '质检退回',
+        icon: <CloseCircleOutlined />,
+        danger: true,
+        disabled: !allowedActions.includes('qc_reject'),
+        disabledReason: allowedActions.includes('qc_reject') ? undefined : `当前状态「${status}」下主管不可质检退回`,
+      });
+      actions.push({
+        key: 'transfer',
+        label: '责任转派',
+        icon: <SwapOutlined />,
+        disabled: !allowedActions.includes('transfer'),
+        disabledReason: allowedActions.includes('transfer') ? undefined : `当前状态「${status}」下主管不可转派`,
+      });
     }
 
     if (activeRole === 'manager') {
-      if (status === '待复核') {
-        actions.push({ key: 'confirm', label: '确认结案', icon: <CheckCircleOutlined />, type: 'primary' as const });
-        actions.push({ key: 'reject', label: '退回处理', icon: <CloseCircleOutlined />, danger: true });
-      }
+      actions.push({
+        key: 'confirm',
+        label: '确认结案',
+        icon: <CheckCircleOutlined />,
+        type: 'primary' as const,
+        disabled: !allowedActions.includes('confirm'),
+        disabledReason: allowedActions.includes('confirm') ? undefined : `当前状态「${status}」下经理不可确认结案`,
+      });
+      actions.push({
+        key: 'reject',
+        label: '退回处理',
+        icon: <CloseCircleOutlined />,
+        danger: true,
+        disabled: !allowedActions.includes('reject'),
+        disabledReason: allowedActions.includes('reject') ? undefined : `当前状态「${status}」下经理不可退回`,
+      });
     }
 
-    return actions;
+    return actions.filter((a) => a.disabled || true);
   };
 
   const openActionModal = (action: ActionType) => {
+    const actionConfig = getAvailableActions().find((a) => a.key === action);
+    if (actionConfig?.disabled) {
+      message.warning(actionConfig.disabledReason || '当前状态下不可执行此操作');
+      return;
+    }
     setActionModal({ visible: true, action });
     form.resetFields();
     setFileList([]);
@@ -382,6 +454,8 @@ const ComplaintDetail: React.FC = () => {
       />
     );
   };
+
+  const visibleActions = getAvailableActions();
 
   return (
     <Spin spinning={loading}>
@@ -608,7 +682,7 @@ const ComplaintDetail: React.FC = () => {
           </Tabs>
         </Card>
 
-        {getAvailableActions().length > 0 && (
+        {visibleActions.length > 0 && (
           <Card
           style={{ borderRadius: 12, position: 'sticky', bottom: 0, zIndex: 10 }}
           bodyStyle={{ padding: '16px 24px' }}
@@ -618,17 +692,19 @@ const ComplaintDetail: React.FC = () => {
               以 <Tag color="blue">{activeRole ? getRoleName(activeRole) : '未选择'}</Tag> 身份执行以下操作：
             </Text>
             <Space wrap>
-              {getAvailableActions().map((action) => (
-                <Button
-                  key={action.key}
-                  type={action.type || 'default'}
-                  danger={action.danger}
-                  icon={action.icon}
-                  size="large"
-                  onClick={() => openActionModal(action.key)}
-                >
-                  {action.label}
-                </Button>
+              {visibleActions.map((action) => (
+                <Tooltip key={action.key} title={action.disabled ? action.disabledReason : ''}>
+                  <Button
+                    type={action.type || 'default'}
+                    danger={action.danger}
+                    icon={action.icon}
+                    size="large"
+                    disabled={action.disabled}
+                    onClick={() => openActionModal(action.key)}
+                  >
+                    {action.label}
+                  </Button>
+                </Tooltip>
               ))}
             </Space>
           </Space>
