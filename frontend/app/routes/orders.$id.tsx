@@ -20,8 +20,19 @@ import {
   STAGE_LABELS,
   STAGE_STATUS_LABELS,
   STAGE_STATUS_COLORS,
+  ABNORMAL_LABELS,
+  ABNORMAL_COLORS,
 } from "~/types";
-import type { OrderDetail } from "~/types";
+import type { OrderDetail, ProcessChangeOrder } from "~/types";
+
+function getAbnormals(order: ProcessChangeOrder): string[] {
+  const list: string[] = [];
+  if (order.is_overdue) list.push("overdue");
+  if (order.has_missing_materials) list.push("missing_materials");
+  if (order.has_status_conflict) list.push("status_conflict");
+  if (order.has_returned_correction) list.push("returned_correction");
+  return list;
+}
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
   if (!data?.detail) {
@@ -214,6 +225,24 @@ export default function OrderDetailPage() {
                   </span>
                 </div>
               </div>
+
+              {getAbnormals(order).length > 0 && (
+                <div className="mt-4 p-4 bg-orange-50 rounded-lg border border-orange-200">
+                  <div className="text-sm font-medium text-orange-800 mb-2">
+                    异常标记
+                  </div>
+                  <div className="flex gap-2 flex-wrap">
+                    {getAbnormals(order).map((abn) => (
+                      <span
+                        key={abn}
+                        className={`badge ${ABNORMAL_COLORS[abn] || "bg-gray-100 text-gray-800"}`}
+                      >
+                        {ABNORMAL_LABELS[abn] || abn}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {order.previous_handler && (
                 <div className="mt-4 p-4 bg-blue-50 rounded-lg border border-blue-200">
@@ -535,10 +564,10 @@ export default function OrderDetailPage() {
                     </span>
                   </div>
                 ))}
-                {order.status === "returned_for_correction" && (
-                  <div className="flex items-center gap-3 p-2 rounded bg-red-50">
-                    <div className="w-3 h-3 rounded-full bg-red-500" />
-                    <span className="text-sm text-red-700 font-medium">
+                {order.has_returned_correction && (
+                  <div className="flex items-center gap-3 p-2 rounded bg-yellow-50">
+                    <div className="w-3 h-3 rounded-full bg-yellow-500" />
+                    <span className="text-sm text-yellow-700 font-medium">
                       退回补正
                     </span>
                   </div>
@@ -595,7 +624,6 @@ export default function OrderDetailPage() {
                   <option value="pending_review">待审核</option>
                   <option value="review_passed">审核通过</option>
                   <option value="synced">已同步</option>
-                  <option value="returned_for_correction">退回补正</option>
                 </select>
               </div>
               <div>

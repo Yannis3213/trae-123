@@ -14,6 +14,7 @@ export interface ProcessChangeOrder {
   is_overdue: boolean;
   has_missing_materials: boolean;
   has_status_conflict: boolean;
+  has_returned_correction: boolean;
   current_handler: string | null;
   previous_handler: string | null;
   previous_opinion: string | null;
@@ -131,14 +132,26 @@ export const STATUS_LABELS: Record<string, string> = {
   pending_review: "待审核",
   review_passed: "审核通过",
   synced: "已同步",
-  returned_for_correction: "退回补正",
 };
 
 export const STATUS_COLORS: Record<string, string> = {
   pending_review: "bg-yellow-100 text-yellow-800",
   review_passed: "bg-green-100 text-green-800",
   synced: "bg-blue-100 text-blue-800",
-  returned_for_correction: "bg-red-100 text-red-800",
+};
+
+export const ABNORMAL_LABELS: Record<string, string> = {
+  overdue: "逾期",
+  missing_materials: "缺材料",
+  status_conflict: "状态冲突",
+  returned_correction: "退回补正",
+};
+
+export const ABNORMAL_COLORS: Record<string, string> = {
+  overdue: "bg-red-100 text-red-800",
+  missing_materials: "bg-orange-100 text-orange-800",
+  status_conflict: "bg-purple-100 text-purple-800",
+  returned_correction: "bg-yellow-100 text-yellow-800",
 };
 
 export const STAGE_LABELS: Record<string, string> = {

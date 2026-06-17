@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS process_change_orders (
     is_overdue INTEGER NOT NULL DEFAULT 0,
     has_missing_materials INTEGER NOT NULL DEFAULT 0,
     has_status_conflict INTEGER NOT NULL DEFAULT 0,
+    has_returned_correction INTEGER NOT NULL DEFAULT 0,
     current_handler TEXT,
     previous_handler TEXT,
     previous_opinion TEXT,

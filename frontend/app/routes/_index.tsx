@@ -5,8 +5,17 @@ import {
   json,
 } from "@remix-run/node";
 import { useLoaderData, useSearchParams, Link } from "@remix-run/react";
-import { API_BASE, STATUS_LABELS, STATUS_COLORS } from "~/types";
+import { API_BASE, STATUS_LABELS, STATUS_COLORS, ABNORMAL_LABELS, ABNORMAL_COLORS } from "~/types";
 import type { ProcessChangeOrder, PaginatedResponse } from "~/types";
+
+function getAbnormals(order: ProcessChangeOrder): string[] {
+  const list: string[] = [];
+  if (order.is_overdue) list.push("overdue");
+  if (order.has_missing_materials) list.push("missing_materials");
+  if (order.has_status_conflict) list.push("status_conflict");
+  if (order.has_returned_correction) list.push("returned_correction");
+  return list;
+}
 
 export const meta: MetaFunction = () => {
   return [
@@ -111,7 +120,6 @@ export default function Index() {
                 <option value="pending_review">待审核</option>
                 <option value="review_passed">审核通过</option>
                 <option value="synced">已同步</option>
-                <option value="returned_for_correction">退回补正</option>
               </select>
             </div>
 
@@ -156,7 +164,7 @@ export default function Index() {
             <div className="text-sm text-gray-500">异常</div>
             <div className="text-2xl font-bold text-red-600 mt-1">
               {data.list.filter(
-                (o) => o.is_overdue || o.has_missing_materials || o.has_status_conflict
+                (o) => getAbnormals(o).length > 0
               ).length}
             </div>
           </div>
@@ -232,17 +240,16 @@ export default function Index() {
                       )}
                     </td>
                     <td className="px-4 py-4 whitespace-nowrap">
-                      <div className="flex gap-1">
-                        {order.is_overdue && (
-                          <span className="badge bg-red-100 text-red-800">逾期</span>
-                        )}
-                        {order.has_missing_materials && (
-                          <span className="badge bg-orange-100 text-orange-800">缺材料</span>
-                        )}
-                        {order.has_status_conflict && (
-                          <span className="badge bg-purple-100 text-purple-800">状态冲突</span>
-                        )}
-                        {!order.is_overdue && !order.has_missing_materials && !order.has_status_conflict && (
+                      <div className="flex gap-1 flex-wrap">
+                        {getAbnormals(order).map((abn) => (
+                          <span
+                            key={abn}
+                            className={`badge ${ABNORMAL_COLORS[abn] || "bg-gray-100 text-gray-800"}`}
+                          >
+                            {ABNORMAL_LABELS[abn] || abn}
+                          </span>
+                        ))}
+                        {getAbnormals(order).length === 0 && (
                           <span className="text-gray-400 text-xs">无</span>
                         )}
                       </div>

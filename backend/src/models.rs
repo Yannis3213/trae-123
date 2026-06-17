@@ -2,6 +2,16 @@ use serde::{Serialize, Deserialize};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+pub const STATUS_PENDING_REVIEW: &str = "pending_review";
+pub const STATUS_REVIEW_PASSED: &str = "review_passed";
+pub const STATUS_SYNCED: &str = "synced";
+
+pub const VALID_STATUSES: [&str; 3] = [STATUS_PENDING_REVIEW, STATUS_REVIEW_PASSED, STATUS_SYNCED];
+
+pub fn is_valid_status(status: &str) -> bool {
+    VALID_STATUSES.contains(&status)
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ProcessChangeOrder {
     pub id: String,
@@ -19,6 +29,7 @@ pub struct ProcessChangeOrder {
     pub is_overdue: bool,
     pub has_missing_materials: bool,
     pub has_status_conflict: bool,
+    pub has_returned_correction: bool,
     pub current_handler: Option<String>,
     pub previous_handler: Option<String>,
     pub previous_opinion: Option<String>,
@@ -140,12 +151,21 @@ pub struct StatusUpdateRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct AttachmentInput {
+    pub file_name: String,
+    pub file_type: Option<String>,
+    pub file_size: Option<i64>,
+    pub uploader: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CorrectionRequest {
     pub stage: String,
     pub content: String,
     pub evidence: Option<String>,
     pub corrector: String,
     pub remark: Option<String>,
+    pub attachments: Option<Vec<AttachmentInput>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

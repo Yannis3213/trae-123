@@ -9,8 +9,19 @@ import {
   STATUS_LABELS,
   STATUS_COLORS,
   STAGE_LABELS,
+  ABNORMAL_LABELS,
+  ABNORMAL_COLORS,
 } from "~/types";
-import type { BatchImportResult } from "~/types";
+import type { BatchImportResult, ProcessChangeOrder } from "~/types";
+
+function getAbnormals(order: ProcessChangeOrder): string[] {
+  const list: string[] = [];
+  if (order.is_overdue) list.push("overdue");
+  if (order.has_missing_materials) list.push("missing_materials");
+  if (order.has_status_conflict) list.push("status_conflict");
+  if (order.has_returned_correction) list.push("returned_correction");
+  return list;
+}
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
   if (!data?.result) {
@@ -187,25 +198,16 @@ export default function BatchDetailPage() {
                     </td>
                     <td className="px-4 py-4 whitespace-nowrap">
                       <div className="flex flex-wrap gap-1">
-                        {order.is_overdue && (
-                          <span className="badge bg-red-100 text-red-800">
-                            逾期
+                        {getAbnormals(order).map((abn) => (
+                          <span
+                            key={abn}
+                            className={`badge ${ABNORMAL_COLORS[abn] || "bg-gray-100 text-gray-800"}`}
+                          >
+                            {ABNORMAL_LABELS[abn] || abn}
                           </span>
-                        )}
-                        {order.has_missing_materials && (
-                          <span className="badge bg-orange-100 text-orange-800">
-                            缺材料
-                          </span>
-                        )}
-                        {order.has_status_conflict && (
-                          <span className="badge bg-purple-100 text-purple-800">
-                            状态冲突
-                          </span>
-                        )}
-                        {order.status === "returned_for_correction" && (
-                          <span className="badge bg-yellow-100 text-yellow-800">
-                            退回补正
-                          </span>
+                        ))}
+                        {getAbnormals(order).length === 0 && (
+                          <span className="text-gray-400 text-xs">无</span>
                         )}
                       </div>
                     </td>

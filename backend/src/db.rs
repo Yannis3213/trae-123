@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection, Result};
 use chrono::{DateTime, Utc, Duration};
 use crate::models::*;
+use std::collections::HashMap;
 
 pub struct Database {
     conn: Connection,
@@ -35,39 +36,26 @@ impl Database {
         let batch_id_2 = new_id();
         let batch_id_3 = new_id();
 
-        self.conn.execute(
-            "INSERT INTO batches (id, batch_no, import_source, import_time, operator, total_count, success_count, fail_count, status, remark)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                batch_id_1, "BATCH-2025-001", "ERP系统导入", now - Duration::days(3),
-                "admin", 5, 3, 2, "completed", "第一批批量导入"
-            ],
-        )?;
+        let batch_data = vec![
+            (&batch_id_1, "BATCH-2025-001", "ERP系统导入", now - Duration::days(3), "admin", "第一批批量导入"),
+            (&batch_id_2, "BATCH-2025-002", "MES系统导入", now - Duration::days(1), "admin", "第二批批量导入"),
+            (&batch_id_3, "BATCH-2025-003", "手工导入", now - Duration::hours(2), "operator_zhang", "第三批导入"),
+        ];
 
-        self.conn.execute(
-            "INSERT INTO batches (id, batch_no, import_source, import_time, operator, total_count, success_count, fail_count, status, remark)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                batch_id_2, "BATCH-2025-002", "MES系统导入", now - Duration::days(1),
-                "admin", 3, 2, 1, "completed", "第二批批量导入"
-            ],
-        )?;
-
-        self.conn.execute(
-            "INSERT INTO batches (id, batch_no, import_source, import_time, operator, total_count, success_count, fail_count, status, remark)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                batch_id_3, "BATCH-2025-003", "手工导入", now - Duration::hours(2),
-                "operator_zhang", 2, 1, 1, "processing", "第三批导入中"
-            ],
-        )?;
+        for (id, no, source, time, op, remark) in &batch_data {
+            self.conn.execute(
+                "INSERT INTO batches (id, batch_no, import_source, import_time, operator, total_count, success_count, fail_count, status, remark)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 'processing', ?6)",
+                params![id, no, source, time, op, remark],
+            )?;
+        }
 
         let orders = vec![
             (
-                "PCO-2025-0001", Some(batch_id_1.clone()), "review_passed",
+                "PCO-2025-0001", Some(batch_id_1.clone()), STATUS_REVIEW_PASSED,
                 "ERP系统导入", "电机组件A型", "MOT-A-001", "工艺优化",
                 "提升生产效率15%", "engineer_wang", now - Duration::days(10),
-                Some(now - Duration::days(1)), false, false, false,
+                Some(now - Duration::days(1)), false, false, false, false,
                 Some("auditor_li"), Some("engineer_wang"),
                 Some("工艺方案合理，数据完整，同意通过"),
                 Some("优化焊接工艺参数，调整流水线节拍"),
@@ -78,10 +66,10 @@ impl Database {
                 Some("登记确认单.pdf"), "completed",
             ),
             (
-                "PCO-2025-0002", Some(batch_id_1.clone()), "pending_review",
+                "PCO-2025-0002", Some(batch_id_1.clone()), STATUS_PENDING_REVIEW,
                 "ERP系统导入", "控制板B型", "PCB-B-002", "材料替换",
                 "环保法规要求替换阻燃材料", "engineer_chen", now - Duration::days(5),
-                Some(now + Duration::days(3)), false, true, false,
+                Some(now + Duration::days(3)), false, true, false, false,
                 Some("auditor_li"), None, None,
                 Some("替换PCB基材为FR-4环保型"),
                 None, "completed",
@@ -90,10 +78,10 @@ impl Database {
                 None, None, "pending",
             ),
             (
-                "PCO-2025-0003", Some(batch_id_1.clone()), "pending_review",
+                "PCO-2025-0003", Some(batch_id_1.clone()), STATUS_PENDING_REVIEW,
                 "ERP系统导入", "机壳组件C型", "CASE-C-003", "结构变更",
                 "客户要求调整安装孔位", "engineer_zhao", now - Duration::days(8),
-                Some(now - Duration::days(2)), true, false, false,
+                Some(now - Duration::days(2)), true, false, false, false,
                 Some("auditor_li"), None, None,
                 Some("调整安装孔距由100mm至120mm"),
                 Some("结构变更图纸.pdf"), "completed",
@@ -102,10 +90,10 @@ impl Database {
                 None, None, "pending",
             ),
             (
-                "PCO-2025-0004", Some(batch_id_2.clone()), "returned_for_correction",
+                "PCO-2025-0004", Some(batch_id_2.clone()), STATUS_PENDING_REVIEW,
                 "MES系统导入", "电源模块D型", "PWR-D-004", "参数调整",
                 "优化输出电压稳定性", "engineer_sun", now - Duration::days(4),
-                Some(now + Duration::days(7)), false, false, true,
+                Some(now + Duration::days(7)), false, false, true, true,
                 Some("engineer_sun"), Some("auditor_li"),
                 Some("试产验证数据不足，请补充3批以上量产数据"),
                 Some("调整反馈环路参数"),
@@ -115,10 +103,10 @@ impl Database {
                 None, None, "pending",
             ),
             (
-                "PCO-2025-0005", Some(batch_id_2.clone()), "synced",
+                "PCO-2025-0005", Some(batch_id_2.clone()), STATUS_SYNCED,
                 "MES系统导入", "散热片E型", "HS-E-005", "工艺优化",
                 "降低热阻，提升散热效率", "engineer_zhou", now - Duration::days(15),
-                Some(now - Duration::days(5)), false, false, false,
+                Some(now - Duration::days(5)), false, false, false, false,
                 None, Some("auditor_li"),
                 Some("数据完整，已同步至生产系统"),
                 Some("更改散热鳍片间距和厚度"),
@@ -129,20 +117,20 @@ impl Database {
                 Some("同步确认单.pdf"), "completed",
             ),
             (
-                "PCO-2025-0006", Some(batch_id_2.clone()), "pending_review",
+                "PCO-2025-0006", Some(batch_id_2.clone()), STATUS_PENDING_REVIEW,
                 "MES系统导入", "连接器F型", "CON-F-006", "供应商变更",
                 "供应商产能不足，新增备选供应商", "engineer_wu", now - Duration::days(2),
-                Some(now + Duration::days(10)), false, false, false,
+                Some(now + Duration::days(10)), false, false, false, false,
                 Some("auditor_li"), None, None,
                 None, None, "pending",
                 None, None, "pending",
                 None, None, "pending",
             ),
             (
-                "PCO-2025-0007", Some(batch_id_3.clone()), "pending_review",
+                "PCO-2025-0007", Some(batch_id_3.clone()), STATUS_PENDING_REVIEW,
                 "手工导入", "传感器G型", "SEN-G-007", "校准方法变更",
                 "采用新的校准设备，提高精度", "engineer_huang", now - Duration::hours(5),
-                Some(now + Duration::days(14)), false, false, false,
+                Some(now + Duration::days(14)), false, false, false, false,
                 Some("auditor_li"), None, None,
                 Some("改用全自动校准设备"),
                 Some("校准设备规格书.pdf"), "completed",
@@ -150,6 +138,8 @@ impl Database {
                 None, None, "pending",
             ),
         ];
+
+        let mut batch_order_counts: HashMap<String, (i64, i64, i64)> = HashMap::new();
 
         for (idx, order) in orders.iter().enumerate() {
             let id = format!("order-{}", idx + 1);
@@ -159,26 +149,44 @@ impl Database {
                     id, order_no, batch_id, status, import_source,
                     product_name, product_code, change_type, change_reason,
                     applicant, apply_time, due_time, is_overdue, has_missing_materials,
-                    has_status_conflict, current_handler, previous_handler, previous_opinion,
+                    has_status_conflict, has_returned_correction, current_handler, previous_handler, previous_opinion,
                     process_change_content, process_change_evidence, process_change_status,
                     trial_verification_content, trial_verification_evidence, trial_verification_status,
                     registration_content, registration_evidence, registration_status,
                     created_at, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
                 params![
                     id, order.0, order.1, order.2, order.3,
                     order.4, order.5, order.6, order.7,
                     order.8, order.9, order.10, order.11 as i32, order.12 as i32,
-                    order.13 as i32, order.14, order.15, order.16,
-                    order.17, order.18, order.19,
-                    order.20, order.21, order.22,
-                    order.23, order.24, order.25,
+                    order.13 as i32, order.14 as i32, order.15, order.16, order.17,
+                    order.18, order.19, order.20,
+                    order.21, order.22, order.23,
+                    order.24, order.25, order.26,
                     created, now
                 ],
             )?;
 
-            self.insert_attachments_for_order(&id, order.0, order.2, now)?;
-            self.insert_audit_trails_for_order(&id, order.0, order.2, order.8, now, idx)?;
+            if let Some(batch_id) = &order.1 {
+                let entry = batch_order_counts.entry(batch_id.clone()).or_insert((0, 0, 0));
+                entry.0 += 1;
+                let is_fail = order.11 || order.12 || order.13 || order.14;
+                if is_fail {
+                    entry.2 += 1;
+                } else if order.2 == STATUS_SYNCED {
+                    entry.1 += 1;
+                }
+            }
+
+            self.insert_attachments_for_order(&id, &order.0, &order.2, order.14, now)?;
+            self.insert_audit_trails_for_order(&id, &order.0, &order.2, order.14, order.8, now, idx)?;
+        }
+
+        for (batch_id, (total, success, fail)) in &batch_order_counts {
+            self.conn.execute(
+                "UPDATE batches SET total_count = ?, success_count = ?, fail_count = ?, status = 'completed' WHERE id = ?",
+                params![total, success, fail, batch_id],
+            )?;
         }
 
         self.insert_field_differences(now)?;
@@ -188,21 +196,17 @@ impl Database {
         Ok(())
     }
 
-    fn insert_attachments_for_order(&self, order_id: &str, _order_no: &str, status: &str, now: DateTime<Utc>) -> Result<()> {
+    fn insert_attachments_for_order(&self, order_id: &str, _order_no: &str, status: &str, _has_returned: bool, now: DateTime<Utc>) -> Result<()> {
         let attachments = match status {
-            "review_passed" => vec![
+            s if s == STATUS_REVIEW_PASSED => vec![
                 ("工艺变更说明书.pdf", "application/pdf", 1024000, "process_change"),
                 ("试产报告.pdf", "application/pdf", 2048000, "trial_verification"),
                 ("登记确认单.pdf", "application/pdf", 512000, "registration"),
             ],
-            "pending_review" => vec![
+            s if s == STATUS_PENDING_REVIEW => vec![
                 ("申请单.pdf", "application/pdf", 256000, "process_change"),
             ],
-            "returned_for_correction" => vec![
-                ("参数计算书.pdf", "application/pdf", 768000, "process_change"),
-                ("初步测试数据.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 128000, "trial_verification"),
-            ],
-            "synced" => vec![
+            s if s == STATUS_SYNCED => vec![
                 ("热仿真报告.pdf", "application/pdf", 1536000, "process_change"),
                 ("试产验证报告.pdf", "application/pdf", 2560000, "trial_verification"),
                 ("同步确认单.pdf", "application/pdf", 384000, "registration"),
@@ -226,33 +230,23 @@ impl Database {
         Ok(())
     }
 
-    fn insert_audit_trails_for_order(&self, order_id: &str, _order_no: &str, status: &str, applicant: &str, now: DateTime<Utc>, _idx: usize) -> Result<()> {
-        let trails = match status {
-            "review_passed" => vec![
-                ("create", applicant, None, Some("pending_review".to_string()), Some("提交工艺变更申请".to_string()), Some("process_change".to_string())),
-                ("submit_trial", "engineer_wang", Some("pending_review".to_string()), Some("pending_review".to_string()), Some("提交试产验证数据".to_string()), Some("trial_verification".to_string())),
-                ("review_pass", "auditor_li", Some("pending_review".to_string()), Some("review_passed".to_string()), Some("审核通过".to_string()), None),
-                ("sync", "system", Some("review_passed".to_string()), Some("synced".to_string()), Some("已同步至生产系统".to_string()), Some("registration".to_string())),
-            ],
-            "pending_review" => vec![
-                ("create", applicant, None, Some("pending_review".to_string()), Some("提交工艺变更申请".to_string()), Some("process_change".to_string())),
-            ],
-            "returned_for_correction" => vec![
-                ("create", applicant, None, Some("pending_review".to_string()), Some("提交工艺变更申请".to_string()), Some("process_change".to_string())),
-                ("submit_trial", "engineer_sun", Some("pending_review".to_string()), Some("pending_review".to_string()), Some("提交试产验证数据".to_string()), Some("trial_verification".to_string())),
-                ("return", "auditor_li", Some("pending_review".to_string()), Some("returned_for_correction".to_string()), Some("数据不足，请补充试产验证数据".to_string()), Some("trial_verification".to_string())),
-            ],
-            "synced" => vec![
-                ("create", applicant, None, Some("pending_review".to_string()), Some("提交工艺变更申请".to_string()), Some("process_change".to_string())),
-                ("submit_trial", "engineer_zhou", Some("pending_review".to_string()), Some("pending_review".to_string()), Some("提交试产验证数据".to_string()), Some("trial_verification".to_string())),
-                ("review_pass", "auditor_li", Some("pending_review".to_string()), Some("review_passed".to_string()), Some("审核通过".to_string()), None),
-                ("register", "engineer_zhou", Some("review_passed".to_string()), Some("review_passed".to_string()), Some("完成工艺手册登记".to_string()), Some("registration".to_string())),
-                ("sync", "system", Some("review_passed".to_string()), Some("synced".to_string()), Some("已同步至SAP和MES系统".to_string()), None),
-            ],
-            _ => vec![
-                ("create", applicant, None, Some("pending_review".to_string()), Some("提交工艺变更申请".to_string()), Some("process_change".to_string())),
-            ],
-        };
+    fn insert_audit_trails_for_order(&self, order_id: &str, _order_no: &str, status: &str, has_returned: bool, applicant: &str, now: DateTime<Utc>, _idx: usize) -> Result<()> {
+        let mut trails = vec![
+            ("create", applicant, None, Some(STATUS_PENDING_REVIEW.to_string()), Some("提交工艺变更申请".to_string()), Some("process_change".to_string())),
+        ];
+
+        if has_returned {
+            trails.push(("submit_trial", "engineer_sun", Some(STATUS_PENDING_REVIEW.to_string()), Some(STATUS_PENDING_REVIEW.to_string()), Some("提交试产验证数据".to_string()), Some("trial_verification".to_string())));
+            trails.push(("return", "auditor_li", Some(STATUS_PENDING_REVIEW.to_string()), Some(STATUS_PENDING_REVIEW.to_string()), Some("数据不足，退回补正：请补充试产验证数据".to_string()), Some("trial_verification".to_string())));
+        } else if status == STATUS_REVIEW_PASSED {
+            trails.push(("submit_trial", "engineer_wang", Some(STATUS_PENDING_REVIEW.to_string()), Some(STATUS_PENDING_REVIEW.to_string()), Some("提交试产验证数据".to_string()), Some("trial_verification".to_string())));
+            trails.push(("review_pass", "auditor_li", Some(STATUS_PENDING_REVIEW.to_string()), Some(STATUS_REVIEW_PASSED.to_string()), Some("审核通过".to_string()), None));
+        } else if status == STATUS_SYNCED {
+            trails.push(("submit_trial", "engineer_zhou", Some(STATUS_PENDING_REVIEW.to_string()), Some(STATUS_PENDING_REVIEW.to_string()), Some("提交试产验证数据".to_string()), Some("trial_verification".to_string())));
+            trails.push(("review_pass", "auditor_li", Some(STATUS_PENDING_REVIEW.to_string()), Some(STATUS_REVIEW_PASSED.to_string()), Some("审核通过".to_string()), None));
+            trails.push(("register", "engineer_zhou", Some(STATUS_REVIEW_PASSED.to_string()), Some(STATUS_REVIEW_PASSED.to_string()), Some("完成工艺手册登记".to_string()), Some("registration".to_string())));
+            trails.push(("sync", "system", Some(STATUS_REVIEW_PASSED.to_string()), Some(STATUS_SYNCED.to_string()), Some("已同步至SAP和MES系统".to_string()), None));
+        }
 
         for (i, (action, operator, from, to, remark, stage)) in trails.iter().enumerate() {
             self.conn.execute(
@@ -295,6 +289,7 @@ impl Database {
             ("order-2", Some(batch1.to_string()), "缺少试产验证附件", "试产验证阶段未上传检验报告和测试数据", "trial_verification"),
             ("order-3", Some(batch1.to_string()), "已逾期", "超过审核截止日期2天，尚未完成登记", "registration"),
             ("order-4", Some(batch2.to_string()), "状态冲突", "线上记录与导入来源的工艺变更内容不一致", "process_change"),
+            ("order-4", Some(batch2.to_string()), "退回补正", "试产验证数据不足，请补充3批以上量产数据", "trial_verification"),
         ];
 
         for (idx, (order_id, batch_id, reason, detail, stage)) in failures.iter().enumerate() {
@@ -420,6 +415,7 @@ impl Database {
             is_overdue: row.get::<_, i32>("is_overdue")? != 0,
             has_missing_materials: row.get::<_, i32>("has_missing_materials")? != 0,
             has_status_conflict: row.get::<_, i32>("has_status_conflict")? != 0,
+            has_returned_correction: row.get::<_, i32>("has_returned_correction")? != 0,
             current_handler: row.get("current_handler")?,
             previous_handler: row.get("previous_handler")?,
             previous_opinion: row.get("previous_opinion")?,
@@ -552,6 +548,13 @@ impl Database {
     }
 
     pub fn update_status(&self, id: &str, req: &StatusUpdateRequest) -> Result<Option<ProcessChangeOrder>> {
+        if !is_valid_status(&req.status) {
+            return Err(rusqlite::Error::InvalidParameterName(format!(
+                "Invalid status: {}. Valid statuses are: {:?}",
+                req.status, VALID_STATUSES
+            )));
+        }
+
         let order = self.get_order(id)?;
         if order.is_none() {
             return Ok(None);
@@ -605,13 +608,42 @@ impl Database {
         };
 
         let sql = format!(
-            "UPDATE process_change_orders SET {} = ?, {} = ?, {} = 'completed', status = 'pending_review', updated_at = ? WHERE id = ?",
+            "UPDATE process_change_orders SET {} = ?, {} = ?, {} = 'completed', \
+             status = 'pending_review', has_missing_materials = 0, \
+             has_returned_correction = 0, previous_opinion = ?, \
+             previous_handler = current_handler, current_handler = ?, updated_at = ? WHERE id = ?",
             content_field, evidence_field, status_field
         );
 
         self.conn.execute(
             &sql,
-            params![req.content, req.evidence, Utc::now(), id],
+            params![
+                req.content,
+                req.evidence,
+                req.remark.clone().unwrap_or_default(),
+                req.corrector,
+                Utc::now(),
+                id
+            ],
+        )?;
+
+        if let Some(attachments) = &req.attachments {
+            for (idx, att) in attachments.iter().enumerate() {
+                let att_id = format!("{}-att-corr-{}", id, idx);
+                self.conn.execute(
+                    "INSERT INTO attachments (id, order_id, file_name, file_type, file_size, upload_time, uploader, stage)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        att_id, id, att.file_name, att.file_type, att.file_size,
+                        Utc::now(), att.uploader, req.stage
+                    ],
+                )?;
+            }
+        }
+
+        self.conn.execute(
+            "DELETE FROM failure_reasons WHERE order_id = ? AND stage = ?",
+            params![id, req.stage],
         )?;
 
         let corr_id = format!("corr-{}", new_id());
@@ -622,13 +654,24 @@ impl Database {
         )?;
 
         let audit_id = format!("audit-{}", new_id());
+        let stage_label = match req.stage.as_str() {
+            "process_change" => "工艺变更",
+            "trial_verification" => "试产验证",
+            "registration" => "工艺变更单登记",
+            _ => &req.stage,
+        };
+        let audit_remark = format!(
+            "{}阶段补正完成{}",
+            stage_label,
+            req.remark.as_ref().map(|r| format!("：{}", r)).unwrap_or_default()
+        );
         self.conn.execute(
             "INSERT INTO audit_trails (id, order_id, action, operator, operate_time, from_status, to_status, remark, stage)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 audit_id, id, "correction", req.corrector, Utc::now(),
-                order.status, "pending_review",
-                Some(format!("{}阶段补正完成", req.stage)),
+                order.status, STATUS_PENDING_REVIEW,
+                Some(audit_remark),
                 Some(req.stage.clone())
             ],
         )?;
@@ -683,20 +726,20 @@ impl Database {
         )?;
 
         let success: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM process_change_orders WHERE batch_id = ? AND status = 'synced'",
-            params![batch_id],
+            "SELECT COUNT(*) FROM process_change_orders WHERE batch_id = ? AND status = ?",
+            params![batch_id, STATUS_SYNCED],
             |row| row.get(0),
         )?;
 
         let fail: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM process_change_orders WHERE batch_id = ? AND (has_missing_materials = 1 OR has_status_conflict = 1 OR is_overdue = 1)",
+            "SELECT COUNT(*) FROM process_change_orders WHERE batch_id = ? AND (has_missing_materials = 1 OR has_status_conflict = 1 OR is_overdue = 1 OR has_returned_correction = 1)",
             params![batch_id],
             |row| row.get(0),
         )?;
 
         let pending: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM process_change_orders WHERE batch_id = ? AND status IN ('pending_review', 'returned_for_correction')",
-            params![batch_id],
+            "SELECT COUNT(*) FROM process_change_orders WHERE batch_id = ? AND status IN (?, ?)",
+            params![batch_id, STATUS_PENDING_REVIEW, STATUS_REVIEW_PASSED],
             |row| row.get(0),
         )?;
 
@@ -731,7 +774,7 @@ impl Database {
 
     pub fn get_batch_failed_orders(&self, batch_id: &str) -> Result<Vec<ProcessChangeOrder>> {
         let mut stmt = self.conn.prepare(
-            "SELECT * FROM process_change_orders WHERE batch_id = ? AND (has_missing_materials = 1 OR has_status_conflict = 1 OR is_overdue = 1 OR status = 'returned_for_correction') ORDER BY order_no"
+            "SELECT * FROM process_change_orders WHERE batch_id = ? AND (has_missing_materials = 1 OR has_status_conflict = 1 OR is_overdue = 1 OR has_returned_correction = 1) ORDER BY order_no"
         )?;
         let rows = stmt.query_map(params![batch_id], |row| self.row_to_order(row))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
