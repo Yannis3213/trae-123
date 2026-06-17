@@ -3,6 +3,7 @@ import {
   api,
   type MealConfirmation,
   type AuditLog,
+  type AllowedAction,
 } from "../utils/api.ts";
 import {
   formatDate,
@@ -27,7 +28,7 @@ export default function ConfirmationDetail({
   const [activeSection, setActiveSection] = useState("basic");
   const [error, setError] = useState("");
   const [actionNote, setActionNote] = useState("");
-  const [showActionModal, setShowActionModal] = useState<string | null>(null);
+  const [showActionModal, setShowActionModal] = useState<AllowedAction | null>(null);
   const [correctionModal, setCorrectionModal] = useState<{
     show: boolean;
     mode: "request" | "submit";
@@ -54,22 +55,22 @@ export default function ConfirmationDetail({
     loadData();
   }, [confirmationId]);
 
-  const handleAction = async (action: string) => {
+  const handleAction = async (action: AllowedAction) => {
     try {
-      if (action === "request_correction") {
+      if (action.action === "request_correction") {
         setCorrectionModal({ show: true, mode: "request" });
         setShowActionModal(null);
         return;
       }
 
-      if (action === "submit_correction") {
+      if (action.action === "submit_correction") {
         setCorrectionModal({ show: true, mode: "submit" });
         setShowActionModal(null);
         return;
       }
 
       let result;
-      switch (action) {
+      switch (action.action) {
         case "review":
           result = await api.reviewConfirmation(confirmationId, actionNote);
           break;
@@ -101,8 +102,8 @@ export default function ConfirmationDetail({
     loadData();
   };
 
-  const getActionButtonClass = (action: string) => {
-    switch (action) {
+  const getActionButtonClass = (action: AllowedAction) => {
+    switch (action.action) {
       case "review":
       case "re_review":
         return "bg-green-600 hover:bg-green-700 text-white";
@@ -119,23 +120,8 @@ export default function ConfirmationDetail({
     }
   };
 
-  const getActionLabel = (action: string) => {
-    switch (action) {
-      case "review":
-        return "办理确认";
-      case "request_correction":
-        return "发起补正";
-      case "submit_correction":
-        return "提交补正材料";
-      case "mark_abnormal":
-        return "标记异常";
-      case "re_review":
-        return "复查通过";
-      case "archive":
-        return "归档";
-      default:
-        return action;
-    }
+  const getActionLabel = (action: AllowedAction) => {
+    return action.short_name;
   };
 
   const getAllergyResultLabel = (result: string) => {
@@ -300,9 +286,10 @@ export default function ConfirmationDetail({
               <div class="space-y-2">
                 {confirmation.allowed_actions.map((action) => (
                   <button
-                    key={action}
+                    key={action.action}
                     onClick={() => setShowActionModal(action)}
                     class={`w-full px-3 py-2 text-sm rounded transition ${getActionButtonClass(action)}`}
+                    title={action.description}
                   >
                     {getActionLabel(action)}
                   </button>

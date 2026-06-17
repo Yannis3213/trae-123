@@ -277,10 +277,15 @@ def seed_database():
                     ('办理膳食确认', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_REVIEWED, '材料齐全，单据从「待确认」推进到「已复查」队列')
                 ]
             elif data['status'] == MealConfirmation.STATUS_ARCHIVED:
+                archive_note = data.get('archive_note', '')
+                if archive_note:
+                    detail_text = archive_note + '，单据留在「已复查」队列'
+                else:
+                    detail_text = '单据留在「已复查」队列，归档完成'
                 audit_actions = [
                     ('创建膳食确认单', None, MealConfirmation.STATUS_PENDING, '单据进入「待确认」队列'),
                     ('办理膳食确认', MealConfirmation.STATUS_PENDING, MealConfirmation.STATUS_REVIEWED, '材料齐全，单据从「待确认」推进到「已复查」队列'),
-                    ('归档膳食确认单', MealConfirmation.STATUS_REVIEWED, MealConfirmation.STATUS_ARCHIVED, data.get('archive_note', '单据留在「已复查」队列，归档完成'))
+                    ('归档膳食确认单', MealConfirmation.STATUS_REVIEWED, MealConfirmation.STATUS_ARCHIVED, detail_text)
                 ]
 
             for action_name, old_status, new_status, details in audit_actions:

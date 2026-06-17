@@ -84,6 +84,15 @@ ACTION_DESCRIPTIONS = {
     '批量处理': '批量处理操作',
 }
 
+ACTION_SHORT_NAMES = {
+    'review': '办理',
+    'mark_abnormal': '标记异常',
+    're_review': '复查',
+    'archive': '归档',
+    'request_correction': '发起补正',
+    'submit_correction': '提交补正',
+}
+
 
 def get_action_description(action: str) -> str:
     return ACTION_DESCRIPTIONS.get(action, action)
@@ -127,11 +136,11 @@ def validate_action(
         )
 
     if not check_status_transition_valid(confirmation, action):
-        status_name = MealConfirmation.STATUS_NAMES.get(confirmation.status, confirmation.status)
+        queue_label = MealConfirmation.QUEUE_LABELS.get(confirmation.status, confirmation.status)
         return ValidationResult(
             success=False,
             error_type=BatchResult.ERROR_STATUS_CONFLICT,
-            error_message=f'当前状态「{status_name}」不允许执行此操作'
+            error_message=f'当前队列「{queue_label}」不允许执行此操作'
         )
 
     if expected_version is not None and confirmation.version != expected_version:
@@ -160,7 +169,15 @@ def get_target_status(action: str) -> str:
     return STATUS_TRANSITIONS[action]['to']
 
 
-def get_allowed_actions(user: User, confirmation: MealConfirmation) -> list[str]:
+def get_action_description(action: str) -> str:
+    return ACTION_DESCRIPTIONS.get(action, action)
+
+
+def get_action_short_name(action: str) -> str:
+    return ACTION_SHORT_NAMES.get(action, action)
+
+
+def get_allowed_actions(user: User, confirmation: MealConfirmation) -> list[dict]:
     actions = []
     if not user:
         return actions
@@ -170,9 +187,17 @@ def get_allowed_actions(user: User, confirmation: MealConfirmation) -> list[str]
             if action in EVIDENCE_REQUIRED_ACTIONS:
                 complete, _ = check_evidence_complete(confirmation)
                 if complete:
-                    actions.append(action)
+                    actions.append({
+                        'action': action,
+                        'short_name': get_action_short_name(action),
+                        'description': get_action_description(action),
+                    })
             else:
-                actions.append(action)
+                actions.append({
+                    'action': action,
+                    'short_name': get_action_short_name(action),
+                    'description': get_action_description(action),
+                })
 
     return actions
 
@@ -182,20 +207,20 @@ def get_audit_action_name(action: str) -> str:
 
 
 def can_review(user: User, confirmation: MealConfirmation) -> bool:
-    return 'review' in get_allowed_actions(user, confirmation)
+    return any(a['action'] == 'review' for a in get_allowed_actions(user, confirmation))
 
 
 def can_re_review(user: User, confirmation: MealConfirmation) -> bool:
-    return 're_review' in get_allowed_actions(user, confirmation)
+    return any(a['action'] == 're_review' for a in get_allowed_actions(user, confirmation))
 
 
 def can_archive(user: User, confirmation: MealConfirmation) -> bool:
-    return 'archive' in get_allowed_actions(user, confirmation)
+    return any(a['action'] == 'archive' for a in get_allowed_actions(user, confirmation))
 
 
 def can_request_correction(user: User, confirmation: MealConfirmation) -> bool:
-    return 'request_correction' in get_allowed_actions(user, confirmation)
+    return any(a['action'] == 'request_correction' for a in get_allowed_actions(user, confirmation))
 
 
 def can_submit_correction(user: User, confirmation: MealConfirmation) -> bool:
-    return 'submit_correction' in get_allowed_actions(user, confirmation)
+    return any(a['action'] == 'submit_correction' for a in get_allowed_actions(user, confirmation))

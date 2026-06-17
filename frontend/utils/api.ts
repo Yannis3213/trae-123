@@ -8,6 +8,12 @@ export interface User {
   role_name: string;
 }
 
+export interface AllowedAction {
+  action: string;
+  short_name: string;
+  description: string;
+}
+
 export interface MealConfirmation {
   id: number;
   confirmation_no: string;
@@ -28,7 +34,7 @@ export interface MealConfirmation {
   has_meal_plan: boolean;
   has_allergy_check: boolean;
   has_parent_feedback: boolean;
-  allowed_actions: string[];
+  allowed_actions: AllowedAction[];
   meal_plan?: MealPlan;
   allergy_check?: AllergyCheck;
   parent_feedback?: ParentFeedback;

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "preact/hooks";
-import { api, type MealConfirmation, type Statistics } from "../utils/api.ts";
+import { api, type MealConfirmation, type Statistics, type AllowedAction } from "../utils/api.ts";
 import {
   formatDate,
   formatDateOnly,
@@ -121,11 +121,11 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
 
   const handleSingleAction = async (
     id: number,
-    action: string,
+    action: AllowedAction,
     note: string = ""
   ) => {
     try {
-      if (action === "request_correction") {
+      if (action.action === "request_correction") {
         setCorrectionModal({
           show: true,
           confirmationId: id,
@@ -134,7 +134,7 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
         return;
       }
 
-      if (action === "submit_correction") {
+      if (action.action === "submit_correction") {
         setCorrectionModal({
           show: true,
           confirmationId: id,
@@ -144,7 +144,7 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
       }
 
       let result;
-      switch (action) {
+      switch (action.action) {
         case "review":
           result = await api.reviewConfirmation(id, note);
           break;
@@ -174,8 +174,8 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
     loadData();
   };
 
-  const getActionButtonClass = (action: string) => {
-    switch (action) {
+  const getActionButtonClass = (action: AllowedAction) => {
+    switch (action.action) {
       case "review":
       case "re_review":
         return "bg-green-600 hover:bg-green-700 text-white";
@@ -192,23 +192,8 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
     }
   };
 
-  const getActionLabel = (action: string) => {
-    switch (action) {
-      case "review":
-        return "办理";
-      case "request_correction":
-        return "发起补正";
-      case "submit_correction":
-        return "提交补正";
-      case "mark_abnormal":
-        return "标记异常";
-      case "re_review":
-        return "复查";
-      case "archive":
-        return "归档";
-      default:
-        return action;
-    }
+  const getActionLabel = (action: AllowedAction) => {
+    return action.short_name;
   };
 
   const renderConfirmationCard = (item: MealConfirmation) => (
@@ -270,9 +255,10 @@ export default function ConfirmationList({ initialTab }: ConfirmationListProps) 
               </a>
               {item.allowed_actions.map((action) => (
                 <button
-                  key={action}
+                  key={action.action}
                   onClick={() => handleSingleAction(item.id, action)}
                   class={`px-3 py-1 text-sm rounded transition ${getActionButtonClass(action)}`}
+                  title={action.description}
                 >
                   {getActionLabel(action)}
                 </button>
