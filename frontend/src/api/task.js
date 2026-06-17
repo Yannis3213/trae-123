@@ -48,6 +48,14 @@ export function getTaskEvidences(taskId) {
   return request.get(`/tasks/${taskId}/evidences`)
 }
 
+export function addTaskEvidence(taskId, data) {
+  return request.post(`/tasks/${taskId}/evidences`, data)
+}
+
+export function listAllAuditLogs(params) {
+  return request.get('/audit-logs', { params })
+}
+
 export function getTaskStats() {
   return request.get('/tasks/stats')
 }

@@ -1,6 +1,7 @@
 mod db;
 
 use poem::{get, handler, listener::TcpListener, middleware::Cors, post, web::Json, web::Path, web::Query, EndpointExt, Route, Server};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -71,6 +72,16 @@ struct CreateTaskRequest {
     deadline: String,
     budget: f64,
     created_by: i64,
+    evidence: Option<EvidenceInline>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+struct EvidenceInline {
+    evidence_type: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    file_url: Option<String>,
+    file_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +93,7 @@ struct AssignTaskRequest {
     operator_name: String,
     operator_role: String,
     remark: Option<String>,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +104,7 @@ struct ProcessTaskRequest {
     operator_role: String,
     remark: Option<String>,
     evidence_url: Option<String>,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +118,7 @@ struct SubmitReviewRequest {
     operator_role: String,
     remark: Option<String>,
     evidence_url: Option<String>,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +128,7 @@ struct ReturnTaskRequest {
     operator_id: i64,
     operator_name: String,
     operator_role: String,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +139,7 @@ struct ReviewTaskRequest {
     operator_role: String,
     remark: Option<String>,
     evidence_url: Option<String>,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +149,7 @@ struct ArchiveTaskRequest {
     operator_name: String,
     operator_role: String,
     remark: Option<String>,
+    evidence: Option<EvidenceInline>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -162,6 +179,41 @@ struct BatchFailedDetail {
     task_id: i64,
     task_no: Option<String>,
     reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListAuditParams {
+    task_id: Option<i64>,
+    task_no: Option<String>,
+    operator_name: Option<String>,
+    operator_role: Option<String>,
+    action: Option<String>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+struct AuditListResponse {
+    list: Vec<AuditLog>,
+    total: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddEvidenceRequest {
+    uploader_id: i64,
+    uploader_name: Option<String>,
+    evidence_type: String,
+    title: String,
+    description: Option<String>,
+    file_url: Option<String>,
+    file_name: Option<String>,
+    file_size: Option<i64>,
+    operator_id: i64,
+    operator_name: String,
+    operator_role: String,
+    remark: Option<String>,
 }
 
 #[handler]
@@ -246,6 +298,84 @@ async fn get_task_handler(
     }
 }
 
+fn build_evidence_and_audit(
+    conn: &Connection,
+    task_id: i64,
+    task_no: &str,
+    operator_id: i64,
+    operator_name: &str,
+    operator_role: &str,
+    action: &str,
+    from_status: Option<&str>,
+    to_status: &str,
+    remark: Option<&str>,
+    evidence_url: Option<&str>,
+    evidence: Option<EvidenceInline>,
+) -> rusqlite::Result<i64> {
+    let evidence_id = if let Some(ref ev) = evidence {
+        match add_evidence(
+            conn,
+            task_id,
+            None,
+            operator_id,
+            Some(operator_name),
+            ev.evidence_type.as_deref().unwrap_or(match action {
+                "process" => "process",
+                "submit" => "process",
+                "review" => "review",
+                "return" => "correction",
+                "archive" => "archive",
+                _ => "process",
+            }),
+            ev.title.as_deref().unwrap_or(&format!("{}证据", match action {
+                "process" => "过程",
+                "submit" => "提交复核",
+                "review" => "复核",
+                "return" => "退回补正",
+                "archive" => "归档",
+                _ => "",
+            })),
+            ev.description.as_deref(),
+            ev.file_url.as_deref(),
+            ev.file_name.as_deref(),
+            None,
+        ) {
+            Ok(eid) => Some(eid),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let final_url = evidence_url
+        .map(|s| s.to_string())
+        .or_else(|| evidence.as_ref().and_then(|e| e.file_url.clone()));
+
+    let log_id = add_audit_log(
+        conn,
+        task_id,
+        Some(task_no),
+        operator_id,
+        operator_name,
+        operator_role,
+        action,
+        from_status,
+        to_status,
+        remark,
+        final_url.as_deref(),
+        evidence_id,
+    )?;
+
+    if let Some(eid) = evidence_id {
+        let _ = conn.execute(
+            "UPDATE task_evidences SET audit_log_id = ?1 WHERE id = ?2",
+            params![log_id, eid],
+        );
+    }
+
+    Ok(log_id)
+}
+
 #[handler]
 async fn create_task_handler(
     body: Json<CreateTaskRequest>,
@@ -278,9 +408,11 @@ async fn create_task_handler(
         _ => return Json(ApiResponse::error("获取用户信息失败")),
     };
 
-    let _ = add_audit_log(
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         task_id,
+        &task_no,
         body.created_by,
         &user.name,
         &user.role,
@@ -289,6 +421,7 @@ async fn create_task_handler(
         "pending_assign",
         Some("创建促销任务"),
         None,
+        evidence,
     );
 
     Json(ApiResponse::success(task_id))
@@ -330,9 +463,11 @@ async fn assign_task_handler(
         body.remark.as_deref().unwrap_or("")
     );
 
-    let _ = add_audit_log(
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         body.task_id,
+        &task.task_no,
         body.operator_id,
         &body.operator_name,
         &body.operator_role,
@@ -341,6 +476,7 @@ async fn assign_task_handler(
         "assigned",
         Some(&remark),
         None,
+        evidence,
     );
 
     Json(ApiResponse::success("分派成功".to_string()))
@@ -366,17 +502,21 @@ async fn process_task_handler(
         return Json(ApiResponse::error(&format!("处理任务失败: {}", e)));
     }
 
-    let _ = add_audit_log(
+    let action = if task.status == "returned" { "correct" } else { "process" };
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         body.task_id,
+        &task.task_no,
         body.operator_id,
         &body.operator_name,
         &body.operator_role,
-        "process",
+        action,
         Some(&task.status),
         "in_progress",
         body.remark.as_deref(),
         body.evidence_url.as_deref(),
+        evidence,
     );
 
     Json(ApiResponse::success("处理成功".to_string()))
@@ -408,9 +548,11 @@ async fn submit_review_handler(
         return Json(ApiResponse::error(&format!("提交复核失败: {}", e)));
     }
 
-    let _ = add_audit_log(
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         body.task_id,
+        &task.task_no,
         body.operator_id,
         &body.operator_name,
         &body.operator_role,
@@ -419,6 +561,7 @@ async fn submit_review_handler(
         "pending_review",
         body.remark.as_deref(),
         body.evidence_url.as_deref(),
+        evidence,
     );
 
     Json(ApiResponse::success("提交复核成功".to_string()))
@@ -444,9 +587,11 @@ async fn return_task_handler(
         return Json(ApiResponse::error(&format!("退回任务失败: {}", e)));
     }
 
-    let _ = add_audit_log(
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         body.task_id,
+        &task.task_no,
         body.operator_id,
         &body.operator_name,
         &body.operator_role,
@@ -455,6 +600,7 @@ async fn return_task_handler(
         "returned",
         Some(&body.return_reason),
         None,
+        evidence,
     );
 
     Json(ApiResponse::success("退回成功".to_string()))
@@ -480,9 +626,11 @@ async fn review_task_handler(
         return Json(ApiResponse::error(&format!("复核任务失败: {}", e)));
     }
 
-    let _ = add_audit_log(
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         body.task_id,
+        &task.task_no,
         body.operator_id,
         &body.operator_name,
         &body.operator_role,
@@ -491,6 +639,7 @@ async fn review_task_handler(
         "reviewed",
         body.remark.as_deref(),
         body.evidence_url.as_deref(),
+        evidence,
     );
 
     Json(ApiResponse::success("复核通过".to_string()))
@@ -516,9 +665,11 @@ async fn archive_task_handler(
         return Json(ApiResponse::error(&format!("归档任务失败: {}", e)));
     }
 
-    let _ = add_audit_log(
+    let evidence = body.evidence.clone();
+    let _ = build_evidence_and_audit(
         &db.conn,
         body.task_id,
+        &task.task_no,
         body.operator_id,
         &body.operator_name,
         &body.operator_role,
@@ -527,6 +678,7 @@ async fn archive_task_handler(
         "completed",
         body.remark.as_deref(),
         None,
+        evidence,
     );
 
     Json(ApiResponse::success("归档成功".to_string()))
@@ -619,6 +771,7 @@ async fn batch_operation_handler(
                     let _ = add_audit_log(
                         &db.conn,
                         task_id,
+                        Some(&task.task_no),
                         body.operator_id,
                         &body.operator_name,
                         &body.operator_role,
@@ -626,6 +779,7 @@ async fn batch_operation_handler(
                         Some(&task.status),
                         to_status,
                         body.remark.as_deref(),
+                        None,
                         None,
                     );
                 }
@@ -661,6 +815,33 @@ async fn get_audit_logs_handler(
 }
 
 #[handler]
+async fn list_all_audit_handler(
+    query: Query<ListAuditParams>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<AuditListResponse>> {
+    let db = state.db.lock().await;
+    let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(20);
+    let offset = (page - 1) * page_size;
+
+    match list_all_audit_logs(
+        &db.conn,
+        query.task_id,
+        query.task_no.as_deref(),
+        query.operator_name.as_deref(),
+        query.operator_role.as_deref(),
+        query.action.as_deref(),
+        query.date_from.as_deref(),
+        query.date_to.as_deref(),
+        page_size,
+        offset,
+    ) {
+        Ok((list, total)) => Json(ApiResponse::success(AuditListResponse { list, total })),
+        Err(e) => Json(ApiResponse::error(&format!("获取全量审计日志失败: {}", e))),
+    }
+}
+
+#[handler]
 async fn get_evidences_handler(
     id: Path<i64>,
     state: poem::web::Data<&AppState>,
@@ -670,6 +851,61 @@ async fn get_evidences_handler(
         Ok(evidences) => Json(ApiResponse::success(evidences)),
         Err(e) => Json(ApiResponse::error(&format!("获取证据列表失败: {}", e))),
     }
+}
+
+#[handler]
+async fn add_evidence_handler(
+    id: Path<i64>,
+    body: Json<AddEvidenceRequest>,
+    state: poem::web::Data<&AppState>,
+) -> Json<ApiResponse<i64>> {
+    let db = state.db.lock().await;
+    let task = match get_task_by_id(&db.conn, id.0) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Json(ApiResponse::error("任务不存在")),
+        Err(e) => return Json(ApiResponse::error(&format!("获取任务失败: {}", e))),
+    };
+
+    let evidence_id = match add_evidence(
+        &db.conn,
+        id.0,
+        None,
+        body.uploader_id,
+        body.uploader_name.as_deref(),
+        &body.evidence_type,
+        &body.title,
+        body.description.as_deref(),
+        body.file_url.as_deref(),
+        body.file_name.as_deref(),
+        body.file_size,
+    ) {
+        Ok(eid) => eid,
+        Err(e) => return Json(ApiResponse::error(&format!("添加证据失败: {}", e))),
+    };
+
+    let log_id = add_audit_log(
+        &db.conn,
+        id.0,
+        Some(&task.task_no),
+        body.operator_id,
+        &body.operator_name,
+        &body.operator_role,
+        "evidence",
+        Some(&task.status),
+        &task.status,
+        body.remark.as_deref().or(Some("补充证据材料")),
+        body.file_url.as_deref(),
+        Some(evidence_id),
+    ).ok();
+
+    if let (Some(_lid), Ok(_)) = (log_id, 
+        db.conn.execute(
+            "UPDATE task_evidences SET audit_log_id = ?1 WHERE id = ?2",
+            params![log_id, evidence_id],
+        )
+    ) {}
+
+    Json(ApiResponse::success(evidence_id))
 }
 
 #[handler]
@@ -734,7 +970,8 @@ async fn main() -> Result<(), std::io::Error> {
         .at("/api/tasks/archive", post(archive_task_handler))
         .at("/api/tasks/batch", post(batch_operation_handler))
         .at("/api/tasks/:id/audit-logs", get(get_audit_logs_handler))
-        .at("/api/tasks/:id/evidences", get(get_evidences_handler))
+        .at("/api/tasks/:id/evidences", get(get_evidences_handler).post(add_evidence_handler))
+        .at("/api/audit-logs", get(list_all_audit_handler))
         .at("/api/tasks/stats", get(get_stats_handler))
         .at("/api/stores", get(list_stores_handler))
         .with(cors)

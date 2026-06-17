@@ -14,6 +14,12 @@ export const ROLE_MAP = {
   area_supervisor: '区域督导'
 }
 
+export const ROLE_COLOR_MAP = {
+  buyer: '#409eff',
+  store_manager: '#e6a23c',
+  area_supervisor: '#67c23a'
+}
+
 export const OVERDUE_MAP = {
   normal: { label: '正常', type: 'success' },
   warning: { label: '临期', type: 'warning' },
@@ -23,17 +29,49 @@ export const OVERDUE_MAP = {
 export const ACTION_MAP = {
   create: '创建',
   assign: '分派',
-  process: '处理',
+  process: '办理',
   submit: '提交复核',
   review: '复核',
-  return: '退回',
+  return: '退回补正',
   archive: '归档',
-  correct: '补正'
+  correct: '补正办理',
+  evidence: '补充证据'
+}
+
+export const ACTION_COLOR_MAP = {
+  create: '#909399',
+  assign: '#409eff',
+  process: '#67c23a',
+  submit: '#e6a23c',
+  review: '#67c23a',
+  return: '#f56c6c',
+  archive: '#909399',
+  correct: '#67c23a',
+  evidence: '#409eff'
 }
 
 export const EVIDENCE_TYPE_MAP = {
   register: '登记',
   process: '过程',
   review: '复核',
-  correction: '补正'
+  correction: '补正',
+  archive: '归档'
 }
+
+export const EVIDENCE_COLOR_MAP = {
+  register: '#909399',
+  process: '#409eff',
+  review: '#67c23a',
+  correction: '#f56c6c',
+  archive: '#909399'
+}
+
+export const CATEGORY_OPTIONS = [
+  '生鲜水果', '肉禽蛋品', '蔬菜', '水产海鲜', '熟食烘焙',
+  '乳品饮料', '休闲食品', '粮油调味', '酒水饮料', '日用百货', '综合'
+]
+
+export const PROMOTION_TYPE_OPTIONS = [
+  '打折促销', '满减活动', '买赠活动', '限时特价', '第二件半价',
+  '组合套餐', '会员专享价', '全场促销', '买一送一', '满99减30', '满200减50'
+]

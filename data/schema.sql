@@ -47,6 +47,15 @@ CREATE TABLE IF NOT EXISTS promotion_tasks (
     overdue_level TEXT DEFAULT 'normal', -- normal: 正常, warning: 临期, overdue: 逾期
     return_reason TEXT,
     failure_reason TEXT,
+    -- 超时责任字段
+    process_overdue INTEGER DEFAULT 0, -- 处理环节是否超时
+    review_overdue INTEGER DEFAULT 0, -- 复核环节是否超时
+    process_overdue_user_id INTEGER, -- 处理环节超时责任人
+    review_overdue_user_id INTEGER, -- 复核环节超时责任人
+    process_overdue_reason TEXT, -- 处理超时异常原因
+    review_overdue_reason TEXT, -- 复核超时异常原因
+    process_overdue_user_name TEXT, -- 处理环节超时责任人姓名
+    review_overdue_user_name TEXT, -- 复核环节超时责任人姓名
     FOREIGN KEY (buyer_id) REFERENCES users(id),
     FOREIGN KEY (store_manager_id) REFERENCES users(id),
     FOREIGN KEY (area_supervisor_id) REFERENCES users(id),
@@ -57,6 +66,7 @@ CREATE TABLE IF NOT EXISTS promotion_tasks (
 CREATE TABLE IF NOT EXISTS task_audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,
+    task_no TEXT, -- 冗余任务编号，方便查询
     operator_id INTEGER NOT NULL,
     operator_name TEXT NOT NULL,
     operator_role TEXT NOT NULL,
@@ -65,6 +75,7 @@ CREATE TABLE IF NOT EXISTS task_audit_logs (
     to_status TEXT NOT NULL,
     remark TEXT,
     evidence_url TEXT,
+    evidence_id INTEGER, -- 关联证据ID
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES promotion_tasks(id),
     FOREIGN KEY (operator_id) REFERENCES users(id)
@@ -74,11 +85,15 @@ CREATE TABLE IF NOT EXISTS task_audit_logs (
 CREATE TABLE IF NOT EXISTS task_evidences (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL,
+    audit_log_id INTEGER, -- 关联审计日志ID
     uploader_id INTEGER NOT NULL,
-    evidence_type TEXT NOT NULL, -- register: 登记, process: 过程, review: 复核, correction: 补正
+    uploader_name TEXT, -- 冗余上传人姓名
+    evidence_type TEXT NOT NULL, -- register: 登记, process: 过程, review: 复核, correction: 补正, archive: 归档
     title TEXT NOT NULL,
     description TEXT,
     file_url TEXT,
+    file_name TEXT, -- 文件名称
+    file_size INTEGER, -- 文件大小
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES promotion_tasks(id),
     FOREIGN KEY (uploader_id) REFERENCES users(id)
@@ -90,4 +105,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_current_role ON promotion_tasks(current_rol
 CREATE INDEX IF NOT EXISTS idx_tasks_store ON promotion_tasks(store);
 CREATE INDEX IF NOT EXISTS idx_tasks_deadline ON promotion_tasks(deadline);
 CREATE INDEX IF NOT EXISTS idx_logs_task_id ON task_audit_logs(task_id);
+CREATE INDEX IF NOT EXISTS idx_logs_action ON task_audit_logs(action);
+CREATE INDEX IF NOT EXISTS idx_logs_operator_id ON task_audit_logs(operator_id);
+CREATE INDEX IF NOT EXISTS idx_logs_created_at ON task_audit_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_evidences_task_id ON task_evidences(task_id);
+CREATE INDEX IF NOT EXISTS idx_evidences_type ON task_evidences(evidence_type);
