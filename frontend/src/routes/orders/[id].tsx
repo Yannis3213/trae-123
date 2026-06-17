@@ -31,19 +31,21 @@ export default function PlanOrderDetail() {
 
   const filteredHandlers = () => {
     if (newStatus() === '已接单') return handlers().filter(h => h.role === 'shop_owner');
+    if (newStatus() === '验收通过') return [];
     return handlers();
   };
 
   const submitStatus = async () => {
     try {
-      await api.updateStatus(order().id, {
+      const body = {
         status: newStatus(),
         action: newStatus(),
         remark: statusRemark(),
         evidence: statusEvidence(),
-        abnormal_reason: statusAbnormal(),
-        next_handler_id: nextHandlerId() || null
-      });
+        abnormal_reason: statusAbnormal()
+      };
+      if (newStatus() !== '验收通过' && nextHandlerId()) body.next_handler_id = nextHandlerId();
+      await api.updateStatus(order().id, body);
       setShowStatus(false);
       setNewStatus(''); setStatusRemark(''); setStatusEvidence(''); setStatusAbnormal(''); setNextHandlerId('');
       load();
@@ -237,12 +239,17 @@ export default function PlanOrderDetail() {
                 </div>
                 <div class="form-item">
                   <label>下一处理人{newStatus() === '已接单' ? '（店铺负责人）' : ''}</label>
-                  <select value={nextHandlerId()} onChange={(e) => setNextHandlerId(e.target.value)}>
-                    <option value="">请选择{newStatus() === '已接单' ? '店铺负责人' : '处理人'}</option>
-                    <For each={filteredHandlers()}>{h => <option value={h.id}>{h.name}（{ROLE_LABELS[h.role]}）</option>}</For>
-                  </select>
-                  <Show when={newStatus() === '已接单'}>
-                    <div style="color:#909399;font-size:12px;margin-top:4px;">接单时建议选择店铺负责人作为下一处理人</div>
+                  <Show when={newStatus() !== '验收通过'}>
+                    <select value={nextHandlerId()} onChange={(e) => setNextHandlerId(e.target.value)}>
+                      <option value="">请选择{newStatus() === '已接单' ? '店铺负责人' : '处理人'}</option>
+                      <For each={filteredHandlers()}>{h => <option value={h.id}>{h.name}（{ROLE_LABELS[h.role]}）</option>}</For>
+                    </select>
+                    <Show when={newStatus() === '已接单'}>
+                      <div style="color:#909399;font-size:12px;margin-top:4px;">接单时建议选择店铺负责人作为下一处理人</div>
+                    </Show>
+                  </Show>
+                  <Show when={newStatus() === '验收通过'}>
+                    <div style="color:#909399;font-size:13px;padding:4px 0;">验收通过为终态，无需指定下一处理人</div>
                   </Show>
                 </div>
                 <div class="form-item">

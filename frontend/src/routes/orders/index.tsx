@@ -63,7 +63,9 @@ export default function PlanOrders() {
   const runBatch = async () => {
     if (selected().size === 0) return alert('请先选择投放计划单');
     try {
-      const r = await api.batchProcess({ ids: Array.from(selected()), status: batchStatus(), remark: batchRemark(), action: '批量状态变更', next_handler_id: batchNextHandlerId() || undefined });
+      const body = { ids: Array.from(selected()), status: batchStatus(), remark: batchRemark(), action: '批量状态变更' };
+      if (batchStatus() !== '验收通过' && batchNextHandlerId()) body.next_handler_id = batchNextHandlerId();
+      const r = await api.batchProcess(body);
       setBatchResult(r);
       setSelected(new Set());
       load();
@@ -74,7 +76,9 @@ export default function PlanOrders() {
 
   const doSingleStatus = async (o, status, action) => {
     try {
-      await api.updateStatus(o.id, { status, action, next_handler_id: o.next_handler_id });
+      const body = { status, action };
+      if (status !== '验收通过' && o.next_handler_id) body.next_handler_id = o.next_handler_id;
+      await api.updateStatus(o.id, body);
       load();
     } catch (e) { alert(e.message); }
   };
@@ -242,7 +246,7 @@ export default function PlanOrders() {
                 <div style="margin-bottom:12px;">已选择 {selected().size} 条投放计划单</div>
                 <div class="form-item">
                   <label>目标状态</label>
-                  <select value={batchStatus()} onChange={(e) => setBatchStatus(e.target.value)}>
+                  <select value={batchStatus()} onChange={(e) => { setBatchStatus(e.target.value); setBatchNextHandlerId(''); }}>
                     <For each={STATUSES}>{s => <option value={s}>{s}</option>}</For>
                   </select>
                 </div>
@@ -254,6 +258,9 @@ export default function PlanOrders() {
                       <For each={shopOwners()}>{h => <option value={h.id}>{h.name}</option>}</For>
                     </select>
                   </div>
+                </Show>
+                <Show when={batchStatus() === '验收通过'}>
+                  <div style="color:#909399;font-size:13px;padding:8px 0;">验收通过为终态，无需指定下一处理人</div>
                 </Show>
                 <div class="form-item">
                   <label>备注</label>

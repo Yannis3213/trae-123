@@ -74,7 +74,7 @@ export default function BatchResults() {
                               <tr>
                                 <td>{d.id}</td>
                                 <td>{d.order_no || '-'}</td>
-                                <td>{d.next_handler_name || '-'}</td>
+                                <td>{d.next_handler_name || (d.to_status === '验收通过' ? '无（终态）' : '-')}</td>
                               </tr>
                             )}</For>
                           </tbody>

@@ -51,7 +51,7 @@ function resolveHandlerTransition(currentStatus, newStatus, userId, order, expli
     nextHandlerId = explicitNextHandlerId || order.shop_owner_id || null;
   } else if (newStatus === '验收通过') {
     currentHandlerId = userId;
-    nextHandlerId = explicitNextHandlerId || null;
+    nextHandlerId = null;
   } else if (newStatus === '待接单') {
     currentHandlerId = order.operator_id || userId;
     nextHandlerId = explicitNextHandlerId || order.shop_owner_id || null;
