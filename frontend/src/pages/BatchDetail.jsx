@@ -89,7 +89,7 @@ export default function BatchDetail({ showToast, matches }) {
             <div class="section-title">失败类型分布（点击跳转到批次列表按该类型筛选）</div>
             <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
               {Object.entries(failTypeStats).map(([ft, cnt]) => (
-                <a key={ft} href="javascript:;" onClick={() => route('/batch')}
+                <a key={ft} href="javascript:;" onClick={() => route(`/batch?fail_type=${encodeURIComponent(ft)}`)}
                    title="点击到批次列表按该失败类型筛选"
                    style={Object.assign({padding:'6px 14px',borderRadius:4,fontSize:13,cursor:'pointer',textDecoration:'none'}, FAIL_TYPE_STYLE[ft] || FAIL_TYPE_STYLE['校验失败'])}>
                   {ft}：<strong>{cnt}</strong> 条
@@ -151,12 +151,12 @@ export default function BatchDetail({ showToast, matches }) {
                   : <span class="badge-mini no">失败</span>}</td>
                 <td style={{fontFamily:'monospace',fontSize:12}}>{i.order_no || '-'}</td>
                 <td>{i.fail_type
-                  ? <a href="javascript:;" onClick={() => route('/batch')} title="跳转到批次列表按此失败类型筛选"
+                  ? <a href="javascript:;" onClick={() => route(`/batch?fail_type=${encodeURIComponent(i.fail_type)}`)} title="跳转到批次列表按此失败类型筛选"
                        style={Object.assign({padding:'1px 8px',borderRadius:3,fontSize:11,textDecoration:'none'}, FAIL_TYPE_STYLE[i.fail_type] || {})}>{i.fail_type}</a>
                   : '-'}</td>
                 <td style={{fontSize:12}}>
                   {i.operator_role
-                    ? <a href="javascript:;" onClick={() => route('/audit')} title="跳转到审计轨迹按此岗位筛选"
+                    ? <a href="javascript:;" onClick={() => route(`/audit?type=batch&operator_role=${encodeURIComponent(i.operator_role)}`)} title="跳转到审计轨迹批量审计按此岗位筛选"
                          style={{color:'#409eff',textDecoration:'none'}}>{ROLE_NAME[i.operator_role] || i.operator_role}</a>
                     : '-'}</td>
                 <td>{i.order_status ? <span class={`status-tag ${i.order_status}`}>{i.order_status}</span> : '-'}</td>

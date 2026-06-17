@@ -159,6 +159,12 @@ function req(method, path, body, headers = {}) {
   assert(auditKw.data?.data?.total >= 1, '审计轨迹按 keyword=待签收 筛选结果 >= 1');
   const auditBatchKw = await req('GET', '/api/audit/all?type=batch&operator_role=project_manager');
   assert(auditBatchKw.data?.data?.total >= 0, '批量审计按 operator_role=project_manager 筛选不报错');
+  const auditBatchFt = await req('GET', '/api/audit/all?type=batch&fail_type=%E8%B6%8A%E6%9D%83');
+  assert(auditBatchFt.data?.data?.total >= 1, '批量审计按 fail_type=越权 筛选结果 >= 1');
+  const auditBatchBoth = await req('GET', '/api/audit/all?type=batch&operator_role=project_manager&fail_type=%E8%B6%8A%E6%9D%83');
+  assert(auditBatchBoth.data?.data?.total >= 1, '批量审计 operator_role+fail_type 联合筛选 >= 1');
+  const auditBatchFt2 = await req('GET', '/api/audit/all?type=batch&fail_type=%E7%BC%BA%E8%AF%81%E6%8D%AE');
+  assert(auditBatchFt2.data?.data?.total >= 1, '批量审计按 fail_type=缺证据 筛选结果 >= 1（客服批次包含）');
   console.log('  所有筛选接口返回正常');
 
   console.log(hr);

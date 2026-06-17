@@ -43,23 +43,28 @@ auditRoutes.get('/all', async (c) => {
       where.push('ba.operator_role = ?');
       params.push(operator_role);
     }
+    if (fail_type) {
+      where.push(`ba.batch_id IN (SELECT DISTINCT batch_id FROM batch_import_items WHERE fail_type = ?)`);
+      params.push(fail_type);
+    }
     if (keyword) {
-      where.push('(b.batch_no LIKE ? OR ba.operator LIKE ? OR ba.remark LIKE ?)');
+      where.push('(b.batch_no LIKE ? OR ba.operator LIKE ? OR ba.remark LIKE ? OR ba.action LIKE ?)');
       const kw = `%${keyword}%`;
-      params.push(kw, kw, kw);
+      params.push(kw, kw, kw, kw);
     }
     const whereClause = where.length ? 'WHERE ' + where.join(' AND ') : '';
     const sT = dbPrepare(db, `SELECT COUNT(*) as c FROM batch_audits ba LEFT JOIN batch_imports b ON ba.batch_id = b.id ${whereClause}`);
     const total = sT.get(...params)?.c || 0;
     sT.free();
     const sL = dbPrepare(db, `
-      SELECT ba.*, b.batch_no
+      SELECT ba.*, b.batch_no,
+        (SELECT COUNT(*) FROM batch_import_items bi WHERE bi.batch_id = b.id AND bi.fail_type = ?) as matched_fail_count
       FROM batch_audits ba
       LEFT JOIN batch_imports b ON ba.batch_id = b.id
       ${whereClause}
       ORDER BY ba.id DESC LIMIT ? OFFSET ?
     `);
-    const list = sL.all(...params, pageSize, offset);
+    const list = sL.all(...params, fail_type || null, pageSize, offset);
     sL.free();
     return c.json({ code: 0, data: { list, total, page: pageNum, size: pageSize } });
   }

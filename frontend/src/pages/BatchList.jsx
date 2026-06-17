@@ -17,8 +17,36 @@ export default function BatchList({ showToast }) {
   const [size] = useState(15);
   const [kw, setKw] = useState('');
   const [loading, setL] = useState(false);
-  const [failType, setFailType] = useState('');
-  const [opRole, setOpRole] = useState('');
+  const [failType, setFailType] = useState(() => {
+    try { return new URLSearchParams(location.search).get('fail_type') || ''; } catch { return ''; }
+  });
+  const [opRole, setOpRole] = useState(() => {
+    try { return new URLSearchParams(location.search).get('operator_role') || ''; } catch { return ''; }
+  });
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const p = new URLSearchParams(location.search);
+      const f = p.get('fail_type') || '';
+      const o = p.get('operator_role') || '';
+      if (f !== failType) setFailType(f);
+      if (o !== opRole) setOpRole(o);
+      setPage(1);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  const syncUrl = (nextFailType, nextOpRole) => {
+    const p = new URLSearchParams();
+    if (nextFailType) p.set('fail_type', nextFailType);
+    if (nextOpRole) p.set('operator_role', nextOpRole);
+    const qs = p.toString();
+    const newUrl = '/batch' + (qs ? '?' + qs : '');
+    if (newUrl !== location.pathname + location.search) {
+      history.replaceState(history.state, '', newUrl);
+    }
+  };
 
   useEffect(() => {
     load();
@@ -34,13 +62,19 @@ export default function BatchList({ showToast }) {
       const r = await api.listBatches(params);
       setList(r.data.list);
       setTotal(r.data.total);
+      syncUrl(failType, opRole);
     } catch (e) { showToast(e.message, 'error'); }
     finally { setL(false); }
   };
 
   const totalPages = Math.ceil(total / size);
   const rate = (s, t) => t > 0 ? Math.round(s / t * 100) + '%' : '-';
-  const reset = () => { setKw(''); setFailType(''); setOpRole(''); setPage(1); };
+  const reset = () => {
+    setKw('');
+    setFailType('');
+    setOpRole('');
+    setPage(1);
+  };
 
   return (
     <div class="content">

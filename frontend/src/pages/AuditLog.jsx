@@ -8,35 +8,72 @@ const ROLE_OPTIONS = [
   { k: 'maintenance_supervisor', v: '维修主管' },
   { k: 'project_manager', v: '项目经理' }
 ];
+const FAIL_TYPES = ['越权', '缺证据', '旧版本', '状态冲突', '校验失败'];
 
 export default function AuditLog({ showToast }) {
-  const [type, setType] = useState('order');
+  const [type, setType] = useState(() => {
+    try { return new URLSearchParams(location.search).get('type') || 'order'; } catch { return 'order'; }
+  });
   const [list, setList] = useState([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [size] = useState(30);
   const [loading, setL] = useState(false);
-  const [opRole, setOpRole] = useState('');
+  const [opRole, setOpRole] = useState(() => {
+    try { return new URLSearchParams(location.search).get('operator_role') || ''; } catch { return ''; }
+  });
+  const [failType, setFailType] = useState(() => {
+    try { return new URLSearchParams(location.search).get('fail_type') || ''; } catch { return ''; }
+  });
   const [kw, setKw] = useState('');
 
-  useEffect(() => { setPage(1); }, [type, opRole, kw]);
-  useEffect(() => { load(); }, [type, page, opRole, kw]);
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const p = new URLSearchParams(location.search);
+      const nt = p.get('type') || 'order';
+      const no = p.get('operator_role') || '';
+      const nf = p.get('fail_type') || '';
+      if (nt !== type) setType(nt);
+      if (no !== opRole) setOpRole(no);
+      if (nf !== failType) setFailType(nf);
+      setPage(1);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  const syncUrl = (nextType, nextOpRole, nextFailType) => {
+    const p = new URLSearchParams();
+    if (nextType && nextType !== 'order') p.set('type', nextType);
+    if (nextOpRole) p.set('operator_role', nextOpRole);
+    if (nextFailType) p.set('fail_type', nextFailType);
+    const qs = p.toString();
+    const newUrl = '/audit' + (qs ? '?' + qs : '');
+    if (newUrl !== location.pathname + location.search) {
+      history.replaceState(history.state, '', newUrl);
+    }
+  };
+
+  useEffect(() => { setPage(1); load(); }, [type, opRole, failType, kw]);
+  useEffect(() => { load(); }, [page]);
 
   const load = async () => {
     setL(true);
     try {
       const params = { type, page, size };
       if (opRole) params.operator_role = opRole;
+      if (failType) params.fail_type = failType;
       if (kw) params.keyword = kw;
       const r = await api.getAllAudit(params);
       setList(r.data.list);
       setTotal(r.data.total);
+      syncUrl(type, opRole, failType);
     } catch (e) { showToast(e.message, 'error'); }
     finally { setL(false); }
   };
 
   const totalPages = Math.ceil(total / size);
-  const reset = () => { setKw(''); setOpRole(''); setPage(1); };
+  const reset = () => { setKw(''); setOpRole(''); setFailType(''); setType('order'); setPage(1); };
 
   return (
     <div class="content">
@@ -50,13 +87,19 @@ export default function AuditLog({ showToast }) {
           <div style={{fontSize:13,color:'#606266'}}>审计类型：</div>
           <button class={type==='order'?'primary':''} onClick={() => setType('order')}>巡检整改单审计</button>
           <button class={type==='batch'?'primary':''} onClick={() => setType('batch')}>批量审计</button>
-          <input placeholder={type === 'order' ? '搜索单号/标题/操作人/备注' : '搜索批次号/操作人/备注'}
+          <input placeholder={type === 'order' ? '搜索单号/标题/操作人/备注/状态' : '搜索批次号/操作人/备注/动作'}
                  value={kw} onInput={e => setKw(e.target.value)}
                  onKeyDown={e => e.key === 'Enter' && (setPage(1), load())} />
           <select value={opRole} onChange={e => { setOpRole(e.target.value); setPage(1); }}>
             <option value="">全部岗位</option>
             {ROLE_OPTIONS.map(o => <option key={o.k} value={o.k}>{o.v}</option>)}
           </select>
+          {type === 'batch' && (
+            <select value={failType} onChange={e => { setFailType(e.target.value); setPage(1); }}>
+              <option value="">全部失败类型</option>
+              {FAIL_TYPES.map(f => <option key={f} value={f}>{f}</option>)}
+            </select>
+          )}
           <button onClick={() => { setPage(1); load(); }}>搜索</button>
           <button onClick={reset}>重置</button>
           <div class="spacer" />
