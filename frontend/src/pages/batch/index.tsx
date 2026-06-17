@@ -49,8 +49,8 @@ import type {
 
 const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   appointment: '演练预约',
-  plan: '演练方案',
-  record: '演练记录',
+  plan: '方案审核',
+  record: '消防演练单登记',
 };
 
 const STATUS_COLORS: Record<Status, string> = {

@@ -41,13 +41,14 @@ import {
   Alert,
   AlertIcon,
   Tag,
+  Input,
 } from '@hope-ui/solid';
 import { drillAppointmentsApi } from '../../api/modules/drillAppointments';
 import { drillPlansApi } from '../../api/modules/drillPlans';
 import { drillRecordsApi } from '../../api/modules/drillRecords';
 import { useAuth } from '../../stores/auth';
 import { emit } from '../../utils/eventBus';
-import { formatDisplayDate } from '../../utils/dateUtils';
+import { formatDisplayDate, datetimeLocalToBackend, backendToDatetimeLocal } from '../../utils/dateUtils';
 import type {
   Status,
   BusinessType,
@@ -62,6 +63,9 @@ import type {
   AppointmentDetail,
   PlanDetail,
   RecordDetail,
+  UpdateAppointmentRequest,
+  UpdatePlanRequest,
+  UpdateRecordRequest,
 } from '../../types';
 
 const STATUS_COLORS: Record<Status, string> = {
@@ -82,8 +86,8 @@ const STATUS_LABELS: Record<Status, string> = {
 
 const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   appointment: '演练预约',
-  plan: '演练方案',
-  record: '演练记录',
+  plan: '方案审核',
+  record: '消防演练单登记',
 };
 
 const ANOMALY_CAUSE_COLORS: Record<AnomalyCauseType, string> = {
@@ -115,6 +119,17 @@ export default function DetailPage() {
   const [actionLoading, setActionLoading] = createSignal(false);
   const [subActionLoading, setSubActionLoading] = createSignal(false);
   const [actionMsg, setActionMsg] = createSignal<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [editModalOpen, setEditModalOpen] = createSignal(false);
+  const [editLoading, setEditLoading] = createSignal(false);
+  const [editError, setEditError] = createSignal('');
+  const [editTitle, setEditTitle] = createSignal('');
+  const [editDrillType, setEditDrillType] = createSignal('');
+  const [editLocation, setEditLocation] = createSignal('');
+  const [editScheduledAt, setEditScheduledAt] = createSignal('');
+  const [editDeadlineAt, setEditDeadlineAt] = createSignal('');
+  const [editPlanContent, setEditPlanContent] = createSignal('');
+  const [editRecordContent, setEditRecordContent] = createSignal('');
 
   const type = () => params.type as BusinessType;
 
@@ -386,6 +401,85 @@ export default function DetailPage() {
     setEvidenceModalOpen(true);
   }
 
+  function openEditModal() {
+    const d = detail();
+    if (!d) return;
+    const b = d.base;
+    setEditTitle(b.title || '');
+    setEditDeadlineAt(backendToDatetimeLocal(b.deadline_at));
+    setEditError('');
+    if (type() === 'appointment') {
+      const base = b as DrillAppointment;
+      setEditDrillType(base.drill_type || '');
+      setEditLocation(base.location || '');
+      setEditScheduledAt(backendToDatetimeLocal(base.scheduled_at));
+    } else if (type() === 'plan') {
+      const base = b as DrillPlan;
+      setEditPlanContent(base.plan_content || '');
+    } else {
+      const base = b as DrillRecord;
+      setEditRecordContent(base.record_content || '');
+    }
+    setEditModalOpen(true);
+  }
+
+  function canShowEditButton(): boolean {
+    if (!state.user || !getBase()) return false;
+    const b = getBase()!;
+    return state.user.role === '消防文员' && b.status === '待审核';
+  }
+
+  async function handleEdit() {
+    const user = getUser();
+    const d = detail();
+    if (!user || !d) return;
+    setEditLoading(true);
+    setEditError('');
+    try {
+      const version = d.base.version;
+      const deadline = datetimeLocalToBackend(editDeadlineAt());
+      if (type() === 'appointment') {
+        const scheduled = datetimeLocalToBackend(editScheduledAt());
+        const payload: UpdateAppointmentRequest = {
+          title: editTitle() || undefined,
+          drill_type: editDrillType() || undefined,
+          location: editLocation() || undefined,
+          scheduled_at: scheduled || undefined,
+          deadline_at: deadline || undefined,
+          version,
+          operator_id: user.id,
+        };
+        await drillAppointmentsApi.update(params.id, payload);
+      } else if (type() === 'plan') {
+        const payload: UpdatePlanRequest = {
+          title: editTitle() || undefined,
+          plan_content: editPlanContent() || undefined,
+          deadline_at: deadline || undefined,
+          version,
+          operator_id: user.id,
+        };
+        await drillPlansApi.update(params.id, payload);
+      } else {
+        const payload: UpdateRecordRequest = {
+          title: editTitle() || undefined,
+          record_content: editRecordContent() || undefined,
+          deadline_at: deadline || undefined,
+          version,
+          operator_id: user.id,
+        };
+        await drillRecordsApi.update(params.id, payload);
+      }
+      setEditModalOpen(false);
+      showMsg('success', '编辑保存成功');
+      emit({ type: 'drill:updated', businessType: type(), id: params.id });
+      loadDetail();
+    } catch (e: any) {
+      setEditError(e.message || '编辑失败');
+    } finally {
+      setEditLoading(false);
+    }
+  }
+
   const d = detail();
 
   return (
@@ -471,6 +565,11 @@ export default function DetailPage() {
                 <Heading size="sm">业务操作</Heading>
                 <Spacer />
                 <HStack spacing="2" wrap="wrap">
+                  {canShowEditButton() && (
+                    <Button size="sm" colorScheme="neutral" variant="outline" onClick={openEditModal}>
+                      ✏️ 编辑
+                    </Button>
+                  )}
                   {canShowEvidenceButton() && (
                     <Button size="sm" colorScheme="warning" onClick={openEvidenceModal}>
                       📝 补正证据
@@ -491,7 +590,7 @@ export default function DetailPage() {
                       🔄 标记已同步
                     </Button>
                   )}
-                  {!canShowEvidenceButton() && !canShowApproveButton() && !canShowRejectButton() && !canShowSyncButton() && (
+                  {!canShowEditButton() && !canShowEvidenceButton() && !canShowApproveButton() && !canShowRejectButton() && !canShowSyncButton() && (
                     <Text size="sm" color="neutral.500">当前身份/状态无可执行操作</Text>
                   )}
                 </HStack>
@@ -508,7 +607,7 @@ export default function DetailPage() {
               >
                 <TabList>
                   <Tab value="attachments">附件 ({d!.attachments.length})</Tab>
-                  <Tab value="logs">处理日志 ({d!.processing_logs.length})</Tab>
+                  <Tab value="logs">审计轨迹 ({d!.processing_logs.length})</Tab>
                   <Tab value="notes">审核备注 ({d!.audit_notes.length})</Tab>
                   <Tab value="anomaly">异常原因 ({d!.anomaly_causes.length})</Tab>
                 </TabList>
@@ -557,7 +656,7 @@ export default function DetailPage() {
                   <TabPanel value="logs">
                     <VStack spacing="2" align="stretch" pt="3">
                       <For each={d!.processing_logs} fallback={
-                        <Text textAlign="center" py="6" color="neutral.500">暂无日志</Text>
+                        <Text textAlign="center" py="6" color="neutral.500">暂无审计记录</Text>
                       }>
                         {(log: ProcessingLog) => (
                           <Box
@@ -783,6 +882,101 @@ export default function DetailPage() {
               disabled={!rejectReason().trim()}
             >
               确认拒绝
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+
+      <Modal opened={editModalOpen()} onClose={() => setEditModalOpen(false)} size="lg">
+        <ModalOverlay />
+        <ModalContent>
+          <ModalHeader>编辑{BUSINESS_TYPE_LABELS[type()]}</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <VStack spacing="$4" align="stretch">
+              <FormControl>
+                <FormLabel>标题</FormLabel>
+                <Input
+                  value={editTitle()}
+                  onInput={(e: Event) => setEditTitle((e.target as HTMLInputElement).value)}
+                />
+              </FormControl>
+
+              {type() === 'appointment' && (
+                <>
+                  <FormControl>
+                    <FormLabel>演练类型</FormLabel>
+                    <Input
+                      value={editDrillType()}
+                      onInput={(e: Event) => setEditDrillType((e.target as HTMLInputElement).value)}
+                    />
+                  </FormControl>
+                  <FormControl>
+                    <FormLabel>地点</FormLabel>
+                    <Input
+                      value={editLocation()}
+                      onInput={(e: Event) => setEditLocation((e.target as HTMLInputElement).value)}
+                    />
+                  </FormControl>
+                  <FormControl>
+                    <FormLabel>预约时间</FormLabel>
+                    <Input
+                      type="datetime-local"
+                      value={editScheduledAt()}
+                      onInput={(e: Event) => setEditScheduledAt((e.target as HTMLInputElement).value)}
+                    />
+                  </FormControl>
+                </>
+              )}
+
+              {type() === 'plan' && (
+                <FormControl>
+                  <FormLabel>方案内容</FormLabel>
+                  <Textarea
+                    rows={5}
+                    value={editPlanContent()}
+                    onInput={(e: Event) => setEditPlanContent((e.target as HTMLTextAreaElement).value)}
+                  />
+                </FormControl>
+              )}
+
+              {type() === 'record' && (
+                <FormControl>
+                  <FormLabel>记录内容</FormLabel>
+                  <Textarea
+                    rows={5}
+                    value={editRecordContent()}
+                    onInput={(e: Event) => setEditRecordContent((e.target as HTMLTextAreaElement).value)}
+                  />
+                </FormControl>
+              )}
+
+              <FormControl>
+                <FormLabel>截止日期</FormLabel>
+                <Input
+                  type="datetime-local"
+                  value={editDeadlineAt()}
+                  onInput={(e: Event) => setEditDeadlineAt((e.target as HTMLInputElement).value)}
+                />
+              </FormControl>
+
+              {editError() && (
+                <Alert status="danger">
+                  <AlertIcon />
+                  {editError()}
+                </Alert>
+              )}
+            </VStack>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="ghost" onClick={() => setEditModalOpen(false)}>取消</Button>
+            <Button
+              colorScheme="danger"
+              ml={3}
+              onClick={handleEdit}
+              loading={editLoading()}
+            >
+              保存修改
             </Button>
           </ModalFooter>
         </ModalContent>
