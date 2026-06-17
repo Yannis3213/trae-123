@@ -653,6 +653,69 @@ def batch_process():
                'success_count': len(successes), 'failure_count': len(failures)})
 
 
+@app.route('/api/treatment-cards/<int:card_id>/archive', methods=['GET'])
+@token_required
+def get_archive(card_id):
+    user = g.current_user
+    if not role_can('view', user['role']):
+        return fail('无权限查看归档包', code=403, http_status=403)
+    conn = get_conn()
+    row = conn.execute("""SELECT tc.*,
+        (SELECT COUNT(*) FROM attachments WHERE business_type='treatment_card' AND business_id=tc.id) as attachment_count
+        FROM treatment_cards tc WHERE tc.id = ?""", (card_id,)).fetchone()
+    if not row:
+        conn.close()
+        return fail('疗程卡记录不存在', http_status=404)
+    if row['sub_status'] != '已归档':
+        conn.close()
+        return fail('该记录尚未归档，无法查看归档包')
+    card = enrich_card(row_to_dict(row))
+    consumptions = rows_to_list(conn.execute(
+        """SELECT cc.*, u.real_name as operator_name
+           FROM card_consumptions cc LEFT JOIN users u ON cc.created_by = u.id
+           WHERE cc.card_id = ? ORDER BY cc.id""", (card_id,)).fetchall())
+    attachments = rows_to_list(conn.execute(
+        """SELECT a.*, u.real_name as operator_name
+           FROM attachments a LEFT JOIN users u ON a.created_by = u.id
+           WHERE a.business_type='treatment_card' AND a.business_id = ? ORDER BY a.id""",
+        (card_id,)).fetchall())
+    logs = rows_to_list(conn.execute(
+        "SELECT * FROM processing_logs WHERE business_type='treatment_card' AND business_id = ? ORDER BY id",
+        (card_id,)).fetchall())
+    notes = rows_to_list(conn.execute(
+        "SELECT * FROM audit_notes WHERE card_id = ? ORDER BY id", (card_id,)).fetchall())
+    causes = rows_to_list(conn.execute(
+        "SELECT * FROM anomaly_causes WHERE card_id = ? ORDER BY id", (card_id,)).fetchall())
+    conn.close()
+    interception_logs = [l for l in logs if '拦截' in l.get('action', '')]
+    interception_causes = [c for c in causes if c.get('cause_type') == '越权操作']
+    archive_summary = {
+        'card': card,
+        'consumptions': consumptions,
+        'attachments': attachments,
+        'logs': logs,
+        'audit_notes': notes,
+        'anomaly_causes': causes,
+        'interception': {
+            'total_attempts': len(interception_causes),
+            'log_entries': interception_logs,
+            'cause_entries': interception_causes,
+            'actions_blocked': list(set(l['action'] for l in interception_logs)),
+        },
+        'stats': {
+            'total_consumptions': len(consumptions),
+            'total_attachments': len(attachments),
+            'total_logs': len(logs),
+            'total_notes': len(notes),
+            'total_causes': len(causes),
+            'total_interceptions': len(interception_causes),
+        },
+        'viewed_by': {'id': user['id'], 'name': user['real_name'], 'role': user['role']},
+        'viewed_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+    }
+    return ok(archive_summary)
+
+
 @app.route('/api/treatment-cards/<int:card_id>/audit-note', methods=['POST'])
 @token_required
 def add_audit_note(card_id):

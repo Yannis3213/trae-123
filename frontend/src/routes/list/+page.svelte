@@ -169,6 +169,9 @@
                         {/if}
                         {#if c.archived}
                           <span class="tag sub-archived">已归档</span>
+                          {#if can($auth, 'archive')}
+                            <button class="btn sm secondary" on:click={() => goto('/archive/' + c.id)}>📦 归档包</button>
+                          {/if}
                         {/if}
                       </div>
                     </td>

@@ -191,6 +191,9 @@
       <div class="tab {tab === 'logs' ? 'active' : ''}" on:click={() => tab = 'logs'}>处理日志</div>
       <div class="tab {tab === 'notes' ? 'active' : ''}" on:click={() => tab = 'notes'}>审核备注</div>
       <div class="tab {tab === 'causes' ? 'active' : ''}" on:click={() => tab = 'causes'}>异常原因</div>
+      {#if card.archived}
+        <div class="tab {tab === 'archive' ? 'active' : ''}" on:click={() => tab = 'archive'} style="color:var(--info);">📦 归档包</div>
+      {/if}
     </div>
 
     {#if tab === 'info'}
@@ -333,6 +336,59 @@
         {/each}
       {:else}
         <div class="empty">暂无异常原因</div>
+      {/if}
+    {/if}
+
+    {#if tab === 'archive' && card.archived}
+      <div class="alert info" style="margin-bottom:16px;">
+        📦 归档包为只读视图，包含归档记录的完整追溯信息。所有变更操作已被拦截。
+        <a href="/archive/{card.id}" style="color:var(--brand);font-weight:600;margin-left:8px;">查看完整归档包 →</a>
+      </div>
+      <div class="detail-grid" style="margin-bottom:16px;">
+        <div class="item"><span class="k">卡号</span><span class="v">{card.card_no}</span></div>
+        <div class="item"><span class="k">客户</span><span class="v">{card.customer_name}</span></div>
+        <div class="item"><span class="k">状态</span><span class="v"><span class="tag {statusTag(card.status)}">{card.status}</span> / <span class="tag sub-archived">已归档</span></span></div>
+        <div class="item"><span class="k">次数</span><span class="v">已用 {card.used_times} / 总 {card.total_times} / 剩余 {card.remaining_times}</span></div>
+      </div>
+      <div style="display:flex;gap:12px;margin-bottom:16px;">
+        <div style="flex:1;background:#f0f9ff;padding:10px;border-radius:6px;text-align:center;">
+          <div style="font-size:20px;font-weight:700;color:var(--info);">{card.logs?.length || 0}</div>
+          <div style="font-size:11px;color:var(--gray);">处理记录</div>
+        </div>
+        <div style="flex:1;background:#f0f9ff;padding:10px;border-radius:6px;text-align:center;">
+          <div style="font-size:20px;font-weight:700;color:var(--info);">{card.attachments?.length || 0}</div>
+          <div style="font-size:11px;color:var(--gray);">附件</div>
+        </div>
+        <div style="flex:1;background:#f0f9ff;padding:10px;border-radius:6px;text-align:center;">
+          <div style="font-size:20px;font-weight:700;color:var(--info);">{card.audit_notes?.length || 0}</div>
+          <div style="font-size:11px;color:var(--gray);">审核备注</div>
+        </div>
+        <div style="flex:1;background:#fef2f2;padding:10px;border-radius:6px;text-align:center;">
+          <div style="font-size:20px;font-weight:700;color:var(--danger);">{card.anomaly_causes?.filter(a => a.cause_type === '越权操作').length || 0}</div>
+          <div style="font-size:11px;color:var(--gray);">越权拦截</div>
+        </div>
+      </div>
+      {#if card.anomaly_causes?.filter(a => a.cause_type === '越权操作').length}
+        <div style="margin-bottom:12px;">
+          <b style="color:var(--danger);">🚫 越权拦截追溯</b>
+          {#each card.anomaly_causes.filter(a => a.cause_type === '越权操作') as ac}
+            <div class="log-item" style="border-left-color:var(--danger);">
+              <div class="meta">{ac.created_at} · {ac.operator_name} · <span class="tag sub-conflict">越权操作</span></div>
+              <div>{ac.description}</div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if card.logs?.filter(l => l.action.includes('拦截')).length}
+        <div style="margin-bottom:12px;">
+          <b>拦截操作日志</b>
+          {#each card.logs.filter(l => l.action.includes('拦截')) as l}
+            <div class="log-item" style="border-left-color:var(--warn);">
+              <div class="meta">{l.created_at} · {l.operator_name} · <span class="action" style="color:var(--warn);">{l.action}</span></div>
+              {#if l.remark}<div class="remark">{l.remark}</div>{/if}
+            </div>
+          {/each}
+        </div>
       {/if}
     {/if}
   </div>

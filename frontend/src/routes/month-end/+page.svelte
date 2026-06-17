@@ -135,6 +135,7 @@
             <a href="/detail/{c.id}" style="color:var(--brand);">{c.card_no}</a>
             {#if c.remaining_alert}<span class="tag sub-overdue" style="margin-left:4px;">剩{c.remaining_times}次</span>{/if}
             {#if c.archived}<span class="tag sub-archived" style="margin-left:4px;">已归档</span>{/if}
+            {#if c.archived && can($auth, 'archive')}<a href="/archive/{c.id}" style="margin-left:4px;font-size:11px;color:var(--info);">📦归档包</a>{/if}
           </td>
           <td>{c.customer_name}</td>
           <td>{c.card_type}</td>

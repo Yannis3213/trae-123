@@ -27,10 +27,10 @@ function createAuth() {
 export const auth = createAuth();
 
 const ROLE_PERMISSIONS = {
-  '疗程卡登记员': ['create', 'update', 'evidence', 'consume', 'view', 'attachment_create', 'attachment_delete'],
-  '疗程卡审核主管': ['approve', 'reject', 'view', 'note', 'anomaly', 'attachment_create', 'attachment_delete'],
-  '美容连锁门店复核负责人': ['review', 'view', 'note'],
-  '门店店长': ['review', 'view', 'note']
+  '疗程卡登记员': ['create', 'update', 'evidence', 'consume', 'view', 'attachment_create', 'attachment_delete', 'archive'],
+  '疗程卡审核主管': ['approve', 'reject', 'view', 'note', 'anomaly', 'attachment_create', 'attachment_delete', 'archive'],
+  '美容连锁门店复核负责人': ['review', 'view', 'note', 'archive'],
+  '门店店长': ['review', 'view', 'note', 'archive']
 };
 
 export function can(user, action) {
