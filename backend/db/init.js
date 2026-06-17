@@ -93,20 +93,64 @@ function initDatabase() {
 }
 
 function runMigrations() {
-  const migrations = [
-    { table: 'ledger', column: 'duplicate_reason', type: 'TEXT' },
-    { table: 'ledger', column: 'operator', type: 'VARCHAR(100)' },
-    { table: 'ledger', column: 'operator_role', type: 'VARCHAR(50)' },
+  const ledgerMigrations = [
+    { table: 'ledger', column: 'duplicate_reason', type: 'TEXT', default: "''" },
+    { table: 'ledger', column: 'operator', type: 'VARCHAR(100)', default: "''" },
+    { table: 'ledger', column: 'operator_role', type: 'VARCHAR(50)', default: "''" },
   ];
 
-  for (const m of migrations) {
+  for (const m of ledgerMigrations) {
     const colExists = db.prepare(
       "SELECT COUNT(*) as cnt FROM pragma_table_info(?) WHERE name = ?"
     ).get(m.table, m.column);
     if (colExists.cnt === 0) {
-      db.exec(`ALTER TABLE ${m.table} ADD COLUMN ${m.column} ${m.type}`);
+      db.exec(`ALTER TABLE ${m.table} ADD COLUMN ${m.column} ${m.type} DEFAULT ${m.default}`);
       console.log(`Migration: added ${m.column} to ${m.table}`);
     }
+  }
+
+  const auditCols = db.prepare("PRAGMA table_info(audit_logs)").all();
+  const complaintIdCol = auditCols.find(c => c.name === 'complaint_id');
+  if (complaintIdCol && complaintIdCol.notnull === 1) {
+    const foreignKeyInfo = db.prepare("PRAGMA foreign_key_list(audit_logs)").all();
+    const fkDefs = foreignKeyInfo.map(fk =>
+      `FOREIGN KEY (${fk.from}) REFERENCES ${fk.table}(${fk.to})`
+    ).join(', ');
+    const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='audit_logs'").get();
+    if (tableExists) {
+      try {
+        db.exec(`
+          PRAGMA foreign_keys = OFF;
+          CREATE TABLE IF NOT EXISTS audit_logs_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            complaint_id INTEGER,
+            operator VARCHAR(100) NOT NULL,
+            operator_role VARCHAR(50) NOT NULL,
+            action VARCHAR(50) NOT NULL,
+            old_status VARCHAR(30),
+            new_status VARCHAR(30),
+            remark TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            ${fkDefs ? ', ' + fkDefs : ''}
+          );
+          INSERT INTO audit_logs_new SELECT * FROM audit_logs;
+          DROP TABLE audit_logs;
+          ALTER TABLE audit_logs_new RENAME TO audit_logs;
+          CREATE INDEX IF NOT EXISTS idx_audit_complaint ON audit_logs(complaint_id);
+          PRAGMA foreign_keys = ON;
+        `);
+        console.log('Migration: rebuilt audit_logs (complaint_id nullable)');
+      } catch (e) {
+        console.error('Migration: audit_logs rebuild failed', e.message);
+      }
+    }
+  }
+
+  const indexExists = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_audit_complaint'"
+  ).get();
+  if (!indexExists) {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_audit_complaint ON audit_logs(complaint_id)');
   }
 }
 
@@ -405,6 +449,10 @@ function seedAuditLogs() {
     { complaint_id: 2, operator: '李主管', operator_role: 'supervisor', action: '退回补正', old_status: 'under_review', new_status: 'pending_correction', remark: 'D2-D6 内容不完整，请补充' },
     { complaint_id: 3, operator: '张登记', operator_role: 'registrar', action: '创建客诉', old_status: null, new_status: 'pending_correction', remark: '客诉整改单创建，逾期场景' },
     { complaint_id: 8, operator: '张登记', operator_role: 'registrar', action: '创建客诉', old_status: null, new_status: 'pending_correction', remark: '生产经理待处理' },
+    { complaint_id: 9, operator: '张登记', operator_role: 'registrar', action: '创建客诉', old_status: null, new_status: 'pending_correction', remark: '内部自检发现' },
+    { complaint_id: 1, operator: '张登记', operator_role: 'registrar', action: '批量导入创建', old_status: null, new_status: 'pending_correction', remark: '批量导入客诉KS-2026-001，来源客户投诉，差异：原文无产品批次，已补充B20260601' },
+    { complaint_id: 2, operator: '张登记', operator_role: 'registrar', action: '批量导入创建', old_status: null, new_status: 'pending_correction', remark: '批量导入客诉KS-2026-002，来源客户投诉，差异：原文描述不一致，已按实际调整' },
+    { complaint_id: null, operator: '张登记', operator_role: 'registrar', action: '批量导入', old_status: null, new_status: null, remark: '成功8条，失败1条，重复拦截2条' },
   ];
 
   const stmt = db.prepare('INSERT INTO audit_logs (complaint_id, operator, operator_role, action, old_status, new_status, remark) VALUES (?, ?, ?, ?, ?, ?, ?)');

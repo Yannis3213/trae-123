@@ -402,16 +402,18 @@ export default function ImportResult() {
                         {item.row || item.line_no || index + 1}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm font-medium text-gray-800">
-                        {item.complaintNo || '-'}
+                        {item.complaintNo || <span className="text-gray-300">-</span>}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
-                        {item.productModel || '-'}
+                        {item.productModel || <span className="text-gray-300">-</span>}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
-                        <span className="font-mono">{item.batchNo || '-'}</span>
+                        <span className="font-mono">
+                          {item.batchNo || <span className="text-gray-300">-</span>}
+                        </span>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
-                        {item.sourceType || '-'}
+                        {item.sourceType || <span className="text-gray-300">-</span>}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
                         {getStatusBadge(item.status)}
@@ -426,15 +428,15 @@ export default function ImportResult() {
                       <td className="px-3 py-3 text-sm max-w-xs">
                         {item.status === 'duplicate' ? (
                           <span className="text-yellow-700 font-medium">
-                            {item.duplicateReason || item.message || '重复数据'}
+                            {item.duplicateReason || item.message || '客诉编号重复，已拦截'}
                           </span>
                         ) : item.status === 'failed' ? (
                           <span className="text-red-600 font-medium">
-                            {item.duplicateReason || item.message || '导入失败'}
+                            {item.duplicateReason || item.message || '导入失败，请检查必填字段'}
                           </span>
                         ) : (
                           <span className="text-green-600">
-                            {item.message || '成功'}
+                            {item.message || '导入成功'}
                           </span>
                         )}
                       </td>

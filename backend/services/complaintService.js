@@ -364,6 +364,11 @@ function batchImport(records, user) {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const auditStmt = db.prepare(`
+    INSERT INTO audit_logs (complaint_id, operator, operator_role, action, old_status, new_status, remark)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
   const ledgerStmt = db.prepare(`
     INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason, operator, operator_role)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -419,7 +424,7 @@ function batchImport(records, user) {
         const dueDate = new Date();
         dueDate.setDate(dueDate.getDate() + 7);
 
-        insertStmt.run(
+        const info = insertStmt.run(
           complaintNo,
           productModel,
           record.complaintType,
@@ -439,6 +444,20 @@ function batchImport(records, user) {
         );
 
         ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, '', user.name, user.roleName || user.role);
+
+        try {
+          auditStmt.run(
+            info.lastInsertRowid,
+            user.name,
+            user.roleName || user.role,
+            '批量导入创建',
+            null,
+            'pending_correction',
+            `批量导入客诉${complaintNo}，来源${sourceType}${difference ? '，差异：' + difference : ''}`
+          );
+        } catch (_auditErr) {
+          /* 单据内审计写入失败不影响主流程 */
+        }
 
         existingNos.add(complaintNo);
         result.success++;
@@ -478,7 +497,11 @@ function batchImport(records, user) {
   }
 
   const summary = `成功${result.success}条，失败${result.failed}条，重复拦截${result.duplicates}条`;
-  addAuditLog(null, user.name, user.roleName || user.role, '批量导入', null, null, summary);
+  try {
+    addAuditLog(null, user.name, user.roleName || user.role, '批量导入', null, null, summary);
+  } catch (_err) {
+    /* 汇总审计写入失败不影响结果返回 */
+  }
 
   return result;
 }

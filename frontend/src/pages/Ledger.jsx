@@ -351,19 +351,33 @@ export default function Ledger() {
                                     <div className="bg-blue-50 rounded-lg p-4 border border-blue-200 text-sm text-blue-800">
                                       {item.operator
                                         ? `${item.operator}（${ROLE_NAME_MAP[item.operatorRole] || item.operatorRole || '-'}）`
-                                        : '未记录'
+                                        : <span className="text-blue-400">未记录</span>
                                       }
                                     </div>
                                   </div>
                                   {(isDuplicate || item.duplicateReason) && (
                                     <div>
-                                      <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
-                                        <AlertTriangle size={14} className="text-yellow-500" />
-                                        重复拦截信息
-                                      </h4>
-                                      <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200 text-sm text-yellow-800">
-                                        {displayValue(item.duplicateReason, '该记录因客诉编号重复已被拦截')}
-                                      </div>
+                                      {isDuplicate ? (
+                                        <>
+                                          <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
+                                            <AlertTriangle size={14} className="text-yellow-500" />
+                                            重复拦截信息
+                                          </h4>
+                                          <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200 text-sm text-yellow-800 font-medium">
+                                            {displayValue(item.duplicateReason, '该记录因客诉编号重复已被拦截')}
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
+                                            <XCircle size={14} className="text-red-500" />
+                                            失败原因
+                                          </h4>
+                                          <div className="bg-red-50 rounded-lg p-4 border border-red-200 text-sm text-red-700 font-medium">
+                                            {displayValue(item.duplicateReason, '导入失败，请检查必填字段')}
+                                          </div>
+                                        </>
+                                      )}
                                     </div>
                                   )}
                                 </div>
