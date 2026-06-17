@@ -53,7 +53,7 @@ function initDatabase() {
 
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      complaint_id INTEGER NOT NULL,
+      complaint_id INTEGER,
       operator VARCHAR(100) NOT NULL,
       operator_role VARCHAR(50) NOT NULL,
       action VARCHAR(50) NOT NULL,
@@ -72,6 +72,8 @@ function initDatabase() {
       difference TEXT,
       duplicate_blocked BOOLEAN DEFAULT 0,
       duplicate_reason TEXT,
+      operator VARCHAR(100),
+      operator_role VARCHAR(50),
       import_time DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -80,11 +82,31 @@ function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_audit_complaint ON audit_logs(complaint_id);
   `);
 
+  runMigrations();
+
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
   if (userCount === 0) {
     seedUsers();
     seedComplaints();
     seedLedger();
+  }
+}
+
+function runMigrations() {
+  const migrations = [
+    { table: 'ledger', column: 'duplicate_reason', type: 'TEXT' },
+    { table: 'ledger', column: 'operator', type: 'VARCHAR(100)' },
+    { table: 'ledger', column: 'operator_role', type: 'VARCHAR(50)' },
+  ];
+
+  for (const m of migrations) {
+    const colExists = db.prepare(
+      "SELECT COUNT(*) as cnt FROM pragma_table_info(?) WHERE name = ?"
+    ).get(m.table, m.column);
+    if (colExists.cnt === 0) {
+      db.exec(`ALTER TABLE ${m.table} ADD COLUMN ${m.column} ${m.type}`);
+      console.log(`Migration: added ${m.column} to ${m.table}`);
+    }
   }
 }
 
@@ -397,17 +419,23 @@ function seedAuditLogs() {
 
 function seedLedger() {
   const ledger = [
-    { batch_no: 'B20260601', source_type: '客户投诉', original_text: '华为反馈STM32F103芯片焊接不良', difference: '原文无产品批次，已补充B20260601', duplicate_blocked: 0, duplicate_reason: '' },
-    { batch_no: 'B20260602', source_type: '客户投诉', original_text: '小米反馈电阻阻值偏差', difference: '原文描述不一致，已按实际调整', duplicate_blocked: 0, duplicate_reason: '' },
-    { batch_no: 'B20260607', source_type: '客户投诉', original_text: '联想反馈74HC00功能失效', difference: '', duplicate_blocked: 0, duplicate_reason: '' },
-    { batch_no: 'B20260601', source_type: '重复导入', original_text: '华为反馈STM32F103芯片焊接不良', difference: '与B20260601客诉编号重复', duplicate_blocked: 1, duplicate_reason: '客诉编号KS-2026-001已存在，与历史记录重复' },
-    { batch_no: 'B20260608', source_type: '客户投诉', original_text: '戴尔反馈保险丝熔断电流不符', difference: '', duplicate_blocked: 0, duplicate_reason: '' },
+    { batch_no: 'B20260601', source_type: '客户投诉', original_text: '华为反馈STM32F103芯片焊接不良', difference: '原文无产品批次，已补充B20260601', duplicate_blocked: 0, duplicate_reason: '', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260602', source_type: '客户投诉', original_text: '小米反馈电阻阻值偏差', difference: '原文描述不一致，已按实际调整', duplicate_blocked: 0, duplicate_reason: '', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260607', source_type: '客户投诉', original_text: '联想反馈74HC00功能失效', difference: '', duplicate_blocked: 0, duplicate_reason: '', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260601', source_type: '重复导入', original_text: '华为反馈STM32F103芯片焊接不良', difference: '与B20260601客诉编号重复', duplicate_blocked: 1, duplicate_reason: '客诉编号KS-2026-001已存在，与历史记录重复', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260608', source_type: '客户投诉', original_text: '戴尔反馈保险丝熔断电流不符', difference: '', duplicate_blocked: 0, duplicate_reason: '', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260611', source_type: '客户投诉', original_text: '中兴反馈BGA封装虚焊', difference: '原文型号为BGA-780，已更正为BGA-780-0.5', duplicate_blocked: 0, duplicate_reason: '', operator: '赵物料', operator_role: 'material' },
+    { batch_no: 'B20260612', source_type: '批量导入', original_text: '批量导入3条客诉数据', difference: '', duplicate_blocked: 0, duplicate_reason: '', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260613', source_type: '内部自检', original_text: '品保部自检发现IC-LDO-3.3V输出偏移', difference: '自检结果与客户反馈口径不一致，已按自检记录补全', duplicate_blocked: 0, duplicate_reason: '', operator: '陈品质', operator_role: 'quality' },
+    { batch_no: 'B20260614', source_type: '批量导入', original_text: '批量导入缺少必填字段', difference: '缺少productModel和complaintType', duplicate_blocked: 0, duplicate_reason: '产品型号和客诉类型不能为空', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260615', source_type: '重复导入', original_text: '重复提交KS-2026-007客诉', difference: '客诉编号与已完成单据重复', duplicate_blocked: 1, duplicate_reason: '客诉编号KS-2026-007已存在，与历史记录重复', operator: '张登记', operator_role: 'registrar' },
+    { batch_no: 'B20260616', source_type: '批量导入', original_text: '批量导入5条客诉数据', difference: '', duplicate_blocked: 0, duplicate_reason: '', operator: '张登记', operator_role: 'registrar' },
   ];
 
-  const stmt = db.prepare('INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason) VALUES (?, ?, ?, ?, ?, ?)');
+  const stmt = db.prepare('INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason, operator, operator_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const tx = db.transaction((ledger) => {
     for (const l of ledger) {
-      stmt.run(l.batch_no, l.source_type, l.original_text, l.difference, l.duplicate_blocked, l.duplicate_reason);
+      stmt.run(l.batch_no, l.source_type, l.original_text, l.difference, l.duplicate_blocked, l.duplicate_reason, l.operator, l.operator_role);
     }
   });
   tx(ledger);

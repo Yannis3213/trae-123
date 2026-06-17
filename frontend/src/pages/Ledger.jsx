@@ -2,7 +2,7 @@ import { useState, useEffect, useTransition } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, BookOpen, Hash, Tag, FileText, AlertTriangle,
-  Clock, CheckCircle, XCircle, Filter, RefreshCw, ChevronDown, ChevronUp
+  Clock, CheckCircle, XCircle, Filter, RefreshCw, ChevronDown, ChevronUp, User
 } from 'lucide-react';
 import { ledgerAPI } from '../services/api';
 
@@ -60,6 +60,20 @@ export default function Ledger() {
     };
   }, []);
 
+  const ROLE_NAME_MAP = {
+    registrar: '客诉整改登记员',
+    supervisor: '客诉整改审核主管',
+    manager: '电子元器件工厂复核负责人',
+    material: '物料员',
+    quality: '品质工程师',
+    production: '生产经理',
+  };
+
+  const displayValue = (val, fallback = '-') => {
+    if (val === null || val === undefined || val === '') return fallback;
+    return val;
+  };
+
   const formatDateTime = (dateStr) => {
     if (!dateStr) return '-';
     const date = new Date(dateStr);
@@ -74,10 +88,6 @@ export default function Ledger() {
       newExpanded.add(id);
     }
     setExpandedRows(newExpanded);
-  };
-
-  const getSourceTypeLabel = (type) => {
-    return type || '-';
   };
 
   const getSourceTypeColor = (type) => {
@@ -221,6 +231,9 @@ export default function Ledger() {
                       重复拦截
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      操作人
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       导入时间
                     </th>
                   </tr>
@@ -228,19 +241,20 @@ export default function Ledger() {
                 <tbody className="bg-white divide-y divide-gray-200">
                   {filteredData.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
+                      <td colSpan={8} className="px-6 py-12 text-center text-gray-500">
                         暂无数据
                       </td>
                     </tr>
                   ) : (
                     filteredData.map((item) => {
                       const isExpanded = expandedRows.has(item.id);
+                      const isDuplicate = item.duplicateBlocked || item.is_duplicate || item.duplicate_blocked;
                       return (
                         <>
                           <tr
                             key={item.id}
                             className={`hover:bg-gray-50 transition-colors cursor-pointer ${
-                              item.duplicateBlocked || item.is_duplicate ? 'bg-yellow-50' : ''
+                              isDuplicate ? 'bg-yellow-50' : ''
                             }`}
                             onClick={() => toggleRow(item.id)}
                           >
@@ -255,30 +269,30 @@ export default function Ledger() {
                               <div className="flex items-center gap-2">
                                 <Hash size={14} className="text-primary-600" />
                                 <span className="font-medium text-primary-600">
-                                  {item.batchNo || item.batch_no || item.id}
+                                  {displayValue(item.batchNo, item.id)}
                                 </span>
                               </div>
                             </td>
                             <td className="px-4 py-4 whitespace-nowrap">
-                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getSourceTypeColor(item.sourceType || item.source_type)}`}>
+                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getSourceTypeColor(item.sourceType)}`}>
                                 <Tag size={10} className="mr-1" />
-                                {getSourceTypeLabel(item.sourceType || item.source_type)}
+                                {displayValue(item.sourceType)}
                               </span>
                             </td>
                             <td className="px-4 py-4 text-sm text-gray-700 max-w-xs">
-                              <div className="truncate" title={item.originalText || item.original_text}>
-                                {item.originalText || item.original_text || '-'}
+                              <div className="truncate" title={displayValue(item.originalText, '')}>
+                                {displayValue(item.originalText)}
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 max-w-xs">
                               {item.difference ? (
-                                <span className="text-orange-600 font-medium">存在差异</span>
+                                <span className="text-orange-600 font-medium">{item.difference}</span>
                               ) : (
-                                <span className="text-gray-400">-</span>
+                                <span className="text-gray-300">-</span>
                               )}
                             </td>
                             <td className="px-4 py-4 whitespace-nowrap">
-                              {item.duplicateBlocked || item.is_duplicate || item.duplicate_blocked ? (
+                              {isDuplicate ? (
                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
                                   <AlertTriangle size={10} className="mr-1" />
                                   已拦截
@@ -290,16 +304,22 @@ export default function Ledger() {
                                 </span>
                               )}
                             </td>
+                            <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-600">
+                              <div className="flex items-center gap-1">
+                                <User size={12} className="text-gray-400" />
+                                {displayValue(item.operator)}
+                              </div>
+                            </td>
                             <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                               <div className="flex items-center gap-1">
                                 <Clock size={14} className="text-gray-400" />
-                                {formatDateTime(item.importTime || item.createdAt || item.created_at)}
+                                {formatDateTime(item.importTime)}
                               </div>
                             </td>
                           </tr>
                           {isExpanded && (
                             <tr className="bg-gray-50">
-                              <td colSpan={7} className="px-4 py-4">
+                              <td colSpan={8} className="px-4 py-4">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                   <div>
                                     <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
@@ -307,7 +327,7 @@ export default function Ledger() {
                                       原文内容
                                     </h4>
                                     <div className="bg-white rounded-lg p-4 border border-gray-200 text-sm text-gray-600 whitespace-pre-wrap">
-                                      {item.originalText || item.original_text || '无'}
+                                      {displayValue(item.originalText, '无')}
                                     </div>
                                   </div>
                                   <div>
@@ -318,30 +338,31 @@ export default function Ledger() {
                                     <div className={`rounded-lg p-4 border text-sm whitespace-pre-wrap ${
                                       item.difference
                                         ? 'bg-orange-50 border-orange-200 text-orange-800'
-                                        : 'bg-white border-gray-200 text-gray-400'
+                                        : 'bg-white border-gray-200 text-gray-300'
                                     }`}>
                                       {item.difference || '无差异'}
                                     </div>
                                   </div>
-                                  {item.duplicate_info && (
-                                    <div className="md:col-span-2">
-                                      <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
-                                        <AlertTriangle size={14} className="text-yellow-500" />
-                                        重复拦截信息
-                                      </h4>
-                                      <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200 text-sm text-yellow-800">
-                                        {item.duplicate_info}
-                                      </div>
+                                  <div>
+                                    <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
+                                      <User size={14} className="text-blue-500" />
+                                      操作人身份
+                                    </h4>
+                                    <div className="bg-blue-50 rounded-lg p-4 border border-blue-200 text-sm text-blue-800">
+                                      {item.operator
+                                        ? `${item.operator}（${ROLE_NAME_MAP[item.operatorRole] || item.operatorRole || '-'}）`
+                                        : '未记录'
+                                      }
                                     </div>
-                                  )}
-                                  {(item.duplicateBlocked || item.is_duplicate || item.duplicate_blocked) && !item.duplicate_info && (
-                                    <div className="md:col-span-2">
+                                  </div>
+                                  {(isDuplicate || item.duplicateReason) && (
+                                    <div>
                                       <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
                                         <AlertTriangle size={14} className="text-yellow-500" />
                                         重复拦截信息
                                       </h4>
                                       <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200 text-sm text-yellow-800">
-                                        {item.duplicateReason || '该记录因客诉编号重复已被拦截'}
+                                        {displayValue(item.duplicateReason, '该记录因客诉编号重复已被拦截')}
                                       </div>
                                     </div>
                                   )}

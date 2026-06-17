@@ -365,8 +365,8 @@ function batchImport(records, user) {
   `);
 
   const ledgerStmt = db.prepare(`
-    INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason, operator, operator_role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const tx = db.transaction(() => {
@@ -393,7 +393,7 @@ function batchImport(records, user) {
           status: 'duplicate',
           message: duplicateReason,
         });
-        ledgerStmt.run(batchNo, sourceType, originalText, difference, 1, duplicateReason);
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 1, duplicateReason, user.name, user.roleName || user.role);
         return;
       }
 
@@ -411,7 +411,7 @@ function batchImport(records, user) {
           status: 'failed',
           message: failedReason,
         });
-        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, failedReason);
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, failedReason, user.name, user.roleName || user.role);
         return;
       }
 
@@ -438,7 +438,7 @@ function batchImport(records, user) {
           0
         );
 
-        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, '');
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, '', user.name, user.roleName || user.role);
 
         existingNos.add(complaintNo);
         result.success++;
@@ -466,7 +466,7 @@ function batchImport(records, user) {
           status: 'failed',
           message: err.message,
         });
-        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, err.message);
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, err.message, user.name, user.roleName || user.role);
       }
     });
   });
@@ -476,6 +476,9 @@ function batchImport(records, user) {
   } catch (err) {
     throw new Error('批量导入事务失败：' + err.message);
   }
+
+  const summary = `成功${result.success}条，失败${result.failed}条，重复拦截${result.duplicates}条`;
+  addAuditLog(null, user.name, user.roleName || user.role, '批量导入', null, null, summary);
 
   return result;
 }
@@ -489,7 +492,9 @@ function getLedger() {
     originalText: row.original_text,
     difference: row.difference,
     duplicateBlocked: row.duplicate_blocked === 1,
-    duplicateReason: row.duplicate_reason,
+    duplicateReason: row.duplicate_reason || '',
+    operator: row.operator || '',
+    operatorRole: row.operator_role || '',
     importTime: row.import_time,
   }));
 }

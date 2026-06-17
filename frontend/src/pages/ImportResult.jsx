@@ -402,16 +402,16 @@ export default function ImportResult() {
                         {item.row || item.line_no || index + 1}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm font-medium text-gray-800">
-                        {item.complaintNo || item.complaint_no || '-'}
+                        {item.complaintNo || '-'}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
-                        {item.productModel || item.product_model || '-'}
+                        {item.productModel || '-'}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
-                        <span className="font-mono">{item.batchNo || item.batch_no || '-'}</span>
+                        <span className="font-mono">{item.batchNo || '-'}</span>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
-                        {item.sourceType || item.source_type || '-'}
+                        {item.sourceType || '-'}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
                         {getStatusBadge(item.status)}
@@ -420,7 +420,7 @@ export default function ImportResult() {
                         {item.difference ? (
                           <span className="text-orange-600">{item.difference}</span>
                         ) : (
-                          <span className="text-gray-400">-</span>
+                          <span className="text-gray-300">-</span>
                         )}
                       </td>
                       <td className="px-3 py-3 text-sm max-w-xs">
@@ -430,7 +430,7 @@ export default function ImportResult() {
                           </span>
                         ) : item.status === 'failed' ? (
                           <span className="text-red-600 font-medium">
-                            {item.message || '导入失败'}
+                            {item.duplicateReason || item.message || '导入失败'}
                           </span>
                         ) : (
                           <span className="text-green-600">
