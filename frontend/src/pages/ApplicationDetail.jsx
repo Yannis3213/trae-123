@@ -532,54 +532,61 @@ export default function ApplicationDetail({ id, user, onBack }) {
         </Show>
 
         <Show when={activeTab() === 'files'}>
-          <div style="margin-bottom: 16px; padding: 12px; background: #f9fafb; border-radius: 8px;">
-            <div style="font-weight: 600; margin-bottom: 10px; color: #374151;">📎 添加附件证据</div>
-            <div style="display: grid; grid-template-columns: 1fr 140px 1fr; gap: 10px; margin-bottom: 10px;">
-              <input
-                type="text"
-                placeholder="文件名（模拟上传），如：借阅介绍信.pdf"
-                value={uploadFileName()}
-                onInput={(e) => setUploadFileName(e.target.value)}
-              />
-              <select
-                value={uploadFileType()}
-                onChange={(e) => setUploadFileType(e.target.value)}
-              >
-                <option value="">文件格式</option>
-                <option value="application/pdf">PDF</option>
-                <option value="image/jpeg">图片</option>
-                <option value="application/msword">Word</option>
-                <option value="application/vnd.ms-excel">Excel</option>
-              </select>
-              <select
-                value={uploadEvidenceType()}
-                onChange={(e) => setUploadEvidenceType(e.target.value)}
-              >
-                <option value="document">申请文档</option>
-                <option value="evidence">流转证据</option>
-                <option value="exception">异常凭证</option>
-                <option value="archive">归档材料</option>
-              </select>
-            </div>
-            <div style="display: flex; gap: 10px; align-items: flex-end;">
-              <input
-                type="text"
-                placeholder="附件说明（可选），如：对方馆签字回传"
-                value={uploadDescription()}
-                onInput={(e) => setUploadDescription(e.target.value)}
-                style="flex: 1;"
-              />
-              <button class="btn btn-primary btn-sm" onClick={simUpload}>➕ 模拟添加</button>
-              <div style="position: relative;">
+          <Show when={!isReadOnly()}>
+            <div style="margin-bottom: 16px; padding: 12px; background: #f9fafb; border-radius: 8px;">
+              <div style="font-weight: 600; margin-bottom: 10px; color: #374151;">📎 添加附件证据</div>
+              <div style="display: grid; grid-template-columns: 1fr 140px 1fr; gap: 10px; margin-bottom: 10px;">
                 <input
-                  type="file"
-                  style="position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer;"
-                  onChange={handleFileUpload}
+                  type="text"
+                  placeholder="文件名（模拟上传），如：借阅介绍信.pdf"
+                  value={uploadFileName()}
+                  onInput={(e) => setUploadFileName(e.target.value)}
                 />
-                <button class="btn btn-secondary btn-sm">📎 真实上传</button>
+                <select
+                  value={uploadFileType()}
+                  onChange={(e) => setUploadFileType(e.target.value)}
+                >
+                  <option value="">文件格式</option>
+                  <option value="application/pdf">PDF</option>
+                  <option value="image/jpeg">图片</option>
+                  <option value="application/msword">Word</option>
+                  <option value="application/vnd.ms-excel">Excel</option>
+                </select>
+                <select
+                  value={uploadEvidenceType()}
+                  onChange={(e) => setUploadEvidenceType(e.target.value)}
+                >
+                  <option value="document">申请文档</option>
+                  <option value="evidence">流转证据</option>
+                  <option value="exception">异常凭证</option>
+                  <option value="archive">归档材料</option>
+                </select>
+              </div>
+              <div style="display: flex; gap: 10px; align-items: flex-end;">
+                <input
+                  type="text"
+                  placeholder="附件说明（可选），如：对方馆签字回传"
+                  value={uploadDescription()}
+                  onInput={(e) => setUploadDescription(e.target.value)}
+                  style="flex: 1;"
+                />
+                <button class="btn btn-primary btn-sm" onClick={simUpload}>➕ 模拟添加</button>
+                <div style="position: relative;">
+                  <input
+                    type="file"
+                    style="position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer;"
+                    onChange={handleFileUpload}
+                  />
+                  <button class="btn btn-secondary btn-sm">📎 真实上传</button>
+                </div>
               </div>
             </div>
-          </div>
+          </Show>
+          <Show when={isReadOnly()}>
+            <div style="margin-bottom: 16px; padding: 12px; background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 12px; color: #6b7280;">
+              🔒 已{app()?.flow_phase === 'archived' || app()?.is_archived ? '归档' : '复核'}，仅可查看已有附件，如需补充请追加审计备注说明
+            </div>
+          </Show>
 
           <div class="attachment-list">
             {attachments().length === 0 ? (

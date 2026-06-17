@@ -69,7 +69,7 @@ export default function ReviewPage({ user, onViewDetail }) {
   ]
 
   const isAppReadOnly = (app) =>
-    app.is_archived || app.flow_phase === 'archived'
+    app.is_archived || app.flow_phase === 'archived' || app.flow_phase === 'reviewed'
 
   const phaseLabelOf = (app) => {
     switch (app.flow_phase) {
@@ -224,7 +224,9 @@ export default function ReviewPage({ user, onViewDetail }) {
                           {app.status === 'received' && app.flow_phase === 'submitted' ? '查看/复核' : '查看详情'}
                         </button>
                         {isAppReadOnly(app) && (
-                          <span style="font-size: 11px; color: #9ca3af; margin-left: 6px; padding: 2px 6px; background: #f3f4f6; border-radius: 4px;">🔒 已归档</span>
+                          <span style="font-size: 11px; color: #9ca3af; margin-left: 6px; padding: 2px 6px; background: #f3f4f6; border-radius: 4px;">
+                            🔒 {app.flow_phase === 'archived' || app.is_archived ? '已归档' : '已复核'}
+                          </span>
                         )}
                       </td>
                     </tr>

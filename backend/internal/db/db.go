@@ -280,6 +280,27 @@ func SeedDemoData() error {
 			"", "", "已复核，流程完整，资料齐全",
 			"2026-05-30", false, false,
 		},
+		{
+			"IL-2026-0009", "吉林大学-历史档案申请（状态冲突）",
+			"吉林大学图书馆", "东北师范大学图书馆",
+			"清代东北边疆档案汇编", "中国第一历史档案馆",
+			"978-7-101-09876-5",
+			models.StatusPendingReceive, models.PhaseReviewed, false,
+			"registrar2",
+			"", "", "系统异常：待签收但标记为已复核，为月底遗留冲突样例，状态不可回退",
+			"2026-05-20", true, false,
+		},
+		{
+			"IL-2026-0010", "西安交通大学-外文图书申请（状态冲突）",
+			"西安交通大学图书馆", "西北工业大学图书馆",
+			"Introduction to Linear Algebra", "Gilbert Strang",
+			"978-0-9802327-7-6",
+			models.StatusException, models.PhaseArchived, true,
+			"registrar1",
+			"对方馆反馈图书遗失，已完成赔偿处理",
+			"", "系统冲突样例：异常状态但已归档，按赔偿流程办结，状态不可回退",
+			"2026-04-10", true, false,
+		},
 	}
 
 	now := time.Now()
@@ -389,6 +410,17 @@ func seedProcessRecords(appIDs map[string]int64, userIDs map[string]int64) {
 		{"IL-2026-0008", "supervisor1", "receive", "pending_receive", "received", "submitted", "submitted", "资料已签收", time.Hour * 18},
 		{"IL-2026-0008", "reviewer1", "review", "received", "received", "submitted", "reviewed", "已复核，流程完整，资料齐全", time.Hour * 42},
 		{"IL-2026-0008", "reviewer1", "archive", "received", "received", "reviewed", "archived", "正式归档", time.Hour * 72},
+
+		{"IL-2026-0009", "registrar2", "create", "", "pending_receive", "", "draft", "创建历史档案申请", 0},
+		{"IL-2026-0009", "registrar2", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交清代东北边疆档案申请", time.Hour},
+		{"IL-2026-0009", "reviewer1", "review", "pending_receive", "pending_receive", "submitted", "reviewed", "（系统冲突样例：审核主管未签收直接复核，月底遗留", time.Hour * 48},
+
+		{"IL-2026-0010", "registrar1", "create", "", "pending_receive", "", "draft", "创建外文图书申请", 0},
+		{"IL-2026-0010", "registrar1", "submit", "pending_receive", "pending_receive", "draft", "submitted", "提交线性代数外文图书申请", time.Hour},
+		{"IL-2026-0010", "supervisor1", "approve", "pending_receive", "pending_receive", "submitted", "submitted", "审核通过", time.Hour * 2},
+		{"IL-2026-0010", "supervisor1", "receive", "pending_receive", "received", "submitted", "submitted", "图书已签收", time.Hour * 18},
+		{"IL-2026-0010", "supervisor1", "mark_exception", "received", "exception", "submitted", "submitted", "对方馆反馈图书遗失，需赔偿处理", time.Hour * 120},
+		{"IL-2026-0010", "reviewer1", "archive", "exception", "exception", "submitted", "archived", "（系统冲突样例：异常状态但已归档，赔偿流程办结状态：按原价3倍赔偿流程办结，状态不可回退", time.Hour * 240},
 	}
 
 	for _, r := range records {
@@ -429,6 +461,10 @@ func seedAttachments(appIDs map[string]int64, userIDs map[string]int64) {
 		{"IL-2026-0007", "借阅申请表.pdf", "application/pdf", "registrar2", "document", "图书借阅申请表"},
 		{"IL-2026-0008", "社科资料申请.pdf", "application/pdf", "registrar1", "document", "社科资料申请"},
 		{"IL-2026-0008", "归档确认单.pdf", "application/pdf", "reviewer1", "archive", "归档确认单"},
+		{"IL-2026-0009", "历史档案申请.pdf", "application/pdf", "registrar2", "document", "清代东北边疆档案借阅申请"},
+		{"IL-2026-0009", "冲突状态说明.pdf", "application/pdf", "reviewer1", "exception", "待签收但已复核的冲突状态说明"},
+		{"IL-2026-0010", "外文图书申请.pdf", "application/pdf", "registrar1", "document", "线性代数外文图书申请"},
+		{"IL-2026-0010", "赔偿协议.pdf", "application/pdf", "supervisor1", "archive", "图书遗失赔偿协议"},
 	}
 
 	for _, a := range attachments {
@@ -460,6 +496,10 @@ func seedAuditNotes(appIDs map[string]int64, userIDs map[string]int64) {
 		{"IL-2026-0008", "reviewer1", "archive", "流程完整，资料齐全，同意归档"},
 		{"IL-2026-0008", "reviewer1", "manual", "月底对账完成，归档后状态不可回退，仅可追加本审计备注"},
 		{"IL-2026-0005", "reviewer1", "review", "复核通过，待归档确认。已复核状态不可回退异常"},
+		{"IL-2026-0009", "reviewer1", "exception", "月底对账发现状态冲突：待签收但已复核。为系统演示样例，实际已办结，状态不可回退"},
+		{"IL-2026-0009", "reviewer1", "manual", "已与对方馆确认资料实际已签收并使用，仅为流程节点遗留问题，仅可追加本审计备注"},
+		{"IL-2026-0010", "reviewer1", "archive", "系统冲突样例：异常状态但已归档。图书遗失赔偿流程已办结，按原价3倍赔偿确认"},
+		{"IL-2026-0010", "reviewer1", "manual", "赔偿款已到账，对方馆销账完成。状态不可回退，仅可追加本审计备注"},
 	}
 
 	for _, n := range notes {

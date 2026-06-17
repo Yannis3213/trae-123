@@ -50,6 +50,15 @@ func AddRecord(c echo.Context) error {
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
 
+	app, err := getAppByID(appID)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if err := checkReadOnly(app); err != nil {
+		return err
+	}
+
 	var req struct {
 		Remark string `json:"remark"`
 	}
@@ -97,6 +106,15 @@ func UploadAttachment(c echo.Context) error {
 	appID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	userID := middleware.GetUserID(c)
 	userName := middleware.GetUserName(c)
+
+	app, err := getAppByID(appID)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "申请不存在"})
+	}
+
+	if err := checkReadOnly(app); err != nil {
+		return err
+	}
 
 	currentStatus, currentPhase := getCurrentStatusAndPhase(appID)
 
