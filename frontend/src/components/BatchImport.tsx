@@ -1,13 +1,14 @@
 import { useState, useCallback } from 'react';
 import {
   Upload, FileSpreadsheet, CheckCircle, XCircle,
-  AlertTriangle, Copy, FileUp, Loader2
+  AlertTriangle, Copy, FileUp, Loader2, ArrowRight
 } from 'lucide-react';
 
 interface ImportRow {
   id: string;
   batchId: string;
   complaintNo: string;
+  customerName: string;
   rawData: string;
   status: 'success' | 'failed' | 'duplicate' | 'diff';
   errorMessage: string | null;
@@ -23,6 +24,12 @@ interface ValidationSummary {
   duplicateCount: number;
 }
 
+interface ConfirmResult {
+  imported: number;
+  skipped: number;
+  duplicates: number;
+}
+
 export default function BatchImport() {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -31,6 +38,8 @@ export default function BatchImport() {
   const [validationSummary, setValidationSummary] = useState<ValidationSummary | null>(null);
   const [batchId, setBatchId] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [confirmResult, setConfirmResult] = useState<ConfirmResult | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -46,10 +55,11 @@ export default function BatchImport() {
     e.preventDefault();
     setIsDragOver(false);
     const droppedFile = e.dataTransfer.files[0];
-    if (droppedFile && /\.(xlsx|csv)$/i.test(droppedFile.name)) {
+    if (droppedFile && /\.(xlsx|xls|csv)$/i.test(droppedFile.name)) {
       setFile(droppedFile);
+      setConfirmResult(null);
     } else {
-      alert('仅支持 .xlsx 或 .csv 文件');
+      alert('仅支持 .xlsx / .xls / .csv 文件');
     }
   }, []);
 
@@ -57,6 +67,7 @@ export default function BatchImport() {
     const selected = e.target.files?.[0];
     if (selected) {
       setFile(selected);
+      setConfirmResult(null);
     }
   };
 
@@ -70,6 +81,7 @@ export default function BatchImport() {
     if (!file) return;
     setUploading(true);
     setUploadProgress(0);
+    setConfirmResult(null);
 
     const formData = new FormData();
     formData.append('file', file);
@@ -98,21 +110,26 @@ export default function BatchImport() {
         xhr.send(formData);
       });
 
-      setBatchId(batch.id);
+      const resolvedBatchId = batch.batchId || batch.id;
+      setBatchId(resolvedBatchId);
       setValidationSummary({
-        totalRows: batch.totalRows,
-        successCount: batch.successCount,
-        failCount: batch.failCount,
-        diffCount: batch.diffCount,
-        duplicateCount: batch.duplicateCount,
+        totalRows: batch.totalRows || batch.rows?.length || 0,
+        successCount: batch.successCount ?? 0,
+        failCount: batch.failCount ?? 0,
+        diffCount: batch.diffCount ?? 0,
+        duplicateCount: batch.duplicateCount ?? 0,
       });
 
-      const previewRes = await fetch(`/api/import/${batch.id}/preview`, {
-        headers: { ...getAuthHeaders() },
-      });
-      if (previewRes.ok) {
-        const previewData = await previewRes.json();
-        setImportRows(previewData.rows || []);
+      if (batch.rows && batch.rows.length > 0) {
+        setImportRows(batch.rows);
+      } else {
+        const previewRes = await fetch(`/api/import/${resolvedBatchId}/preview`, {
+          headers: { ...getAuthHeaders() },
+        });
+        if (previewRes.ok) {
+          const previewData = await previewRes.json();
+          setImportRows(previewData.rows || []);
+        }
       }
     } catch (e: any) {
       alert(e.message || '上传失败');
@@ -123,20 +140,29 @@ export default function BatchImport() {
 
   const handleConfirmImport = async () => {
     if (!batchId) return;
+    setConfirming(true);
     try {
       const res = await fetch(`/api/import/${batchId}/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       });
       if (!res.ok) throw new Error('确认导入失败');
-      alert('导入成功');
-      setFile(null);
-      setImportRows([]);
-      setValidationSummary(null);
-      setBatchId(null);
+      const result: ConfirmResult = await res.json();
+      setConfirmResult(result);
+      alert(`导入成功！成功：${result.imported}，跳过：${result.skipped}，重复：${result.duplicates}`);
     } catch (e: any) {
       alert(e.message || '确认导入失败');
+    } finally {
+      setConfirming(false);
     }
+  };
+
+  const handleReset = () => {
+    setFile(null);
+    setImportRows([]);
+    setValidationSummary(null);
+    setBatchId(null);
+    setConfirmResult(null);
   };
 
   const statusIcon = (status: string) => {
@@ -164,9 +190,25 @@ export default function BatchImport() {
     return map[status] || status;
   };
 
+  const statusClass = (status: string) => {
+    const map: Record<string, string> = {
+      success: 'text-green-600',
+      failed: 'text-red-600',
+      diff: 'text-yellow-600',
+      duplicate: 'text-orange-600',
+    };
+    return map[status] || 'text-gray-600';
+  };
+
   return (
     <div className="space-y-5">
-      <h2 className="text-lg font-semibold text-gray-900">批量导入</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-gray-900">批量导入</h2>
+        <a href="/ledger" className="inline-flex items-center gap-1 text-sm text-primary-600 hover:text-primary-800">
+          台账管理
+          <ArrowRight className="w-4 h-4" />
+        </a>
+      </div>
 
       <div
         onDragOver={handleDragOver}
@@ -179,10 +221,10 @@ export default function BatchImport() {
         <div className="flex flex-col items-center justify-center">
           <FileSpreadsheet className={`w-12 h-12 mb-3 ${isDragOver ? 'text-primary-500' : 'text-gray-300'}`} />
           <p className="text-sm text-gray-600 mb-1">拖拽文件到此处，或点击选择文件</p>
-          <p className="text-xs text-gray-400">支持 .xlsx / .csv 格式</p>
+          <p className="text-xs text-gray-400">支持 .xlsx / .xls / .csv 格式</p>
           <input
             type="file"
-            accept=".xlsx,.csv"
+            accept=".xlsx,.xls,.csv"
             onChange={handleFileSelect}
             className="mt-3 text-sm text-gray-500 file:mr-2 file:py-1.5 file:px-4 file:rounded-[6px] file:border-0 file:text-sm file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100"
           />
@@ -198,18 +240,27 @@ export default function BatchImport() {
               <p className="text-xs text-gray-400">{(file.size / 1024).toFixed(1)} KB</p>
             </div>
           </div>
-          <button
-            onClick={handleUpload}
-            disabled={uploading}
-            className="btn-primary flex items-center gap-1.5 disabled:opacity-60"
-          >
-            {uploading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Upload className="w-4 h-4" />
-            )}
-            {uploading ? '上传中...' : '开始上传'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleReset}
+              className="btn-outline text-sm"
+              disabled={uploading}
+            >
+              取消
+            </button>
+            <button
+              onClick={handleUpload}
+              disabled={uploading}
+              className="btn-primary flex items-center gap-1.5 disabled:opacity-60"
+            >
+              {uploading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              {uploading ? '上传中...' : '开始上传'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -229,27 +280,40 @@ export default function BatchImport() {
       )}
 
       {validationSummary && (
-        <div className="grid grid-cols-4 gap-4">
-          <div className="card p-4 text-center">
-            <CheckCircle className="w-6 h-6 text-green-500 mx-auto mb-1" />
-            <p className="text-2xl font-bold text-gray-900">{validationSummary.successCount}</p>
-            <p className="text-xs text-gray-500">成功</p>
+        <div>
+          <div className="grid grid-cols-4 gap-4">
+            <div className="card p-4 text-center border-l-4 border-green-500">
+              <CheckCircle className="w-6 h-6 text-green-500 mx-auto mb-1" />
+              <p className="text-2xl font-bold text-gray-900">{validationSummary.successCount}</p>
+              <p className="text-xs text-gray-500">成功</p>
+            </div>
+            <div className="card p-4 text-center border-l-4 border-red-500">
+              <XCircle className="w-6 h-6 text-red-500 mx-auto mb-1" />
+              <p className="text-2xl font-bold text-gray-900">{validationSummary.failCount}</p>
+              <p className="text-xs text-gray-500">失败</p>
+            </div>
+            <div className="card p-4 text-center border-l-4 border-orange-500">
+              <AlertTriangle className="w-6 h-6 text-orange-500 mx-auto mb-1" />
+              <p className="text-2xl font-bold text-gray-900">{validationSummary.diffCount}</p>
+              <p className="text-xs text-gray-500">差异</p>
+            </div>
+            <div className="card p-4 text-center border-l-4 border-gray-500">
+              <Copy className="w-6 h-6 text-gray-500 mx-auto mb-1" />
+              <p className="text-2xl font-bold text-gray-900">{validationSummary.duplicateCount}</p>
+              <p className="text-xs text-gray-500">重复</p>
+            </div>
           </div>
-          <div className="card p-4 text-center">
-            <XCircle className="w-6 h-6 text-red-500 mx-auto mb-1" />
-            <p className="text-2xl font-bold text-gray-900">{validationSummary.failCount}</p>
-            <p className="text-xs text-gray-500">失败</p>
-          </div>
-          <div className="card p-4 text-center">
-            <AlertTriangle className="w-6 h-6 text-yellow-500 mx-auto mb-1" />
-            <p className="text-2xl font-bold text-gray-900">{validationSummary.diffCount}</p>
-            <p className="text-xs text-gray-500">差异</p>
-          </div>
-          <div className="card p-4 text-center">
-            <Copy className="w-6 h-6 text-orange-500 mx-auto mb-1" />
-            <p className="text-2xl font-bold text-gray-900">{validationSummary.duplicateCount}</p>
-            <p className="text-xs text-gray-500">重复</p>
-          </div>
+
+          {confirmResult && (
+            <div className="mt-4 card p-4 bg-green-50 border border-green-200">
+              <div className="flex items-center gap-2">
+                <CheckCircle className="w-5 h-5 text-green-600" />
+                <span className="text-sm font-medium text-green-800">
+                  导入完成：成功 {confirmResult.imported} 条，跳过 {confirmResult.skipped} 条，重复 {confirmResult.duplicates} 条
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -260,6 +324,7 @@ export default function BatchImport() {
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200">
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">投诉单号</th>
+                  <th className="px-4 py-3 text-left text-gray-600 font-medium">客户姓名</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">状态</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">错误信息</th>
                   <th className="px-4 py-3 text-left text-gray-600 font-medium">差异详情</th>
@@ -269,16 +334,17 @@ export default function BatchImport() {
                 {importRows.map((row) => (
                   <tr key={row.id} className="border-b border-gray-100 hover:bg-gray-50">
                     <td className="px-4 py-3 font-mono text-gray-600">{row.complaintNo}</td>
+                    <td className="px-4 py-3 text-gray-800">{row.customerName || '-'}</td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className={`inline-flex items-center gap-1.5 font-medium ${statusClass(row.status)}`}>
                         {statusIcon(row.status)}
                         {statusLabel(row.status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-red-500">{row.errorMessage || '-'}</td>
+                    <td className="px-4 py-3 text-red-500 text-xs">{row.errorMessage || '-'}</td>
                     <td className="px-4 py-3">
                       {row.diffDetail ? (
-                        <span className="text-xs text-yellow-700">{row.diffDetail}</span>
+                        <span className="text-xs text-yellow-700 bg-yellow-50 px-2 py-1 rounded">{row.diffDetail}</span>
                       ) : (
                         <span className="text-gray-300">-</span>
                       )}
@@ -289,10 +355,21 @@ export default function BatchImport() {
             </table>
           </div>
 
-          <div className="p-4 flex justify-end border-t border-gray-100">
-            <button onClick={handleConfirmImport} className="btn-primary flex items-center gap-1.5">
-              <CheckCircle className="w-4 h-4" />
-              确认导入
+          <div className="p-4 flex justify-between items-center border-t border-gray-100">
+            <button onClick={handleReset} className="btn-outline">
+              重新上传
+            </button>
+            <button
+              onClick={handleConfirmImport}
+              disabled={confirming || validationSummary?.successCount === 0}
+              className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {confirming ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle className="w-4 h-4" />
+              )}
+              确认导入（{validationSummary?.successCount || 0} 条）
             </button>
           </div>
         </div>

@@ -20,8 +20,8 @@ interface ParsedRow {
   complaintContent: string
 }
 
-function parseFile(filePath: string): ParsedRow[] {
-  const workbook = XLSX.readFile(filePath)
+function parseFileBuffer(fileBuffer: Buffer, fileName: string): ParsedRow[] {
+  const workbook = XLSX.read(fileBuffer, { type: 'buffer' })
   const sheetName = workbook.SheetNames[0]
   const sheet = workbook.Sheets[sheetName]
   const rows = XLSX.utils.sheet_to_json<Record<string, string>>(sheet)
@@ -35,16 +35,46 @@ function parseFile(filePath: string): ParsedRow[] {
 }
 
 function validateRow(row: ParsedRow): string | null {
-  if (!row.customerName) return '客户姓名不能为空'
-  if (!row.customerPhone) return '客户电话不能为空'
-  if (!row.complaintContent) return '投诉内容不能为空'
+  const missing: string[] = []
+  if (!row.complaintNo) missing.push('投诉单号')
+  if (!row.customerName) missing.push('客户姓名')
+  if (!row.customerPhone) missing.push('客户电话')
+  if (!row.complaintContent) missing.push('投诉内容')
+  if (missing.length > 0) return `缺少必填字段: ${missing.join('、')}`
   return null
 }
 
-export function uploadAndParse(file: { path: string; originalname: string; size: number; mimetype: string }, userId: string) {
-  const rows = parseFile(file.path)
+function findComplaintByNo(complaintNo: string) {
+  const row = db.prepare('SELECT * FROM complaints WHERE complaint_no = ?').get(complaintNo) as any
+  return row || null
+}
 
-  const batchNo = `IMP-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9999)).padStart(4, '0')}`
+function computeDiff(existing: any, row: ParsedRow): Record<string, { old: string; new: string }> | null {
+  const diff: Record<string, { old: string; new: string }> = {}
+  if (existing.customer_name !== row.customerName) {
+    diff.customerName = { old: existing.customer_name, new: row.customerName }
+  }
+  if (existing.customer_phone !== row.customerPhone) {
+    diff.customerPhone = { old: existing.customer_phone, new: row.customerPhone }
+  }
+  if (existing.complaint_content !== row.complaintContent) {
+    diff.complaintContent = { old: existing.complaint_content, new: row.complaintContent }
+  }
+  return Object.keys(diff).length > 0 ? diff : null
+}
+
+function generateBatchNo(): string {
+  const now = new Date()
+  const yyyy = now.getFullYear()
+  const mm = String(now.getMonth() + 1).padStart(2, '0')
+  const dd = String(now.getDate()).padStart(2, '0')
+  const rand = String(Math.floor(Math.random() * 9999)).padStart(4, '0')
+  return `BATCH-${yyyy}${mm}${dd}-${rand}`
+}
+
+export function uploadAndParse(fileBuffer: Buffer, fileName: string, source: string, userId: string) {
+  const rows = parseFileBuffer(fileBuffer, fileName)
+  const batchNo = generateBatchNo()
   const batchId = uuid()
 
   let successCount = 0
@@ -52,9 +82,11 @@ export function uploadAndParse(file: { path: string; originalname: string; size:
   let duplicateCount = 0
   let diffCount = 0
 
+  const resultRows: any[] = []
+
   const batch = batchRepo.createBatch({
     batchNo,
-    source: file.originalname,
+    source,
     totalRows: rows.length,
     successCount: 0,
     failCount: 0,
@@ -67,39 +99,53 @@ export function uploadAndParse(file: { path: string; originalname: string; size:
 
     if (error) {
       failCount++
-      batchRepo.createImportRow({
+      const created = batchRepo.createImportRow({
         batchId: batch.id,
         complaintNo: row.complaintNo || '(空)',
         rawData: JSON.stringify(row),
         status: 'failed',
         errorMessage: error,
       })
+      resultRows.push(created)
       continue
     }
 
-    const existing = complaintRepo.findAll({ keyword: row.complaintNo })
-    const isDuplicate = existing.length > 0 && row.complaintNo && existing.some(c => c.complaintNo === row.complaintNo)
-
-    if (isDuplicate) {
-      duplicateCount++
-      batchRepo.createImportRow({
-        batchId: batch.id,
-        complaintNo: row.complaintNo,
-        rawData: JSON.stringify(row),
-        status: 'duplicate',
-        isDuplicate: true,
-        diffDetail: `系统中已存在投诉单号 ${row.complaintNo}`,
-      })
+    const existing = findComplaintByNo(row.complaintNo)
+    if (existing) {
+      const diff = computeDiff(existing, row)
+      if (diff) {
+        diffCount++
+        const created = batchRepo.createImportRow({
+          batchId: batch.id,
+          complaintNo: row.complaintNo,
+          rawData: JSON.stringify(row),
+          status: 'diff',
+          diffDetail: JSON.stringify(diff),
+          isDuplicate: true,
+        })
+        resultRows.push(created)
+      } else {
+        duplicateCount++
+        const created = batchRepo.createImportRow({
+          batchId: batch.id,
+          complaintNo: row.complaintNo,
+          rawData: JSON.stringify(row),
+          status: 'duplicate',
+          isDuplicate: true,
+        })
+        resultRows.push(created)
+      }
       continue
     }
 
     successCount++
-    batchRepo.createImportRow({
+    const created = batchRepo.createImportRow({
       batchId: batch.id,
       complaintNo: row.complaintNo,
       rawData: JSON.stringify(row),
       status: 'success',
     })
+    resultRows.push(created)
   }
 
   db.prepare(`
@@ -107,7 +153,17 @@ export function uploadAndParse(file: { path: string; originalname: string; size:
     WHERE id = ?
   `).run(successCount, failCount, duplicateCount, diffCount, batch.id)
 
-  return batchRepo.findBatchById(batch.id)
+  const finalBatch = batchRepo.findBatchById(batch.id)!
+
+  return {
+    batchId: finalBatch.id,
+    successCount,
+    failCount,
+    duplicateCount,
+    diffCount,
+    rows: resultRows,
+    batch: finalBatch,
+  }
 }
 
 export function previewBatch(batchId: string) {
@@ -122,44 +178,60 @@ export function confirmImport(batchId: string, userId: string) {
   const batch = batchRepo.findBatchById(batchId)
   if (!batch) throw new Error('批次不存在')
 
-  const rows = batchRepo.findImportRows(batchId)
-  const successRows = rows.filter(r => r.status === 'success')
+  const successRows = batchRepo.findRowsByStatus(batchId, 'success')
 
   let imported = 0
-  const errors: string[] = []
+  let skipped = 0
   const duplicates: string[] = []
 
-  const createComplaint = db.prepare(`
-    INSERT INTO complaints (id, complaint_no, customer_name, customer_phone, complaint_content, stage, status, current_handler_id, overdue, version, exception_reason, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'complaint_acceptance', 'pending_submit', ?, 0, 1, NULL, datetime('now'), datetime('now'))
-  `)
-
-  const createProcessRecord = db.prepare(`
-    INSERT INTO process_records (id, complaint_id, operator_id, action, from_stage, to_stage, from_status, to_status, comment, created_at)
-    VALUES (?, ?, ?, 'create', NULL, 'complaint_acceptance', NULL, 'pending_submit', '批量导入创建投诉单', datetime('now'))
-  `)
-
-  const transaction = db.transaction(() => {
+  const result = db.transaction(() => {
     for (const row of successRows) {
       try {
         const data = JSON.parse(row.rawData) as ParsedRow
-        const complaintId = uuid()
-        const complaintNo = data.complaintNo || `TS-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 9999)).padStart(4, '0')}`
 
-        createComplaint.run(complaintId, complaintNo, data.customerName, data.customerPhone, data.complaintContent, userId)
-        createProcessRecord.run(uuid(), complaintId, userId)
+        const dupCheck = findComplaintByNo(data.complaintNo)
+        if (dupCheck) {
+          duplicates.push(data.complaintNo)
+          skipped++
+          continue
+        }
+
+        const complaint = complaintRepo.create({
+          customerName: data.customerName,
+          customerPhone: data.customerPhone,
+          complaintContent: data.complaintContent,
+          currentHandlerId: userId,
+        })
+
+        const complaintRow = db.prepare('SELECT complaint_no FROM complaints WHERE id = ?').get(complaint.id) as any
+        if (data.complaintNo && complaintRow.complaint_no !== data.complaintNo) {
+          db.prepare('UPDATE complaints SET complaint_no = ? WHERE id = ?').run(data.complaintNo, complaint.id)
+        }
+
+        complaintRepo.createProcessRecord({
+          complaintId: complaint.id,
+          operatorId: userId,
+          action: 'import',
+          fromStage: null,
+          toStage: 'complaint_acceptance',
+          fromStatus: null,
+          toStatus: 'pending_submit',
+          comment: `从批次 ${batch.batchNo} 导入`,
+        })
+
+        batchRepo.markRowImported(row.id, complaint.id)
         imported++
       } catch (err: any) {
-        errors.push(`行 ${row.complaintNo}: ${err.message}`)
+        skipped++
       }
     }
 
-    for (const row of rows.filter(r => r.status === 'duplicate')) {
-      duplicates.push(row.complaintNo)
-    }
+    db.prepare(`
+      UPDATE import_batches SET success_count = ? WHERE id = ?
+    `).run(imported, batchId)
+
+    return { imported, skipped, duplicates }
   })
 
-  transaction()
-
-  return { imported, duplicates, errors }
+  return result
 }

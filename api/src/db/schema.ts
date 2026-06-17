@@ -23,6 +23,12 @@ export function initSchema() {
       overdue INTEGER NOT NULL DEFAULT 0,
       version INTEGER NOT NULL DEFAULT 1,
       exception_reason TEXT,
+      responsible_person TEXT,
+      responsibility_result TEXT,
+      rectification_plan TEXT,
+      visit_result TEXT,
+      visit_satisfaction TEXT,
+      audit_remark TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -76,12 +82,19 @@ export function initSchema() {
       batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
       complaint_no TEXT NOT NULL,
       raw_data TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('success', 'failed', 'duplicate', 'diff')),
+      status TEXT NOT NULL CHECK(status IN ('success', 'failed', 'duplicate', 'diff', 'imported')),
       error_message TEXT,
       diff_detail TEXT,
       is_duplicate INTEGER NOT NULL DEFAULT 0
     );
   `)
+
+  try { db.exec(`ALTER TABLE complaints ADD COLUMN responsible_person TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE complaints ADD COLUMN responsibility_result TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE complaints ADD COLUMN rectification_plan TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE complaints ADD COLUMN visit_result TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE complaints ADD COLUMN visit_satisfaction TEXT`) } catch (e) {}
+  try { db.exec(`ALTER TABLE complaints ADD COLUMN audit_remark TEXT`) } catch (e) {}
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);

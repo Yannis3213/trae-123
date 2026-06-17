@@ -33,8 +33,8 @@ async function seed() {
   const wangwu = users[2]
 
   const insertComplaint = db.prepare(`
-    INSERT INTO complaints (id, complaint_no, customer_name, customer_phone, complaint_content, stage, status, current_handler_id, overdue, version, exception_reason, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO complaints (id, complaint_no, customer_name, customer_phone, complaint_content, stage, status, current_handler_id, overdue, version, exception_reason, responsible_person, responsibility_result, rectification_plan, visit_result, visit_satisfaction, audit_remark, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   const insertProcessRecord = db.prepare(`
@@ -60,6 +60,9 @@ async function seed() {
     c1Id, 'TS-2024-001', '王建国', '13800138001',
     '账户被莫名扣费，要求银行核实扣款原因并退还被扣金额',
     'return_visit_closure', 'completed', zhangsan.id, 0, 4, null,
+    '张三', '银行系统维护导致误扣，责任在银行方', '1. 退还被扣金额500元；2. 补偿客户话费50元；3. 优化系统维护通知流程',
+    '已联系客户，款项已退回，客户表示接受处理结果', '非常满意',
+    null,
     fmt(new Date(now.getTime() - 30 * 86400000)), fmt(new Date(now.getTime() - 1 * 86400000))
   )
 
@@ -84,6 +87,7 @@ async function seed() {
     c2Id, 'TS-2024-002', '刘美华', '13900139002',
     '理财产品收益与宣传不符，要求按宣传收益率补足差额',
     'complaint_acceptance', 'pending_submit', zhangsan.id, 1, 1, '投诉受理阶段缺少客户签字确认书和产品说明书附件',
+    null, null, null, null, null, null,
     fmt(new Date(now.getTime() - 15 * 86400000)), fmt(new Date(now.getTime() - 15 * 86400000))
   )
 
@@ -94,6 +98,9 @@ async function seed() {
     c3Id, 'TS-2024-003', '陈志强', '13700137003',
     '跨行转账延迟到账导致资金损失，要求赔偿利息损失',
     'liability_determination', 'submitted', lisi.id, 1, 2, null,
+    '李四', '人民银行清算系统延迟导致到账超时，银行承担主要责任', '1. 赔偿客户利息损失50元；2. 向客户书面致歉；3. 升级清算监控预警机制',
+    null, null,
+    null,
     fmt(new Date(now.getTime() - 45 * 86400000)), fmt(new Date(now.getTime() - 5 * 86400000))
   )
 
@@ -114,6 +121,7 @@ async function seed() {
     c4Id, 'TS-2024-004', '赵雅琴', '13600136004',
     '信用卡年费未经告知自动扣收，要求退还年费并书面道歉',
     'complaint_acceptance', 'returned', zhangsan.id, 0, 2, null,
+    null, null, null, null, null, null,
     fmt(new Date(now.getTime() - 12 * 86400000)), fmt(new Date(now.getTime() - 8 * 86400000))
   )
 

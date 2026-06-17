@@ -1,6 +1,6 @@
 import { db } from '../db/index.js'
 import * as complaintRepo from '../repositories/complaint.js'
-import type { Complaint, ComplaintDetail, ComplaintFilters, CreateComplaintData, User, UserRole } from '../types/index.js'
+import type { Complaint, ComplaintDetail, ComplaintFilters, CreateComplaintData, User, UserRole, UpdateLiabilityDeterminationData, UpdateReturnVisitData } from '../types/index.js'
 
 function toDetail(complaint: Complaint): ComplaintDetail {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(complaint.currentHandlerId) as any
@@ -245,6 +245,9 @@ export function approveToNextStage(id: string, userId: string): ComplaintDetail 
     if (user.role !== 'branch_manager') {
       throw new Error('仅支行行长可复核责任认定阶段')
     }
+    if (!complaint.responsiblePerson || !complaint.responsibilityResult || !complaint.rectificationPlan) {
+      throw new Error('请先填写责任认定信息')
+    }
     const updated = complaintRepo.updateStatus(id, {
       stage: 'return_visit_closure',
       currentHandlerId: userId,
@@ -259,13 +262,96 @@ export function approveToNextStage(id: string, userId: string): ComplaintDetail 
       toStage: 'return_visit_closure',
       fromStatus: 'submitted',
       toStatus: 'submitted',
-      comment: '复核通过，进入回访销项阶段',
+      comment: '审核通过，进入回访销项',
     })
 
     return toDetail(updated)
   }
 
   throw new Error('回访销项阶段不可推进，请使用销项完成操作')
+}
+
+export function updateLiabilityDetermination(id: string, userId: string, data: UpdateLiabilityDeterminationData): ComplaintDetail {
+  const complaint = complaintRepo.findById(id)
+  if (!complaint) throw new Error('投诉单不存在')
+
+  if (complaint.stage !== 'liability_determination') {
+    throw new Error('仅责任认定阶段可填写责任认定信息')
+  }
+  if (complaint.status !== 'submitted') {
+    throw new Error('仅已提交状态可填写责任认定信息')
+  }
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
+  if (user.role !== 'operations_supervisor') {
+    throw new Error('仅运营主管可填写责任认定信息')
+  }
+  if (complaint.currentHandlerId !== userId) {
+    throw new Error('仅当前处理人可填写责任认定信息')
+  }
+
+  const updated = complaintRepo.updateLiabilityDetermination(id, data, complaint.version)
+  if (!updated) throw new Error('填写失败，数据已被修改，请刷新后重试')
+
+  complaintRepo.createProcessRecord({
+    complaintId: id,
+    operatorId: userId,
+    action: 'update_liability',
+    fromStage: complaint.stage,
+    toStage: complaint.stage,
+    fromStatus: complaint.status,
+    toStatus: complaint.status,
+    comment: '填写了责任认定信息',
+  })
+
+  return toDetail(updated)
+}
+
+export function updateReturnVisit(id: string, userId: string, data: UpdateReturnVisitData): ComplaintDetail {
+  const complaint = complaintRepo.findById(id)
+  if (!complaint) throw new Error('投诉单不存在')
+
+  if (complaint.stage !== 'return_visit_closure') {
+    throw new Error('仅回访销项阶段可填写回访信息')
+  }
+  if (complaint.status !== 'submitted') {
+    throw new Error('仅已提交状态可填写回访信息')
+  }
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
+  if (user.role !== 'branch_manager') {
+    throw new Error('仅支行行长可填写回访信息')
+  }
+  if (complaint.currentHandlerId !== userId) {
+    throw new Error('仅当前处理人可填写回访信息')
+  }
+
+  const updated = complaintRepo.updateReturnVisit(id, data, complaint.version)
+  if (!updated) throw new Error('填写失败，数据已被修改，请刷新后重试')
+
+  complaintRepo.createProcessRecord({
+    complaintId: id,
+    operatorId: userId,
+    action: 'update_return_visit',
+    fromStage: complaint.stage,
+    toStage: complaint.stage,
+    fromStatus: complaint.status,
+    toStatus: complaint.status,
+    comment: '填写了回访信息',
+  })
+
+  return toDetail(updated)
+}
+
+export function addAuditNote(id: string, userId: string, content: string) {
+  const complaint = complaintRepo.findById(id)
+  if (!complaint) throw new Error('投诉单不存在')
+
+  return complaintRepo.createAuditNote({
+    complaintId: id,
+    authorId: userId,
+    content,
+  })
 }
 
 export function completeComplaint(id: string, userId: string): ComplaintDetail {
@@ -282,6 +368,12 @@ export function completeComplaint(id: string, userId: string): ComplaintDetail {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any
   if (user.role !== 'branch_manager') {
     throw new Error('仅支行行长可完成销项')
+  }
+  if (complaint.currentHandlerId !== userId) {
+    throw new Error('仅当前处理人可完成销项')
+  }
+  if (!complaint.visitResult || !complaint.visitSatisfaction) {
+    throw new Error('请先填写回访信息')
   }
 
   const updated = complaintRepo.updateStatus(id, {

@@ -4,7 +4,7 @@ export type Stage = 'complaint_acceptance' | 'liability_determination' | 'return
 
 export type ComplaintStatus = 'pending_submit' | 'submitted' | 'returned' | 'resubmitted' | 'completed'
 
-export type ImportRowStatus = 'success' | 'failed' | 'duplicate' | 'diff'
+export type ImportRowStatus = 'success' | 'failed' | 'duplicate' | 'diff' | 'imported'
 
 export interface User {
   id: string
@@ -27,6 +27,12 @@ export interface Complaint {
   overdue: boolean
   version: number
   exceptionReason: string | null
+  responsiblePerson: string | null
+  responsibilityResult: string | null
+  rectificationPlan: string | null
+  visitResult: string | null
+  visitSatisfaction: string | null
+  auditRemark: string | null
   createdAt: string
   updatedAt: string
 }
@@ -121,6 +127,27 @@ export interface UpdateStatusData {
   comment?: string
 }
 
+export interface UpdateLiabilityDeterminationData {
+  responsiblePerson: string
+  responsibilityResult: string
+  rectificationPlan: string
+}
+
+export interface UpdateReturnVisitData {
+  visitResult: string
+  visitSatisfaction: string
+}
+
+export interface CreateAuditNoteData {
+  content: string
+}
+
+export interface CreateAuditNoteRecordData {
+  complaintId: string
+  authorId: string
+  content: string
+}
+
 export interface CreateAttachmentData {
   complaintId: string
   fileName: string
@@ -139,12 +166,6 @@ export interface CreateProcessRecordData {
   fromStatus?: string | null
   toStatus?: string | null
   comment?: string | null
-}
-
-export interface CreateAuditNoteData {
-  complaintId: string
-  authorId: string
-  content: string
 }
 
 export interface CreateBatchData {

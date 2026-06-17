@@ -51,6 +51,11 @@ export interface Complaint {
   overdue: boolean;
   version: number;
   exceptionReason: string | null;
+  responsiblePerson: string | null;
+  responsibilityResult: string | null;
+  rectificationPlan: string | null;
+  visitResult: string | null;
+  visitSatisfaction: string | null;
   createdAt: string;
   updatedAt: string;
   currentHandlerName?: string;
@@ -88,6 +93,10 @@ interface ComplaintState {
   completeComplaint: (id: string) => Promise<void>;
   batchOperation: (ids: string[], action: string) => Promise<void>;
   setSelectedId: (id: string | null) => void;
+  updateLiabilityDetermination: (id: string, data: { responsiblePerson: string; responsibilityResult: string; rectificationPlan: string }) => Promise<void>;
+  updateReturnVisit: (id: string, data: { visitResult: string; visitSatisfaction: string }) => Promise<void>;
+  addAuditNote: (id: string, content: string) => Promise<void>;
+  uploadAttachment: (id: string, file: File) => Promise<void>;
 }
 
 const defaultFilters: ComplaintFilters = {
@@ -235,6 +244,48 @@ export const useComplaintStore = create<ComplaintState>((set, get) => ({
     });
     if (!res.ok) throw new Error('批量操作失败');
     await get().fetchComplaints();
+  },
+
+  updateLiabilityDetermination: async (id, data) => {
+    const res = await fetch(`/api/complaints/${id}/liability-determination`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error('保存责任认定失败');
+    await get().fetchComplaintDetail(id);
+  },
+
+  updateReturnVisit: async (id, data) => {
+    const res = await fetch(`/api/complaints/${id}/return-visit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error('保存回访信息失败');
+    await get().fetchComplaintDetail(id);
+  },
+
+  addAuditNote: async (id, content) => {
+    const res = await fetch(`/api/complaints/${id}/audit-notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ content }),
+    });
+    if (!res.ok) throw new Error('添加备注失败');
+    await get().fetchComplaintDetail(id);
+  },
+
+  uploadAttachment: async (id, file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`/api/complaints/${id}/attachments`, {
+      method: 'POST',
+      headers: { ...getAuthHeaders() },
+      body: formData,
+    });
+    if (!res.ok) throw new Error('上传附件失败');
+    await get().fetchComplaintDetail(id);
   },
 
   setSelectedId: (id) => set({ selectedId: id }),

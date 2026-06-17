@@ -1,5 +1,5 @@
 import { db } from '../db/index.js'
-import type { Batch, ImportRow, CreateBatchData, CreateImportRowData, UpdateImportRowData } from '../types/index.js'
+import type { Batch, ImportRow, ImportRowStatus, CreateBatchData, CreateImportRowData, UpdateImportRowData } from '../types/index.js'
 import { v4 as uuid } from 'uuid'
 
 function mapBatch(row: any): Batch {
@@ -108,4 +108,17 @@ export function findDuplicates(): ImportRow[] {
 export function findDiffRows(batchId: string): ImportRow[] {
   const rows = db.prepare("SELECT * FROM import_rows WHERE batch_id = ? AND status = 'diff'").all(batchId) as any[]
   return rows.map(mapImportRow)
+}
+
+export function findRowsByStatus(batchId: string, status: ImportRowStatus): ImportRow[] {
+  const rows = db.prepare('SELECT * FROM import_rows WHERE batch_id = ? AND status = ? ORDER BY id ASC').all(batchId, status) as any[]
+  return rows.map(mapImportRow)
+}
+
+export function markRowImported(id: string, complaintId: string): ImportRow | null {
+  const result = db.prepare("UPDATE import_rows SET status = 'imported', diff_detail = ? WHERE id = ? AND status = 'success'").run(complaintId, id)
+  if (result.changes === 0) return null
+  const row = db.prepare('SELECT * FROM import_rows WHERE id = ?').get(id) as any
+  if (!row) return null
+  return mapImportRow(row)
 }

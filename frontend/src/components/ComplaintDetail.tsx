@@ -4,7 +4,7 @@ import { useAuthStore } from '@/stores/auth';
 import {
   ArrowLeft, Send, ArrowLeftCircle, Edit3, RotateCcw,
   ChevronRight, CheckCircle, Clock, AlertTriangle, Paperclip,
-  Upload, User, FileText, Shield, CheckCheck
+  Upload, User, FileText, Shield, CheckCheck, Loader2, MessageSquare
 } from 'lucide-react';
 
 const statusMap: Record<ComplaintStatus, { label: string; badgeClass: string }> = {
@@ -29,6 +29,14 @@ const roleLabelMap: Record<string, string> = {
   branch_manager: '支行行长',
 };
 
+const satisfactionOptions = ['非常满意', '满意', '一般', '不满意'];
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
 interface Props {
   id: string;
 }
@@ -38,6 +46,7 @@ export default function ComplaintDetail({ id }: Props) {
     detail, detailLoading,
     fetchComplaintDetail, submitComplaint, returnComplaint,
     correctComplaint, resubmitComplaint, approveToNextStage, completeComplaint,
+    updateLiabilityDetermination, updateReturnVisit, addAuditNote, uploadAttachment,
   } = useComplaintStore();
 
   const user = useAuthStore((s) => s.user);
@@ -47,6 +56,18 @@ export default function ComplaintDetail({ id }: Props) {
   const [correctData, setCorrectData] = useState<{ complaintContent?: string; customerPhone?: string }>({});
   const [showCorrectModal, setShowCorrectModal] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
+  const [liabilityData, setLiabilityData] = useState({
+    responsiblePerson: '',
+    responsibilityResult: '',
+    rectificationPlan: '',
+  });
+  const [visitData, setVisitData] = useState({
+    visitResult: '',
+    visitSatisfaction: '',
+  });
+  const [auditNoteContent, setAuditNoteContent] = useState('');
+  const [addingNoteLoading, setAddingNoteLoading] = useState(false);
 
   useEffect(() => {
     restoreSession();
@@ -66,6 +87,15 @@ export default function ComplaintDetail({ id }: Props) {
         complaintContent: detail.complaintContent,
         customerPhone: detail.customerPhone,
       });
+      setLiabilityData({
+        responsiblePerson: detail.responsiblePerson || '',
+        responsibilityResult: detail.responsibilityResult || '',
+        rectificationPlan: detail.rectificationPlan || '',
+      });
+      setVisitData({
+        visitResult: detail.visitResult || '',
+        visitSatisfaction: detail.visitSatisfaction || '',
+      });
     }
   }, [detail]);
 
@@ -79,18 +109,49 @@ export default function ComplaintDetail({ id }: Props) {
   }
 
   const currentStageIndex = stageOrder.indexOf(detail.stage);
+  const isCustomerManager = user?.role === 'customer_manager';
   const isOpsSupervisor = user?.role === 'operations_supervisor';
   const isBranchManager = user?.role === 'branch_manager';
 
-  const canSubmit = detail.status === 'pending_submit';
-  const canReturn = ['submitted', 'resubmitted'].includes(detail.status);
-  const canCorrect = detail.status === 'returned';
-  const canResubmit = detail.status === 'returned';
-  const canApprove = ['submitted', 'resubmitted'].includes(detail.status) &&
-    ((detail.stage === 'liability_determination' && isOpsSupervisor) ||
-     (detail.stage === 'return_visit_closure' && isBranchManager));
+  const canSubmit = isCustomerManager && detail.status === 'pending_submit';
+  const canReturn = ['submitted', 'resubmitted'].includes(detail.status) && (
+    (detail.stage === 'complaint_acceptance' && isOpsSupervisor) ||
+    (detail.stage === 'liability_determination' && isOpsSupervisor) ||
+    (detail.stage === 'return_visit_closure' && isBranchManager)
+  );
+  const canCorrect = isCustomerManager && detail.status === 'returned';
+  const canResubmit = isCustomerManager && detail.status === 'returned';
+  const canShowUpload = isCustomerManager && (detail.status === 'pending_submit' || detail.status === 'returned');
+
+  const hasLiabilityInfo = detail.responsiblePerson && detail.responsibilityResult && detail.rectificationPlan
+    ? detail.responsiblePerson.trim() !== '' &&
+      detail.responsibilityResult.trim() !== '' &&
+      detail.rectificationPlan.trim() !== ''
+    : false;
+
+  const canApprove = ['submitted', 'resubmitted'].includes(detail.status) && (
+    (detail.stage === 'complaint_acceptance' && isOpsSupervisor) ||
+    (detail.stage === 'liability_determination' && isBranchManager && hasLiabilityInfo)
+  );
+
+  const hasVisitInfo = detail.visitResult && detail.visitSatisfaction
+    ? detail.visitResult.trim() !== '' && detail.visitSatisfaction.trim() !== ''
+    : false;
+
   const canComplete = detail.stage === 'return_visit_closure' && isBranchManager &&
+    ['submitted', 'resubmitted'].includes(detail.status) && hasVisitInfo;
+
+  const canSaveLiability = isOpsSupervisor && detail.stage === 'liability_determination' &&
     ['submitted', 'resubmitted'].includes(detail.status);
+
+  const canSaveVisit = isBranchManager && detail.stage === 'return_visit_closure' &&
+    ['submitted', 'resubmitted'].includes(detail.status);
+
+  const liabilityAllEmpty = liabilityData.responsiblePerson.trim() === '' &&
+    liabilityData.responsibilityResult.trim() === '' &&
+    liabilityData.rectificationPlan.trim() === '';
+
+  const visitAllEmpty = visitData.visitResult.trim() === '' || visitData.visitSatisfaction.trim() === '';
 
   const handleAction = async (action: () => Promise<void>) => {
     setActionLoading(true);
@@ -116,6 +177,67 @@ export default function ComplaintDetail({ id }: Props) {
   const handleCorrect = async () => {
     await handleAction(() => correctComplaint(id, correctData));
     setShowCorrectModal(false);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploadingAttachments(true);
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await uploadAttachment(id, files[i]);
+      }
+    } catch (e: any) {
+      alert(e.message || '上传附件失败');
+    } finally {
+      setUploadingAttachments(false);
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleSaveLiability = async () => {
+    if (liabilityAllEmpty) {
+      alert('请至少填写一个字段');
+      return;
+    }
+    await handleAction(() => updateLiabilityDetermination(id, liabilityData));
+    alert('责任认定保存成功');
+  };
+
+  const handleSaveVisit = async () => {
+    if (visitAllEmpty) {
+      alert('请填写完整的回访信息');
+      return;
+    }
+    await handleAction(() => updateReturnVisit(id, visitData));
+    alert('回访信息保存成功');
+  };
+
+  const handleAddAuditNote = async () => {
+    const content = auditNoteContent.trim();
+    if (!content) {
+      alert('请输入备注内容');
+      return;
+    }
+    setAddingNoteLoading(true);
+    try {
+      await addAuditNote(id, content);
+      setAuditNoteContent('');
+    } catch (e: any) {
+      alert(e.message || '添加备注失败');
+    } finally {
+      setAddingNoteLoading(false);
+    }
+  };
+
+  const getApproveButtonText = () => {
+    if (detail.stage === 'complaint_acceptance') {
+      return '审核通过，进入责任认定';
+    }
+    if (detail.stage === 'liability_determination') {
+      return '复核通过，进入回访销项';
+    }
+    return '推进至下一阶段';
   };
 
   return (
@@ -228,28 +350,40 @@ export default function ComplaintDetail({ id }: Props) {
             <div className="flex flex-wrap gap-2">
               {detail.attachments.map((att) => (
                 <a
-                  key={att.id}
-                  href={att.filePath}
-                  target="_blank"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-[6px] text-xs text-gray-700 hover:bg-gray-100"
-                >
-                  <Paperclip className="w-3 h-3" />
-                  {att.fileName}
-                </a>
+                key={att.id}
+                href={att.filePath}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-[6px] text-xs text-gray-700 hover:bg-gray-100"
+              >
+                <Paperclip className="w-3 h-3" />
+                <span>{att.fileName}</span>
+                <span className="text-gray-400">({formatFileSize(att.fileSize)})</span>
+              </a>
               ))}
             </div>
           </div>
         )}
 
-        {detail.stage === 'complaint_acceptance' && canCorrect && (
+        {canShowUpload && (
           <div className="mt-4 pt-4 border-t border-gray-100">
-            <label className="text-xs text-gray-500">上传附件</label>
-            <div className="mt-1">
-              <input
-                type="file"
-                multiple
-                className="text-xs text-gray-500 file:mr-2 file:py-1 file:px-3 file:rounded-[4px] file:border-0 file:text-xs file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100"
-              />
+            <label className="text-xs text-gray-500 mb-2 block">上传附件</label>
+            <div className="flex items-center gap-2">
+              <label className={`flex items-center gap-2 px-4 py-3 border-2 border-dashed border-gray-300 rounded-[6px] text-gray-500 text-sm hover:border-primary-400 hover:bg-primary-50 hover:text-primary-700 transition-colors cursor-pointer ${uploadingAttachments ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                {uploadingAttachments ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                <span>{uploadingAttachments ? '上传中...' : '选择文件'}</span>
+                <input
+                  type="file"
+                  multiple
+                  onChange={handleFileUpload}
+                  disabled={uploadingAttachments}
+                  className="hidden"
+                />
+              </label>
             </div>
           </div>
         )}
@@ -266,23 +400,64 @@ export default function ComplaintDetail({ id }: Props) {
           </h3>
           <div className="grid grid-cols-2 gap-x-6 gap-y-3">
             <div>
-              <label className="text-xs text-gray-500">当前处理人</label>
-              <p className="text-sm text-gray-900 mt-0.5">{detail.currentHandlerName || '-'}</p>
+              <label className="text-xs text-gray-500">责任人</label>
+              <p className="text-sm text-gray-900 mt-0.5">{detail.responsiblePerson || '-'}</p>
             </div>
             <div>
               <label className="text-xs text-gray-500">处理人角色</label>
               <p className="text-sm text-gray-900 mt-0.5">{roleLabelMap[detail.currentHandlerRole || ''] || detail.currentHandlerRole || '-'}</p>
             </div>
+            <div className="col-span-2">
+              <label className="text-xs text-gray-500">责任认定结果</label>
+              <p className="text-sm text-gray-900 mt-0.5 whitespace-pre-wrap">{detail.responsibilityResult || '-'}</p>
+            </div>
+            <div className="col-span-2">
+              <label className="text-xs text-gray-500">整改方案</label>
+              <p className="text-sm text-gray-900 mt-0.5 whitespace-pre-wrap">{detail.rectificationPlan || '-'}</p>
+            </div>
           </div>
-          {isOpsSupervisor && detail.stage === 'liability_determination' && ['submitted', 'resubmitted'].includes(detail.status) && (
+          {canSaveLiability && (
             <div className="mt-4 pt-4 border-t border-gray-100 space-y-3">
               <div>
+                <label className="text-xs text-gray-500 block mb-1">责任人</label>
+                <input
+                  value={liabilityData.responsiblePerson}
+                  onChange={(e) => setLiabilityData({ ...liabilityData, responsiblePerson: e.target.value })}
+                  className="input-field"
+                  placeholder="填写责任人姓名"
+                />
+              </div>
+              <div>
                 <label className="text-xs text-gray-500 block mb-1">责任认定结果</label>
-                <textarea className="input-field min-h-[80px]" placeholder="填写责任认定结果" />
+                <textarea
+                  value={liabilityData.responsibilityResult}
+                  onChange={(e) => setLiabilityData({ ...liabilityData, responsibilityResult: e.target.value })}
+                  className="input-field min-h-[80px]"
+                  placeholder="填写责任认定结果"
+                />
               </div>
               <div>
                 <label className="text-xs text-gray-500 block mb-1">整改方案</label>
-                <textarea className="input-field min-h-[80px]" placeholder="填写整改方案" />
+                <textarea
+                  value={liabilityData.rectificationPlan}
+                  onChange={(e) => setLiabilityData({ ...liabilityData, rectificationPlan: e.target.value })}
+                  className="input-field min-h-[80px]"
+                  placeholder="填写整改方案"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  onClick={handleSaveLiability}
+                  disabled={actionLoading || liabilityAllEmpty || !canSaveLiability}
+                  className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {actionLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle className="w-4 h-4" />
+                  )}
+                  保存责任认定
+                </button>
               </div>
             </div>
           )}
@@ -307,22 +482,52 @@ export default function ComplaintDetail({ id }: Props) {
               <label className="text-xs text-gray-500">处理人角色</label>
               <p className="text-sm text-gray-900 mt-0.5">{roleLabelMap[detail.currentHandlerRole || ''] || detail.currentHandlerRole || '-'}</p>
             </div>
+            <div className="col-span-2">
+              <label className="text-xs text-gray-500">回访结果</label>
+              <p className="text-sm text-gray-900 mt-0.5 whitespace-pre-wrap">{detail.visitResult || '-'}</p>
+            </div>
+            <div>
+              <label className="text-xs text-gray-500">客户满意度</label>
+              <p className="text-sm text-gray-900 mt-0.5">{detail.visitSatisfaction || '-'}</p>
+            </div>
           </div>
-          {isBranchManager && detail.stage === 'return_visit_closure' && ['submitted', 'resubmitted'].includes(detail.status) && (
+          {canSaveVisit && (
             <div className="mt-4 pt-4 border-t border-gray-100 space-y-3">
               <div>
                 <label className="text-xs text-gray-500 block mb-1">回访结果</label>
-                <textarea className="input-field min-h-[80px]" placeholder="填写回访结果" />
+                <textarea
+                  value={visitData.visitResult}
+                  onChange={(e) => setVisitData({ ...visitData, visitResult: e.target.value })}
+                  className="input-field min-h-[80px]"
+                  placeholder="填写回访结果"
+                />
               </div>
               <div>
                 <label className="text-xs text-gray-500 block mb-1">客户满意度</label>
-                <select className="select-field w-48">
+                <select
+                  value={visitData.visitSatisfaction}
+                  onChange={(e) => setVisitData({ ...visitData, visitSatisfaction: e.target.value })}
+                  className="select-field w-48"
+                >
                   <option value="">请选择</option>
-                  <option value="非常满意">非常满意</option>
-                  <option value="满意">满意</option>
-                  <option value="一般">一般</option>
-                  <option value="不满意">不满意</option>
+                  {satisfactionOptions.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
                 </select>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  onClick={handleSaveVisit}
+                  disabled={actionLoading || visitAllEmpty || !canSaveVisit}
+                  className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {actionLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle className="w-4 h-4" />
+                  )}
+                  保存回访信息
+                </button>
               </div>
             </div>
           )}
@@ -337,7 +542,7 @@ export default function ComplaintDetail({ id }: Props) {
         {detail.processRecords && detail.processRecords.length > 0 ? (
           <div className="relative pl-6">
             <div className="absolute left-2.5 top-1 bottom-1 w-px bg-gray-200" />
-            {detail.processRecords.map((record, idx) => (
+            {detail.processRecords.map((record) => (
               <div key={record.id} className="relative pb-5 last:pb-0">
                 <div className="absolute -left-3.5 top-0.5 w-3 h-3 rounded-full bg-primary-200 border-2 border-primary-600" />
                 <div className="ml-3">
@@ -359,12 +564,58 @@ export default function ComplaintDetail({ id }: Props) {
         )}
       </div>
 
+      <div className="card p-5">
+        <h3 className="text-sm font-semibold text-gray-700 mb-4 flex items-center gap-2">
+          <MessageSquare className="w-4 h-4 text-primary-600" />
+          审计备注
+        </h3>
+        {detail.auditNotes && detail.auditNotes.length > 0 ? (
+          <div className="space-y-3 mb-4">
+            {detail.auditNotes.map((note) => (
+              <div key={note.id} className="bg-gray-50 rounded-[6px] p-3">
+                <div className="flex items-center gap-2 mb-1">
+                  <User className="w-3.5 h-3.5 text-gray-500" />
+                  <span className="text-sm font-medium text-gray-800">{note.authorName}</span>
+                  <span className="text-xs text-gray-400">({roleLabelMap[note.authorRole] || note.authorRole})</span>
+                  <span className="text-xs text-gray-400 ml-auto">{note.createdAt}</span>
+                </div>
+                <p className="text-sm text-gray-700 whitespace-pre-wrap mt-1">{note.content}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-400 text-center py-3 mb-4">暂无审计备注</p>
+        )}
+        <div className="space-y-2">
+          <textarea
+            value={auditNoteContent}
+            onChange={(e) => setAuditNoteContent(e.target.value)}
+            className="input-field min-h-[80px]"
+            placeholder="输入备注内容..."
+          />
+          <div className="flex justify-end">
+            <button
+              onClick={handleAddAuditNote}
+              disabled={addingNoteLoading || !auditNoteContent.trim()}
+              className="btn-outline flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {addingNoteLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <MessageSquare className="w-4 h-4" />
+              )}
+              添加备注
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div className="card p-4 flex flex-wrap gap-2">
         {canSubmit && (
           <button
             onClick={() => handleAction(() => submitComplaint(id))}
             disabled={actionLoading}
-            className="btn-primary flex items-center gap-1.5"
+            className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
             提交
@@ -374,7 +625,7 @@ export default function ComplaintDetail({ id }: Props) {
           <button
             onClick={() => setShowReturnModal(true)}
             disabled={actionLoading}
-            className="btn-danger flex items-center gap-1.5"
+            className="btn-danger flex items-center gap-1.5 disabled:opacity-50"
           >
             <ArrowLeftCircle className="w-4 h-4" />
             退回
@@ -384,7 +635,7 @@ export default function ComplaintDetail({ id }: Props) {
           <button
             onClick={() => setShowCorrectModal(true)}
             disabled={actionLoading}
-            className="btn-accent flex items-center gap-1.5"
+            className="btn-accent flex items-center gap-1.5 disabled:opacity-50"
           >
             <Edit3 className="w-4 h-4" />
             补正
@@ -394,7 +645,7 @@ export default function ComplaintDetail({ id }: Props) {
           <button
             onClick={() => handleAction(() => resubmitComplaint(id))}
             disabled={actionLoading}
-            className="btn-primary flex items-center gap-1.5"
+            className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
           >
             <RotateCcw className="w-4 h-4" />
             重新提交
@@ -404,21 +655,35 @@ export default function ComplaintDetail({ id }: Props) {
           <button
             onClick={() => handleAction(() => approveToNextStage(id))}
             disabled={actionLoading}
-            className="btn-primary flex items-center gap-1.5"
+            className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
           >
             <ChevronRight className="w-4 h-4" />
-            推进至下一阶段
+            {getApproveButtonText()}
           </button>
+        )}
+        {detail.stage === 'liability_determination' && isBranchManager &&
+          ['submitted', 'resubmitted'].includes(detail.status) && !hasLiabilityInfo && (
+          <span className="flex items-center text-xs text-yellow-600 gap-1 ml-1">
+          <AlertTriangle className="w-4 h-4" />
+          需先完成责任认定
+          </span>
         )}
         {canComplete && (
           <button
             onClick={() => handleAction(() => completeComplaint(id))}
             disabled={actionLoading}
-            className="bg-green-600 text-white px-4 py-2 rounded-[6px] hover:bg-green-700 transition-colors font-medium text-sm flex items-center gap-1.5"
+            className="bg-green-600 text-white px-4 py-2 rounded-[6px] hover:bg-green-700 transition-colors font-medium text-sm flex items-center gap-1.5 disabled:opacity-50"
           >
             <CheckCircle className="w-4 h-4" />
             销项完成
           </button>
+        )}
+        {detail.stage === 'return_visit_closure' && isBranchManager &&
+          ['submitted', 'resubmitted'].includes(detail.status) && !hasVisitInfo && (
+          <span className="flex items-center text-xs text-yellow-600 gap-1 ml-1">
+          <AlertTriangle className="w-4 h-4" />
+          需先填写回访信息
+          </span>
         )}
       </div>
 

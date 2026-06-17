@@ -28,12 +28,7 @@ imp.post('/upload', authMiddleware, async (c) => {
   writeFileSync(filePath, buffer)
 
   try {
-    const result = importService.uploadAndParse({
-      path: filePath,
-      originalname: file.name,
-      size: file.size,
-      mimetype: file.type,
-    }, user.id)
+    const result = importService.uploadAndParse(buffer, file.name, file.name, user.id)
     return c.json(result, 201)
   } catch (err: any) {
     return c.json({ error: err.message }, 400)

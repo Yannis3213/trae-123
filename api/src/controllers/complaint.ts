@@ -124,6 +124,58 @@ complaints.post('/:id/return', authMiddleware, async (c) => {
   }
 })
 
+complaints.post('/:id/liability-determination', authMiddleware, async (c) => {
+  const id = c.req.param('id')
+  const user = c.get('user')
+  const body = await c.req.json()
+
+  try {
+    const result = complaintService.updateLiabilityDetermination(id, user.id, {
+      responsiblePerson: body.responsiblePerson,
+      responsibilityResult: body.responsibilityResult,
+      rectificationPlan: body.rectificationPlan,
+    })
+    return c.json(result)
+  } catch (err: any) {
+    if (err.message.includes('数据已被修改')) {
+      return c.json({ error: err.message }, 409)
+    }
+    return c.json({ error: err.message }, 400)
+  }
+})
+
+complaints.post('/:id/return-visit', authMiddleware, async (c) => {
+  const id = c.req.param('id')
+  const user = c.get('user')
+  const body = await c.req.json()
+
+  try {
+    const result = complaintService.updateReturnVisit(id, user.id, {
+      visitResult: body.visitResult,
+      visitSatisfaction: body.visitSatisfaction,
+    })
+    return c.json(result)
+  } catch (err: any) {
+    if (err.message.includes('数据已被修改')) {
+      return c.json({ error: err.message }, 409)
+    }
+    return c.json({ error: err.message }, 400)
+  }
+})
+
+complaints.post('/:id/audit-notes', authMiddleware, async (c) => {
+  const id = c.req.param('id')
+  const user = c.get('user')
+  const body = await c.req.json()
+
+  try {
+    const result = complaintService.addAuditNote(id, user.id, body.content || '')
+    return c.json(result, 201)
+  } catch (err: any) {
+    return c.json({ error: err.message }, 400)
+  }
+})
+
 complaints.post('/batch', authMiddleware, async (c) => {
   const user = c.get('user')
   const body = await c.req.json() as BatchOperationRequest

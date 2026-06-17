@@ -1,5 +1,5 @@
 import { db } from '../db/index.js'
-import type { Complaint, ComplaintFilters, Attachment, ProcessRecord, AuditNote, CreateComplaintData, CreateAttachmentData, CreateProcessRecordData, CreateAuditNoteData } from '../types/index.js'
+import type { Complaint, ComplaintFilters, Attachment, ProcessRecord, AuditNote, CreateComplaintData, CreateAttachmentData, CreateProcessRecordData, CreateAuditNoteRecordData, UpdateLiabilityDeterminationData, UpdateReturnVisitData } from '../types/index.js'
 import { v4 as uuid } from 'uuid'
 
 function mapComplaint(row: any): Complaint {
@@ -15,6 +15,12 @@ function mapComplaint(row: any): Complaint {
     overdue: !!row.overdue,
     version: row.version,
     exceptionReason: row.exception_reason,
+    responsiblePerson: row.responsible_person,
+    responsibilityResult: row.responsibility_result,
+    rectificationPlan: row.rectification_plan,
+    visitResult: row.visit_result,
+    visitSatisfaction: row.visit_satisfaction,
+    auditRemark: row.audit_remark,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -122,7 +128,7 @@ export function updateStatus(id: string, data: { stage?: string; status?: string
 
   if (result.changes === 0) return null
 
-  return findById(id)
+  return findById(id) ?? null
 }
 
 export function findAttachments(complaintId: string): Attachment[] {
@@ -256,7 +262,7 @@ export function findAuditNotes(complaintId: string): AuditNote[] {
   }))
 }
 
-export function createAuditNote(data: CreateAuditNoteData): AuditNote {
+export function createAuditNote(data: CreateAuditNoteRecordData): AuditNote {
   const id = uuid()
   const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
 
@@ -281,4 +287,43 @@ export function createAuditNote(data: CreateAuditNoteData): AuditNote {
     content: row.content,
     createdAt: row.created_at,
   }
+}
+
+export function updateLiabilityDetermination(id: string, data: UpdateLiabilityDeterminationData, version: number): Complaint | null {
+  const complaint = findById(id)
+  if (!complaint) return null
+  if (complaint.version !== version) return null
+
+  const result = db.prepare(`
+    UPDATE complaints SET
+      responsible_person = ?,
+      responsibility_result = ?,
+      rectification_plan = ?,
+      version = version + 1,
+      updated_at = datetime('now')
+    WHERE id = ? AND version = ?
+  `).run(data.responsiblePerson, data.responsibilityResult, data.rectificationPlan, id, version)
+
+  if (result.changes === 0) return null
+
+  return findById(id) ?? null
+}
+
+export function updateReturnVisit(id: string, data: UpdateReturnVisitData, version: number): Complaint | null {
+  const complaint = findById(id)
+  if (!complaint) return null
+  if (complaint.version !== version) return null
+
+  const result = db.prepare(`
+    UPDATE complaints SET
+      visit_result = ?,
+      visit_satisfaction = ?,
+      version = version + 1,
+      updated_at = datetime('now')
+    WHERE id = ? AND version = ?
+  `).run(data.visitResult, data.visitSatisfaction, id, version)
+
+  if (result.changes === 0) return null
+
+  return findById(id) ?? null
 }
