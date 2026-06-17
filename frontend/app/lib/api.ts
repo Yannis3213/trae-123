@@ -1,4 +1,4 @@
-import { API_BASE, RoleType, ApprovalStatus, ReviewStatus, UrgencyLevel } from './constants';
+import { API_BASE, RoleType, ApprovalStatus, ReviewStatus, UrgencyLevel, AllowedAction } from './constants';
 
 export interface ApiResponse<T = any> {
   code: number;
@@ -27,13 +27,13 @@ export interface ApprovalFormBase {
   exhibition_name: string;
   booth_no: string;
   exhibitor_name: string;
-  contact_person: string;
-  contact_phone: string;
-  build_area: number;
-  build_start_date: string;
-  build_end_date: string;
+  contact_person?: string | null;
+  contact_phone?: string | null;
+  build_area?: number | null;
+  build_start_date?: string | null;
+  build_end_date?: string | null;
   deadline: string;
-  remark?: string;
+  remark?: string | null;
   status: ApprovalStatus;
   status_name: string;
   supplement_reason?: string | null;
@@ -42,27 +42,31 @@ export interface ApprovalFormBase {
   deadline_warning: string | null;
   created_at: string;
   updated_at: string;
-  reviewed_at?: string;
-  archived_at?: string;
+  reviewed_at?: string | null;
+  archived_at?: string | null;
   created_by: number;
   creator_name: string;
   current_handler: string | null;
   responsible_person: string | null;
-  allowed_actions: string[];
+  allowed_actions: AllowedAction[];
 }
 
 export interface BuildApplication {
   id: number;
   approval_id: number;
-  business_license?: string;
-  build_qualification?: string;
-  worker_list?: string;
-  insurance_certificate?: string;
-  safety_commitment?: string;
+  company_license?: string | null;
+  build_qualification?: string | null;
+  worker_list?: string | null;
+  insurance_certificate?: string | null;
+  safety_commitment?: string | null;
+  submit_status: ReviewStatus;
+  submit_remark?: string | null;
+  submitted_by?: number | null;
+  submitted_at?: string | null;
   review_status: ReviewStatus;
-  review_remark?: string;
-  reviewed_by?: string;
-  reviewed_at?: string;
+  review_remark?: string | null;
+  reviewed_by?: number | null;
+  reviewed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -70,14 +74,19 @@ export interface BuildApplication {
 export interface DrawingReview {
   id: number;
   approval_id: number;
-  floor_plan?: string;
-  structure_drawing?: string;
-  electrical_drawing?: string;
-  fire_drawing?: string;
+  layout_drawing?: string | null;
+  structure_drawing?: string | null;
+  electrical_drawing?: string | null;
+  fire_safety_drawing?: string | null;
+  submit_status: ReviewStatus;
+  submit_remark?: string | null;
+  submitted_by?: number | null;
+  submitted_at?: string | null;
   review_status: ReviewStatus;
-  review_remark?: string;
-  reviewed_by?: string;
-  reviewed_at?: string;
+  review_remark?: string | null;
+  reviewer_suggestion?: string | null;
+  reviewed_by?: number | null;
+  reviewed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -85,16 +94,21 @@ export interface DrawingReview {
 export interface EntryRelease {
   id: number;
   approval_id: number;
-  worker_info?: string;
-  vehicle_info?: string;
-  equipment_list?: string;
-  safety_training?: string;
-  emergency_contact?: string;
-  pass_no?: string;
+  worker_count?: number | null;
+  vehicle_info?: string | null;
+  equipment_list?: string | null;
+  expected_entry_time?: string | null;
+  safety_training?: string | null;
+  emergency_contact?: string | null;
+  submit_status: ReviewStatus;
+  submit_remark?: string | null;
+  submitted_by?: number | null;
+  submitted_at?: string | null;
   review_status: ReviewStatus;
-  review_remark?: string;
-  reviewed_by?: string;
-  reviewed_at?: string;
+  review_remark?: string | null;
+  reviewed_by?: number | null;
+  reviewed_at?: string | null;
+  pass_no?: string | null;
   created_at: string;
   updated_at: string;
 }

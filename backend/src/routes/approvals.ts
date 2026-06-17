@@ -559,7 +559,7 @@ app.post('/batch/action', async (c: AuthContext) => {
   for (const row of rows) {
     try {
       if (action === 'supplement' && user.role === ROLES.SUPERVISOR) {
-        if (![APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT].includes(row.status)) {
+        if (!isExpectedStatus(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT])) {
           results.push({ id: row.id, success: false, message: stateConflictMessage(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT]) });
           continue;
         }
@@ -576,7 +576,7 @@ app.post('/batch/action', async (c: AuthContext) => {
         });
         results.push(r);
       } else if (action === 'process' && user.role === ROLES.SUPERVISOR) {
-        if (![APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT].includes(row.status)) {
+        if (!isExpectedStatus(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT])) {
           results.push({ id: row.id, success: false, message: stateConflictMessage(row.status, [APPROVAL_STATUS.DRAFT, APPROVAL_STATUS.SUPPLEMENT]) });
           continue;
         }

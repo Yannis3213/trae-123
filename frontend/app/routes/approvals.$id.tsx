@@ -3,55 +3,22 @@ import { useNavigate, useParams } from '@remix-run/react';
 import dayjs from 'dayjs';
 import AppLayout from '~/components/AppLayout';
 import { AuthProvider, useAuth } from '~/lib/auth-context';
-import { api } from '~/lib/api';
+import { api, ApprovalFormDetail } from '~/lib/api';
 import {
   APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES,
-  URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS, UrgencyLevel,
+  URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS,
   REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES, ACTION_LABELS, AllowedAction
 } from '~/lib/constants';
 import { toast, ConfirmModal } from '~/components/Toast';
-
-interface ApprovalDetail {
-  id: number;
-  form_no: string;
-  exhibition_name: string;
-  booth_no: string;
-  exhibitor_name: string;
-  contact_person: string;
-  contact_phone: string;
-  build_area: number;
-  build_start_date: string;
-  build_end_date: string;
-  deadline: string;
-  status: string;
-  status_name: string;
-  urgency: UrgencyLevel;
-  urgency_name: string;
-  remark: string;
-  supplement_reason: string | null;
-  current_handler: string | null;
-  responsible_person: string | null;
-  creator_name: string;
-  created_at: string;
-  updated_at: string;
-  reviewed_at: string | null;
-  archived_at: string | null;
-  allowed_actions: string[];
-  modules_ready: { build_application: boolean; drawing_review: boolean; entry_release: boolean; };
-  build_application: any;
-  drawing_review: any;
-  entry_release: any;
-  audit_logs: any[];
-}
 
 function ApprovalDetailPage() {
   const { user } = useAuth();
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [data, setData] = useState<ApprovalDetail | null>(null);
+  const [data, setData] = useState<ApprovalFormDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [confirm, setConfirm] = useState<{ open: boolean; action?: string; title?: string; content?: string; danger?: boolean }>({ open: false });
+  const [confirm, setConfirm] = useState<{ open: boolean; action?: AllowedAction; title?: string; content?: string; danger?: boolean }>({ open: false });
 
   const approvalId = Number(id);
 
@@ -72,7 +39,7 @@ function ApprovalDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, id]);
 
-  const doAction = async (action: string, extra?: any) => {
+  const doAction = async (action: AllowedAction, extra?: any) => {
     let res: any;
     switch (action) {
       case 'submit':
@@ -98,7 +65,7 @@ function ApprovalDetailPage() {
     }
   };
 
-  const promptReasonAction = (action: string, label: string) => {
+  const promptReasonAction = (action: AllowedAction, label: string) => {
     const reason = window.prompt(`请填写${label}原因：`, '');
     if (reason !== null && reason.trim()) {
       doAction(action, { reason });
@@ -190,13 +157,14 @@ function ApprovalDetailPage() {
         <div className="flex items-center gap-2">
           <button className="btn-default text-xs" onClick={loadData}>🔄 刷新</button>
           {data.allowed_actions.map(act => {
-            const label: Record<string, string> = {
+            const label: Partial<Record<AllowedAction, string>> = {
               ...ACTION_LABELS,
               submit: '提交审批', save_draft: '暂存草稿',
               resubmit: '补正后重新提交', process: '办理送复核',
               archive: '确认归档', return: '复核退回'
             };
-            const btnClass: Record<string, string> = {
+            const btnClass: Record<AllowedAction, string> = {
+              edit: 'btn-default', save_draft: 'btn-default',
               delete: 'btn-danger', archive: 'btn-success', submit: 'btn-primary',
               resubmit: 'btn-primary', process: 'btn-warning',
               supplement: 'btn-warning', return: 'btn-danger'

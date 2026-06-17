@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from '@remix-run/react';
 import dayjs from 'dayjs';
 import AppLayout from '~/components/AppLayout';
 import { AuthProvider, useAuth } from '~/lib/auth-context';
-import { api } from '~/lib/api';
+import { api, ApprovalFormBase, ApprovalsListResponse } from '~/lib/api';
 import {
   APPROVAL_STATUS, APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, ApprovalStatus,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS, UrgencyLevel, ROLES,
@@ -11,40 +11,14 @@ import {
 } from '~/lib/constants';
 import { toast, ConfirmModal, Modal } from '~/components/Toast';
 
-interface ApprovalItem {
-  id: number;
-  form_no: string;
-  exhibition_name: string;
-  booth_no: string;
-  exhibitor_name: string;
-  contact_person: string;
-  build_area: number;
-  deadline: string;
-  status: ApprovalStatus;
-  status_name: string;
-  urgency: UrgencyLevel;
-  urgency_name: string;
-  deadline_warning: string | null;
-  created_at: string;
-  creator_name: string;
-  allowed_actions: string[];
-  current_handler: string | null;
-}
-
-interface Stats {
-  draft: number;
-  supplement: number;
-  pending_review: number;
-  archived: number;
-  total: number;
-}
+type Stats = ApprovalsListResponse['stats'];
 
 function ApprovalsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
 
-  const [list, setList] = useState<ApprovalItem[]>([]);
+  const [list, setList] = useState<ApprovalFormBase[]>([]);
   const [stats, setStats] = useState<Stats>({ draft: 0, supplement: 0, pending_review: 0, archived: 0, total: 0 });
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -57,10 +31,10 @@ function ApprovalsPage() {
 
   const [selected, setSelected] = useState<number[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
-  const [batchAction, setBatchAction] = useState<string | null>(null);
+  const [batchAction, setBatchAction] = useState<AllowedAction | null>(null);
   const [batchReason, setBatchReason] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmPayload, setConfirmPayload] = useState<{ action: string; id?: number; content?: string } | null>(null);
+  const [confirmPayload, setConfirmPayload] = useState<{ action: AllowedAction; id?: number; content?: string } | null>(null);
 
   const [form, setForm] = useState({
     exhibition_name: '', booth_no: '', exhibitor_name: '', contact_person: '',
@@ -132,7 +106,7 @@ function ApprovalsPage() {
     }
   };
 
-  const doSingleAction = async (action: string, id: number, extra?: any) => {
+  const doSingleAction = async (action: AllowedAction, id: number, extra?: any) => {
     let res: any;
     switch (action) {
       case 'submit':
@@ -175,8 +149,8 @@ function ApprovalsPage() {
     }
   };
 
-  const availableBatch = useMemo(() => {
-    if (!user) return [] as string[];
+  const availableBatch = useMemo((): AllowedAction[] => {
+    if (!user) return [];
     if (user.role === ROLES.REGISTRAR) return ['delete'];
     if (user.role === ROLES.SUPERVISOR) return ['supplement', 'process'];
     if (user.role === ROLES.REVIEWER) return ['archive'];
