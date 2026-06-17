@@ -7,7 +7,7 @@ import { api, ApprovalFormDetail } from '~/lib/api';
 import {
   APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS,
-  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES, ACTION_LABELS, AllowedAction, ALLOWED_ACTIONS
+  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ROLES, ACTION_LABELS, AllowedAction, ALLOWED_ACTIONS, ACTION_BTN_CLASS, ACTION_DETAIL_LABELS, ACTION_CONFIRM
 } from '~/lib/constants';
 import { toast, ConfirmModal } from '~/components/Toast';
 
@@ -157,18 +157,8 @@ function ApprovalDetailPage() {
         <div className="flex items-center gap-2">
           <button className="btn-default text-xs" onClick={loadData}>🔄 刷新</button>
           {data.allowed_actions.map(act => {
-            const label: Partial<Record<AllowedAction, string>> = {
-              ...ACTION_LABELS,
-              submit: '提交审批', save_draft: '暂存草稿',
-              resubmit: '补正后重新提交', process: '办理送复核',
-              archive: '确认归档', return: '复核退回'
-            };
-            const btnClass: Record<AllowedAction, string> = {
-              edit: 'btn-default', save_draft: 'btn-default',
-              delete: 'btn-danger', archive: 'btn-success', submit: 'btn-primary',
-              resubmit: 'btn-primary', process: 'btn-warning',
-              supplement: 'btn-warning', return: 'btn-danger'
-            }[act] || 'btn-default';
+            const label = ACTION_DETAIL_LABELS[act] || ACTION_LABELS[act];
+            const btnClass = ACTION_BTN_CLASS[act] || 'btn-default';
             return (
               <button
                 key={act}
@@ -177,18 +167,18 @@ function ApprovalDetailPage() {
                   if (act === ALLOWED_ACTIONS.EDIT) {
                     toast.info('请在下方各业务模块维护数据后，点击提交/办理按钮推进流程');
                   } else if (act === ALLOWED_ACTIONS.DELETE) {
-                    setConfirm({ open: true, action: ALLOWED_ACTIONS.DELETE, title: '⚠ 删除确认', content: `确定删除审批单「${data.form_no}」？\n此操作不可恢复。`, danger: true });
+                    setConfirm({ open: true, action: ALLOWED_ACTIONS.DELETE, title: ACTION_CONFIRM[act]?.title || '⚠ 删除确认', content: `确定删除审批单「${data.form_no}」？\n此操作不可恢复。`, danger: true });
                   } else if (act === ALLOWED_ACTIONS.SUPPLEMENT || act === ALLOWED_ACTIONS.RETURN) {
-                    promptReasonAction(act, label[act] || act);
+                    promptReasonAction(act, label);
                   } else {
                     setConfirm({
                       open: true, action: act,
-                      title: `确认：${label[act]}`,
-                      content: `确定对审批单「${data.form_no}」执行「${label[act]}」？\n\n当前状态：${data.status_name}`
+                      title: `确认：${label}`,
+                      content: `确定对审批单「${data.form_no}」执行「${label}」？\n\n当前状态：${data.status_name}`
                     });
                   }
                 }}
-              >{label[act] || act}</button>
+              >{label}</button>
             );
           })}
         </div>

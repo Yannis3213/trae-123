@@ -127,4 +127,50 @@ export const ACTION_LABELS: Record<AllowedAction, string> = {
   [ALLOWED_ACTIONS.RETURN]: '退回'
 };
 
+export const ACTION_BTN_CLASS: Record<AllowedAction, string> = {
+  [ALLOWED_ACTIONS.EDIT]: 'btn-default',
+  [ALLOWED_ACTIONS.SAVE_DRAFT]: 'btn-default',
+  [ALLOWED_ACTIONS.DELETE]: 'btn-danger',
+  [ALLOWED_ACTIONS.ARCHIVE]: 'btn-success',
+  [ALLOWED_ACTIONS.SUBMIT]: 'btn-primary',
+  [ALLOWED_ACTIONS.RESUBMIT]: 'btn-primary',
+  [ALLOWED_ACTIONS.PROCESS]: 'btn-warning',
+  [ALLOWED_ACTIONS.SUPPLEMENT]: 'btn-warning',
+  [ALLOWED_ACTIONS.RETURN]: 'btn-danger'
+};
+
+export const ACTION_VARIANTS: Record<AllowedAction, string> = {
+  [ALLOWED_ACTIONS.EDIT]: 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100',
+  [ALLOWED_ACTIONS.SAVE_DRAFT]: 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100',
+  [ALLOWED_ACTIONS.DELETE]: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100',
+  [ALLOWED_ACTIONS.ARCHIVE]: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100',
+  [ALLOWED_ACTIONS.SUBMIT]: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
+  [ALLOWED_ACTIONS.RESUBMIT]: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
+  [ALLOWED_ACTIONS.PROCESS]: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100',
+  [ALLOWED_ACTIONS.SUPPLEMENT]: 'bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100',
+  [ALLOWED_ACTIONS.RETURN]: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
+};
+
+export const ACTION_CONFIRM: Partial<Record<AllowedAction, { title: string; content?: string; type: 'default' | 'danger' }>> = {
+  [ALLOWED_ACTIONS.DELETE]: { title: '⚠ 删除确认', type: 'danger' },
+  [ALLOWED_ACTIONS.SUPPLEMENT]: { title: '退回补正确认', type: 'default' },
+  [ALLOWED_ACTIONS.RETURN]: { title: '退回确认', type: 'danger' },
+  [ALLOWED_ACTIONS.ARCHIVE]: { title: '确认归档', type: 'default' },
+  [ALLOWED_ACTIONS.PROCESS]: { title: '确认办理送审', type: 'default' },
+  [ALLOWED_ACTIONS.SUBMIT]: { title: '确认提交', type: 'default' },
+  [ALLOWED_ACTIONS.RESUBMIT]: { title: '确认补正提交', type: 'default' },
+};
+
+export const ACTION_DETAIL_LABELS: Record<AllowedAction, string> = {
+  [ALLOWED_ACTIONS.EDIT]: '编辑',
+  [ALLOWED_ACTIONS.DELETE]: '删除',
+  [ALLOWED_ACTIONS.SUBMIT]: '提交审批',
+  [ALLOWED_ACTIONS.SAVE_DRAFT]: '暂存草稿',
+  [ALLOWED_ACTIONS.RESUBMIT]: '补正后重新提交',
+  [ALLOWED_ACTIONS.SUPPLEMENT]: '退回补正',
+  [ALLOWED_ACTIONS.PROCESS]: '办理送复核',
+  [ALLOWED_ACTIONS.ARCHIVE]: '确认归档',
+  [ALLOWED_ACTIONS.RETURN]: '复核退回'
+};
+
 export const API_BASE = '/api';

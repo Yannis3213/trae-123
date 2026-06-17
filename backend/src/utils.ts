@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { URGENCY_LEVEL, UrgencyLevel } from './constants.js';
+import { URGENCY_LEVEL, UrgencyLevel, APPROVAL_STATUS, ROLES, SYSTEM_ACTOR } from './constants.js';
 
 export const calcUrgency = (deadline: string): UrgencyLevel => {
   const now = dayjs();
@@ -35,7 +35,7 @@ export const calcResponsible = (status: string, createdBy: string, currentHandle
     case APPROVAL_STATUS.PENDING_REVIEW:
       return currentHandler || ROLES.REVIEWER;
     case APPROVAL_STATUS.ARCHIVED:
-      return 'system';
+      return SYSTEM_ACTOR;
     default:
       return createdBy;
   }

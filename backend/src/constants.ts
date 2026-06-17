@@ -117,3 +117,11 @@ export const ACTION_LABELS: Record<AllowedAction, string> = {
   [ALLOWED_ACTIONS.ARCHIVE]: '归档',
   [ALLOWED_ACTIONS.RETURN]: '退回'
 };
+
+export const RESPONSIBLE_NAMES: Record<RoleType, string> = {
+  [ROLES.REGISTRAR]: '搭建审批登记员',
+  [ROLES.SUPERVISOR]: '搭建审核主管',
+  [ROLES.REVIEWER]: '项目负责人'
+};
+
+export const SYSTEM_ACTOR = 'system';

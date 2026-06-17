@@ -9,6 +9,8 @@ import {
   URGENCY_NAMES,
   REVIEW_STATUS,
   ALLOWED_ACTIONS,
+  RESPONSIBLE_NAMES,
+  SYSTEM_ACTOR,
 } from '../constants.js';
 import { authMiddleware, AuthContext, getIpAddress, requireRole } from '../middleware.js';
 import { calcUrgency, generateFormNo, validateDeadline } from '../utils.js';
@@ -389,7 +391,7 @@ app.post('/:id/submit', requireRole(ROLES.REGISTRAR), async (c: AuthContext) => 
     newStatus: APPROVAL_STATUS.DRAFT,
     action: '提交审批单',
     remark: '登记员已提交，等待搭建审核办理',
-    updates: { current_handler: '搭建审核主管', responsible_person: '搭建审核主管' },
+    updates: { current_handler: RESPONSIBLE_NAMES[ROLES.SUPERVISOR], responsible_person: RESPONSIBLE_NAMES[ROLES.SUPERVISOR] },
   });
   if (!result.success) return c.json({ code: result.id === id ? 500 : 400, message: result.message }, 400);
 
@@ -474,8 +476,8 @@ app.post('/:id/process', requireRole(ROLES.SUPERVISOR), async (c: AuthContext) =
     remark: remark || '三个业务模块均已通过，提交项目负责人复核归档',
     updates: {
       reviewed_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      current_handler: '项目负责人',
-      responsible_person: '项目负责人',
+      current_handler: RESPONSIBLE_NAMES[ROLES.REVIEWER],
+      responsible_person: RESPONSIBLE_NAMES[ROLES.REVIEWER],
     },
   });
   if (!result.success) return c.json({ code: 400, message: result.message }, 400);
@@ -505,7 +507,7 @@ app.post('/:id/archive', requireRole(ROLES.REVIEWER), async (c: AuthContext) => 
     updates: {
       archived_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
       current_handler: null as any,
-      responsible_person: 'system',
+      responsible_person: SYSTEM_ACTOR,
     },
   });
   if (!result.success) return c.json({ code: 400, message: result.message }, 400);

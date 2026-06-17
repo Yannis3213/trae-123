@@ -7,7 +7,7 @@ import { api, ApprovalFormBase, ApprovalsListResponse } from '~/lib/api';
 import {
   APPROVAL_STATUS, APPROVAL_STATUS_COLORS, APPROVAL_STATUS_NAMES, ApprovalStatus,
   URGENCY_COLORS, URGENCY_NAMES, URGENCY_TEXT_COLORS, UrgencyLevel, ROLES,
-  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ACTION_LABELS, AllowedAction, ALLOWED_ACTIONS
+  REVIEW_STATUS_COLORS, REVIEW_STATUS_NAMES, ACTION_LABELS, AllowedAction, ALLOWED_ACTIONS, ACTION_VARIANTS, ACTION_CONFIRM
 } from '~/lib/constants';
 import { toast, ConfirmModal, Modal } from '~/components/Toast';
 
@@ -332,17 +332,7 @@ function ApprovalsPage() {
                       >详情</button>
                       {item.allowed_actions.map(act => {
                         const label = ACTION_LABELS[act] || act;
-                        const variant: Record<AllowedAction, string> = {
-                          edit: 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100',
-                          save_draft: 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100',
-                          delete: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100',
-                          archive: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100',
-                          submit: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
-                          resubmit: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100',
-                          process: 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100',
-                          supplement: 'bg-orange-50 text-orange-600 border-orange-200 hover:bg-orange-100',
-                          return: 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100',
-                        }[act] || 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100';
+                        const variant = ACTION_VARIANTS[act] || ACTION_VARIANTS.edit;
                         return (
                           <button
                             key={act}
@@ -461,7 +451,7 @@ function ApprovalsPage() {
 
       <ConfirmModal
         open={confirmOpen}
-        title={confirmPayload?.action === ALLOWED_ACTIONS.DELETE ? '⚠ 删除确认' : '操作确认'}
+        title={confirmPayload?.action ? (ACTION_CONFIRM[confirmPayload.action]?.title || '操作确认') : '操作确认'}
         content={confirmPayload?.content || (
           (confirmPayload?.action === ALLOWED_ACTIONS.SUPPLEMENT || confirmPayload?.action === ALLOWED_ACTIONS.RETURN)
             ? '请在下一步对话框中填写具体原因'
@@ -469,7 +459,7 @@ function ApprovalsPage() {
         )}
         confirmText="确认"
         cancelText="取消"
-        type={confirmPayload?.action === ALLOWED_ACTIONS.DELETE ? 'danger' : 'default'}
+        type={confirmPayload?.action ? (ACTION_CONFIRM[confirmPayload.action]?.type || 'default') : 'default'}
         onConfirm={() => {
           if (confirmPayload?.action === ALLOWED_ACTIONS.DELETE && confirmPayload.id) {
             doSingleAction(ALLOWED_ACTIONS.DELETE, confirmPayload.id);
