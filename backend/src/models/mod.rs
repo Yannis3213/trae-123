@@ -44,11 +44,14 @@ pub struct Attachment {
     pub id: i64,
     pub order_id: i64,
     #[sqlx(rename = "type")]
+    #[serde(rename = "type")]
     pub type_: String,
     pub name: String,
     pub file_path: String,
     pub file_size: String,
     pub uploader: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploader_role: Option<String>,
     pub created_at: DateTime<Local>,
 }
 
@@ -80,6 +83,7 @@ pub struct ExceptionReason {
     pub order_id: i64,
     pub reason: String,
     #[sqlx(rename = "type")]
+    #[serde(rename = "type")]
     pub type_: String,
     pub reporter: String,
     pub created_at: DateTime<Local>,

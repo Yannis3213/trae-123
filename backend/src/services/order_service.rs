@@ -468,10 +468,11 @@ pub async fn add_attachment(
     file_path: &str,
     file_size: &str,
     uploader: &str,
+    uploader_role: &str,
 ) -> Result<Attachment> {
     let result = sqlx::query(
-        r#"INSERT INTO attachments (order_id, type, name, file_path, file_size, uploader)
-           VALUES (?, ?, ?, ?, ?, ?)"#
+        r#"INSERT INTO attachments (order_id, type, name, file_path, file_size, uploader, uploader_role)
+           VALUES (?, ?, ?, ?, ?, ?, ?)"#
     )
     .bind(order_id)
     .bind(type_)
@@ -479,6 +480,7 @@ pub async fn add_attachment(
     .bind(file_path)
     .bind(file_size)
     .bind(uploader)
+    .bind(uploader_role)
     .execute(pool)
     .await?;
 
@@ -558,7 +560,7 @@ pub async fn upload_attachment(
     let saved_path_str = file_path.to_string_lossy().to_string();
 
     let att = add_attachment(
-        pool, order_id, type_, file_name, &saved_path_str, &file_size_str, uploader
+        pool, order_id, type_, file_name, &saved_path_str, &file_size_str, uploader, operator_role
     ).await?;
 
     // 记录处理记录

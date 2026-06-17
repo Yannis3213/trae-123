@@ -13,6 +13,8 @@ pub struct AttachmentForm<'r> {
     pub file: TempFile<'r>,
     pub type_: &'r str,
     pub remark: Option<&'r str>,
+    pub operator: Option<&'r str>,
+    pub operator_role: Option<&'r str>,
 }
 
 #[get("/api/orders?<status>&<search>&<page>&<page_size>")]
@@ -238,10 +240,10 @@ pub async fn delete_attachment(
 pub async fn upload_attachment(
     pool: &State<DbPool>,
     id: i64,
-    mut form: Form<AttachmentForm<'_>>,
+    form: Form<AttachmentForm<'_>>,
 ) -> Result<Json<Attachment>, (Status, String)> {
-    let operator = "用户";
-    let operator_role = "service_advisor";
+    let operator = form.operator.unwrap_or("用户");
+    let operator_role = form.operator_role.unwrap_or("service_advisor");
 
     let file_name = form.file.name().unwrap_or("unnamed").to_string();
     let file_size_u64 = form.file.len() as u64;

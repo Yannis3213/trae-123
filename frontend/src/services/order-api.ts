@@ -88,10 +88,12 @@ export const orderApi = {
     return apiClient.get<Attachment[]>(`/orders/${id}/attachments`);
   },
 
-  uploadAttachment(id: number, file: File, type: string, remark?: string): Promise<Attachment> {
+  uploadAttachment(id: number, file: File, type: string, operator?: string, operatorRole?: string, remark?: string): Promise<Attachment> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('type_', type);
+    if (operator) formData.append('operator', operator);
+    if (operatorRole) formData.append('operator_role', operatorRole);
     if (remark) formData.append('remark', remark);
     return apiClient.upload<Attachment>(`/orders/${id}/attachments`, formData);
   },

@@ -22,6 +22,10 @@ pub async fn init_db(database_url: &str) -> Result<DbPool> {
         .execute(&pool)
         .await?;
 
+    sqlx::query("ALTER TABLE attachments ADD COLUMN uploader_role TEXT DEFAULT ''")
+        .execute(&pool)
+        .await.ok();
+
     seed_data(&pool).await?;
 
     Ok(pool)

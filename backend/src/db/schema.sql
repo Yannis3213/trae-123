@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     file_path TEXT NOT NULL,
     file_size TEXT NOT NULL,
     uploader TEXT NOT NULL,
+    uploader_role TEXT DEFAULT '',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (order_id) REFERENCES service_orders(id) ON DELETE CASCADE
 );

@@ -50,6 +50,7 @@ export interface Attachment {
   file_path: string;
   file_size: string;
   uploader: string;
+  uploader_role?: string;
   created_at: string;
 }
 

@@ -858,7 +858,6 @@ export class OrderDetail extends LitElement {
     const file = input.files?.[0];
     if (!file || !this.order || !this.currentUser) return;
 
-    // 前端角色状态校验
     if (!this.canUploadAttachment(this.currentUser.role, this.order.status, type)) {
       alert(`当前角色(${ROLE_LABELS[this.currentUser.role]})在状态(${this.getStatusLabel(this.order.status)})下不允许上传${this.getAttachmentTypeLabel(type)}`);
       input.value = '';
@@ -868,7 +867,14 @@ export class OrderDetail extends LitElement {
     this.uploadLoadingType = type;
     this.uploadError = '';
     try {
-      await orderApi.uploadAttachment(this.order.id, file, type);
+      await orderApi.uploadAttachment(
+        this.order.id,
+        file,
+        type,
+        this.currentUser.name,
+        this.currentUser.role,
+        this.remark || undefined,
+      );
       await this.loadOrderDetail();
     } catch (err) {
       const msg = err instanceof Error ? err.message : '未知错误';
@@ -1427,7 +1433,7 @@ export class OrderDetail extends LitElement {
                     <div class="attachment-name">${att.name}</div>
                     <div class="attachment-meta">
                       <span class="tag tag-${att.type}">${this.getAttachmentTypeLabel(att.type)}</span>
-                      · ${this.formatFileSize(att.file_size)} · ${att.uploader} · ${formatDateTime(att.created_at)}
+                      · ${this.formatFileSize(att.file_size)} · ${att.uploader}${att.uploader_role ? `(${ROLE_LABELS[att.uploader_role as UserRole] || att.uploader_role})` : ''} · ${formatDateTime(att.created_at)}
                     </div>
                   </div>
                   ${order.status !== 'synced'
