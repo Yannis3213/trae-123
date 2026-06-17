@@ -10,7 +10,7 @@ import (
 	customMiddleware "trae-123-8/backend/internal/middleware"
 	"trae-123-8/backend/internal/handlers"
 	"trae-123-8/backend/internal/models"
-	"trae-123-8/backend/pkg/seeds"
+	"trae-123-8/backend/internal/seeds"
 )
 
 func main() {

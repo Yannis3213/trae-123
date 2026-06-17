@@ -470,6 +470,7 @@ export class ApplicationListComponent implements OnInit {
   loadData(): void {
     this.applicationService.getStatistics().subscribe(stats => {
       this.statistics = stats;
+      this.updatePendingCounts();
     });
 
     this.applicationService.getApplications().subscribe(apps => {
@@ -480,12 +481,17 @@ export class ApplicationListComponent implements OnInit {
   }
 
   updatePendingCounts(): void {
-    this.pendingHandleCount = this.applications.filter(
-      a => a.status === 'pending_review' && !a.handled_completed
-    ).length;
-    this.pendingArchiveCount = this.applications.filter(
-      a => a.status === 'pending_review' && a.handled_completed
-    ).length;
+    if (this.statistics) {
+      this.pendingHandleCount = this.statistics.pending_handle || 0;
+      this.pendingArchiveCount = this.statistics.pending_archive || 0;
+    } else {
+      this.pendingHandleCount = this.applications.filter(
+        a => a.status === 'pending_review' && !a.handled_completed
+      ).length;
+      this.pendingArchiveCount = this.applications.filter(
+        a => a.status === 'pending_review' && a.handled_completed
+      ).length;
+    }
   }
 
   applyFilter(): void {

@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
+import { forkJoin } from 'rxjs';
 import { ApplicationService } from '../../services/application.service';
 import { PermissionService } from '../../services/permission.service';
 import { AuthService } from '../../services/auth.service';
@@ -402,12 +403,14 @@ export class ApplicationDetailComponent implements OnInit {
   }
 
   loadData(id: number): void {
-    this.applicationService.getApplication(id).subscribe(app => {
-      this.application = app;
-    });
-
-    this.applicationService.getApplicationLogs(id).subscribe(logs => {
-      this.logs = logs;
+    forkJoin({
+      app: this.applicationService.getApplication(id),
+      logs: this.applicationService.getApplicationLogs(id)
+    }).subscribe({
+      next: (result) => {
+        this.application = result.app;
+        this.logs = result.logs;
+      }
     });
   }
 

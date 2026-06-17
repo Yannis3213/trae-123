@@ -87,7 +87,7 @@ trae-123-8/
 │   │   ├── middleware/auth.go       # JWT 认证 + 角色权限
 │   │   ├── middleware/cors.go       # CORS 白名单 3008
 │   │   └── database/database.go     # SQLite 建表
-│   ├── pkg/seeds/seeds.go           # SQLite 种子数据（可提交）
+│   ├── internal/seeds/seeds.go       # SQLite 种子数据（可提交目录）
 │   └── go.mod
 ├── frontend/                        # Angular 前端
 │   ├── src/
@@ -157,8 +157,8 @@ npm start   # 实际执行: ng serve --port 3008 --host 0.0.0.0
 | TS202606008 | 吴奶奶 | 草稿 | - | 待提交 | 退回补正 | 高 | 李护理员 | 需补充72小时内健康证明 |
 | TS202606009 | 马爷爷 | 待复核 | **true** | 待归档 | 正常 | 低 | 待复核负责人 | 已办理完成，待归档 |
 
-### 操作日志（共28条，与状态同口径）
-- 每条申请的完整操作历史
+### 操作日志（共33条，与状态同口径）
+- 每条申请均有完整操作历史（含创建申请记录）
 - 操作日志与当前申请状态完全对应
 - 含业务线标签、操作人、角色、状态变化、备注
 

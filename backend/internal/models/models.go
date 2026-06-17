@@ -146,8 +146,10 @@ type UpdateStatusRequest struct {
 }
 
 type Statistics struct {
-	Total         int64 `json:"total"`
-	Draft         int64 `json:"draft"`
-	PendingReview int64 `json:"pending_review"`
-	Archived      int64 `json:"archived"`
+	Total          int64 `json:"total"`
+	Draft          int64 `json:"draft"`
+	PendingReview  int64 `json:"pending_review"`
+	PendingHandle  int64 `json:"pending_handle"`
+	PendingArchive int64 `json:"pending_archive"`
+	Archived       int64 `json:"archived"`
 }

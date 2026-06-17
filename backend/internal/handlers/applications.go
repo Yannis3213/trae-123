@@ -296,10 +296,8 @@ func UpdateApplicationStatus(w http.ResponseWriter, r *http.Request) {
 
 	case models.RoleRegistrar:
 		if newStatus == "pending_review" {
-			updateFields = append(updateFields, "correction_note = ?")
-			if len(updateArgs) > 0 {
-				_ = req.CorrectionNote
-			}
+			updateFields = append(updateFields, "correction_note = ?", "handled_completed = 0", "handled_at = NULL")
+			updateArgs = append(updateArgs, "")
 		}
 	}
 
@@ -364,6 +362,8 @@ func GetStatistics(w http.ResponseWriter, r *http.Request) {
 	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications").Scan(&stats.Total)
 	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ?", models.StatusDraft).Scan(&stats.Draft)
 	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ?", models.StatusPendingReview).Scan(&stats.PendingReview)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ? AND handled_completed = 0", models.StatusPendingReview).Scan(&stats.PendingHandle)
+	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ? AND handled_completed = 1", models.StatusPendingReview).Scan(&stats.PendingArchive)
 	database.DB.QueryRow("SELECT COUNT(*) FROM visit_applications WHERE status = ?", models.StatusArchived).Scan(&stats.Archived)
 
 	w.Header().Set("Content-Type", "application/json")

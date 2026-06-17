@@ -93,6 +93,8 @@ export interface Statistics {
   total: number;
   draft: number;
   pending_review: number;
+  pending_handle: number;
+  pending_archive: number;
   archived: number;
 }
 
