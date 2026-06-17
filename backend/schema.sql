@@ -63,19 +63,20 @@ INSERT OR IGNORE INTO users (id, username, password_hash, name, role) VALUES
 ('u002', 'dentist', 'pbkdf2:sha256:100000$demo$7a70d41f2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e', '李医生', 'dentist'),
 ('u003', 'director', 'pbkdf2:sha256:100000$demo$7a70d41f2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e', '王院长', 'director');
 
-INSERT OR IGNORE INTO appointments (id, patient_name, patient_phone, appointment_time, status, current_handler_id, deadline) VALUES
-('a001', '张三', '13800138001', '2026-06-20 09:00:00', 'pending_assign', 'u001', '2026-06-25 23:59:59'),
-('a002', '李四', '13800138002', '2026-06-19 14:30:00', 'pending_assign', 'u001', '2026-06-20 23:59:59'),
-('a003', '王五', '13800138003', '2026-06-18 10:00:00', 'transferred', 'u002', '2026-06-18 23:59:59'),
-('a004', '赵六', '13800138004', '2026-06-17 15:00:00', 'followed_up', 'u003', '2026-06-17 23:59:59'),
-('a005', '钱七', '13800138005', '2026-06-22 11:00:00', 'pending_assign', 'u001', '2026-06-30 23:59:59'),
-('a006', '孙八', '13800138006', '2026-06-18 08:30:00', 'pending_assign', 'u001', '2026-06-19 23:59:59'),
-('a007', '周九', '13800138007', '2026-06-15 16:00:00', 'transferred', 'u002', '2026-06-16 23:59:59'),
-('a008', '吴十', '13800138008', '2026-06-21 13:00:00', 'pending_assign', 'u001', '2026-06-28 23:59:59');
+INSERT OR IGNORE INTO appointments (id, patient_name, patient_phone, appointment_time, status, current_handler_id, deadline, version) VALUES
+('a001', '张三', '13800138001', '2026-06-20 09:00:00', 'pending_assign', 'u001', '2026-06-25 23:59:59', 1),
+('a002', '李四', '13800138999', '2026-06-19 16:00:00', 'pending_assign', 'u001', '2026-06-20 23:59:59', 2),
+('a003', '王五', '13800138003', '2026-06-18 10:00:00', 'transferred', 'u002', '2026-06-18 23:59:59', 2),
+('a004', '赵六', '13800138004', '2026-06-17 15:00:00', 'followed_up', 'u003', '2026-06-17 23:59:59', 3),
+('a005', '钱七', '13800138005', '2026-06-22 11:00:00', 'pending_assign', 'u001', '2026-06-30 23:59:59', 1),
+('a006', '孙八', '13800138006', '2026-06-18 08:30:00', 'pending_assign', 'u001', '2026-06-20 12:00:00', 2),
+('a007', '周九', '13800138007', '2026-06-15 16:00:00', 'transferred', 'u002', '2026-06-16 23:59:59', 2),
+('a008', '吴十', '13800138008', '2026-06-21 13:00:00', 'pending_assign', 'u001', '2026-06-28 23:59:59', 1);
 
 INSERT OR IGNORE INTO appointment_tracks (id, appointment_id, operator_id, operator_role, action, from_status, to_status, remark) VALUES
 ('t001', 'a001', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '录入患者基本信息和预约时间'),
 ('t002', 'a002', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '患者要求下午就诊'),
+('t013', 'a002', 'u001', 'front_desk', '维护入口数据', NULL, NULL, '预约时间: 2026-06-19 14:30:00 → 2026-06-19 16:00:00; 联系电话: 13800138002 → 13800138999'),
 ('t003', 'a003', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '洗牙项目'),
 ('t004', 'a003', 'u002', 'dentist', '核对预约信息', 'pending_assign', 'transferred', '已确认患者到诊，完成洗牙治疗'),
 ('t005', 'a004', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '补牙项目'),
@@ -83,6 +84,7 @@ INSERT OR IGNORE INTO appointment_tracks (id, appointment_id, operator_id, opera
 ('t007', 'a004', 'u003', 'director', '确认处理结果', 'transferred', 'followed_up', '治疗过程规范，已回访患者确认满意度'),
 ('t008', 'a005', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '牙齿矫正初诊'),
 ('t009', 'a006', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '根管治疗预约，截止日期较紧'),
+('t014', 'a006', 'u001', 'front_desk', '维护入口数据', NULL, NULL, '截止时间: 2026-06-19 23:59:59 → 2026-06-20 12:00:00'),
 ('t010', 'a007', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '拔牙预约'),
 ('t011', 'a007', 'u002', 'dentist', '核对预约信息', 'pending_assign', 'transferred', '已确认到诊，完成拔牙手术，已逾期处理'),
 ('t012', 'a008', 'u001', 'front_desk', '维护入口数据', NULL, 'pending_assign', '种植牙咨询');

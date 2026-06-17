@@ -68,6 +68,14 @@ export const AppointmentList: React.FC = () => {
     loadAppointments();
   }, [loadAppointments]);
 
+  useEffect(() => {
+    const handleAppointmentUpdated = () => {
+      loadAppointments();
+    };
+    window.addEventListener('appointment-updated', handleAppointmentUpdated);
+    return () => window.removeEventListener('appointment-updated', handleAppointmentUpdated);
+  }, [loadAppointments]);
+
   const filteredAppointments = appointments.filter(
     (apt) =>
       apt.patientName.includes(searchText) ||

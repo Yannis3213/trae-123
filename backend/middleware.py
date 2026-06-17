@@ -32,7 +32,17 @@ def generate_token(user_id: str, role: str, name: str) -> str:
 def verify_token(token: str):
     return TOKEN_STORE.get(token)
 
-def log_exception(db, appointment_id, operator_id, error_type, error_message, request_data=None):
+def log_exception(db, appointment_id, operator_id, error_type, error_message, request_data=None, deduplicate=True):
+    if deduplicate:
+        cursor = db.execute('''
+            SELECT id FROM exception_logs
+            WHERE appointment_id = ? AND operator_id = ? AND error_type = ? AND error_message = ?
+            AND created_at >= datetime('now', '-1 minute')
+            ORDER BY created_at DESC LIMIT 1
+        ''', (appointment_id, operator_id, error_type, error_message))
+        if cursor.fetchone():
+            return
+
     db.execute(
         'INSERT INTO exception_logs (id, appointment_id, operator_id, error_type, error_message, request_data) '
         'VALUES (?, ?, ?, ?, ?, ?)',

@@ -55,6 +55,7 @@ export const AppointmentDetail: React.FC = () => {
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editTime, setEditTime] = useState('');
+  const [editDeadline, setEditDeadline] = useState('');
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState('');
 
@@ -102,6 +103,7 @@ export const AppointmentDetail: React.FC = () => {
     setEditName(appointment.patientName);
     setEditPhone(appointment.patientPhone);
     setEditTime(appointment.appointmentTime.slice(0, 16));
+    setEditDeadline(appointment.deadline.slice(0, 16));
     setEditMode(true);
     setEditError('');
   };
@@ -115,10 +117,12 @@ export const AppointmentDetail: React.FC = () => {
         patient_name: editName,
         patient_phone: editPhone,
         appointment_time: editTime,
+        deadline: editDeadline,
         version: appointment.version,
       });
       setEditMode(false);
-      loadData();
+      await loadData();
+      window.dispatchEvent(new CustomEvent('appointment-updated', { detail: { id } }));
     } catch (e: any) {
       setEditError(e.message || '保存失败');
     } finally {
@@ -174,7 +178,7 @@ export const AppointmentDetail: React.FC = () => {
                 <WarningDot level={appointment.warningLevel} showLabel />
               </div>
               {editMode ? (
-                <div className="flex items-center gap-2 mt-2">
+                <div className="flex flex-wrap items-center gap-2 mt-2">
                   <input
                     className="input-field text-sm py-1 w-32"
                     value={editName}
@@ -187,12 +191,24 @@ export const AppointmentDetail: React.FC = () => {
                     onChange={(e) => setEditPhone(e.target.value)}
                     placeholder="电话"
                   />
-                  <input
-                    type="datetime-local"
-                    className="input-field text-sm py-1"
-                    value={editTime}
-                    onChange={(e) => setEditTime(e.target.value)}
-                  />
+                  <div>
+                    <label className="text-xs text-gray-500 mr-1">预约</label>
+                    <input
+                      type="datetime-local"
+                      className="input-field text-sm py-1"
+                      value={editTime}
+                      onChange={(e) => setEditTime(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-500 mr-1">截止</label>
+                    <input
+                      type="datetime-local"
+                      className="input-field text-sm py-1"
+                      value={editDeadline}
+                      onChange={(e) => setEditDeadline(e.target.value)}
+                    />
+                  </div>
                   <button onClick={handleSaveEdit} disabled={editLoading} className="btn-primary text-xs py-1 px-3">
                     保存
                   </button>

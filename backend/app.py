@@ -113,7 +113,7 @@ def update_appointment(appointment_id):
         return jsonify({'error': '仅前台顾问可修改预约记录'}), 403
 
     db = get_db()
-    cursor = db.execute('SELECT status, version FROM appointments WHERE id = ?', (appointment_id,))
+    cursor = db.execute('SELECT status, version, patient_name, patient_phone, appointment_time, deadline FROM appointments WHERE id = ?', (appointment_id,))
     apt = cursor.fetchone()
     if not apt:
         return jsonify({'error': '预约记录不存在'}), 404
@@ -131,29 +131,62 @@ def update_appointment(appointment_id):
     if version is not None and version != apt['version']:
         return jsonify({'error': '数据版本冲突，请刷新后重试'}), 409
 
+    old_values = {
+        'patient_name': apt['patient_name'],
+        'patient_phone': apt['patient_phone'],
+        'appointment_time': apt['appointment_time'],
+        'deadline': apt['deadline'],
+    }
+    new_values = {
+        'patient_name': patient_name,
+        'patient_phone': patient_phone,
+        'appointment_time': appointment_time,
+        'deadline': deadline,
+    }
+
+    field_labels = {
+        'patient_name': '患者姓名',
+        'patient_phone': '联系电话',
+        'appointment_time': '预约时间',
+        'deadline': '截止时间',
+    }
+
     updates = []
     params = []
-    if patient_name is not None:
-        updates.append('patient_name = ?')
-        params.append(patient_name)
-    if patient_phone is not None:
-        updates.append('patient_phone = ?')
-        params.append(patient_phone)
-    if appointment_time is not None:
-        updates.append('appointment_time = ?')
-        params.append(appointment_time)
-    if deadline is not None:
-        updates.append('deadline = ?')
-        params.append(deadline)
+    changed_fields = []
 
-    if updates:
-        updates.append('version = version + 1')
-        updates.append("updated_at = datetime('now')")
-        params.append(appointment_id)
-        db.execute(f"UPDATE appointments SET {', '.join(updates)} WHERE id = ?", params)
-        db.commit()
+    for field in ['patient_name', 'patient_phone', 'appointment_time', 'deadline']:
+        new_val = new_values.get(field)
+        if new_val is not None and new_val != old_values[field]:
+            updates.append(f'{field} = ?')
+            params.append(new_val)
+            changed_fields.append(f'{field_labels[field]}: {old_values[field]} → {new_val}')
 
-    return jsonify({'success': True, 'message': '预约记录更新成功'})
+    if not updates:
+        return jsonify({'success': True, 'message': '无变更内容', 'updated': False})
+
+    updates.append('version = version + 1')
+    updates.append("updated_at = datetime('now')")
+    params.append(appointment_id)
+    db.execute(f"UPDATE appointments SET {', '.join(updates)} WHERE id = ?", params)
+
+    track_remark = '; '.join(changed_fields) if changed_fields else '更新预约信息'
+    db.execute('''
+        INSERT INTO appointment_tracks
+        (id, appointment_id, operator_id, operator_role, action, from_status, to_status, remark)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
+    ''', (
+        str(uuid.uuid4()),
+        appointment_id,
+        user['user_id'],
+        user['role'],
+        '维护入口数据',
+        track_remark
+    ))
+
+    db.commit()
+
+    return jsonify({'success': True, 'message': '预约记录更新成功', 'updated': True, 'changes': changed_fields})
 
 @app.route('/api/appointments', methods=['GET'])
 @auth_required
@@ -363,9 +396,6 @@ def batch_update_status():
             )
 
             if not validation['success']:
-                log_exception(db, apt_id, user['user_id'], validation.get('errorCode') or 'batch_error',
-                              validation.get('errorMessage') or '批量处理失败',
-                              {'target_status': target_status, 'item': item})
                 results.append({
                     'appointmentId': apt_id,
                     'success': False,
