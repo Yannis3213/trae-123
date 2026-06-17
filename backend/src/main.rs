@@ -312,15 +312,16 @@ fn build_evidence_and_audit(
     evidence_url: Option<&str>,
     evidence: Option<EvidenceInline>,
 ) -> rusqlite::Result<i64> {
+    let has_evidence = evidence.is_some();
     let evidence_id = if let Some(ref ev) = evidence {
-        match add_evidence(
+        let eid = add_evidence(
             conn,
             task_id,
             None,
             operator_id,
             Some(operator_name),
             ev.evidence_type.as_deref().unwrap_or(match action {
-                "process" => "process",
+                "process" | "correct" => "process",
                 "submit" => "process",
                 "review" => "review",
                 "return" => "correction",
@@ -329,6 +330,7 @@ fn build_evidence_and_audit(
             }),
             ev.title.as_deref().unwrap_or(&format!("{}证据", match action {
                 "process" => "过程",
+                "correct" => "补正",
                 "submit" => "提交复核",
                 "review" => "复核",
                 "return" => "退回补正",
@@ -339,10 +341,8 @@ fn build_evidence_and_audit(
             ev.file_url.as_deref(),
             ev.file_name.as_deref(),
             None,
-        ) {
-            Ok(eid) => Some(eid),
-            _ => None,
-        }
+        )?;
+        Some(eid)
     } else {
         None
     };
@@ -367,10 +367,17 @@ fn build_evidence_and_audit(
     )?;
 
     if let Some(eid) = evidence_id {
-        let _ = conn.execute(
+        conn.execute(
             "UPDATE task_evidences SET audit_log_id = ?1 WHERE id = ?2",
             params![log_id, eid],
-        );
+        )?;
+    }
+
+    if has_evidence && evidence_id.is_none() {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
+            Some("证据写入失败".to_string()),
+        ));
     }
 
     Ok(log_id)
@@ -498,14 +505,24 @@ async fn process_task_handler(
         return Json(ApiResponse::error("当前状态不支持处理操作"));
     }
 
-    if let Err(e) = update_task_status(&db.conn, body.task_id, "in_progress", "store_manager") {
+    let action = if task.status == "returned" { "correct" } else { "process" };
+    let evidence = body.evidence.clone();
+
+    let tx = match db.conn.unchecked_transaction() {
+        Ok(tx) => tx,
+        Err(e) => return Json(ApiResponse::error(&format!("开启事务失败: {}", e))),
+    };
+
+    if let Err(e) = tx.execute(
+        "UPDATE promotion_tasks SET status = 'in_progress', current_role = 'store_manager', updated_at = datetime('now', 'localtime') WHERE id = ?1",
+        params![body.task_id],
+    ) {
+        let _ = tx.rollback();
         return Json(ApiResponse::error(&format!("处理任务失败: {}", e)));
     }
 
-    let action = if task.status == "returned" { "correct" } else { "process" };
-    let evidence = body.evidence.clone();
-    let _ = build_evidence_and_audit(
-        &db.conn,
+    if let Err(e) = build_evidence_and_audit(
+        &tx,
         body.task_id,
         &task.task_no,
         body.operator_id,
@@ -517,7 +534,14 @@ async fn process_task_handler(
         body.remark.as_deref(),
         body.evidence_url.as_deref(),
         evidence,
-    );
+    ) {
+        let _ = tx.rollback();
+        return Json(ApiResponse::error(&format!("证据写入失败，操作已回滚: {}", e)));
+    }
+
+    if let Err(e) = tx.commit() {
+        return Json(ApiResponse::error(&format!("提交事务失败: {}", e)));
+    }
 
     Json(ApiResponse::success("处理成功".to_string()))
 }
@@ -583,13 +607,27 @@ async fn return_task_handler(
         return Json(ApiResponse::error("当前状态不支持退回操作"));
     }
 
-    if let Err(e) = return_task(&db.conn, body.task_id, &body.return_reason) {
+    let evidence = body.evidence.clone();
+
+    let tx = match db.conn.unchecked_transaction() {
+        Ok(tx) => tx,
+        Err(e) => return Json(ApiResponse::error(&format!("开启事务失败: {}", e))),
+    };
+
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    if let Err(e) = tx.execute(
+        "UPDATE promotion_tasks 
+         SET status = 'returned', current_role = 'store_manager', 
+             return_reason = ?1, updated_at = ?2
+         WHERE id = ?3",
+        params![body.return_reason, now, body.task_id],
+    ) {
+        let _ = tx.rollback();
         return Json(ApiResponse::error(&format!("退回任务失败: {}", e)));
     }
 
-    let evidence = body.evidence.clone();
-    let _ = build_evidence_and_audit(
-        &db.conn,
+    if let Err(e) = build_evidence_and_audit(
+        &tx,
         body.task_id,
         &task.task_no,
         body.operator_id,
@@ -601,7 +639,14 @@ async fn return_task_handler(
         Some(&body.return_reason),
         None,
         evidence,
-    );
+    ) {
+        let _ = tx.rollback();
+        return Json(ApiResponse::error(&format!("证据写入失败，操作已回滚: {}", e)));
+    }
+
+    if let Err(e) = tx.commit() {
+        return Json(ApiResponse::error(&format!("提交事务失败: {}", e)));
+    }
 
     Json(ApiResponse::success("退回成功".to_string()))
 }
@@ -661,13 +706,26 @@ async fn archive_task_handler(
         return Json(ApiResponse::error("当前状态不支持归档操作"));
     }
 
-    if let Err(e) = archive_task(&db.conn, body.task_id) {
+    let evidence = body.evidence.clone();
+
+    let tx = match db.conn.unchecked_transaction() {
+        Ok(tx) => tx,
+        Err(e) => return Json(ApiResponse::error(&format!("开启事务失败: {}", e))),
+    };
+
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    if let Err(e) = tx.execute(
+        "UPDATE promotion_tasks 
+         SET status = 'completed', current_role = 'buyer', updated_at = ?1
+         WHERE id = ?2",
+        params![now, body.task_id],
+    ) {
+        let _ = tx.rollback();
         return Json(ApiResponse::error(&format!("归档任务失败: {}", e)));
     }
 
-    let evidence = body.evidence.clone();
-    let _ = build_evidence_and_audit(
-        &db.conn,
+    if let Err(e) = build_evidence_and_audit(
+        &tx,
         body.task_id,
         &task.task_no,
         body.operator_id,
@@ -679,7 +737,14 @@ async fn archive_task_handler(
         body.remark.as_deref(),
         None,
         evidence,
-    );
+    ) {
+        let _ = tx.rollback();
+        return Json(ApiResponse::error(&format!("证据写入失败，操作已回滚: {}", e)));
+    }
+
+    if let Err(e) = tx.commit() {
+        return Json(ApiResponse::error(&format!("提交事务失败: {}", e)));
+    }
 
     Json(ApiResponse::success("归档成功".to_string()))
 }

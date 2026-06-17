@@ -215,10 +215,42 @@
                   </el-form>
                 </div>
 
-                <div v-if="task?.status === 'reviewed'" class="action-buttons">
-                  <el-button type="success" :loading="archiveLoading" size="large" @click="handleArchive">
-                    <el-icon><FolderChecked /></el-icon>归档任务
-                  </el-button>
+                <div v-if="task?.status === 'reviewed'" class="action-form">
+                  <div class="form-title">
+                    <el-icon><FolderChecked /></el-icon>
+                    <span>归档任务</span>
+                  </div>
+                  <el-form :model="archiveForm" label-width="110px">
+                    <el-form-item label="归档说明">
+                      <el-input v-model="archiveForm.remark" type="textarea" :rows="2" style="width: 320px" placeholder="请输入归档说明" />
+                    </el-form-item>
+                    <el-divider content-position="left">
+                      <el-icon><Paperclip /></el-icon>归档证据材料
+                    </el-divider>
+                    <el-form-item label="证据类型">
+                      <el-select v-model="archiveForm.evidence.evidence_type" placeholder="请选择证据类型" style="width: 320px">
+                        <el-option label="归档凭证" value="archive" />
+                        <el-option label="过程证据" value="process" />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="证据标题">
+                      <el-input v-model="archiveForm.evidence.title" placeholder="如：最终确认单" style="width: 320px" />
+                    </el-form-item>
+                    <el-form-item label="证据描述">
+                      <el-input v-model="archiveForm.evidence.description" type="textarea" :rows="2" style="width: 320px" placeholder="描述证据内容" />
+                    </el-form-item>
+                    <el-form-item label="文件链接">
+                      <el-input v-model="archiveForm.evidence.file_url" placeholder="归档文件URL链接" style="width: 320px" />
+                    </el-form-item>
+                    <el-form-item label="文件名称">
+                      <el-input v-model="archiveForm.evidence.file_name" placeholder="文件名，如：归档确认书.pdf" style="width: 320px" />
+                    </el-form-item>
+                    <el-form-item>
+                      <el-button type="success" :loading="archiveLoading" size="large" @click="handleArchive">
+                        <el-icon><Check /></el-icon>确认归档
+                      </el-button>
+                    </el-form-item>
+                  </el-form>
                 </div>
               </div>
 
@@ -233,11 +265,43 @@
                   <template #title>处理中：请完成所有核验工作后提交复核</template>
                 </el-alert>
 
-                <div class="action-buttons" v-if="task?.status === 'assigned' || task?.status === 'returned'">
-                  <el-button type="primary" size="large" :loading="processLoading" @click="handleProcess">
+                <div class="action-form" v-if="task?.status === 'assigned' || task?.status === 'returned'">
+                  <div class="form-title">
                     <el-icon><Setting /></el-icon>
-                    {{ task?.status === 'returned' ? '开始补正办理' : '开始办理' }}
-                  </el-button>
+                    <span>{{ task?.status === 'returned' ? '补正办理' : '开始办理' }}</span>
+                  </div>
+                  <el-form :model="processForm" label-width="110px">
+                    <el-form-item label="办理说明">
+                      <el-input v-model="processForm.remark" type="textarea" :rows="2" style="width: 320px" :placeholder="task?.status === 'returned' ? '请说明补正情况' : '请说明办理计划'" />
+                    </el-form-item>
+                    <el-divider content-position="left">
+                      <el-icon><Paperclip /></el-icon>{{ task?.status === 'returned' ? '补正证据材料' : '办理证据材料' }}
+                    </el-divider>
+                    <el-form-item label="证据类型">
+                      <el-select v-model="processForm.evidence.evidence_type" placeholder="请选择证据类型" style="width: 320px">
+                        <el-option v-if="task?.status === 'returned'" label="补正材料" value="correction" />
+                        <el-option label="过程证据" value="process" />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="证据标题">
+                      <el-input v-model="processForm.evidence.title" :placeholder="task?.status === 'returned' ? '如：补正说明文档' : '如：现场核查照片'" style="width: 320px" />
+                    </el-form-item>
+                    <el-form-item label="证据描述">
+                      <el-input v-model="processForm.evidence.description" type="textarea" :rows="2" style="width: 320px" placeholder="描述证据内容" />
+                    </el-form-item>
+                    <el-form-item label="文件链接">
+                      <el-input v-model="processForm.evidence.file_url" placeholder="证据材料URL链接" style="width: 320px" />
+                    </el-form-item>
+                    <el-form-item label="文件名称">
+                      <el-input v-model="processForm.evidence.file_name" placeholder="文件名，如：办理记录.pdf" style="width: 320px" />
+                    </el-form-item>
+                    <el-form-item>
+                      <el-button type="primary" size="large" :loading="processLoading" @click="handleProcess">
+                        <el-icon><Check /></el-icon>
+                        确认{{ task?.status === 'returned' ? '补正办理' : '开始办理' }}
+                      </el-button>
+                    </el-form-item>
+                  </el-form>
                 </div>
 
                 <div v-if="task?.status === 'in_progress' || task?.status === 'returned'" class="action-form">
@@ -632,6 +696,16 @@ const returnForm = reactive({
   evidence: defaultEvidence()
 })
 
+const processForm = reactive({
+  remark: '',
+  evidence: defaultEvidence()
+})
+
+const archiveForm = reactive({
+  remark: '',
+  evidence: defaultEvidence()
+})
+
 const newEvidence = reactive({
   evidence_type: 'process',
   title: '',
@@ -810,15 +884,18 @@ const handleAssign = async () => {
 const handleProcess = async () => {
   processLoading.value = true
   try {
+    const evidence = buildEvidencePayload(processForm.evidence)
     const data = {
       task_id: task.value.id,
       operator_id: currentUser.value.id,
       operator_name: currentUser.value.name,
       operator_role: currentRole.value,
-      remark: task.value.status === 'returned' ? '补正办理中' : '开始办理'
+      remark: processForm.remark || (task.value.status === 'returned' ? '补正办理中' : '开始办理'),
+      evidence
     }
     await apiProcessTask(data)
-    ElMessage.success(task.value.status === 'returned' ? '已开始补正办理' : '已开始办理')
+    ElMessage.success(task.value.status === 'returned' ? '补正办理成功，证据已自动关联审计记录' : '开始办理成功，证据已自动关联审计记录')
+    Object.assign(processForm, { remark: '', evidence: defaultEvidence() })
     refreshAll()
   } catch (e) {
     console.error('处理失败', e)
@@ -920,15 +997,18 @@ const handleReturn = async () => {
 const handleArchive = async () => {
   archiveLoading.value = true
   try {
+    const evidence = buildEvidencePayload(archiveForm.evidence)
     const data = {
       task_id: task.value.id,
       operator_id: currentUser.value.id,
       operator_name: currentUser.value.name,
       operator_role: currentRole.value,
-      remark: '任务归档处理'
+      remark: archiveForm.remark || '任务归档处理',
+      evidence
     }
     await apiArchiveTask(data)
-    ElMessage.success('归档成功，任务流程已闭环')
+    ElMessage.success('归档成功，证据已自动关联审计记录，任务流程已闭环')
+    Object.assign(archiveForm, { remark: '', evidence: defaultEvidence() })
     refreshAll()
   } catch (e) {
     console.error('归档失败', e)

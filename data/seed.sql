@@ -96,6 +96,13 @@ INSERT OR IGNORE INTO promotion_tasks (
  '2024-05-01', '2024-05-05', '2024-05-08', 120000.00, 115000.00, 'completed', 'buyer',
  1, 3, 6, 1,
  '2024-04-25 10:00:00', '2024-05-03 18:00:00', '2024-05-08 18:00:00', 0, 'normal', NULL, NULL,
+ 0, 0, NULL, NULL, NULL, NULL, NULL, NULL),
+
+-- 12. 已归档 - 完整贯通流程（办理→提交→退回→补正→再提交→复核→归档）
+(12, 'CX202406012', '6月底零食促销完整流程样例-朝阳店', '完整证据链演示任务，含退回补正全流程', '休闲食品', '满减活动', '朝阳门店',
+ '2024-06-20', '2024-06-30', '2024-06-29', 68000.00, 62500.00, 'completed', 'buyer',
+ 1, 3, 6, 1,
+ '2024-06-21 09:00:00', '2024-06-24 18:00:00', '2024-06-27 18:00:00', 0, 'normal', '过程核验证据不足，已补正', NULL,
  0, 0, NULL, NULL, NULL, NULL, NULL, NULL);
 
 -- 证据表
@@ -144,7 +151,23 @@ INSERT OR IGNORE INTO task_evidences (
 (20, 1, 2, 1, '张采购', 'register',
  '促销任务登记单', '6月底生鲜促销任务登记凭证', '/evidence/task1-register.pdf', 'task1-register.pdf', 128000),
 (21, 4, 10, 1, '张采购', 'register',
- '水产促销登记单', '6月底水产促销任务登记凭证', '/evidence/task4-register.pdf', 'task4-register.pdf', 192000);
+ '水产促销登记单', '6月底水产促销任务登记凭证', '/evidence/task4-register.pdf', 'task4-register.pdf', 192000),
+
+-- 任务12 - 完整贯通流程证据链（7条）
+(22, 12, 46, 3, '王主管', 'process',
+ '办理现场照片', '朝阳店零食促销活动开始办理现场照片', '/evidence/task12-process-1.jpg', 'task12-process-1.jpg', 2150400),
+(23, 12, 47, 3, '王主管', 'process',
+ '第一次过程核验资料', '零食促销第一次过程核验报告（证据不足版）', '/evidence/task12-submit-1.pdf', 'task12-submit-1.pdf', 640000),
+(24, 12, 48, 6, '陈督导', 'correction',
+ '退回补正通知书', '区域督导退回补正通知书及证据清单', '/evidence/task12-return.docx', 'task12-return.docx', 76800),
+(25, 12, 49, 3, '王主管', 'correction',
+ '补正材料汇总', '门店主管补正办理材料汇总（含现场照片+销售数据）', '/evidence/task12-correction.zip', 'task12-correction.zip', 3200000),
+(26, 12, 50, 3, '王主管', 'process',
+ '第二次过程核验资料', '补正后再次提交的完整过程核验报告', '/evidence/task12-submit-2.pdf', 'task12-submit-2.pdf', 960000),
+(27, 12, 51, 6, '陈督导', 'review',
+ '复核确认报告', '区域督导复核确认报告（补正后通过）', '/evidence/task12-review.pdf', 'task12-review.pdf', 480000),
+(28, 12, 52, 1, '张采购', 'archive',
+ '最终归档凭证', '促销任务最终归档凭证（含全流程证据清单）', '/evidence/task12-archive.pdf', 'task12-archive.pdf', 320000);
 
 -- 审计日志（带 task_no 和 evidence_id 关联）
 INSERT OR IGNORE INTO task_audit_logs (
@@ -257,4 +280,24 @@ INSERT OR IGNORE INTO task_audit_logs (
 (42, 11, 'CX202405001', 6, '陈督导', 'area_supervisor',
  'review', 'pending_review', 'reviewed', '复核通过', '/evidence/task11-review-1.pdf', 18, '2024-05-07 16:00:00'),
 (43, 11, 'CX202405001', 1, '张采购', 'buyer',
- 'archive', 'reviewed', 'completed', '任务归档', '/evidence/task11-archive.pdf', 19, '2024-05-10 10:00:00');
+ 'archive', 'reviewed', 'completed', '任务归档', '/evidence/task11-archive.pdf', 19, '2024-05-10 10:00:00'),
+
+-- 任务12 - 完整贯通流程（办理→提交→退回→补正→再提交→复核→归档）
+(44, 12, 'CX202406012', 1, '张采购', 'buyer',
+ 'create', NULL, 'pending_assign', '创建促销任务（完整证据链演示）', NULL, NULL, '2024-06-20 09:00:00'),
+(45, 12, 'CX202406012', 1, '张采购', 'buyer',
+ 'assign', 'pending_assign', 'assigned', '分派给朝阳店王主管处理', NULL, NULL, '2024-06-21 09:00:00'),
+(46, 12, 'CX202406012', 3, '王主管', 'store_manager',
+ 'process', 'assigned', 'in_progress', '开始办理促销活动，已布置现场', '/evidence/task12-process-1.jpg', 22, '2024-06-22 10:00:00'),
+(47, 12, 'CX202406012', 3, '王主管', 'store_manager',
+ 'submit', 'in_progress', 'pending_review', '第一次提交过程核验，申请复核', '/evidence/task12-submit-1.pdf', 23, '2024-06-24 16:00:00'),
+(48, 12, 'CX202406012', 6, '陈督导', 'area_supervisor',
+ 'return', 'pending_review', 'returned', '退回补正：证据不足，缺少现场照片和销售数据', '/evidence/task12-return.docx', 24, '2024-06-25 11:00:00'),
+(49, 12, 'CX202406012', 3, '王主管', 'store_manager',
+ 'correct', 'returned', 'in_progress', '补正办理：补充现场照片和销售日报表', '/evidence/task12-correction.zip', 25, '2024-06-25 16:00:00'),
+(50, 12, 'CX202406012', 3, '王主管', 'store_manager',
+ 'submit', 'in_progress', 'pending_review', '补正后再次提交过程核验', '/evidence/task12-submit-2.pdf', 26, '2024-06-26 10:00:00'),
+(51, 12, 'CX202406012', 6, '陈督导', 'area_supervisor',
+ 'review', 'pending_review', 'reviewed', '复核通过：补正材料完整，销售数据达标', '/evidence/task12-review.pdf', 27, '2024-06-27 15:00:00'),
+(52, 12, 'CX202406012', 1, '张采购', 'buyer',
+ 'archive', 'reviewed', 'completed', '任务归档（完整证据链）', '/evidence/task12-archive.pdf', 28, '2024-06-28 09:00:00');

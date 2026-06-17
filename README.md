@@ -160,8 +160,26 @@ npm run dev
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/tasks/:id/audit-logs` | 获取任务审计轨迹 |
-| GET | `/api/tasks/:id/evidences` | 获取任务证据列表 |
+| GET | `/api/audit-logs` | 全量审计列表（7维筛选+分页） |
+| GET | `/api/tasks/:id/audit-logs` | 单任务审计轨迹 |
+| GET | `/api/tasks/:id/evidences` | 单任务证据列表 |
+| POST | `/api/tasks/:id/evidences` | 新增证据（自动写入审计，双向关联） |
+
+**全量审计列表筛选参数**：
+- `task_id`: 任务ID
+- `task_no`: 任务编号（模糊匹配）
+- `operator_name`: 操作人姓名（模糊匹配）
+- `operator_role`: 操作人角色（buyer/store_manager/area_supervisor）
+- `action`: 操作类型（create/assign/process/submit/review/return/archive/correct/evidence）
+- `date_from`: 操作开始日期
+- `date_to`: 操作结束日期
+- `page`: 页码
+- `page_size`: 每页数量
+
+**证据与审计双向一致性**：
+- 所有操作（办理/补正/提交/复核/退回/归档）均支持随操作提交证据材料
+- 证据写入失败时，状态变更整体回滚，保证数据一致性
+- 审计日志的 `evidence_id` 与 证据表的 `audit_log_id` 双向关联
 
 ### 列表筛选参数
 
