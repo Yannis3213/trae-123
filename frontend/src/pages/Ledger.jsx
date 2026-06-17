@@ -334,14 +334,14 @@ export default function Ledger() {
                                       </div>
                                     </div>
                                   )}
-                                  {(item.duplicateBlocked || item.is_duplicate) && !item.duplicate_info && (
+                                  {(item.duplicateBlocked || item.is_duplicate || item.duplicate_blocked) && !item.duplicate_info && (
                                     <div className="md:col-span-2">
                                       <h4 className="text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
                                         <AlertTriangle size={14} className="text-yellow-500" />
                                         重复拦截信息
                                       </h4>
                                       <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200 text-sm text-yellow-800">
-                                        该记录因客诉编号重复已被拦截
+                                        {item.duplicateReason || '该记录因客诉编号重复已被拦截'}
                                       </div>
                                     </div>
                                   )}

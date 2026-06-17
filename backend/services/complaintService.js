@@ -365,35 +365,53 @@ function batchImport(records, user) {
   `);
 
   const ledgerStmt = db.prepare(`
-    INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
 
   const tx = db.transaction(() => {
     records.forEach((record, index) => {
       const rowNum = index + 1;
       const complaintNo = record.complaintNo || `KS-IMPORT-${Date.now()}-${rowNum}`;
+      const productModel = record.productModel || '';
+      const batchNo = record.batchNo || `B-IMPORT-${rowNum}`;
+      const sourceType = record.sourceType || '批量导入';
+      const difference = record.difference || '';
+      const originalText = record.originalText || JSON.stringify(record);
 
       if (existingNos.has(complaintNo)) {
+        const duplicateReason = `客诉编号 ${complaintNo} 已存在，与历史记录重复`;
         result.duplicates++;
         result.details.push({
           row: rowNum,
           complaintNo,
+          productModel,
+          batchNo,
+          sourceType,
+          difference,
+          duplicateReason,
           status: 'duplicate',
-          message: `客诉编号 ${complaintNo} 已存在，已拦截`,
+          message: duplicateReason,
         });
-        ledgerStmt.run(record.batchNo || `B-IMPORT-${rowNum}`, record.sourceType || '批量导入', record.originalText || '', `与已有 ${complaintNo} 重复`, 1);
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 1, duplicateReason);
         return;
       }
 
       if (!record.productModel || !record.complaintType) {
+        const failedReason = '产品型号和客诉类型不能为空';
         result.failed++;
         result.details.push({
           row: rowNum,
           complaintNo,
+          productModel,
+          batchNo,
+          sourceType,
+          difference,
+          duplicateReason: '',
           status: 'failed',
-          message: '产品型号和客诉类型不能为空',
+          message: failedReason,
         });
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, failedReason);
         return;
       }
 
@@ -403,7 +421,7 @@ function batchImport(records, user) {
 
         insertStmt.run(
           complaintNo,
-          record.productModel,
+          productModel,
           record.complaintType,
           'pending_correction',
           'analysis',
@@ -413,26 +431,25 @@ function batchImport(records, user) {
           record.complaintSource || '',
           record.problemDescription || '',
           record.preliminaryAnalysis || '',
-          record.batchNo || `B-IMPORT-${rowNum}`,
-          record.sourceType || '批量导入',
-          record.originalText || JSON.stringify(record),
-          record.difference || '',
+          batchNo,
+          sourceType,
+          originalText,
+          difference,
           0
         );
 
-        ledgerStmt.run(
-          record.batchNo || `B-IMPORT-${rowNum}`,
-          record.sourceType || '批量导入',
-          record.originalText || JSON.stringify(record),
-          record.difference || '',
-          0
-        );
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, '');
 
         existingNos.add(complaintNo);
         result.success++;
         result.details.push({
           row: rowNum,
           complaintNo,
+          productModel,
+          batchNo,
+          sourceType,
+          difference,
+          duplicateReason: '',
           status: 'success',
           message: '导入成功',
         });
@@ -441,9 +458,15 @@ function batchImport(records, user) {
         result.details.push({
           row: rowNum,
           complaintNo,
+          productModel,
+          batchNo,
+          sourceType,
+          difference,
+          duplicateReason: '',
           status: 'failed',
           message: err.message,
         });
+        ledgerStmt.run(batchNo, sourceType, originalText, difference, 0, err.message);
       }
     });
   });
@@ -466,6 +489,7 @@ function getLedger() {
     originalText: row.original_text,
     difference: row.difference,
     duplicateBlocked: row.duplicate_blocked === 1,
+    duplicateReason: row.duplicate_reason,
     importTime: row.import_time,
   }));
 }

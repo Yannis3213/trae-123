@@ -276,9 +276,21 @@ export default function ImportResult() {
                 onChange={(e) => setJsonText(e.target.value)}
                 placeholder={`请输入 JSON 格式的客诉数据数组，例如：\n${sampleJson}`}
               />
-              <p className="mt-2 text-xs text-gray-500">
-                支持字段：complaint_no, product_model, complaint_type, handler, due_date, description
-              </p>
+              <div className="mt-2 text-xs text-gray-500">
+                <p className="font-medium text-gray-600 mb-1">支持字段（统一口径）：</p>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                  <span>• complaintNo - 客诉编号（必填，去重校验）</span>
+                  <span>• productModel - 产品型号（必填）</span>
+                  <span>• complaintType - 客诉类型（必填）</span>
+                  <span>• complaintSource - 客诉来源</span>
+                  <span>• problemDescription - 问题描述</span>
+                  <span>• preliminaryAnalysis - 初步分析</span>
+                  <span>• batchNo - 批次号</span>
+                  <span>• sourceType - 来源类型</span>
+                  <span>• difference - 差异内容</span>
+                  <span>• originalText - 原文内容</span>
+                </div>
+              </div>
             </div>
           ) : (
             <div>
@@ -329,30 +341,50 @@ export default function ImportResult() {
 
         {importResult && importResult.details && (
           <div className="card overflow-hidden animate-fadeIn">
-            <div className="p-6 border-b border-gray-200">
+            <div className="p-6 border-b border-gray-200 flex items-center justify-between">
               <h3 className="text-lg font-semibold text-gray-800">导入结果明细</h3>
+              <div className="flex items-center gap-4 text-sm text-gray-500">
+                <span className="flex items-center gap-1">
+                  <span className="w-3 h-3 rounded bg-green-100 border border-green-300"></span>
+                  成功
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-3 h-3 rounded bg-red-100 border border-red-300"></span>
+                  失败
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-3 h-3 rounded bg-yellow-100 border border-yellow-300"></span>
+                  重复拦截
+                </span>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       行号
                     </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       客诉编号
                     </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       产品型号
                     </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       批次
                     </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      来源类型
+                    </th>
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       状态
                     </th>
-                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      消息
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      差异
+                    </th>
+                    <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      失败/重复原因
                     </th>
                   </tr>
                 </thead>
@@ -360,28 +392,51 @@ export default function ImportResult() {
                   {importResult.details.map((item, index) => (
                     <tr
                       key={index}
-                      className={`hover:bg-gray-50 ${
-                        item.status === 'failed' ? 'bg-red-50' :
-                        item.status === 'duplicate' ? 'bg-yellow-50' : ''
+                      className={`transition-colors ${
+                        item.status === 'failed' ? 'bg-red-50 hover:bg-red-100' :
+                        item.status === 'duplicate' ? 'bg-yellow-50 hover:bg-yellow-100' :
+                        'hover:bg-gray-50'
                       }`}
                     >
-                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                      <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
                         {item.row || item.line_no || index + 1}
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-800">
+                      <td className="px-3 py-3 whitespace-nowrap text-sm font-medium text-gray-800">
                         {item.complaintNo || item.complaint_no || '-'}
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                      <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
                         {item.productModel || item.product_model || '-'}
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
-                        {item.batchNo || item.batch_no || '-'}
+                      <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
+                        <span className="font-mono">{item.batchNo || item.batch_no || '-'}</span>
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
+                      <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-700">
+                        {item.sourceType || item.source_type || '-'}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
                         {getStatusBadge(item.status)}
                       </td>
-                      <td className="px-4 py-4 text-sm text-gray-600 max-w-md">
-                        {item.message || '-'}
+                      <td className="px-3 py-3 text-sm text-gray-700 max-w-xs">
+                        {item.difference ? (
+                          <span className="text-orange-600">{item.difference}</span>
+                        ) : (
+                          <span className="text-gray-400">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-sm max-w-xs">
+                        {item.status === 'duplicate' ? (
+                          <span className="text-yellow-700 font-medium">
+                            {item.duplicateReason || item.message || '重复数据'}
+                          </span>
+                        ) : item.status === 'failed' ? (
+                          <span className="text-red-600 font-medium">
+                            {item.message || '导入失败'}
+                          </span>
+                        ) : (
+                          <span className="text-green-600">
+                            {item.message || '成功'}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}

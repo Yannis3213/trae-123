@@ -71,6 +71,7 @@ function initDatabase() {
       original_text TEXT,
       difference TEXT,
       duplicate_blocked BOOLEAN DEFAULT 0,
+      duplicate_reason TEXT,
       import_time DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -396,17 +397,17 @@ function seedAuditLogs() {
 
 function seedLedger() {
   const ledger = [
-    { batch_no: 'B20260601', source_type: '客户投诉', original_text: '华为反馈STM32F103芯片焊接不良', difference: '原文无产品批次，已补充B20260601', duplicate_blocked: 0 },
-    { batch_no: 'B20260602', source_type: '客户投诉', original_text: '小米反馈电阻阻值偏差', difference: '原文描述不一致，已按实际调整', duplicate_blocked: 0 },
-    { batch_no: 'B20260607', source_type: '客户投诉', original_text: '联想反馈74HC00功能失效', difference: '', duplicate_blocked: 0 },
-    { batch_no: 'B20260601', source_type: '重复导入', original_text: '华为反馈STM32F103芯片焊接不良', difference: '与B20260601客诉编号重复', duplicate_blocked: 1 },
-    { batch_no: 'B20260608', source_type: '客户投诉', original_text: '戴尔反馈保险丝熔断电流不符', difference: '', duplicate_blocked: 0 },
+    { batch_no: 'B20260601', source_type: '客户投诉', original_text: '华为反馈STM32F103芯片焊接不良', difference: '原文无产品批次，已补充B20260601', duplicate_blocked: 0, duplicate_reason: '' },
+    { batch_no: 'B20260602', source_type: '客户投诉', original_text: '小米反馈电阻阻值偏差', difference: '原文描述不一致，已按实际调整', duplicate_blocked: 0, duplicate_reason: '' },
+    { batch_no: 'B20260607', source_type: '客户投诉', original_text: '联想反馈74HC00功能失效', difference: '', duplicate_blocked: 0, duplicate_reason: '' },
+    { batch_no: 'B20260601', source_type: '重复导入', original_text: '华为反馈STM32F103芯片焊接不良', difference: '与B20260601客诉编号重复', duplicate_blocked: 1, duplicate_reason: '客诉编号KS-2026-001已存在，与历史记录重复' },
+    { batch_no: 'B20260608', source_type: '客户投诉', original_text: '戴尔反馈保险丝熔断电流不符', difference: '', duplicate_blocked: 0, duplicate_reason: '' },
   ];
 
-  const stmt = db.prepare('INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked) VALUES (?, ?, ?, ?, ?)');
+  const stmt = db.prepare('INSERT INTO ledger (batch_no, source_type, original_text, difference, duplicate_blocked, duplicate_reason) VALUES (?, ?, ?, ?, ?, ?)');
   const tx = db.transaction((ledger) => {
     for (const l of ledger) {
-      stmt.run(l.batch_no, l.source_type, l.original_text, l.difference, l.duplicate_blocked);
+      stmt.run(l.batch_no, l.source_type, l.original_text, l.difference, l.duplicate_blocked, l.duplicate_reason);
     }
   });
   tx(ledger);
