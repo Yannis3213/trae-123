@@ -1,9 +1,9 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository } from 'typeorm';
 import { CourseOrder, OrderStatus, WarningLevel } from '../../entities/course-order.entity';
 import { CourseBooking } from '../../entities/course-booking.entity';
-import { CourseVerification } from '../../entities/course-verification.entity';
+import { CourseVerification, VerificationStatus } from '../../entities/course-verification.entity';
 import { TrainingFeedback } from '../../entities/training-feedback.entity';
 import { AuditLog, AuditAction } from '../../entities/audit-log.entity';
 import { User, UserRole } from '../../entities/user.entity';
@@ -27,6 +27,37 @@ export class CourseOrderService {
     @InjectRepository(AuditLog) private auditRepo: Repository<AuditLog>,
     @InjectRepository(User) private userRepo: Repository<User>,
   ) {}
+
+  private validateRole(operatorId: string, allowedRoles: UserRole[]) {
+    const user = this.userRepo.findOneBy({ id: operatorId });
+    if (!user) {
+      throw new ForbiddenException('操作人不存在');
+    }
+  }
+
+  private async getOperator(operatorId: string) {
+    const operator = await this.userRepo.findOneBy({ id: operatorId });
+    if (!operator) {
+      throw new ForbiddenException('操作人不存在');
+    }
+    return operator;
+  }
+
+  private checkRole(operator: User, allowedRoles: UserRole[]) {
+    if (!allowedRoles.includes(operator.role)) {
+      throw new ForbiddenException(
+        `角色【${this.getRoleLabel(operator.role)}】无权执行此操作，需要：${allowedRoles.map((r) => this.getRoleLabel(r)).join('、')}`,
+      );
+    }
+  }
+
+  private checkStatus(order: any, allowedStatuses: OrderStatus[]) {
+    if (!allowedStatuses.includes(order.status)) {
+      throw new BadRequestException(
+        `当前状态【${this.getStatusText(order.status)}】不可执行此操作，需要：${allowedStatuses.map((s) => this.getStatusText(s)).join('、')}`,
+      );
+    }
+  }
 
   async findAll(status?: OrderStatus, role?: string, userId?: string) {
     const qb = this.orderRepo
@@ -134,6 +165,15 @@ export class CourseOrderService {
     return map[level];
   }
 
+  private getRoleLabel(role: string): string {
+    const map = {
+      consultant: '会籍顾问',
+      supervisor: '私教主管',
+      manager: '门店经理',
+    };
+    return map[role] || role;
+  }
+
   validateOrderForReview(order: CourseOrder): ReviewResult {
     const abnormalReasons: string[] = [];
     const bookingIssues: string[] = [];
@@ -187,6 +227,8 @@ export class CourseOrderService {
       if (!feedback.trainingContent) {
         feedbackIssues.push('未填写训练内容');
       }
+    } else {
+      feedbackIssues.push('未找到反馈记录');
     }
 
     abnormalReasons.push(...bookingIssues, ...verificationIssues, ...feedbackIssues);
@@ -202,15 +244,14 @@ export class CourseOrderService {
 
   async submitForReview(orderId: string, operatorId: string) {
     const order = await this.findOne(orderId);
-    const operator = await this.userRepo.findOneBy({ id: operatorId });
+    const operator = await this.getOperator(operatorId);
 
-    if (order.status !== 'pending_fix') {
-      throw new BadRequestException('当前状态不可提交复核');
-    }
+    this.checkRole(operator, ['consultant']);
+    this.checkStatus(order, ['pending_fix']);
 
     const reviewResult = this.validateOrderForReview(order as any);
 
-    const updatedOrder = await this.orderRepo.save({
+    await this.orderRepo.save({
       id: orderId,
       status: 'reviewing' as OrderStatus,
       currentNode: 'verification',
@@ -220,10 +261,10 @@ export class CourseOrderService {
       orderId,
       action: 'review',
       actionName: '提交复核',
-      description: '提交私教主管复核',
+      description: '会籍顾问提交私教主管复核',
       operatorId,
-      operatorName: operator?.name,
-      operatorRole: operator?.role,
+      operatorName: operator.name,
+      operatorRole: operator.role,
       fromStatus: 'pending_fix',
       toStatus: 'reviewing',
       nodeName: '提交复核',
@@ -238,8 +279,8 @@ export class CourseOrderService {
         description: '复核校验发现异常',
         abnormalReason: reviewResult.abnormalReasons.join('；'),
         operatorId,
-        operatorName: operator?.name,
-        operatorRole: operator?.role,
+        operatorName: operator.name,
+        operatorRole: operator.role,
         fromStatus: 'pending_fix',
         toStatus: 'reviewing',
         nodeName: '复核校验',
@@ -257,11 +298,10 @@ export class CourseOrderService {
 
   async returnForFix(orderId: string, operatorId: string, reason: string) {
     const order = await this.findOne(orderId);
-    const operator = await this.userRepo.findOneBy({ id: operatorId });
+    const operator = await this.getOperator(operatorId);
 
-    if (order.status !== 'reviewing') {
-      throw new BadRequestException('当前状态不可退回补正');
-    }
+    this.checkRole(operator, ['supervisor']);
+    this.checkStatus(order, ['reviewing']);
 
     await this.orderRepo.save({
       id: orderId,
@@ -273,11 +313,11 @@ export class CourseOrderService {
       orderId,
       action: 'return',
       actionName: '退回补正',
-      description: '私教主管审核不通过，退回补正',
+      description: '私教主管审核不通过，退回会籍顾问补正',
       abnormalReason: reason,
       operatorId,
-      operatorName: operator?.name,
-      operatorRole: operator?.role,
+      operatorName: operator.name,
+      operatorRole: operator.role,
       fromStatus: 'reviewing',
       toStatus: 'pending_fix',
       nodeName: '退回补正',
@@ -289,11 +329,10 @@ export class CourseOrderService {
 
   async completeOrder(orderId: string, operatorId: string) {
     const order = await this.findOne(orderId);
-    const operator = await this.userRepo.findOneBy({ id: operatorId });
+    const operator = await this.getOperator(operatorId);
 
-    if (order.status !== 'reviewing') {
-      throw new BadRequestException('当前状态不可办结');
-    }
+    this.checkRole(operator, ['manager']);
+    this.checkStatus(order, ['reviewing']);
 
     const reviewResult = this.validateOrderForReview(order as any);
 
@@ -314,8 +353,8 @@ export class CourseOrderService {
       actionName: '确认办结',
       description: '门店经理确认办结',
       operatorId,
-      operatorName: operator?.name,
-      operatorRole: operator?.role,
+      operatorName: operator.name,
+      operatorRole: operator.role,
       fromStatus: 'reviewing',
       toStatus: 'completed',
       nodeName: '办结',
@@ -327,11 +366,10 @@ export class CourseOrderService {
 
   async reviewBySupervisor(orderId: string, operatorId: string) {
     const order = await this.findOne(orderId);
-    const operator = await this.userRepo.findOneBy({ id: operatorId });
+    const operator = await this.getOperator(operatorId);
 
-    if (order.status !== 'reviewing') {
-      throw new BadRequestException('当前状态不可复核');
-    }
+    this.checkRole(operator, ['supervisor']);
+    this.checkStatus(order, ['reviewing']);
 
     const reviewResult = this.validateOrderForReview(order as any);
 
@@ -350,8 +388,8 @@ export class CourseOrderService {
         : '私教主管复核，发现异常：' + reviewResult.abnormalReasons.join('；'),
       abnormalReason: reviewResult.passed ? '' : reviewResult.abnormalReasons.join('；'),
       operatorId,
-      operatorName: operator?.name,
-      operatorRole: operator?.role,
+      operatorName: operator.name,
+      operatorRole: operator.role,
       fromStatus: 'reviewing',
       toStatus: 'reviewing',
       nodeName: '私教主管复核',
@@ -366,11 +404,10 @@ export class CourseOrderService {
 
   async fixOrder(orderId: string, operatorId: string, fixData: any) {
     const order = await this.findOne(orderId);
-    const operator = await this.userRepo.findOneBy({ id: operatorId });
+    const operator = await this.getOperator(operatorId);
 
-    if (order.status !== 'pending_fix') {
-      throw new BadRequestException('当前状态不可补正');
-    }
+    this.checkRole(operator, ['consultant']);
+    this.checkStatus(order, ['pending_fix']);
 
     if (fixData.booking) {
       const booking = order.bookings?.[0];
@@ -388,15 +425,206 @@ export class CourseOrderService {
       orderId,
       action: 'fix',
       actionName: '补正材料',
-      description: '会籍顾问补正材料',
+      description: '会籍顾问补正预约材料',
       operatorId,
-      operatorName: operator?.name,
-      operatorRole: operator?.role,
+      operatorName: operator.name,
+      operatorRole: operator.role,
       fromStatus: 'pending_fix',
       toStatus: 'pending_fix',
-      nodeName: '补正材料',
+      nodeName: '私教预约',
       isAbnormal: false,
     });
+
+    return this.findOne(orderId);
+  }
+
+  async saveVerification(orderId: string, operatorId: string, data: any) {
+    const order = await this.findOne(orderId);
+    const operator = await this.getOperator(operatorId);
+
+    this.checkRole(operator, ['supervisor']);
+    this.checkStatus(order, ['pending_fix', 'reviewing']);
+
+    const isOverdue = order.warningLevel === 'overdue';
+
+    const existing = order.verifications?.[0];
+    if (existing) {
+      await this.verificationRepo.save({
+        id: existing.id,
+        verificationTime: data.verificationTime || new Date(),
+        sessionsUsed: data.sessionsUsed || 0,
+        coachName: data.coachName || '',
+        signatureImage: data.signatureImage || '',
+        status: isOverdue ? 'overdue' : 'normal',
+        remark: data.remark || (isOverdue ? '课时核销逾期' : ''),
+        operatorId,
+      });
+    } else {
+      const verification = this.verificationRepo.create({
+        orderId,
+        verificationTime: data.verificationTime || new Date(),
+        sessionsUsed: data.sessionsUsed || 0,
+        coachName: data.coachName || '',
+        signatureImage: data.signatureImage || '',
+        status: isOverdue ? 'overdue' : 'normal',
+        remark: data.remark || (isOverdue ? '课时核销逾期' : ''),
+        operatorId,
+      });
+      await this.verificationRepo.save(verification);
+    }
+
+    let remainingSessions = order.remainingSessions;
+    if (data.sessionsUsed && data.sessionsUsed > 0) {
+      remainingSessions = Math.max(0, order.totalSessions - data.sessionsUsed);
+      await this.orderRepo.save({
+        id: orderId,
+        remainingSessions,
+        currentNode: 'feedback',
+        responsiblePerson: operator.name,
+      });
+    } else {
+      await this.orderRepo.save({
+        id: orderId,
+        currentNode: 'feedback',
+        responsiblePerson: operator.name,
+      });
+    }
+
+    const desc = isOverdue
+      ? `课时核销已保存（逾期状态），核销${data.sessionsUsed || 0}节`
+      : `课时核销已保存，核销${data.sessionsUsed || 0}节`;
+
+    await this.createAuditLog({
+      orderId,
+      action: 'save_verification',
+      actionName: '保存课时核销',
+      description: desc,
+      abnormalReason: isOverdue ? '课时核销逾期，已标记异常' : '',
+      operatorId,
+      operatorName: operator.name,
+      operatorRole: operator.role,
+      fromStatus: order.status,
+      toStatus: order.status,
+      nodeName: '课时核销',
+      isAbnormal: isOverdue,
+    });
+
+    if (isOverdue) {
+      const abnormalReason = `课时核销逾期，责任人：${operator.name}`;
+      await this.orderRepo.save({
+        id: orderId,
+        auditRemark: abnormalReason,
+      });
+
+      await this.createAuditLog({
+        orderId,
+        action: 'abnormal',
+        actionName: '核销逾期拦截',
+        description: '课时核销超过规定时限，异常已拦截进审计备注',
+        abnormalReason,
+        operatorId,
+        operatorName: operator.name,
+        operatorRole: operator.role,
+        fromStatus: order.status,
+        toStatus: order.status,
+        nodeName: '课时核销',
+        isAbnormal: true,
+      });
+    }
+
+    return this.findOne(orderId);
+  }
+
+  async saveFeedback(orderId: string, operatorId: string, data: any) {
+    const order = await this.findOne(orderId);
+    const operator = await this.getOperator(operatorId);
+
+    this.checkRole(operator, ['supervisor', 'consultant']);
+    this.checkStatus(order, ['pending_fix', 'reviewing']);
+
+    const existing = order.feedbacks?.[0];
+    if (existing) {
+      await this.feedbackRepo.save({
+        id: existing.id,
+        trainingDate: data.trainingDate || new Date(),
+        trainingDuration: data.trainingDuration || 0,
+        trainingContent: data.trainingContent || '',
+        satisfactionScore: data.satisfactionScore || 0,
+        memberComment: data.memberComment || '',
+        hasPhotoEvidence: data.hasPhotoEvidence || false,
+        hasVideoEvidence: data.hasVideoEvidence || false,
+        evidenceRemark: data.evidenceRemark || '',
+        operatorId,
+      });
+    } else {
+      const feedback = this.feedbackRepo.create({
+        orderId,
+        trainingDate: data.trainingDate || new Date(),
+        trainingDuration: data.trainingDuration || 0,
+        trainingContent: data.trainingContent || '',
+        satisfactionScore: data.satisfactionScore || 0,
+        memberComment: data.memberComment || '',
+        hasPhotoEvidence: data.hasPhotoEvidence || false,
+        hasVideoEvidence: data.hasVideoEvidence || false,
+        evidenceRemark: data.evidenceRemark || '',
+        operatorId,
+      });
+      await this.feedbackRepo.save(feedback);
+    }
+
+    await this.orderRepo.save({
+      id: orderId,
+      responsiblePerson: operator.name,
+    });
+
+    const hasEvidenceIssues = !data.hasPhotoEvidence || !data.hasVideoEvidence || !data.satisfactionScore || !data.trainingContent;
+    const desc = hasEvidenceIssues
+      ? `训练反馈已保存（存在证据缺失）`
+      : `训练反馈已保存，满意度${data.satisfactionScore || 0}分`;
+
+    await this.createAuditLog({
+      orderId,
+      action: 'save_feedback',
+      actionName: '保存训练反馈',
+      description: desc,
+      abnormalReason: hasEvidenceIssues ? '训练反馈证据不完整' : '',
+      operatorId,
+      operatorName: operator.name,
+      operatorRole: operator.role,
+      fromStatus: order.status,
+      toStatus: order.status,
+      nodeName: '训练反馈',
+      isAbnormal: hasEvidenceIssues,
+    });
+
+    if (hasEvidenceIssues) {
+      const issues: string[] = [];
+      if (!data.hasPhotoEvidence) issues.push('缺少照片证据');
+      if (!data.hasVideoEvidence) issues.push('缺少视频证据');
+      if (!data.satisfactionScore) issues.push('未填写满意度');
+      if (!data.trainingContent) issues.push('未填写训练内容');
+      const abnormalReason = `训练反馈异常：${issues.join('；')}，责任人：${operator.name}`;
+
+      await this.orderRepo.save({
+        id: orderId,
+        auditRemark: abnormalReason,
+      });
+
+      await this.createAuditLog({
+        orderId,
+        action: 'abnormal',
+        actionName: '反馈证据拦截',
+        description: '训练反馈证据不完整，异常已拦截进审计备注',
+        abnormalReason,
+        operatorId,
+        operatorName: operator.name,
+        operatorRole: operator.role,
+        fromStatus: order.status,
+        toStatus: order.status,
+        nodeName: '训练反馈',
+        isAbnormal: true,
+      });
+    }
 
     return this.findOne(orderId);
   }

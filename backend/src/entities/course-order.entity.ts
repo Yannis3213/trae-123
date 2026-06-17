@@ -83,6 +83,9 @@ export class CourseOrder {
   @Column({ type: 'text', default: '' })
   fixRemark: string;
 
+  @Column({ default: '' })
+  responsiblePerson: string;
+
   @OneToMany(() => CourseBooking, (booking) => booking.order, {
     cascade: true,
   })

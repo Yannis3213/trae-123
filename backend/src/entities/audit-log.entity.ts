@@ -17,7 +17,9 @@ export type AuditAction =
   | 'verify'
   | 'complete'
   | 'fix'
-  | 'abnormal';
+  | 'abnormal'
+  | 'save_verification'
+  | 'save_feedback';
 
 @Entity('audit_logs')
 export class AuditLog {
@@ -44,6 +46,8 @@ export class AuditLog {
       'complete',
       'fix',
       'abnormal',
+      'save_verification',
+      'save_feedback',
     ],
   })
   action: AuditAction;

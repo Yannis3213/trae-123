@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Param, Body, Query, Put } from '@nestjs/common';
+import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
 import { CourseOrderService } from './course-order.service';
 import { OrderStatus } from '../../entities/course-order.entity';
 
@@ -75,5 +75,23 @@ export class CourseOrderController {
     @Body('fixData') fixData: any,
   ) {
     return this.courseOrderService.fixOrder(id, operatorId, fixData);
+  }
+
+  @Post(':id/save-verification')
+  saveVerification(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+    @Body('data') data: any,
+  ) {
+    return this.courseOrderService.saveVerification(id, operatorId, data);
+  }
+
+  @Post(':id/save-feedback')
+  saveFeedback(
+    @Param('id') id: string,
+    @Body('operatorId') operatorId: string,
+    @Body('data') data: any,
+  ) {
+    return this.courseOrderService.saveFeedback(id, operatorId, data);
   }
 }
