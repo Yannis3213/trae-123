@@ -4,6 +4,7 @@ const API_BASE = '/api';
 
 interface RequestOptions extends RequestInit {
   headers?: Record<string, string>;
+  skipContentType?: boolean;
 }
 
 function getToken(): string | null {
@@ -13,9 +14,12 @@ function getToken(): string | null {
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
     ...options.headers,
   };
+
+  if (!options.skipContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -79,8 +83,9 @@ export const apiClient = {
     return request<T>(path, {
       ...options,
       method: 'POST',
-      body: formData as unknown as string,
+      body: formData as unknown as BodyInit,
       headers,
+      skipContentType: true,
     });
   },
 };

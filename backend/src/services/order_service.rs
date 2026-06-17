@@ -280,6 +280,18 @@ pub async fn approve_pass(pool: &DbPool, id: i64, operator: &str, remark: Option
         return Err(anyhow!("只有审核通过状态的服务单可以复核"));
     }
 
+    // 复核通过前检查是否有满意回访证据
+    let sat_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachments WHERE order_id = ? AND type = 'satisfaction'"
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+
+    if sat_count == 0 {
+        return Err(anyhow!("复核通过前需上传满意回访证据"));
+    }
+
     sqlx::query(
         "UPDATE service_orders SET status = 'synced', satisfaction_followed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
     )
@@ -487,6 +499,101 @@ pub async fn delete_attachment(pool: &DbPool, id: i64) -> Result<bool> {
         .execute(pool)
         .await?;
     Ok(result.rows_affected() > 0)
+}
+
+pub async fn upload_attachment(
+    pool: &DbPool,
+    order_id: i64,
+    type_: &str,
+    file_name: &str,
+    file_size: i64,
+    file_content: &[u8],
+    uploader: &str,
+    operator_role: &str,
+    remark: Option<&str>,
+) -> Result<Attachment> {
+    let valid_types = ["process", "satisfaction", "package"];
+    if !valid_types.contains(&type_) {
+        return Err(anyhow!("无效的附件类型: {}", type_));
+    }
+
+    let order = get_order_by_id(pool, order_id).await?
+        .ok_or_else(|| anyhow!("服务单不存在"))?;
+
+    // 角色和状态规则校验
+    match (operator_role, type_, order.status.as_str()) {
+        // 维修技师：上传过程证据 - 待审核/审核通过阶段
+        ("technician", "process", "pending") | ("technician", "process", "approved") => {}
+        // 维修技师：上传套餐凭证 - 待审核阶段
+        ("technician", "package", "pending") | ("technician", "package", "approved") => {}
+        // 售后经理：上传满意回访证据 - 审核通过阶段
+        ("aftersales_manager", "satisfaction", "approved") | ("aftersales_manager", "satisfaction", "synced") => {}
+        // 售后经理：过程证据和套餐凭证 - 审核通过前
+        ("aftersales_manager", "process", "pending") | ("aftersales_manager", "process", "approved") => {}
+        ("aftersales_manager", "package", "pending") | ("aftersales_manager", "package", "approved") => {}
+        // 服务顾问：补正时可上传任意类型 - 非已同步状态
+        ("service_advisor", _, "pending") | ("service_advisor", _, "approved") => {}
+        _ => {
+            return Err(anyhow!(
+                "当前角色({})在状态({})下不允许上传该类型({})附件",
+                operator_role, order.status, type_
+            ));
+        }
+    }
+
+    // 保存文件到 data/attachments 目录
+    let upload_dir = std::path::Path::new("data/attachments");
+    tokio::fs::create_dir_all(&upload_dir).await?;
+
+    let ext = std::path::Path::new(file_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("bin");
+    let file_id = uuid::Uuid::new_v4().to_string();
+    let saved_name = format!("{}_{}.{}", order_id, file_id, ext);
+    let file_path = upload_dir.join(&saved_name);
+    tokio::fs::write(&file_path, file_content).await?;
+
+    let file_size_str = format!("{}", file_size);
+    let saved_path_str = file_path.to_string_lossy().to_string();
+
+    let att = add_attachment(
+        pool, order_id, type_, file_name, &saved_path_str, &file_size_str, uploader
+    ).await?;
+
+    // 记录处理记录
+    let action = format!("upload_{}", type_);
+    let record_remark = match remark {
+        Some(r) if !r.is_empty() => format!("上传附件: {} - {}", file_name, r),
+        _ => format!("上传附件: {}", file_name),
+    };
+    add_record(
+        pool, order_id, &action, None, None,
+        uploader, operator_role, Some(&record_remark)
+    ).await?;
+
+    // 如果上传了满意回访证据，同步更新 service_orders 表
+    if type_ == "satisfaction" {
+        sqlx::query(
+            "UPDATE service_orders SET satisfaction_evidence = ?, satisfaction_followed = 1 WHERE id = ?"
+        )
+        .bind(&saved_path_str)
+        .bind(order_id)
+        .execute(pool)
+        .await?;
+    }
+
+    // 如果上传了套餐凭证，同步更新 package_verified
+    if type_ == "package" {
+        sqlx::query(
+            "UPDATE service_orders SET package_verified = 1 WHERE id = ?"
+        )
+        .bind(order_id)
+        .execute(pool)
+        .await?;
+    }
+
+    Ok(att)
 }
 
 fn generate_order_no() -> String {

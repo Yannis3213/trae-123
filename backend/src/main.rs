@@ -47,6 +47,7 @@ async fn rocket() -> _ {
             routes::orders::get_audit_notes,
             routes::orders::add_audit_note,
             routes::orders::get_attachments,
+            routes::orders::upload_attachment,
             routes::orders::delete_attachment,
             routes::ledger::get_ledger,
             routes::ledger::get_batch_detail,

@@ -94,6 +94,25 @@ export interface OfflineLedger {
   created_at: string;
 }
 
+export interface ImportDiff {
+  order_no: string;
+  field_name: string;
+  old_value: string;
+  new_value: string;
+}
+
+export interface ImportDuplicate {
+  order_no: string;
+  duplicate_reason: string;
+}
+
+export interface BatchDetailResponse {
+  batch_info: OfflineLedger;
+  orders: ServiceOrder[];
+  diffs: ImportDiff[];
+  duplicates: ImportDuplicate[];
+}
+
 export interface BatchImportResult {
   batch_no: string;
   total: number;

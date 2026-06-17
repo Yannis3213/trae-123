@@ -4,7 +4,16 @@ use crate::db::DbPool;
 use crate::models::*;
 use crate::services::order_service;
 use rocket::http::Status;
-use rocket::form::Form;
+use rocket::form::{FromForm, Form};
+use rocket::fs::TempFile;
+use tokio::io::AsyncReadExt;
+
+#[derive(FromForm)]
+pub struct AttachmentForm<'r> {
+    pub file: TempFile<'r>,
+    pub type_: &'r str,
+    pub remark: Option<&'r str>,
+}
 
 #[get("/api/orders?<status>&<search>&<page>&<page_size>")]
 pub async fn get_orders(
@@ -222,5 +231,49 @@ pub async fn delete_attachment(
     match order_service::delete_attachment(pool.inner(), id).await {
         Ok(success) => Ok(Json(serde_json::json!({ "success": success }))),
         Err(e) => Err((Status::InternalServerError, e.to_string())),
+    }
+}
+
+#[post("/api/orders/<id>/attachments", format = "multipart/form-data", data = "<form>")]
+pub async fn upload_attachment(
+    pool: &State<DbPool>,
+    id: i64,
+    mut form: Form<AttachmentForm<'_>>,
+) -> Result<Json<Attachment>, (Status, String)> {
+    let operator = "用户";
+    let operator_role = "service_advisor";
+
+    let file_name = form.file.name().unwrap_or("unnamed").to_string();
+    let file_size_u64 = form.file.len() as u64;
+
+    let mut reader = form.file.open().await
+        .map_err(|e| (Status::BadRequest, format!("读取文件失败: {}", e)))?;
+
+    let max_size: u64 = 20 * 1024 * 1024; // 20MB
+    let cap: usize = max_size.min(file_size_u64) as usize;
+    let mut buf: Vec<u8> = Vec::with_capacity(cap);
+    let bytes_read: usize = reader.read_to_end(&mut buf).await
+        .map_err(|e| (Status::BadRequest, format!("读取文件失败: {}", e)))?;
+
+    if bytes_read as u64 > max_size {
+        return Err((Status::BadRequest, "文件超过大小限制(20MB)".to_string()));
+    }
+
+    let type_ = form.type_.to_string();
+    let remark = form.remark.map(|s| s.to_string());
+
+    match order_service::upload_attachment(
+        pool.inner(),
+        id,
+        &type_,
+        &file_name,
+        file_size_u64 as i64,
+        &buf,
+        operator,
+        operator_role,
+        remark.as_deref(),
+    ).await {
+        Ok(att) => Ok(Json(att)),
+        Err(e) => Err((Status::BadRequest, e.to_string())),
     }
 }

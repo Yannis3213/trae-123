@@ -1,11 +1,19 @@
 use rocket::serde::json::Json;
 use rocket::State;
 use rocket::http::Status;
-use rocket::data::{Data, ToByteUnit};
+use rocket::form::{FromForm, Form};
+use rocket::fs::TempFile;
+use tokio::io::AsyncReadExt;
 use crate::db::DbPool;
 use crate::models::*;
 use crate::services::ledger_service;
-use std::path::Path;
+
+#[derive(FromForm)]
+pub struct ImportForm<'r> {
+    pub file: TempFile<'r>,
+    pub source: Option<&'r str>,
+    pub batch_no: Option<&'r str>,
+}
 
 #[get("/api/ledger?<page>&<page_size>&<batch_no>&<source>")]
 pub async fn get_ledger(
@@ -42,22 +50,27 @@ pub async fn get_batch_detail(
     }
 }
 
-#[post("/api/import/batch?<source>&<batch_no>", data = "<file_data>")]
+#[post("/api/import/batch", format = "multipart/form-data", data = "<form>")]
 pub async fn batch_import(
     pool: &State<DbPool>,
-    source: Option<String>,
-    batch_no: Option<String>,
-    file_data: Data<'_>,
+    mut form: Form<ImportForm<'_>>,
 ) -> Result<Json<BatchImportResult>, (Status, String)> {
-    let source = source.unwrap_or_else(|| "batch_import".to_string());
-    let batch_no = batch_no.unwrap_or_else(|| ledger_service::generate_batch_no());
+    let source = form.source.unwrap_or("batch_import").to_string();
+    let batch_no = form.batch_no
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| ledger_service::generate_batch_no());
     let operator = "李顾问";
     let created_by = 1;
 
-    let bytes = match file_data.open(10.megabytes()).into_bytes().await {
-        Ok(b) => b,
-        Err(e) => return Err((Status::BadRequest, format!("读取文件失败: {}", e))),
-    };
+    let mut reader = form.file.open().await
+        .map_err(|e| (Status::BadRequest, format!("读取文件失败: {}", e)))?;
+    let max_size = 10 * 1024 * 1024; // 10MB
+    let mut bytes: Vec<u8> = Vec::with_capacity(max_size);
+    let bytes_read = reader.read_to_end(&mut bytes).await
+        .map_err(|e| (Status::BadRequest, format!("读取文件失败: {}", e)))?;
+    if bytes_read > max_size {
+        return Err((Status::BadRequest, "文件超过大小限制(10MB)".to_string()));
+    }
 
     let content = String::from_utf8_lossy(&bytes).to_string();
 

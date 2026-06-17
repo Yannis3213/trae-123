@@ -22,6 +22,8 @@ export class OrderDetail extends LitElement {
   @state() private correctContent = '';
   @state() private remark = '';
   @state() private rejectAction = '';
+  @state() private uploadLoadingType = '';
+  @state() private uploadError = '';
 
   private tabs = [
     { id: 'info', label: '基本信息' },
@@ -503,6 +505,46 @@ export class OrderDetail extends LitElement {
       color: #64748b;
     }
 
+    .upload-hint {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 4px;
+    }
+
+    .upload-area.disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      position: relative;
+    }
+
+    .upload-area.disabled:hover {
+      border-color: #e2e8f0;
+      background: transparent;
+    }
+
+    .upload-area.loading {
+      opacity: 0.7;
+      pointer-events: none;
+    }
+
+    .upload-disabled-mask {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(248, 250, 252, 0.85);
+      font-size: 11px;
+      color: #dc2626;
+      font-weight: 500;
+      border-radius: 6px;
+    }
+
+    .attachment-actions {
+      display: flex;
+      align-items: center;
+    }
+
     .form-group {
       margin-bottom: 16px;
     }
@@ -788,21 +830,65 @@ export class OrderDetail extends LitElement {
     }
   }
 
-  private handleFileUpload = (e: Event, type: AttachmentType) => {
+  private canUploadAttachment(role: UserRole | undefined, status: string, attType: AttachmentType): boolean {
+    if (!role) return false;
+    // 已同步状态不允许上传
+    if (status === 'synced') return false;
+
+    // 技师：过程证据/套餐凭证，pending 或 approved
+    if (role === 'technician') {
+      return attType === 'process' || attType === 'package';
+    }
+    // 售后经理：回访证据在 approved，其他在 pending/approved
+    if (role === 'aftersales_manager') {
+      if (attType === 'satisfaction') {
+        return status === 'approved' || status === 'pending';
+      }
+      return true;
+    }
+    // 服务顾问：pending/approved 都可以补正上传
+    if (role === 'service_advisor') {
+      return true;
+    }
+    return false;
+  }
+
+  private handleFileUpload = async (e: Event, type: AttachmentType) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file || !this.order) return;
+    if (!file || !this.order || !this.currentUser) return;
 
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('type', type);
+    // 前端角色状态校验
+    if (!this.canUploadAttachment(this.currentUser.role, this.order.status, type)) {
+      alert(`当前角色(${ROLE_LABELS[this.currentUser.role]})在状态(${this.getStatusLabel(this.order.status)})下不允许上传${this.getAttachmentTypeLabel(type)}`);
+      input.value = '';
+      return;
+    }
 
-    orderApi.uploadAttachment(this.order.id, file, type).then(() => {
-      this.loadOrderDetail();
-    }).catch((err) => {
-      alert('上传失败：' + err.message);
-    });
+    this.uploadLoadingType = type;
+    this.uploadError = '';
+    try {
+      await orderApi.uploadAttachment(this.order.id, file, type);
+      await this.loadOrderDetail();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '未知错误';
+      this.uploadError = msg;
+      alert('上传失败：' + msg);
+    } finally {
+      this.uploadLoadingType = '';
+      input.value = '';
+    }
   };
+
+  private async handleDeleteAttachment(id: number) {
+    if (!confirm('确定删除该附件吗？')) return;
+    try {
+      await orderApi.deleteAttachment(id);
+      await this.loadOrderDetail();
+    } catch (err) {
+      alert('删除失败：' + (err as Error).message);
+    }
+  }
 
   private getStepStatus(step: 'register' | 'verify' | 'review', currentStatus: string): 'completed' | 'active' | 'pending' {
     if (step === 'register') {
@@ -1279,31 +1365,55 @@ export class OrderDetail extends LitElement {
   private renderAttachmentsTab() {
     const order = this.order!;
     const user = this.currentUser;
-    const canUpload = user?.role === 'technician' || user?.role === 'service_advisor' || user?.role === 'aftersales_manager';
+    const status = order.status;
+
+    const canUploadProcess = this.canUploadAttachment(user?.role, status, 'process');
+    const canUploadSatisfaction = this.canUploadAttachment(user?.role, status, 'satisfaction');
+    const canUploadPackage = this.canUploadAttachment(user?.role, status, 'package');
 
     return html`
-      ${canUpload
-        ? html`
-            <div class="section-title">上传附件</div>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px;">
-              <label class="upload-area" style="margin: 0;">
-                <input type="file" style="display: none;" @change=${(e: Event) => this.handleFileUpload(e, 'process')} accept="image/*,.pdf" />
-                <div class="upload-icon">📷</div>
-                <div class="upload-text">上传过程证据</div>
-              </label>
-              <label class="upload-area" style="margin: 0;">
-                <input type="file" style="display: none;" @change=${(e: Event) => this.handleFileUpload(e, 'satisfaction')} accept="image/*,.pdf,.mp3" />
-                <div class="upload-icon">😊</div>
-                <div class="upload-text">上传回访证据</div>
-              </label>
-              <label class="upload-area" style="margin: 0;">
-                <input type="file" style="display: none;" @change=${(e: Event) => this.handleFileUpload(e, 'package')} accept="image/*,.pdf" />
-                <div class="upload-icon">🎫</div>
-                <div class="upload-text">上传套餐凭证</div>
-              </label>
-            </div>
-          `
+      ${this.uploadError
+        ? html`<div style="background: #fef2f2; color: #b91c1c; padding: 10px 12px; border-radius: 6px; margin-bottom: 16px; font-size: 13px;">
+            ${this.uploadError}
+          </div>`
         : ''}
+
+      ${status === 'approved'
+        ? html`<div style="background: #fef3c7; color: #92400e; padding: 10px 12px; border-radius: 6px; margin-bottom: 16px; font-size: 13px;">
+            ⚠️ 复核通过前需上传<span style="font-weight: 600;">满意回访证据</span>，否则将无法复核归档
+          </div>`
+        : ''}
+
+      <div class="section-title">上传附件</div>
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px;">
+        <label class="upload-area ${canUploadProcess ? '' : 'disabled'} ${this.uploadLoadingType === 'process' ? 'loading' : ''}" style="margin: 0;">
+          ${!canUploadProcess
+            ? html`<div class="upload-disabled-mask">当前角色/状态下不可上传</div>`
+            : ''}
+          <input type="file" style="display: none;" @change=${(e: Event) => this.handleFileUpload(e, 'process')} accept="image/*,.pdf" ?disabled=${!canUploadProcess} />
+          <div class="upload-icon">${this.uploadLoadingType === 'process' ? '⏳' : '📷'}</div>
+          <div class="upload-text">上传过程证据</div>
+          <div class="upload-hint">维修技师/售后经理</div>
+        </label>
+        <label class="upload-area ${canUploadSatisfaction ? '' : 'disabled'} ${this.uploadLoadingType === 'satisfaction' ? 'loading' : ''}" style="margin: 0;">
+          ${!canUploadSatisfaction
+            ? html`<div class="upload-disabled-mask">当前角色/状态下不可上传</div>`
+            : ''}
+          <input type="file" style="display: none;" @change=${(e: Event) => this.handleFileUpload(e, 'satisfaction')} accept="image/*,.pdf,.mp3,.m4a,.wav" ?disabled=${!canUploadSatisfaction} />
+          <div class="upload-icon">${this.uploadLoadingType === 'satisfaction' ? '⏳' : '😊'}</div>
+          <div class="upload-text">上传回访证据</div>
+          <div class="upload-hint">售后经理（必填）</div>
+        </label>
+        <label class="upload-area ${canUploadPackage ? '' : 'disabled'} ${this.uploadLoadingType === 'package' ? 'loading' : ''}" style="margin: 0;">
+          ${!canUploadPackage
+            ? html`<div class="upload-disabled-mask">当前角色/状态下不可上传</div>`
+            : ''}
+          <input type="file" style="display: none;" @change=${(e: Event) => this.handleFileUpload(e, 'package')} accept="image/*,.pdf" ?disabled=${!canUploadPackage} />
+          <div class="upload-icon">${this.uploadLoadingType === 'package' ? '⏳' : '🎫'}</div>
+          <div class="upload-text">上传套餐凭证</div>
+          <div class="upload-hint">维修技师/售后经理</div>
+        </label>
+      </div>
 
       <div class="section-title">附件列表 (${order.attachments.length})</div>
       <div class="attachment-list">
@@ -1312,18 +1422,42 @@ export class OrderDetail extends LitElement {
           : order.attachments.map(
               (att: any) => html`
                 <div class="attachment-item">
-                  <div class="attachment-icon">📄</div>
+                  <div class="attachment-icon">${this.isImageFile(att.name) ? '🖼️' : this.isAudioFile(att.name) ? '🎵' : '📄'}</div>
                   <div class="attachment-info">
                     <div class="attachment-name">${att.name}</div>
                     <div class="attachment-meta">
                       <span class="tag tag-${att.type}">${this.getAttachmentTypeLabel(att.type)}</span>
-                      · ${att.file_size} · ${att.uploader} · ${formatDate(att.created_at)}
+                      · ${this.formatFileSize(att.file_size)} · ${att.uploader} · ${formatDateTime(att.created_at)}
                     </div>
                   </div>
+                  ${order.status !== 'synced'
+                    ? html`
+                        <div class="attachment-actions">
+                          <button class="btn btn-danger btn-sm" @click=${() => this.handleDeleteAttachment(att.id)}>
+                            删除
+                          </button>
+                        </div>
+                      `
+                    : ''}
                 </div>
               `
             )}
       </div>
     `;
+  }
+
+  private isImageFile(name: string): boolean {
+    return /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(name);
+  }
+
+  private isAudioFile(name: string): boolean {
+    return /\.(mp3|m4a|wav|aac|flac)$/i.test(name);
+  }
+
+  private formatFileSize(sizeStr: string): string {
+    const n = parseInt(sizeStr) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1024 / 1024).toFixed(2)} MB`;
   }
 }

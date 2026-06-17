@@ -8,6 +8,7 @@ import type {
   AuditNote,
   BatchImportResult,
   OfflineLedger,
+  BatchDetailResponse,
 } from '../types';
 
 export interface OrderListParams {
@@ -87,10 +88,11 @@ export const orderApi = {
     return apiClient.get<Attachment[]>(`/orders/${id}/attachments`);
   },
 
-  uploadAttachment(id: number, file: File, type: string): Promise<Attachment> {
+  uploadAttachment(id: number, file: File, type: string, remark?: string): Promise<Attachment> {
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('type', type);
+    formData.append('type_', type);
+    if (remark) formData.append('remark', remark);
     return apiClient.upload<Attachment>(`/orders/${id}/attachments`, formData);
   },
 
@@ -134,12 +136,7 @@ export const ledgerApi = {
     );
   },
 
-  getBatchDetail(batchNo: string): Promise<{
-    batch_info: OfflineLedger;
-    orders: ServiceOrder[];
-    diffs: { order_no: string; field_name: string; old_value: string; new_value: string }[];
-    duplicates: { order_no: string; duplicate_reason: string }[];
-  }> {
+  getBatchDetail(batchNo: string): Promise<BatchDetailResponse> {
     return apiClient.get(`/ledger/${batchNo}`);
   },
 };
