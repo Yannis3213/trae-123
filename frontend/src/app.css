@@ -890,6 +890,18 @@ tr:hover {
   box-shadow: 0 0 0 4px rgba(41, 128, 185, 0.2);
 }
 
+.step-available .step-circle {
+  background: var(--warning);
+  color: #fff;
+  animation: pulse 2s infinite;
+}
+
+.step-conflict .step-circle {
+  background: var(--danger);
+  color: #fff;
+  animation: shake 0.5s ease-in-out infinite;
+}
+
 .step-pending .step-circle {
   background: var(--border);
   color: var(--text-light);
@@ -909,6 +921,50 @@ tr:hover {
 .step-current .step-label {
   color: var(--primary);
   font-weight: 600;
+}
+
+.step-available .step-label {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.step-conflict .step-label {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.step-sublabel {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.9;
+  margin-top: 2px;
+}
+
+.workflow-wrapper {
+  width: 100%;
+}
+
+.conflict-alert {
+  background: #fef5f5;
+  border: 1px solid #fecaca;
+  border-left: 4px solid var(--danger);
+  color: var(--danger);
+  padding: 10px 16px;
+  border-radius: 4px;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(243, 156, 18, 0.4); }
+  50% { box-shadow: 0 0 0 8px rgba(243, 156, 18, 0); }
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-1px); }
+  75% { transform: translateX(1px); }
 }
 
 .mini-workflow {
@@ -931,6 +987,21 @@ tr:hover {
   color: var(--success);
   background: #e8f8f0;
   font-weight: 600;
+}
+
+.mini-node.available {
+  color: var(--warning);
+  background: #fff8e6;
+  font-weight: 600;
+  border: 1px dashed var(--warning);
+}
+
+.mini-node.conflict {
+  color: var(--danger);
+  background: #fef5f5;
+  font-weight: 700;
+  border: 1px solid var(--danger);
+  text-decoration: underline wavy var(--danger);
 }
 
 .mini-arrow {

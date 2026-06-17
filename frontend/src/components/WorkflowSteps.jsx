@@ -29,37 +29,84 @@ function getStepStatus(order) {
   return statusMap;
 }
 
-function getCurrentStep(order) {
+function hasConflict(order) {
+  return order.exception_reason && order.exception_reason.includes('冲突');
+}
+
+function getWorkflowState(order) {
   const done = getStepStatus(order);
-  if (done.sync) return 5;
-  if (done.callback) return 4;
-  if (done.review) return 3;
-  if (done.dispatch) return 2;
-  return 1;
+  const state = { done, current: 1, callbackState: null, conflict: false };
+
+  state.conflict = hasConflict(order);
+
+  if (done.sync) {
+    state.current = 5;
+    return state;
+  }
+
+  if (done.callback) {
+    state.callbackState = 'visited';
+    state.current = 4;
+  } else if (done.review) {
+    state.callbackState = 'visit_available';
+    state.current = 4;
+  } else if (done.dispatch) {
+    state.current = 3;
+  } else {
+    state.current = 2;
+  }
+
+  return state;
 }
 
 export default function WorkflowSteps({ order }) {
-  const done = getStepStatus(order);
-  const current = getCurrentStep(order);
+  const { done, current, callbackState, conflict } = getWorkflowState(order);
 
   return (
-    <div className="workflow-steps">
-      {STEPS.map((step, i) => {
-        const isDone = done[step.key];
-        const isCurrent = i + 1 === current && !isDone;
-        const cls = isDone ? 'step-done' : isCurrent ? 'step-current' : 'step-pending';
-        return (
-          <div key={step.key} className={`workflow-step ${cls}`}>
-            <div className="step-connector">
-              {i > 0 && <div className={`connector-line ${isDone ? 'done' : ''}`} />}
+    <div className="workflow-wrapper">
+      {conflict && (
+        <div className="conflict-alert">
+          ⚠️ 状态冲突：{order.exception_reason}
+        </div>
+      )}
+      <div className="workflow-steps">
+        {STEPS.map((step, i) => {
+          const isDone = done[step.key];
+          let isCurrent = !isDone && i + 1 === current;
+
+          let stepCls = isDone ? 'step-done' : isCurrent ? 'step-current' : 'step-pending';
+          let extraLabel = '';
+
+          if (step.key === 'callback') {
+            if (callbackState === 'visited') {
+              stepCls = 'step-done';
+              extraLabel = '（已回访）';
+            } else if (callbackState === 'visit_available') {
+              stepCls = 'step-available';
+              extraLabel = '（可回访）';
+            }
+          }
+
+          if (conflict && step.key === 'review' && !order.dispatch_time) {
+            stepCls = 'step-conflict';
+          }
+
+          return (
+            <div key={step.key} className={`workflow-step ${stepCls}`}>
+              <div className="step-connector">
+                {i > 0 && <div className={`connector-line ${isDone ? 'done' : ''}`} />}
+              </div>
+              <div className="step-circle">
+                {stepCls === 'step-conflict' ? '⚠' : isDone ? '✓' : step.icon}
+              </div>
+              <div className="step-label">
+                {step.label}
+                {extraLabel && <span className="step-sublabel">{extraLabel}</span>}
+              </div>
             </div>
-            <div className="step-circle">
-              {isDone ? '✓' : step.icon}
-            </div>
-            <div className="step-label">{step.label}</div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

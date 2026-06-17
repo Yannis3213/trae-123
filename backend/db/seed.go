@@ -102,9 +102,15 @@ func SeedData(db *sql.DB) error {
 	}
 
 	twoHoursAgo := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
-	tx.Exec("UPDATE repair_orders SET dispatch_time=?, version=2 WHERE order_no='RQ20240001'", twoHoursAgo)
-	tx.Exec("UPDATE repair_orders SET dispatch_time=?, version=4, correction_reason='', evidence_missing=0, status='审核通过', assigned_supervisor_id=?, process_time=? WHERE order_no='RQ20240004'",
-		twoHoursAgo, userIDs["supervisor01"], twoHoursAgo)
+	oneHourAgo := time.Now().Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
+	threeHoursAgo := time.Now().Add(-3 * time.Hour).Format("2006-01-02 15:04:05")
+	fourHoursAgo := time.Now().Add(-4 * time.Hour).Format("2006-01-02 15:04:05")
+
+	tx.Exec("UPDATE repair_orders SET dispatch_time=?, version=3, status='审核通过', assigned_supervisor_id=?, process_time=? WHERE order_no='RQ20240001'",
+		threeHoursAgo, userIDs["supervisor01"], twoHoursAgo)
+
+	tx.Exec("UPDATE repair_orders SET dispatch_time=?, version=5, correction_reason='', evidence_missing=0, status='审核通过', assigned_supervisor_id=?, process_time=?, callback_time=? WHERE order_no='RQ20240004'",
+		fourHoursAgo, userIDs["supervisor01"], threeHoursAgo, oneHourAgo)
 
 	_, err = tx.Exec(
 		`INSERT INTO import_diffs (order_id, field_name, online_value, import_value) VALUES (?, ?, ?, ?)`,
@@ -128,13 +134,17 @@ func SeedData(db *sql.DB) error {
 		operatorID                                           int64
 		operatorRole, action, reason                         string
 	}{
+		{orderIDs["RQ20240001"], "", "待审核", userIDs["agent01"], "agent", "创建工单", ""},
 		{orderIDs["RQ20240001"], "待审核", "待审核", userIDs["agent01"], "agent", "抢险派工", "已安排抢修队前往现场"},
+		{orderIDs["RQ20240001"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", "可回访状态：派工完成、审核通过、等待处置回访"},
+		{orderIDs["RQ20240004"], "", "待审核", userIDs["agent01"], "agent", "创建工单", ""},
 		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["supervisor01"], "supervisor", "退回补正", "现场照片缺失，请补充后重新提交"},
-		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["agent01"], "agent", "补正提交", ""},
+		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["agent01"], "agent", "补正提交", "已补充现场照片和处置说明"},
 		{orderIDs["RQ20240004"], "待审核", "待审核", userIDs["agent01"], "agent", "抢险派工", "已派抢修人员"},
 		{orderIDs["RQ20240004"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", ""},
+		{orderIDs["RQ20240004"], "审核通过", "审核通过", userIDs["agent01"], "agent", "处置回访", "已回访：用户确认燃气已正常使用，满意"},
 		{orderIDs["RQ20240005"], "", "待审核", userIDs["agent01"], "agent", "创建工单", ""},
-		{orderIDs["RQ20240005"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", ""},
+		{orderIDs["RQ20240005"], "待审核", "审核通过", userIDs["supervisor01"], "supervisor", "审核通过", "系统异常：未派工即被审核，流程冲突"},
 	}
 
 	for _, h := range histories {

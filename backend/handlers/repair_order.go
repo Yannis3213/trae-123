@@ -406,7 +406,8 @@ func (h *RepairOrderHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var currentStatus string
-	err = h.DB.QueryRow("SELECT status FROM repair_orders WHERE id = ?", id).Scan(&currentStatus)
+	var currentCallbackTime sql.NullString
+	err = h.DB.QueryRow("SELECT status, callback_time FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentCallbackTime)
 	if err != nil {
 		writeError(w, 404, "工单不存在")
 		return
@@ -414,14 +415,23 @@ func (h *RepairOrderHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 
 	sErr := middleware.ValidateStatusFlow(currentStatus, "已同步")
 	if sErr != nil {
+		exceptionMsg := "确认失败：工单状态为" + currentStatus + "，仅审核通过状态可确认同步"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		middleware.WriteValidationError(w, sErr)
+		return
+	}
+
+	if !currentCallbackTime.Valid || currentCallbackTime.String == "" || strings.HasPrefix(currentCallbackTime.String, "0001") {
+		exceptionMsg := "确认失败：该工单尚未完成处置回访，请先完成回访后再确认同步"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
 		return
 	}
 
 	now := time.Now().Format("2006-01-02 15:04:05")
 	_, err = h.DB.Exec(
-		"UPDATE repair_orders SET status='已同步', confirmed_manager_id=?, callback_time=?, version=version+1, updated_at=? WHERE id=?",
-		user.ID, now, now, id,
+		"UPDATE repair_orders SET status='已同步', confirmed_manager_id=?, exception_reason='', version=version+1, updated_at=? WHERE id=?",
+		user.ID, now, id,
 	)
 	if err != nil {
 		writeError(w, 500, "确认失败")
@@ -524,7 +534,8 @@ func (h *RepairOrderHandler) Dispatch(w http.ResponseWriter, r *http.Request) {
 
 	var currentStatus string
 	var currentVersion int
-	err = h.DB.QueryRow("SELECT status, version FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion)
+	var currentDispatchTime sql.NullString
+	err = h.DB.QueryRow("SELECT status, version, dispatch_time FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion, &currentDispatchTime)
 	if err != nil {
 		writeError(w, 404, "工单不存在")
 		return
@@ -534,6 +545,13 @@ func (h *RepairOrderHandler) Dispatch(w http.ResponseWriter, r *http.Request) {
 		exceptionMsg := "派工失败：工单状态为" + currentStatus + "，仅待审核状态可派工"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
+		return
+	}
+
+	if currentDispatchTime.Valid && currentDispatchTime.String != "" && !strings.HasPrefix(currentDispatchTime.String, "0001") {
+		exceptionMsg := "派工失败：该工单已于 " + currentDispatchTime.String + " 完成派工，请勿重复派工"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "DUPLICATE_SUBMIT")
 		return
 	}
 
@@ -588,7 +606,8 @@ func (h *RepairOrderHandler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	var currentStatus string
 	var currentVersion int
-	err = h.DB.QueryRow("SELECT status, version FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion)
+	var currentCallbackTime sql.NullString
+	err = h.DB.QueryRow("SELECT status, version, callback_time FROM repair_orders WHERE id = ?", id).Scan(&currentStatus, &currentVersion, &currentCallbackTime)
 	if err != nil {
 		writeError(w, 404, "工单不存在")
 		return
@@ -598,6 +617,13 @@ func (h *RepairOrderHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		exceptionMsg := "回访失败：工单状态为" + currentStatus + "，仅审核通过状态可回访"
 		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
 		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "INVALID_STATUS_TRANSITION")
+		return
+	}
+
+	if currentCallbackTime.Valid && currentCallbackTime.String != "" && !strings.HasPrefix(currentCallbackTime.String, "0001") {
+		exceptionMsg := "回访失败：该工单已于 " + currentCallbackTime.String + " 完成处置回访，请勿重复提交"
+		h.DB.Exec("UPDATE repair_orders SET exception_reason=?, updated_at=datetime('now') WHERE id=?", exceptionMsg, id)
+		writeErrorWithCode(w, http.StatusBadRequest, 400, exceptionMsg, "DUPLICATE_SUBMIT")
 		return
 	}
 

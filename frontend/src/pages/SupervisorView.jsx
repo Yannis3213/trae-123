@@ -5,7 +5,6 @@ import ReviewModal from '../components/ReviewModal';
 import ExportButton from '../components/ExportButton';
 
 const STATUS_TABS = [
-  { key: '', label: '全部' },
   { key: '待审核', label: '待审核' },
   { key: '审核通过', label: '审核通过' },
   { key: '已同步', label: '已同步' },
@@ -49,12 +48,16 @@ function getNodeStatus(o) {
 function MiniWorkflow({ order }) {
   const done = getNodeStatus(order);
   const allSteps = ['report', 'dispatch', 'review', 'callback', 'sync'];
+  const hasConflict = order.exception_reason && order.exception_reason.includes('冲突');
+  const isVisitAvailable = !done.callback && done.review;
   return (
     <div className="mini-workflow">
       {allSteps.map((s, i) => {
         const isDone = done.includes(s);
+        const isAvailable = s === 'callback' && isVisitAvailable;
+        const isConflict = hasConflict && s === 'review';
         return (
-          <span key={s} className={`mini-node ${isDone ? 'done' : ''}`}>
+          <span key={s} className={`mini-node ${isDone ? 'done' : ''} ${isAvailable ? 'available' : ''} ${isConflict ? 'conflict' : ''}`} title={isAvailable ? '可回访' : isConflict ? '状态冲突' : ''}>
             {NODE_LABELS[s]}
             {i < allSteps.length - 1 && <span className="mini-arrow">→</span>}
           </span>
@@ -66,7 +69,7 @@ function MiniWorkflow({ order }) {
 
 export default function SupervisorView() {
   const [orders, setOrders] = useState([]);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState('待审核');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reviewOrder, setReviewOrder] = useState(null);
